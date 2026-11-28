@@ -27,7 +27,16 @@ class AndroidMotionBrowserTest(PublicHttpTestCase):
                 raise
             with browser:
                 page = browser.new_page()
-                page.set_content("<button>Visible</button>")
+                origin = "http://127.0.0.1:8765"
+                page.route(f"{origin}/**", lambda route: route.fulfill(
+                    status=200, content_type="text/html", body="<button>Visible</button>",
+                ))
+                page.goto(f"{origin}/other")
+                page.evaluate("window.SimpleOfficeNativeNfc = {start() {}}")
+                with self.assertRaises(PlaywrightTimeout):
+                    wait_native_nfc(page, timeout=200)
+
+                page.goto(f"{origin}/inventory")
                 with self.assertRaises(PlaywrightTimeout):
                     wait_native_nfc(page, timeout=200)
                 self.assertTrue(page.locator("button").is_visible())
