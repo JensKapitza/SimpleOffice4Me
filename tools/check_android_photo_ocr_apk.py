@@ -9,6 +9,11 @@ from zipfile import ZipFile
 from tools.prepare_android_ocr_models import MODELS
 
 ROOT = Path(__file__).resolve().parents[1]
+REQUIRED_THIRD_PARTY_LICENSES = {
+    "LLVM-LIBCXX-APACHE-2.0-WITH-LLVM-EXCEPTIONS.txt",
+    "LLVM-LIBCXXABI-APACHE-2.0-WITH-LLVM-EXCEPTIONS.txt",
+    "LLVM-LIBUNWIND-APACHE-2.0-WITH-LLVM-EXCEPTIONS.txt",
+}
 
 
 def verify(path: Path) -> None:
@@ -21,7 +26,12 @@ def verify(path: Path) -> None:
             info = apk.getinfo(f"assets/android-ocr/tessdata/{name}")
             if info.file_size != size or sha256(apk.read(info)).hexdigest() != digest:
                 raise ValueError(f"Incorrect packaged OCR model: {name}")
-        for license_file in sorted((ROOT / "licenses/android-ocr").glob("*.txt")):
+        license_dir = ROOT / "licenses/android-ocr"
+        license_files = {path.name: path for path in license_dir.glob("*.txt")}
+        missing = REQUIRED_THIRD_PARTY_LICENSES - license_files.keys()
+        if missing:
+            raise ValueError(f"Missing Android NDK runtime notices: {', '.join(sorted(missing))}")
+        for license_file in sorted(license_files.values()):
             asset = f"assets/simpleoffice/licenses/android-ocr/{license_file.name}"
             if apk.read(asset) != license_file.read_bytes():
                 raise ValueError(f"Incorrect packaged source license: {license_file.name}")

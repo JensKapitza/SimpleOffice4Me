@@ -186,6 +186,11 @@ The build stages only the upstream [tessdata_fast 4.1.0](https://github.com/tess
 German and English models from commit `65727574dfcd264acbb0c3e07860e4e9e9b22185`.
 The build checks size and SHA-256, embeds both files and their Apache-2.0
 license under `assets/android-ocr/`, and fails on missing or changed bytes.
+The native library statically links the Android NDK C++ runtime; its upstream
+libc++, libc++abi and libunwind license notices are also packaged under
+`assets/simpleoffice/licenses/android-ocr/` and required by the APK verifier.
+The notices are copied from the corresponding `LICENSE.TXT` files in LLVM
+release [`llvmorg-23.1.6`](https://github.com/llvm/llvm-project/tree/llvmorg-23.1.6).
 At first use, the APK verifies and copies those included assets to its private
 no-backup area. No model bytes, images or OCR results are sent over the network.
 
