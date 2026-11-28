@@ -50,10 +50,12 @@ class AndroidDeviceSmsBrowserTests(PublicHttpTestCase):
                             && Object.keys(request).length === 5;
                         window.stages = [...(window.stages || []), request.stage];
                         const ticket = 'a'.repeat(32);
+                        const emptyProvider = request.from === '2025-06-16';
                         const answer = request.stage === 'preview'
                             ? (request.through
                                 ? {state: 'denied'}
-                                : {state: 'preview', preview: ticket, added: 2, already: 1})
+                                : {state: 'preview', preview: ticket,
+                                    added: emptyProvider ? 0 : 2, already: emptyProvider ? 0 : 1})
                             : {state: request.preview === ticket ? 'preview_changed' : 'unauthorized'};
                         channel.port1.postMessage(JSON.stringify(answer));
                     };
@@ -81,6 +83,11 @@ class AndroidDeviceSmsBrowserTests(PublicHttpTestCase):
                 button.click()
                 expect(status).to_contain_text("did not grant")
                 expect(button).to_be_enabled()
+                section.locator("#sms-device-from").fill("2025-06-16")
+                section.locator("#sms-device-through").fill("")
+                button.click()
+                expect(status).to_contain_text("0 new messages, 0 already archived. Nothing saved yet.")
+                expect(commit).to_be_hidden()
                 self.assertEqual(origin + "/communication/sms", page.url)
             finally:
                 browser.close()
