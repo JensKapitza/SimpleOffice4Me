@@ -80,6 +80,8 @@ class AndroidManagedSnapshotTests(fixture.AndroidDeviceSourceTests):
         store = ContactStore(app.config["DOCUMENT_ROOT"])
         store.upsert({"display_name": "Synthetic", "birthday": "--05-01", "email": "same@example.test"}, "owner", "one")
         store.upsert({"display_name": "Synthetic duplicate", "birthday": "--05-02", "email": "same@example.test"}, "owner", "two")
+        with self.client.session_transaction() as language_session:
+            language_session["simpleoffice_language"] = "de"
         page = self.mobile.get(PAGE, base_url=ORIGIN, headers=APK)
         self.assertIn(b'data-managed-source="contacts"', page.data)
         self.assertIn(b'data-managed-source="calendar"', page.data)
