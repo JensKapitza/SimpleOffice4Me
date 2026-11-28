@@ -127,6 +127,9 @@ case "$*" in
     if [[ "$TEST_BULK" != missing ]]; then
       printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=$TEST_BULK"
     fi
+    if [[ "$TEST_BIRTHDAY" != missing ]]; then
+      printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=$TEST_BIRTHDAY"
+    fi
     printf '%s\n' "INSTRUMENTATION_CODE: $TEST_CODE" ;;
   'shell am instrument'*) printf 'SIMPLEOFFICE_CONTACTS_PROVIDER_PASS\n' ;;
   *) exit 10 ;;
@@ -143,20 +146,24 @@ esac
                 str(apk), str(test_apk), "emulator-5560",
             ]
             env = {**os.environ, "PATH": str(bin_dir), "ANDROID_HOME": str(sdk), "TEST_CALLS": str(calls)}
-            for code, verdict, calendar, bulk, abi, expected in (
-                (0, "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "no-result", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "no-result", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "missing", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "fail", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "x86_64,arm64-v8a", 0),
-                (-1, "pass", "pass", "pass", "x86_64", 2),
+            for code, verdict, calendar, bulk, birthday, abi, expected in (
+                (0, "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
+                (-1, "no-result", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
+                (-1, "pass", "no-result", "pass", "pass", "x86_64,arm64-v8a", 1),
+                (-1, "pass", "pass", "missing", "pass", "x86_64,arm64-v8a", 1),
+                (-1, "pass", "pass", "fail", "pass", "x86_64,arm64-v8a", 1),
+                (-1, "pass", "pass", "pass", "missing", "x86_64,arm64-v8a", 1),
+                (-1, "pass", "pass", "pass", "fail", "x86_64,arm64-v8a", 1),
+                (-1, "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 0),
+                (-1, "pass", "pass", "pass", "pass", "x86_64", 2),
             ):
-                with self.subTest(code=code, verdict=verdict, calendar=calendar, bulk=bulk, abi=abi):
+                with self.subTest(code=code, verdict=verdict, calendar=calendar, bulk=bulk,
+                                  birthday=birthday, abi=abi):
                     calls.unlink(missing_ok=True)
                     result = subprocess.run(
                         command, env={**env, "TEST_CODE": str(code), "TEST_ABI": abi,
-                             "TEST_RESULT": verdict, "TEST_CALENDAR": calendar, "TEST_BULK": bulk},
+                             "TEST_RESULT": verdict, "TEST_CALENDAR": calendar, "TEST_BULK": bulk,
+                             "TEST_BIRTHDAY": birthday},
                         capture_output=True, text=True, timeout=15, check=False,
                     )
                     self.assertEqual(expected, result.returncode, result.stderr)
