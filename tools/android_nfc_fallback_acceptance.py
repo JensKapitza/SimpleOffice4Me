@@ -52,10 +52,11 @@ def webview_port(serial):
 
 
 def wait_native_nfc(page, *, timeout=15000):
-    # DOMContentLoaded makes the form visible before MainActivity's
-    # onPageFinished callback installs the native WebView shim.
+    # The APK injects the shim in WebViewClient.onPageFinished. A visible
+    # HTML control after DOMContentLoaded does not prove that callback ran.
     page.wait_for_function(
-        """() => document.readyState === 'complete'
+        """() => location.pathname === '/inventory'
+            && document.readyState === 'complete'
             && typeof window.SimpleOfficeNativeNfc?.start === 'function'""",
         polling=100,
         timeout=timeout,
