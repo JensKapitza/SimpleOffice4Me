@@ -87,5 +87,15 @@ if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" == true ]]; then extra+=(--ph
 timeout 400 python -m tools.android_nfc_fallback_acceptance --serial "$serial" "${extra[@]}"
 
 if [[ "$motion" == "--motion" ]]; then
-  timeout 240 python -m tools.android_motion_acceptance --serial "$serial"
+  if timeout 240 python -m tools.android_motion_acceptance --serial "$serial"; then
+    :
+  else
+    result=$?
+    # Only fixed diagnostic codes from the disposable emulator may enter the CI log.
+    tadb logcat -d -s -v raw SimpleOfficeMotion:D '*:S' 2>/dev/null \
+      | tr -d '\r' \
+      | grep -Ex 'cookie_missing|cookie_changed|preflight_(ok|redirect|denied|unexpected|io)|sample_ready' \
+      | tail -n 12 || true
+    exit "$result"
+  fi
 fi

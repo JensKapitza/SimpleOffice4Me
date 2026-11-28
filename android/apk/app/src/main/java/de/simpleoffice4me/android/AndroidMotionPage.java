@@ -3,6 +3,7 @@ package de.simpleoffice4me.android;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.webkit.CookieManager;
 import android.webkit.WebView;
 import org.json.JSONObject;
@@ -57,6 +58,7 @@ final class AndroidMotionPage {
         if (kind == null || active != null) return;
         String cookie = CookieManager.getInstance().getCookie(URL);
         if (cookie == null || cookie.isEmpty()) {
+            trace("cookie_missing");
             publish(key, "blocked", null);
             return;
         }
@@ -94,8 +96,16 @@ final class AndroidMotionPage {
             try (var ignored = connection.getOutputStream()) {
                 // Empty preflight: no motion value goes to this route.
             }
-            return connection.getResponseCode() == 204;
+            int status = connection.getResponseCode();
+            trace(switch (status) {
+                case 204 -> "preflight_ok";
+                case 301, 302, 303, 307, 308 -> "preflight_redirect";
+                case 401, 403 -> "preflight_denied";
+                default -> "preflight_unexpected";
+            });
+            return status == 204;
         } catch (IOException | RuntimeException failure) {
+            trace("preflight_io");
             return false;
         } finally {
             if (connection != null) connection.disconnect();
@@ -127,7 +137,14 @@ final class AndroidMotionPage {
         if (!current(req)) return;
         boolean sameCookie = sameAuthorizedCookie(req);
         active = null;
+        if (!sameCookie) trace("cookie_changed");
+        else if (sample != null) trace("sample_ready");
         publish(req.kind(), sameCookie ? status : "blocked", sameCookie ? sample : null);
+    }
+
+    private static void trace(String reason) {
+        // Debug builds only. Every caller supplies a fixed code, never a cookie or sensor value.
+        if (BuildConfig.DEBUG) Log.d("SimpleOfficeMotion", reason);
     }
 
     private void publish(String key, String status, AndroidMotionSample sample) {
