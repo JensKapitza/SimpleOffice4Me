@@ -66,9 +66,9 @@ final class AndroidMotionPage {
             checks.execute(() -> {
                 boolean ok = authorized(req);
                 main.post(() -> {
-                    if (!current(req)) return;
+                    if (!authorizedOnCurrentPage(req)) return;
                     if (!ok) { finish(req, "blocked", null); return; }
-                    capture.capture(kind, () -> current(req), result -> finish(req,
+                    capture.capture(kind, () -> authorizedOnCurrentPage(req), result -> finish(req,
                             result.status().name().toLowerCase(java.util.Locale.ROOT), result.sample()));
                 });
             });
@@ -108,13 +108,26 @@ final class AndroidMotionPage {
     }
 
     private boolean current(Request req) {
-        return active == req && current(req.nonce()) && req.cookie().equals(CookieManager.getInstance().getCookie(URL));
+        return active == req && current(req.nonce());
+    }
+
+    private boolean sameAuthorizedCookie(Request req) {
+        return req.cookie().equals(CookieManager.getInstance().getCookie(URL));
+    }
+
+    private boolean authorizedOnCurrentPage(Request req) {
+        if (!current(req)) return false;
+        if (sameAuthorizedCookie(req)) return true;
+        // Resolve the live page's pending UI without publishing data from the old session.
+        finish(req, "blocked", null);
+        return false;
     }
 
     private void finish(Request req, String status, AndroidMotionSample sample) {
         if (!current(req)) return;
+        boolean sameCookie = sameAuthorizedCookie(req);
         active = null;
-        publish(req.kind(), status, sample);
+        publish(req.kind(), sameCookie ? status : "blocked", sameCookie ? sample : null);
     }
 
     private void publish(String key, String status, AndroidMotionSample sample) {

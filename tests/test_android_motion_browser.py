@@ -70,12 +70,51 @@ class AndroidMotionBrowserTest(PublicHttpTestCase):
                     context = browser.new_context(service_workers="block")
                     context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                     page = context.new_page()
+                    self._exercise_timeout(page, origin, store, motion)
+                    page = context.new_page()
                     self._exercise(page, origin, store, motion, turn)
                 finally:
                     browser.close()
         finally:
             server.shutdown()
             thread.join(5)
+
+    def _exercise_timeout(self, page, origin, store, motion):
+        from playwright.sync_api import expect
+
+        page.add_init_script("window.SimpleOfficeAndroid = {requestMotion() {return 'pending';}}")
+        page.clock.install()
+        page.goto(origin + "/datalogger/android-motion")
+        measure = page.locator('[data-motion-kind="acceleration"]')
+        reconnect = page.locator("[data-motion-reconnect]")
+        page.evaluate("SimpleOfficeAndroidMotion.bind('fixture', 'lost', true, false)")
+        measure.click()
+        expect(page.locator("[data-motion-status]")).to_contain_text("Einzelmessung wird gelesen")
+        page.clock.fast_forward(9001)
+        expect(reconnect).to_be_visible()
+        expect(measure).to_be_disabled()
+        page.evaluate("SimpleOfficeAndroidMotion.result('lost','acceleration','captured',99)")
+        expect(page.locator("[data-motion-save] button")).to_be_disabled()
+        expect(page.locator("[name=value]")).to_have_value("")
+        self.assertEqual([], store.samples(motion))
+        with page.expect_navigation():
+            reconnect.click()
+        expect(reconnect).to_be_hidden()
+        page.evaluate("SimpleOfficeAndroidMotion.bind('fixture', 'fresh', true, false)")
+        measure.click()
+        page.evaluate("SimpleOfficeAndroidMotion.result('lost','acceleration','captured',99)")
+        expect(page.locator("[name=value]")).to_have_value("")
+        page.evaluate("SimpleOfficeAndroidMotion.result('fresh','acceleration','blocked',null)")
+        expect(page.locator("[data-motion-status]")).to_contain_text("Sitzung oder Berechtigung")
+        expect(page.locator("[name=value]")).to_have_value("")
+        expect(page.locator("[data-motion-save] button")).to_be_disabled()
+        expect(measure).to_be_enabled()
+        measure.click()
+        page.evaluate("SimpleOfficeAndroidMotion.result('fresh','acceleration','captured',13)")
+        expect(page.locator("[name=value]")).to_have_value("13")
+        page.clock.fast_forward(9001)
+        expect(reconnect).to_be_hidden()
+        self.assertEqual([], store.samples(motion))
 
     def _exercise(self, page, origin, store, motion, turn):
         page.add_init_script("""
