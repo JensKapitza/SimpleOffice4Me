@@ -71,7 +71,7 @@ its published SHA-256 before Gradle uses it:
 cd android/apk
 export CHAQUOPY_BUILD_PYTHON="$(command -v python3.14)"
 export SIMPLEOFFICE_ANDROID_WHEEL_DIR="$PWD/app/wheelhouse"
-sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1'
+sdkmanager 'ndk;30.0.16248370' 'cmake;3.22.1'
 gradle assembleDebug
 ```
 

@@ -46,7 +46,7 @@ endfunction()
 
 pinned_source(ocr_lept DanBloomberg leptonica 1.87.0 13275a278eb55b5746e33f95fbf5a2c8f604b3ab)
 pinned_source(ocr_core tesseract-ocr tesseract 5.5.5 4292f6890aa86ef64eba32090358f40f69dd6d28)
-pinned_source(ocr_cpu google cpu_features v0.10.1 d3b2440fcfc25fe8e6d0d4a85f06d68e98312f5b)
+pinned_source(ocr_cpu google cpu_features v0.11.0 81d13c49649f0714dd41fb56bb246398b6584085)
 
 add_subdirectory("${ocr_lept_SOURCE_DIR}" "${ocr_lept_BINARY_DIR}" EXCLUDE_FROM_ALL)
 add_subdirectory("${ocr_cpu_SOURCE_DIR}" "${ocr_cpu_BINARY_DIR}" EXCLUDE_FROM_ALL)

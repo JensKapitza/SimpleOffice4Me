@@ -151,7 +151,7 @@ if (pythonRuntimeVersion != expectedPythonVersion) {
 android {
     namespace 'de.simpleoffice4me.android'
     compileSdk 36
-    ndkVersion '28.2.13676358'
+    ndkVersion '30.0.16248370'
 
     externalNativeBuild {
         cmake {
