@@ -81,6 +81,11 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
                     context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                     self._verify(context.new_page(), origin, root)
                     self._verify_delivery_preview(context.new_page(), origin, root)
+                    status_page = context.new_page()
+                    try:
+                        self._verify_feed_status(status_page, origin)
+                    finally:
+                        status_page.close()
                 finally:
                     context.close()
             finally:
@@ -179,6 +184,27 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
         task, = tasks.items("owner")
         self.assertEqual("Kopie prüfen / Review copy", task["title"])
         self.assertTrue(page.locator(f"#task-{task['id']}").is_visible())
+
+    def _verify_feed_status(self, page, origin):
+        from playwright.sync_api import expect
+
+        feed_url = origin + "/automation-v3/copy-notices"
+        page.route(feed_url, lambda route: route.fulfill(status=503, json={"error": "test unavailable"}))
+        page.goto(origin + "/automation-v3", wait_until="domcontentloaded")
+        status = page.locator("[data-copy-feed-status]")
+        refresh = page.get_by_role("button", name="Check for updates")
+        rows = page.locator("[data-copy-notice-list] [data-notice-id]")
+        original_ids = rows.evaluate_all("rows => rows.map(row => row.dataset.noticeId)")
+        self.assertTrue(original_ids)
+        refresh.click()
+        expect(status).to_have_text("Could not check for updates. The list may be out of date.")
+        self.assertEqual(original_ids, rows.evaluate_all("rows => rows.map(row => row.dataset.noticeId)"))
+
+        page.unroute(feed_url)
+        with page.expect_response(lambda response: response.url == feed_url and response.status == 200):
+            refresh.click()
+        expect(status).to_have_text("Notifications are up to date.")
+        expect(refresh).to_be_enabled()
 
     def _verify_delivery_preview(self, page, origin, root):
         from app.v3_automation import AutomationStore

@@ -20,6 +20,8 @@ function setup(initial = [], enableAudio = false) {
   const list = {rows: initial, querySelectorAll() { return this.rows; }, replaceChildren(...rows) { this.rows = rows; }};
   const status = constructors();
   const readStatus = constructors();
+  const feedStatus = constructors();
+  const refreshButton = Object.assign(new EventTarget(), {hidden: true, disabled: true});
   const readButton = Object.assign(new EventTarget(), {hidden: true, disabled: true});
   const readToken = {value: 'synthetic-csrf-token'};
   const soundStatus = constructors();
@@ -34,11 +36,13 @@ function setup(initial = [], enableAudio = false) {
     dataset: {endpoint: '/automation-v3/copy-notices', readEndpoint: '/automation-v3/copy-notices/read',
       readLabel: 'Read', unreadLabel: 'Unread', readOk: 'Visible notices marked as read.',
       readFailed: 'Could not mark notices as read.', readOffline: 'Reconnect to mark notices as read.',
-      jobLabel: 'Job complete', browserLabel: 'Document copied',
+      feedConnecting: 'Connecting', feedLive: 'Up to date', feedRetry: 'Retrying; list may be stale',
+      feedOffline: 'Offline; list may be stale', feedStopped: 'Updates unavailable', jobLabel: 'Job complete', browserLabel: 'Document copied',
       peerLabel: 'Paired notice', emptyLabel: 'No notifications', newLabel: 'New notification',
       soundOnLabel: 'On', soundOffLabel: 'Off', soundUnavailableLabel: 'Unavailable'},
     querySelector(sel) {
       return {'[data-copy-notice-list]': list, '[data-copy-notice-announcement]': status,
+        '[data-copy-feed-status]': feedStatus, '[data-copy-refresh-button]': refreshButton,
         '[data-copy-read-button]': readButton, '[data-copy-read-status]': readStatus,
         '[data-copy-read-token]': readToken,
         '[data-copy-notice-audio]': audioControls, '[data-copy-notice-sound-source]': sourceSelect,
@@ -86,7 +90,7 @@ function setup(initial = [], enableAudio = false) {
     pending.shift().resolve(response);
     await promise;
   };
-  return {list, status, readStatus, readButton, timers, pending, document, window, navigator, tick, start, answer,
+  return {list, status, readStatus, readButton, feedStatus, refreshButton, timers, pending, document, window, navigator, tick, start, answer,
     sounds, soundButton, soundStatus, audioControls, sourceSelect, testSound, closeCount: () => closed,
     advance: ms => { monotonic += ms; }};
 }
@@ -276,4 +280,49 @@ test('expired, legacy and slow paired notices remain visible but silent', async 
   assert.deepEqual(c.sounds, []);
   await c.answer(good(legacy, late, peer('d')), c.start(5000));
   assert.deepEqual(c.sounds, [660]);
+});
+
+test('the copy inbox reports stale data and lets the user recover without overlapping requests', async () => {
+  const c = setup();
+  assert.equal(c.feedStatus.textContent, 'Connecting');
+  assert.equal(c.refreshButton.hidden, false);
+  await c.answer(good(row), c.start(5000));
+  assert.equal(c.feedStatus.textContent, 'Up to date');
+
+  await c.answer({ok: false, status: 503}, c.start(5000));
+  assert.equal(c.feedStatus.textContent, 'Retrying; list may be stale');
+  assert.equal(c.list.rows[0].dataset.noticeId, eventId);
+  c.refreshButton.dispatchEvent(new Event('click'));
+  const recovery = c.start(0);
+  assert.equal(c.refreshButton.disabled, true);
+  c.refreshButton.dispatchEvent(new Event('click'));
+  assert.equal(c.pending.length, 1);
+  await c.answer(good(row), recovery);
+  assert.equal(c.feedStatus.textContent, 'Up to date');
+  assert.equal(c.refreshButton.disabled, false);
+  assert.ok([...c.timers.values()].some(timer => timer.delay === 5000));
+});
+
+test('offline notices remain visible and polling resumes only when connected and visible', async () => {
+  const initial = {dataset: {noticeId: eventId}};
+  const c = setup([initial]);
+  const waiting = c.start(5000);
+  c.navigator.onLine = false;
+  c.window.dispatchEvent(new Event('offline'));
+  assert.equal(c.pending[0].options.signal.aborted, true);
+  assert.equal(c.feedStatus.textContent, 'Offline; list may be stale');
+  assert.equal(c.refreshButton.disabled, true);
+  c.refreshButton.dispatchEvent(new Event('click'));
+  await c.answer(good(), waiting);
+  assert.equal(c.list.rows[0], initial);
+  assert.equal(c.timers.size, 0);
+
+  c.navigator.onLine = true;
+  c.window.dispatchEvent(new Event('online'));
+  assert.equal(c.feedStatus.textContent, 'Connecting');
+  await c.answer({ok: false, status: 403}, c.start(0));
+  assert.equal(c.feedStatus.textContent, 'Updates unavailable');
+  assert.equal(c.refreshButton.hidden, true);
+  c.refreshButton.dispatchEvent(new Event('click'));
+  assert.equal(c.timers.size, 0);
 });

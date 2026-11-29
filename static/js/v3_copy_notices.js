@@ -16,12 +16,25 @@
   const taskTemplate = pane.querySelector('[data-copy-task-template]');
   const readButton = pane.querySelector('[data-copy-read-button]');
   const readStatus = pane.querySelector('[data-copy-read-status]');
+  const feedStatus = pane.querySelector('[data-copy-feed-status]');
+  const refreshButton = pane.querySelector('[data-copy-refresh-button]');
   const token = pane.querySelector('[data-copy-read-token]')?.value;
   let marking;
   let timer;
   let controller;
   let stopped = false;
   let active = true;
+  let feedState = 'feedConnecting';
+
+  const updateFeed = () => {
+    const state = stopped ? 'feedStopped' : navigator.onLine === false ? 'feedOffline' : feedState;
+    const label = pane.dataset[state] || '';
+    if (feedStatus && feedStatus.textContent !== label) feedStatus.textContent = label;
+    if (refreshButton) {
+      refreshButton.hidden = stopped;
+      refreshButton.disabled = stopped || !active || document.hidden || navigator.onLine === false || Boolean(controller);
+    }
+  };
 
   const audioControls = pane.querySelector('[data-copy-notice-audio]');
   const sourceSelect = pane.querySelector('[data-copy-notice-sound-source]');
@@ -191,6 +204,7 @@
     const own = new AbortController();
     const requestStarted = performance.now();
     controller = own;
+    updateFeed();
     const requestTimeout = setTimeout(() => own.abort(), TIMEOUT);
     let delay = REFRESH;
     try {
@@ -201,6 +215,7 @@
       if (controller !== own) return;
       if (response.type === 'opaqueredirect' || [302, 401, 403, 404].includes(response.status)) {
         stopped = true;
+        updateFeed();
         disarm();
         if (audioControls) audioControls.hidden = true;
         render([], false);
@@ -211,6 +226,7 @@
       if (controller !== own) return;
       if (payload?.enabled === false) {
         stopped = true;
+        updateFeed();
         disarm();
         if (audioControls) audioControls.hidden = true;
         render([], false);
@@ -227,12 +243,15 @@
       if (!Array.isArray(read) || read.length > 10 || !read.every(id => rows.some(row => row.id === id)))
         throw new Error('copy notice receipt invalid');
       render(rows, true, new Set(read), requestStarted);
+      feedState = 'feedLive';
     } catch (_error) {
+      if (controller === own) feedState = 'feedRetry';
       delay = BACKOFF; // Keep the current list during transient failures.
     } finally {
       clearTimeout(requestTimeout);
       if (controller === own) {
         controller = undefined;
+        updateFeed();
         schedule(delay);
       }
     }
@@ -269,17 +288,27 @@
       schedule(0);
     }
   });
+  refreshButton?.addEventListener('click', () => {
+    if (!controller) schedule(0);
+  });
+  const resume = () => {
+    // A previously visible list may be old after sleep or reconnect.
+    if (!controller) feedState = 'feedConnecting';
+    updateFeed();
+    schedule(0);
+  };
   updateReadButton();
+  updateFeed();
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { disarm(); cancel(); }
-    else schedule(0);
+    if (document.hidden) { disarm(); cancel(); updateFeed(); }
+    else resume();
     updateReadButton();
   });
-  window.addEventListener('offline', () => { disarm(); cancel(); updateReadButton(); });
-  window.addEventListener('online', () => { updateReadButton(); schedule(0); });
-  window.addEventListener('pagehide', () => { active = false; disarm(); cancel(); });
+  window.addEventListener('offline', () => { disarm(); cancel(); updateReadButton(); updateFeed(); });
+  window.addEventListener('online', () => { updateReadButton(); resume(); });
+  window.addEventListener('pagehide', () => { active = false; disarm(); cancel(); updateFeed(); });
   window.addEventListener('pageshow', event => {
-    if (event.persisted) { active = true; schedule(0); }
+    if (event.persisted) { active = true; resume(); }
   });
   schedule(REFRESH);
 })();

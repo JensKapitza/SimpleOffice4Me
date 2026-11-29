@@ -28,6 +28,11 @@
            data-job-label="{{ 'Copy job completed' if g.language == 'en' else 'Kopierjob abgeschlossen' }}"
            data-peer-label="{{ 'Copy notice from a paired instance' if g.language == 'en' else 'Kopiermeldung einer gekoppelten Instanz' }}"
            data-empty-label="{{ 'No notifications yet.' if g.language == 'en' else 'Noch keine Meldungen.' }}"
+           data-feed-connecting="{{ 'Checking for updates…' if g.language == 'en' else 'Suche nach Aktualisierungen …' }}"
+           data-feed-live="{{ 'Notifications are up to date.' if g.language == 'en' else 'Meldungen sind aktuell.' }}"
+           data-feed-retry="{{ 'Could not check for updates. The list may be out of date.' if g.language == 'en' else 'Aktualisierung nicht möglich. Die Liste ist vielleicht nicht mehr aktuell.' }}"
+           data-feed-offline="{{ 'Offline. Showing the last available list.' if g.language == 'en' else 'Offline. Die zuletzt verfügbare Liste wird angezeigt.' }}"
+           data-feed-stopped="{{ 'Notifications cannot update in this session.' if g.language == 'en' else 'Meldungen können in dieser Sitzung nicht aktualisiert werden.' }}"
            data-new-label="{{ 'New copy notification.' if g.language == 'en' else 'Neue Kopiermeldung.' }}"
            data-sound-on-label="{{ 'Sound on for the selected notifications in this tab.' if g.language == 'en' else 'Ton für die ausgewählten Meldungen in diesem Tab an.' }}"
            data-sound-off-label="{{ 'Sound off.' if g.language == 'en' else 'Ton aus.' }}"
@@ -65,7 +70,11 @@
         {% endif %}
       </div>
       {% endfor %}
-      <p class="small text-secondary">{{ 'Updates while this page is open.' if g.language == 'en' else 'Die Meldungen aktualisieren sich, solange diese Seite geöffnet ist.' }}</p>
+      <p class="small text-secondary mb-1">{{ 'Updates automatically in this visible tab.' if g.language == 'en' else 'Meldungen aktualisieren sich automatisch in diesem sichtbaren Tab.' }}</p>
+      <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-refresh-button hidden>{{ 'Check for updates' if g.language == 'en' else 'Meldungen aktualisieren' }}</button>
+        <p class="small text-secondary mb-0" role="status" data-copy-feed-status></p>
+      </div>
       <fieldset class="mb-2" data-copy-notice-audio hidden>
         <legend class="h6">{{ 'Notification sound' if g.language == 'en' else 'Meldungston' }}</legend>
         <label class="form-label" for="copy-sound-source">{{ 'Play for' if g.language == 'en' else 'Ton für' }}</label>
