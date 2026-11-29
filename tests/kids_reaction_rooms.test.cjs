@@ -27,7 +27,7 @@ function mockElement() {
   };
 }
 
-function harness(token = "fictive-station-token", search = "") {
+function harness(token = "fictive-station-token", search = "", withUsb = false) {
   const elements = new Map();
   const get = (name) => {
     if (!elements.has(name)) elements.set(name, mockElement());
@@ -67,8 +67,28 @@ function harness(token = "fictive-station-token", search = "") {
     timer[1].fn();
     await drain();
   }
+  const chosen = [];
+  const board = { commands: [], status: null, event: null };
+  window.top = window;
+  window.isSecureContext = true;
+  class FakeSerial {
+    constructor(port, event, status) {
+      assert.equal(port, "explicit port");
+      board.event = event;
+      board.status = status;
+    }
+    async open() { board.status("ready"); }
+    arm(target) { board.commands.push({ arm: { ...target } }); }
+    off() { board.commands.push("stop"); }
+    async close() { board.commands.push("close"); }
+  }
   runInNewContext(script, {
-    document, window, AbortController, URLSearchParams, KidsReactionGame: { keyStation, elapsedMs: (start) => elapsedMs(start, now) },
+    document, window, AbortController, URLSearchParams,
+    navigator: withUsb ? { serial: { async requestPort(options) {
+      chosen.push(options); return "explicit port";
+    } } } : {},
+    KidsReactionUsb: withUsb ? { UsbStations: FakeSerial, PORT_FILTERS: [{ usbVendorId: 0x10c4 }] } : undefined,
+    KidsReactionGame: { keyStation, elapsedMs: (start) => elapsedMs(start, now) },
     performance: { now: () => now },
     async fetch(url, options) {
       calls.push({ url, body: JSON.parse(options.body), headers: options.headers, keepalive: options.keepalive });
@@ -87,7 +107,7 @@ function harness(token = "fictive-station-token", search = "") {
     assert.equal(get("code").value, "");
     assert.ok(get("keyboard").focused);
   }
-  return { get, calls, document, window, frames, snapshot, respond, cycle, join, clock: (ms) => { now += ms; } };
+  return { get, calls, document, window, frames, snapshot, respond, cycle, join, board, chosen, clock: (ms) => { now += ms; } };
 }
 
 test("only the assigned station receives the visible touch/key cue; valid local presses are sent exactly once", async () => {
@@ -208,4 +228,58 @@ test("shared room code from the URL is prefilled, invalid codes are ignored", as
   assert.equal(bad.get("code").value, "");
   const none = harness();
   assert.equal(none.get("code").value, "");
+});
+
+test("explicitly selected Pico submits its own time once, never browser arrival delay", async () => {
+  const h = harness("fictive-station-token", "", true);
+  h.get("usb").dispatch("click");
+  assert.equal(h.chosen.length, 0);
+  h.get("usb").dispatch("click", { isTrusted: true });
+  await drain();
+  assert.equal(h.chosen.length, 1);
+  await h.join();
+  const target = h.snapshot({ phase: "playing", target: { station: 2, ticket: 9, window: 7000 } });
+  h.respond(target);
+  h.respond(target);
+  await h.cycle();
+  assert.deepEqual(h.board.commands, [{ arm: { ticket: 9, id: 1, window: 7000 } }]);
+  assert.equal(h.calls.at(-1).body.action, "ack");
+  assert.equal(h.frames.length, 0);
+  h.get("touch").dispatch("click");
+  h.get("keyboard").dispatch("keydown", { key: "2" });
+  h.board.event({ type: "hit", id: 1, ticket: 9, ms: 173 });
+  h.board.event({ type: "target", id: 1, ticket: 8, window: 7000 });
+  assert.equal(h.calls.filter((call) => call.body.action === "press").length, 0);
+  h.board.event({ type: "target", id: 1, ticket: 9, window: 7000 });
+  assert.equal(h.get("touch").textContent, "Press the lit button");
+  assert.equal(h.get("touch").disabled, true);
+  h.clock(950);
+  h.respond(h.snapshot({ phase: "playing", target: { station: 1, ticket: 10, window: 7000 } }));
+  h.board.event({ type: "hit", id: 1, ticket: 9, ms: 173 });
+  h.board.event({ type: "hit", id: 1, ticket: 9, ms: 184 });
+  await drain();
+  assert.equal(h.calls.filter((call) => call.body.action === "press").length, 1);
+  assert.deepEqual(h.calls.at(-1).body, { action: "press", ticket: 9, ms: 173 });
+  assert.equal(h.calls.at(-1).headers["X-Reaction-Station"], "fictive-station-token");
+  assert.equal(h.board.commands.at(-1), "stop");
+});
+
+test("loss of connected Pico ends the current room, without switching to virtual input", async () => {
+  const h = harness("fictive-station-token", "", true);
+  h.get("usb").dispatch("click", { isTrusted: true });
+  await drain();
+  await h.join();
+  const target = h.snapshot({ phase: "playing", target: { station: 2, ticket: 3, window: 7000 } });
+  h.respond(target);
+  h.respond(target);
+  await h.cycle();
+  h.respond({ phase: "closed" });
+  h.board.status("lost");
+  h.board.event({ type: "hit", id: 1, ticket: 3, ms: 30 });
+  await drain();
+  assert.equal(h.calls.at(-1).body.action, "leave");
+  assert.equal(h.calls.filter((call) => call.body.action === "press").length, 0);
+  assert.equal(h.get("entry").hidden, false);
+  assert.equal(h.get("touch").disabled, true);
+  assert.equal(h.board.commands.at(-1), "close");
 });

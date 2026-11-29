@@ -20,6 +20,10 @@
   </div>
   {% else %}
   <section class="card card-body mb-3" data-room-entry>
+    <div class="mb-2">
+      <button type="button" class="btn btn-outline-secondary" data-room-usb hidden aria-describedby="reaction-room-usb-status">{{ 'Connect or disconnect a Pico (adult setup)' if en else 'Pico verbinden oder trennen (mit Erwachsenen)' }}</button>
+      <p id="reaction-room-usb-status" data-room-usb-status class="small" role="status"></p>
+    </div>
     <h2 class="h4">{{ 'Open or join a room' if en else 'Raum öffnen oder beitreten' }}</h2>
     <p>{{ 'Everyone signs in on their own browser and opens this page on the same SimpleOffice server. The host reads out the short code.' if en else 'Alle melden sich im eigenen Browser an und öffnen diese Seite auf demselben SimpleOffice-Server. Der Host liest den kurzen Code vor.' }}</p>
     {% if room_lan_url %}<p><a href="{{ room_lan_url }}">{{ 'Page for other devices' if en else 'Seite für weitere Geräte' }}</a></p>{% endif %}
@@ -65,13 +69,14 @@
     <h2 class="h4">{{ 'Shared results' if en else 'Gemeinsames Ergebnis' }}</h2>
     <p data-room-result></p>
     <ol data-room-times></ol>
-    <p class="small mb-0">{{ 'Reaction time is estimated locally in each browser. The devices are not time-synchronized. Results are temporary; reloading, switching away or disconnecting can stop the room.' if en else 'Die Reaktionszeit wird im jeweiligen Browser geschätzt. Die Geräte sind nicht zeitsynchronisiert. Ergebnisse sind vorübergehend; Neuladen, Tabwechsel oder eine unterbrochene Verbindung können den Raum beenden.' }}</p>
+    <p class="small mb-0">{{ 'Reaction time is measured locally by the button station or estimated by the browser. The devices are not time-synchronized. Results are temporary; reloading, switching away or disconnecting can stop the room.' if en else 'Die Tasterstation misst die Reaktionszeit lokal; im Browser wird sie geschätzt. Die Geräte sind nicht zeitsynchronisiert. Ergebnisse sind vorübergehend; Neuladen, Tabwechsel oder eine unterbrochene Verbindung können den Raum beenden.' }}</p>
   </section>
   <noscript><p>{{ 'JavaScript is required for this game.' if en else 'Für das Spiel ist JavaScript erforderlich.' }}</p></noscript>
   {% endif %}
 </main>
 {% if rooms_allowed %}
 <script defer src="{{ url_for('static', filename='js/kids_reaction_game.js', v=app_build.version) }}"></script>
+<script defer src="{{ url_for('static', filename='js/kids_reaction_usb.js', v=app_build.version) }}"></script>
 <script defer src="{{ url_for('static', filename='js/kids_reaction_rooms.js', v=app_build.version) }}"></script>
 {% endif %}
 {% endblock %}

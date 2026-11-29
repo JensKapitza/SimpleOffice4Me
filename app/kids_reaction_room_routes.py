@@ -55,13 +55,14 @@ def _room_network() -> bool:
     )
 
 
-def _response(value, status=200):
+def _response(value, status=200, *, local_serial=False):
     response = make_response(value, status)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    serial = "(self)" if local_serial else "()"
     response.headers["Permissions-Policy"] = (
-        "camera=(), microphone=(), geolocation=(), display-capture=(), serial=()"
+        f"camera=(), microphone=(), geolocation=(), display-capture=(), serial={serial}"
     )
     return response
 
@@ -77,7 +78,7 @@ def room_page():
             lan_url = origin.rstrip("/") + url_for("kids_reaction.rooms")
     return _response(render_template(
         "kids/reaction_rooms.html", kids_mode=True, rooms_allowed=allowed, room_lan_url=lan_url,
-    ))
+    ), local_serial=allowed)
 
 
 def _action():

@@ -36,6 +36,64 @@
   let pressed = false;
   let drawn = null;
   let lastCueAt = -Infinity;
+  const usbButton = element("usb");
+  const usbStatus = element("usb-status");
+  const usbApi = globalThis.KidsReactionUsb;
+  const canUsb = !!(usbButton && usbStatus && usbApi && window.top === window
+    && window.isSecureContext && navigator.serial?.requestPort);
+  let usbSession = null;
+
+  function closeUsb() {
+    const own = usbSession;
+    usbSession = null;
+    if (own?.board) void own.board.close();
+    if (canUsb) copy(usbStatus, text("On-screen controls ready.", "Bildschirmsteuerung bereit."));
+  }
+
+  function usbFailure(own) {
+    if (usbSession !== own) return;
+    closeUsb();
+    if (room || busy) retire(text("Pico disconnected. Room ended.", "Pico getrennt. Raum beendet."));
+    if (canUsb) copy(usbStatus, text("Pico unavailable. Select again or use on-screen controls.",
+      "Pico nicht verfügbar. Erneut wählen oder Bildschirmsteuerung nutzen."));
+  }
+
+  function boardEvent(own, event) {
+    if (usbSession !== own || !own.ready || document.hidden || !cue || cue.ticket !== event.ticket
+        || event.id !== 1 || room?.station !== cue.station) return;
+    if (event.type === "target") {
+      cue.boardAck = true;
+      copy(touch, text("Press the lit button", "Leuchtenden Taster drücken"));
+      copy(element("prompt"), touch.textContent);
+    } else if (event.type === "hit" && cue.boardAck) {
+      submitPress(event.ms);
+    } else if (event.type === "miss" && cue.boardAck) {
+      pressed = true;
+      copy(touch, text("Time is up", "Zeit abgelaufen"));
+    }
+  }
+
+  async function chooseUsb(event) {
+    if (!canUsb || !event.isTrusted || room || busy || document.hidden) return;
+    if (usbSession?.ready) { closeUsb(); return; }
+    if (usbSession) return;
+    const own = { ready: false, board: null };
+    usbSession = own;
+    copy(usbStatus, text("Connecting Pico…", "Pico wird verbunden …"));
+    try {
+      const port = await navigator.serial.requestPort({ filters: usbApi.PORT_FILTERS });
+      if (usbSession !== own || document.hidden) return;
+      own.board = new usbApi.UsbStations(port, (message) => boardEvent(own, message), (status) => {
+        if (usbSession !== own) return;
+        if (status !== "ready") { usbFailure(own); return; }
+        own.ready = true;
+        copy(usbStatus, text("Pico connected. Open or join a room.", "Pico verbunden. Raum öffnen oder beitreten."));
+      });
+      await own.board.open();
+    } catch {
+      usbFailure(own);
+    }
+  }
 
   const copy = (target, value) => {
     if (target.textContent !== value) target.textContent = value;
@@ -83,6 +141,7 @@
 
   function hideCue() {
     window.clearTimeout(cueTimer);
+    if (cue && usbSession?.ready) usbSession.board.off();
     cue = null;
     pressed = false;
     touch.disabled = true;
@@ -160,7 +219,7 @@
       cue = { ...target, now: null };
       wake("ack", { ticket: target.ticket });
     }
-    if (!cue || cue.now === null) copy(touch, `${text("Wait:", "Warte:")} ${text("Station", "Station")} ${room.station}`);
+    if (!cue || (cue.now === null && !cue.boardAck)) copy(touch, `${text("Wait:", "Warte:")} ${text("Station", "Station")} ${room.station}`);
     if (feedback) copy(notice, feedback);
     else if (lobby) copy(notice, text("Waiting in the room.", "Warten im Raum."));
     else if (room.phase === "change") copy(notice, text("Swap players. The host starts turn 2.", "Wechselt die Spieler. Der Host startet Durchgang 2."));
@@ -174,6 +233,12 @@
   function arm(ticket, currentEpoch) {
     const pendingCue = cue;
     if (!pendingCue || pendingCue.ticket !== ticket) return;
+    if (usbSession?.ready) {
+      // The physical board is always station 1 on the wire. The signed-in browser remains
+      // the assigned room station, and forwards the device's local interval unchanged.
+      usbSession.board.arm({ ticket, id: 1, window: pendingCue.window });
+      return;
+    }
     const paint = () => window.requestAnimationFrame(() => {
       if (currentEpoch !== epoch || document.hidden || !cue || cue !== pendingCue) return;
       const cueText = `${text("Touch me", "Berühre mich")} · ${text("Key", "Taste")} ${room.station}`;
@@ -209,6 +274,7 @@
     busy = false;
     drawn = null;
     hideCue();
+    closeUsb();
     window.clearTimeout(pollTimer);
     render(feedback);
     if (previousToken) void post(action, {}, previousToken, true).catch(() => {
@@ -272,15 +338,19 @@
     if (token && !queued) queued = [action, data];
   }
 
-  function press() {
-    if (document.hidden || !cue || cue.now === null || pressed || touch.disabled) return;
-    const ms = elapsedMs(cue.now);
-    if ((cue.window && ms >= cue.window) || ms > 120000) return;
+  function submitPress(ms) {
+    if (document.hidden || !cue || pressed || !Number.isInteger(ms) || ms < 0
+        || (cue.window && ms >= cue.window) || ms > 120000) return;
     pressed = true;
     touch.disabled = true;
     touch.dataset.active = "no";
     copy(touch, text("Pressed. Wait for the next station.", "Gedrückt. Warte auf die nächste Station."));
     wake("press", { ticket: cue.ticket, ms });
+  }
+
+  function press() {
+    if (usbSession || !cue || cue.now === null || touch.disabled) return;
+    submitPress(elapsedMs(cue.now));
   }
 
   try {
@@ -289,9 +359,16 @@
     if (CODE_PATTERN.test(code)) element("code").value = code;
   } catch (_ignored) { /* prefill is best-effort; manual entry always works */ }
 
-  element("host").addEventListener("click", () => wake("host"));
+  if (canUsb) {
+    usbButton.hidden = false;
+    usbButton.addEventListener("click", chooseUsb);
+  }
+  element("host").addEventListener("click", () => {
+    if (!usbSession || usbSession.ready) wake("host");
+  });
   element("join").addEventListener("submit", (event) => {
     event.preventDefault();
+    if (usbSession && !usbSession.ready) return;
     const input = element("code");
     const code = input.value.trim().toUpperCase();
     if (!CODE_PATTERN.test(code)) {
@@ -312,9 +389,13 @@
     press();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && (token || busy)) retire(languageError("disconnected"));
+    if (document.hidden) {
+      if (token || busy) retire(languageError("disconnected"));
+      else if (usbSession) closeUsb();
+    }
   });
   window.addEventListener("pagehide", () => {
     if (token || busy) retire(languageError("disconnected"));
+    else if (usbSession) closeUsb();
   });
 }());
