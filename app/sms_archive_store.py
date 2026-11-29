@@ -9,6 +9,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import unicodedata
 from time import time as _clock
 from pathlib import Path
 
@@ -28,6 +29,18 @@ _FIELDS = {"source", "provider_id", "date_ms", "direction", "address", "body"}
 _VERSION = 1
 _RANGE_VERSION = 2
 MANUAL_SOURCE = hashlib.sha256(b"simpleoffice-sms-manual-v1").hexdigest()[:32]
+
+_PHONE_FORMAT = re.compile(r"\+?[0-9 ()./\-\t\u00a0\u202f]+")
+_PHONE_SEPARATORS = str.maketrans("", "", " ()./-\t\u00a0\u202f+")
+
+
+def _search_text(value: str) -> str:
+    return unicodedata.normalize("NFC", value.casefold())
+
+
+def _phone_digits(value: str) -> str:
+    value = value.strip()
+    return value.translate(_PHONE_SEPARATORS) if _PHONE_FORMAT.fullmatch(value) else ""
 
 
 class ArchiveConflict(ValueError):
@@ -330,14 +343,20 @@ class SmsArchive:
         if (direction not in ("", "inbox", "sent") or type(first_ms) is not int or type(last_ms) is not int
                 or not 0 <= first_ms <= last_ms <= _MAX_DATE_MS):
             raise ValueError("Invalid SMS archive filters")
+        folded = _search_text(query)
+        digits = _phone_digits(query)
+        if len(digits) < 3:
+            digits = ""
         with self._connect() as db:
-            db.create_function("sms_casefold", 1, str.casefold, deterministic=True)
+            db.create_function("sms_search_text", 1, _search_text, deterministic=True)
+            db.create_function("sms_phone_digits", 1, _phone_digits, deterministic=True)
             rows = db.execute(
                 "SELECT source,provider_id,date_ms,direction,address,body,digest FROM archived_sms "
                 "WHERE owner=? AND date_ms BETWEEN ? AND ? AND (?='' OR direction=?) "
-                "AND (?='' OR instr(sms_casefold(address),?) OR instr(sms_casefold(body),?)) "
+                "AND (?='' OR instr(sms_search_text(address),?) OR instr(sms_search_text(body),?) "
+                "OR (?<>'' AND instr(sms_phone_digits(address),?))) "
                 "ORDER BY date_ms DESC, source, provider_id LIMIT ? OFFSET ?",
-                (self.owner, first_ms, last_ms, direction, direction, query, query.casefold(), query.casefold(), limit, offset),
+                (self.owner, first_ms, last_ms, direction, direction, folded, folded, folded, digits, digits, limit, offset),
             )
             return [self._checked(row) for row in rows]
 

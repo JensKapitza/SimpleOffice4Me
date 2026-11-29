@@ -109,6 +109,20 @@ class SmsArchiveRoutesTests(PublicHttpTestCase):
         self.assertEqual([self.first], SmsArchive(restored_root, "owner").page())
         self.assertEqual(2, len(SmsArchive(self.root, "owner").page()))
 
+    def test_archive_search_with_number_format_and_combining_characters_remains_private(self):
+        from tests.test_sms_archive_store import record
+        row = record(112, address="+49 (171) 555-0123", body="Nur hier: Gru\u0308ße aus Duisburg")
+        SmsArchive(self.root, "owner").append([row])
+        SmsArchive(self.root, "other").append([{**row, "body": "Private counterpart"}])
+        for query in ("+491715550123", "171 555 0123", "GRÜSSE"):
+            with self.subTest(query=query):
+                response = self.client.post(self.base, data={"query": query}, headers=self.csrf)
+                self.assertEqual(200, response.status_code)
+                self.assertEqual(b"", response.request.query_string)
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                self.assertIn("Nur hier:", response.get_data(as_text=True))
+                self.assertNotIn("Private counterpart", response.get_data(as_text=True))
+
     def test_direction_date_and_text_filters_stay_private_and_keep_pagination(self):
         from bs4 import BeautifulSoup
         base = int(datetime(2025, 6, 15, tzinfo=timezone.utc).timestamp()) * 1000
