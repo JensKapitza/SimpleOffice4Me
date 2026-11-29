@@ -282,7 +282,7 @@ class DataLoggerStore:
         with self.connect() as db:
             return db.execute(
                 """SELECT c.channel_id,c.unit,c.owner,m.source_id,m.config,m.enabled,m.interval_seconds,
-                          m.last_run_at,m.last_status,m.last_error_code,s.value,s.measured_at
+                          m.next_run_at,m.last_run_at,m.last_status,m.last_error_code,s.value,s.measured_at
                      FROM metric_channel c JOIN metric_source m ON m.channel_id=c.channel_id
                      LEFT JOIN metric_sample s ON s.sample_id=(
                         SELECT last.sample_id FROM metric_sample last

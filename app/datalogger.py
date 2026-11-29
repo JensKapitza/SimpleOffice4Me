@@ -11,6 +11,8 @@ from uuid import UUID
 
 from flask import Blueprint, Response, abort, current_app, flash, g, jsonify, make_response, redirect, render_template, request, url_for
 
+from simpleoffice_server_config import effective_server_settings
+
 from .access_control import is_admin
 from .auth import login_required
 from .datalogger_store import (
@@ -167,20 +169,22 @@ def authorize_android_motion():
 @login_required
 def serial_terminal():
     local = direct_loopback_request()
+    root = current_app.config["DOCUMENT_ROOT"]
+    admin = is_admin()
     channels = []
     if local:
         store = _store()
         username = g.user["username"]
-        admin = is_admin()
         channels = [row for row in store.channels_for(username, admin) if store.can_edit(row, username, admin)]
     try:
-        gateways = pico_status(_store(), g.user["username"], current_app.config["DOCUMENT_ROOT"])
+        gateways = pico_status(_store(), g.user["username"], root)
     except (OSError, sqlite3.Error, ValueError) as exc:
         current_app.logger.warning("Pico status unavailable: %s", type(exc).__name__)
         gateways = None
     response = make_response(render_template(
-        "datalogger/serial.html", serial_allowed=local, channels=channels, can_manage_settings=is_admin(),
+        "datalogger/serial.html", serial_allowed=local, channels=channels, can_manage_settings=admin,
         pico_gateways=gateways,
+        pico_autostart_enabled=effective_server_settings(root)["datalogger_enabled"] if admin else None,
     ))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -227,7 +231,7 @@ def setup_pico_example():
     except (OSError, sqlite3.Error) as exc:
         current_app.logger.warning("Pico setup failed: %s", type(exc).__name__)
         abort(503)
-    flash(f"{created} Pico-Kanäle angelegt. Der Datendienst beginnt mit der Messung."
+    flash(f"{created} Pico-Kanäle angelegt. Messwerte erscheinen nach der ersten Abfrage."
           if created else "Diese Pico-Kanäle sind schon eingerichtet und bleiben unverändert.", "success")
     return redirect(url_for("datalogger.serial_terminal", _anchor="pico-status"), code=303)
 

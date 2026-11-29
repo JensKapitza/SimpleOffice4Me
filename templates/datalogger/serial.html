@@ -62,7 +62,13 @@
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <fieldset>
         <legend class="h6">Pico-Gateway schnell einrichten</legend>
-        <p class="small">Zuerst die IP des Gateways in den <a href="{{ url_for('datalogger.settings') }}">Datenlogger-Einstellungen</a> erlauben. Das Formular legt private Messkanäle für <code>room_a</code> und <code>room_b</code> an. Der getrennte Datendienst fragt <code>/status</code> je Kanal im Minutentakt ab.</p>
+        <p class="small">Zuerst die IP des Gateways in den <a href="{{ url_for('datalogger.settings') }}">Datenlogger-Einstellungen</a> erlauben. Das Formular legt private Messkanäle für <code>room_a</code> und <code>room_b</code> an. Der laufende Datenloggerdienst fragt <code>/status</code> je Kanal ab.</p>
+        {% if not pico_autostart_enabled %}
+        <p class="alert alert-warning py-2" data-pico-worker-autostart="off">
+          Der automatische Start des Datenloggerdienstes ist deaktiviert. Die Kanäle können trotzdem angelegt werden. Messungen brauchen einen laufenden Dienst.
+          Prüfe die <a href="{{ url_for('admin_server.server_settings') }}#server-datalogger">Server-Einstellungen</a> oder eine gesetzte Startvorgabe. Änderungen gelten beim nächsten Start; ein separat gestarteter Dienst kann weiterhin messen.
+        </p>
+        {% endif %}
         <div class="d-flex flex-wrap gap-2 mb-2">
           <div class="mw-100">
             <label class="d-block">Gateway-IP <input class="form-control" name="gateway_ip" type="text" inputmode="decimal" placeholder="192.168.1.30" maxlength="15" required></label>
@@ -104,6 +110,7 @@
     {% endif %}
     {% set labels = {'paused': 'Quelle pausiert', 'blocked': 'Gateway-IP nicht freigegeben',
                      'pending': 'Wartet auf erste Messung', 'stale': 'Abfrage überfällig',
+                     'first_poll_overdue': ('First poll overdue' if g.language == 'en' else 'Erste Abfrage überfällig'),
                      'gateway_error': 'Gateway nicht abrufbar', 'missing': 'Knotenwert fehlt',
                      'invalid': 'Antwort nicht auswertbar', 'ok': 'Messwert empfangen',
                      'online': 'Knoten erreichbar', 'offline': 'Knoten nicht erreichbar'} %}
@@ -118,7 +125,9 @@
           {% for kind, metric in metrics|dictsort %}
             <tr data-pico-source-state="{{ metric.state }}">
               <th scope="row"><a href="{{ url_for('datalogger.channel', channel_id=metric.channel) }}">{{ node }} · {{ 'Verfügbarkeit' if kind == 'available' else 'Messwert' }}</a></th>
-              <td>{{ labels[metric.state] }}{% if metric.poll_time %}<br><time datetime="{{ metric.poll_time }}">{{ metric.poll_time|replace('T', ' ') }}</time>{% endif %}</td>
+              <td>{{ labels[metric.state] }}{% if metric.poll_time %}<br><time datetime="{{ metric.poll_time }}">{{ metric.poll_time|replace('T', ' ') }}</time>{% endif %}
+                {% if metric.state == 'first_poll_overdue' %}<br><span class="small">{{ 'No poll recorded yet. Check the data logger worker.' if g.language == 'en' else 'Noch keine Abfrage aufgezeichnet. Prüfe den Datenloggerdienst.' }}</span>{% endif %}
+              </td>
               <td>{% if metric.sample_time %}{{ metric.value }} {{ metric.unit }}<br><time datetime="{{ metric.sample_time }}">{{ metric.sample_time|replace('T', ' ') }}</time>{% else %}Noch kein Wert{% endif %}</td>
             </tr>
           {% endfor %}

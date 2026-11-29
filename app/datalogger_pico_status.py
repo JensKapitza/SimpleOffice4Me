@@ -18,10 +18,13 @@ def _observation(row, now, worker_tick, allowed):
         return "paused"
     if not allowed:
         return "blocked"
+    stale_after = timedelta(seconds=2 * max(row["interval_seconds"], worker_tick))
     if not when:
+        due = datetime.fromisoformat(row["next_run_at"]) if row["next_run_at"] else None
+        if due is not None and due.tzinfo is not None and now - due > stale_after:
+            return "first_poll_overdue"
         return "pending"
     observed = datetime.fromisoformat(when)
-    stale_after = timedelta(seconds=2 * max(row["interval_seconds"], worker_tick))
     if observed.tzinfo is None or now - observed > stale_after:
         return "stale"
     if row["last_status"] == "error":
