@@ -195,6 +195,7 @@
           <button class="btn btn-outline-secondary" type="submit" formaction="{{ url_for('library.export_books_calibre') }}">Calibre CSV/OPF</button>
           <label class="visually-hidden" for="calibre-import-file">Calibre-Archiv</label>
           <input class="form-control form-control-sm" id="calibre-import-file" type="file" accept=".zip,application/zip" aria-label="Calibre-Archiv auswählen">
+          <a class="btn btn-outline-secondary" href="{{ url_for('library.import_books_csv') }}">CSV importieren</a>
           <button class="btn btn-outline-secondary" id="import-calibre-books" type="button" data-url="{{ url_for('library.import_books_calibre') }}">Calibre importieren</button>
           <label class="visually-hidden" for="ris-import-file">RIS-Datei</label>
           <input class="form-control form-control-sm" id="ris-import-file" type="file" accept=".ris,application/x-research-info-systems,text/plain" aria-label="RIS-Datei auswählen">

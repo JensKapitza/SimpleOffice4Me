@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterable
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from heapq import nsmallest
@@ -14,6 +15,8 @@ from typing import Any
 from .document_store import CONTROL_DIR, atomic_json_write, utc_now
 from .file_lock import exclusive_file_lock
 from .revision_history import RevisionHistory
+
+_LIBRARY_IMPORT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 OBJECT_STATES = {"active", "inactive", "lost", "retired"}
 STOCK_ADJUST_REASONS = {"zaehlfehler", "schwund", "zugang", "korrektur"}
@@ -161,11 +164,16 @@ class ObjectStore:
         return item
 
     def create(self, values: dict[str, Any], actor: str) -> dict[str, Any]:
+        item = self._new_item(values, actor, str(uuid.uuid4()))
+        self._write(item, actor, "object_created")
+        return self.object(item["object_id"])
+
+    def _new_item(self, values: dict[str, Any], actor: str, object_id: str, sequence: int | None = None) -> dict[str, Any]:
         self._require(actor, values.get("name", ""), values.get("type", ""))
         expires_at = self._date(values.get("expires_at", ""))
         now = utc_now()
-        item = {
-            "object_id": str(uuid.uuid4()), "sequence_id": self._next_sequence(),
+        return {
+            "object_id": object_id, "sequence_id": self._next_sequence() if sequence is None else sequence,
             "name": str(values["name"]).strip(), "type": str(values["type"]).strip(),
             "status": self._status(values.get("status", "active")),
             "condition": self._condition(values.get("condition", "")),
@@ -180,8 +188,49 @@ class ObjectStore:
             "invoice": self._invoice_values(values), "document_ids": [], "notes": [],
             "created_at": now, "created_by": actor, "updated_at": now, "updated_by": actor,
         }
-        self._write(item, actor, "object_created")
-        return self.object(item["object_id"])
+
+    def _library_import_path(self, object_id: str) -> Path:
+        # Only importer-generated canonical UUIDs are permitted as filenames.
+        if not _LIBRARY_IMPORT_ID.fullmatch(object_id):
+            raise ValueError("invalid library import identity")
+        return self.directory / f"{object_id}.json"
+
+    def library_import_fingerprint(self, object_id: str, actor: str) -> str | None:
+        """Read only: unlike object(), this never migrates or initializes the store."""
+        path = self._library_import_path(object_id)
+        if not path.exists():
+            return None
+        item = self._read(path)
+        if item and item.get("created_by") == actor and item.get("type") == "book":
+            fingerprint = item.get("library_import_fingerprint", "")
+            if isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+                return fingerprint
+        return "collision"
+
+    def create_library_imports(
+        self, candidates: Iterable[tuple[str, str, dict[str, Any]]], actor: str, *, count: int,
+    ) -> Counter[str]:
+        """Create a validated import batch; a retry never rewrites an existing object."""
+        if not actor or type(count) is not int or count < 1:
+            raise ValueError("invalid library import batch")
+        sequences = iter(self._reserve_sequences(count))
+        outcomes: Counter[str] = Counter()
+        for object_id, fingerprint, values in candidates:
+            sequence = next(sequences, None)
+            if sequence is None or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+                raise ValueError("invalid library import batch entry")
+            path = self._library_import_path(object_id)
+            item = self._new_item({**values, "type": "book", "share_inventory": False}, actor, object_id, sequence)
+            item["library_import_fingerprint"] = fingerprint
+            with exclusive_file_lock(self.directory / ".objects-write.lock"):
+                current = self.library_import_fingerprint(object_id, actor)
+                if current is not None:
+                    outcomes["already_imported" if current == fingerprint else "changed_source_record"] += 1
+                    continue
+                atomic_json_write(path, item)
+                self.history.record("object_created", actor, "objects", object_id, self._without_import_fingerprint(item))
+                outcomes["created"] += 1
+        return outcomes
 
     def update(self, object_id: str, values: dict[str, Any], actor: str) -> dict[str, Any]:
         item = self.object(object_id)
@@ -256,10 +305,16 @@ class ObjectStore:
             invoice[key] = str(invoice[key] or "").strip()
         return invoice
 
+    @staticmethod
+    def _without_import_fingerprint(value: dict[str, Any]) -> dict[str, Any]:
+        item = dict(value)
+        item.pop("library_import_fingerprint", None)
+        return item
+
     @classmethod
     def _normalized_item(cls, value: dict[str, Any]) -> dict[str, Any]:
         """Supply the current read model for historical records without rewriting them."""
-        item = dict(value)
+        item = cls._without_import_fingerprint(value)
         for key in (
             "object_id", "name", "type", "description", "identifier", "location",
             "expires_at", "created_at", "created_by", "updated_at", "updated_by",
@@ -525,12 +580,16 @@ class ObjectStore:
         return None
 
     def _next_sequence(self) -> int:
+        return self._reserve_sequences(1).start
+
+    def _reserve_sequences(self, count: int) -> range:
         self.directory.mkdir(parents=True, exist_ok=True)
         with exclusive_file_lock(self.sequence_lock):
             state = self._read_sequence_state()
-            last = max(int(state.get("last", 0) or 0), self._max_existing_sequence()) + 1
+            first = max(int(state.get("last", 0) or 0), self._max_existing_sequence()) + 1
+            last = first + count - 1
             atomic_json_write(self.sequence_path, {"last": last, "updated_at": utc_now()})
-            return last
+            return range(first, last + 1)
 
     def _ensure_sequences(self) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -693,7 +752,13 @@ class ObjectStore:
     def _write(self, item: dict[str, Any], actor: str, action: str) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
         with exclusive_file_lock(self.directory / ".objects-write.lock"):
-            atomic_json_write(self.directory / f"{item['object_id']}.json", item)
+            path = self.directory / f"{item['object_id']}.json"
+            stored = item
+            if _LIBRARY_IMPORT_ID.fullmatch(item["object_id"]):
+                previous = self._read(path) or {}
+                if marker := previous.get("library_import_fingerprint"):
+                    stored = {**item, "library_import_fingerprint": marker}
+            atomic_json_write(path, stored)
             self.history.record(action, actor, "objects", item["object_id"], item)
 
     @staticmethod

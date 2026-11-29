@@ -9,8 +9,10 @@ from werkzeug.serving import make_server
 from app import app
 from app.federation_store import FederationStore
 from app.library.book_scan_shares import Shares
+from app.object_store import ObjectStore
 from tests import test_inventory_intake_browser as browser_fixture
 from tests.http_api_fixture import PublicHttpTestCase
+from tests.test_library_migration_csv import BOOKS
 from tools.smoke_book_scans import image_file
 
 
@@ -70,3 +72,47 @@ class BookScannerBrowserTests(PublicHttpTestCase):
             code = offer.get_attribute("data-book-offer")
             with app.app_context():
                 self.assertEqual(exact_pdf, Shares(root).read("scan-destination", code)[0])
+
+
+    def test_csv_mapping_preview_and_import_in_mobile_browser(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        root = app.config["DOCUMENT_ROOT"]
+        objects = ObjectStore(root)
+        before = list(objects.iter_owned_inventory("owner"))
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        origin = f"http://127.0.0.1:{server.server_port}"
+        with sync_playwright() as playwright, browser_fixture.InventoryIntakeBrowserTests._mobile_context(playwright) as context:
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/")
+                       else route.abort())
+            page.goto(origin + "/auth/login")
+            username = page.locator('input[name="username"]')
+            username.fill("owner")
+            page.locator('input[name="password"]').fill("test-only-api-password")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+            page.goto(origin + "/library", wait_until="domcontentloaded")
+            page.get_by_role("link", name="CSV importieren").click()
+            page.locator('input[name="file"]').set_input_files({
+                "name": "fixture.csv", "mimeType": "text/csv", "buffer": BOOKS,
+            })
+            page.get_by_role("button", name="Spalten lesen").click()
+            expect(page.locator("#library-csv-title")).to_have_value("printed_title")
+            page.get_by_role("button", name="Vorschau anzeigen").click()
+            expect(page.locator("[data-csv-rows] tr")).to_have_count(3)
+            expect(page.locator("[data-csv-rows]")).to_contain_text("Unser Atlas")
+            self.assertEqual(before, list(objects.iter_owned_inventory("owner")))
+
+            page.get_by_role("button", name="Import bestätigen").click()
+            expect(page.locator("[data-csv-status]")).to_have_text("3 angelegt")
+            self.assertEqual(len(before) + 3, len(list(objects.iter_owned_inventory("owner"))))
+            page.get_by_role("button", name="Vorschau anzeigen").click()
+            expect(page.locator("[data-csv-summary]")).to_have_text("3 bereits importiert")
+            page.goto(origin + "/library?q=Unser+Atlas")
+            expect(page.locator("main")).to_contain_text("Der Testatlas")

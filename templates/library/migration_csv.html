@@ -1,0 +1,74 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block title %}Bücher aus CSV importieren{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <a href="{{ url_for('library.index') }}">Zur Bibliothek</a>
+  <h1 class="h3 mt-2">Bücher aus CSV importieren</h1>
+  <p>Wähle deine UTF-8-CSV-Datei, ordne die Spalten zu und prüfe die Vorschau. Erst „Import bestätigen“ legt Bücher im bestehenden Bestand an.</p>
+  <p>Gleiche ISBNs dürfen zu verschiedenen Exemplaren gehören. Eine Kopie-ID ist hilfreich, aber nicht nötig. Namen und Regalcodes werden übernommen, ohne vorhandene Regale anzulegen oder zu verschieben.</p>
+  <form method="post" enctype="multipart/form-data" data-library-csv-import data-endpoint="{{ url_for('library.import_books_csv') }}" data-max-bytes="{{ max_bytes }}"
+        class="mb-3" autocomplete="off">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <label for="library-csv-file" class="form-label">CSV-Datei (bis 8 MiB)</label>
+    <input id="library-csv-file" name="file" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values"
+           class="form-control w-auto mb-2" required>
+    <label for="library-csv-delimiter" class="form-label">Trennzeichen</label>
+    <select id="library-csv-delimiter" name="delimiter" class="form-select w-auto mb-2">
+      <option value="comma">Komma (,)</option>
+      <option value="semicolon">Semikolon (;)</option>
+      <option value="tab">Tabulator</option>
+    </select>
+    <button type="button" class="btn btn-outline-primary mb-3" data-csv-headers disabled>Spalten lesen</button>
+
+    <fieldset data-csv-mapping hidden disabled>
+      <legend class="h5">Spalten zuordnen</legend>
+      <label for="library-csv-source" class="form-label">Name dieses Importbestands</label>
+      <input id="library-csv-source" name="source" value="buchbestand" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"
+             aria-describedby="library-csv-source-help" class="form-control w-auto" required>
+      <p id="library-csv-source-help" class="form-text">Nutze für Wiederholungen denselben Namen. Für einen anderen Bestand kannst du Buchstaben, Ziffern, Bindestriche, Unterstriche oder Punkte verwenden.</p>
+      <div class="row g-2 mb-3">
+      {% for field, label, examples in [
+           ('title', 'Titel (Pflichtfeld)', 'Titel|Title|printed_title'),
+           ('copy_key', 'Kopie-ID', 'Kopie-ID|ID|copy_key'),
+           ('handwritten_title', 'Handschriftlicher Titel', 'Handschriftlicher Titel|handwritten_title'),
+           ('isbn', 'ISBN', 'ISBN'),
+           ('authors', 'Autoren', 'Autoren|Autor|authors|author'),
+           ('publisher', 'Verlag', 'Verlag|publisher'),
+           ('year', 'Jahr', 'Jahr|year'),
+           ('language', 'Sprache', 'Sprache|language'),
+           ('genre', 'Genre', 'Genre'),
+           ('series', 'Reihe', 'Reihe|series'),
+           ('series_number', 'Band', 'Band|series_number'),
+           ('description', 'Beschreibung', 'Beschreibung|description'),
+           ('location', 'Standort', 'Standort|place|location'),
+           ('shelf_code', 'Regalcode', 'Regalcode|shelf_code')] %}
+        <div class="col-sm-6 col-lg-4">
+          <label for="library-csv-{{ field }}" class="form-label">{{ label }}</label>
+          <select id="library-csv-{{ field }}" data-csv-field="{{ field }}" data-csv-aliases="{{ examples }}"
+                  class="form-select"{% if field == 'title' %} required{% endif %}></select>
+        </div>
+      {% endfor %}
+      </div>
+      <button type="button" class="btn btn-primary" data-csv-preview>Vorschau anzeigen</button>
+    </fieldset>
+
+    <p data-csv-status role="status" class="my-3"></p>
+    <section data-csv-review hidden aria-labelledby="library-csv-review">
+      <h2 id="library-csv-review" class="h5">Vorschau – noch nichts gespeichert</h2>
+      <p data-csv-summary></p>
+      <p data-csv-limit hidden>Die Tabelle zeigt die ersten Datensätze und eine Auswahl problematischer Zeilen.</p>
+      <div class="table-responsive">
+        <table class="table table-sm">
+          <thead><tr><th scope="col">Zeile</th><th scope="col">Titel</th><th scope="col">Handschriftlich</th><th scope="col">ISBN</th><th scope="col">Standort / Regalcode</th><th scope="col">Ergebnis</th></tr></thead>
+          <tbody data-csv-rows></tbody>
+        </table>
+      </div>
+      <label data-csv-valid-box class="mb-2" hidden><input type="checkbox" data-csv-valid-only> Nur neue und gültige Zeilen importieren; alle anderen überspringen</label>
+      <div><button type="button" class="btn btn-primary" data-csv-commit disabled>Import bestätigen</button></div>
+    </section>
+  </form>
+  <noscript><p>Die Dateivorschau benötigt JavaScript. Ohne Vorschau wird nichts importiert.</p></noscript>
+</main>
+<script src="{{ url_for('static', filename='js/library_migration_csv.js') }}" defer></script>
+{% endblock %}
