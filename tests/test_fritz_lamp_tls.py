@@ -212,3 +212,10 @@ class TestLampTLS(unittest.TestCase):
         with self.assertRaises(GatewaySessionRejected):
             self.client().read_unit(PATH, session=SID, may_dispatch=lambda: True)
         self.assertEqual(self.server.requests, [("GET", PATH, None)])
+
+    def test_unexpected_login_document_stops_without_posting_credentials(self):
+        self.server.challenge_reply = b"<OtherResponse/>"
+        with self.assertRaises(GatewayError):
+            self.client().open_session("tester", "1example!", may_dispatch=lambda: True)
+        self.assertEqual(self.server.requests, [("GET", LOGIN, None)])
+        self.assertEqual(self.server.auth, [])

@@ -97,6 +97,7 @@ PERSISTENCE_COVERAGE = {
     "chat_status": "excluded:service health and delivery state",
     "chat_store": "pending-provider:chat messages require participant and attachment authorization",
     "datalogger_store": "pending-provider:telemetry requires source-level access control",
+    "fritz_lamp_attempts": "excluded:installation-local lamp action receipts must not be synchronized or restored across deployments",
     "fritzbox_contacts": "excluded:router sync credentials and unreviewed imported data",
     "gamification_organization": "excluded:organization scoring configuration",
     "gamification_rewards": "excluded:reward policy configuration",

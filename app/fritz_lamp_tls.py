@@ -10,9 +10,11 @@ import socket
 import ssl
 import threading
 import time
-import xml.etree.ElementTree as ET
-from urllib.parse import urlencode
 from collections.abc import Callable
+from urllib.parse import urlencode
+
+from defusedxml import ElementTree as SafeET
+from defusedxml.common import DefusedXmlException
 
 _PRIVATE = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _HOST = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.ASCII)
@@ -51,14 +53,12 @@ def _response(challenge: str, password: str) -> str:
     return f"{salt_b}${result.hex()}"
 
 
-def _session_xml(raw: bytes) -> ET.Element:
+def _session_xml(raw: bytes):
     # Router login XML has a fixed UTF-8 contract and uses no DTD or entities.
     try:
         decoded = raw.decode("utf-8")
-        if "<!" in decoded:
-            raise ValueError()
-        root = ET.fromstring(decoded)
-    except (UnicodeError, ValueError, ET.ParseError):
+        root = SafeET.fromstring(decoded, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    except (UnicodeError, ValueError, SafeET.ParseError, DefusedXmlException):
         raise GatewayError("gateway login response is invalid") from None
     if root.tag != "SessionInfo":
         raise GatewayError("gateway login response is invalid")
