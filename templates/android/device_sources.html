@@ -42,7 +42,9 @@
       {% endif %}
       {% for item in calendars %}
       <div data-managed-calendar-row>
-        <label class="d-block"><input class="form-check-input" type="checkbox" data-managed-calendar data-calendar-label="{{ item.name }}" value="{{ item.calendar_id }}"> {{ item.name }}</label>
+        <label class="d-block" for="managed-calendar-choice-{{ loop.index }}">
+          <input id="managed-calendar-choice-{{ loop.index }}" class="form-check-input" type="checkbox" data-managed-calendar data-calendar-label="{{ item.name }}" value="{{ item.calendar_id }}"> {{ item.name }}
+        </label>
       </div>
       {% endfor %}
     </fieldset>

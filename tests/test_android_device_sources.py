@@ -118,7 +118,14 @@ class AndroidDeviceSourceTests(PublicHttpTestCase):
                         chosen.nth(idx).uncheck()
                     expect(preview).to_be_disabled()
                     expect(status).to_contain_text(re.compile(r"Choose at least one|mindestens einen"))
-                    items = [page.get_by_label(f"Calendar fixture {idx}", exact=True) for idx in range(3)]
+                    items = [page.locator(f'[data-managed-calendar][data-calendar-label="Calendar fixture {idx}"]')
+                             for idx in range(3)]
+                    for item in items:
+                        expect(item).to_have_count(1)
+                        self.assertTrue(item.evaluate(
+                            "(control) => control.labels.length === 1 && "
+                            "control.labels[0].textContent.trim() === control.dataset.calendarLabel"
+                        ))
                     search = page.locator("#managed-calendar-filter")
                     search_status = page.locator("#managed-calendar-filter-status")
                     clear = page.locator("[data-managed-calendars-clear]")
