@@ -3,6 +3,7 @@ package de.simpleoffice4me.android;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.webkit.CookieManager;
 import android.webkit.WebView;
 import org.json.JSONObject;
@@ -57,6 +58,7 @@ final class AndroidMotionPage {
         if (kind == null || active != null) return;
         String cookie = CookieManager.getInstance().getCookie(URL);
         if (cookie == null || cookie.isEmpty()) {
+            trace("cookie_missing");
             publish(key, "blocked", null);
             return;
         }
@@ -66,9 +68,9 @@ final class AndroidMotionPage {
             checks.execute(() -> {
                 boolean ok = authorized(req);
                 main.post(() -> {
-                    if (!current(req)) return;
+                    if (!authorizedOnCurrentPage(req)) return;
                     if (!ok) { finish(req, "blocked", null); return; }
-                    capture.capture(kind, () -> current(req), result -> finish(req,
+                    capture.capture(kind, () -> authorizedOnCurrentPage(req), result -> finish(req,
                             result.status().name().toLowerCase(java.util.Locale.ROOT), result.sample()));
                 });
             });
@@ -94,8 +96,16 @@ final class AndroidMotionPage {
             try (var ignored = connection.getOutputStream()) {
                 // Empty preflight: no motion value goes to this route.
             }
-            return connection.getResponseCode() == 204;
+            int status = connection.getResponseCode();
+            trace(switch (status) {
+                case 204 -> "preflight_ok";
+                case 301, 302, 303, 307, 308 -> "preflight_redirect";
+                case 401, 403 -> "preflight_denied";
+                default -> "preflight_unexpected";
+            });
+            return status == 204;
         } catch (IOException | RuntimeException failure) {
+            trace("preflight_io");
             return false;
         } finally {
             if (connection != null) connection.disconnect();
@@ -108,13 +118,33 @@ final class AndroidMotionPage {
     }
 
     private boolean current(Request req) {
-        return active == req && current(req.nonce()) && req.cookie().equals(CookieManager.getInstance().getCookie(URL));
+        return active == req && current(req.nonce());
+    }
+
+    private boolean sameAuthorizedCookie(Request req) {
+        return req.cookie().equals(CookieManager.getInstance().getCookie(URL));
+    }
+
+    private boolean authorizedOnCurrentPage(Request req) {
+        if (!current(req)) return false;
+        if (sameAuthorizedCookie(req)) return true;
+        // Resolve the live page's pending UI without publishing data from the old session.
+        finish(req, "blocked", null);
+        return false;
     }
 
     private void finish(Request req, String status, AndroidMotionSample sample) {
         if (!current(req)) return;
+        boolean sameCookie = sameAuthorizedCookie(req);
         active = null;
-        publish(req.kind(), status, sample);
+        if (!sameCookie) trace("cookie_changed");
+        else if (sample != null) trace("sample_ready");
+        publish(req.kind(), sameCookie ? status : "blocked", sameCookie ? sample : null);
+    }
+
+    private static void trace(String reason) {
+        // Debug builds only. Every caller supplies a fixed code, never a cookie or sensor value.
+        if (BuildConfig.DEBUG) Log.d("SimpleOfficeMotion", reason);
     }
 
     private void publish(String key, String status, AndroidMotionSample sample) {

@@ -9,6 +9,7 @@
     <h2 id="motion-sensors" class="h5">Sensoren</h2>
     <input type="hidden" data-motion-csrf value="{{ csrf_token() }}">
     <p data-motion-status role="status" aria-live="polite">Die native Messung benötigt die Android-App.</p>
+    <a href="{{ url_for('datalogger.android_motion') }}" data-motion-reconnect hidden>Messseite neu laden</a>
     <div class="d-flex flex-wrap gap-2 mb-3">
       <button type="button" class="btn btn-outline-primary" data-motion-kind="acceleration" disabled>Beschleunigung (m/s², mit Schwerkraft)</button>
       <button type="button" class="btn btn-outline-primary" data-motion-kind="angular_speed" disabled>Drehgeschwindigkeit (rad/s)</button>

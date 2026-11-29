@@ -10,7 +10,9 @@
   const channel = form?.elements.namedItem('channel_id');
   const save = form?.querySelector('button[type="submit"]');
   const units = { acceleration: 'm/s²', angular_speed: 'rad/s' };
-  let binding, pending, preview;
+  const reconnect = root.querySelector('[data-motion-reconnect]');
+  const responseDeadlineMs = 9000;
+  let binding, pending, preview, responseTimer;
   const defaultText = status.textContent;
   const show = text => { status.textContent = text; };
   function resetValue() {
@@ -25,9 +27,15 @@
   function buttonsReady() {
     for (const b of buttons) b.disabled = !binding?.available[b.dataset.motionKind] || Boolean(pending);
   }
+  function finishPending() {
+    window.clearTimeout(responseTimer);
+    responseTimer = undefined;
+    pending = undefined;
+  }
   function clear() {
     binding = undefined;
-    pending = undefined;
+    finishPending();
+    reconnect.hidden = true;
     resetValue();
     buttonsReady();
     show(defaultText);
@@ -41,10 +49,17 @@
     pending = b.dataset.motionKind;
     buttonsReady();
     show('Einzelmessung wird gelesen …');
+    responseTimer = window.setTimeout(() => {
+      // Burn the old page binding. Late replies cannot be mistaken for a new
+      // reading; explicit reload obtains a fresh binding from the APK.
+      clear();
+      reconnect.hidden = false;
+      show('Keine Antwort von Android. Lade die Messseite neu.');
+    }, responseDeadlineMs);
     try {
       if (window.SimpleOfficeAndroid.requestMotion(binding.token, binding.nonce, pending, csrf) === 'pending') return;
     } catch (_unavailable) {}
-    pending = undefined;
+    finishPending();
     buttonsReady();
     show('Messung konnte nicht gestartet werden.');
   });
@@ -70,7 +85,7 @@
     clear,
     result(nonce, kind, outcome, value) {
       if (!binding || binding.nonce !== nonce || kind !== pending || document.hidden) return;
-      pending = undefined;
+      finishPending();
       buttonsReady();
       if (outcome !== 'captured' || typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
         show(outcome === 'blocked' ? 'Sitzung oder Berechtigung ist nicht mehr gültig.'

@@ -9,6 +9,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import unicodedata
 from time import time as _clock
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from .sqlite_utils import connect
 
 MAX_RECORDS = 50
 MAX_RANGE_RECORDS = 1000
+MAX_DEVICE_RECORDS = 1000
+MAX_DEVICE_TEXT_BYTES = 2 * 1024 * 1024
 MAX_BACKUP_BYTES = 6 * 1024 * 1024
 EXPORT_TTL = 300
 _EXPORTS_PER_OWNER = 8
@@ -27,9 +30,25 @@ _VERSION = 1
 _RANGE_VERSION = 2
 MANUAL_SOURCE = hashlib.sha256(b"simpleoffice-sms-manual-v1").hexdigest()[:32]
 
+_PHONE_FORMAT = re.compile(r"\+?[0-9 ()./\-\t\u00a0\u202f]+")
+_PHONE_SEPARATORS = str.maketrans("", "", " ()./-\t\u00a0\u202f+")
+
+
+def _search_text(value: str) -> str:
+    return unicodedata.normalize("NFC", value.casefold())
+
+
+def _phone_digits(value: str) -> str:
+    value = value.strip()
+    return value.translate(_PHONE_SEPARATORS) if _PHONE_FORMAT.fullmatch(value) else ""
+
 
 class ArchiveConflict(ValueError):
     """A source row was reused or changed. The earlier archive remains immutable."""
+
+
+class ArchivePreviewChanged(ValueError):
+    """The approved native source or archive state changed after preview."""
 
 
 class ArchiveIntegrityError(ValueError):
@@ -104,6 +123,23 @@ def _batch(records) -> list[dict]:
     if type(records) not in (list, tuple) or len(records) > MAX_RECORDS:
         raise ValueError("Select at most 50 SMS messages per operation")
     return [_message(record) for record in records]
+
+
+def _device_batch(records) -> list[dict]:
+    if type(records) is not list or len(records) > MAX_DEVICE_RECORDS:
+        raise ValueError("Too many device messages")
+    batch = [_message(record) for record in records]
+    sources = {row["source"] for row in batch}
+    if (len(sources) > 1 or MANUAL_SOURCE in sources
+            or len({row["provider_id"] for row in batch}) != len(batch)
+            or sum(len(row["body"].encode()) + len(row["address"].encode()) for row in batch)
+            > MAX_DEVICE_TEXT_BYTES):
+        raise ValueError("Invalid device archive batch")
+    return sorted(batch, key=lambda row: row["provider_id"])
+
+
+def _device_digest(batch: list[dict]) -> str:
+    return _digest(_canonical(batch))
 
 
 def _db_path(document_root: str | Path) -> Path:
@@ -239,7 +275,28 @@ class SmsArchive:
         """Write all or none; exact replays do not create duplicates."""
         return self._append_validated(_batch(records))
 
-    def _append_validated(self, records) -> int:
+    def preview_device_records(self, records) -> tuple[str, int]:
+        """Count a bounded native result without inserting or changing messages."""
+        batch = _device_batch(records)
+        with self._connect() as db:
+            db.execute("BEGIN")
+            added = 0
+            for row in batch:
+                previous = self._stored(db, row["source"], row["provider_id"])
+                if previous is None:
+                    added += 1
+                elif self._checked(previous) != row:
+                    raise ArchiveConflict("SMS source row differs from its earlier archive")
+        return _device_digest(batch), added
+
+    def append_device_records(self, records, *, expected_digest: str, expected_new: int) -> int:
+        """Atomically insert only the messages matching an approved preview."""
+        batch = _device_batch(records)
+        if not hmac.compare_digest(expected_digest, _device_digest(batch)):
+            raise ArchivePreviewChanged("SMS provider changed since preview")
+        return self._append_validated(batch, expected_new=expected_new)
+
+    def _append_validated(self, records, *, expected_new: int | None = None) -> int:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             added = 0
@@ -256,6 +313,8 @@ class SmsArchive:
                      now["address"], now["body"], _digest(_canonical(now))),
                 )
                 added += 1
+            if expected_new is not None and added != expected_new:
+                raise ArchivePreviewChanged("SMS archive changed since preview")
         return added
 
     def states(self, records) -> list[str]:
@@ -284,14 +343,20 @@ class SmsArchive:
         if (direction not in ("", "inbox", "sent") or type(first_ms) is not int or type(last_ms) is not int
                 or not 0 <= first_ms <= last_ms <= _MAX_DATE_MS):
             raise ValueError("Invalid SMS archive filters")
+        folded = _search_text(query)
+        digits = _phone_digits(query)
+        if len(digits) < 3:
+            digits = ""
         with self._connect() as db:
-            db.create_function("sms_casefold", 1, str.casefold, deterministic=True)
+            db.create_function("sms_search_text", 1, _search_text, deterministic=True)
+            db.create_function("sms_phone_digits", 1, _phone_digits, deterministic=True)
             rows = db.execute(
                 "SELECT source,provider_id,date_ms,direction,address,body,digest FROM archived_sms "
                 "WHERE owner=? AND date_ms BETWEEN ? AND ? AND (?='' OR direction=?) "
-                "AND (?='' OR instr(sms_casefold(address),?) OR instr(sms_casefold(body),?)) "
+                "AND (?='' OR instr(sms_search_text(address),?) OR instr(sms_search_text(body),?) "
+                "OR (?<>'' AND instr(sms_phone_digits(address),?))) "
                 "ORDER BY date_ms DESC, source, provider_id LIMIT ? OFFSET ?",
-                (self.owner, first_ms, last_ms, direction, direction, query, query.casefold(), query.casefold(), limit, offset),
+                (self.owner, first_ms, last_ms, direction, direction, folded, folded, folded, digits, digits, limit, offset),
             )
             return [self._checked(row) for row in rows]
 

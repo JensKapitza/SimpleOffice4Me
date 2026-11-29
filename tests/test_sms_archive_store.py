@@ -45,6 +45,21 @@ class SmsArchiveTests(unittest.TestCase):
         self.assertEqual([], reopened.page(query="Other person"))
         self.assertEqual([record(body="Other person")], other.page())
 
+    def test_filter_handles_formatted_numbers_and_canonical_unicode_without_changing_archive(self):
+        first = record(address="+49 (171) 555-0123", body="Gru\u0308ße aus Duisburg")
+        second = record(2, address="Shop555-0123", body="literal invoice %_")
+        self.archive.append([first, second])
+        before = self.archive.export([(SOURCE, 1), (SOURCE, 2)])
+        SmsArchive(self.root, "other").append([record(3, address="+491715550123", body="Private")])
+        self.assertEqual([first], self.archive.page(query="+49 171 555 0123"))
+        self.assertEqual([first], self.archive.page(query="5550123"))
+        self.assertEqual([first], self.archive.page(query="GRÜSSE"))
+        self.assertEqual([second], self.archive.page(query="%_"))
+        self.assertEqual([], self.archive.page(query="+49 171 555 0123", direction="sent"))
+        self.assertEqual([], self.archive.page(query="5550123", first_ms=first["date_ms"] + 1))
+        self.assertEqual([], self.archive.page(query="49 17, 1555"))
+        self.assertEqual(before, self.archive.export([(SOURCE, 1), (SOURCE, 2)]))
+
     def test_verified_backup_restores_into_independent_root_without_overwriting(self):
         self.archive.append([record(), record(2)])
         data = self.archive.export([(SOURCE, 1), (SOURCE, 1), (SOURCE, 2)])
