@@ -95,8 +95,9 @@ class JobStore:
               ON v3_job(state,available_at,priority DESC,created_at);
             CREATE INDEX IF NOT EXISTS ix_v3_job_updated
               ON v3_job(updated_at DESC,job_id);
-            CREATE INDEX IF NOT EXISTS ix_v3_job_principal_kind
-              ON v3_job(principal,kind,updated_at DESC,job_id DESC);
+            CREATE INDEX IF NOT EXISTS ix_v3_job_principal_kind_activity
+              ON v3_job(principal COLLATE BINARY,kind,updated_at);
+            DROP INDEX IF EXISTS ix_v3_job_principal_kind;
             """)
             columns = {str(row[1]) for row in db.execute("PRAGMA table_info(v3_job)")}
             if "progress_json" not in columns:
@@ -317,10 +318,12 @@ class JobStore:
         if not principal or not kind:
             return []
         size = max(1, min(100, int(limit)))
+        # updated_at has second precision. For ties, order by insertion, not random UUID.
+        # SQLite's rowid is used only within this query; the public job ID remains unchanged.
         with self._db() as db:
             rows = db.execute(
                 """SELECT * FROM v3_job WHERE principal=? COLLATE BINARY AND kind=?
-                   ORDER BY updated_at DESC, job_id DESC LIMIT ?""",
+                   ORDER BY updated_at DESC, rowid DESC LIMIT ?""",
                 (principal, kind, size),
             ).fetchall()
         return [self._record(row) for row in rows]

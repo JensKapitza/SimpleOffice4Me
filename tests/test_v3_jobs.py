@@ -2,6 +2,7 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 import unittest
+from uuid import UUID
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,6 +24,27 @@ class V3JobTests(unittest.TestCase):
         self.assertEqual(first.job_id,second.job_id)
         self.assertEqual({"x":1},second.payload)
         self.assertEqual(0,first.available_at)
+
+    def test_recent_jobs_preserve_latest_insert_at_the_same_second(self):
+        kind = "workflow.peer_notice"
+        identifiers = [UUID(int=value) for value in (30, 20, 10, 5, 1)]
+        with patch("app.v3_jobs.time") as clock, patch("app.v3_jobs.uuid") as uuid:
+            clock.time.return_value = 1_800_000_000
+            uuid.uuid4.side_effect = identifiers
+            oldest = self.store.enqueue(kind, {}, "alice", idempotency_key="oldest")
+            second = self.store.enqueue(kind, {}, "alice", idempotency_key="middle")
+            newest = self.store.enqueue(kind, {}, "alice", idempotency_key="newest")
+            self.store.enqueue(kind, {}, "bob", idempotency_key="other-owner")
+            self.store.enqueue("different.kind", {}, "alice", idempotency_key="other-kind")
+
+        self.assertEqual([newest.job_id, second.job_id], [
+            job.job_id for job in self.store.recent_for_principal("alice", kind, limit=2)
+        ])
+        self.store.cancel(oldest.job_id, now=1_800_000_001)
+        reopened = JobStore(self.root)
+        self.assertEqual([oldest.job_id, newest.job_id], [
+            job.job_id for job in reopened.recent_for_principal("alice", kind, limit=2)
+        ])
 
     def test_expired_running_lease_is_recovered(self):
         job=self.store.enqueue("test",{},"alice",idempotency_key="recover")
