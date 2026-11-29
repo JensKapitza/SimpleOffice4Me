@@ -102,8 +102,9 @@ bash tools/run_android_contacts_provider_acceptance.sh \
   emulator-5554
 ```
 
-Nur die drei `INSTRUMENTATION_RESULT`-Werte
-`simpleoffice_contacts_provider=pass`, `simpleoffice_contacts_bulk_resume=pass`
-und `simpleoffice_calendar_provider=pass` zusammen mit
+Nur die vier `INSTRUMENTATION_RESULT`-Werte
+`simpleoffice_contacts_provider=pass`, `simpleoffice_contacts_bulk_resume=pass`,
+`simpleoffice_contacts_birthday_clear=pass` und
+`simpleoffice_calendar_provider=pass` zusammen mit
 `INSTRUMENTATION_CODE: -1` gelten als bestanden. Der bisherige
 APK-Pakettest allein belegt keinen Android-Lauf.
