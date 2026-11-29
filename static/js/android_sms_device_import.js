@@ -52,6 +52,7 @@
   }
 
   function showBackup(receipt) {
+    if (!backup || !backupRange) return;
     const first = receipt?.from;
     const last = receipt?.through;
     const isDate = value => typeof value === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value);

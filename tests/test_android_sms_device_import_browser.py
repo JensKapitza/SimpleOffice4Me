@@ -1,12 +1,14 @@
 """Use the real archive view in Chromium with a stand-in for Android's port."""
 import importlib.util
 import os
+from pathlib import Path
 from threading import Thread
 import unittest
 
 from werkzeug.serving import make_server
 
 from app import app
+from app.sms_archive_store import SmsArchive
 from tests.http_api_fixture import PublicHttpTestCase
 
 
@@ -100,6 +102,13 @@ class AndroidDeviceSmsBrowserTests(PublicHttpTestCase):
                 button.click()
                 expect(commit).to_be_visible()
                 expect(backup).to_be_hidden()
+                # The stand-in only returns counters. Seed the persisted rows
+                # the real native bridge would write, plus a later decoy.
+                initial = {"source": "c" * 32, "provider_id": 1, "date_ms": 1750000001000,
+                           "direction": "inbox", "address": "Synthetic", "body": "Test SMS only"}
+                archive = SmsArchive(Path(app.config["DOCUMENT_ROOT"]), "owner")
+                archive.append([initial, {**initial, "provider_id": 2},
+                                {**initial, "provider_id": 3, "date_ms": initial["date_ms"] + 86400000}])
                 with page.expect_navigation(wait_until="domcontentloaded"):
                     commit.click()
                 expect(backup).to_be_hidden()  # No native channel on this document yet.
