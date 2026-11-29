@@ -796,20 +796,16 @@ def find_nfc_tag():
     uid = _canonical_nfc_uid(body["uid"].strip())
     if not uid:
         abort(400)
-    matches = []
-    limited = False
-    for item in _objects().objects():
-        stored = str(item.get("fields", {}).get("nfc_id", "")).strip()
-        if _canonical_nfc_uid(stored.split(" | ", 1)[0]) != uid:
-            continue
-        if len(matches) == 20:
-            limited = True
-            break
-        matches.append({
-            "object_id": item["object_id"], "name": item.get("name", "")[:160],
-            "display_id": item.get("display_id", ""), "location": item.get("location", "")[:160],
-        })
-    response = jsonify({"matches": matches, "limited": limited})
+    limit = 20
+    found = _objects().matching_custom_field(
+        "nfc_id", lambda stored: _canonical_nfc_uid(stored.split(" | ", 1)[0]) == uid,
+        limit=limit + 1,
+    )
+    matches = [{
+        "object_id": item["object_id"], "name": item.get("name", "")[:160],
+        "display_id": item.get("display_id", ""), "location": item.get("location", "")[:160],
+    } for item in found[:limit]]
+    response = jsonify({"matches": matches, "limited": len(found) > limit})
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response

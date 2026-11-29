@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from heapq import nsmallest
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +68,40 @@ class ObjectStore:
                 or needle in json.dumps(item, ensure_ascii=False).casefold()
             ]
         return sorted(objects, key=lambda item: (int(item.get("sequence_id", 0)), item.get("name", "").casefold()))
+
+    def matching_custom_field(
+        self, field: str, matches: Callable[[str], bool], *, limit: int,
+    ) -> list[dict[str, Any]]:
+        """Find a bounded, sequence-ordered selection without building the catalog."""
+        self._ensure_sequences()
+        highest = int(self._read_sequence_state().get("last", 0) or 0)
+
+        def candidates():
+            nonlocal highest
+            for path in self.directory.glob("*.json"):
+                if path.name == "sequence.json" or not (raw := self._read(path)):
+                    continue
+                sequence = max(0, int(raw.get("sequence_id", 0) or 0))
+                highest = max(highest, sequence)
+                fields = raw.get("fields")
+                if isinstance(fields, dict):
+                    # Use the same trimmed keys and last-value-wins rule as the read model.
+                    value = next((str(fields[key]).strip() for key in reversed(fields)
+                                  if str(key).strip() == field), "")
+                    if matches(value):
+                        yield raw
+
+        selected = nsmallest(limit, candidates(), key=lambda row: (
+            max(0, int(row.get("sequence_id", 0) or 0)),
+            str(row.get("name", "") or "").strip().casefold(),
+        ))
+        width = max(1, len(str(highest or 1)))
+        result = []
+        for raw in selected:
+            item = self._normalized_item(raw)
+            item["display_id"] = self.format_sequence(item["sequence_id"], width)
+            result.append(item)
+        return result
 
     def iter_objects(self):
         """Iterate catalog entries without loading the entire inventory."""

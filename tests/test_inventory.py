@@ -379,6 +379,35 @@ class InventoryFindRouteTests(PublicHttpTestCase):
             db.commit()
         self.assertEqual(403, restricted.post(path, headers=denied_csrf, json={"uid": "00AABBCD"}).status_code)
 
+    def test_nfc_finder_keeps_catalog_order_width_and_avoids_building_unrelated_items(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        legacy_uid = "04-aa:11-bb"
+        for index in range(23):
+            item = store.create({
+                "name": f"Tag {index:02}", "type": "object", "fields": f"nfc_id={legacy_uid}",
+            }, "owner")
+            # Historical imports can have padded keys and duplicate sequence IDs.
+            raw = store._read(store.directory / f"{item['object_id']}.json")
+            raw["sequence_id"] = 80 - index // 2
+            raw["fields"] = {"nfc_id": "deadbeef", "nfc_id ": legacy_uid + " | ignored"}
+            store._write(raw, "owner", "test")
+        for index in range(6):
+            item = store.create({"name": f"Other {index}", "type": "object"}, "owner")
+        raw = store._read(store.directory / f"{item['object_id']}.json")
+        raw["sequence_id"] = 1010
+        store._write(raw, "owner", "test")
+        expected = [item for item in store.objects() if item["name"].startswith("Tag ")][:20]
+        csrf = self._csrf_headers(self.client, "/inventory")
+        with (patch.object(ObjectStore, "_normalized_item", wraps=ObjectStore._normalized_item) as normalized,
+              patch.object(ObjectStore, "invoice_effective", side_effect=AssertionError("unneeded invoice expansion"))):
+            answer = self.client.post("/inventory/nfc-find", headers=csrf, json={"uid": "04:aa:11:bb"})
+        self.assertEqual(200, answer.status_code)
+        self.assertEqual(21, normalized.call_count)
+        self.assertEqual([row["object_id"] for row in expected], [row["object_id"] for row in answer.json["matches"]])
+        self.assertEqual([row["display_id"] for row in expected], [row["display_id"] for row in answer.json["matches"]])
+        self.assertTrue(all(len(row["display_id"]) == 4 for row in answer.json["matches"]))
+        self.assertTrue(answer.json["limited"])
+
 
 if __name__ == "__main__":
     unittest.main()
