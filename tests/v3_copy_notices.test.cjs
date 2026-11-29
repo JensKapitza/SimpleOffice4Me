@@ -17,7 +17,18 @@ function setup(initial = [], enableAudio = false) {
         : null;
     },
   });
-  const list = {rows: initial, querySelectorAll() { return this.rows; }, replaceChildren(...rows) { this.rows = rows; }};
+  const list = {
+    rows: [],
+    get children() { return this.rows; },
+    querySelectorAll() { return this.rows.filter(item => item.dataset.noticeId); },
+    insertBefore(row, next) {
+      this.rows = this.rows.filter(item => item !== row);
+      const index = next ? this.rows.indexOf(next) : this.rows.length;
+      this.rows.splice(index, 0, row);
+      row.remove = () => { this.rows = this.rows.filter(item => item !== row); };
+    },
+  };
+  for (const row of initial) list.insertBefore(row, null);
   const status = constructors();
   const readStatus = constructors();
   const feedStatus = constructors();
@@ -325,4 +336,21 @@ test('offline notices remain visible and polling resumes only when connected and
   assert.equal(c.refreshButton.hidden, true);
   c.refreshButton.dispatchEvent(new Event('click'));
   assert.equal(c.timers.size, 0);
+});
+
+test('new notices and read receipts preserve existing task rows; duplicate ids fail closed', async () => {
+  const c = setup();
+  await c.answer(good(row), c.start(5000));
+  const existing = c.list.rows[0];
+  const newer = {...row, id: 'b'.repeat(64)};
+  await c.answer(goodWithSeen([newer, row], [eventId]), c.start(5000));
+  assert.equal(c.list.rows[1], existing);
+  assert.equal(existing.dataset.noticeRead, '1');
+  assert.equal(existing.querySelector('[data-notice-read-label]').textContent, 'Read');
+  await c.answer(good(newer, newer), c.start(5000));
+  assert.equal(c.feedStatus.textContent, 'Retrying; list may be stale');
+  assert.equal(c.list.rows[1], existing);
+  await c.answer(good(newer), c.start(30000));
+  assert.equal(c.list.rows.length, 1);
+  assert.equal(c.list.rows[0].dataset.noticeId, newer.id);
 });

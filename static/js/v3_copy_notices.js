@@ -159,6 +159,27 @@
       timer = setTimeout(refresh, delay);
     }
   };
+  const setRead = (row, read) => {
+    row.dataset.noticeRead = read ? '1' : '0';
+    const label = row.querySelector('[data-notice-read-label]');
+    if (label) label.textContent = read ? pane.dataset.readLabel : pane.dataset.unreadLabel;
+  };
+  const reconcile = entries => {
+    const next = new Set(entries);
+    const focus = document.activeElement;
+    // Removing expired rows first keeps surviving rows in place as new notices
+    // are prepended. In particular, a polling refresh cannot drop task focus.
+    for (const child of Array.from(list.children)) {
+      if (!next.has(child)) child.remove();
+    }
+    for (const [index, entry] of entries.entries()) {
+      const current = list.children[index];
+      if (current !== entry) list.insertBefore(entry, current || null);
+    }
+    if (focus && focus !== document.activeElement && list.contains(focus)) {
+      focus.focus({preventScroll: true});
+    }
+  };
   const render = (rows, announce, read = new Set(), requestStarted = performance.now()) => {
     const ids = rows.map(item => item.id);
     const newRows = rows.filter(item => !visibleIds.includes(item.id) && !read.has(item.id));
@@ -167,7 +188,16 @@
       updateReadButton();
       return;
     }
+    const existing = new Map(Array.from(list.querySelectorAll('[data-notice-id]'),
+      row => [row.dataset.noticeId, row]));
     const entries = rows.map(item => {
+      const existingRow = existing.get(item.id);
+      if (existingRow) {
+        if ((existingRow.dataset.noticeRead === '1') !== read.has(item.id)) {
+          setRead(existingRow, read.has(item.id));
+        }
+        return existingRow;
+      }
       const li = document.createElement('li');
       const instant = document.createElement('time');
       li.dataset.noticeId = item.id;
@@ -191,7 +221,7 @@
       empty.textContent = pane.dataset.emptyLabel;
       entries.push(empty);
     }
-    list.replaceChildren(...entries);
+    reconcile(entries);
     visibleIds = ids;
     seenIds = read;
     updateReadButton();
@@ -238,7 +268,7 @@
         ['browser', 'job', 'peer'].includes(item.kind) && typeof item.at === 'string' && !Number.isNaN(Date.parse(item.at)) &&
         (item.alert_for_ms === undefined || (item.kind === 'peer' &&
           Number.isInteger(item.alert_for_ms) && item.alert_for_ms > 0 && item.alert_for_ms <= 20000))
-      ))) throw new Error('copy notice response invalid');
+      )) || new Set(rows.map(item => item.id)).size !== rows.length) throw new Error('copy notice response invalid');
       const read = payload.seen === undefined ? [] : payload.seen;
       if (!Array.isArray(read) || read.length > 10 || !read.every(id => rows.some(row => row.id === id)))
         throw new Error('copy notice receipt invalid');
@@ -272,9 +302,7 @@
       seenIds = new Set([...seenIds, ...ids]);
       for (const row of list.querySelectorAll('[data-notice-id]')) {
         if (!ids.includes(row.dataset.noticeId)) continue;
-        row.dataset.noticeRead = '1';
-        const label = row.querySelector('[data-notice-read-label]');
-        if (label) label.textContent = pane.dataset.readLabel;
+        setRead(row, true);
       }
       updateReadButton();
       if (readStatus) readStatus.textContent = pane.dataset.readOk;

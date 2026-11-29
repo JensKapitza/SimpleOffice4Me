@@ -177,8 +177,18 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
         self.assertEqual([], tasks.items("owner"))
         recorded, = ActivityStore(root).list(actor="owner", event_type=NOTICE)
         local_notice = page.locator(f'[data-copy-notice-list] [data-notice-id="{recorded.event_id}"]')
+        task_button = local_notice.locator('button[type="submit"]')
+        task_button.focus()
+        task_button.evaluate("button => { window.focusedTaskButton = button; }")
+        newest = ActivityStore(root).record(
+            PEER_NOTICE, "owner", event_id="d" * 64, source="synthetic.focus.smoke"
+        )
+        page.wait_for_selector(f'[data-notice-id="{newest.event_id}"]', timeout=12_000)
+        self.assertTrue(task_button.evaluate(
+            "button => window.focusedTaskButton === button && document.activeElement === button"
+        ))
         with page.expect_response(lambda response: response.url.endswith("/copy-notices/task")) as followup:
-            local_notice.locator('button[type="submit"]').click()
+            page.keyboard.press("Enter")
         self.assertEqual(303, followup.value.status)
         page.wait_for_url("**/tasks/#task-*")
         task, = tasks.items("owner")
