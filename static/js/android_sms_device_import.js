@@ -57,7 +57,9 @@
     const first = receipt?.from;
     const last = receipt?.through;
     const isDate = value => typeof value === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value);
-    const available = receipt?.added > 0 && isDate(first) && isDate(last) && first <= last;
+    const hasArchivedMessages = receipt?.state === "ok" ? receipt.added + receipt.already > 0
+      : receipt?.state === "preview" && receipt.added === 0 && receipt.already > 0;
+    const available = hasArchivedMessages && isDate(first) && isDate(last) && first <= last;
     backup.hidden = !available;
     backup.elements.namedItem("date_from").value = available ? first : "";
     backup.elements.namedItem("date_to").value = available ? last : "";
@@ -90,6 +92,9 @@
       const sourceHint = text("Nach Neuinstallation oder Handywechsel können bereits gesicherte SMS als neu erscheinen. Vergleiche den Zeitraum vor dem Archivieren.",
         "After reinstalling or switching phones, messages already backed up may appear new. Check the date range before archiving.");
       status.textContent = data.added > 0 ? `${count} ${sourceHint}` : count;
+      if (data.added === 0 && data.already > 0) {
+        showBackup({state: "preview", added: 0, already: data.already, from: from.value, through: through.value});
+      }
       return;
     }
     if (stage === "commit" && data?.state === "ok" && count) {
@@ -159,6 +164,7 @@
   discardButton?.addEventListener("click", (event) => {
     if (!event.isTrusted || pending || !preview) return;
     dropPreview();
+    showBackup();
     status.textContent = messages.cancelled;
     previewButton.focus();
   });

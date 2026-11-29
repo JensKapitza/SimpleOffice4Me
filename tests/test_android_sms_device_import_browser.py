@@ -145,6 +145,53 @@ class AndroidDeviceSmsBrowserTests(PublicHttpTestCase):
                 }""")
                 expect(section).to_be_visible()
                 expect(backup).to_be_hidden()
+
+                # A repeated import can go straight to reviewing the already
+                # archived range, without triggering any native commit.
+                page.reload()
+                page.evaluate("""() => {
+                    const channel = new MessageChannel();
+                    window.repeatedStages = [];
+                    channel.port1.onmessage = event => {
+                        const request = JSON.parse(event.data);
+                        window.repeatedStages.push(request.stage);
+                        channel.port1.postMessage(JSON.stringify({
+                            state: 'preview', preview: 'b'.repeat(32),
+                            added: 0, already: request.from === '2025-06-16' ? 0 : 2
+                        }));
+                    };
+                    window.postMessage('simpleoffice:sms-device-import', location.origin, [channel.port2]);
+                }""")
+                expect(section).to_be_visible()
+                section.locator("#sms-device-from").fill("2025-06-16")
+                section.locator("#sms-device-through").fill("2025-06-16")
+                button.click()
+                expect(status).to_contain_text("0 new messages, 0 already archived")
+                expect(backup).to_be_hidden()
+                section.locator("#sms-device-from").fill("2025-06-14")
+                section.locator("#sms-device-through").fill("")
+                button.click()
+                expect(status).to_contain_text("0 new messages, 2 already archived")
+                expect(backup).to_be_hidden()
+                section.locator("#sms-device-through").fill("2025-06-15")
+                button.click()
+                expect(backup).to_be_visible()
+                expect(commit).to_be_hidden()
+                discard.click()
+                expect(backup).to_be_hidden()
+                button.click()
+                expect(backup).to_be_visible()
+                section.locator("#sms-device-through").fill("2025-06-16")
+                expect(backup).to_be_hidden()
+                section.locator("#sms-device-through").fill("2025-06-15")
+                button.click()
+                expect(backup).to_be_visible()
+                self.assertEqual(["preview"] * 5, page.evaluate("window.repeatedStages"))
+                with page.expect_response(lambda response: response.url.endswith("/communication/sms/backup-range")
+                                          and response.request.method == "POST") as repeated:
+                    backup.locator('button[type="submit"]').click()
+                self.assertEqual(200, repeated.value.status)
+                expect(page.locator("[data-sms-range-count]")).to_have_text("2")
             finally:
                 browser.close()
                 server.shutdown()

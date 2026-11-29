@@ -97,11 +97,20 @@ def run(device, opt_in_apk):
         page.get_by_role("link", name=re.compile("Back to SMS archive|Zurück zum SMS-Archiv")).click()
         expect(importer).to_be_visible(timeout=20_000)
         expect(backup).to_be_hidden()
+        importer.locator("#sms-device-from").fill("2020-01-01")
+        importer.locator("#sms-device-through").fill("2099-12-31")
         button.click()
         native_confirm(device)
         expect(status).to_contain_text(re.compile(r"0 (new messages|neue SMS)"), timeout=35_000)
         expect(commit).to_be_hidden()
         expect(row).to_have_count(1)
+        expect(backup).to_be_visible()
+        with page.expect_response(lambda response: response.url.endswith("/communication/sms/backup-range")
+                                  and response.request.method == "POST") as repeated_backup:
+            backup.locator('button[type="submit"]').click()
+        assert repeated_backup.value.status == 200, "Repeated import did not offer a read-only archive preview"
+        expect(page.locator("[data-sms-range-count]")).to_have_text("2")
+        print("simpleoffice_android_sms_repeat_backup_preview=pass", flush=True)
     device.adb("shell", "am", "force-stop", APP)
     with archive_page(device) as page:
         rows = page.locator(ROWS)
