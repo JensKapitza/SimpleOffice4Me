@@ -16,6 +16,8 @@ from tests.test_library_migration_csv import BOOKS, MAPPING
 
 class LibraryMigrationHttpTests(unittest.TestCase):
     PATH = "/library/import/books.csv"
+    CSRF = "copy-csv-test-session-token-1234567890"
+    OTHER_CSRF = "other-csv-test-session-token-1234567890"
 
     def setUp(self):
         location = TemporaryDirectory()
@@ -41,13 +43,13 @@ class LibraryMigrationHttpTests(unittest.TestCase):
         self.client = self._session()
         self.objects = ObjectStore(self.root)
 
-    def _session(self, token="copy-csv-test", admin=True):
+    def _session(self, token=CSRF, admin=True):
         client = self.app.test_client()
         with client.session_transaction() as state:
             state.update(username="admin", admin=admin, _csrf_token=token)
         return client
 
-    def _post(self, action, *, content=BOOKS, client=None, csrf="copy-csv-test", **overrides):
+    def _post(self, action, *, content=BOOKS, client=None, csrf=CSRF, **overrides):
         data = {"action": action, "delimiter": "comma", "source": "books", "mapping": json.dumps(MAPPING),
                 "file": (io.BytesIO(content), "books.csv"), **overrides}
         if csrf:
@@ -88,13 +90,14 @@ class LibraryMigrationHttpTests(unittest.TestCase):
             {"content": BOOKS + b"\n"},
             {"mapping": json.dumps({**MAPPING, "title": "handwritten_title"})},
             {"source": "other-books"},
-            {"client": self._session("other-session"), "csrf": "other-session"},
+            {"client": self._session(self.OTHER_CSRF), "csrf": self.OTHER_CSRF},
             {"preview_token": token + "bad"},
         ):
             with self.subTest(changed=tuple(opts)):
                 arguments = {"preview_token": token, "confirm": "1", **opts}
                 response = self._post("commit", **arguments)
-                self.assertEqual((409, "preview_required"), (response.status_code, response.get_json()["error"]))
+                self.assertEqual(409, response.status_code)
+                self.assertEqual("preview_required", response.get_json()["error"])
         self.assertFalse(self.objects.directory.exists())
 
     def test_admin_role_and_csrf_required_before_processing(self):
@@ -112,7 +115,8 @@ class LibraryMigrationHttpTests(unittest.TestCase):
         self.assertEqual(2, preview["summary"]["conflicting_source_key"])
         token = preview["token"]
         response = self._post("commit", content=dataset, preview_token=token, confirm="1")
-        self.assertEqual((400, "confirm_valid_only"), (response.status_code, response.get_json()["error"]))
+        self.assertEqual(400, response.status_code)
+        self.assertEqual("confirm_valid_only", response.get_json()["error"])
         self.assertEqual(0, len(list(self.objects.iter_owned_inventory("admin"))))
         accepted = self._post("commit", content=dataset, preview_token=token, confirm="1", valid_only="1")
         self.assertEqual((200, 2), (accepted.status_code, accepted.get_json()["summary"]["created"]))
