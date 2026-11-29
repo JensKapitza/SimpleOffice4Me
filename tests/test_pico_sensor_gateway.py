@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -47,6 +49,45 @@ class PicoSensorGatewayTest(unittest.TestCase):
         endpoint = LocalEndpoint(handler, allowed, port)
         self.addCleanup(endpoint.close)
         return endpoint
+
+    def test_worker_does_not_contact_queued_gateway_after_source_is_disabled(self):
+        contacted = []
+        def queued_reply(_):
+            contacted.append("queued")
+            return 200, {"sample": 9}
+
+        queued = self.endpoint(queued_reply)
+        with tempfile.TemporaryDirectory() as root:
+            store = DataLoggerStore(root)
+            first_channel = store.create_channel("First", "owner")
+            queued_channel = store.create_channel("Queued", "owner")
+
+            def first_reply(_):
+                store.set_source_enabled(queued_source, "owner", False)
+                return 200, {"sample": 8}
+
+            first = self.endpoint(first_reply)
+            for (channel, endpoint, due) in (
+                (first_channel, first, "2025-01-01T00:00:00+00:00"),
+                (queued_channel, queued, "2025-01-01T00:00:01+00:00"),
+            ):
+                with patch("app.datalogger_store.utc_now", return_value=due):
+                    queued_source = store.add_source(
+                        channel, "owner", "http_json", "Gateway",
+                        {"url": f"http://127.0.0.1:{endpoint.port}/status", "json_path": "sample"},
+                    )
+
+            command = [sys.executable, "-m", "tools.datalogger_worker", "--root", root, "--once"]
+            subprocess.run(command, check=True, timeout=20)
+            self.assertEqual([8], [item["value"] for item in store.samples(first_channel)])
+            self.assertEqual([], contacted)
+            self.assertEqual([], store.samples(queued_channel))
+            self.assertEqual(0, store.sources(queued_channel)[0]["enabled"])
+
+            store.set_source_enabled(queued_source, "owner", True)
+            subprocess.run(command, check=True, timeout=20)
+            self.assertEqual(["queued"], contacted)
+            self.assertEqual([9], [item["value"] for item in store.samples(queued_channel)])
 
     def test_two_nodes_gateway_and_real_datalogger_worker_over_tcp(self):
         a = self.endpoint(wire.sensor_handler("room_a", lambda: 21.5))

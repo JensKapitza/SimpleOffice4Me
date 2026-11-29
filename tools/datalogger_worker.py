@@ -24,6 +24,10 @@ def run(root, once=False):
     store = DataLoggerStore(root)
     while running:
         for source in store.due_sources():
+            if not running:
+                break
+            if not store.poll_is_current(source):
+                continue
             try:
                 config = json.loads(source["config"])
                 value = collect(source["kind"], config, root)
@@ -35,7 +39,7 @@ def run(root, once=False):
                 store.complete_poll(source, error_code=exc.code)
             except Exception:
                 store.complete_poll(source, error_code="internal_error")
-        if once: break
+        if once or not running: break
         time.sleep(store.poll_interval_seconds())
 
 

@@ -473,15 +473,24 @@ class DataLoggerStore:
         with self.connect() as db:
             return db.execute("SELECT * FROM metric_source WHERE enabled=1 AND (next_run_at IS NULL OR next_run_at<=?) ORDER BY next_run_at LIMIT ?", (utc_now(), limit)).fetchall()
 
+    @staticmethod
+    def _current_poll(db, scheduled):
+        return db.execute(
+            """SELECT * FROM metric_source WHERE source_id=? AND enabled=1
+               AND poll_generation=? AND next_run_at IS ?""",
+            (scheduled["source_id"], scheduled["poll_generation"], scheduled["next_run_at"]),
+        ).fetchone()
+
+    def poll_is_current(self, scheduled):
+        """Check snapshots again before dispatch, without holding a lock during I/O."""
+        with self.connect() as db:
+            return self._current_poll(db, scheduled) is not None
+
     def complete_poll(self, scheduled, *, value=None, error_code=""):
         """Commit the result only for the enabled source and unchanged scheduled poll."""
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            source = db.execute(
-                """SELECT * FROM metric_source WHERE source_id=? AND enabled=1
-                   AND poll_generation=? AND next_run_at IS ?""",
-                (scheduled["source_id"], scheduled["poll_generation"], scheduled["next_run_at"]),
-            ).fetchone()
+            source = self._current_poll(db, scheduled)
             if source is None:
                 return False
             if not error_code:
