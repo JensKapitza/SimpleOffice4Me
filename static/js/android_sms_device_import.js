@@ -5,6 +5,7 @@
   const section = document.getElementById("sms-device-import");
   const previewButton = document.getElementById("sms-device-preview");
   const commitButton = document.getElementById("sms-device-commit");
+  const discardButton = document.getElementById("sms-device-discard");
   const from = document.getElementById("sms-device-from");
   const through = document.getElementById("sms-device-through");
   const status = document.getElementById("sms-device-status");
@@ -66,12 +67,14 @@
   function dropPreview() {
     preview = "";
     commitButton.hidden = true;
+    if (discardButton) discardButton.hidden = true;
   }
 
   function setPending(stage) {
     pending = stage;
     const disabled = Boolean(stage);
     previewButton.disabled = commitButton.disabled = from.disabled = through.disabled = disabled;
+    if (discardButton) discardButton.disabled = disabled;
   }
 
   function finish(data) {
@@ -83,7 +86,10 @@
     if (stage === "preview" && data?.state === "preview" && count && /^[a-f0-9]{32}$/.test(data.preview)) {
       preview = data.preview;
       commitButton.hidden = data.added === 0;
-      status.textContent = count;
+      if (discardButton) discardButton.hidden = false;
+      const sourceHint = text("Nach Neuinstallation oder Handywechsel können bereits gesicherte SMS als neu erscheinen. Vergleiche den Zeitraum vor dem Archivieren.",
+        "After reinstalling or switching phones, messages already backed up may appear new. Check the date range before archiving.");
+      status.textContent = data.added > 0 ? `${count} ${sourceHint}` : count;
       return;
     }
     if (stage === "commit" && data?.state === "ok" && count) {
@@ -148,6 +154,13 @@
     } catch {
       finish({state: "unavailable"});
     }
+  });
+
+  discardButton?.addEventListener("click", (event) => {
+    if (!event.isTrusted || pending || !preview) return;
+    dropPreview();
+    status.textContent = messages.cancelled;
+    previewButton.focus();
   });
 
   for (const date of [from, through]) {
