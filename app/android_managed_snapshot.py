@@ -29,12 +29,17 @@ def principal_id(user):
     return hmac.digest(key, identity, "sha256").hex()
 
 
-def contact_rows(root, actor, *, limit=MAX_ROWS):
+def contact_rows(root, actor, *, limit=MAX_ROWS, birthdays_only=False):
     store = ContactStore(root)
     allowed = store.vcard_export_fields()
+    if birthdays_only and "birthday" not in allowed:
+        return []
     result = []
     for item in store.contacts(actor):
         values = item["fields"]
+        birthday = normal_birthday(values.get("birthday", "")) if "birthday" in allowed else ""
+        if birthdays_only and not birthday:
+            continue
         name = str(values.get("display_name", ""))[:250] if "display_name" in allowed else ""
         first = str(values.get("first_name", ""))[:120] if "name" in allowed else ""
         last = str(values.get("last_name", ""))[:120] if "name" in allowed else ""
@@ -44,7 +49,7 @@ def contact_rows(root, actor, *, limit=MAX_ROWS):
                        "first_name": first, "last_name": last,
                        "phone": str(values.get("phone", ""))[:256] if "phone" in allowed else "",
                        "email": str(values.get("email", ""))[:320] if "email" in allowed else "",
-                       "birthday": normal_birthday(values.get("birthday", "")) if "birthday" in allowed else ""})
+                       "birthday": birthday})
         if len(result) > limit:
             raise OverflowError("too many contact rows")
     return result
@@ -114,13 +119,11 @@ def event_rows(calendar, event):
                "cancelled": item.get("status") == "cancelled"}
 
 
-def _birthday_rows(root, actor, contact_limit):
-    projected = contact_rows(root, actor, limit=contact_limit)
+def _birthday_rows(root, actor, limit):
+    projected = contact_rows(root, actor, limit=limit, birthdays_only=True)
     warnings = birthday_warning_ids([{"contact_id": row["id"], "fields": row} for row in projected])
     for row in projected:
         birthday = row["birthday"]
-        if not birthday:
-            continue
         # 2000 anchors yearly recurrence (including Feb 29) but is not a birth year.
         base = "2000-" + birthday[-5:]
         warning = row["id"] in warnings

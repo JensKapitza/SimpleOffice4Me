@@ -4,7 +4,8 @@ from app import app
 from app.calendar_collections import CalendarCollections
 from app.caldav import _parse_ics
 from app.contact_birthdays import birthday_conflict, conflicting_birthdays
-from app.contact_store import ContactStore
+from app.contact_store import ContactStore, VCARD_EXPORT_CONFIG_KEY
+from app.document_store import atomic_json_write
 from tests import test_android_device_sources as fixture
 
 APK, ORIGIN, PAGE = fixture.APK, fixture.ORIGIN, fixture.PAGE
@@ -210,3 +211,42 @@ class AndroidManagedSnapshotTests(fixture.AndroidDeviceSourceTests):
         self.assertEqual("FREQ=YEARLY", row["rrule"])
         self.assertEqual("2000-02-29", datetime.fromtimestamp(row["start_ms"] / 1000, timezone.utc).date().isoformat())
         self.assertIsNone(last.get_json()["next_offset"])
+
+    def test_large_address_book_does_not_block_small_birthday_calendar(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        plain = store.upsert({"display_name": "A contact without a date"}, "owner", "plain")
+        birthday = store.upsert({"display_name": "Own birthday", "birthday": "--02-29",
+                                 "email": "shared@example.test"}, "owner", "birthday")
+        private = store.upsert({"display_name": "Private birthday", "birthday": "--02-28",
+                                "email": "shared@example.test"}, "other", "private")
+        atomic_json_write(store.contacts_path, {"contacts": [
+            {**plain, "contact_id": f"plain-{n:04}"} for n in range(1001)
+        ] + [birthday, private]})
+
+        self.assertEqual(413, self._contact_page().status_code)
+        selected = ["simpleoffice:birthdays"]
+        for response in (self.snapshot("calendar", selected), self._calendar_page(selected)):
+            self.assertEqual(200, response.status_code)
+            row, = response.get_json()["rows"]
+            self.assertEqual("Geburtstag: Own birthday", row["title"])
+            self.assertEqual("FREQ=YEARLY", row["rrule"])
+            self.assertNotIn("email", row)
+
+        schema = store.schema()
+        aliases = dict(schema["aliases"])
+        aliases[VCARD_EXPORT_CONFIG_KEY] = sorted(store.vcard_export_fields() - {"birthday"})
+        store.save_schema(schema["required"], aliases, "owner")
+        withheld = self._calendar_page(selected)
+        self.assertEqual(200, withheld.status_code)
+        self.assertEqual([], withheld.get_json()["rows"])
+        self.assertEqual("--02-29", store.get("birthday", "owner")["fields"]["birthday"])
+
+    def test_birthday_calendar_still_rejects_too_many_actual_events(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        entry = store.upsert({"display_name": "Own birthday", "birthday": "--02-29"}, "owner", "birthday")
+        atomic_json_write(store.contacts_path, {"contacts": [
+            {**entry, "contact_id": f"birthday-{n:04}"} for n in range(1001)
+        ]})
+        selected = ["simpleoffice:birthdays"]
+        self.assertEqual(413, self.snapshot("calendar", selected).status_code)
+        self.assertEqual(413, self._calendar_page(selected).status_code)

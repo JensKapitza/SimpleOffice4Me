@@ -59,6 +59,8 @@ oder Rechte beim Laden beenden die Übernahme vor Android-Schreibvorgängen.
 Serien werden vor ihren Ausnahmen vollständig geprüft und dann in kleinen
 Android-Transaktionen übernommen. Bei Abbruch nach Beginn können fertige
 Transaktionen stehen bleiben; „Abgleichen“ setzt mit denselben IDs erneut an.
+Für diese Kalendergrenze zählen nur übertragene Zeilen. Kontakte ohne
+freigegebenes, gültiges Geburtsdatum zählen nicht als Kalendereintrag.
 Prüfe bei mehr als 1.000 Zeilen weniger Kalender pro Abgleich.
 
 Noch nicht abgedeckt: automatischer Hintergrundabgleich und Entfernen nicht
