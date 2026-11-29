@@ -61,9 +61,10 @@
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <div class="col-md"><label class="form-label" for="nfc-find-uid">{{ 'Tag ID' if g.language == 'en' else 'Tag-Kennung' }}</label>
           <input type="text" id="nfc-find-uid" class="form-control" maxlength="95" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
-        <div class="col-md-auto d-flex gap-2">
+        <div class="col-md-auto d-flex flex-wrap gap-2">
           <button type="submit" class="btn btn-outline-primary">{{ 'Find this tag' if g.language == 'en' else 'Tag suchen' }}</button>
           <button type="button" class="btn btn-outline-secondary" data-nfc-find-scan hidden>{{ 'Read tag' if g.language == 'en' else 'Tag lesen' }}</button>
+          <button type="button" class="btn btn-outline-secondary" data-nfc-find-cancel hidden>{{ 'Cancel NFC search' if g.language == 'en' else 'NFC-Suche abbrechen' }}</button>
         </div>
       </form>
       <p class="small my-2" role="status" aria-live="polite" data-nfc-find-status></p>

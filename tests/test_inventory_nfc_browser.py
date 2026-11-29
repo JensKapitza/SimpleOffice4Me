@@ -149,13 +149,48 @@ class InventoryNfcBrowserTests(PublicHttpTestCase):
                 page.evaluate("window.nfcStatusFixture = 'waiting'")
                 button.click()
                 expect(button).to_have_attribute("aria-busy", "true")
-                button.click()
+                cancel = page.locator("[data-nfc-find-cancel]")
+                expect(cancel).to_be_visible()
+                cancel.click()
                 expect(status).to_have_text(re.compile(r"scan cancelled|Scan abgebrochen"))
+                expect(cancel).to_be_hidden()
+                expect(finder).to_be_focused()
                 page.evaluate("""() => window.dispatchEvent(new CustomEvent('simpleoffice:nfc', {
                     detail: {requestId: window.currentNfcRequest, state:'ok', serial:'ABCD'}
                 }))""")
                 expect(finder).to_have_value("04AA12FF")
                 self.assertEqual([], responses)
+                expect(page.locator("#nfc-id")).to_have_value("04AA12FF")
+
+                # Hold exactly one lookup in the browser; subsequent POSTs
+                # still use the authenticated Flask endpoint.
+                page.evaluate("""() => {
+                    const original = window.fetch;
+                    window.fetch = (url, options) => {
+                        if (String(url) !== '/inventory/nfc-find') return original(url, options);
+                        window.fetch = original;
+                        window.nfcPausedLookup = options.signal;
+                        return new Promise(resolve => {
+                            window.finishNfcLookup = () => resolve({
+                                ok: true, json: async () => ({matches: []})
+                            });
+                        });
+                    };
+                }""")
+                finder.press("Enter")
+                expect(cancel).to_be_visible()
+                cancel.click()
+                expect(status).to_have_text(re.compile(r"lookup cancelled|Tag-Suche abgebrochen"))
+                expect(finder).to_be_focused()
+                self.assertTrue(page.evaluate("window.nfcPausedLookup.aborted"))
+                page.evaluate("window.finishNfcLookup()")
+                expect(status).to_have_text(re.compile(r"lookup cancelled|Tag-Suche abgebrochen"))
+                expect(cancel).to_be_hidden()
+                with page.expect_response(lambda reply: urlsplit(reply.url).path == "/inventory/nfc-find") as retried:
+                    finder.press("Enter")
+                self.assertEqual(200, retried.value.status)
+                expect(page.locator("[data-nfc-find-results] a")).to_have_count(2)
+                expect(cancel).to_be_hidden()
                 expect(page.locator("#nfc-id")).to_have_value("04AA12FF")
             finally:
                 browser.close()

@@ -192,6 +192,7 @@
     const form = panel.querySelector('form');
     const uidField = panel.querySelector('#nfc-find-uid');
     const button = panel.querySelector('[data-nfc-find-scan]');
+    const cancelButton = panel.querySelector('[data-nfc-find-cancel]');
     const status = panel.querySelector('[data-nfc-find-status]');
     const results = panel.querySelector('[data-nfc-find-results]');
     const token = form?.querySelector('input[name="_csrf_token"]')?.value;
@@ -199,7 +200,16 @@
     const english = page.documentElement.lang === 'en';
     let lookup, scanning;
     const speak = (en, de) => { status.textContent = english ? en : de; };
-    const clear = () => { lookup?.abort(); lookup = undefined; results.replaceChildren(); };
+    const refreshCancel = () => {
+      if (cancelButton) cancelButton.hidden = !lookup && !scanning;
+    };
+    const stopLookup = () => {
+      const old = lookup;
+      lookup = undefined;
+      old?.abort();
+      refreshCancel();
+    };
+    const clear = () => { stopLookup(); results.replaceChildren(); };
     const cancelScan = () => {
       const old = scanning;
       scanning = undefined;
@@ -207,6 +217,16 @@
         button.removeAttribute('aria-busy');
         old.abort();
       }
+      refreshCancel();
+    };
+    const cancelPending = () => {
+      const reading = Boolean(scanning);
+      if (!reading && !lookup) return false;
+      cancelScan();
+      stopLookup();
+      if (reading) status.textContent = scanFailureText('abort', english);
+      else speak('Tag lookup cancelled. Search again when ready.', 'Tag-Suche abgebrochen. Du kannst sie erneut starten.');
+      return true;
     };
 
     const find = async () => {
@@ -216,6 +236,7 @@
       uidField.value = uid;
       const own = new AbortController();
       lookup = own;
+      refreshCancel();
       speak('Looking for the tag…', 'Tag wird gesucht…');
       const timeout = setTimeout(() => own.abort(), 8000);
       try {
@@ -242,9 +263,10 @@
         if (lookup === own) speak('The tag lookup is unavailable.', 'Die Tag-Suche ist nicht verfügbar.');
       } finally {
         clearTimeout(timeout);
-        if (lookup === own) lookup = undefined;
+        if (lookup === own) { lookup = undefined; refreshCancel(); }
       }
     };
+    cancelButton?.addEventListener('click', () => { if (cancelPending()) uidField.focus(); });
     form.addEventListener('submit', event => { event.preventDefault(); cancelScan(); void find(); });
     uidField.addEventListener('input', () => { cancelScan(); clear(); status.textContent = ''; });
     const refreshReader = () => { button.hidden = !window.SimpleOfficeNativeNfc && typeof window.NDEFReader !== 'function'; };
@@ -255,6 +277,7 @@
       clear();
       const own = new AbortController();
       scanning = own;
+      refreshCancel();
       let timedOut = false;
       button.setAttribute('aria-busy', 'true');
       const timeout = setTimeout(() => { timedOut = true; own.abort(); }, 15000);
@@ -272,18 +295,12 @@
         if (scanning === own) {
           scanning = undefined;
           button.removeAttribute('aria-busy');
+          refreshCancel();
         }
       }
     });
-    page.addEventListener('visibilitychange', () => {
-      if (page.hidden) {
-        if (scanning) status.textContent = scanFailureText('abort', english);
-        cancelScan();
-        lookup?.abort();
-        lookup = undefined;
-      }
-    });
-    window.addEventListener('pagehide', () => { cancelScan(); lookup?.abort(); lookup = undefined; });
+    page.addEventListener('visibilitychange', () => { if (page.hidden) cancelPending(); });
+    window.addEventListener('pagehide', cancelPending);
     panel.hidden = false;
   };
 

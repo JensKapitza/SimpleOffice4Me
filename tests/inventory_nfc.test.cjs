@@ -217,3 +217,65 @@ test('Web NFC errors carry actionable reason codes and release the reader', asyn
     await assert.rejects(helper.scan({signal: new AbortController().signal}), {code});
   }
 });
+
+test('manual finder cancels delayed requests on explicit click and background without replaying them', async () => {
+  const window = new EventTarget();
+  const document = new EventTarget();
+  const form = new EventTarget();
+  form.querySelector = () => ({value: 'fixture-csrf'});
+  const uid = new EventTarget();
+  uid.value = 'ab:cd';
+  uid.focus = () => { uid.focused = true; };
+  const scan = new EventTarget();
+  const cancel = Object.assign(new EventTarget(), {hidden: true});
+  const status = {};
+  const results = {rows: [], replaceChildren(...rows) { this.rows = rows; }};
+  const panel = {
+    dataset: {endpoint: '/inventory/nfc-find', detail: '/inventory/__OBJECT__'},
+    querySelector(selector) {
+      return {'form': form, '#nfc-find-uid': uid, '[data-nfc-find-scan]': scan,
+        '[data-nfc-find-cancel]': cancel, '[data-nfc-find-status]': status,
+        '[data-nfc-find-results]': results}[selector];
+    },
+  };
+  Object.assign(document, {documentElement: {lang: 'en'}, getElementById: () => panel});
+  const requests = [];
+  const fetch = (url, options) => new Promise(resolve => requests.push({url, options, resolve}));
+  runInNewContext(script, {window, document, AbortController, Event, setTimeout, clearTimeout, fetch});
+  const submit = () => form.dispatchEvent(new Event('submit', {cancelable: true}));
+  const settle = async (record) => {
+    record.resolve({ok: true, json: async () => ({matches: []})});
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  assert.equal(scan.hidden, true, 'manual lookup does not depend on a native reader');
+  assert.equal(submit(), false, 'manual lookup must not navigate');
+  assert.equal(cancel.hidden, false);
+  cancel.dispatchEvent(new Event('click'));
+  assert.equal(uid.focused, true);
+  assert.equal(cancel.hidden, true);
+  assert.equal(requests[0].options.signal.aborted, true);
+  assert.equal(requests[0].url, '/inventory/nfc-find');
+  assert.equal(requests[0].options.method, 'POST');
+  assert.equal(JSON.parse(requests[0].options.body).uid, 'ABCD');
+  await settle(requests[0]);
+  assert.match(status.textContent, /lookup cancelled/);
+  assert.equal(uid.value, 'ABCD');
+
+  submit();
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(requests[1].options.signal.aborted, true);
+  assert.equal(cancel.hidden, true);
+  await settle(requests[1]);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(requests.length, 2);
+  assert.match(status.textContent, /lookup cancelled/);
+
+  submit();
+  assert.equal(requests.length, 3);
+  await settle(requests[2]);
+  assert.match(status.textContent, /No item has this tag/);
+  assert.equal(cancel.hidden, true);
+  assert.equal(results.rows.length, 0);
+});
