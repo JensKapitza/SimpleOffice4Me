@@ -163,6 +163,12 @@ Datenlogger-SQLite-Datei gespeichert. `SIMPLEOFFICE_DATALOGGER_TICK_SECONDS`
 bleibt als Übergangswert für vorhandene Installationen und direkte Workerstarts
 wirksam, bis ein Administrator den Wert erstmals speichert.
 
+Wird eine Quelle während einer laufenden Abfrage deaktiviert oder neu
+aktiviert, verwirft der Worker das Ergebnis der alten Abfrage, auch wenn beide
+Änderungen in derselben Sekunde liegen. Bereits gespeicherte Messwerte bleiben
+erhalten. Ein wiederholter automatischer Messwert derselben Quelle und
+desselben Zeitstempels erzeugt keinen zusätzlichen Protokolleintrag.
+
 ## Tests und bekannte Grenzen
 
 Automatisierte Tests decken Persistenz, Audit, manuelle und automatische Werte,
