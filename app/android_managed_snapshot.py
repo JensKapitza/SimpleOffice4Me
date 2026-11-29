@@ -16,6 +16,7 @@ CONTACT_PAGE_SIZE = 25
 MAX_CONTACT_ROWS = 1000
 CALENDAR_PAGE_SIZE = 25
 MAX_CALENDAR_ROWS = 1000
+MAX_CALENDAR_SELECTION = 8
 BIRTHDAYS = "simpleoffice:birthdays"
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _CONTACT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~-]{0,127}")
@@ -135,7 +136,7 @@ def _birthday_rows(root, actor, limit):
 
 
 def calendar_rows(root, actor, selected, birthdays_allowed, *, limit=MAX_ROWS):
-    if (not 1 <= len(selected) <= 8 or any(i != BIRTHDAYS and not _ID.fullmatch(i) for i in selected)
+    if (not 1 <= len(selected) <= MAX_CALENDAR_SELECTION or any(i != BIRTHDAYS and not _ID.fullmatch(i) for i in selected)
             or len(set(selected)) != len(selected) or (BIRTHDAYS in selected and not birthdays_allowed)):
         raise ValueError("invalid calendar selection")
     store = CalendarCollections(root)

@@ -30,15 +30,21 @@
     <p class="small text-secondary mb-2">{{ 'Up to 1,000 contacts per manual sync. Keep this page open during transfer.' if g.language == 'en' else 'Bis zu 1.000 Kontakte pro manuellem Abgleich. Lass die Seite während der Übertragung offen.' }}</p>
     {% endif %}
     {% if 'calendar' in sources %}
-    <fieldset class="my-2"><legend class="h6">{{ 'Choose calendars' if g.language == 'en' else 'Kalender auswählen' }}</legend>
+    <fieldset class="my-2" data-managed-calendar-picker data-max-calendars="{{ max_calendars }}">
+      <legend class="h6">{{ 'Choose calendars' if g.language == 'en' else 'Kalender auswählen' }}</legend>
       {% for item in calendars %}<label class="d-block"><input class="form-check-input" type="checkbox" data-managed-calendar data-calendar-label="{{ item.name }}" value="{{ item.calendar_id }}"> {{ item.name }}</label>{% endfor %}
     </fieldset>
     <p class="small">{{ 'Up to 1,000 events and recurrence exceptions per sync. Select fewer calendars if needed.' if g.language == 'en' else 'Bis zu 1.000 Termine und Serienausnahmen je Abgleich. Wähle bei Bedarf weniger Kalender.' }}</p>
-    <button type="button" class="btn btn-outline-primary" data-managed-source="calendar" disabled>{{ 'Preview selected calendars' if g.language == 'en' else 'Kalenderabgleich prüfen' }}</button>
+    <p class="small text-secondary">{{ 'Deselecting a calendar does not delete appointments already copied to Android.' if g.language == 'en' else 'Abwählen löscht keine Termine, die bereits nach Android kopiert wurden.' }}</p>
+    <p id="managed-calendar-selection" class="small mb-2" role="status" aria-live="polite" aria-atomic="true">{{ 'Choose at least one calendar.' if g.language == 'en' else 'Wähle mindestens einen Kalender.' }}</p>
+    <button type="button" class="btn btn-outline-primary" data-managed-source="calendar" aria-describedby="managed-calendar-selection" disabled>{{ 'Preview selected calendars' if g.language == 'en' else 'Kalenderabgleich prüfen' }}</button>
     {% endif %}
   </section>
   {% endif %}
   <p class="text-body-secondary">{{ 'This is not a Google account connection. Manage app permissions in Android settings.' if g.language == 'en' else 'Das ist keine Verbindung zu einem Google-Konto. App-Berechtigungen verwaltest du in den Android-Einstellungen.' }}</p>
 </div>
 </main>
+{% if 'calendar' in sources %}
+<script src="{{ url_for('static', filename='js/android_managed_calendar_selection.js', v=app_build.version) }}" defer></script>
+{% endif %}
 {% endblock %}

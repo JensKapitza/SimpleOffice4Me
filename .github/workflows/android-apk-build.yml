@@ -6,6 +6,8 @@ on:
     paths:
       - 'android/apk/**'
       - 'tools/run_android_contacts_provider_acceptance.sh'
+      - 'templates/android/device_sources.html'
+      - 'static/js/android_managed_calendar_selection.js'
       # This shared setup runs inside the APK WebView as well as on the server.
       - 'app/optional_local_setup.py'
       - 'app/optional_setup_routes.py'
@@ -273,6 +275,8 @@ jobs:
           grep -F 'assets/simpleoffice/static/js/inventory_intake_native_scan.js' /tmp/apk-files.txt
           grep -F 'assets/simpleoffice/static/js/inventory_nfc.js' /tmp/apk-files.txt
           grep -F 'assets/simpleoffice/templates/inventory/index.html' /tmp/apk-files.txt
+          grep -F 'assets/simpleoffice/templates/android/device_sources.html' /tmp/apk-files.txt
+          grep -F 'assets/simpleoffice/static/js/android_managed_calendar_selection.js' /tmp/apk-files.txt
           HAND_LICENSE='licenses/MEDIAPIPE-APACHE-2.0.txt'
           unzip -p "$APK" "assets/simpleoffice/$HAND_LICENSE" | cmp - "$HAND_LICENSE"
           grep -F "lib/${{ matrix.abi }}/" /tmp/apk-files.txt

@@ -55,6 +55,75 @@ class AndroidDeviceSourceTests(PublicHttpTestCase):
             self.assertEqual(b"", response.data)
             self.assertEqual("no-store", response.headers["Cache-Control"])
 
+    def test_calendar_selection_only_enables_preview_when_ready_and_in_range(self):
+        import importlib.util
+        import re
+        from threading import Thread
+        from werkzeug.serving import make_server
+
+        if importlib.util.find_spec("playwright") is None:
+            self.skipTest("Install the web-export extra and Playwright Chromium")
+        from playwright.sync_api import Error, expect, sync_playwright
+
+        with app.app_context():
+            calendars = CalendarCollections(app.config["DOCUMENT_ROOT"])
+            for number in range(9):
+                calendars.create(f"Calendar fixture {number}", "owner")
+        name = app.config["SESSION_COOKIE_NAME"]
+        cookie = self.mobile.get_cookie(name, domain="127.0.0.1")
+
+        def embedded_origin(environ, start_response):
+            environ["HTTP_HOST"] = "127.0.0.1:8765"
+            return app(environ, start_response)
+
+        with sync_playwright() as runtime:
+            try:
+                browser = runtime.chromium.launch()
+            except Error as exc:
+                if "Executable doesn't exist" in str(exc):
+                    self.skipTest("Install Playwright Chromium")
+                raise
+            with make_server("127.0.0.1", 0, embedded_origin, threaded=True) as server:
+                worker = Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    origin = f"http://127.0.0.1:{server.server_port}"
+                    session = browser.new_context(user_agent=APK["User-Agent"], service_workers="block")
+                    session.add_cookies([{"name": name, "value": cookie.value, "url": origin}])
+                    page = session.new_page()
+                    calls = []
+                    page.on("request", lambda r: calls.append(r.method) if PAGE + "managed/" in r.url else None)
+                    self.assertEqual(200, page.goto(origin + PAGE).status)
+                    chosen = page.locator("[data-managed-calendar]")
+                    preview = page.locator('[data-managed-source="calendar"]')
+                    status = page.locator("#managed-calendar-selection")
+                    expect(status).to_contain_text(re.compile(r"Choose at least one|mindestens einen"))
+                    expect(preview).to_be_disabled()
+                    chosen.first.check()
+                    expect(preview).to_be_disabled()
+                    # A plain browser cannot load the Java bridge. Signal only
+                    # its readiness and exercise the actual app selection UI.
+                    page.evaluate("window.dispatchEvent(new Event('simpleoffice:device-sync-ready'))")
+                    expect(preview).to_be_enabled()
+                    expect(status).to_contain_text(re.compile(r"1 selected|1 von"))
+                    for idx in range(1, 8):
+                        chosen.nth(idx).check()
+                    expect(preview).to_be_enabled()
+                    chosen.nth(8).check()
+                    expect(preview).to_be_disabled()
+                    expect(status).to_contain_text(re.compile(r"at most 8|höchstens 8"))
+                    chosen.nth(8).uncheck()
+                    expect(preview).to_be_enabled()
+                    for idx in range(8):
+                        chosen.nth(idx).uncheck()
+                    expect(preview).to_be_disabled()
+                    expect(status).to_contain_text(re.compile(r"Choose at least one|mindestens einen"))
+                    self.assertEqual([], calls)
+                finally:
+                    browser.close()
+                    server.shutdown()
+                    worker.join(timeout=5)
+
     def test_calendar_labels_are_rendered_as_escaped_native_preview_data(self):
         with app.app_context():
             CalendarCollections(app.config["DOCUMENT_ROOT"]).create('Work <team> & home', "owner")
@@ -74,6 +143,7 @@ class AndroidDeviceSourceTests(PublicHttpTestCase):
             self.assertNotIn(b"data-device-source=", page.data)
             self.assertNotIn(b'id="android-device-sources"', page.data)
             self.assertNotIn(b"data-managed-sync-status", page.data)
+            self.assertNotIn(b"android_managed_calendar_selection.js", page.data)
         self.assertEqual(404, self.gate("contacts", headers={"User-Agent": "Desktop Browser"}).status_code)
         self.assertEqual(404, self.gate("contacts", headers={"X-Forwarded-For": "192.0.2.21"}).status_code)
 

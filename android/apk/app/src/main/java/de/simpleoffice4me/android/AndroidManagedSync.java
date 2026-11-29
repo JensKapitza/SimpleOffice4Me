@@ -61,7 +61,8 @@ final class AndroidManagedSync {
             if (calendarIds == null || calendarIds.length() > AndroidManagedCalendarSelection.MAX_JSON_CHARS)
                 throw new IllegalArgumentException("Calendar selection is too large");
             JSONArray submitted = new JSONArray(calendarIds);
-            if (submitted.length() > 8 || ("contacts".equals(source) ? submitted.length() != 0 : submitted.length() == 0)) {
+            if (submitted.length() > AndroidManagedCalendarSelection.MAX_CALENDARS
+                    || ("contacts".equals(source) ? submitted.length() != 0 : submitted.length() == 0)) {
                 message("Wähle bis zu acht Kalender.");
                 return;
             }
