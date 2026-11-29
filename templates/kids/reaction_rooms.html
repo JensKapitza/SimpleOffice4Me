@@ -21,7 +21,7 @@
   {% else %}
   <section class="card card-body mb-3" data-room-entry>
     <div class="mb-2">
-      <button type="button" class="btn btn-outline-secondary" data-room-usb hidden aria-describedby="reaction-room-usb-status">{{ 'Connect or disconnect a Pico (adult setup)' if en else 'Pico verbinden oder trennen (mit Erwachsenen)' }}</button>
+      <button type="button" class="btn btn-outline-secondary" data-room-usb hidden aria-describedby="reaction-room-usb-status">{{ 'Connect Pico (adult setup)' if en else 'Pico verbinden (mit Erwachsenen)' }}</button>
       <p id="reaction-room-usb-status" data-room-usb-status class="small" role="status"></p>
     </div>
     <h2 class="h4">{{ 'Open or join a room' if en else 'Raum öffnen oder beitreten' }}</h2>
@@ -32,7 +32,7 @@
       <label for="reaction-room-code" class="form-label">{{ 'Room code' if en else 'Raumcode' }}</label>
       <div class="d-flex flex-wrap gap-2">
         <input type="text" id="reaction-room-code" class="form-control w-auto" data-room-code required maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false">
-        <button type="submit" class="btn btn-outline-primary">{{ 'Join as a station' if en else 'Als Station beitreten' }}</button>
+        <button type="submit" class="btn btn-outline-primary" data-room-join-submit>{{ 'Join as a station' if en else 'Als Station beitreten' }}</button>
       </div>
     </form>
   </section>

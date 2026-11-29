@@ -27,7 +27,7 @@ function mockElement() {
   };
 }
 
-function harness(token = "fictive-station-token", search = "", withUsb = false) {
+function harness(token = "fictive-station-token", search = "", withUsb = false, options = {}) {
   const elements = new Map();
   const get = (name) => {
     if (!elements.has(name)) elements.set(name, mockElement());
@@ -70,22 +70,25 @@ function harness(token = "fictive-station-token", search = "", withUsb = false) 
   const chosen = [];
   const board = { commands: [], status: null, event: null };
   window.top = window;
-  window.isSecureContext = true;
+  window.isSecureContext = !options.insecure;
   class FakeSerial {
     constructor(port, event, status) {
       assert.equal(port, "explicit port");
       board.event = event;
       board.status = status;
     }
-    async open() { board.status("ready"); }
+    async open() { if (!options.manualHandshake) board.status("ready"); }
     arm(target) { board.commands.push({ arm: { ...target } }); }
     off() { board.commands.push("stop"); }
     async close() { board.commands.push("close"); }
   }
   runInNewContext(script, {
     document, window, AbortController, URLSearchParams,
-    navigator: withUsb ? { serial: { async requestPort(options) {
-      chosen.push(options); return "explicit port";
+    navigator: withUsb ? { serial: { async requestPort(portOptions) {
+      chosen.push(portOptions);
+      if (options.waitForPicker) await options.waitForPicker;
+      if (options.cancelPicker) throw Object.assign(new Error("Cancelled"), { name: "NotFoundError" });
+      return "explicit port";
     } } } : {},
     KidsReactionUsb: withUsb ? { UsbStations: FakeSerial, PORT_FILTERS: [{ usbVendorId: 0x10c4 }] } : undefined,
     KidsReactionGame: { keyStation, elapsedMs: (start) => elapsedMs(start, now) },
@@ -282,4 +285,72 @@ test("loss of connected Pico ends the current room, without switching to virtual
   assert.equal(h.get("entry").hidden, false);
   assert.equal(h.get("touch").disabled, true);
   assert.equal(h.board.commands.at(-1), "close");
+});
+
+test("pending Pico setup visibly blocks room entry and can be cancelled without a late callback switching input", async () => {
+  const h = harness("fictive-station-token", "?code=abcdefgh", true, { manualHandshake: true });
+  h.get("usb").dispatch("click", { isTrusted: true });
+  await drain();
+  assert.equal(h.get("host").disabled, true);
+  assert.equal(h.get("join-submit").disabled, true);
+  assert.equal(h.get("code").disabled, true);
+  assert.equal(h.get("usb").textContent, "Cancel Pico setup");
+  h.get("host").dispatch("click");
+  h.get("join").dispatch("submit");
+  assert.equal(h.calls.length, 0);
+
+  h.get("usb").dispatch("click", { isTrusted: true });
+  assert.equal(h.get("host").disabled, false);
+  assert.equal(h.get("join-submit").disabled, false);
+  assert.equal(h.get("code").value, "ABCDEFGH");
+  assert.deepEqual(h.board.commands, ["close"]);
+  assert.match(h.get("usb-status").textContent, /On-screen/);
+  h.board.status("ready");
+  assert.match(h.get("usb-status").textContent, /On-screen/);
+  await h.join();
+  const target = h.snapshot({ phase: "playing", target: { station: 2, ticket: 3, window: 7000 } });
+  h.respond(target);
+  h.respond(target);
+  await h.cycle();
+  assert.equal(h.frames.length, 1);
+  assert.deepEqual(h.board.commands, ["close"]);
+});
+
+test("Pico setup reports a cancelled chooser separately from incompatible firmware", async () => {
+  const cancelled = harness("token", "", true, { cancelPicker: true });
+  cancelled.get("usb").dispatch("click", { isTrusted: true });
+  await drain();
+  assert.match(cancelled.get("usb-status").textContent, /No adapter selected/);
+  assert.equal(cancelled.get("host").disabled, false);
+
+  const wrong = harness("token", "", true, { manualHandshake: true });
+  wrong.get("usb").dispatch("click", { isTrusted: true });
+  await drain();
+  wrong.board.status("unrecognized");
+  assert.match(wrong.get("usb-status").textContent, /did not answer.*firmware/i);
+  assert.equal(wrong.get("host").disabled, false);
+
+  const unsupported = harness("token", "", true, { insecure: true });
+  assert.match(unsupported.get("usb-status").textContent, /trusted HTTPS/);
+  assert.equal(unsupported.get("host").disabled, false);
+});
+
+test("leaving while the browser chooser is open ignores its later selection", async () => {
+  let finishPicker;
+  const waitForPicker = new Promise((resolve) => { finishPicker = resolve; });
+  const h = harness("token", "", true, { waitForPicker });
+  h.get("usb").dispatch("click", { isTrusted: true });
+  assert.equal(h.get("usb").disabled, true);
+  h.get("usb").dispatch("click", { isTrusted: true });
+  assert.equal(h.chosen.length, 1);
+
+  h.document.hidden = true;
+  h.document.dispatch("visibilitychange");
+  h.document.hidden = false;
+  finishPicker();
+  await drain();
+  assert.equal(h.board.status, null);
+  assert.equal(h.get("usb").disabled, false);
+  assert.equal(h.get("host").disabled, false);
+  assert.equal(h.calls.length, 0);
 });

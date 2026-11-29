@@ -40,9 +40,12 @@ USB-UART-Identitäten sind dieselben wie bei der bestehenden ESP32-Anbindung.
    kopieren. Vor einer Last erst mit Kleinspannungs-Testanzeige prüfen.
 2. **Kinder → Reaktionsparcours → Mit Handys oder PCs zusammenspielen** im
    Desktop-Browser mit Web Serial unter der privaten, vertrauenswürdigen
-   HTTPS-Adresse öffnen. **Pico verbinden oder trennen (mit Erwachsenen)**
-   wählen und den passenden Adapter ausdrücklich auswählen.
-3. Erst danach Raum öffnen oder beitreten. Sobald der Raum die Station
+   HTTPS-Adresse öffnen. **Pico verbinden (mit Erwachsenen)**
+   wählen und den passenden Adapter ausdrücklich auswählen. Solange die Antwort
+   des Pico aussteht, sind Raum öffnen und Beitreten deaktiviert. Bei Bedarf
+   **Pico-Einrichtung abbrechen** wählen und direkt am Bildschirm spielen;
+   ein eingegebener Raumcode bleibt erhalten.
+3. Sobald **Pico verbunden** angezeigt wird, Raum öffnen oder beitreten. Sobald der Raum die Station
    aktiviert, schaltet der Pico die Anzeige und wartet auf den Taster.
    Der Browser übermittelt die erfassten Millisekunden an denselben
    Spielraum; beide Teilnehmer sehen denselben Spielstand.

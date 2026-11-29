@@ -42,20 +42,44 @@
   const canUsb = !!(usbButton && usbStatus && usbApi && window.top === window
     && window.isSecureContext && navigator.serial?.requestPort);
   let usbSession = null;
+  const hostButton = element("host");
+  const joinButton = element("join-submit");
+  const roomCode = element("code");
+
+  function usbControls() {
+    if (!canUsb) return;
+    const pending = !!usbSession && !usbSession.ready;
+    hostButton.disabled = joinButton.disabled = roomCode.disabled = pending;
+    // The browser owns the chooser. Allow cancellation from the app once the
+    // port has been selected, without leaving a second chooser open.
+    usbButton.disabled = pending && !usbSession.board;
+    copy(usbButton, usbSession?.ready ? text("Disconnect Pico", "Pico trennen") :
+      pending ? (usbSession.board ? text("Cancel Pico setup", "Pico-Einrichtung abbrechen") :
+        text("Select an adapter…", "Adapter auswählen …")) :
+      text("Connect Pico (adult setup)", "Pico verbinden (mit Erwachsenen)"));
+  }
 
   function closeUsb() {
     const own = usbSession;
     usbSession = null;
     if (own?.board) void own.board.close();
+    usbControls();
     if (canUsb) copy(usbStatus, text("On-screen controls ready.", "Bildschirmsteuerung bereit."));
   }
 
-  function usbFailure(own) {
+  function usbFailure(own, reason) {
     if (usbSession !== own) return;
     closeUsb();
     if (room || busy) retire(text("Pico disconnected. Room ended.", "Pico getrennt. Raum beendet."));
-    if (canUsb) copy(usbStatus, text("Pico unavailable. Select again or use on-screen controls.",
-      "Pico nicht verfügbar. Erneut wählen oder Bildschirmsteuerung nutzen."));
+    const message = reason === "unrecognized" ?
+      text("Pico did not answer. Check the firmware and UART adapter, or use on-screen controls.",
+        "Pico antwortet nicht. Prüfe Firmware und UART-Adapter oder nutze die Bildschirmsteuerung.") :
+      reason === "no-port" ?
+        text("No adapter selected. You can still use on-screen controls.",
+          "Kein Adapter ausgewählt. Du kannst die Bildschirmsteuerung nutzen.") :
+        text("Pico unavailable. Select again or use on-screen controls.",
+          "Pico nicht verfügbar. Erneut wählen oder Bildschirmsteuerung nutzen.");
+    copy(usbStatus, message);
   }
 
   function boardEvent(own, event) {
@@ -75,23 +99,29 @@
 
   async function chooseUsb(event) {
     if (!canUsb || !event.isTrusted || room || busy || document.hidden) return;
-    if (usbSession?.ready) { closeUsb(); return; }
-    if (usbSession) return;
+    if (usbSession) {
+      if (usbSession.board) closeUsb();
+      return;
+    }
     const own = { ready: false, board: null };
     usbSession = own;
-    copy(usbStatus, text("Connecting Pico…", "Pico wird verbunden …"));
+    usbControls();
+    copy(usbStatus, text("Select the Pico's UART adapter…", "Wähle den UART-Adapter des Pico …"));
     try {
       const port = await navigator.serial.requestPort({ filters: usbApi.PORT_FILTERS });
       if (usbSession !== own || document.hidden) return;
       own.board = new usbApi.UsbStations(port, (message) => boardEvent(own, message), (status) => {
         if (usbSession !== own) return;
-        if (status !== "ready") { usbFailure(own); return; }
+        if (status !== "ready") { usbFailure(own, status); return; }
         own.ready = true;
+        usbControls();
         copy(usbStatus, text("Pico connected. Open or join a room.", "Pico verbunden. Raum öffnen oder beitreten."));
       });
+      usbControls();
+      copy(usbStatus, text("Waiting for the Pico to answer…", "Warte auf die Antwort des Pico …"));
       await own.board.open();
-    } catch {
-      usbFailure(own);
+    } catch (error) {
+      usbFailure(own, !own.board && error?.name === "NotFoundError" ? "no-port" : "lost");
     }
   }
 
@@ -362,20 +392,23 @@
   if (canUsb) {
     usbButton.hidden = false;
     usbButton.addEventListener("click", chooseUsb);
+    usbControls();
+  } else if (usbStatus) {
+    copy(usbStatus, text("A Pico needs a desktop browser with Web Serial and trusted HTTPS. You can play on-screen here.",
+      "Ein Pico braucht einen Desktop-Browser mit Web Serial und vertrauenswürdigem HTTPS. Hier kannst du am Bildschirm spielen."));
   }
-  element("host").addEventListener("click", () => {
+  hostButton.addEventListener("click", () => {
     if (!usbSession || usbSession.ready) wake("host");
   });
   element("join").addEventListener("submit", (event) => {
     event.preventDefault();
     if (usbSession && !usbSession.ready) return;
-    const input = element("code");
-    const code = input.value.trim().toUpperCase();
+    const code = roomCode.value.trim().toUpperCase();
     if (!CODE_PATTERN.test(code)) {
       copy(notice, languageError("bad_request"));
       return;
     }
-    input.value = "";
+    roomCode.value = "";
     wake("join", { code });
   });
   kickoff.addEventListener("click", () => wake("start", { mode: mode.value }));
