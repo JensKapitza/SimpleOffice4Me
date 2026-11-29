@@ -5,14 +5,38 @@
     <p>{{ 'Optional: control one approved FRITZ! bulb from this server after a successful copy. A background worker is required. Pausing never changes the lamp directly.' if en else 'Optional: Eine freigegebene FRITZ!-Lampe nach einer erfolgreichen Kopie von diesem Server aus schalten. Dafür muss der Hintergrunddienst laufen. Pausieren schaltet die Lampe nicht direkt.' }}</p>
     {% if local_lamp.configured %}
     <p><strong>{{ ('Active' if en else 'Aktiv') if local_lamp.enabled else ('Paused' if en else 'Pausiert') }}</strong></p>
+    {% if local_lamp.unit_uid %}<p>{{ 'Selected bulb:' if en else 'Ausgewählte Lampe:' }} {{ local_lamp.unit_uid }}</p>{% endif %}
     <form method="post" action="{{ url_for('v3_automation.local_lamp_settings') }}" class="mb-3">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="revision" value="{{ local_lamp.revision }}">
+      {% if not local_lamp.enabled %}
+      <button class="btn btn-outline-primary" type="submit" name="operation" value="discover">{{ 'Find bulbs without switching' if en else 'Lampen suchen, ohne zu schalten' }}</button>
+      {% endif %}
+      {% if local_lamp.unit_uid %}
       <button class="btn btn-outline-secondary" type="submit" name="operation" value="check">{{ 'Check connection without switching' if en else 'Verbindung prüfen, ohne zu schalten' }}</button>
       <button class="btn btn-outline-primary" type="submit" name="operation" value="{{ 'pause' if local_lamp.enabled else 'arm' }}">{{ ('Pause' if en else 'Pausieren') if local_lamp.enabled else ('Enable for future copies' if en else 'Für künftige Kopien aktivieren') }}</button>
+      {% endif %}
     </form>
+    {% if lamp_discovery and lamp_discovery[0] == local_lamp.revision and not local_lamp.enabled %}
+      {% if lamp_discovery[1] %}
+      <form method="post" action="{{ url_for('v3_automation.local_lamp_settings') }}" class="mb-3">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ local_lamp.revision }}">
+        <label class="form-label" for="local-lamp-choice">{{ 'Compatible bulbs' if en else 'Kompatible Lampen' }}</label>
+        <select class="form-select mb-2" id="local-lamp-choice" name="unit_uid" required>
+          <option value="">{{ 'Choose a bulb' if en else 'Lampe auswählen' }}</option>
+          {% for uid, name in lamp_discovery[1] %}
+          <option value="{{ uid }}">{{ name }} ({{ uid }})</option>
+          {% endfor %}
+        </select>
+        <button class="btn btn-outline-primary" type="submit" name="operation" value="select">{{ 'Save bulb, keep paused' if en else 'Lampe speichern, pausiert lassen' }}</button>
+      </form>
+      {% else %}
+      <p role="status">{{ 'No compatible, reachable color bulbs found.' if en else 'Keine kompatiblen, erreichbaren Farblampen gefunden.' }}</p>
+      {% endif %}
     {% endif %}
-    <details>
+    {% endif %}
+    <details{% if not local_lamp.configured %} open{% endif %}>
       <summary>{{ 'Connection and action' if en else 'Verbindung und Aktion' }}</summary>
       <form method="post" action="{{ url_for('v3_automation.local_lamp_settings') }}" class="row g-2 mt-1">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
@@ -21,7 +45,7 @@
         {% for field, de, eng, maxlen in [
           ('address', 'Lokale IPv4-Adresse', 'Local IPv4 address', 15),
           ('hostname', 'Name im Router-Zertifikat', 'Name on router certificate', 253),
-          ('unit_uid', 'Gerätekennung der Lampe', 'Bulb unit ID', 64),
+          ('unit_uid', 'Lampenkennung (optional, wenn bereits bekannt)', 'Bulb unit ID (optional if already known)', 64),
           ('username', 'Separates FRITZ!-Smart-Home-Konto', 'Separate FRITZ! Smart Home account', 128),
           ('password', 'FRITZ!-Passwort', 'FRITZ! password', 256)] %}
         <div class="col-md-6">
@@ -29,7 +53,7 @@
           <input class="form-control" id="local-lamp-{{ field }}" name="{{ field }}"
                  type="{{ 'password' if field == 'password' else 'text' }}" maxlength="{{ maxlen }}"
                  {% if field in ['address', 'hostname', 'unit_uid'] %}value="{{ local_lamp.get(field, '') }}"{% endif %}
-                 {% if field == 'password' %}autocomplete="new-password"{% endif %} required>
+                 {% if field == 'password' %}autocomplete="new-password"{% endif %}{% if field != 'unit_uid' %} required{% endif %}>
         </div>
         {% endfor %}
         <div class="col-12">

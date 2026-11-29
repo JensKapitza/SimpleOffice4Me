@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from typing import ContextManager, Protocol
 
+from .fritz_lamp_contract import valid_unit_uid
 from .fritz_lamp_job import LampGrant, SOURCES
 from .v3_automation_timing import utc_instant, validate_timing
 
@@ -22,7 +23,6 @@ _INPUT = _METADATA - {"enabled"}
 _STORED = _METADATA | {"password", "revision", "active_since"}
 _LOCAL = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _HOSTNAME = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.ASCII)
-_UNIT = re.compile(r"[A-Za-z0-9]+(?:[ :_-][A-Za-z0-9]+)*", re.ASCII)
 _REV = re.compile(r"[a-f0-9]{32}", re.ASCII)
 
 
@@ -68,7 +68,7 @@ def _load_profile(data: dict) -> LampProfile:
         or type(p.owner_account_id) is not int or p.owner_account_id <= 0
         or not _text(p.hostname, 253) or not _HOSTNAME.fullmatch(p.hostname)
         or not _text(p.address, 15) or not any(ipaddress.IPv4Address(p.address) in net for net in _LOCAL)
-        or not _text(p.unit_uid, 64) or not _UNIT.fullmatch(p.unit_uid)
+        or (not valid_unit_uid(p.unit_uid) and not (p.unit_uid == "" and not p.enabled))
         or not _text(p.username, 128) or not _text(p.password, 256)
         or not isinstance(p.trust_pem, str) or len(p.trust_pem) > 3000
         or not isinstance(p.trigger, str) or p.trigger not in SOURCES
@@ -129,10 +129,23 @@ class LampSettings:
             current = self.load()
             if current is None or current.revision != expected_revision:
                 raise ValueError("local lamp configuration changed")
+            if enabled and not current.unit_uid:
+                raise ValueError("choose a lamp before enabling")
             if enabled == current.enabled:
                 return
             self._save(replace(current, enabled=enabled, revision=uuid.uuid4().hex,
                                active_since=utc_instant(self._clock()).isoformat()))
+
+    def select_unit(self, unit_uid: str, *, account_id: int, expected_revision: str) -> None:
+        if not valid_unit_uid(unit_uid):
+            raise ValueError("invalid lamp identifier")
+        with self._lock():
+            current = self.load()
+            if not current or current.revision != expected_revision or current.enabled:
+                raise ValueError("pause or reload before selecting a lamp")
+            if current.owner_account_id != account_id:
+                raise PermissionError("local lamp configuration belongs to another account")
+            self._save(replace(current, unit_uid=unit_uid, revision=uuid.uuid4().hex))
 
     def _save(self, profile: LampProfile) -> None:
         data = json.dumps(asdict(profile), ensure_ascii=True, separators=(",", ":"))

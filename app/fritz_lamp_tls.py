@@ -18,6 +18,7 @@ from defusedxml.common import DefusedXmlException
 
 _PRIVATE = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _HOST = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.ASCII)
+_UNIT_LIST = "/api/v0/smarthome/overview/units"
 _UNIT_PATH = re.compile(r"/api/v0/smarthome/overview/units/(?:[A-Za-z0-9_-]|%20|%3A){1,192}", re.ASCII)
 _MAX_BODY = 64 * 1024
 _WIRE_BUDGET = 6.0
@@ -118,20 +119,30 @@ class LampGateway:
         return sid
 
     @staticmethod
-    def _unit_headers(path: str, session: str) -> dict[str, str]:
-        if not isinstance(path, str) or not _UNIT_PATH.fullmatch(path):
-            raise ValueError("invalid lamp endpoint")
+    def _session_headers(session: str) -> dict[str, str]:
         if not isinstance(session, str) or not _SID.fullmatch(session) or session == _ZERO:
             raise ValueError("invalid gateway session")
         return {"Accept": "application/json", "Authorization": f"AVM-SID {session}"}
 
-    def read_unit(self, path: str, *, session: str, may_dispatch: Callable[[], bool]) -> object:
-        headers = self._unit_headers(path, session)
-        raw = self._send("GET", path, None, headers, may_dispatch, json_response=True)
+    @classmethod
+    def _unit_headers(cls, path: str, session: str) -> dict[str, str]:
+        if not isinstance(path, str) or not _UNIT_PATH.fullmatch(path):
+            raise ValueError("invalid lamp endpoint")
+        return cls._session_headers(session)
+
+    def _read_json(self, path, headers, may_dispatch, *, max_body=_MAX_BODY):
+        raw = self._send("GET", path, None, headers, may_dispatch,
+                         json_response=True, max_body=max_body)
         try:
             return json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise GatewayError("gateway unit response is invalid") from None
+
+    def read_units(self, *, session: str, may_dispatch: Callable[[], bool]) -> object:
+        return self._read_json(_UNIT_LIST, self._session_headers(session), may_dispatch, max_body=512 * 1024)
+
+    def read_unit(self, path: str, *, session: str, may_dispatch: Callable[[], bool]) -> object:
+        return self._read_json(path, self._unit_headers(path, session), may_dispatch)
 
     def write_state(self, path: str, active: bool, *, session: str, may_dispatch: Callable[[], bool]) -> None:
         if type(active) is not bool:

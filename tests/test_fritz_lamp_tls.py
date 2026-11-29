@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from app.fritz_lamp_contract import switch_bulb
+from app.fritz_lamp_contract import list_bulbs, switch_bulb
 from app.fritz_lamp_tls import DispatchCancelled, GatewayError, GatewaySessionRejected, LampGateway
 from tests.test_fritz_lamp_contract import BULB, PATH, UID
 
@@ -87,6 +87,7 @@ class TestLampTLS(unittest.TestCase):
         cls.server = FixtureServer(("127.0.0.1", 0), Handler)
         cls.addClassCleanup(cls.server.server_close)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(cert, key)
         cls.server.socket = ctx.wrap_socket(cls.server.socket, server_side=True)
         thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
@@ -137,6 +138,22 @@ class TestLampTLS(unittest.TestCase):
                           ("GET", PATH, None), ("PUT", PATH, {"interfaces": {"onOffInterface": {"active": True}}})])
         self.assertEqual(self.server.auth, [f"AVM-SID {SID}", f"AVM-SID {SID}"])
         self.assertNotIn("1example!", str(self.server.requests))
+
+    def test_discovery_reads_fixed_list_and_never_switches(self):
+        raw = [
+            {**BULB, "UID": "lamp-2", "deviceUid": "parent", "name": "Same"},
+            {**BULB, "UID": "lamp-1", "deviceUid": "parent", "name": "Same"},
+            {**BULB, "UID": "grp-1", "name": "Group", "isGroupUnit": True},
+            {**BULB, "UID": "socket-1", "name": "Socket", "unitType": "plugSocket"},
+            {**BULB, "UID": "offline-1", "isConnected": False},
+            {**BULB, "UID": "duplicate-1"}, {**BULB, "UID": "duplicate-1", "isGroupUnit": True},
+        ]
+        self.server.get_reply = (200, json.dumps(raw).encode())
+        client = self.client()
+        self.assertEqual(list_bulbs(client.read_units(session=SID, may_dispatch=lambda: True)),
+                         [("lamp-1", "Same"), ("lamp-2", "Same")])
+        self.assertEqual(self.server.requests, [("GET", "/api/v0/smarthome/overview/units", None)])
+        self.assertEqual(self.server.auth, [f"AVM-SID {SID}"])
 
     def test_login_block_unsupported_challenge_and_excessive_rounds_are_not_retried(self):
         for delay, challenge in (("60", CHALLENGE), ("0", "legacy"), ("0", "2$1000001$AB$1000$AB")):

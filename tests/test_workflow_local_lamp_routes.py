@@ -94,3 +94,48 @@ class LocalLampRouteTests(PublicHttpTestCase):
         gateway.write_state.assert_not_called()
         self.assertFalse(self._profile().enabled)
         self.assertEqual(JobStore(self.root).list(kind="automation.local_copy_lamp"), [])
+
+
+    def test_chooser_is_private_read_only_and_saves_only_a_current_eligible_unit(self):
+        self.assertEqual(self._post(**{**PROFILE, "unit_uid": ""}).status_code, 303)
+        first = self._profile()
+        self.assertFalse(first.unit_uid)
+        self.assertEqual(self._post(operation="arm", revision=first.revision).status_code, 303)
+        self.assertEqual(first.revision, self._profile().revision)
+        bulb = {
+            "UID": "unit-1", "unitType": "dimmableColorBulb", "isConnected": True, "isGroupUnit": False,
+            "interfaces": {"onOffInterface": {"active": False, "state": "valid", "isLockedDeviceApi": False}},
+            "deviceUid": "private-parent-1", "name": "<Kitchen>",
+        }
+        gateway = Mock()
+        gateway.open_session.return_value = "abcd000000000001"
+        gateway.read_units.return_value = [
+            bulb, {**bulb, "UID": "unit-2"}, {**bulb, "UID": "group-1", "isGroupUnit": True},
+        ]
+        with (patch("app.workflow_local_lamp.LampGateway", return_value=gateway),
+              patch("app.workflow_local_lamp._SESSION", ("", "", 0.0))):
+            page = self._post(operation="discover", revision=first.revision)
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("no-store", page.headers["Cache-Control"])
+            self.assertIn(b"&lt;Kitchen&gt; (unit-1)", page.data)
+            self.assertIn(b"&lt;Kitchen&gt; (unit-2)", page.data)
+            for private in (b"group-1", b"private-parent-1", PROFILE["password"].encode()):
+                self.assertNotIn(private, page.data)
+            self.assertEqual(first.revision, self._profile().revision)
+            self.assertEqual(self._post(operation="select", revision=first.revision, unit_uid="group-1").status_code, 303)
+            self.assertEqual(first.revision, self._profile().revision)
+            gateway.read_units.return_value = [bulb]
+            self.assertEqual(self._post(operation="select", revision=first.revision, unit_uid="unit-2").status_code, 303)
+            self.assertEqual(first.revision, self._profile().revision)
+            self.assertEqual(self._post(operation="select", revision=first.revision, unit_uid="unit-1").status_code, 303)
+            selected = self._profile()
+            self.assertEqual(selected.unit_uid, "unit-1")
+            self.assertFalse(selected.enabled)
+            self.assertEqual(selected.password, first.password)
+            self.assertNotEqual(selected.revision, first.revision)
+            calls = gateway.read_units.call_count
+            self.assertEqual(self._post(operation="discover", revision=first.revision).status_code, 303)
+            self.assertEqual(gateway.read_units.call_count, calls)
+        gateway.read_unit.assert_not_called()
+        gateway.write_state.assert_not_called()
+        self.assertEqual(JobStore(self.root).list(kind="automation.local_copy_lamp"), [])

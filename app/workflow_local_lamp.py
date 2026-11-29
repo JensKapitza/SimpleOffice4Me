@@ -17,7 +17,7 @@ from .db import get_db
 from .file_lock import exclusive_file_lock
 from .fritz_lamp_attempts import LampAttempts, dispatch_lamp
 from .fritz_lamp_config import LampSettings
-from .fritz_lamp_contract import check_bulb
+from .fritz_lamp_contract import check_bulb, list_bulbs
 from .fritz_lamp_job import KIND, eligibility, enqueue_copy_lamp
 from .fritz_lamp_tls import DispatchCancelled, GatewayError, GatewaySessionRejected, LampGateway
 from .security_controls import unprotect_value
@@ -136,6 +136,9 @@ class _SessionGateway:
     def read_unit(self, *args, **kwargs):
         return self._request(self.gateway.read_unit, *args, **kwargs)
 
+    def read_units(self, **kwargs):
+        return self._request(self.gateway.read_units, **kwargs)
+
     def write_state(self, *args, **kwargs):
         return self._request(self.gateway.write_state, *args, **kwargs)
 
@@ -193,14 +196,13 @@ def job_handler(root):
     return run
 
 
-def check_connection(root, principal, account_id, revision):
-    """Explicit setup check: authenticate and read one selected bulb, never switch."""
+def _setup_access(root, principal, account_id, revision):
     cfg = settings(root)
     original_account = _account(principal) if available(root) else None
     profile = cfg.load()
     if (not original_account or original_account[0] != account_id or not profile
             or profile.owner_account_id != account_id or profile.revision != revision):
-        return False
+        raise DispatchCancelled("lamp settings changed")
 
     def gate():
         if not available(root) or _account(principal) != original_account:
@@ -208,13 +210,37 @@ def check_connection(root, principal, account_id, revision):
         target = cfg.load()
         return bool(target and target.owner_account_id == account_id and target.revision == revision)
 
+    return profile, gate
+
+
+def _setup_transport(profile, gate):
+    gateway = LampGateway(profile.hostname, profile.address, trust_pem=profile.trust_pem or None)
+    sid = _use_session(profile, gateway, gate)
+    return _SessionGateway(gateway, profile.revision), sid
+
+
+def check_connection(root, principal, account_id, revision):
+    """Explicit setup check: authenticate and read one selected bulb, never switch."""
     try:
-        gateway = LampGateway(profile.hostname, profile.address, trust_pem=profile.trust_pem or None)
-        sid = _use_session(profile, gateway, gate)
-        transport = _SessionGateway(gateway, profile.revision)
+        profile, gate = _setup_access(root, principal, account_id, revision)
+        if not profile.unit_uid:
+            return False
+        transport, sid = _setup_transport(profile, gate)
         return check_bulb(profile.unit_uid, lambda path: transport.read_unit(path, session=sid, may_dispatch=gate)) and gate()
     except (GatewayError, OSError, ValueError):
         return False
+
+
+def discover_bulbs(root, principal, account_id, revision):
+    """Read compatible units from the saved gateway while the rule is paused."""
+    profile, gate = _setup_access(root, principal, account_id, revision)
+    if profile.enabled:
+        raise ValueError("pause before looking for bulbs")
+    transport, sid = _setup_transport(profile, gate)
+    bulbs = list_bulbs(transport.read_units(session=sid, may_dispatch=gate))
+    if not gate():
+        raise DispatchCancelled("lamp settings changed")
+    return bulbs
 
 
 def management_view(root, principal, account_id):

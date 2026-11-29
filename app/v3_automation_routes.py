@@ -12,6 +12,7 @@ from flask import Blueprint, abort, current_app, flash, g, jsonify, make_respons
 
 from .access_control import has_feature, is_admin
 from .auth import login_required
+from .fritz_lamp_tls import GatewayError
 from .todo_store import TodoPrivateListRequired, TodoStore
 from .v3_activity import ActivityStore
 from .v3_automation import AutomationEngine, AutomationStore, default_action_registry
@@ -129,7 +130,7 @@ def _notice_inbox(actor, *, strict=False):
         return [], set()
 
 
-def _render_index(actor: str, *, preview=None, peer_preview=None):
+def _render_index(actor: str, *, preview=None, peer_preview=None, lamp_discovery=None):
     store = _store()
     rules = store.list(actor)
     manual_check_rule_ids = (
@@ -165,6 +166,7 @@ def _render_index(actor: str, *, preview=None, peer_preview=None):
         rules=[rule for rule in rules if rule.rule_id not in outgoing_ids],
         outgoing_rules=outgoing_rules,
         local_lamp=lamp,
+        lamp_discovery=lamp_discovery,
         logs=store.logs(actor, limit=50),
         preview=preview,
         peer_preview=peer_preview,
@@ -307,6 +309,8 @@ def local_lamp_settings():
         "save": {"revision", "hostname", "address", "unit_uid", "username", "password",
                  "trust_pem", "source", "action", "timeout_seconds", "zone"},
         "check": {"revision"},
+        "discover": {"revision"},
+        "select": {"revision", "unit_uid"},
         "arm": {"revision"},
         "pause": {"revision"},
     }
@@ -336,6 +340,17 @@ def local_lamp_settings():
                 "timeout_seconds": int(seconds), "origin_timezone": request.form["zone"].strip(),
                 "trust_pem": request.form["trust_pem"].strip(),
             }, request.form["password"], expected_revision=expected)
+        elif operation in {"discover", "select"}:
+            actor, account_id = g.user["username"], g.user["id"]
+            found = local_lamp.discover_bulbs(root, actor, account_id, expected)
+            if operation == "discover":
+                return _render_index(actor, lamp_discovery=(expected, found))
+            selected = request.form["unit_uid"]
+            if selected not in dict(found):
+                raise ValueError("lamp is no longer selectable")
+            current.select_unit(selected, account_id=account_id, expected_revision=expected)
+            flash("Lamp selected. The rule is still paused." if g.language == "en"
+                  else "Lampe ausgewählt. Die Regel bleibt pausiert.")
         elif operation == "check":
             ok = local_lamp.check_connection(root, g.user["username"], g.user["id"], expected)
             if ok:
@@ -348,6 +363,9 @@ def local_lamp_settings():
             current.set_enabled(operation == "arm", expected_revision=expected)
     except PermissionError:
         abort(403)
+    except GatewayError:
+        flash("Could not load lamps. Check the gateway connection and credentials." if g.language == "en"
+              else "Lampen konnten nicht geladen werden. Prüfe Verbindung und Zugangsdaten.")
     except (OSError, ValueError):
         flash("Lamp settings were not changed. Check the values or reload the page." if g.language == "en"
               else "Lampeneinstellungen nicht geändert. Prüfe die Angaben oder lade die Seite neu.")

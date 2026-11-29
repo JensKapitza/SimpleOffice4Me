@@ -37,10 +37,38 @@ def _bulb_switch_available(unit: object, unit_uid: str) -> bool:
     )
 
 
+def valid_unit_uid(uid: object) -> bool:
+    return isinstance(uid, str) and len(uid) <= 64 and bool(_UID.fullmatch(uid))
+
+
 def _endpoint(approved_uid: str) -> str:
-    if not isinstance(approved_uid, str) or len(approved_uid) > 64 or not _UID.fullmatch(approved_uid):
+    if not valid_unit_uid(approved_uid):
         raise ValueError("invalid lamp action")
     return _BASE + quote(approved_uid, safe="")
+
+
+def list_bulbs(units: object) -> list[tuple[str, str]]:
+    """Project only eligible named units and exclude ambiguous identifiers."""
+    if not isinstance(units, list):
+        raise ValueError("invalid gateway unit list")
+    found = {}
+    seen = set()
+    for unit in units:
+        if not isinstance(unit, Mapping):
+            continue
+        uid = unit.get("UID")
+        if not valid_unit_uid(uid):
+            continue
+        if uid in seen:
+            found.pop(uid, None)
+            continue
+        seen.add(uid)
+        if _bulb_switch_available(unit, uid):
+            name = unit.get("name")
+            if not isinstance(name, str) or not name.strip() or not name.isprintable():
+                name = uid
+            found[uid] = name.strip()[:128]
+    return sorted(found.items(), key=lambda row: (row[1].casefold(), row[0]))
 
 
 def check_bulb(approved_uid: str, read: Callable[[str], object]) -> bool:
