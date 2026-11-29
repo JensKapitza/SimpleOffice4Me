@@ -53,10 +53,32 @@
   </div>
   <h2 class="h4">Erfasste Entwürfe</h2>
   {% if not drafts %}<p>Noch keine Entwürfe erfasst.</p>{% endif %}
-  <div class="row g-3">
+  {% if drafts %}
+  <div id="intake-draft-filter" class="row g-2 align-items-end mb-3" hidden>
+    <div class="col-sm-6">
+      <label class="form-label" for="intake-draft-search">Name oder Barcode / ISBN</label>
+      <input id="intake-draft-search" class="form-control" type="search" maxlength="100" autocomplete="off"
+             aria-controls="intake-draft-cards">
+    </div>
+    <div class="col-sm">
+      <label class="form-label" for="intake-draft-state">Entwurfsstatus</label>
+      <select id="intake-draft-state" class="form-select" aria-controls="intake-draft-cards">
+        <option value="">Alle Entwürfe</option>
+        <option value="open">Offen</option>
+        <option value="question">Rückfrage</option>
+        <option value="confirmed">Bestätigt</option>
+      </select>
+    </div>
+    <div class="col-sm-auto">
+      <button type="button" class="btn btn-outline-secondary" data-intake-reset-filter>Filter zurücksetzen</button>
+    </div>
+    <p class="small mb-0" data-intake-filter-status role="status" aria-live="polite" aria-atomic="true"></p>
+  </div>
+  {% endif %}
+  <div id="intake-draft-cards" class="row g-3">
     {% for draft in drafts %}
     {% set uid = draft.id %}
-    <article class="col-12 col-md-6 col-xl-4" id="draft-{{ uid }}" aria-labelledby="title-{{ uid }}">
+    <article class="col-12 col-md-6 col-xl-4" id="draft-{{ uid }}" data-intake-draft-state="{{ draft.state }}" aria-labelledby="title-{{ uid }}">
       <div class="card h-100">
         <div class="ratio ratio-1x1">
           {% if draft.preview_url %}
@@ -84,6 +106,9 @@
           {% set field_names = {'title':'Titel','manufacturer':'Marke','size':'Größe / Menge','unit':'Einheit','variant':'Variante','publisher':'Verlag','published_date':'Erscheinungsjahr/-datum','edition':'Ausgabe'} %}
           <p class="small"><strong data-intake-state>{{ {'confirmed':'Bestätigt', 'question':'Rückfrage', 'in_review':'In Prüfung'}[draft.state] }}{% if draft.state == 'question' and draft.conflict_fields %}: {% for field in field_names if field in draft.conflict_fields %}{{ field_names[field] }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</strong>
             · <time datetime="{{ draft.created_at }}">{{ draft.created_at|replace('T', ' ')|truncate(16, true, '') }} UTC</time></p>
+          {% if has_snapshot and fields.get('barcode') %}
+          <p class="small mb-2">Kennung: <code data-intake-card-barcode translate="no">{{ fields.get('barcode') }}</code></p>
+          {% endif %}
           {% if has_snapshot and (chosen or draft.confirmed) %}
           <section class="border rounded p-2 mb-3" data-intake-review aria-labelledby="review-{{ uid }}">
             <h4 class="h6" id="review-{{ uid }}">{{ 'Angaben aus dem bestätigten Entwurf' if draft.confirmed else 'Aktuell zur Übernahme ausgewählt' }}</h4>
@@ -315,4 +340,5 @@
 {% block script %}
 <script defer src="{{ url_for('static', filename='js/inventory_intake.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/inventory_intake_native_scan.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/inventory_intake_filter.js', v=app_build.version) }}"></script>
 {% endblock %}
