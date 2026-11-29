@@ -37,6 +37,16 @@ class BrowserPageCrawlTests(unittest.TestCase):
             ),
         )
 
+    def test_android_motion_has_native_coverage_not_generic_browser_navigation(self):
+        base = "http://127.0.0.1:8080"
+        route = "/datalogger/android-motion"
+        self.assertEqual((False, "native-android-acceptance"), browser_candidate(route, "datalogger.android_motion"))
+        self.assertFalse(browser_page_candidate(base + route, base))
+        self.assertFalse(browser_page_candidate(base + route + "?reload=1", base))
+        self.assertTrue(browser_page_candidate(base + "/datalogger/", base))
+        self.assertTrue(browser_page_candidate(base + "/android/device-sources/", base))
+        self.assertEqual((True, ""), browser_candidate("/datalogger/", "datalogger.index"))
+
     def test_nested_api_routes_are_not_html_inventory_candidates(self):
         base = "http://127.0.0.1:8080"
         routes = (
