@@ -19,7 +19,10 @@ IDENTIFIER = re.compile(r"/datalogger/channels/([a-f0-9-]{36})\Z")
 
 
 def open_motion(page):
-    page.goto(PAGE, wait_until="domcontentloaded")
+    # Exercise a normal ready page. The WebView may still be applying response
+    # cookies for navigation resources at DOMContentLoaded. Native capture
+    # intentionally refuses any cookie change while checking authorization.
+    page.goto(PAGE, wait_until="load")
     status = page.locator("[data-motion-status]")
     expect(status).to_contain_text("Beschleunigung: verfügbar", timeout=20000)
     expect(status).to_contain_text("Drehgeschwindigkeit:")
@@ -29,8 +32,31 @@ def open_motion(page):
 def capture(page, status):
     measure = page.locator('[data-motion-kind="acceleration"]')
     expect(measure).to_be_enabled()
-    measure.click()
-    expect(status).to_contain_text("Noch nicht gespeichert.", timeout=12000)
+    responses = []
+
+    def observe(response):
+        if response.url.startswith(ORIGIN + "/") and len(responses) < 32:
+            responses.append(response)
+
+    page.on("response", observe)
+    try:
+        measure.click()
+        expect(status).to_contain_text("Noch nicht gespeichert.", timeout=12000)
+    except (AssertionError, PlaywrightError):
+        # Diagnose competing WebView responses without printing cookies, URLs,
+        # headers, or sensor values. Native loopback HTTP is not a WebView event.
+        groups = {}
+        for response in responses:
+            try:
+                if response.header_value("set-cookie") is not None:
+                    kind = response.request.resource_type
+                    groups[kind] = groups.get(kind, 0) + 1
+            except PlaywrightError:
+                continue
+        print("Android motion: Set-Cookie response counts during capture:", groups, flush=True)
+        raise
+    finally:
+        page.remove_listener("response", observe)
     magnitude = float(page.locator('[data-motion-save] [name="value"]').input_value())
     assert math.isfinite(magnitude) and 0 < magnitude <= 50, "Expected a gravity-bearing virtual accelerometer sample"
     return magnitude

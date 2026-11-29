@@ -32,3 +32,45 @@ class MotionTargetSelectionTest(unittest.TestCase):
             f"  topResumedActivity=ActivityRecord{{ t0 {APP}/.NavigationActivityOther }}",
         ):
             self.assertFalse(navigation_is_resumed(activities))
+
+    def test_motion_navigation_waits_for_load_before_checking_native_controls(self):
+        from unittest.mock import Mock, patch
+        from tools.android_motion_acceptance import PAGE, open_motion
+
+        page = Mock()
+        with patch("tools.android_motion_acceptance.expect") as expect:
+            self.assertIs(page.locator.return_value, open_motion(page))
+        page.goto.assert_called_once_with(PAGE, wait_until="load")
+        self.assertEqual("goto", page.method_calls[0][0])
+        expect.assert_called_with(page.locator.return_value)
+
+    def test_motion_capture_diagnostics_count_headers_without_logging_values(self):
+        import contextlib
+        import io
+        from unittest.mock import Mock, patch
+        from tools.android_motion_acceptance import ORIGIN, capture
+
+        page = Mock()
+        status = Mock()
+        marker = "synthetic-cookie-must-not-appear"
+        response = Mock(url=ORIGIN + "/synthetic-resource")
+        response.header_value.return_value = marker
+        response.request.resource_type = "stylesheet"
+        external = Mock(url="https://external.test/synthetic-resource")
+
+        def click():
+            callback = page.on.call_args.args[1]
+            callback(response)
+            callback(external)
+
+        page.locator.return_value.click.side_effect = click
+        output = io.StringIO()
+        with patch("tools.android_motion_acceptance.expect") as expect, contextlib.redirect_stdout(output):
+            expect.return_value.to_contain_text.side_effect = AssertionError("synthetic failed capture")
+            with self.assertRaisesRegex(AssertionError, "synthetic failed capture"):
+                capture(page, status)
+        self.assertIn("{'stylesheet': 1}", output.getvalue())
+        self.assertNotIn(marker, output.getvalue())
+        self.assertNotIn("synthetic-resource", output.getvalue())
+        external.header_value.assert_not_called()
+        page.remove_listener.assert_called_once_with("response", page.on.call_args.args[1])
