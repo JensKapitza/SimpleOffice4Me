@@ -17,7 +17,7 @@ test("draft filters stay local, preserve editors, and reveal an explicit draft a
   }
   const one = item("draft-a", "in_review", "Leeres Regal", "9780140328721");
   const two = item("draft-b", "question", "Grüne Kiste", "ABCD");
-  const three = item("draft-c", "confirmed", "Testbuch Abgelegt", "9780441569595");
+  const three = item("draft-c", "confirmed", "Testbuch Abgelegt", "9780804429573");
   const list = {querySelectorAll: () => [one, two, three]};
   const window = e({location: {hash: ""}});
   const document = {getElementById: id => ({
@@ -40,10 +40,18 @@ test("draft filters stay local, preserve editors, and reveal an explicit draft a
   assert.match(status.textContent, /Keine Entwürfe/);
   select("open");
   assert.deepEqual(visible(), ["draft-a"]);
+  search("0-14-032872-6");
+  assert.deepEqual(visible(), ["draft-a"]);
+  search("0-14-032872-7");
+  assert.deepEqual(visible(), []);
+  search("14-032872");
+  assert.deepEqual(visible(), ["draft-a"]);
   window.location.hash = "#draft-c";
   window.dispatchEvent(new Event("hashchange"));
   assert.deepEqual(visible(), ["draft-a", "draft-b", "draft-c"]);
   assert.equal(three.scrolled, true);
+  search("0-8044-2957-X");
+  assert.deepEqual(visible(), ["draft-c"]);
   search("TestBuch");
   assert.deepEqual(visible(), ["draft-c"]);
   reset.dispatchEvent(new Event("click"));
