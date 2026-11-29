@@ -87,6 +87,8 @@ class ActivityStore:
                     ON activity_event(event_type, occurred_at DESC, event_id DESC);
                 CREATE INDEX IF NOT EXISTS ix_activity_actor
                     ON activity_event(actor, occurred_at DESC, event_id DESC);
+                CREATE INDEX IF NOT EXISTS ix_activity_actor_type_recent
+                    ON activity_event(actor COLLATE BINARY, event_type, occurred_at DESC, event_id DESC);
                 CREATE TABLE IF NOT EXISTS activity_notice_read (
                     account_id INTEGER NOT NULL,
                     event_id TEXT NOT NULL,
@@ -178,6 +180,29 @@ class ActivityStore:
                 params,
             ).fetchall()
         return [self._event(row) for row in rows]
+
+    def recent_for_actor_by_types(self, actor: str, event_types: tuple[str, ...], *, limit: int = 10):
+        """Read a small, consistent inbox without scanning unrelated activity history."""
+        kinds = tuple(dict.fromkeys(event_types))
+        if not actor or not kinds:
+            return []
+        if len(kinds) > 8:
+            raise ValueError("too many inbox activity types")
+        size = max(1, min(100, int(limit)))
+        with self._db() as db:
+            db.execute("BEGIN")
+            rows = [
+                row for kind in kinds
+                for row in db.execute(
+                    """SELECT * FROM activity_event
+                       WHERE actor=? COLLATE BINARY AND event_type=?
+                       ORDER BY occurred_at DESC,event_id DESC LIMIT ?""",
+                    (actor, kind, size),
+                )
+            ]
+        # The top N of the union must be in the top N of one of its partitions.
+        newest = sorted(rows, key=lambda row: (row["occurred_at"], row["event_id"]), reverse=True)[:size]
+        return [self._event(row) for row in newest]
 
     def find_for_actor(self, event_id: str, actor: str) -> DomainEvent | None:
         if not event_id or not actor:
