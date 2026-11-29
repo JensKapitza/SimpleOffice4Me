@@ -120,12 +120,13 @@ class AndroidDeviceSourceTests(PublicHttpTestCase):
                     expect(status).to_contain_text(re.compile(r"Choose at least one|mindestens einen"))
                     items = [page.locator(f'[data-managed-calendar][data-calendar-label="Calendar fixture {idx}"]')
                              for idx in range(3)]
-                    for item in items:
+                    for idx, item in enumerate(items):
                         expect(item).to_have_count(1)
-                        self.assertTrue(item.evaluate(
-                            "(control) => control.labels.length === 1 && "
-                            "control.labels[0].textContent.trim() === control.dataset.calendarLabel"
-                        ))
+                        label_id = item.get_attribute("aria-labelledby")
+                        self.assertRegex(label_id or "", r"^managed-calendar-label-[0-9]+$")
+                        label = page.locator(f"#{label_id}")
+                        expect(label).to_contain_text(f"Calendar fixture {idx}")
+                        expect(label).to_have_attribute("for", item.get_attribute("id"))
                     search = page.locator("#managed-calendar-filter")
                     search_status = page.locator("#managed-calendar-filter-status")
                     clear = page.locator("[data-managed-calendars-clear]")

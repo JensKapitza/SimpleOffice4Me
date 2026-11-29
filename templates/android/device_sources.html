@@ -42,9 +42,8 @@
       {% endif %}
       {% for item in calendars %}
       <div data-managed-calendar-row>
-        <label class="d-block" for="managed-calendar-choice-{{ loop.index }}">
-          <input id="managed-calendar-choice-{{ loop.index }}" class="form-check-input" type="checkbox" data-managed-calendar data-calendar-label="{{ item.name }}" value="{{ item.calendar_id }}"> {{ item.name }}
-        </label>
+        <input id="managed-calendar-choice-{{ loop.index }}" class="form-check-input" type="checkbox" aria-labelledby="managed-calendar-label-{{ loop.index }}" data-managed-calendar data-calendar-label="{{ item.name }}" value="{{ item.calendar_id }}">
+        <label id="managed-calendar-label-{{ loop.index }}" class="form-check-label" for="managed-calendar-choice-{{ loop.index }}">{{ item.name }}</label>
       </div>
       {% endfor %}
     </fieldset>
