@@ -504,7 +504,7 @@ jobs:
             'app/android_pdf_ocr.py' 'app/reader_speech_text.py' 'app/reader_routes.py' \
             'android/apk/app/src/main/**/AndroidPdf*' 'android/apk/app/src/main/**/PdfOcrRaster.java' \
             'android/apk/app/src/androidTest/**/AndroidPdfOcrAcceptance.java' \
-            'android/apk/app/src/androidTest/AndroidManifest.xml')"
+            'android/apk/app/build.gradle' 'tools/run_android_nfc_fallback_acceptance.sh')"
           if [[ -n "$photo_ocr_changed" ]]; then echo 'photo-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$pdf_ocr_changed" ]]; then echo 'pdf-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$pdf_ocr_changed" ]]; then
@@ -520,9 +520,9 @@ jobs:
       - name: Build PDF OCR instrumentation APK for the disposable emulator
         if: steps.nfc-fallback.outputs.pdf-ocr == 'true'
         working-directory: android/apk
-        run: gradle --no-daemon assembleDebugAndroidTest
+        run: gradle --no-daemon -PsimpleofficeAndroidPdfOcrAcceptance=true assembleDebugAndroidTest
 
-      - name: Android NFC, motion, and offline photo OCR acceptance on real WebView
+      - name: Android NFC, motion, offline photo and PDF OCR acceptance
         if: steps.nfc-fallback.outputs.needed == 'true'
         timeout-minutes: 22
         shell: bash
