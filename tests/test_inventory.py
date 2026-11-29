@@ -408,6 +408,24 @@ class InventoryFindRouteTests(PublicHttpTestCase):
         self.assertTrue(all(len(row["display_id"]) == 4 for row in answer.json["matches"]))
         self.assertTrue(answer.json["limited"])
 
+    def test_nfc_finder_repairs_a_malformed_legacy_sequence_id(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        item = store.create({
+            "name": "Legacy malformed sequence", "type": "object", "fields": "nfc_id=04:aa:11:bb",
+        }, "owner")
+        raw = store._read(store.directory / f"{item['object_id']}.json")
+        raw["sequence_id"] = "legacy-import-value"
+        store._write(raw, "owner", "test")
+
+        csrf = self._csrf_headers(self.client, "/inventory")
+        answer = self.client.post("/inventory/nfc-find", headers=csrf, json={"uid": "04:aa:11:bb"})
+
+        self.assertEqual(200, answer.status_code, answer.data)
+        self.assertEqual([item["object_id"]], [row["object_id"] for row in answer.json["matches"]])
+        repaired = store._read(store.directory / f"{item['object_id']}.json")
+        self.assertIsInstance(repaired["sequence_id"], int)
+        self.assertGreater(repaired["sequence_id"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
