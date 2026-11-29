@@ -8,6 +8,8 @@
   const from = document.getElementById("sms-device-from");
   const through = document.getElementById("sms-device-through");
   const status = document.getElementById("sms-device-status");
+  const backup = document.getElementById("sms-device-backup");
+  const backupRange = document.getElementById("sms-device-backup-range");
   const key = "simpleoffice:last-device-sms-import";
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
   const text = (de, en) => form.dataset.language === "en" ? en : de;
@@ -28,7 +30,7 @@
   let pending = "";
   let preview = "";
   let timer;
-  let previous = "";
+  let previous;
 
   function counts(data) {
     if (!["ok", "preview"].includes(data?.state) || !Number.isInteger(data.added) || !Number.isInteger(data.already) ||
@@ -43,10 +45,21 @@
 
   try {
     const cached = JSON.parse(sessionStorage.getItem(key));
-    if (csrf && cached?.session === csrf) previous = counts(cached);
+    if (csrf && cached?.session === csrf && cached.state === "ok" && counts(cached)) previous = cached;
     sessionStorage.removeItem(key);
   } catch {
     // Reload is optional: import itself is already persisted locally.
+  }
+
+  function showBackup(receipt) {
+    const first = receipt?.from;
+    const last = receipt?.through;
+    const isDate = value => typeof value === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value);
+    const available = receipt?.added > 0 && isDate(first) && isDate(last) && first <= last;
+    backup.hidden = !available;
+    backup.elements.namedItem("date_from").value = available ? first : "";
+    backup.elements.namedItem("date_to").value = available ? last : "";
+    backupRange.textContent = available ? text(`${first} bis ${last}`, `${first} through ${last}`) : "";
   }
 
   function dropPreview() {
@@ -73,9 +86,12 @@
       return;
     }
     if (stage === "commit" && data?.state === "ok" && count) {
+      const receipt = {state: "ok", added: data.added, already: data.already,
+        session: csrf, from: from.value, through: through.value};
       status.textContent = count;
+      showBackup(receipt);
       try {
-        sessionStorage.setItem(key, JSON.stringify({state: "ok", added: data.added, already: data.already, session: csrf}));
+        sessionStorage.setItem(key, JSON.stringify(receipt));
         location.replace("/communication/sms");
       } catch {
         // Storage restrictions do not undo the import; user can refresh manually.
@@ -102,7 +118,9 @@
       }
     };
     section.hidden = false;
-    status.textContent = previous;
+    status.textContent = counts(previous);
+    showBackup(previous);
+    previous = undefined;
   });
 
   form.addEventListener("submit", (event) => {
@@ -119,6 +137,7 @@
     const stage = event.submitter === commitButton ? "commit" : "preview";
     if (stage === "commit" && !preview) return;
     const values = {csrf, from: from.value, through: through.value, stage, preview: stage === "commit" ? preview : ""};
+    showBackup();
     setPending(stage);
     status.textContent = stage === "preview" ? text("Vorschau wird erstellt …", "Preparing preview …")
       : text("Auswahl wird geprüft …", "Checking previewed messages …");
@@ -132,6 +151,7 @@
 
   for (const date of [from, through]) {
     date.addEventListener("input", () => {
+      showBackup();
       if (!preview) return;
       dropPreview();
       status.textContent = messages.preview_expired;

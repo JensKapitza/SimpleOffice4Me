@@ -16,4 +16,13 @@
     <button class="btn btn-primary" type="submit" id="sms-device-commit" hidden>{{ 'Archive previewed SMS' if en else 'Geprüfte SMS archivieren' }}</button>
     <p id="sms-device-status" class="mt-2 mb-0" role="status" aria-live="polite"></p>
   </form>
+  <form id="sms-device-backup" class="mt-2" method="post" action="{{ url_for('sms_archive.backup_range') }}" hidden>
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="date_from">
+    <input type="hidden" name="date_to">
+    <p class="small mb-1">{{ 'Backup preview covers all archived SMS in this UTC range:' if en else 'Die Sicherungsvorschau umfasst alle archivierten SMS in diesem UTC-Zeitraum:' }}
+      <span id="sms-device-backup-range"></span>
+    </p>
+    <button class="btn btn-outline-secondary" type="submit" name="stage" value="preview">{{ 'Preview backup for this range' if en else 'Sicherung für diesen Zeitraum prüfen' }}</button>
+  </form>
 </section>

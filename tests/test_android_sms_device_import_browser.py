@@ -51,12 +51,15 @@ class AndroidDeviceSmsBrowserTests(PublicHttpTestCase):
                         window.stages = [...(window.stages || []), request.stage];
                         const ticket = 'a'.repeat(32);
                         const emptyProvider = request.from === '2025-06-16';
+                        const successfulRange = request.from === '2025-06-14' && request.through === '2025-06-15';
                         const answer = request.stage === 'preview'
-                            ? (request.through
+                            ? (request.through && !successfulRange
                                 ? {state: 'denied'}
                                 : {state: 'preview', preview: ticket,
                                     added: emptyProvider ? 0 : 2, already: emptyProvider ? 0 : 1})
-                            : {state: request.preview === ticket ? 'preview_changed' : 'unauthorized'};
+                            : (successfulRange && request.preview === ticket
+                                ? {state: 'ok', added: 2, already: 0}
+                                : {state: request.preview === ticket ? 'preview_changed' : 'unauthorized'});
                         channel.port1.postMessage(JSON.stringify(answer));
                     };
                     window.postMessage('simpleoffice:sms-device-import', location.origin, [channel.port2]);
@@ -89,6 +92,38 @@ class AndroidDeviceSmsBrowserTests(PublicHttpTestCase):
                 expect(status).to_contain_text("0 new messages, 0 already archived. Nothing saved yet.")
                 expect(commit).to_be_hidden()
                 self.assertEqual(origin + "/communication/sms", page.url)
+
+                backup = page.locator("#sms-device-backup")
+                expect(backup).to_be_hidden()
+                section.locator("#sms-device-from").fill("2025-06-14")
+                section.locator("#sms-device-through").fill("2025-06-15")
+                button.click()
+                expect(commit).to_be_visible()
+                expect(backup).to_be_hidden()
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    commit.click()
+                expect(backup).to_be_hidden()  # No native channel on this document yet.
+                page.evaluate("""() => {
+                    const channel = new MessageChannel();
+                    window.postMessage('simpleoffice:sms-device-import', location.origin, [channel.port2]);
+                }""")
+                expect(status).to_contain_text("2 messages added")
+                expect(backup).to_be_visible()
+                expect(backup.locator("#sms-device-backup-range")).to_have_text("2025-06-14 through 2025-06-15")
+                with page.expect_response(lambda response: response.url.endswith("/communication/sms/backup-range")
+                                          and response.request.method == "POST") as result:
+                    backup.locator('button[type="submit"]').click()
+                self.assertEqual(200, result.value.status)
+                expect(page.locator("[data-sms-range-count]")).to_have_text("2")
+                expect(page.locator("#sms-backup-from")).to_have_value("2025-06-14")
+                expect(page.locator("#sms-backup-to")).to_have_value("2025-06-15")
+                page.goto(origin + "/communication/sms")
+                page.evaluate("""() => {
+                    const channel = new MessageChannel();
+                    window.postMessage('simpleoffice:sms-device-import', location.origin, [channel.port2]);
+                }""")
+                expect(section).to_be_visible()
+                expect(backup).to_be_hidden()
             finally:
                 browser.close()
                 server.shutdown()
