@@ -1,0 +1,13 @@
+# Eine lokale FRITZ!-Lampe nach einer Kopie schalten
+
+Voraussetzungen: SimpleOffice-Administratorkonto, aktivierte V3-Aktivitäten, -Automation und -Jobs, laufender Jobworker; eine FRITZ!Box bzw. ein Gateway mit der Smart-Home-REST-API, eine registrierte dimmbare Farblampe und ein separates Routerkonto mit Smart-Home-Schreibrecht. Der SimpleOffice-Server muss die private IPv4-Adresse des Gateways über HTTPS erreichen. Im Pilot bleiben Steckdosen, Gruppen, Szenarien und fremde Geräte ausgeschlossen.
+
+1. Öffne **Kommunikation → Automation 3.0 → Lokale Lampe nach einer Kopie**.
+2. Hinterlege lokale IPv4-Adresse, den Namen im TLS-Zertifikat, die Einheitenkennung (Unit UID) der Lampe und das separate Routerkonto. Bei eigener Zertifizierungsstelle trage ihr PEM-Zertifikat ein; die Zertifikatsprüfung bleibt aktiv.
+3. Wähle Browser-Kopie oder vollständig erfolgreichen geplanten Kopierjob, **Ein** oder **Aus** und eine Frist von 10 bis 600 Sekunden. Bei geplanten Jobs muss der Betreiber dieses SimpleOffice-Konto als Empfänger der Jobmeldung auswählen.
+4. Speichere zunächst ohne Aktivierung. **Verbindung prüfen, ohne zu schalten** meldet, ob das Gateway und die ausgewählte Lampe erkannt werden.
+5. Aktiviere ausdrücklich für künftige Kopien. **Pausieren** verwirft die Freigabe für ausstehende Aktionen, lässt aber den aktuellen Lampenzustand unverändert.
+
+Die Frist begrenzt den Start der Aktion, nicht die Leuchtdauer. Ein automatisches Ausschalten nach Dauer, eine föderierte Lampensteuerung und eine Bestätigung durch physische Zustandsmessung sind nicht Teil des Piloten. „Vom Gateway angenommen“ ist keine Bestätigung, dass die Lampe tatsächlich leuchtet. Bleibt die Antwort eines versendeten Schaltbefehls unklar, wird dieser nicht nochmals geschickt. Abgelaufene Ereignisse schalten nicht nachträglich. Die Kontaktintegration und ihre Anmeldedaten werden nicht verwendet.
+
+[FRITZ! Smart Home REST API](https://fritz.support/resources/SmarthomeRestApiFRITZOS85.html) · [FRITZ! Session-ID-Referenz](https://fritz.support/resources/HTTP_Session-ID_EN.pdf)

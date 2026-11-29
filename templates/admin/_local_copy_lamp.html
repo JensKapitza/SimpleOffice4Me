@@ -1,0 +1,83 @@
+{% set en = g.language == 'en' %}
+<section class="card mb-4" id="local-copy-lamp" aria-labelledby="local-copy-lamp-heading">
+  <div class="card-body">
+    <h2 class="h5" id="local-copy-lamp-heading">{{ 'Local lamp after a copy' if en else 'Lokale Lampe nach einer Kopie' }}</h2>
+    <p>{{ 'Optional: control one approved FRITZ! bulb from this server after a successful copy. A background worker is required. Pausing never changes the lamp directly.' if en else 'Optional: Eine freigegebene FRITZ!-Lampe nach einer erfolgreichen Kopie von diesem Server aus schalten. Dafür muss der Hintergrunddienst laufen. Pausieren schaltet die Lampe nicht direkt.' }}</p>
+    {% if local_lamp.configured %}
+    <p><strong>{{ ('Active' if en else 'Aktiv') if local_lamp.enabled else ('Paused' if en else 'Pausiert') }}</strong></p>
+    <form method="post" action="{{ url_for('v3_automation.local_lamp_settings') }}" class="mb-3">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="revision" value="{{ local_lamp.revision }}">
+      <button class="btn btn-outline-secondary" type="submit" name="operation" value="check">{{ 'Check connection without switching' if en else 'Verbindung prüfen, ohne zu schalten' }}</button>
+      <button class="btn btn-outline-primary" type="submit" name="operation" value="{{ 'pause' if local_lamp.enabled else 'arm' }}">{{ ('Pause' if en else 'Pausieren') if local_lamp.enabled else ('Enable for future copies' if en else 'Für künftige Kopien aktivieren') }}</button>
+    </form>
+    {% endif %}
+    <details>
+      <summary>{{ 'Connection and action' if en else 'Verbindung und Aktion' }}</summary>
+      <form method="post" action="{{ url_for('v3_automation.local_lamp_settings') }}" class="row g-2 mt-1">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ local_lamp.revision }}">
+        <input type="hidden" name="operation" value="save">
+        {% for field, de, eng, maxlen in [
+          ('address', 'Lokale IPv4-Adresse', 'Local IPv4 address', 15),
+          ('hostname', 'Name im Router-Zertifikat', 'Name on router certificate', 253),
+          ('unit_uid', 'Gerätekennung der Lampe', 'Bulb unit ID', 64),
+          ('username', 'Separates FRITZ!-Smart-Home-Konto', 'Separate FRITZ! Smart Home account', 128),
+          ('password', 'FRITZ!-Passwort', 'FRITZ! password', 256)] %}
+        <div class="col-md-6">
+          <label class="form-label" for="local-lamp-{{ field }}">{{ eng if en else de }}</label>
+          <input class="form-control" id="local-lamp-{{ field }}" name="{{ field }}"
+                 type="{{ 'password' if field == 'password' else 'text' }}" maxlength="{{ maxlen }}"
+                 {% if field in ['address', 'hostname', 'unit_uid'] %}value="{{ local_lamp.get(field, '') }}"{% endif %}
+                 {% if field == 'password' %}autocomplete="new-password"{% endif %} required>
+        </div>
+        {% endfor %}
+        <div class="col-12">
+          <label class="form-label" for="local-lamp-cert">{{ 'Trusted router CA certificate (PEM, if required)' if en else 'Vertrauenswürdiges Router-CA-Zertifikat (PEM, falls nötig)' }}</label>
+          <textarea class="form-control" id="local-lamp-cert" name="trust_pem" rows="2" maxlength="3000"></textarea>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="local-lamp-source">{{ 'Trigger' if en else 'Auslöser' }}</label>
+          <select class="form-select" id="local-lamp-source" name="source">
+            <option value="browser">{{ 'Successful browser copy' if en else 'Erfolgreiche Browser-Kopie' }}</option>
+            <option value="job" {% if local_lamp.trigger == 'document.copy_job_completed' %}selected{% endif %}>{{ 'Successful complete copy job' if en else 'Vollständig erfolgreicher Kopierjob' }}</option>
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="local-lamp-action">{{ 'Action' if en else 'Aktion' }}</label>
+          <select class="form-select" id="local-lamp-action" name="action">
+            <option value="on">{{ 'Switch on' if en else 'Einschalten' }}</option>
+            <option value="off" {% if local_lamp.active is sameas false %}selected{% endif %}>{{ 'Switch off' if en else 'Ausschalten' }}</option>
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="local-lamp-timeout">{{ 'Execute within (seconds)' if en else 'Ausführen innerhalb von (Sekunden)' }}</label>
+          <input class="form-control" type="number" name="timeout_seconds" id="local-lamp-timeout" min="10" max="600" step="1" value="{{ local_lamp.get('timeout_seconds', 120) }}" required>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="local-lamp-zone">{{ 'Time zone (IANA)' if en else 'Zeitzone (IANA)' }}</label>
+          <input class="form-control" name="zone" id="local-lamp-zone" maxlength="80" value="{{ local_lamp.get('origin_timezone', g.app_settings.get('interface', {}).get('timezone', 'UTC')) }}" required>
+        </div>
+        <p class="col-12 small text-secondary">{{ 'The deadline limits when switching may start, not how long the lamp stays on. Timer mode is not available. For scheduled copy jobs, select this account as the job notice recipient.' if en else 'Die Frist begrenzt nur, wann geschaltet werden darf, nicht die Leuchtdauer. Ein Ausschalttimer ist hier nicht verfügbar. Bei geplanten Kopierjobs muss dieses Konto als Empfänger der Jobmeldung ausgewählt sein.' }}</p>
+        <div class="col-12"><button class="btn btn-outline-primary" type="submit">{{ 'Save without enabling' if en else 'Speichern, noch nicht aktivieren' }}</button></div>
+      </form>
+    </details>
+    {% if local_lamp.receipts %}
+    {% set labels = {
+      'accepted': ('Accepted by gateway', 'Vom Gateway angenommen'),
+      'missed': ('Missed time window', 'Zeitfenster verpasst'),
+      'unconfirmed': ('Outcome unconfirmed (not retried)', 'Ergebnis unbestätigt (kein erneuter Versuch)'),
+      'blocked': ('Not authorized or no longer active', 'Nicht freigegeben oder nicht mehr aktiv'),
+      'queued': ('Queued', 'In der Warteschlange'),
+      'running': ('Running', 'Wird verarbeitet'),
+      'unavailable': ('Gateway or bulb unavailable', 'Gateway oder Lampe nicht erreichbar')
+    } %}
+    <h3 class="h6 mt-3">{{ 'Recent attempts' if en else 'Letzte Versuche' }}</h3>
+    <ul class="mb-0">
+    {% for receipt in local_lamp.receipts %}
+      <li>{{ labels[receipt.state][0 if en else 1] }} · <time datetime="{{ receipt.when }}">{{ receipt.when[:19] | replace('T', ' ') }} UTC</time></li>
+    {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</section>

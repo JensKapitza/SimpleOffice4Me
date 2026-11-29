@@ -396,7 +396,10 @@ def default_handlers(
 
     from .workflow_peer_notice_jobs import KIND as PEER_NOTICE_JOB_KIND, job_handler as peer_notice_job_handler
 
+    from .workflow_local_lamp import KIND as LOCAL_LAMP_JOB_KIND, job_handler as local_lamp_job_handler
+
     handlers[NOTICE_JOB_KIND] = copy_notice_job_handler(root)
+    handlers[LOCAL_LAMP_JOB_KIND] = local_lamp_job_handler(root)
     handlers[PEER_NOTICE_JOB_KIND] = peer_notice_job_handler(root)
     if worker_id:
         from .smart_folder_batch_jobs import batch_handler

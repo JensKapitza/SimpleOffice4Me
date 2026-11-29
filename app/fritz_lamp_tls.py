@@ -1,0 +1,189 @@
+"""Candidate transport for one explicitly configured local Smart Home gateway."""
+from __future__ import annotations
+
+import hashlib
+import http.client
+import ipaddress
+import json
+import re
+import socket
+import ssl
+import threading
+import time
+import xml.etree.ElementTree as ET
+from urllib.parse import urlencode
+from collections.abc import Callable
+
+_PRIVATE = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+_HOST = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.ASCII)
+_UNIT_PATH = re.compile(r"/api/v0/smarthome/overview/units/(?:[A-Za-z0-9_-]|%20|%3A){1,192}", re.ASCII)
+_MAX_BODY = 64 * 1024
+_WIRE_BUDGET = 6.0
+_LOGIN = "/login_sid.lua?version=2"
+_SID = re.compile(r"[0-9a-fA-F]{16}", re.ASCII)
+_CHALLENGE = re.compile(r"2\$([0-9]{1,7})\$([0-9a-fA-F]{2,128})\$([0-9]{1,7})\$([0-9a-fA-F]{2,128})", re.ASCII)
+_ZERO = "0" * 16
+
+
+class GatewayError(RuntimeError):
+    """A redacted failure suitable for the workflow history."""
+
+
+class GatewaySessionRejected(GatewayError):
+    """A cached session was denied; only a later distinct action may log in again."""
+
+
+class DispatchCancelled(GatewayError):
+    """No HTTP request was sent after the last eligibility check."""
+
+
+def _response(challenge: str, password: str) -> str:
+    m = _CHALLENGE.fullmatch(challenge)
+    if not m:
+        raise GatewayError("gateway does not supply a supported login challenge")
+    rounds_a, salt_a, rounds_b, salt_b = m.groups()
+    if any(not 1 <= int(rounds) <= 1_000_000 for rounds in (rounds_a, rounds_b)):
+        raise GatewayError("gateway login challenge is out of range")
+    if len(salt_a) % 2 or len(salt_b) % 2:
+        raise GatewayError("gateway login challenge is invalid")
+    intermediate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_a), int(rounds_a))
+    result = hashlib.pbkdf2_hmac("sha256", intermediate, bytes.fromhex(salt_b), int(rounds_b))
+    return f"{salt_b}${result.hex()}"
+
+
+def _session_xml(raw: bytes) -> ET.Element:
+    # Router login XML has a fixed UTF-8 contract and uses no DTD or entities.
+    try:
+        decoded = raw.decode("utf-8")
+        if "<!" in decoded:
+            raise ValueError()
+        root = ET.fromstring(decoded)
+    except (UnicodeError, ValueError, ET.ParseError):
+        raise GatewayError("gateway login response is invalid") from None
+    if root.tag != "SessionInfo":
+        raise GatewayError("gateway login response is invalid")
+    return root
+
+
+class _LocalHttpsConnection(http.client.HTTPSConnection):
+    def __init__(self, hostname: str, address: str, context: ssl.SSLContext):
+        super().__init__(hostname, port=443, timeout=3, context=context)
+        self._approved_address = address
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self._approved_address, self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
+
+
+class LampGateway:
+    def __init__(self, hostname: str, address: str, *, trust_pem: str | None = None):
+        """Use a configured private IP and verify the independently configured TLS name."""
+        try:
+            ip = ipaddress.IPv4Address(address)
+        except ipaddress.AddressValueError:
+            raise ValueError("gateway requires a configured local IPv4 address") from None
+        if not any(ip in network for network in _PRIVATE):
+            raise ValueError("gateway address is not on a private IPv4 network")
+        if not isinstance(hostname, str) or len(hostname) > 253 or not _HOST.fullmatch(hostname):
+            raise ValueError("invalid gateway TLS hostname")
+        ctx = ssl.create_default_context(cadata=trust_pem)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        self._hostname = hostname
+        self._address = str(ip)
+        self._tls = ctx
+
+    def open_session(self, username: str, password: str, *, may_dispatch: Callable[[], bool]) -> str:
+        """One login attempt. Session storage/cooldown belong to the local integration."""
+        if not username or not password or len(username) > 128 or len(password) > 256:
+            raise ValueError("invalid gateway credentials")
+        first = _session_xml(self._send("GET", _LOGIN, None, {"Accept": "application/xml"}, may_dispatch))
+        if first.findtext("BlockTime") != "0":
+            raise GatewayError("gateway login temporarily unavailable")
+        response = _response(first.findtext("Challenge", ""), password)
+        payload = urlencode({"username": username, "response": response}).encode("ascii")
+        headers = {"Accept": "application/xml", "Content-Type": "application/x-www-form-urlencoded"}
+        session = _session_xml(self._send("POST", _LOGIN, payload, headers, may_dispatch))
+        sid = session.findtext("SID", "")
+        rights = session.findall("Rights/*")
+        home_write = any(
+            name.tag == "Name" and name.text == "HomeAuto" and access.tag == "Access" and access.text == "2"
+            for name, access in zip(rights[::2], rights[1::2])
+        )
+        if not _SID.fullmatch(sid) or sid == _ZERO or not home_write:
+            raise GatewayError("gateway login did not grant Smart Home write access")
+        return sid
+
+    @staticmethod
+    def _unit_headers(path: str, session: str) -> dict[str, str]:
+        if not isinstance(path, str) or not _UNIT_PATH.fullmatch(path):
+            raise ValueError("invalid lamp endpoint")
+        if not isinstance(session, str) or not _SID.fullmatch(session) or session == _ZERO:
+            raise ValueError("invalid gateway session")
+        return {"Accept": "application/json", "Authorization": f"AVM-SID {session}"}
+
+    def read_unit(self, path: str, *, session: str, may_dispatch: Callable[[], bool]) -> object:
+        headers = self._unit_headers(path, session)
+        raw = self._send("GET", path, None, headers, may_dispatch, json_response=True)
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise GatewayError("gateway unit response is invalid") from None
+
+    def write_state(self, path: str, active: bool, *, session: str, may_dispatch: Callable[[], bool]) -> None:
+        if type(active) is not bool:
+            raise ValueError("invalid lamp state")
+        headers = self._unit_headers(path, session)
+        headers["Content-Type"] = "application/json"
+        body = json.dumps({"interfaces": {"onOffInterface": {"active": active}}}).encode("utf-8")
+        if self._send("PUT", path, body, headers, may_dispatch, max_body=0):
+            raise GatewayError("gateway returned an unconfirmed lamp response")
+
+    def _send(self, method, path, body, headers, may_dispatch, *, max_body=_MAX_BODY, json_response=False):
+        if not may_dispatch():
+            raise DispatchCancelled("lamp action is no longer eligible")
+        deadline = time.monotonic() + _WIRE_BUDGET
+        timer = None
+        conn = _LocalHttpsConnection(self._hostname, self._address, self._tls)
+        try:
+            conn.connect()
+            if not may_dispatch():
+                raise DispatchCancelled("lamp action is no longer eligible")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise GatewayError("gateway request timed out")
+            # Retain the socket even if http.client detaches it while reading the response.
+            wire = conn.sock
+
+            def stop_read():
+                try:
+                    wire.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+            timer = threading.Timer(remaining, stop_read)
+            timer.daemon = True
+            timer.start()
+            conn.request(method, path, body=body, headers=headers)
+            with conn.getresponse() as response:
+                if response.status in (401, 403) and path != _LOGIN:
+                    raise GatewaySessionRejected("gateway session was rejected")
+                if response.status != 200:
+                    raise GatewayError("gateway did not accept the lamp request")
+                if json_response and response.headers.get_content_type() != "application/json":
+                    raise GatewayError("gateway returned an unsupported response")
+                data = response.read(max_body + 1)
+                if time.monotonic() >= deadline:
+                    raise GatewayError("gateway request timed out")
+                if len(data) > max_body:
+                    raise GatewayError("gateway response does not match the expected size")
+                return data
+        except (OSError, http.client.HTTPException, ValueError):
+            raise GatewayError("gateway connection or response failed") from None
+        finally:
+            if timer is not None:
+                timer.cancel()
+            conn.close()

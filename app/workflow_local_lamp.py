@@ -1,0 +1,253 @@
+"""Glue from trusted local copy events to one explicitly authorized lamp."""
+from __future__ import annotations
+
+import hashlib
+import logging
+import sqlite3
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+from flask import current_app, has_app_context
+
+from . import app_config_store
+from .db import get_db
+from .file_lock import exclusive_file_lock
+from .fritz_lamp_attempts import LampAttempts, dispatch_lamp
+from .fritz_lamp_config import LampSettings
+from .fritz_lamp_contract import check_bulb
+from .fritz_lamp_job import KIND, eligibility, enqueue_copy_lamp
+from .fritz_lamp_tls import DispatchCancelled, GatewayError, GatewaySessionRejected, LampGateway
+from .security_controls import unprotect_value
+from .v3_activity import ActivityStore
+from .v3_capabilities import enabled
+from .v3_automation_timing import received_window_status
+from .v3_jobs import JobStore, PermanentJobError
+
+_LOG = logging.getLogger(__name__)
+_SESSION_LOCK = threading.Lock()
+_SESSION = ("", "", 0.0)
+
+
+def _clock():
+    return datetime.now(timezone.utc)
+
+
+class _RootSecrets:
+    """Isolate profiles by document root even in shared operator config."""
+
+    def __init__(self, root):
+        self.suffix = hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()
+
+    def _section(self, name):
+        return f"{name}-{self.suffix}"
+
+    def secret(self, section, key):
+        name = self._section(section)
+        value = app_config_store.section(name).get(key + "_enc")
+        if not isinstance(value, str) or not value.startswith("enc:v1:"):
+            return ""
+        try:
+            return unprotect_value(value, f"appconfig-{name}-{key}")
+        except (InvalidTag, ValueError, TypeError):
+            return ""
+
+    def put_secret(self, section, key, value):
+        app_config_store.put_secret(self._section(section), key, value)
+
+
+def settings(root):
+    return LampSettings(
+        _RootSecrets(root),
+        lambda: exclusive_file_lock(app_config_store.settings_path().with_name(".workflow-local-lamp.lock")),
+    )
+
+
+def available(root):
+    return (
+        has_app_context() and Path(current_app.config["DOCUMENT_ROOT"]).resolve() == Path(root).resolve()
+        and all(enabled(key, root=root) for key in ("v3.jobs", "v3.activity", "v3.automation"))
+    )
+
+
+def _account(principal):
+    row = get_db().execute(
+        """SELECT id, auth_version FROM user
+           WHERE username = ? COLLATE BINARY AND COALESCE(is_disabled, 0) = 0 AND COALESCE(is_admin, 0) = 1""", (principal,),
+    ).fetchone()
+    return tuple(row) if row else None
+
+
+def dispatch(root, event, principal):
+    """Copy request and CLI run only enqueue; they never contact the gateway."""
+    try:
+        if not available(root) or not (account := _account(principal)):
+            return
+        profile = settings(root).load()
+        grant = profile.grant_for(account[0]) if profile else None
+        if grant is not None:
+            enqueue_copy_lamp(JobStore(root), event, principal, account, grant, _clock())
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        _LOG.warning("local lamp queue unavailable: %s", type(exc).__name__)
+
+
+def _use_session(profile, gateway, gate):
+    """Use one short-lived session and avoid repeated failed logins in this worker."""
+    global _SESSION
+    with _SESSION_LOCK:
+        if not gate():
+            raise DispatchCancelled("lamp action is no longer eligible")
+        now = time.monotonic()
+        revision, sid, until = _SESSION
+        if revision == profile.revision and now < until:
+            if sid:
+                return sid
+            raise GatewayError("gateway login cooldown")
+        try:
+            sid = gateway.open_session(profile.username, profile.password, may_dispatch=gate)
+        except DispatchCancelled:
+            raise
+        except GatewayError:
+            _SESSION = (profile.revision, "", time.monotonic() + 60)
+            raise
+        _SESSION = (profile.revision, sid, time.monotonic() + 600)
+        return sid
+
+
+class _SessionGateway:
+    """Evict explicitly rejected sessions without retrying the current request."""
+
+    def __init__(self, gateway, revision):
+        self.gateway = gateway
+        self.revision = revision
+
+    def _request(self, method, *args, **kwargs):
+        global _SESSION
+        try:
+            return method(*args, **kwargs)
+        except GatewaySessionRejected:
+            with _SESSION_LOCK:
+                if _SESSION[:2] == (self.revision, kwargs["session"]):
+                    _SESSION = ("", "", 0.0)
+            raise
+
+    def read_unit(self, *args, **kwargs):
+        return self._request(self.gateway.read_unit, *args, **kwargs)
+
+    def write_state(self, *args, **kwargs):
+        return self._request(self.gateway.write_state, *args, **kwargs)
+
+
+def deliver(root, job):
+    data, principal = job.payload, job.principal
+    if not available(root) or set(data) != {"event_id", "actor", "account", "revision", "window"}:
+        raise PermanentJobError("lamp_denied")
+    event = ActivityStore(root).find_for_actor(data["event_id"], data["actor"])
+    cfg = settings(root)
+
+    def eligible(profile):
+        if not available(root):
+            return "denied"
+        account = _account(principal)
+        grant = profile.grant_for(account[0]) if profile and account else None
+        return eligibility(event, principal, data, account, grant, _clock())
+
+    profile = cfg.load()
+    state = eligible(profile)
+    if state != "ready":
+        raise PermanentJobError("lamp_" + state)
+    account_id = data["account"][0]
+    attempts = LampAttempts(Path(root) / ".simpleoffice-meta" / "v3-local-lamp.sqlite3")
+
+    def gate():
+        return eligible(cfg.load()) == "ready"
+
+    state = attempts.status(account_id, event.event_id)
+    if state is None:
+        try:
+            gateway = LampGateway(profile.hostname, profile.address, trust_pem=profile.trust_pem or None)
+            session = _use_session(profile, gateway, gate)
+            state = dispatch_lamp(attempts, account_id, event.event_id, profile.unit_uid,
+                                  profile.active, gateway=_SessionGateway(gateway, profile.revision), session=session, may_dispatch=gate)
+        except DispatchCancelled:
+            state = "not_dispatched"
+        except (GatewayError, OSError, ValueError):
+            state = "unavailable"
+        if state == "not_dispatched":
+            state = eligible(cfg.load())
+            if state == "ready":
+                state = "not_dispatched"
+    if state != "accepted":
+        raise PermanentJobError("lamp_" + state)
+
+
+def job_handler(root):
+    def run(job):
+        from . import app
+
+        with app.app_context():
+            deliver(root, job)
+
+    return run
+
+
+def check_connection(root, principal, account_id, revision):
+    """Explicit setup check: authenticate and read one selected bulb, never switch."""
+    cfg = settings(root)
+    original_account = _account(principal) if available(root) else None
+    profile = cfg.load()
+    if (not original_account or original_account[0] != account_id or not profile
+            or profile.owner_account_id != account_id or profile.revision != revision):
+        return False
+
+    def gate():
+        if not available(root) or _account(principal) != original_account:
+            return False
+        target = cfg.load()
+        return bool(target and target.owner_account_id == account_id and target.revision == revision)
+
+    try:
+        gateway = LampGateway(profile.hostname, profile.address, trust_pem=profile.trust_pem or None)
+        sid = _use_session(profile, gateway, gate)
+        transport = _SessionGateway(gateway, profile.revision)
+        return check_bulb(profile.unit_uid, lambda path: transport.read_unit(path, session=sid, may_dispatch=gate)) and gate()
+    except (GatewayError, OSError, ValueError):
+        return False
+
+
+def management_view(root, principal, account_id):
+    """Only the owning admin may see target information or private receipts."""
+    profile = settings(root).load()
+    if profile and profile.owner_account_id != account_id:
+        return None
+    info = {"configured": False, "revision": "", "enabled": False, "receipts": []}
+    if profile:
+        info.update(configured=True, revision=profile.revision, enabled=profile.enabled,
+                    address=profile.address, hostname=profile.hostname, unit_uid=profile.unit_uid,
+                    trigger=profile.trigger, active=profile.active, timeout_seconds=profile.timeout_seconds,
+                    origin_timezone=profile.origin_timezone)
+        for job in JobStore(root).recent_for_principal(principal, KIND, limit=12):
+            account = job.payload.get("account")
+            if not isinstance(account, list) or not account or account[0] != account_id:
+                continue
+            window = job.payload.get("window")
+            try:
+                window_status = received_window_status(window, _clock())
+            except ValueError:
+                continue
+            if job.state == "succeeded":
+                state = "accepted"
+            elif job.last_error == "lamp_window_missed" or (job.state == "queued" and window_status == "window_missed"):
+                state = "missed"
+            elif job.last_error == "lamp_unconfirmed":
+                state = "unconfirmed"
+            elif job.last_error in {"lamp_denied", "lamp_not_dispatched"}:
+                state = "blocked"
+            elif job.state in {"queued", "running"}:
+                state = job.state
+            else:
+                state = "unavailable"
+            info["receipts"].append({"state": state, "when": window["requested_at"], "expires": window["expires_at"]})
+    return info

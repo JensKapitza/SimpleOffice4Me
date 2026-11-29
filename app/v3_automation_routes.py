@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from flask import Blueprint, abort, current_app, flash, g, jsonify, make_response, redirect, render_template, request, url_for
 
-from .access_control import has_feature
+from .access_control import has_feature, is_admin
 from .auth import login_required
 from .todo_store import TodoPrivateListRequired, TodoStore
 from .v3_activity import ActivityStore
@@ -19,6 +19,7 @@ from .v3_capabilities import enabled
 from .v3_automation_timing import action_window, received_window_status, utc_instant, window_status
 from .workflow_peer_notices import DEST, PEER_NOTICE, PeerNoticeGrants, feature_on, permitted_peer
 from .federation_store import FederationStore
+from . import workflow_local_lamp as local_lamp
 from . import workflow_peer_notice_jobs as peer_jobs
 from .v3_copy_notices import (
     ACTION, COPY_EVENT, JOB_EVENT_NAME, JOB_NOTICE, NOTICE_EVENTS, PRESET, TIMER_PRESETS, enable_copy_notice_preset,
@@ -152,11 +153,18 @@ def _render_index(actor: str, *, preview=None, peer_preview=None):
     outgoing_rules = (peer_jobs.configured_rules(rules, peer_options["send"])
                       if peer_options else [])
     outgoing_ids = {row["id"] for row in outgoing_rules}
+    lamp = None
+    if is_admin(g.user) and local_lamp.available(root):
+        try:
+            lamp = local_lamp.management_view(root, actor, g.user["id"])
+        except (OSError, sqlite3.Error, ValueError):
+            current_app.logger.warning("Could not read local lamp settings")
     return render_template(
         "admin/v3_automation.html",
         enabled=True,
         rules=[rule for rule in rules if rule.rule_id not in outgoing_ids],
         outgoing_rules=outgoing_rules,
+        local_lamp=lamp,
         logs=store.logs(actor, limit=50),
         preview=preview,
         peer_preview=peer_preview,
@@ -285,6 +293,65 @@ def create_copy_notice_task():
               if g.language != "en" else "The original task was deleted and will not be recreated.")
         return redirect(url_for("v3_automation.index"), code=303)
     return redirect(url_for("tasks.board", _anchor=f"task-{task['id']}"), code=303)
+
+
+@bp.post("/local-lamp")
+@login_required
+def local_lamp_settings():
+    root = current_app.config["DOCUMENT_ROOT"]
+    if not local_lamp.available(root):
+        abort(404)
+    if not is_admin(g.user):
+        abort(403)
+    forms = {
+        "save": {"revision", "hostname", "address", "unit_uid", "username", "password",
+                 "trust_pem", "source", "action", "timeout_seconds", "zone"},
+        "check": {"revision"},
+        "arm": {"revision"},
+        "pause": {"revision"},
+    }
+    operation = request.form.get("operation", "")
+    if operation not in forms:
+        abort(400)
+    required = forms[operation] | {"operation"}
+    if (set(request.form) - {"_csrf_token"} != required
+            or any(len(request.form.getlist(key)) != 1 for key in request.form)):
+        abort(400)
+    current = local_lamp.settings(root)
+    try:
+        profile = current.load()
+        if profile and profile.owner_account_id != g.user["id"]:
+            abort(403)
+        expected = request.form["revision"]
+        if operation == "save":
+            trigger = {"browser": COPY_EVENT, "job": JOB_EVENT_NAME}.get(request.form["source"])
+            state = {"on": True, "off": False}.get(request.form["action"])
+            seconds = request.form["timeout_seconds"]
+            if trigger is None or state is None or not re.fullmatch(r"[0-9]{2,3}", seconds):
+                abort(400)
+            current.configure({
+                "owner_account_id": g.user["id"], "hostname": request.form["hostname"].strip(),
+                "address": request.form["address"].strip(), "unit_uid": request.form["unit_uid"].strip(),
+                "username": request.form["username"].strip(), "trigger": trigger, "active": state,
+                "timeout_seconds": int(seconds), "origin_timezone": request.form["zone"].strip(),
+                "trust_pem": request.form["trust_pem"].strip(),
+            }, request.form["password"], expected_revision=expected)
+        elif operation == "check":
+            ok = local_lamp.check_connection(root, g.user["username"], g.user["id"], expected)
+            if ok:
+                flash("Connection and bulb detected. The bulb was not switched." if g.language == "en"
+                      else "Verbindung und Lampe erkannt. Die Lampe wurde nicht geschaltet.")
+            else:
+                flash("Connection failed. Check the certificate, account and bulb ID." if g.language == "en"
+                      else "Verbindung fehlgeschlagen. Prüfe Zertifikat, Konto und Lampenkennung.")
+        else:
+            current.set_enabled(operation == "arm", expected_revision=expected)
+    except PermissionError:
+        abort(403)
+    except (OSError, ValueError):
+        flash("Lamp settings were not changed. Check the values or reload the page." if g.language == "en"
+              else "Lampeneinstellungen nicht geändert. Prüfe die Angaben oder lade die Seite neu.")
+    return redirect(url_for("v3_automation.index", _anchor="local-copy-lamp"), code=303)
 
 
 @bp.post("/peer-notices")

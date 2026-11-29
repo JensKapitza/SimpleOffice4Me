@@ -1,0 +1,214 @@
+import http.server
+import json
+import os
+import shutil
+import socket
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from urllib.parse import parse_qs
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from app.fritz_lamp_contract import switch_bulb
+from app.fritz_lamp_tls import DispatchCancelled, GatewayError, GatewaySessionRejected, LampGateway
+from tests.test_fritz_lamp_contract import BULB, PATH, UID
+
+
+SID = "abcd000000000001"
+LOGIN = "/login_sid.lua?version=2"
+CHALLENGE = "2$10000$5A1711$2000$5A1722"
+RESPONSE = "5A1722$1798a1672bca7c6463d6b245f82b53703b0f50813401b03e4045a5861e689adb"
+
+
+@unittest.skipUnless(shutil.which("openssl"), "local TLS fixture requires openssl")
+class TestLampTLS(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cert, key = Path(folder.name) / "cert.pem", Path(folder.name) / "key.pem"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
+             "-subj", "/CN=fritz.fixture", "-addext", "subjectAltName=DNS:fritz.fixture",
+             "-keyout", os.fspath(key), "-out", os.fspath(cert)],
+            check=True, capture_output=True,
+        )
+        cls.cert = cert.read_text()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.server.requests.append(("GET", self.path, None))
+                if self.path == LOGIN:
+                    self.reply(200, self.server.challenge_reply)
+                else:
+                    self.server.auth.append(self.headers.get("Authorization"))
+                    self.reply(*self.server.get_reply)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                self.server.requests.append(("POST", self.path, parse_qs(body.decode("ascii"))))
+                self.reply(200, self.server.session_reply)
+
+            def do_PUT(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                self.server.requests.append(("PUT", self.path, json.loads(body)))
+                self.server.auth.append(self.headers.get("Authorization"))
+                self.reply(200, self.server.write_reply)
+
+            def reply(self, status, body):
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                if status == 302:
+                    self.send_header("Location", "/login")
+                self.end_headers()
+                if self.server.slow_body:
+                    for octet in body:
+                        self.wfile.write(bytes([octet]))
+                        time.sleep(0.025)
+                else:
+                    self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        class FixtureServer(http.server.ThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                # Cancelling just after TLS can reset the server-side socket.
+                import sys
+                if isinstance(sys.exception(), (BrokenPipeError, ConnectionResetError)):
+                    return
+                super().handle_error(request, client_address)
+
+        cls.server = FixtureServer(("127.0.0.1", 0), Handler)
+        cls.addClassCleanup(cls.server.server_close)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert, key)
+        cls.server.socket = ctx.wrap_socket(cls.server.socket, server_side=True)
+        thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(thread.join, 5)
+        cls.addClassCleanup(cls.server.shutdown)
+
+    def setUp(self):
+        self.server.requests = []
+        self.server.auth = []
+        self.server.challenge_reply = (
+            f"<SessionInfo><Challenge>{CHALLENGE}</Challenge><BlockTime>0</BlockTime></SessionInfo>".encode()
+        )
+        self.server.session_reply = (
+            f"<SessionInfo><SID>{SID}</SID><Rights><Name>HomeAuto</Name><Access>2</Access></Rights></SessionInfo>".encode()
+        )
+        self.server.write_reply = b""
+        self.server.slow_body = False
+        self.server.get_reply = (200, json.dumps(BULB).encode())
+        original = socket.create_connection
+
+        def only_test_server(address, timeout):
+            self.assertEqual(address, ("192.168.13.5", 443))
+            return original(self.server.server_address, timeout)
+
+        socket_patch = patch("app.fritz_lamp_tls.socket.create_connection", side_effect=only_test_server)
+        self.dial = socket_patch.start()
+        self.addCleanup(socket_patch.stop)
+
+    def client(self, name="fritz.fixture"):
+        return LampGateway(name, "192.168.13.5", trust_pem=self.cert)
+
+    def test_only_known_host_and_exact_payload_over_real_tls(self):
+        client = self.client()
+        gate = lambda: True
+        sid = client.open_session("tester", "1example!", may_dispatch=gate)
+        self.assertEqual(sid, SID)
+        result = switch_bulb(
+            UID, True, may_dispatch=gate,
+            read=lambda path: client.read_unit(path, session=sid, may_dispatch=gate),
+            write=lambda path, cmd: client.write_state(
+                path, cmd["interfaces"]["onOffInterface"]["active"], session=sid, may_dispatch=gate
+            ),
+        )
+        self.assertEqual(result, "accepted")
+        self.assertEqual(self.server.requests,
+                         [("GET", LOGIN, None), ("POST", LOGIN, {"username": ["tester"], "response": [RESPONSE]}),
+                          ("GET", PATH, None), ("PUT", PATH, {"interfaces": {"onOffInterface": {"active": True}}})])
+        self.assertEqual(self.server.auth, [f"AVM-SID {SID}", f"AVM-SID {SID}"])
+        self.assertNotIn("1example!", str(self.server.requests))
+
+    def test_login_block_unsupported_challenge_and_excessive_rounds_are_not_retried(self):
+        for delay, challenge in (("60", CHALLENGE), ("0", "legacy"), ("0", "2$1000001$AB$1000$AB")):
+            with self.subTest(delay=delay, challenge=challenge):
+                self.server.requests = []
+                self.server.challenge_reply = (
+                    f"<SessionInfo><Challenge>{challenge}</Challenge><BlockTime>{delay}</BlockTime></SessionInfo>".encode()
+                )
+                with self.assertRaises(GatewayError):
+                    self.client().open_session("tester", "1example!", may_dispatch=lambda: True)
+                self.assertEqual(self.server.requests, [("GET", LOGIN, None)])
+                self.assertEqual(self.server.auth, [])
+
+    def test_read_only_session_or_zero_sid_are_rejected(self):
+        baseline = self.server.session_reply
+        for response in (baseline.replace(b"<Access>2", b"<Access>1"), baseline.replace(SID.encode(), b"0" * 16)):
+            self.server.requests = []
+            self.server.session_reply = response
+            with self.assertRaises(GatewayError):
+                self.client().open_session("tester", "1example!", may_dispatch=lambda: True)
+            self.assertEqual([r[0] for r in self.server.requests], ["GET", "POST"])
+            self.assertEqual(self.server.auth, [])
+
+    def test_nonempty_write_reply_is_unconfirmed_and_is_not_retried(self):
+        self.server.write_reply = b'{"errors":[]}'
+        with self.assertRaises(GatewayError):
+            self.client().write_state(PATH, False, session=SID, may_dispatch=lambda: True)
+        self.assertEqual([r[0] for r in self.server.requests], ["PUT"])
+        self.dial.assert_called_once()
+
+    def test_wrong_hostname_never_reaches_http(self):
+        with self.assertRaises(GatewayError):
+            self.client("other.fixture").read_unit(PATH, session=SID, may_dispatch=lambda: True)
+        self.assertEqual(self.server.requests, [])
+
+    def test_untrusted_certificate_never_reaches_http(self):
+        with self.assertRaises(GatewayError):
+            LampGateway("fritz.fixture", "192.168.13.5").read_unit(PATH, session=SID, may_dispatch=lambda: True)
+        self.assertEqual(self.server.requests, [])
+
+    def test_redirect_is_not_followed(self):
+        self.server.get_reply = (302, b"")
+        with self.assertRaises(GatewayError):
+            self.client().read_unit(PATH, session=SID, may_dispatch=lambda: True)
+        self.assertEqual(self.server.requests, [("GET", PATH, None)])
+        self.dial.assert_called_once()
+
+    def test_cancel_after_the_tls_handshake_sends_no_http(self):
+        with self.assertRaises(DispatchCancelled):
+            self.client().write_state(PATH, True, session=SID, may_dispatch=Mock(side_effect=[True, False]))
+        self.assertEqual(self.server.requests, [])
+        self.dial.assert_called_once()
+
+    def test_unconfigured_target_never_dials(self):
+        for address in ("127.0.0.1", "203.0.113.10", "::1", "fritz.box"):
+            with self.assertRaises(ValueError):
+                LampGateway("fritz.fixture", address)
+        with self.assertRaises(ValueError):
+            self.client().read_unit("/api/v0/smarthome/overview/templates/other", session=SID, may_dispatch=lambda: True)
+        self.dial.assert_not_called()
+
+
+    def test_response_deadline_caps_a_slow_stream_even_without_idle_timeout(self):
+        self.server.slow_body = True
+        start = time.monotonic()
+        with patch("app.fritz_lamp_tls._WIRE_BUDGET", 0.18), self.assertRaises(GatewayError):
+            self.client().read_unit(PATH, session=SID, may_dispatch=lambda: True)
+        self.assertLess(time.monotonic() - start, 2.0)
+        self.assertEqual(self.server.requests, [("GET", PATH, None)])
+
+    def test_rejected_sid_distinguished_without_repeating_request(self):
+        self.server.get_reply = (403, b"")
+        with self.assertRaises(GatewaySessionRejected):
+            self.client().read_unit(PATH, session=SID, may_dispatch=lambda: True)
+        self.assertEqual(self.server.requests, [("GET", PATH, None)])
