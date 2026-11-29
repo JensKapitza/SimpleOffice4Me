@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation
+        android:name="de.simpleoffice4me.android.AndroidPdfOcrAcceptance"
+        android:targetPackage="de.simpleoffice4me.android"
+        android:functionalTest="true" />
+</manifest>

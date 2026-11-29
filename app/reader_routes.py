@@ -10,6 +10,7 @@ from typing import Any, BinaryIO, Iterator
 
 from flask import Blueprint, abort, current_app, flash, g, jsonify, make_response, redirect, render_template, request, send_file, url_for
 
+from . import android_pdf_ocr
 from .access_control import audit, has_feature
 from .auth import login_required
 from .document_store import DocumentStore
@@ -304,7 +305,7 @@ def open_book(document_id: str):
     return render_template(
         "reader/book.html", document=document, book=payload, reader_state=state,
         annotations=annotations, speech_pdf_limit_mib=MAX_READ_ALOUD_PDF_MIB,
-        speech_epub_limit_mib=MAX_READ_ALOUD_EPUB_MIB,
+        speech_epub_limit_mib=MAX_READ_ALOUD_EPUB_MIB, speech_native_pdf_ocr=android_pdf_ocr.configured(),
     )
 
 
@@ -431,11 +432,19 @@ def _speech_pdf_page(
     source: Path, page: int, language: str, *, allow_ocr: bool, clockwise: int = 0,
 ) -> str:
     text = pdf_page_text(source, page)
-    if not allow_ocr or (text.strip() and not pdf_page_has_images(source, page)):
+    if not allow_ocr:
+        return text
+    native = android_pdf_ocr.configured()
+    if not native and text.strip() and not pdf_page_has_images(source, page):
         return text
     try:
-        recognized = (recognize_pdf_page(source, page, language, clockwise=clockwise)
-                      if clockwise else recognize_pdf_page(source, page, language))
+        if native:
+            # Explicit OCR for a selected page must not skip possible scanned
+            # content just because it also contains a selectable heading/footer.
+            recognized = android_pdf_ocr.recognize(source, page, clockwise=clockwise)
+        else:
+            recognized = (recognize_pdf_page(source, page, language, clockwise=clockwise)
+                          if clockwise else recognize_pdf_page(source, page, language))
     except ReadAloudError as exc:
         if exc.code == "ocr_no_text" and text.strip():
             return text

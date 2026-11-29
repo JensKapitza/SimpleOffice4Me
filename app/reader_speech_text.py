@@ -196,10 +196,44 @@ def bounded_tool_output(
     return bytes(output)
 
 
+def _python_pdf_page_text(source: Path, page: int) -> str:
+    """Extract the selected text layer when the packaged platform lacks Poppler."""
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise ReadAloudError("pdf_extractor_unavailable", 503) from exc
+    try:
+        with source.open("rb") as stream:
+            if os.fstat(stream.fileno()).st_size > MAX_READ_ALOUD_PDF_BYTES:
+                raise ReadAloudError("document_too_large", 413)
+            if stream.read(5) != b"%PDF-":
+                raise ReadAloudError("pdf_text_unavailable", 422)
+            stream.seek(0)
+            pdf = PdfReader(stream, strict=True)
+            if pdf.is_encrypted:
+                raise ReadAloudError("pdf_text_unavailable", 422)
+            if type(page) is not int or not 1 <= page <= 10_000 or page > len(pdf.pages):
+                raise ReadAloudError("invalid_page", 404)
+            collected = bytearray()
+
+            def collect(text, *_args):
+                encoded = text.encode("utf-8", errors="replace")
+                if len(collected) + len(encoded) > MAX_PDF_STDOUT_BYTES:
+                    raise ReadAloudError("too_much_text", 413)
+                collected.extend(encoded)
+
+            pdf.pages[page - 1].extract_text(visitor_text=collect)
+            return collected.decode("utf-8")
+    except ReadAloudError:
+        raise
+    except Exception as exc:
+        raise ReadAloudError("pdf_text_unavailable", 422) from exc
+
+
 def pdf_page_text(source: Path, page: int) -> str:
     tool = shutil.which("pdftotext")
     if not tool:
-        raise ReadAloudError("pdf_extractor_unavailable", 503)
+        return _python_pdf_page_text(source, page)
     return bounded_tool_output(
         [tool, "-f", str(page), "-l", str(page), "-enc", "UTF-8", str(source), "-"],
         max_output=MAX_PDF_STDOUT_BYTES, timeout=_PDF_TIMEOUT_SECONDS,

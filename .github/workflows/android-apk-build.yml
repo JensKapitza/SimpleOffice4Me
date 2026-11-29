@@ -37,6 +37,9 @@ on:
       - 'licenses/android-ocr/**'
       - 'licenses/TESSDATA-FAST-APACHE-2.0.txt'
       - 'app/android_image_ocr.py'
+      - 'app/android_pdf_ocr.py'
+      - 'app/reader_speech_text.py'
+      - 'app/reader_routes.py'
       - 'app/document_store_part_4.py'
       - 'app/document_store_part_5.py'
       - 'app/photo_upload.py'
@@ -497,14 +500,27 @@ jobs:
             'android/apk/app/build.gradle' 'android/apk/app/src/main/cpp/**' \
             'tools/android_photo_ocr_acceptance.py' 'tools/prepare_android_ocr_models.py' \
             'tools/check_android_photo_ocr_apk.py' 'licenses/android-ocr/**' 'licenses/TESSDATA-FAST-APACHE-2.0.txt')"
+          pdf_ocr_changed="$(git diff --name-only HEAD^1 HEAD -- \
+            'app/android_pdf_ocr.py' 'app/reader_speech_text.py' 'app/reader_routes.py' \
+            'android/apk/app/src/main/**/AndroidPdf*' 'android/apk/app/src/main/**/PdfOcrRaster.java' \
+            'android/apk/app/src/androidTest/**/AndroidPdfOcrAcceptance.java' \
+            'android/apk/app/src/androidTest/AndroidManifest.xml')"
           if [[ -n "$photo_ocr_changed" ]]; then echo 'photo-ocr=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$pdf_ocr_changed" ]]; then echo 'pdf-ocr=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$pdf_ocr_changed" ]]; then
+            echo 'needed=true' >> "$GITHUB_OUTPUT"
+          fi
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.nfc-fallback.outputs.needed == 'true'
         with:
           python-version: '3.12'
+
+      - name: Build PDF OCR instrumentation APK for the disposable emulator
+        if: steps.nfc-fallback.outputs.pdf-ocr == 'true'
+        working-directory: android/apk
+        run: gradle --no-daemon assembleDebugAndroidTest
 
       - name: Android NFC, motion, and offline photo OCR acceptance on real WebView
         if: steps.nfc-fallback.outputs.needed == 'true'
@@ -513,9 +529,13 @@ jobs:
         env:
           MOTION_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.motion }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR: ${{ steps.nfc-fallback.outputs.photo-ocr }}
+          PDF_OCR_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.pdf-ocr }}
         run: |
           set -euo pipefail
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
+          if [[ "$PDF_OCR_ACCEPTANCE" == true ]]; then
+            export SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          fi
           args=()
           if [[ "$MOTION_ACCEPTANCE" == true ]]; then args=("" --motion); fi
           bash tools/run_android_nfc_fallback_acceptance.sh \
