@@ -34,7 +34,12 @@ die Föderation freigegeben. Die Bibliothekssuche findet auch einen
 eingetragenen handschriftlichen Titel.
 
 Der normale Bibliotheks-CSV-Export lässt sich für seine vorhandenen
-Katalogspalten wieder einlesen. Dieser Import ändert das bestehende
+Katalogspalten wieder einlesen, etwa in einer leeren Bibliothek. Das ist
+kein Abgleich mit dem vorhandenen Bestand: Beim Import eines Exports in
+dieselbe Bibliothek können zusätzliche Exemplare entstehen, insbesondere
+bei einem anderen Bestandsnamen. Prüfe die Anzahl „neu“ in der Vorschau
+und bestätige nur, wenn du diese Exemplare anlegen willst.
+Dieser Import ändert das bestehende
 Exportformat und die RIS-, BibTeX- oder Archivimporte nicht. Private
 Lesedaten, Ausleihen, Anhänge und die strukturierte Regalzuordnung sind
 nicht Bestandteil dieses CSV-Verfahrens; vollständige JSON-Portabilität

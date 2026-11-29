@@ -26,7 +26,12 @@
       <label for="library-csv-source" class="form-label">Name dieses Importbestands</label>
       <input id="library-csv-source" name="source" value="buchbestand" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"
              aria-describedby="library-csv-source-help" class="form-control w-auto" required>
-      <p id="library-csv-source-help" class="form-text">Nutze für Wiederholungen denselben Namen. Für einen anderen Bestand kannst du Buchstaben, Ziffern, Bindestriche, Unterstriche oder Punkte verwenden.</p>
+      <p id="library-csv-source-help" class="form-text">
+        Behalte für Wiederholungen denselben Namen und dieselbe Zuordnung der Kopie-ID.
+        Ein anderer Name kann weitere Exemplare anlegen, auch wenn die Datei ein Export
+        dieser Bibliothek ist. Prüfe vor dem Bestätigen die Anzahl „neu“ in der Vorschau.
+        Im Namen sind Buchstaben, Ziffern, Bindestriche, Unterstriche und Punkte erlaubt.
+      </p>
       <div class="row g-2 mb-3">
       {% for field, label, examples in [
            ('title', 'Titel (Pflichtfeld)', 'Titel|Title|printed_title'),

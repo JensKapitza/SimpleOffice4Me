@@ -104,6 +104,9 @@ class BookScannerBrowserTests(PublicHttpTestCase):
             })
             page.get_by_role("button", name="Spalten lesen").click()
             expect(page.locator("#library-csv-title")).to_have_value("printed_title")
+            expect(page.locator("#library-csv-source-help")).to_contain_text(
+                "Ein anderer Name kann weitere Exemplare anlegen"
+            )
             page.get_by_role("button", name="Vorschau anzeigen").click()
             expect(page.locator("[data-csv-rows] tr")).to_have_count(3)
             expect(page.locator("[data-csv-rows]")).to_contain_text("Unser Atlas")
