@@ -138,8 +138,9 @@ Auf der Senderseite mit `v3.jobs` in demselben Bereich **Automatische
 Kopiermeldungen senden** öffnen. Zielinstanz und Zielkennung wählen, als
 Auslöser „Dokument kopiert“ oder „Kopierjob abgeschlossen“ setzen und
 die vorausgewählte Absenderzeitzone prüfen (z. B. `Europe/Berlin`). Die Frist beträgt wahlweise
-10, 120 oder 600 Sekunden **ab Kopie** oder bis zum Ende des ursprünglichen
-Tages in der Absenderzeitzone. Die Frist rollt nicht auf den nächsten Tag,
+10, 60, 120, 300 oder 600 Sekunden **ab Kopie**, als eigene Frist zwischen
+10 und 600 Sekunden oder bis zum Ende des ursprünglichen Tages in der
+Absenderzeitzone. Eine eigene Frist muss länger als die Wartezeit sein. Die Frist rollt nicht auf den nächsten Tag,
 auch nicht nach Zeitzonenwechsel, Neustart oder Sommerzeitumstellung.
 Bei längeren Fristen sind 30 Sekunden Wartezeit möglich. Für „Tagesende“
 müssen beide Instanzen diese Funktion unterstützen; mit älteren Empfängern

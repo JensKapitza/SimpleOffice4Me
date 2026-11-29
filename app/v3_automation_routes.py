@@ -110,6 +110,7 @@ def _peer_notice_options():
     return {"peers": peers["receive"], "send": peers["send"] if peer_jobs.available(root) else [],
             "grants": PeerNoticeGrants(root).for_account(g.user),
             "delays": peer_jobs.DELAYS, "deadlines": peer_jobs.DEADLINES,
+            "deadline_min": peer_jobs.MIN_DEADLINE, "deadline_max": peer_jobs.MAX_DEADLINE,
             "zone": g.app_settings.get("interface", {}).get("timezone", "UTC")}
 
 
@@ -333,10 +334,16 @@ def create_peer_copy_rule():
         destination, zone = request.form.get("destination", ""), request.form.get("zone", "")
         if (event_type is None or not DEST.fullmatch(destination)
                 or delay not in set(map(str, peer_jobs.DELAYS))
-                or deadline not in {*map(str, peer_jobs.DEADLINES), peer_jobs.DAY_END}):
+                or deadline not in {*map(str, peer_jobs.DEADLINES), peer_jobs.DAY_END, "custom"}):
             raise ValueError("invalid peer copy notice rule")
         delay_seconds = int(delay)
-        deadline_value = peer_jobs.DAY_END if deadline == peer_jobs.DAY_END else int(deadline)
+        if deadline == "custom":
+            seconds = request.form.get("deadline_seconds", "")
+            if not re.fullmatch(r"[0-9]{1,3}", seconds):
+                raise ValueError("invalid custom deadline")
+            deadline_value = int(seconds)
+        else:
+            deadline_value = peer_jobs.DAY_END if deadline == peer_jobs.DAY_END else int(deadline)
         timing = peer_jobs.copy_rule_timing(delay_seconds, deadline_value, zone)
         actor = str(g.user["username"])
         if mode == "preview":
@@ -345,7 +352,8 @@ def create_peer_copy_rule():
             local_zone = ZoneInfo(zone)
             return _render_index(actor, peer_preview={
                 "rule": {"peer": peer["peer_id"], "destination": destination, "source": source,
-                         "delay": delay_seconds, "deadline": deadline_value, "zone": zone},
+                         "delay": delay_seconds, "deadline": deadline_value, "zone": zone,
+                         "deadline_choice": deadline},
                 "name": f"{kind} → {peer['label']}",
                 "at": now.astimezone(local_zone), "ready": ready.astimezone(local_zone),
                 "expires": expiry.astimezone(local_zone), "missed": window_status(ready, expiry, now) == "window_missed",

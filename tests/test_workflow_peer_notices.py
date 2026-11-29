@@ -314,6 +314,35 @@ class WorkflowPeerNoticeRuleTests(_WorkflowPeerNoticeFixture):
                 job_handler(self.root)(job)
             send.assert_not_called()
 
+    def test_custom_copy_notice_deadline_previews_and_persists_only_a_valid_window(self):
+        from bs4 import BeautifulSoup
+        from app.v3_automation import AutomationStore
+        from app.v3_automation_timing import utc_instant
+
+        url = "/automation-v3/peer-copy-rule"
+        fields = {**self.form, "deadline": "custom", "delay": "30"}
+        store = AutomationStore(self.root)
+        for invalid in ("", "9", "30", "601", "1e2", "５５", "0500"):
+            response = self.client.post(url, headers=self.csrf, data={**fields, "deadline_seconds": invalid})
+            self.assertEqual(303, response.status_code)
+            self.assertEqual([], store.list("owner"))
+        fields["deadline_seconds"] = "75"
+        response = self.client.post(url, headers=self.csrf, data={**fields, "operation": "preview"})
+        self.assertEqual(200, response.status_code)
+        soup = BeautifulSoup(response.data, "html.parser")
+        self.assertEqual("custom", soup.select_one("#copy-send-deadline option[selected]")["value"])
+        self.assertEqual("75", soup.select_one("#copy-send-deadline-seconds")["value"])
+        at, start, end = [utc_instant(tag["datetime"]) for tag in soup.select("[data-peer-rule-preview] time")]
+        self.assertEqual(timedelta(seconds=30), start - at)
+        self.assertEqual(timedelta(seconds=75), end - at)
+        self.assertEqual([], store.list("owner"))
+        self.form.update(fields)
+        self._create()
+        job = self._queue()
+        window = job.payload["window"]
+        self.assertEqual("Europe/Berlin", window["origin_timezone"])
+        self.assertEqual(timedelta(seconds=75), utc_instant(window["expires_at"]) - utc_instant(window["requested_at"]))
+
     def test_local_delivery_preview_preserves_form_without_saving_or_contacting_peer(self):
         from unittest.mock import patch
         from bs4 import BeautifulSoup

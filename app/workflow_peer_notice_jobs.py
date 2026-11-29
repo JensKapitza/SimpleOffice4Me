@@ -27,7 +27,8 @@ from .workflow_peer_notices import DEST, SOURCES, _now, feature_on, permitted_pe
 KIND = "automation.peer_copy_notice"
 ACTION = "app.peer_copy_notice"
 DELAYS = (0, 30)
-DEADLINES = (10, 120, 600)
+MIN_DEADLINE, MAX_DEADLINE = 10, 600
+DEADLINES = (MIN_DEADLINE, 60, 120, 300, MAX_DEADLINE)
 DAY_END = "end_of_day"
 PRESET = {"peer_copy_notice_preset": True}
 LOG = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ def copy_rule_timing(delay, deadline, zone):
         raise ValueError("invalid delay for peer notice")
     if deadline == DAY_END:
         return {"delay_seconds": delay, "end_of_day": True, "timezone": zone}
-    if type(deadline) is not int or deadline not in DEADLINES or delay >= deadline:
+    if type(deadline) is not int or not MIN_DEADLINE <= deadline <= MAX_DEADLINE or delay >= deadline:
         raise ValueError("invalid deadline for peer notice")
     return {"delay_seconds": delay, "within_seconds": deadline, "timezone": zone}
 

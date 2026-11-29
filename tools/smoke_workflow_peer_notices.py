@@ -138,13 +138,18 @@ def main():
         form = src.page("/automation-v3").select_one(f'form[action="{create}"]')
         assert form
         src.submit(form, {"peer": b, "destination": grant, "source": "job", "delay": "0",
-                          "deadline": "120", "zone": "Europe/Berlin"})
+                          "deadline": "custom", "deadline_seconds": "75", "zone": "Europe/Berlin"})
         _prepare_copy(root / a, tls, a)
         event_id = _copy(root / a, tls, a, "synthetic-workflow-run")
         assert not json.loads(dst.request("/automation-v3/copy-notices"))["notices"]
-        assert src.page("/automation-v3").select_one('[data-delivery-state="peer_queued"]')
+        queued = src.page("/automation-v3").select_one('[data-delivery-state="peer_queued"]')
+        assert queued
+        at = datetime.fromisoformat(queued.find_parent("ul").find_parent("li").select_one("h3 time")["datetime"])
+        until = datetime.fromisoformat(queued.select_one("time")["datetime"])
+        assert (until - at).total_seconds() == 75
         _work(root / a, tls)
         assert len(src.page("/automation-v3").select('[data-delivery-state="delivered"]')) == 1
+        print("simpleoffice_peer_copy_custom_deadline=pass", flush=True)
         args = ["-m", "flask", "--app", "app", "send-workflow-copy-notice",
                 "--peer", b, "--destination", grant, "--actor", a, "--event-id", event_id]
         result = _cli(root / a, tls, args)
