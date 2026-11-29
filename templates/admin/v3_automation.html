@@ -134,6 +134,7 @@
       <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Revoke' if g.language == 'en' else 'Widerrufen' }}</button>
     </form>
     {% endfor %}
+    {% include "admin/_peer_copy_rules.html" %}
     {% if peer_notice_options.send %}
     {% set draft = peer_preview.rule if peer_preview else {} %}
     <form method="post" action="{{ url_for('v3_automation.create_peer_copy_rule') }}" class="mt-3 border-top pt-3">

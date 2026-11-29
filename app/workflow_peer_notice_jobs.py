@@ -99,6 +99,23 @@ def save_rule(root, owner, peer, destination, event_type, *, delay, deadline, zo
                                     "trigger": {"type": "event", "name": event_type}, "actions": [action]})
 
 
+def configured_rules(rules, send_peers):
+    """Present owned presets without exposing the complete peer-issued destination ID."""
+    peers = {item["peer_id"]: item["label"] for item in send_peers}
+    result = []
+    for rule in rules:
+        for source, event_type in (("browser", EVENT_NAME), ("job", JOB_EVENT_NAME)):
+            action = _action(rule, event_type)
+            if action:
+                peer = action["payload"]["peer"]
+                result.append({"id": rule.rule_id, "name": rule.name, "source": source,
+                               "peer": peers.get(peer), "target_suffix": action["payload"]["destination"][-6:],
+                               "timing": action["timing"],
+                               "enabled": rule.enabled})
+                break
+    return result
+
+
 def _account_key(account):
     return hashlib.sha256(f"{account[0]}:{account[1]}".encode()).hexdigest()
 
@@ -216,6 +233,7 @@ def _receipt_state(job, known, window, now, *, worker_enabled):
             "peer_unreachable": "peer_unreachable_final",
             "recipient_busy": "recipient_busy_final",
             "peer_invalid": "peer_invalid",
+            "peer copy notice rule has changed": "rule_changed",
         }.get(job.last_error, "failed")
     if job.state == "succeeded":
         return "unknown"

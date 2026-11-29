@@ -246,6 +246,32 @@ def main():
         form = source_page.select_one(f'form[action="{create}"]')
         src.submit(form, {"peer": b, "destination": grant, "source": "job", "delay": "0",
                           "deadline": "120", "zone": "Europe/Berlin"})
+        # The owner pauses one real sending rule. Copies made while paused and
+        # old pending attempts must not reappear after pressing Resume.
+        _copy(root / a, tls, a, "synthetic-workflow-run-paused-pending")
+        source_page = src.page("/automation-v3")
+        pause = source_page.select_one('[data-outgoing-copy-rule="job"] form')
+        assert pause and pause.select_one('button[name="enabled"]')["value"] == "0"
+        src.submit(pause, {"enabled": "0"})
+        src.submit(pause, {"enabled": "0"})
+        paused = src.page("/automation-v3").select_one('[data-outgoing-rule-status="paused"]')
+        assert paused
+        _copy(root / a, tls, a, "synthetic-workflow-run-while-paused")
+        resume = paused.find_parent("li").form
+        assert resume.select_one('button[name="enabled"]')["value"] == "1"
+        src.submit(resume, {"enabled": "1"})
+        _work(root / a, tls)
+        paused_page = src.page("/automation-v3")
+        assert len(paused_page.select('[data-delivery-state="rule_changed"]')) == 1
+        assert not paused_page.select('[data-delivery-state="peer_queued"]')
+        assert inbox_identity(json.loads(dst.request("/automation-v3/copy-notices"))["notices"]) == inbox_identity(target)
+        _copy(root / a, tls, a, "synthetic-workflow-run-after-resume")
+        _work(root / a, tls)
+        resumed_target = json.loads(dst.request("/automation-v3/copy-notices"))["notices"]
+        assert len(resumed_target) == 3
+        assert all(item in inbox_identity(resumed_target) for item in inbox_identity(target))
+        target = resumed_target
+        print("simpleoffice_peer_copy_rule_pause=pass", flush=True)
         _copy(root / a, tls, a, "synthetic-workflow-run-revoked")
         dst.page(consent, fields={"operation": "revoke", "grant": grant, "_csrf_token": dst.csrf("/automation-v3")})
         _work(root / a, tls)
@@ -273,10 +299,10 @@ def main():
         assert len(src.page("/automation-v3").select('[data-delivery-state="peer_queued"]')) == 1
         _work(root / a, tls)
         _work(root / a, tls)
-        assert len(src.page("/automation-v3").select('[data-delivery-state="delivered"]')) == 3
+        assert len(src.page("/automation-v3").select('[data-delivery-state="delivered"]')) == 4
         body = dst.request("/automation-v3/copy-notices")
         manual_inbox = json.loads(body)["notices"]
-        assert len(manual_inbox) == 3
+        assert len(manual_inbox) == 4
         previous_ids = {row["id"] for row in target}
         new, = [row for row in manual_inbox if row["id"] not in previous_ids]
         assert new["kind"] == "peer" and set(new) == {"id", "kind", "at", "alert_for_ms"}

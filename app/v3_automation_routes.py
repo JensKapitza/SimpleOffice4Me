@@ -147,10 +147,15 @@ def _render_index(actor: str, *, preview=None, peer_preview=None):
         current_app.logger.warning("Could not read copy delivery receipts: %s", type(exc).__name__)
         peer_receipts = None
     rows, seen = _notice_inbox(actor)
+    peer_options = _peer_notice_options()
+    outgoing_rules = (peer_jobs.configured_rules(rules, peer_options["send"])
+                      if peer_options else [])
+    outgoing_ids = {row["id"] for row in outgoing_rules}
     return render_template(
         "admin/v3_automation.html",
         enabled=True,
-        rules=rules,
+        rules=[rule for rule in rules if rule.rule_id not in outgoing_ids],
+        outgoing_rules=outgoing_rules,
         logs=store.logs(actor, limit=50),
         preview=preview,
         peer_preview=peer_preview,
@@ -160,7 +165,7 @@ def _render_index(actor: str, *, preview=None, peer_preview=None):
         copy_notice_delays=copy_notice_delays,
         copy_job_notice_type=JOB_NOTICE,
         peer_notice_type=PEER_NOTICE,
-        peer_notice_options=_peer_notice_options(),
+        peer_notice_options=peer_options,
         peer_receipts=peer_receipts,
         copy_notices=rows,
         read_notices=seen,
@@ -411,8 +416,14 @@ def toggle(rule_id):
     actor = str(g.user["username"])
     store = _store()
     try:
-        rule = store.get(rule_id, actor)
-        store.update(rule_id, actor, {"enabled": not rule.enabled})
+        desired = request.form.get("enabled")
+        if desired is None:
+            rule = store.get(rule_id, actor)
+            store.update(rule_id, actor, {"enabled": not rule.enabled})
+        elif desired in {"0", "1"}:
+            store.set_enabled(rule_id, actor, desired == "1")
+        else:
+            abort(400)
     except (LookupError, ValueError):
         abort(404)
     return redirect(url_for("v3_automation.index"))

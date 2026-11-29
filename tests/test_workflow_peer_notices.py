@@ -268,6 +268,52 @@ class WorkflowPeerNoticeRuleTests(_WorkflowPeerNoticeFixture):
         states = {row["status"] for row in AutomationStore(self.root).logs("owner")}
         self.assertEqual({"peer_queued", "peer_unreachable", "delivered"}, states)
 
+    def test_outgoing_rule_controls_are_private_and_pause_is_idempotent(self):
+        from bs4 import BeautifulSoup
+        from unittest.mock import patch
+        from app.v3_automation import AutomationStore
+        from app.v3_jobs import PermanentJobError
+        from app.workflow_peer_notice_jobs import job_handler
+
+        self._create()
+        job = self._queue()
+        store = AutomationStore(self.root)
+        original, = store.list("owner")
+        page = BeautifulSoup(self.client.get("/automation-v3").data, "html.parser")
+        row = page.select_one('[data-outgoing-copy-rule="browser"]')
+        self.assertIsNotNone(row)
+        self.assertIn("test peer", row.get_text())
+        self.assertIn("Europe/Berlin", row.get_text())
+        self.assertIn("120", row.get_text())
+        self.assertNotIn(self.form["destination"], row.get_text())
+        self.assertIn(self.form["destination"][-6:], row.get_text())
+        path = row.form["action"]
+        self.assertEqual("0", row.form.button["value"])
+        self.assertEqual(403, self.client.post(path, data={"enabled": "0"}).status_code)
+        self.assertEqual(400, self.client.post(path, headers=self.csrf, data={"enabled": "other"}).status_code)
+        self._register(self.client, "other")
+        other = app.test_client()
+        self._login(other, "other")
+        self.assertNotIn(b"outgoing-copy-title", other.get("/automation-v3").data)
+        self.assertEqual(404, other.post(path, headers=self._csrf_headers(other), data={"enabled": "0"}).status_code)
+        for _ in range(2):
+            self.assertEqual(302, self.client.post(path, headers=self.csrf, data={"enabled": "0"}).status_code)
+        paused = store.get(original.rule_id, "owner")
+        self.assertFalse(paused.enabled)
+        self.assertEqual(original.version + 1, paused.version)
+        page = BeautifulSoup(self.client.get("/automation-v3").data, "html.parser")
+        self.assertEqual("1", page.select_one('[data-outgoing-copy-rule] button')["value"])
+
+        for _ in range(2):
+            self.assertEqual(302, self.client.post(path, headers=self.csrf, data={"enabled": "1"}).status_code)
+        resumed = store.get(original.rule_id, "owner")
+        self.assertTrue(resumed.enabled)
+        self.assertEqual(paused.version + 1, resumed.version)
+        with patch("app.workflow_peer_notice_jobs.send_notice") as send:
+            with self.assertRaisesRegex(PermanentJobError, "rule has changed"):
+                job_handler(self.root)(job)
+            send.assert_not_called()
+
     def test_local_delivery_preview_preserves_form_without_saving_or_contacting_peer(self):
         from unittest.mock import patch
         from bs4 import BeautifulSoup

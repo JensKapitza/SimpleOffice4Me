@@ -154,6 +154,13 @@ stellt nichts zu und prüft keine Erreichbarkeit oder Empfängerfreigabe.
 derselben Kombination aus Auslöser, Peer und Zielkennung aktualisiert
 die vorhandene Regel.
 
+Unter **Deine Senderegeln** stehen Zielinstanz, Auslöser, Zustellfrist und
+Absenderzeitzone jeder eingerichteten Regel. Über **Regel pausieren** stoppst du
+die Meldungen nur für diese Regel. Bereits gesendete Meldungen bleiben sichtbar.
+Ausstehende Versuche der alten Version werden nicht versendet; **Regel
+fortsetzen** gilt nur für neue Kopien. Ein bereits gestarteter Zustellversuch
+kann nicht zurückgerufen werden. Kopierjobs und Kopien laufen unverändert weiter.
+
 Das Kopieren selbst wartet nicht auf Netzwerk oder Empfänger. Ein
 Hintergrundauftrag speichert die ursprüngliche UTC-Zeit, IANA-Absenderzone
 und absoluten Grenzen. Neustart, kurze Ausfälle und erneute Versuche ändern

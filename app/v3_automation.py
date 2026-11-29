@@ -352,6 +352,19 @@ class AutomationStore:
                 )
             return self.get(rule_id, principal)
 
+    def set_enabled(self, rule_id: str, principal: str, enabled: bool) -> None:
+        """Apply an explicit state atomically, without invalidating jobs on repeats."""
+        with self.rule_lock(rule_id):
+            rule = self.get(rule_id, principal)
+            if rule.enabled == enabled:
+                return
+            with self._db() as db:
+                db.execute(
+                    """UPDATE v3_automation_rule SET enabled=?,version=version+1,updated_at=?
+                       WHERE rule_id=? AND owner=?""",
+                    (int(enabled), _utc(), rule_id, principal),
+                )
+
     def mark_run(self, rule_id: str, when: str) -> None:
         with self._db() as db:
             db.execute(
