@@ -124,8 +124,9 @@ class AndroidDeviceSmsBrowserTests(PublicHttpTestCase):
                     backup.locator('button[type="submit"]').click()
                 self.assertEqual(200, result.value.status)
                 expect(page.locator("[data-sms-range-count]")).to_have_text("2")
-                expect(page.locator("#sms-backup-from")).to_have_value("2025-06-14")
-                expect(page.locator("#sms-backup-to")).to_have_value("2025-06-15")
+                save_form = page.locator('form:has(button[name="stage"][value="save"])')
+                expect(save_form.locator('[name="date_from"]')).to_have_value("2025-06-14")
+                expect(save_form.locator('[name="date_to"]')).to_have_value("2025-06-15")
                 page.goto(origin + "/communication/sms")
                 page.evaluate("""() => {
                     const channel = new MessageChannel();
