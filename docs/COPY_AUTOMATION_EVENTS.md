@@ -266,3 +266,12 @@ nicht die Frist. Authentifizierung und Ziel-Grants müssen vor Auswertung durch
 den späteren Transport geprüft werden. Bei gemessener Uhrunsicherheit wird
 nicht über die Grenze hinaus ausgeführt; ohne verlässliche Uhr keine kurze
 Frist versprechen.
+
+
+In **Deine Senderegeln → Zustellfenster bearbeiten** lässt sich eine bestehende
+föderierte Kopierregel anpassen, ohne Ziel oder Auslöser erneut einzugeben.
+Eine pausierte Regel bleibt nach dem Speichern pausiert; **Regel fortsetzen**
+ist eine eigene Aktion. Eine neue Zeitregel gilt nur für künftige Kopien.
+Alte, noch nicht gesendete Aufträge der geänderten Regel werden nicht mit
+dem neuen Zeitfenster zugestellt. Eine unveränderte Eingabe erzeugt keine
+neue Regelversion.

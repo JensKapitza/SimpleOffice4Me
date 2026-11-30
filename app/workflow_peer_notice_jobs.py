@@ -93,11 +93,29 @@ def save_rule(root, owner, peer, destination, event_type, *, delay, deadline, zo
         for rule in store.list(owner):
             previous = _action(rule, event_type)
             if previous and previous["payload"] == action["payload"]:
-                if not rule.enabled or previous != action:
-                    return store.update(rule.rule_id, owner, {"enabled": True, "actions": [action]})
+                if previous != action:
+                    return store.update(rule.rule_id, owner, {"actions": [action]}, expected_version=rule.version)
                 return rule
         return store.create(owner, {"name": name, "enabled": True, "scope": PRESET,
                                     "trigger": {"type": "event", "name": event_type}, "actions": [action]})
+
+
+def edit_rule_timing(root, owner, rule_id, *, version, delay, deadline, zone):
+    """Edit an existing typed rule without changing its target, trigger or on/off state."""
+    if not available(root) or not _account(root, owner):
+        raise PermissionError("workflow notice account is not authorized")
+    store = AutomationStore(root)
+    rule = store.get(rule_id, owner)
+    action = next((preset for event in (EVENT_NAME, JOB_EVENT_NAME)
+                   if (preset := _action(rule, event)) is not None), None)
+    if action is None:
+        raise LookupError("peer copy rule not found")
+    if version != rule.version:
+        raise ValueError("automation rule version changed")
+    timing = copy_rule_timing(delay, deadline, zone)
+    if timing == action["timing"]:
+        return rule
+    return store.update(rule_id, owner, {"actions": [{**action, "timing": timing}]}, expected_version=version)
 
 
 def configured_rules(rules, send_peers):
@@ -112,7 +130,7 @@ def configured_rules(rules, send_peers):
                 result.append({"id": rule.rule_id, "name": rule.name, "source": source,
                                "peer": peers.get(peer), "target_suffix": action["payload"]["destination"][-6:],
                                "timing": action["timing"],
-                               "enabled": rule.enabled})
+                               "enabled": rule.enabled, "version": rule.version})
                 break
     return result
 

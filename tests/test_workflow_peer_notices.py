@@ -314,6 +314,64 @@ class WorkflowPeerNoticeRuleTests(_WorkflowPeerNoticeFixture):
                 job_handler(self.root)(job)
             send.assert_not_called()
 
+    def test_timing_edit_preserves_pause_target_and_original_queued_window(self):
+        from bs4 import BeautifulSoup
+        from unittest.mock import patch
+        from app.document_copy_events import capture_copy_completed
+        from app.v3_automation import AutomationStore
+        from app.v3_automation_timing import utc_instant
+        from app.v3_jobs import JobStore, PermanentJobError
+        from app.workflow_peer_notice_jobs import KIND, job_handler
+
+        self._create()
+        old_job = self._queue()
+        store = AutomationStore(self.root)
+        original, = store.list("owner")
+        toggle = f"/automation-v3/{original.rule_id}/toggle"
+        url = f"/automation-v3/peer-copy-rule/{original.rule_id}/timing"
+        self.assertEqual(302, self.client.post(toggle, headers=self.csrf, data={"enabled": "0"}).status_code)
+        # Submitting the rule's original form again no longer reactivates it.
+        self._create()
+        paused = store.get(original.rule_id, "owner")
+        self.assertFalse(paused.enabled)
+        self.assertEqual(original.version + 1, paused.version)
+        page = BeautifulSoup(self.client.get("/automation-v3").data, "html.parser")
+        form = page.select_one(f'form[action="{url}"]')
+        self.assertEqual(str(paused.version), form.select_one('[name="version"]')["value"])
+        self.assertNotIn(self.form["destination"], str(form))
+        fields = {"version": str(paused.version), "delay": "30", "deadline": "custom",
+                  "deadline_seconds": "75", "zone": "UTC"}
+        self.assertEqual(403, self.client.post(url, data=fields).status_code)
+        self.assertEqual(400, self.client.post(url, headers=self.csrf, data={**fields, "peer": "peer-b"}).status_code)
+        self._register(self.client, "other")
+        other = app.test_client()
+        self._login(other, "other")
+        self.assertEqual(404, other.post(url, headers=self._csrf_headers(other), data=fields).status_code)
+        with patch("app.workflow_peer_notice_jobs.send_notice") as send:
+            self.assertEqual(303, self.client.post(url, headers=self.csrf, data=fields).status_code)
+            edited = store.get(original.rule_id, "owner")
+            self.assertFalse(edited.enabled)
+            self.assertEqual(paused.version + 1, edited.version)
+            self.assertEqual(original.trigger, edited.trigger)
+            self.assertEqual(original.actions[0]["payload"], edited.actions[0]["payload"])
+            self.assertEqual({"delay_seconds": 30, "within_seconds": 75, "timezone": "UTC"},
+                             edited.actions[0]["timing"])
+            self.assertEqual(303, self.client.post(url, headers=self.csrf, data={**fields, "deadline_seconds": "90"}).status_code)
+            self.assertEqual(edited, store.get(original.rule_id, "owner"))
+            self.assertEqual(303, self.client.post(url, headers=self.csrf, data={**fields, "version": edited.version}).status_code)
+            self.assertEqual(edited, store.get(original.rule_id, "owner"))
+            self.assertEqual(302, self.client.post(toggle, headers=self.csrf, data={"enabled": "1"}).status_code)
+            with self.assertRaisesRegex(PermanentJobError, "rule has changed"):
+                job_handler(self.root)(old_job)
+            send.assert_not_called()
+        with app.app_context():
+            capture_copy_completed(self.root, "owner", "synthetic-copy-after-timing-edit")
+        new_job, = [job for job in JobStore(self.root).list(kind=KIND) if job.job_id != old_job.job_id]
+        window = new_job.payload["window"]
+        self.assertNotEqual(old_job.job_id, new_job.job_id)
+        self.assertEqual("UTC", window["origin_timezone"])
+        self.assertEqual(timedelta(seconds=75), utc_instant(window["expires_at"]) - utc_instant(window["requested_at"]))
+
     def test_custom_copy_notice_deadline_previews_and_persists_only_a_valid_window(self):
         from bs4 import BeautifulSoup
         from app.v3_automation import AutomationStore

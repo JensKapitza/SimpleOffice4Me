@@ -261,6 +261,16 @@ def main():
         src.submit(pause, {"enabled": "0"})
         paused = src.page("/automation-v3").select_one('[data-outgoing-rule-status="paused"]')
         assert paused
+        edit = paused.find_parent("li").select_one('details form')
+        assert edit and edit.select_one('[name="deadline_seconds"]')["value"] == "120"
+        revision = edit.select_one('[name="version"]')["value"]
+        src.submit(edit, {"version": revision, "delay": "0", "deadline": "custom",
+                          "deadline_seconds": "90", "zone": "UTC"})
+        paused = src.page("/automation-v3").select_one('[data-outgoing-rule-status="paused"]')
+        assert paused
+        edit = paused.find_parent("li").select_one('details form')
+        assert edit.select_one('[name="deadline_seconds"]')["value"] == "90"
+        assert edit.select_one('[name="zone"]')["value"] == "UTC"
         _copy(root / a, tls, a, "synthetic-workflow-run-while-paused")
         resume = paused.find_parent("li").form
         assert resume.select_one('button[name="enabled"]')["value"] == "1"
@@ -271,12 +281,18 @@ def main():
         assert not paused_page.select('[data-delivery-state="peer_queued"]')
         assert inbox_identity(json.loads(dst.request("/automation-v3/copy-notices"))["notices"]) == inbox_identity(target)
         _copy(root / a, tls, a, "synthetic-workflow-run-after-resume")
+        queued = src.page("/automation-v3").select_one('[data-delivery-state="peer_queued"]')
+        assert queued
+        at = datetime.fromisoformat(queued.find_parent("ul").find_parent("li").select_one("h3 time")["datetime"])
+        until = datetime.fromisoformat(queued.select_one("time")["datetime"])
+        assert (until - at).total_seconds() == 90
         _work(root / a, tls)
         resumed_target = json.loads(dst.request("/automation-v3/copy-notices"))["notices"]
         assert len(resumed_target) == 3
         assert all(item in inbox_identity(resumed_target) for item in inbox_identity(target))
         target = resumed_target
         print("simpleoffice_peer_copy_rule_pause=pass", flush=True)
+        print("simpleoffice_peer_copy_rule_timing_edit=pass", flush=True)
         _copy(root / a, tls, a, "synthetic-workflow-run-revoked")
         dst.page(consent, fields={"operation": "revoke", "grant": grant, "_csrf_token": dst.csrf("/automation-v3")})
         _work(root / a, tls)

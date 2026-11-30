@@ -326,9 +326,13 @@ class AutomationStore:
             ).fetchall()
         return [self._record(row) for row in rows]
 
-    def update(self, rule_id: str, principal: str, values: Mapping[str, Any]) -> AutomationRule:
+    def update(
+        self, rule_id: str, principal: str, values: Mapping[str, Any], *, expected_version: int | None = None,
+    ) -> AutomationRule:
         with self.rule_lock(rule_id):
             current = self.get(rule_id, principal)
+            if expected_version is not None and current.version != expected_version:
+                raise ValueError("automation rule version changed")
             merged = {
                 "name": values.get("name", current.name),
                 "enabled": values.get("enabled", current.enabled),
