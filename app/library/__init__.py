@@ -11,6 +11,7 @@ from . import scan_routes as _scan_routes  # noqa: F401  # register bulk-scan se
 from . import scan_dispatch_routes as _scan_dispatch_routes  # noqa: F401  # register scan-dispatch routes
 from . import hold_routes as _hold_routes  # noqa: F401  # register temporary-hold routes
 from . import label_routes as _label_routes  # noqa: F401  # register label-preview routes
+from . import presence_routes as _presence_routes  # noqa: F401  # register physical-copy observations
 from . import inventory_routes as _inventory_routes  # noqa: F401  # register inventory-count routes
 from . import sheet_routes as _sheet_routes  # noqa: F401  # register label-sheet routes
 from . import migration_routes as _migration_routes  # noqa: F401  # register mapped CSV import

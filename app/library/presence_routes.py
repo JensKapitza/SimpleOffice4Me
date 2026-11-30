@@ -1,0 +1,57 @@
+"""Explicit authenticated take and return observations for physical copies."""
+
+from flask import abort, jsonify, make_response, render_template, request
+
+from ..access_control import is_admin
+from ..auth import login_required
+from .presence import PresenceRefused, exact_copy_id
+from .routes import _actor, _objects, _store, bp
+
+
+@bp.route("/presence", methods=("GET", "POST"))
+@login_required
+def physical_copy_presence():
+    # This initial operator workflow exposes the shared movement list only to admins.
+    if not is_admin():
+        abort(403)
+    library = _store()
+    result = None
+    code = 200
+    if request.method == "POST":
+        raw = request.get_json(silent=True) if request.is_json else request.form
+        valid_keys = {"object_id", "box_code", "movement_id", "action", "_csrf_token"}
+        if raw is None or not hasattr(raw, "get") or set(raw) - valid_keys:
+            abort(400)
+        if not request.is_json and any(len(raw.getlist(key)) != 1 for key in raw):
+            abort(400)
+        try:
+            identifier = exact_copy_id(raw.get("object_id"))
+            try:
+                item = _objects().object(identifier)
+            except ValueError as exc:
+                raise PresenceRefused("invalid_copy") from exc
+            if item.get("object_id") != identifier or item.get("status") == "archived":
+                raise PresenceRefused("invalid_copy")
+            result = library.observe_presence(
+                identifier, raw.get("box_code"), raw.get("action"), raw.get("movement_id", ""), _actor()
+            )
+            if result["status"] == "wrong_box":
+                code = 409
+        except PresenceRefused as exc:
+            result = {"status": str(exc)}
+            code = 409 if str(exc) == "stale_movement" else 400
+    if request.is_json or request.accept_mimetypes.best == "application/json":
+        reply = jsonify(result=result) if result else jsonify(pending=library.pending_presence())
+    else:
+        # Location names are for display only. The actual comparison uses stable IDs.
+        locations = {row["location_id"]: row for row in library.locations()}
+        pending = library.pending_presence()
+        for row in pending:
+            try:
+                row["title"] = _objects().object(row["object_id"]).get("name") or row["object_id"]
+            except ValueError:
+                row["title"] = row["object_id"]
+        reply = make_response(render_template("library/presence.html", result=result, pending=pending,
+                                             locations=locations))
+    reply.headers["Cache-Control"] = "no-store"
+    return reply, code

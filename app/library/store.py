@@ -20,6 +20,7 @@ from typing import Any
 
 from ..document_store import CONTROL_DIR, atomic_json_write, utc_now
 from ..file_lock import exclusive_file_lock
+from .presence import observe
 
 _LOCATION_CODE_RE = re.compile(r"[A-Z0-9][A-Z0-9._:/-]{1,79}")
 
@@ -66,6 +67,8 @@ class LibraryStore:
             value["assignments"] = {}
         if not isinstance(value["printer"], dict):
             value["printer"] = default_printer_settings()
+        if "presence" not in value:
+            value["presence"] = {}
         if not isinstance(value["events"], list):
             value["events"] = []
         merged = default_printer_settings()
@@ -306,6 +309,22 @@ class LibraryStore:
             self._event(state, "object_assigned", actor, assignment)
             self._write(state)
             return dict(assignment)
+
+    def pending_presence(self) -> list[dict]:
+        records = self._read().get("presence", {})
+        return [dict(row) for row in records.values() if isinstance(row, dict) and not row.get("returned_at")]
+
+    def observe_presence(self, object_id: str, box_code: str, action: str, movement_id: str,
+                         actor: str) -> dict:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with exclusive_file_lock(self.lock_path):
+            state = self._read()
+            result, changed = observe(state, object_id, box_code, action, movement_id, actor=actor,
+                                      recorded_at=utc_now(), new_id=str(uuid.uuid4()))
+            if changed:
+                self._event(state, "physical_copy_" + result["status"], actor, result)
+                self._write(state)
+        return result
 
     def unassign(self, object_id: str, actor: str) -> dict[str, Any]:
         """Remove one object assignment (physical removal from the shelf)."""
