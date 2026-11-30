@@ -223,12 +223,7 @@ def recent_copy_notices(root, principal: str, *, strict=False):
     if not principal or not enabled("v3.activity", root=root):
         return []
     try:
-        store = ActivityStore(root)
-        rows = [
-            notice for kind in (*NOTICE_EVENTS.values(), PEER_NOTICE)
-            for notice in store.list(actor=principal, event_type=kind, limit=10)
-        ]
-        return sorted(rows, key=lambda row: (row.occurred_at, row.event_id), reverse=True)[:10]
+        return ActivityStore(root).recent_for_actor_by_types(principal, (*NOTICE_EVENTS.values(), PEER_NOTICE))
     except (OSError, sqlite3.Error) as exc:
         LOG.warning("local copy notices could not be loaded: %s", type(exc).__name__)
         if strict:
