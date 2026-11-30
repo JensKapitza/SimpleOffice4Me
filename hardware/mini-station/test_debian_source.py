@@ -1,6 +1,8 @@
 import hashlib
 import io
 from pathlib import Path
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -37,6 +39,19 @@ class DebianImageTests(unittest.TestCase):
             self.assertEqual(b"x" * 65536, disk.read_bytes())
             with self.assertRaises(ValueError):
                 extract_archive(archive, meta, NAME, disk)
+
+    def test_command_used_by_image_build(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive, manifest, digest = self.bundle(root)
+            disk = root / "board.img"
+            command = [
+                sys.executable, str(Path(__file__).with_name("debian_source.py")),
+                str(archive), str(manifest), NAME, str(disk),
+            ]
+            result = subprocess.run(command, capture_output=True, text=True, check=True)
+            self.assertEqual(digest, result.stdout.strip())
+            self.assertEqual(b"x" * 65536, disk.read_bytes())
 
     def test_bad_checksum_and_archive_symlink_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp:

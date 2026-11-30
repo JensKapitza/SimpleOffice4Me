@@ -54,4 +54,4 @@ if __name__ == "__main__":
     parser.add_argument("filename")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    print(extract_archive(args.archive, args.manifest, args.filename))
+    print(extract_archive(args.archive, args.manifest, args.filename, args.output))
