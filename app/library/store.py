@@ -20,7 +20,7 @@ from typing import Any
 
 from ..document_store import CONTROL_DIR, atomic_json_write, utc_now
 from ..file_lock import exclusive_file_lock
-from .presence import observe
+from .presence import observe, recent_observations
 
 _LOCATION_CODE_RE = re.compile(r"[A-Z0-9][A-Z0-9._:/-]{1,79}")
 
@@ -313,6 +313,9 @@ class LibraryStore:
     def pending_presence(self) -> list[dict]:
         records = self._read().get("presence", {})
         return [dict(row) for row in records.values() if isinstance(row, dict) and not row.get("returned_at")]
+
+    def recent_presence(self) -> list[dict]:
+        return recent_observations(self._read()["events"])
 
     def observe_presence(self, object_id: str, box_code: str, action: str, movement_id: str,
                          actor: str) -> dict:

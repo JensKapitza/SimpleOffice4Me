@@ -46,12 +46,17 @@ def physical_copy_presence():
         # Location names are for display only. The actual comparison uses stable IDs.
         locations = {row["location_id"]: row for row in library.locations()}
         pending = library.pending_presence()
-        for row in pending:
-            try:
-                row["title"] = _objects().object(row["object_id"]).get("name") or row["object_id"]
-            except ValueError:
-                row["title"] = row["object_id"]
+        history = library.recent_presence()
+        titles = {}
+        for row in pending + history:
+            object_id = row["object_id"]
+            if object_id not in titles:
+                try:
+                    titles[object_id] = _objects().object(object_id).get("name") or object_id
+                except ValueError:
+                    titles[object_id] = object_id
+            row["title"] = titles[object_id]
         reply = make_response(render_template("library/presence.html", result=result, pending=pending,
-                                             locations=locations))
+                                             history=history, locations=locations))
     reply.headers["Cache-Control"] = "no-store"
     return reply, code

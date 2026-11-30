@@ -43,12 +43,28 @@
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <button type="submit" hidden disabled></button>
     <input type="hidden" name="movement_id" value="{{ row.movement_id }}">
-    <p><strong>{{ row.title }}</strong> · {{ locations.get(row.expected_location_id, {}).get('name', '') }}</p>
+    <p class="mb-1"><strong>{{ row.title }}</strong> · {{ locations.get(row.expected_location_id, {}).get('name', '') }}</p>
+    <p class="small text-secondary">{{ 'Taken by' if en else 'Entnommen von' }} <strong translate="no">{{ row.taken_by }}</strong>{% if row.taken_at %} · <time datetime="{{ row.taken_at }}">{{ row.taken_at|replace('T', ' ') }}</time>{% endif %}</p>
     {{ scan_fields(row.movement_id) }}
     <button type="submit" name="action" value="return" class="btn btn-success align-self-start">{{ 'Record return' if en else 'Rückgabe bestätigen' }}</button>
   </form>
   {% else %}
     <p>{{ 'No pending returns.' if en else 'Keine offenen Rückgaben.' }}</p>
   {% endfor %}
+  <section class="mt-4" aria-labelledby="presence-history-title">
+    <h2 class="h4" id="presence-history-title">{{ 'Recent removals and returns' if en else 'Letzte Entnahmen und Rückgaben' }}</h2>
+    {% if history %}
+    <ol class="list-group">
+      {% for event in history %}
+      <li class="list-group-item">
+        {% if event.kind == 'physical_copy_taken' %}<strong>{{ 'Taken' if en else 'Entnommen' }}</strong>{% else %}<strong>{{ 'Returned' if en else 'Zurückgelegt' }}</strong>{% endif %} · <span translate="no">{{ event.title }}</span>
+        <div>{{ locations.get(event.location_id, {}).get('name') or ('Box unavailable' if en else 'Kiste nicht verfügbar') }} · <span translate="no">{{ event.actor }}</span>{% if event.at %} · <time datetime="{{ event.at }}">{{ event.at|replace('T', ' ') }}</time>{% endif %}</div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p>{{ 'No confirmed movements yet.' if en else 'Noch keine bestätigten Bewegungen.' }}</p>
+    {% endif %}
+  </section>
 </main>
 {% endblock %}

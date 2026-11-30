@@ -60,3 +60,21 @@ def observe(state: dict, object_id: str, box_code: str, action: str, movement_id
         status = "returned"
     records[object_id] = record
     return {**record, "status": status}, True
+
+
+def recent_observations(events: list, limit: int = 20) -> list[dict]:
+    """Only accepted physical events, newest first and bounded for the UI."""
+    selected = []
+    for row in reversed(events):
+        if not isinstance(row, dict) or row.get("kind") not in ("physical_copy_taken", "physical_copy_returned"):
+            continue
+        detail = row.get("detail")
+        if not isinstance(detail, dict) or not detail.get("object_id") or not detail.get("expected_location_id"):
+            continue
+        selected.append({
+            "kind": row["kind"], "actor": row.get("actor", ""), "at": row.get("at", ""),
+            "object_id": detail["object_id"], "location_id": detail["expected_location_id"],
+        })
+        if len(selected) >= limit:
+            break
+    return selected

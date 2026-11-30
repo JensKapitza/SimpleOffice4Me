@@ -59,3 +59,12 @@ class PresenceTests(unittest.TestCase):
         with self.assertRaisesRegex(presence.PresenceRefused, "invalid_box"):
             self.observe("take", FIRST, "Unknown box")
         self.assertEqual(("wrong_box", False), self._status("take", FIRST, "BOX-B"))
+
+    def test_recent_history_ignores_non_physical_and_caps_results(self):
+        details = {"object_id": FIRST, "expected_location_id": "a", "movement_id": "not-for-display"}
+        accepted = [{"kind": "physical_copy_taken", "detail": details, "actor": str(i), "at": str(i)}
+                    for i in range(24)]
+        accepted += [{"kind": "object_assigned", "detail": details, "actor": "ignore"}]
+        result = presence.recent_observations(accepted)
+        self.assertEqual([str(i) for i in range(23, 3, -1)], [row["actor"] for row in result])
+        self.assertNotIn("movement_id", result[0])
