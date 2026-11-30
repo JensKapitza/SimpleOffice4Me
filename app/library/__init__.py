@@ -45,3 +45,4 @@ def _send_with_bluetooth_mac(uri: str, data: bytes) -> None:
 _printer.send = _send_with_bluetooth_mac
 
 __all__ = ["bp"]
+from . import lot_economics_routes as _lot_economics_routes  # noqa: F401  # register internal estimate
