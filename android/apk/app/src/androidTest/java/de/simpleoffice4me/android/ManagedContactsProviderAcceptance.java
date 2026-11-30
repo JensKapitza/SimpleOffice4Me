@@ -8,14 +8,17 @@ import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.OperationApplicationException;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.ContactsContract.Contacts;
 import android.provider.ContactsContract.RawContacts;
+import android.provider.ContactsContract.Settings;
 import android.provider.ContactsContract.Data;
 import android.provider.ContactsContract.CommonDataKinds.StructuredName;
+import android.provider.ContactsContract.CommonDataKinds.Event;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -48,6 +51,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             verify(getTargetContext());
             result.putString("simpleoffice_contacts_provider", "pass");
             result.putString("simpleoffice_contacts_bulk_resume", "pass");
+            result.putString("simpleoffice_contacts_birthday_clear", "pass");
             ManagedCalendarProviderAcceptance.verify(getTargetContext(), getUiAutomation());
             result.putString("simpleoffice_calendar_provider", "pass");
             finish(Activity.RESULT_OK, result);
@@ -93,7 +97,12 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             require(rows != null && !rows.moveToFirst(), "The Android contact store is not empty");
         }
         long localId = localContact(resolver);
-        require(sync(context, "Office Fixture Before", true) == 1, "First sync did not export one contact");
+        try {
+            require(sync(context, "Office Fixture Before", true) == 1, "First sync did not export one contact");
+        } catch (OperationApplicationException failure) {
+            throw new AssertionError("First contact export failed: " + failure.getClass().getSimpleName()
+                    + " | visibility fixture: " + visibilityState(context));
+        }
         Account account = AndroidManagedSyncAccount.require(context);
         long rawId = managedContact(resolver, account, "Office Fixture Before");
         require(localId != rawId, "Unrelated local contact was adopted");
@@ -104,6 +113,45 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             require(LOCAL_NAME.equals(displayName(resolver, localId)), "Unrelated local contact changed");
         }
         verifyBulkResume(context, resolver, account, localId);
+        verifyBirthdayClear(context, resolver, account, rawId, localId);
+    }
+
+    private static void verifyBirthdayClear(Context context, ContentResolver resolver, Account account,
+            long managedId, long localId) throws Exception {
+        ContentValues unrelated = new ContentValues();
+        unrelated.put(Data.RAW_CONTACT_ID, localId);
+        unrelated.put(Data.MIMETYPE, Event.CONTENT_ITEM_TYPE);
+        unrelated.put(Event.TYPE, Event.TYPE_BIRTHDAY);
+        unrelated.put(Event.START_DATE, "1980-03-16");
+        require(resolver.insert(Data.CONTENT_URI, unrelated) != null, "Could not seed the unrelated birthday");
+
+        for (String birthday : new String[]{"--02-29", "2000-02-29", "", ""}) {
+            JSONArray snapshot = new JSONArray().put(new JSONObject().put("id", SOURCE)
+                    .put("name", "Office Fixture After").put("birthday", birthday));
+            require(AndroidManagedContacts.sync(context, AndroidManagedContacts.prepare(snapshot), () -> true) == 1,
+                    "Birthday export did not report its contact");
+            require(managedContact(resolver, account, "Office Fixture After") == managedId,
+                    "Birthday export changed the managed raw ID");
+            require(java.util.Objects.equals(birthday.isEmpty() ? null : birthday,
+                            providerBirthday(resolver, managedId)),
+                    "Android birthday was not preserved or explicitly cleared");
+            require("1980-03-16".equals(providerBirthday(resolver, localId)),
+                    "Managed export changed the unrelated birthday");
+        }
+    }
+
+    private static String providerBirthday(ContentResolver resolver, long rawId) {
+        try (Cursor rows = resolver.query(Data.CONTENT_URI, new String[]{Event.START_DATE},
+                Data.RAW_CONTACT_ID + "=? AND " + Data.MIMETYPE + "=? AND " + Event.TYPE + "=?",
+                new String[]{Long.toString(rawId), Event.CONTENT_ITEM_TYPE, Integer.toString(Event.TYPE_BIRTHDAY)},
+                null)) {
+            require(rows != null, "Could not read test birthday from Android");
+            if (!rows.moveToFirst()) return null;
+            String birthday = rows.getString(0);
+            require(birthday != null && !birthday.isEmpty(), "Android retained an empty birthday row");
+            require(!rows.moveToNext(), "The test contact has duplicate birthdays");
+            return birthday;
+        }
     }
 
     private static void verifyBulkResume(Context context, ContentResolver resolver, Account account, long localId)
@@ -204,6 +252,27 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         return id;
     }
 
+    private static String visibilityState(Context context) {
+        // Failure-only diagnostics on the disposable emulator. Never include account or contact data.
+        try {
+            Account[] accounts = AccountManager.get(context).getAccountsByType(AndroidManagedSyncAccount.TYPE);
+            if (accounts.length != 1) return accounts.length == 0 ? "account-absent" : "account-ambiguous";
+            try (Cursor rows = context.getContentResolver().query(Settings.CONTENT_URI,
+                    new String[]{Settings.UNGROUPED_VISIBLE},
+                    Settings.ACCOUNT_NAME + "=? AND " + Settings.ACCOUNT_TYPE + "=? AND "
+                            + Settings.DATA_SET + " IS NULL",
+                    new String[]{accounts[0].name, accounts[0].type}, null)) {
+                if (rows == null) return "provider-unavailable";
+                if (!rows.moveToFirst()) return "settings-absent";
+                boolean visible = rows.getInt(0) == 1;
+                if (rows.moveToNext()) return "settings-ambiguous";
+                return visible ? "visible" : "hidden";
+            }
+        } catch (RuntimeException ignored) {
+            return "diagnostic-unavailable";
+        }
+    }
+
     private static long managedContact(ContentResolver resolver, Account account, String name) {
         String scope = RawContacts.ACCOUNT_NAME + "=? AND " + RawContacts.ACCOUNT_TYPE + "=? AND "
                 + RawContacts.SOURCE_ID + "=? AND " + RawContacts.DELETED + "=0";
@@ -212,19 +281,24 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             require(rows != null && rows.moveToFirst(), "Provider does not contain the managed contact");
             long rawId = rows.getLong(0);
             require(!rows.moveToNext(), "Resync duplicated the managed contact");
-            require(name.equals(displayName(resolver, rawId)), "Android contact name was not exported");
+            require(name.equals(displayName(resolver, rawId, true)), "Android contact name was not exported");
             return rawId;
         }
     }
 
     private static String displayName(ContentResolver resolver, long rawId) {
+        return displayName(resolver, rawId, false);
+    }
+
+    private static String displayName(ContentResolver resolver, long rawId, boolean requireVisible) {
         try (Cursor raw = resolver.query(ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawId),
                 new String[]{RawContacts.CONTACT_ID}, null, null, null)) {
             require(raw != null && raw.moveToFirst() && !raw.isNull(0), "Raw contact was not aggregated");
             Uri contact = ContentUris.withAppendedId(Contacts.CONTENT_URI, raw.getLong(0));
-            try (Cursor row = resolver.query(contact, new String[]{Contacts.DISPLAY_NAME_PRIMARY},
-                    null, null, null)) {
+            try (Cursor row = resolver.query(contact,
+                    new String[]{Contacts.DISPLAY_NAME_PRIMARY, Contacts.IN_VISIBLE_GROUP}, null, null, null)) {
                 require(row != null && row.moveToFirst(), "Published Android contact was not found");
+                require(!requireVisible || row.getInt(1) == 1, "Managed contact is hidden from the Android address book");
                 return row.getString(0);
             }
         }

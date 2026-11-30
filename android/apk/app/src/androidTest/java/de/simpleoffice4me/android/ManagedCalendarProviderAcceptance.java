@@ -83,6 +83,52 @@ final class ManagedCalendarProviderAcceptance {
             previousBirthday = leap;
             verifyLocalFixture(resolver, local, "after sync " + (repetition + 1));
         }
+        verifyBirthdaySourceIdentity(context, resolver, account, local);
+    }
+
+    private static void verifyBirthdaySourceIdentity(Context context, ContentResolver resolver,
+            Account account, LocalFixture local) throws Exception {
+        String calendar = "provider-test-birthday-identity";
+        String start = "2028-04-14T00:00:00Z";
+        String end = "2028-04-15T00:00:00Z";
+        String title = "Birthday: Same Display Name";
+        JSONObject first = row("birthday-source-first", calendar, title, start, end)
+                .put("all_day", true).put("calendar_timezone", "UTC").put("rrule", "FREQ=YEARLY");
+        JSONObject second = row("birthday-source-second", calendar, title, start, end)
+                .put("all_day", true).put("calendar_timezone", "UTC").put("rrule", "FREQ=YEARLY");
+        require(AndroidManagedCalendar.sync(context, AndroidManagedCalendarRows.prepare(
+                List.of(new JSONArray().put(first).put(second))).get(0)) == 2,
+                "Distinct birthday sources were not exported");
+        long id = calendarId(resolver, account, calendar);
+        List<Occurrence> before = instances(resolver, id, "2028-04-01T00:00:00Z", "2028-05-01T00:00:00Z");
+        checkStarts(before, start, start);
+        long firstId = birthdayEventId(resolver, account, id, calendar, "birthday-source-first");
+        long secondId = birthdayEventId(resolver, account, id, calendar, "birthday-source-second");
+        require(firstId != secondId
+                        && before.stream().anyMatch(row -> row.eventId() == firstId)
+                        && before.stream().anyMatch(row -> row.eventId() == secondId),
+                "Matching names and dates collapsed distinct birthday sources");
+        first.put("start_ms", ms("2028-04-15T00:00:00Z")).put("end_ms", ms("2028-04-16T00:00:00Z"));
+        require(AndroidManagedCalendar.sync(context, AndroidManagedCalendarRows.prepare(
+                List.of(new JSONArray().put(first))).get(0)) == 1, "Birthday correction failed");
+        List<Occurrence> after = instances(resolver, id, "2028-04-01T00:00:00Z", "2028-05-01T00:00:00Z");
+        checkStarts(after, start, "2028-04-15T00:00:00Z");
+        require(after.get(0).eventId() == secondId && after.get(1).eventId() == firstId,
+                "Date correction changed the wrong source or replaced an existing event ID");
+        verifyLocalFixture(resolver, local, "after birthday correction");
+    }
+
+    private static long birthdayEventId(ContentResolver resolver, Account account, long calendarId,
+            String calendar, String source) {
+        String key = AndroidManagedCalendarRows.providerEventId(account.name, calendar, source);
+        try (Cursor rows = resolver.query(Events.CONTENT_URI, new String[]{Events._ID},
+                Events.CALENDAR_ID + "=? AND " + Events._SYNC_ID + "=? AND " + Events.DELETED + "=0",
+                new String[]{Long.toString(calendarId), key}, null)) {
+            require(rows != null && rows.moveToFirst(), "Birthday source is missing from Android");
+            long id = rows.getLong(0);
+            require(!rows.moveToNext(), "Birthday source is duplicated in Android");
+            return id;
+        }
     }
 
     private static JSONObject row(String id, String calendar, String title, String start, String end)
