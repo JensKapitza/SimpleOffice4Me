@@ -1,5 +1,5 @@
-{% from "components/record_table.html" import table %}
-{% from "components/record_disclosure.html" import disclosure %}
+{% from "components/_record_table.html" import table %}
+{% from "components/_record_disclosure.html" import disclosure %}
 {% set en = g.language == 'en' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <section data-record-view="{{ 'software' if software_view else 'objects' }}.{{ g.user.username }}">
