@@ -38,9 +38,10 @@ fetch() {
   curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error \
     --retry 2 --connect-timeout 20 --max-time 600 --max-filesize "$3" --output "$2" "$1"
 }
+fetch "${base_origin}${os_path%/*}/SHA512SUMS" "$work/upstream.SHA512SUMS" 65536
 fetch "${base_origin}${os_path}.json" "$work/base.json" 2000000
 fetch "${base_origin}${os_path}.tar.xz" "$work/base.tar.xz" 2500000000
-base_sha="$(python3 "$here/debian_source.py" "$work/base.tar.xz" "$work/base.json" "$work/board.img")"
+base_sha="$(python3 "$here/debian_source.py" "$work/base.tar.xz" "$work/upstream.SHA512SUMS" "${os_path##*/}.tar.xz" "$work/board.img")"
 rm -- "$work/base.tar.xz"
 printf 'Verified Debian Cloud base SHA-512: %s\n' "$base_sha"
 [[ -f "$work/board.img" && ! -L "$work/board.img" ]]
@@ -96,7 +97,7 @@ sudo losetup -d "$loop"
 loop=""
 
 # Keep the source pointer and installed distribution notices. The file is not a published release.
-printf 'Debian Cloud base: %s.tar.xz\nBase SHA-512: %s\nOriginal metadata: debian-base.json\nOriginal package notices remain in /usr/share/doc.\nValidation: ARM user-space only; no hardware or kernel boot.\n' \
+printf 'Debian Cloud base: %s.tar.xz\nBase SHA-512: %s\nOriginal metadata: debian-base.json and upstream.SHA512SUMS\nOriginal package notices remain in /usr/share/doc.\nValidation: ARM user-space only; no hardware or kernel boot.\n' \
   "${base_origin}${os_path}" "$base_sha" > "$work/upstream.txt"
 xz -T2 -4 --stdout -- "$work/board.img" > "$work/$image_name"
 (
@@ -106,4 +107,4 @@ xz -T2 -4 --stdout -- "$work/board.img" > "$work/$image_name"
 )
 mkdir -- "$out"
 mv -- "$work/base.json" "$out/debian-base.json"
-mv -- "$work/upstream.txt" "$work/SHA256SUMS" "$work/$image_name" "$out/"
+mv -- "$work/upstream.txt" "$work/upstream.SHA512SUMS" "$work/SHA256SUMS" "$work/$image_name" "$out/"

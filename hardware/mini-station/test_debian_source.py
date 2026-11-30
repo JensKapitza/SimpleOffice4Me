@@ -1,12 +1,14 @@
 import hashlib
 import io
-import json
 from pathlib import Path
 import tarfile
 import tempfile
 import unittest
 
-from debian_source import extract_archive, metadata_hash
+from debian_source import extract_archive, manifest_hash
+
+
+NAME = "debian-13-raspi-arm64-daily.tar.xz"
 
 
 class DebianImageTests(unittest.TestCase):
@@ -21,9 +23,9 @@ class DebianImageTests(unittest.TestCase):
             item.size = len(blob)
         with tarfile.open(archive, "w:xz") as out:
             out.addfile(item, io.BytesIO(blob) if item.isfile() else None)
-        meta = root / "base.json"
+        meta = root / "SHA512SUMS"
         digest = hashlib.sha512(archive.read_bytes()).hexdigest()
-        meta.write_text(json.dumps({"download": {"sha512": digest}}))
+        meta.write_text(f"{digest}  {NAME}\n")
         return archive, meta, digest
 
     def test_good_archive_is_extracted_to_fixed_filename(self):
@@ -31,10 +33,10 @@ class DebianImageTests(unittest.TestCase):
             root = Path(temp)
             archive, meta, digest = self.bundle(root)
             disk = root / "new-disk"
-            self.assertEqual(digest, extract_archive(archive, meta, disk))
+            self.assertEqual(digest, extract_archive(archive, meta, NAME, disk))
             self.assertEqual(b"x" * 65536, disk.read_bytes())
             with self.assertRaises(ValueError):
-                extract_archive(archive, meta, disk)
+                extract_archive(archive, meta, NAME, disk)
 
     def test_bad_checksum_and_archive_symlink_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -42,13 +44,22 @@ class DebianImageTests(unittest.TestCase):
             archive, meta, _ = self.bundle(root, "link")
             disk = root / "new-disk"
             with self.assertRaisesRegex(ValueError, "bounded"):
-                extract_archive(archive, meta, disk)
-            meta.write_text(json.dumps({"download": {"sha512": "a" * 128}}))
+                extract_archive(archive, meta, NAME, disk)
+            meta.write_text(f'{"a" * 128}  {NAME}\n')
             with self.assertRaisesRegex(ValueError, "mismatch"):
-                extract_archive(archive, meta, disk)
+                extract_archive(archive, meta, NAME, disk)
             self.assertFalse(disk.exists())
 
-    def test_metadata_does_not_guess_between_multiple_hashes(self):
-        for record in ({"hash": "a" * 128}, [{"sha512": "a" * 128}, {"sha512sum": "b" * 128}]):
-            with self.assertRaises(ValueError):
-                metadata_hash(record)
+    def test_manifest_requires_one_exact_filename(self):
+        with tempfile.TemporaryDirectory() as temp:
+            manifest = Path(temp) / "SHA512SUMS"
+            other = NAME.replace("13", "14")
+            valid = f'{"a" * 128}  {NAME}\n'
+            competing = f'{"b" * 128} *{other}\n'
+            manifest.write_text(valid + competing)
+            self.assertEqual("a" * 128, manifest_hash(manifest, NAME))
+            self.assertEqual("b" * 128, manifest_hash(manifest, other))
+            for record in (competing, valid + valid, f"invalid  {NAME}\n"):
+                manifest.write_text(record)
+                with self.assertRaises(ValueError):
+                    manifest_hash(manifest, NAME)

@@ -1,7 +1,6 @@
-"""Check a Debian Cloud download against its same-origin build metadata."""
+"""Check a Debian Cloud download against its same-origin SHA512SUMS manifest."""
 import argparse
 import hashlib
-import json
 from pathlib import Path
 import re
 import shutil
@@ -11,32 +10,26 @@ MAX_DISK = 8 * 1024**3
 SHA512 = re.compile(r"[0-9a-fA-F]{128}")
 
 
-def metadata_hash(metadata):
-    """Accept an explicit SHA512 field, rejecting missing or ambiguous hashes."""
-    def walk(node):
-        if isinstance(node, dict):
-            for key, val in node.items():
-                if str(key).lower().replace("-", "").replace("_", "") in {"sha512", "sha512sum", "sha512checksum"}:
-                    if isinstance(val, str) and SHA512.fullmatch(val):
-                        yield val.lower()
-                if isinstance(val, (dict, list)):
-                    yield from walk(val)
-        elif isinstance(node, list):
-            for val in node:
-                yield from walk(val)
-
-    hashes = set(walk(metadata))
+def manifest_hash(manifest, filename):
+    """Select only the exact expected filename; reject ambiguous manifest entries."""
+    if not re.fullmatch(r"debian-(?:13|14)-raspi-arm64-daily\.tar\.xz", filename):
+        raise ValueError("unexpected Debian image filename")
+    with manifest.open("rb") as f:
+        raw = f.read(65_537)
+    if len(raw) > 65_536:
+        raise ValueError("oversized Debian SHA512SUMS")
+    hashes = []
+    for line in raw.decode("ascii").splitlines():
+        if line[130:] == filename and line[128:130] in {"  ", " *"}:
+            if SHA512.fullmatch(line[:128]):
+                hashes.append(line[:128].lower())
     if len(hashes) != 1:
-        raise ValueError("Debian image metadata must identify exactly one SHA-512")
-    return hashes.pop()
+        raise ValueError("Debian SHA512SUMS must identify exactly one archive checksum")
+    return hashes[0]
 
 
-def extract_archive(archive, metadata, target):
-    with metadata.open("rb") as f:
-        raw = f.read(2_000_001)
-    if len(raw) > 2_000_000:
-        raise ValueError("oversized metadata")
-    expected = metadata_hash(json.loads(raw))
+def extract_archive(archive, manifest, filename, target):
+    expected = manifest_hash(manifest, filename)
     with archive.open("rb") as f:
         actual = hashlib.file_digest(f, "sha512").hexdigest()
     if actual != expected:
@@ -57,7 +50,8 @@ def extract_archive(archive, metadata, target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    parser.add_argument("metadata", type=Path)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("filename")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    print(extract_archive(args.archive, args.metadata, args.output))
+    print(extract_archive(args.archive, args.manifest, args.filename))

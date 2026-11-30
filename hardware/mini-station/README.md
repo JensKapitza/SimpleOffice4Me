@@ -38,9 +38,9 @@ Der Build braucht sudo nur für temporäre Loop-Mounts des selbst erzeugten
 Image-Files und den ARM-Chroot, nicht für ein Schreibgerät. Ein vorhandener
 Ausgabeordner wird nicht überschrieben. Das Debian-Archiv wird nur vom
 offiziellen Debian-URL ausgewählt, im selben Lauf gegen die dortige
-Build-Metadaten-Prüfsumme geprüft und ohne den Archivpfad als Dateiziel
+Datei SHA512SUMS anhand des exakten Archivnamens geprüft und ohne den Archivpfad als Dateiziel
 entpackt. Das Artefakt enthält die Basis-URL, den beobachteten Hash, die
-originalen Metadaten und die SHA-256-Prüfsumme des erzeugten Images. Der
+originalen Metadaten samt Debian-Prüfsummenliste und die SHA-256-Prüfsumme des erzeugten Images. Der
 aktuelle Daily-Stand kann sich ändern; der Beleg ermöglicht den Vergleich der
 Eingaben, nicht einen bitidentischen Neubau ohne dasselbe Basisarchiv.
 

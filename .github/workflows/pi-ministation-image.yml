@@ -61,6 +61,7 @@ jobs:
             (
               cd "images/mini-station-$profile"
               test -s debian-base.json
+              test -s upstream.SHA512SUMS
               test -s upstream.txt
               sha256sum --check --strict SHA256SUMS
               xz --test "simpleoffice-ministation-$profile.img.xz"
