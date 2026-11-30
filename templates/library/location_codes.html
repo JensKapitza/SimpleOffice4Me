@@ -1,0 +1,95 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">Regale, Kisten und Codes</h1>
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    <a class="btn btn-outline-secondary" href="{{ url_for('inventory.manage_stock') }}">Lager &amp; Bestand</a>
+    <a class="btn btn-outline-primary" href="{{ url_for('library.index', _anchor='locations') }}">Regal oder Kiste anlegen</a>
+  </div>
+  <p>Standortcodes bleiben auch nach ihrer Deaktivierung reserviert. Mehrere aktive Ziele eines Codes sind keine automatische Buchungszuordnung.</p>
+  {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <caption>Gemeinsame Lagerorte für Bücher und andere Gegenstände</caption>
+      <thead><tr><th scope="col">Lagerort</th><th scope="col">Aktive Codes</th><th scope="col">Inaktive Codes</th></tr></thead>
+      <tbody>
+      {% for identifier, path in rows %}
+        <tr><th scope="row">{{ path }}</th>
+        {% for status in ('active', 'inactive') %}
+          <td>{% for item in memberships[identifier][status] %}<a class="me-2" href="{{ url_for('library.location_codes', code=item) }}"><code>{{ item }}</code></a>{% else %}–{% endfor %}</td>
+        {% endfor %}
+        </tr>
+      {% else %}
+        <tr><td colspan="3">Keine Lagerorte angelegt.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <form method="get" action="{{ url_for('library.location_codes') }}" class="d-flex flex-wrap align-items-end gap-2 mb-3">
+    <div><label class="form-label" for="find-location-code">Vorhandenen Code nachsehen</label>
+      <input id="find-location-code" name="code" maxlength="80" class="form-control" value="{{ code }}" required></div>
+    <button class="btn btn-outline-primary" type="submit">Nachsehen</button>
+  </form>
+  {% if code %}
+    <section class="card card-body mb-3" aria-labelledby="selected-code-title">
+      <h2 class="h5" id="selected-code-title">{{ code }}</h2>
+      {% if selected %}
+        <p>Reserviert. Aktuelle und frühere Zuordnungen:</p>
+        <ul>
+          {% for identifier, active in selected.links.items() %}
+          <li>{{ names.get(identifier, 'Historischer Standort') }}: {{ 'Aktiv' if active else 'Inaktiv' }}</li>
+          {% endfor %}
+        </ul>
+        {% if is_admin %}<details><summary>Zuordnungshistorie</summary>
+          <ul>{% for event in selected.history|reverse %}
+            <li>{{ event.at }} · {{ event.actor or 'Unbekannt' }} · {{ names.get(event.location_id, 'Historischer Standort') }} · {{ 'Aktiv' if event.active else 'Inaktiv' }}</li>
+          {% endfor %}</ul>
+        </details>{% endif %}
+      {% else %}
+        <p>Noch nicht vergeben.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  {% if is_admin %}
+    {% if proposed %}
+      <section class="card card-body mb-3 border-warning" aria-labelledby="code-review-title">
+        <h2 class="h5" id="code-review-title">Änderung ausdrücklich freigeben</h2>
+        <p>{{ actions[proposed.action] }}: <strong>{{ proposed.code }}</strong> · {{ names.get(proposed.target, 'Historischer Standort') }}</p>
+        {% if proposed.source %}<p>Bisheriger Quellstandort: {{ names.get(proposed.source, 'Historischer Standort') }}</p>{% endif %}
+        {% if proposed.action == 'reactivate' %}<p>Eine bisher inaktive Zuordnung wird erneut zum Scanziel.</p>{% endif %}
+        <form method="post" action="{{ url_for('library.confirm_location_code') }}">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="confirmation" value="{{ token }}">
+          <button type="submit" class="btn btn-warning">Änderung bestätigen</button>
+          <a class="btn btn-link" href="{{ url_for('library.location_codes', code=code) }}">Abbrechen</a>
+        </form>
+      </section>
+    {% elif rows %}
+      <form method="post" action="{{ url_for('library.review_location_code') }}" class="card card-body">
+        <h2 class="h5">Code verwalten</h2>
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-2">
+          <div class="col-md-3"><label class="form-label" for="edit-location-code">Code</label>
+            <input id="edit-location-code" name="code" maxlength="80" class="form-control" value="{{ code }}" required></div>
+          <div class="col-md-3"><label class="form-label" for="edit-location-action">Aktion</label>
+            <select class="form-select" name="action" id="edit-location-action" required>
+              {% for action, label in actions.items() %}<option value="{{ action }}">{{ label }}</option>{% endfor %}
+            </select></div>
+          <div class="col-md-3"><label class="form-label" for="edit-location-target">Betroffener Standort</label>
+            <select class="form-select" name="target" id="edit-location-target" required><option value="">Bitte wählen</option>
+              {% for identifier, path in rows %}<option value="{{ identifier }}">{{ path }}</option>{% endfor %}
+            </select></div>
+          <div class="col-md-3"><label class="form-label" for="edit-location-source">Quelle (nur beim Umhängen)</label>
+            <select class="form-select" name="source" id="edit-location-source"><option value="">Keine</option>
+              {% for identifier, path in rows %}<option value="{{ identifier }}">{{ path }}</option>{% endfor %}
+            </select></div>
+        </div>
+        <div class="mt-3"><button class="btn btn-outline-primary" type="submit">Änderung zuerst prüfen</button></div>
+      </form>
+    {% endif %}
+  {% endif %}
+</main>
+{% endblock %}

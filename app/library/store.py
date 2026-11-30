@@ -124,6 +124,17 @@ class LibraryStore:
     def resolve_location_code(self, value: str) -> dict[str, Any]:
         return resolve_code(self._read(), value)
 
+    def location_code_inventory(self):
+        state = self._read()
+        rows = {str(row["location_id"]): row for row in state["locations"]
+                if isinstance(row, dict) and row.get("location_id")}
+        registry = state.get("location_codes", {})
+        if not isinstance(registry, dict):
+            raise ValueError("Standortcode-Register ist ungültig")
+        codes = sorted(set(registry) | {str(row["code"]).upper() for row in rows.values() if row.get("code")})
+        result = {key: {"code": key, **(code_record(state, key) or {})} for key in codes}
+        return rows, result
+
     def plan_location_code_change(self, value: str, action: str, target: str, actor: str, *, source: str = ""):
         return plan_change(self._read(), value, action, target, source=source, actor=actor)
 

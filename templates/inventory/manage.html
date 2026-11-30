@@ -15,6 +15,7 @@
         <p>{{ 'Find or record stock and equipment, or organize shelves and boxes.' if en else 'Bestand und Geräte suchen oder erfassen sowie Regale und Kisten organisieren.' }}</p>
         <div class="d-flex flex-wrap gap-2">
           <a class="btn btn-primary" href="{{ url_for('inventory.index') }}">{{ 'Open inventory' if en else 'Inventar öffnen' }}</a>
+          <a class="btn btn-outline-primary" href="{{ url_for('library.location_codes') }}">{{ 'Shelves, boxes and codes' if en else 'Regale, Kisten und Codes' }}</a>
           <a class="btn btn-outline-secondary" href="{{ url_for('library.index', _anchor='locations') }}">{{ 'Storage locations' if en else 'Lagerorte verwalten' }}</a>
           <a class="btn btn-outline-secondary" href="{{ url_for('inventory.mixed_intake') }}">{{ 'Capture books and items' if en else 'Bücher und Gegenstände erfassen' }}</a>
         </div>

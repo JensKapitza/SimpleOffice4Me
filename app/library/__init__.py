@@ -45,3 +45,5 @@ def _send_with_bluetooth_mac(uri: str, data: bytes) -> None:
 _printer.send = _send_with_bluetooth_mac
 
 __all__ = ["bp"]
+
+from . import location_code_routes as _location_code_routes  # noqa: F401  # register reviewed location-code changes
