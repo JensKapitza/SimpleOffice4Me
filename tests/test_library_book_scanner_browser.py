@@ -75,6 +75,12 @@ class BookScannerBrowserTests(PublicHttpTestCase):
 
 
     def test_csv_mapping_preview_and_import_in_mobile_browser(self):
+        self._check_csv_import_in_mobile_browser("de")
+
+    def test_csv_mapping_preview_and_import_in_english_mobile_browser(self):
+        self._check_csv_import_in_mobile_browser("en")
+
+    def _check_csv_import_in_mobile_browser(self, language):
         from playwright.sync_api import expect, sync_playwright
 
         root = app.config["DOCUMENT_ROOT"]
@@ -92,14 +98,21 @@ class BookScannerBrowserTests(PublicHttpTestCase):
             page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/")
                        else route.abort())
             page.goto(origin + "/auth/login")
+            language_button = page.locator(f'form[action="/auth/language"] button[value="{language}"]')
+            if language_button.is_enabled():
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    language_button.click()
+            expect(page.locator("html")).to_have_attribute("lang", language)
             username = page.locator('input[name="username"]')
             username.fill("owner")
             page.locator('input[name="password"]').fill("test-only-api-password")
             with page.expect_navigation(wait_until="domcontentloaded"):
                 page.locator("form").filter(has=username).locator('button[type="submit"]').click()
             page.goto(origin + "/library", wait_until="domcontentloaded")
-            page.get_by_role("link", name="CSV importieren").click()
-            english = page.locator("[data-library-csv-import]").get_attribute("data-language") == "en"
+            expect(page.locator("html")).to_have_attribute("lang", language)
+            english = language == "en"
+            page.get_by_role("link", name="Import CSV" if english else "CSV importieren", exact=True).click()
+            expect(page.locator("[data-library-csv-import]")).to_have_attribute("data-language", language)
             page.locator('input[name="file"]').set_input_files({
                 "name": "fixture.csv", "mimeType": "text/csv", "buffer": BOOKS,
             })
