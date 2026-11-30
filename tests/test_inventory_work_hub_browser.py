@@ -40,6 +40,10 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
         store = ObjectStore(app.config["DOCUMENT_ROOT"])
         store.create({"name": "Screw stock", "type": "consumable", "quantity": "2", "min_stock": "5"}, "owner")
         store.create({"name": "Editing licence", "type": "Lizenz"}, "owner")
+        for idx in range(1, 9):
+            store.create({"name": f"Z Shortage {idx:02}", "type": "consumable", "quantity": "1",
+                          "min_stock": "5"}, "owner")
+        store.create({"name": "Healthy stock", "type": "consumable", "quantity": "10", "min_stock": "5"}, "owner")
         with app_origin() as origin, sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             try:
@@ -71,6 +75,11 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
             main = page.locator("main")
             expect(main.locator('a[href="/library#locations"]')).to_be_visible()
             expect(main.get_by_role("link", name="Screw stock")).to_be_visible()
+            main.locator(f'a[href="{HUB}?stock=low"]').click()
+            expect(page).to_have_url(origin + HUB + "?stock=low")
+            expect(main.get_by_role("link", name="Z Shortage 08")).to_be_visible()
+            expect(main.get_by_role("link", name="Healthy stock")).to_have_count(0)
+            main.locator(f'a[href="{HUB}"]').click()
             main.locator(f'a[href="{CATALOG}"]').click()
             expect(page).to_have_url(origin + CATALOG)
             expect(page.get_by_role("heading", name="Editing licence")).to_be_visible()

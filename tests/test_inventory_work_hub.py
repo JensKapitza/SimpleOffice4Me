@@ -51,3 +51,25 @@ class InventoryWorkHubTests(PublicHttpTestCase):
             self.assertTrue(is_software_type(value))
         for value in ("Device with software", "Freie Leistung", "license server", None):
             self.assertFalse(is_software_type(value))
+
+    def test_full_shortage_view_finds_older_items_missing_from_inventory_recent_list(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        for idx in range(1, 10):
+            store.create({"name": f"Shortage {idx:02}", "type": "consumable", "quantity": "2",
+                          "min_stock": "8"}, "owner")
+        for idx in range(80):
+            store.create({"name": f"Healthy {idx:02}", "type": "consumable", "quantity": "10",
+                          "min_stock": "8"}, "owner")
+        target = HUB + "?stock=low"
+        page = self.client.get(HUB).get_data(as_text=True)
+        self.assertIn(f'href="{target}"', page)
+        self.assertIn("Shortage 08", page)
+        self.assertNotIn("Shortage 09", page)
+        self.assertEqual(302, app.test_client().get(target).status_code)
+        full = self.client.get(target)
+        self.assertEqual(200, full.status_code)
+        self.assertIn("no-store", full.headers["Cache-Control"])
+        html = full.get_data(as_text=True)
+        for idx in range(1, 10):
+            self.assertIn(f"Shortage {idx:02}", html)
+        self.assertNotIn("Healthy", html)

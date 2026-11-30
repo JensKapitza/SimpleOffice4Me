@@ -26,6 +26,7 @@ from flask import (
     flash,
     g,
     jsonify,
+    make_response,
     redirect,
     render_template,
     request,
@@ -606,7 +607,13 @@ def record_inventory_task_completion(root: str | Path, task: dict[str, Any], act
 def manage_stock():
     """One Work entry point over the existing inventory and object catalog."""
     missing = _objects().low_stock()
-    return render_template("inventory/manage.html", low_stock=missing[:8], low_stock_count=len(missing))
+    all_shortages = request.args.get("stock") == "low"
+    reply = make_response(render_template(
+        "inventory/manage.html", low_stock=missing if all_shortages else missing[:8],
+        low_stock_count=len(missing), all_shortages=all_shortages,
+    ))
+    reply.headers["Cache-Control"] = "no-store"
+    return reply
 
 
 @bp.get("")
