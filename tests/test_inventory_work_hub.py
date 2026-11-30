@@ -84,6 +84,28 @@ class InventoryWorkHubTests(PublicHttpTestCase):
         self.assertIn('role="status" class="text-danger"', invalid)
         self.assertEqual("2,5", store.objects("Bravo")[0]["fields"]["Messbereich"])
 
+    def test_table_property_uses_manual_override_and_never_matches_a_truncated_prefix(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        first = store.create({"name": "Manual sensor", "type": "Sensor",
+                              "fields": {"range": "10", "code": "x" * 200 + "a"}}, "owner")
+        store.create({"name": "Stock sensor", "type": "Sensor", "fields": {"range": "5", "code": "x" * 121}}, "owner")
+        store.set_override(first["object_id"], "range", "2", "owner")
+        store.set_override(first["object_id"], "manual_only", "verified", "owner")
+        params = {"view": "table", "property": "range", "property_kind": "number", "sort": "custom_property"}
+
+        def html(**values):
+            return self.client.get(OBJECTS, query_string={**params, **values}).get_data(as_text=True)
+
+        ordered = html()
+        self.assertLess(ordered.index("<summary>Manual sensor"), ordered.index("<summary>Stock sensor"))
+        self.assertIn("<summary>Manual sensor", html(property_match="2"))
+        self.assertNotIn("<summary>Manual sensor", html(property_match="10"))
+        self.assertIn("<td>verified</td>", html(property="manual_only", property_kind="text"))
+        self.assertIn("<summary>Stock sensor", html(property="code", property_kind="text", property_match="x" * 121))
+        self.assertNotIn("<summary>Manual sensor", html(property="code", property_kind="text", property_match="x" * 200))
+        self.assertIn('role="status" class="text-danger"', html(property="code", property_kind="text", property_match="x" * 201))
+        self.assertEqual("10", store.object(first["object_id"])["fields"]["range"])
+
     def test_exact_type_aliases_do_not_match_descriptive_hardware(self):
         for value in ("Software", " Software-Lizenz ", "  software   licence ", "Lizenz"):
             self.assertTrue(is_software_type(value))

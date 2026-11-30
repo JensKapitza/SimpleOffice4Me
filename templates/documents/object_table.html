@@ -53,11 +53,11 @@
         </select>
       </label>
       <label>{{ 'Exact value (optional)' if en else 'Genauer Wert (optional)' }}
-        <input class="form-control" name="property_match" value="{{ table_property.target }}" maxlength="120" autocomplete="off">
+        <input class="form-control" name="property_match" value="{{ table_property.target }}" maxlength="{{ table_property.match_limit }}" autocomplete="off">
       </label>
     </div>
-    <p class="small text-secondary mt-2">{{ 'Uses existing object fields. Do not use confidential values in filters; they appear in the address.' if en else 'Verwendet vorhandene Objektfelder. Keine vertraulichen Werte filtern; Filterwerte stehen in der Adresse.' }}</p>
-    {% if table_property.invalid %}<p role="status" class="text-danger">{{ 'The value does not match the selected format.' if en else 'Der Wert passt nicht zum gewählten Format.' }}</p>{% endif %}
+    <p class="small text-secondary mt-2">{{ 'Uses current object values including manual changes. Filter limit: 200 characters. Do not use confidential values; filters appear in the address.' if en else 'Verwendet aktuelle Objektwerte einschließlich manueller Korrekturen. Filterlimit: 200 Zeichen. Keine vertraulichen Werte filtern; sie stehen in der Adresse.' }}</p>
+    {% if table_property.invalid %}<p role="status" class="text-danger">{% if table_property.too_long %}{{ 'The filter value is too long.' if en else 'Der Filterwert ist zu lang.' }}{% else %}{{ 'The value does not match the selected format.' if en else 'Der Wert passt nicht zum gewählten Format.' }}{% endif %}</p>{% endif %}
   </details>
   {% endif %}
   <details class="mt-3">
