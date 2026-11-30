@@ -37,3 +37,7 @@ Admins öffnen im Bibliotheksmenü **Verwertungswege vergleichen**. Die beiden W
 ```sh
 python -m unittest -v tests.test_lot_economics tests.test_lot_economics_http
 ```
+
+## Interne Arbeitszeit-Evidenz
+
+Die interne Schnittstelle `LotLabor` verwendet bestätigte Aufgabeneinträge aus dem bestehenden `TodoStore`, keine Anwesenheitsdauer und keine abgerechneten Gruppenminuten. Der eingegebene interne Satz wird bei der Zuordnung als solcher festgehalten; er gilt nicht als Nachweis eines historisch konfigurierten Tarifs. Ein Zeiteintrag kann in dieser ersten Ausbaustufe höchstens einem Los zugeordnet werden. Quellenänderungen behalten den ursprünglichen Wert bis zur bestätigten Korrektur mit dem ursprünglichen Satz; ohne zugängliche Quelle bleibt die Position offen. Kein Eintrag wird in der Zeiterfassung oder im Rechnungswesen verändert. Noch keine Webroute: Anbindung nur mit Admin-Recht, Quellenberechtigung und signierter Vorschau.
