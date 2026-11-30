@@ -44,7 +44,7 @@ class LotEconomicsHttpTests(PublicHttpTestCase):
         self.assertNotIn(b'id="estimate-delta"', response.data)
 
     def test_admin_discovers_estimate_on_library_landing_not_global_navigation(self):
-        library = self.client.get("/library/")
+        library = self.client.get("/library")
         self.assertEqual(200, library.status_code)
         page = BeautifulSoup(library.data, "html.parser")
         link = page.select_one("main [data-recovery-compare]")
@@ -58,6 +58,6 @@ class LotEconomicsHttpTests(PublicHttpTestCase):
         viewer = app.test_client()
         self._login(viewer, "estimate-viewer")
         self.assertEqual(403, viewer.get(self.endpoint).status_code)
-        self.assertNotIn(b"data-recovery-compare", viewer.get("/library/").data)
+        self.assertNotIn(b"data-recovery-compare", viewer.get("/library").data)
         headers = self._csrf_headers(viewer, "/library")
         self.assertEqual(403, viewer.post(self.endpoint, data=self.values(), headers=headers).status_code)
