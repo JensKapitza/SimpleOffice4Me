@@ -1,0 +1,65 @@
+{% from "components/record_table.html" import table %}
+{% set en = g.language == 'en' %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
+<section data-record-view="{{ 'software' if software_view else 'objects' }}.{{ g.user.username }}">
+<form hidden data-record-default-form aria-label="{{ 'Default detail level' if en else 'Standard-Detailgrad' }}"
+      data-saved="{{ 'Saved for this view in this browser.' if en else 'Für diese Ansicht in diesem Browser gespeichert.' }}"
+      data-unsaved="{{ 'Applied but this browser cannot save the setting.' if en else 'Angewendet, aber in diesem Browser nicht speicherbar.' }}"
+      class="border rounded p-3 mb-3">
+  <label for="object-table-default-detail">{{ 'Default detail level' if en else 'Standard-Detailgrad' }}</label>
+  <select class="form-select w-auto d-inline-block" id="object-table-default-detail" name="detail">
+    <option value="simple">{{ 'Simple' if en else 'Einfach' }}</option>
+    <option value="detail">{{ 'Detailed' if en else 'Detailliert' }}</option>
+  </select>
+  <button type="submit" class="btn btn-outline-primary">{{ 'Save' if en else 'Speichern' }}</button>
+  <span role="status"></span>
+</form>
+<form role="search" aria-label="{{ 'Filter object table' if en else 'Objekttabelle filtern' }}" method="get" class="border rounded p-3 mb-3">
+  <input type="hidden" name="view" value="table">
+  {% if software_view %}<input type="hidden" name="asset" value="software">{% endif %}
+  {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+  <div class="d-flex flex-wrap gap-3 align-items-end">
+    {% for key, label in table_columns if key in table_options %}
+    <label>{{ label }}
+      <select class="form-select" name="{{ key }}">
+        <option value="">{{ 'All' if en else 'Alle' }}</option>
+        {% for option in table_options[key] %}<option value="{{ option }}"{% if table_filters[key]|lower == option|lower %} selected{% endif %}>{{ option }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endfor %}
+    <label>{{ 'Sort by' if en else 'Sortieren nach' }}
+      <select class="form-select" name="sort">{% for key, label in table_columns %}<option value="{{ key }}"{% if table_sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    </label>
+    <label>{{ 'Direction' if en else 'Reihenfolge' }}
+      <select class="form-select" name="order"><option value="asc">{{ 'Ascending' if en else 'Aufsteigend' }}</option><option value="desc"{% if table_desc %} selected{% endif %}>{{ 'Descending' if en else 'Absteigend' }}</option></select>
+    </label>
+    <button class="btn btn-outline-primary" type="submit">{{ 'Apply' if en else 'Anwenden' }}</button>
+  </div>
+  <details class="mt-3">
+    <summary>{{ 'Visible columns' if en else 'Sichtbare Spalten' }}</summary>
+    <input type="hidden" name="columns_set" value="1">
+    {% for key, label in table_columns if key != 'name' %}
+    <label class="d-inline-block me-3"><input type="checkbox" name="column" value="{{ key }}"{% if key in table_visible %} checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+  </details>
+</form>
+{% call(item) table(table_visible_columns, objects, ('Objects' if en else 'Objekte'), ('No objects found.' if en else 'Keine Objekte gefunden.')) %}
+  <details class="text-wrap record-table-disclosure" data-record-level>
+    <summary>{{ item.name }}</summary>
+    <div class="fw-normal small py-2">
+      <p class="mb-1">{{ ('Record' if en else 'Datensatz') }} #{{ item.display_id }} · {{ item.type }}</p>
+      <p class="mb-1">{{ ('Status' if en else 'Zustand') }}: {{ item.status or '–' }} · {{ ('Location' if en else 'Ort') }}: {{ item.location or '–' }}</p>
+      {% if item.description or item.tags or item.identifier %}
+      <details class="mb-1 record-table-disclosure" data-record-level>
+        <summary>{{ 'Properties' if en else 'Eigenschaften' }}</summary>
+        {% if item.identifier %}<p class="mb-1">{{ 'Identifier' if en else 'Kennung' }}: {{ item.identifier }}</p>{% endif %}
+        {% if item.description %}<p class="mb-1">{{ item.description }}</p>{% endif %}
+        {% if item.tags %}<p class="mb-1">Tags: {{ item.tags|join(', ') }}</p>{% endif %}
+      </details>
+      {% endif %}
+      <a href="{{ url_for('documents.object_detail', object_id=item.object_id) }}">{{ 'Open and edit' if en else 'Öffnen und bearbeiten' }}</a>
+    </div>
+  </details>
+{% endcall %}
+</section>
+<script defer src="{{ url_for('static', filename='js/record-table.js') }}"></script>

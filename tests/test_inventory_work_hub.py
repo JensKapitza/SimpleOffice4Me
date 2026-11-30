@@ -46,6 +46,22 @@ class InventoryWorkHubTests(PublicHttpTestCase):
         self.assertEqual(["Local Designer"], [row["name"] for row in store.objects("Local Designer")])
         self.assertIn("Example Hardware", self.client.get(OBJECTS).get_data(as_text=True))
 
+    def test_object_table_filters_and_preserves_existing_edit_route(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        item = store.create({"name": "Lagerlampe", "type": "Gerät", "location": "Kiste A",
+                             "description": "<strong>Prüfstück</strong>"}, "owner")
+        store.create({"name": "Zweitlampe", "type": "Gerät", "location": "Kiste B"}, "owner")
+        params = [("view", "table"), ("location", "Kiste A"), ("columns_set", "1"),
+                  ("column", "identifier"), ("sort", "description")]
+        page = self.client.get(OBJECTS, query_string=params)
+        self.assertEqual(200, page.status_code)
+        html = page.get_data(as_text=True)
+        self.assertIn("<summary>Lagerlampe</summary>", html)
+        self.assertNotIn("<summary>Zweitlampe</summary>", html)
+        self.assertIn("&lt;strong&gt;Prüfstück&lt;/strong&gt;", html)
+        self.assertIn(f'href="{OBJECTS}/{item["object_id"]}"', html)
+        self.assertEqual(302, app.test_client().get(OBJECTS, query_string=params).status_code)
+
     def test_exact_type_aliases_do_not_match_descriptive_hardware(self):
         for value in ("Software", " Software-Lizenz ", "  software   licence ", "Lizenz"):
             self.assertTrue(is_software_type(value))

@@ -26,6 +26,7 @@
         <p>{{ 'Record and edit software and licences in the existing object catalog. There is no separate database.' if en else 'Software und Lizenzen im vorhandenen Objektbestand anlegen und bearbeiten. Es gibt keinen separaten Datenbestand.' }}</p>
         <div class="d-flex flex-wrap gap-2">
           <a class="btn btn-primary" href="{{ url_for('documents.objects', asset='software') }}">{{ 'Manage software' if en else 'Software verwalten' }}</a>
+          <a class="btn btn-outline-primary" href="{{ url_for('documents.objects', view='table') }}">{{ 'Object table' if en else 'Objekttabelle' }}</a>
           <a class="btn btn-outline-secondary" href="{{ url_for('documents.objects') }}">{{ 'All objects' if en else 'Alle Objekte' }}</a>
         </div>
       </div>
