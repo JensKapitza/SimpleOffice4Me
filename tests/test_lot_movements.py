@@ -76,6 +76,44 @@ class LotMovementTests(unittest.TestCase):
         self.assertEqual("calculated", state["events"]["split-1"]["outputs"]["box"]["provenance"])
         self.assertEqual("weighed", state["lots"]["box"]["mass"]["provenance"])
 
+    def test_repack_keeps_original_supplier_receipt_when_parts_are_later_created(self):
+        ordered_a = core.Mass(100_000, "entered", "supplier-a-order")
+        actual_a = core.Mass(100_000, "weighed", "supplier-a-weighing")
+        self.ledger.confirm_receipt("receipt-a", "pallet-a", ordered_a, actual_a, actor="warehouse", at=AT)
+        ordered_b = core.Mass(55_000, "entered", "supplier-b-order")
+        actual_b = core.Mass(55_000, "weighed", "supplier-b-weighing")
+        self.ledger.confirm_receipt("receipt-b", "pallet-b", ordered_b, actual_b, actor="warehouse", at=AT)
+        existing = self.store._read()
+        # Carrier identities are canonical locations, distinct from material lot IDs.
+        existing["locations"].extend([{"location_id": "carrier-a"}, {"location_id": "carrier-b"}])
+        self.store._write(existing)
+
+        def split(source, outputs, event_id):
+            _, revision = self.ledger.preview_split(source, outputs, actor="warehouse", at=AT)
+            self.ledger.confirm_split(event_id, source, outputs, actor="warehouse", at=AT, expected=revision)
+
+        split("pallet-a", (("box-a1", core.Mass(100_000, "weighed", "whole-box")),), "unload-a")
+        self.ledger.confirm_handling("pack-a", "box-a1", "carrier-a", actor="picker", at=AT, expected_location=None)
+        before = self.store._read()["lot_provenance"]
+        repack = self.ledger.confirm_handling("repack-b", "box-a1", "carrier-b", actor="picker", at=AT,
+                                              expected_location="carrier-a")
+        after = self.store._read()["lot_provenance"]
+        self.assertEqual(before["edges"], after["edges"])
+        self.assertEqual(sum(r["mass"]["grams"] for r in before["lots"].values() if not r["spent_by"]),
+                         sum(r["mass"]["grams"] for r in after["lots"].values() if not r["spent_by"]))
+        self.assertEqual(repack, self.ledger.confirm_handling("repack-b", "box-a1", "carrier-b", actor="picker",
+                                                             at=AT, expected_location="carrier-a"))
+        with self.assertRaisesRegex(ValueError, "meantime"):
+            self.ledger.confirm_handling("stale", "box-a1", None, actor="picker", at=AT, expected_location="carrier-a")
+        self.assertIn("carrier-b", {event["to_location"] for event in self.ledger.handling_events("box-a1")})
+        split("box-a1", (("board", core.Mass(100_000, "weighed", "board-scale")),), "open-box-a")
+        split("board", (("ram", core.Mass(10_000, "weighed", "ram-scale")),
+                        ("remainder", core.Mass(90_000, "weighed", "remainder-scale"))), "dismantle-a")
+        self.assertEqual(("board", "box-a1", "pallet-a"), self.ledger.lineage("ram", upstream=True))
+        events = self.store._read()["lot_provenance"]["events"]
+        self.assertEqual("supplier-a-order", events["receipt-a"]["order"]["reference"])
+        self.assertNotIn("pallet-b", self.ledger.lineage("ram", upstream=True))
+
     def test_two_confirmations_cannot_both_consume_the_same_input(self):
         self.receive()
         _, revision = self.ledger.preview_split("pallet", self.outputs, actor="warehouse", at=AT)

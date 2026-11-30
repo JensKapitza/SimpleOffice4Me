@@ -21,3 +21,7 @@ Keine Routen oder automatischen Bestandsbuchungen freigeschaltet. Für die spät
 ```sh
 python -m unittest discover -s tests -p 'test_lot_*.py' -v
 ```
+
+## Umverpacken ist keine Herstellung
+
+Ein vorhandenes Los, das lediglich in eine andere Kiste oder auf einen anderen Ladungsträger gelegt wird, behält ID, Ursprungsbeleg und Gewicht. Das Protokoll speichert alten/neuen Lagerort, Zeitpunkt und Akteur separat. Ein gemeinsam genutzter oder fremder Ladungsträger wird dadurch nicht zum Lieferanten des Materials. Erst eine echte Teilung/Umwandlung mit neuen materiellen Ausgängen erzeugt Herkunftskanten. Diese Unterscheidung ist am Ereignismodell von GS1 orientiert ([Aggregation](https://ref.gs1.org/epcis/AggregationEvent), [Transformation](https://ref.gs1.org/epcis/TransformationEvent)); das ist keine EPCIS-Integration. Die Anbindung an tatsächlich bestätigte Umbuchungen bleibt separat offen.

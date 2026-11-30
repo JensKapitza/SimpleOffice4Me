@@ -69,7 +69,7 @@ class LotMovementLog:
         with exclusive_file_lock(self.store.lock_path):
             state = self.store._read()
             ledger = _ledger(state)
-            record, changed = operation(ledger)
+            record, changed = operation(ledger, state)
             if changed:
                 state["lot_provenance"] = ledger
                 self.store._write(state)
@@ -84,7 +84,7 @@ class LotMovementLog:
         variance = receipt_variance(ordered, delivered, tolerance_basis_points=tolerance_basis_points)
         signature = _digest(["receipt", lot_id, actor, _mass_record(ordered), _mass_record(delivered), tolerance_basis_points])
 
-        def operation(ledger):
+        def operation(ledger, _state):
             prior = _existing(ledger, event_id, signature)
             if prior is not None:
                 return prior, False
@@ -128,7 +128,7 @@ class LotMovementLog:
         signature = _digest(["split", source, [[key, _mass_record(item) if item else None] for key, item in pairs],
                              actor, expected, tolerance_basis_points])
 
-        def operation(ledger):
+        def operation(ledger, _state):
             prior = _existing(ledger, event_id, signature)
             if prior is not None:
                 return prior, False
@@ -160,7 +160,7 @@ class LotMovementLog:
             raise ValueError("A separate weighing observation is required")
         signature = _digest(["measurement", lot_id, actor, _mass_record(measured), expected_reference])
 
-        def operation(ledger):
+        def operation(ledger, _state):
             prior = _existing(ledger, event_id, signature)
             if prior is not None:
                 return prior, False
@@ -179,6 +179,53 @@ class LotMovementLog:
             return entry, True
 
         return self._transaction(operation)
+
+    def confirm_handling(self, event_id, lot_id, target_location, *, actor, at, expected_location):
+        """Repack or unpack an existing lot without changing its origin or mass."""
+        timestamp = _utc(at)
+        event_id, lot_id, actor = _lot_ref(event_id), _lot_ref(lot_id), _actor(actor)
+        if target_location is not None:
+            _lot_ref(target_location)
+        if expected_location is not None:
+            _lot_ref(expected_location)
+        if expected_location == target_location:
+            raise ValueError("Handling requires a different target location")
+        signature = _digest(["handling", lot_id, actor, expected_location, target_location])
+
+        def operation(ledger, state):
+            prior = _existing(ledger, event_id, signature)
+            if prior is not None:
+                return prior, False
+            lot = ledger["lots"].get(lot_id)
+            if not lot or lot["spent_by"]:
+                raise ValueError("Only an existing, unspent lot can be repacked")
+            if lot.get("handling_location_id") != expected_location:
+                raise ValueError("The lot was moved in the meantime")
+            if target_location is not None and not any(
+                isinstance(row, dict) and row.get("location_id") == target_location
+                for row in state.get("locations", ())
+            ):
+                raise ValueError("Unknown carrier or storage location")
+            entry = {"event_id": event_id, "kind": "handling", "actor": actor,
+                     "at": timestamp, "fingerprint": signature, "lot_id": lot_id,
+                     "from_location": expected_location, "to_location": target_location}
+            ledger["events"][event_id] = entry
+            lot["handling_location_id"] = target_location
+            return entry, True
+
+        return self._transaction(operation)
+
+    def handling_events(self, lot_id):
+        """Return handling only; it is not part of ancestry traversal."""
+        lot_id = _lot_ref(lot_id)
+        ledger = _ledger(self.store._read())
+        if lot_id not in ledger["lots"]:
+            raise ValueError("Unknown lot")
+        return tuple(sorted(
+            (event for event in ledger["events"].values()
+             if event.get("kind") == "handling" and event.get("lot_id") == lot_id),
+            key=lambda row: (row["at"], row["event_id"]),
+        ))
 
     def lineage(self, lot_id, *, upstream=False):
         ledger = _ledger(self.store._read())
