@@ -211,6 +211,16 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
             and not session.modified
         ):
             return False
+        if (not session.modified and
+                ((request.endpoint == "datalogger.authorize_android_motion" and request.method == "POST")
+                 or (request.endpoint == "datalogger.data" and request.method in {"GET", "HEAD"})) and
+                "SimpleOffice4Me-Android/" in request.user_agent.string):
+            from .local_device_access import direct_loopback_request
+
+            # These bundled read-only requests can overlap an authorized native
+            # capture. Do not rotate the cookie just to extend its expiry.
+            if direct_loopback_request():
+                return False
         return super().should_set_cookie(app, session)
 
 
