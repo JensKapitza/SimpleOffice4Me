@@ -99,23 +99,24 @@ class BookScannerBrowserTests(PublicHttpTestCase):
                 page.locator("form").filter(has=username).locator('button[type="submit"]').click()
             page.goto(origin + "/library", wait_until="domcontentloaded")
             page.get_by_role("link", name="CSV importieren").click()
+            english = page.locator("[data-library-csv-import]").get_attribute("data-language") == "en"
             page.locator('input[name="file"]').set_input_files({
                 "name": "fixture.csv", "mimeType": "text/csv", "buffer": BOOKS,
             })
-            page.get_by_role("button", name="Spalten lesen").click()
+            page.get_by_role("button", name="Read columns" if english else "Spalten lesen").click()
             expect(page.locator("#library-csv-title")).to_have_value("printed_title")
             expect(page.locator("#library-csv-source-help")).to_contain_text(
-                "Ein anderer Name kann weitere Exemplare anlegen"
+                "A different name may add copies" if english else "Ein anderer Name kann weitere Exemplare anlegen"
             )
-            page.get_by_role("button", name="Vorschau anzeigen").click()
+            page.get_by_role("button", name="Show preview" if english else "Vorschau anzeigen").click()
             expect(page.locator("[data-csv-rows] tr")).to_have_count(3)
             expect(page.locator("[data-csv-rows]")).to_contain_text("Unser Atlas")
             self.assertEqual(before, list(objects.iter_owned_inventory("owner")))
 
-            page.get_by_role("button", name="Import bestätigen").click()
-            expect(page.locator("[data-csv-status]")).to_have_text("3 angelegt")
+            page.get_by_role("button", name="Confirm import" if english else "Import bestätigen").click()
+            expect(page.locator("[data-csv-status]")).to_have_text("3 created" if english else "3 angelegt")
             self.assertEqual(len(before) + 3, len(list(objects.iter_owned_inventory("owner"))))
-            page.get_by_role("button", name="Vorschau anzeigen").click()
-            expect(page.locator("[data-csv-summary]")).to_have_text("3 bereits importiert")
+            page.get_by_role("button", name="Show preview" if english else "Vorschau anzeigen").click()
+            expect(page.locator("[data-csv-summary]")).to_have_text("3 already imported" if english else "3 bereits importiert")
             page.goto(origin + "/library?q=Unser+Atlas")
             expect(page.locator("main")).to_contain_text("Der Testatlas")
