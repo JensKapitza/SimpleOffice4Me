@@ -97,8 +97,11 @@ class PicoReactionIntegrationTests(unittest.TestCase):
                 check=True, capture_output=True, timeout=15,
             )
             listener = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            listener.minimum_version = ssl.TLSVersion.TLSv1_2
             listener.load_cert_chain(cert, key)
             trusted = ssl.create_default_context(cafile=cert)
+            trusted.minimum_version = ssl.TLSVersion.TLSv1_2
+            self.assertGreaterEqual(listener.minimum_version, ssl.TLSVersion.TLSv1_2)
             with HTTPServer(("127.0.0.1", 0), Handler) as server:
                 server.socket = listener.wrap_socket(server.socket, server_side=True)
                 worker = threading.Thread(target=server.serve_forever, daemon=True)
