@@ -192,14 +192,30 @@
     const form = panel.querySelector('form');
     const uidField = panel.querySelector('#nfc-find-uid');
     const button = panel.querySelector('[data-nfc-find-scan]');
+    const cancelButton = panel.querySelector('[data-nfc-find-cancel]');
+    const useButton = panel.querySelector('[data-nfc-find-use]');
+    const capture = page.getElementById('nfc-id');
     const status = panel.querySelector('[data-nfc-find-status]');
     const results = panel.querySelector('[data-nfc-find-results]');
     const token = form?.querySelector('input[name="_csrf_token"]')?.value;
     if (!token || !uidField || !status || !results || !button) return;
     const english = page.documentElement.lang === 'en';
-    let lookup, scanning;
+    let lookup, scanning, unassignedUid;
     const speak = (en, de) => { status.textContent = english ? en : de; };
-    const clear = () => { lookup?.abort(); lookup = undefined; results.replaceChildren(); };
+    const refreshCancel = () => {
+      if (cancelButton) cancelButton.hidden = !lookup && !scanning;
+    };
+    const stopLookup = () => {
+      const old = lookup;
+      lookup = undefined;
+      old?.abort();
+      refreshCancel();
+    };
+    const forgetOffer = () => {
+      unassignedUid = undefined;
+      if (useButton) useButton.hidden = true;
+    };
+    const clear = () => { stopLookup(); forgetOffer(); results.replaceChildren(); };
     const cancelScan = () => {
       const old = scanning;
       scanning = undefined;
@@ -207,6 +223,16 @@
         button.removeAttribute('aria-busy');
         old.abort();
       }
+      refreshCancel();
+    };
+    const cancelPending = () => {
+      const reading = Boolean(scanning);
+      if (!reading && !lookup) return false;
+      cancelScan();
+      stopLookup();
+      if (reading) status.textContent = scanFailureText('abort', english);
+      else speak('Tag lookup cancelled. Search again when ready.', 'Tag-Suche abgebrochen. Du kannst sie erneut starten.');
+      return true;
     };
 
     const find = async () => {
@@ -216,6 +242,7 @@
       uidField.value = uid;
       const own = new AbortController();
       lookup = own;
+      refreshCancel();
       speak('Looking for the tag…', 'Tag wird gesucht…');
       const timeout = setTimeout(() => own.abort(), 8000);
       try {
@@ -234,7 +261,13 @@
           return entry;
         });
         results.replaceChildren(...rows);
-        if (!rows.length) speak('No item has this tag.', 'Kein Gegenstand mit diesem Tag gefunden.');
+        if (!rows.length) {
+          speak('No item has this tag.', 'Kein Gegenstand mit diesem Tag gefunden.');
+          if (data.limited === false && useButton && capture && !page.hidden) {
+            unassignedUid = uid;
+            useButton.hidden = false;
+          }
+        }
         else if (data.limited) speak('More than 20 items share this tag.', 'Mehr als 20 Gegenstände haben diesen Tag.');
         else speak(rows.length + ' items found. Select an entry to open it.',
                    rows.length + ' Gegenstände gefunden. Wähle einen Eintrag zum Öffnen.');
@@ -242,9 +275,25 @@
         if (lookup === own) speak('The tag lookup is unavailable.', 'Die Tag-Suche ist nicht verfügbar.');
       } finally {
         clearTimeout(timeout);
-        if (lookup === own) lookup = undefined;
+        if (lookup === own) { lookup = undefined; refreshCancel(); }
       }
     };
+    cancelButton?.addEventListener('click', () => { if (cancelPending()) uidField.focus(); });
+    useButton?.addEventListener('click', event => {
+      if (!event.isTrusted || useButton.hidden || !capture || capture.disabled || capture.readOnly ||
+          page.hidden || !unassignedUid || normalizeUid(uidField.value) !== unassignedUid) return;
+      const existing = capture.value.trim();
+      if (existing && normalizeUid(existing) !== unassignedUid) {
+        speak('The capture draft already has a different tag. Clear that field first if you want to replace it.',
+              'Im Erfassungsentwurf steht bereits ein anderer Tag. Leere dieses Feld zuerst, wenn du ihn ersetzen möchtest.');
+        return;
+      }
+      capture.value = unassignedUid;
+      forgetOffer();
+      capture.dispatchEvent(new Event('input', {bubbles: true}));
+      speak('Tag ID added to the draft. Nothing was saved.', 'Tag-Kennung in den Entwurf übernommen. Nichts gespeichert.');
+      capture.focus();
+    });
     form.addEventListener('submit', event => { event.preventDefault(); cancelScan(); void find(); });
     uidField.addEventListener('input', () => { cancelScan(); clear(); status.textContent = ''; });
     const refreshReader = () => { button.hidden = !window.SimpleOfficeNativeNfc && typeof window.NDEFReader !== 'function'; };
@@ -255,6 +304,7 @@
       clear();
       const own = new AbortController();
       scanning = own;
+      refreshCancel();
       let timedOut = false;
       button.setAttribute('aria-busy', 'true');
       const timeout = setTimeout(() => { timedOut = true; own.abort(); }, 15000);
@@ -272,18 +322,13 @@
         if (scanning === own) {
           scanning = undefined;
           button.removeAttribute('aria-busy');
+          refreshCancel();
         }
       }
     });
-    page.addEventListener('visibilitychange', () => {
-      if (page.hidden) {
-        if (scanning) status.textContent = scanFailureText('abort', english);
-        cancelScan();
-        lookup?.abort();
-        lookup = undefined;
-      }
-    });
-    window.addEventListener('pagehide', () => { cancelScan(); lookup?.abort(); lookup = undefined; });
+    const leave = () => { forgetOffer(); cancelPending(); };
+    page.addEventListener('visibilitychange', () => { if (page.hidden) leave(); });
+    window.addEventListener('pagehide', leave);
     panel.hidden = false;
   };
 

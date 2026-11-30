@@ -217,3 +217,121 @@ test('Web NFC errors carry actionable reason codes and release the reader', asyn
     await assert.rejects(helper.scan({signal: new AbortController().signal}), {code});
   }
 });
+
+test('manual finder cancels delayed requests on explicit click and background without replaying them', async () => {
+  const window = new EventTarget();
+  const document = new EventTarget();
+  const form = new EventTarget();
+  form.querySelector = () => ({value: 'fixture-csrf'});
+  const uid = new EventTarget();
+  uid.value = 'ab:cd';
+  uid.focus = () => { uid.focused = true; };
+  const scan = new EventTarget();
+  const cancel = Object.assign(new EventTarget(), {hidden: true});
+  const status = {};
+  const results = {rows: [], replaceChildren(...rows) { this.rows = rows; }};
+  const panel = {
+    dataset: {endpoint: '/inventory/nfc-find', detail: '/inventory/__OBJECT__'},
+    querySelector(selector) {
+      return {'form': form, '#nfc-find-uid': uid, '[data-nfc-find-scan]': scan,
+        '[data-nfc-find-cancel]': cancel, '[data-nfc-find-status]': status,
+        '[data-nfc-find-results]': results}[selector];
+    },
+  };
+  Object.assign(document, {documentElement: {lang: 'en'}, getElementById: () => panel});
+  const requests = [];
+  const fetch = (url, options) => new Promise(resolve => requests.push({url, options, resolve}));
+  runInNewContext(script, {window, document, AbortController, Event, setTimeout, clearTimeout, fetch});
+  const submit = () => form.dispatchEvent(new Event('submit', {cancelable: true}));
+  const settle = async (record) => {
+    record.resolve({ok: true, json: async () => ({matches: []})});
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  assert.equal(scan.hidden, true, 'manual lookup does not depend on a native reader');
+  assert.equal(submit(), false, 'manual lookup must not navigate');
+  assert.equal(cancel.hidden, false);
+  cancel.dispatchEvent(new Event('click'));
+  assert.equal(uid.focused, true);
+  assert.equal(cancel.hidden, true);
+  assert.equal(requests[0].options.signal.aborted, true);
+  assert.equal(requests[0].url, '/inventory/nfc-find');
+  assert.equal(requests[0].options.method, 'POST');
+  assert.equal(JSON.parse(requests[0].options.body).uid, 'ABCD');
+  await settle(requests[0]);
+  assert.match(status.textContent, /lookup cancelled/);
+  assert.equal(uid.value, 'ABCD');
+
+  submit();
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(requests[1].options.signal.aborted, true);
+  assert.equal(cancel.hidden, true);
+  await settle(requests[1]);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(requests.length, 2);
+  assert.match(status.textContent, /lookup cancelled/);
+
+  submit();
+  assert.equal(requests.length, 3);
+  await settle(requests[2]);
+  assert.match(status.textContent, /No item has this tag/);
+  assert.equal(cancel.hidden, true);
+  assert.equal(results.rows.length, 0);
+});
+
+test('only a fresh exact no-match can deliberately copy UID into an empty capture draft', async () => {
+  const window = new EventTarget();
+  const document = new EventTarget();
+  const form = new EventTarget();
+  form.querySelector = () => ({value: 'fixture-csrf'});
+  const uid = Object.assign(new EventTarget(), {value: '00-ff-12-34'});
+  const capture = Object.assign(new EventTarget(), {value: 'AABB', focus() { this.focused = true; }});
+  const use = Object.assign(new EventTarget(), {hidden: true});
+  const scan = new EventTarget(), status = {};
+  const results = {replaceChildren() {}};
+  const controls = {'form': form, '#nfc-find-uid': uid, '[data-nfc-find-scan]': scan,
+    '[data-nfc-find-use]': use, '[data-nfc-find-status]': status, '[data-nfc-find-results]': results};
+  const panel = {dataset:{endpoint:'/inventory/nfc-find', detail:'/inventory/__OBJECT__'},
+    querySelector: key => controls[key]};
+  Object.assign(document, {documentElement:{lang:'en'}, getElementById:key =>
+    key === 'inventory-nfc-find' ? panel : key === 'nfc-id' ? capture : null});
+  const requests = [];
+  const fetch = (url, options) => new Promise(resolve => requests.push({url, options, resolve}));
+  class TrustedClick extends Event { get isTrusted() { return true; } }
+  runInNewContext(script, {window, document, AbortController, Event, fetch, setTimeout, clearTimeout});
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const find = () => form.dispatchEvent(new Event('submit', {cancelable: true}));
+  const resolve = (req, limited) => req.resolve({ok:true,json:async()=>({matches:[],limited})});
+  let writes = 0, submits = 0;
+  capture.addEventListener('input', () => { writes++; });
+  form.addEventListener('submit', () => { submits++; });
+  find();
+  assert.equal(use.hidden,true);
+  resolve(requests[0],false);
+  await tick();
+  assert.equal(use.hidden,false);
+  use.dispatchEvent(new TrustedClick('click'));
+  assert.equal(capture.value,'AABB');
+  assert.match(status.textContent,/different tag/);
+  capture.value='';
+  use.dispatchEvent(new Event('click'));
+  assert.equal(writes,0,'untrusted click cannot fill draft');
+  use.dispatchEvent(new TrustedClick('click'));
+  assert.equal(capture.value,'00FF1234');
+  assert.equal(capture.focused,true);
+  assert.equal(writes,1);
+  assert.equal(submits,1);
+  assert.equal(requests.length,1);
+  assert.equal(use.hidden,true);
+  find();
+  uid.value='1100';
+  uid.dispatchEvent(new Event('input'));
+  resolve(requests[1],false);
+  await tick();
+  assert.equal(use.hidden,true,'stale responses cannot create an offer');
+  find();
+  resolve(requests[2],true);
+  await tick();
+  assert.equal(use.hidden,true,'incomplete lookup cannot create an offer');
+});

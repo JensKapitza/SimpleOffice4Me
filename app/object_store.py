@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from heapq import nsmallest
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +68,40 @@ class ObjectStore:
                 or needle in json.dumps(item, ensure_ascii=False).casefold()
             ]
         return sorted(objects, key=lambda item: (int(item.get("sequence_id", 0)), item.get("name", "").casefold()))
+
+    def matching_custom_field(
+        self, field: str, matches: Callable[[str], bool], *, limit: int,
+    ) -> list[dict[str, Any]]:
+        """Find a bounded, sequence-ordered selection without building the catalog."""
+        self._ensure_sequences()
+        highest = int(self._read_sequence_state().get("last", 0) or 0)
+
+        def candidates():
+            nonlocal highest
+            for path in self.directory.glob("*.json"):
+                if path.name == "sequence.json" or not (raw := self._read(path)):
+                    continue
+                sequence = self._sequence_id(raw.get("sequence_id", 0))
+                highest = max(highest, sequence)
+                fields = raw.get("fields")
+                if isinstance(fields, dict):
+                    # Use the same trimmed keys and last-value-wins rule as the read model.
+                    value = next((str(fields[key]).strip() for key in reversed(fields)
+                                  if str(key).strip() == field), "")
+                    if matches(value):
+                        yield raw
+
+        selected = nsmallest(limit, candidates(), key=lambda row: (
+            self._sequence_id(row.get("sequence_id", 0)),
+            str(row.get("name", "") or "").strip().casefold(),
+        ))
+        width = max(1, len(str(highest or 1)))
+        result = []
+        for raw in selected:
+            item = self._normalized_item(raw)
+            item["display_id"] = self.format_sequence(item["sequence_id"], width)
+            result.append(item)
+        return result
 
     def iter_objects(self):
         """Iterate catalog entries without loading the entire inventory."""
@@ -243,10 +279,7 @@ class ObjectStore:
         item["status"] = status if status in OBJECT_STATES else "active"
         condition = str(item.get("condition", "") or "").strip()
         item["condition"] = condition if condition in OBJECT_CONDITIONS else ""
-        try:
-            item["sequence_id"] = max(0, int(item.get("sequence_id", 0) or 0))
-        except (TypeError, ValueError):
-            item["sequence_id"] = 0
+        item["sequence_id"] = cls._sequence_id(item.get("sequence_id", 0))
         item["tags"] = cls._list(item.get("tags", []))
         item["fields"] = (
             {str(key).strip(): str(field).strip() for key, field in item.get("fields", {}).items() if str(key).strip()}
@@ -303,6 +336,14 @@ class ObjectStore:
             for row in raw_adjustments if isinstance(row, dict)
         ] if isinstance(raw_adjustments, list) else []
         return item
+
+    @staticmethod
+    def _sequence_id(value: Any) -> int:
+        """Return a nonnegative sequence, treating malformed legacy values as missing."""
+        try:
+            return max(0, int(value or 0))
+        except (TypeError, ValueError, OverflowError):
+            return 0
 
     def adjust_quantity(self, object_id: str, counted: Any, reason: str, note: str, actor: str) -> dict[str, Any]:
         """Reconcile counted stock with the recorded quantity and keep an audit trail."""
@@ -497,7 +538,7 @@ class ObjectStore:
         for path in self.directory.glob("*.json"):
             if path.name == "sequence.json": continue
             item = self._read(path)
-            if item and not int(item.get("sequence_id", 0) or 0):
+            if item and not self._sequence_id(item.get("sequence_id", 0)):
                 missing.append((path, str(item.get("created_at", "")), item.get("object_id", "")))
         if not missing: return
         # Keep only the legacy ordering keys, not every full metadata document.
@@ -506,7 +547,7 @@ class ObjectStore:
             state = self._read_sequence_state(); last = max(int(state.get("last", 0) or 0), self._max_existing_sequence())
             for path, _, _ in missing:
                 fresh = self._read(path)
-                if not fresh or int(fresh.get("sequence_id", 0) or 0): continue
+                if not fresh or self._sequence_id(fresh.get("sequence_id", 0)): continue
                 last += 1; fresh["sequence_id"] = last
                 atomic_json_write(path, fresh)
                 self.history.record("object_sequence_assigned", "system:migration", "objects", fresh["object_id"], {"sequence_id": last})
@@ -518,8 +559,7 @@ class ObjectStore:
             if path.name == "sequence.json": continue
             item = self._read(path)
             if item:
-                try: highest = max(highest, int(item.get("sequence_id", 0) or 0))
-                except (TypeError, ValueError): pass
+                highest = max(highest, self._sequence_id(item.get("sequence_id", 0)))
         return highest
 
     def _read_sequence_state(self) -> dict[str, Any]:
