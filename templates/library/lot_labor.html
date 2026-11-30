@@ -61,6 +61,7 @@
     {% if chosen %}
       <section class="card card-body" aria-labelledby="labor-history">
         <h2 class="h5" id="labor-history">Zeitverlauf: {{ chosen.name }}</h2>
+        <p><a href="{{ url_for('library.lot_financial_evidence', lot_id=chosen.object_id) }}">Wirtschaftliche Nachweise ansehen</a></p>
         {% for row in rows %}
           <article class="border-top py-2">
             {% if row.status == 'source-unavailable' %}

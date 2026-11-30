@@ -1,0 +1,35 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% macro euros(amount) -%}
+  {{ '−' if amount.cents < 0 else '' }}{{ (amount.cents|abs) // 100 }},{{ '%02d'|format((amount.cents|abs) % 100) }} €
+{%- endmacro %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">Wirtschaftliche Nachweise: {{ lot.name }}</h1>
+  <p>Nur sichtbare Rechnungspositionen, die genau diesem Inventarobjekt zugeordnet sind. Netto-Rechnungsbeträge sind keine Zahlungseingänge.</p>
+  <dl class="border rounded p-3">
+    <dt>Belegter Netto-Rechnungsbetrag vor Korrekturen</dt><dd id="lot-invoiced">{{ euros(known.revenue) if has_invoices else "Kein Nachweis" }}</dd>
+    <dt>Bestätigter interner Zeitaufwand</dt><dd id="lot-labor">{{ euros(known.labor) if has_labor else "Kein Nachweis" }}</dd>
+    <dt>Historische Marge</dt><dd id="lot-margin"><strong>Offen</strong>. Einkaufs-, Verwertungs- und Korrekturkosten sind noch nicht vollständig zugeordnet.</dd>
+  </dl>
+  {% if labor_open %}<p role="status" class="alert alert-warning">Mindestens eine Zeitquelle ist geändert oder nicht verfügbar. Zeitnachweise prüfen.</p>{% endif %}
+  <section aria-labelledby="lot-invoice-lines">
+    <h2 class="h5" id="lot-invoice-lines">Rechnungspositionen und offene Nachweise</h2>
+    <ul>
+      {% for line in evidence %}
+        {% if line.status == 'verified' %}
+          <li>{{ line.number }} · {{ line.date }} · Position {{ line.line }} · {{ euros(line.net) }}
+          {% if line.unassigned_adjustments %}<strong>Rechnungskorrektur noch nicht auf Position verteilt.</strong>{% endif %}</li>
+        {% elif line.status == 'unsupported-currency' %}
+          <li>Eine Position in anderer Währung wurde nicht eingerechnet.</li>
+        {% else %}
+          <li>Ein finaler Rechnungsnachweis konnte nicht geprüft werden und wurde nicht eingerechnet.</li>
+        {% endif %}
+      {% else %}
+        <li>Keine zugänglichen, finalen Rechnungspositionen zum Objekt gefunden.</li>
+      {% endfor %}
+    </ul>
+  </section>
+  <a href="{{ url_for('library.lot_labor', lot=lot.object_id) }}">Zurück zum Zeitverlauf</a>
+</main>
+{% endblock %}
