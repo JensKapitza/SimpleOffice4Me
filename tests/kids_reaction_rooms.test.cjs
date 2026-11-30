@@ -34,14 +34,26 @@ function harness(token = "fictive-station-token", search = "", withUsb = false, 
     return elements.get(name);
   };
   const calls = [];
+  const navigated = [];
+  const bindings = [];
   const responses = [];
   const jobs = new Map();
   const frames = [];
+  if (options.profileEnabled) {
+    const row = mockElement();
+    const field = mockElement();
+    field.dataset.picoButton = "5";
+    field.closest = () => row;
+    field.options = [{value:""}, {value:"reaction", dataset:{picoUrl:"/kids/reaktionsparcours/"}}];
+    bindings.push(field);
+    get("pico-bindings").querySelectorAll = () => bindings;
+  }
   const document = {
     ...mockElement(), hidden: false,
     createElement: mockElement,
     querySelector: () => ({
-      dataset: { api: "/rooms/api", csrf: "fictive-csrf-token", en: "1", qr: "/rooms/qr" },
+      dataset: { api: "/rooms/api", csrf: "fictive-csrf-token", en: "1", qr: "/rooms/qr",
+        picoProfile: options.profileEnabled ? "/rooms/pico-profile/0000000000000000" : undefined },
       querySelector: (selector) => get(selector.match(/^\[data-room-([a-z-]+)\]$/)[1]),
     }),
   };
@@ -49,7 +61,7 @@ function harness(token = "fictive-station-token", search = "", withUsb = false, 
   let timerId = 0;
   const window = {
     ...mockElement(),
-    location: { search },
+    location: { search, origin:"https://localhost", href:"https://localhost/rooms", assign: url => navigated.push(url) },
     setTimeout(fn, delay) { jobs.set(++timerId, { fn, delay }); return timerId; },
     clearTimeout(id) { jobs.delete(id); },
     requestAnimationFrame(fn) { frames.push(fn); },
@@ -85,7 +97,7 @@ function harness(token = "fictive-station-token", search = "", withUsb = false, 
   class FakeArray extends FakeSerial {
     identity = "3322110055447766";
     count = 7;
-    mode = options.arrayGameReady ? "game" : "locked";
+    mode = options.arrayGameReady ? "game" : options.profileEnabled ? "shortcut" : "locked";
     permission = Boolean(options.arrayGameReady);
     begin() { board.commands.push("begin"); return options.arrayConfirm ?? Promise.resolve(true); }
     finish() { board.commands.push("finish"); return Promise.resolve(true); }
@@ -93,7 +105,7 @@ function harness(token = "fictive-station-token", search = "", withUsb = false, 
     locate() { board.commands.push("locate:" + this.identity); }
   }
   runInNewContext(script, {
-    document, window, AbortController, URLSearchParams,
+    document, window, AbortController, URLSearchParams, URL,
     navigator: withUsb ? { serial: { async requestPort(portOptions) {
       chosen.push(portOptions);
       if (options.waitForPicker) await options.waitForPicker;
@@ -105,10 +117,10 @@ function harness(token = "fictive-station-token", search = "", withUsb = false, 
     KidsReactionGame: { keyStation, elapsedMs: (start) => elapsedMs(start, now) },
     performance: { now: () => now },
     async fetch(url, options) {
-      calls.push({ url, body: JSON.parse(options.body), headers: options.headers, keepalive: options.keepalive });
+      calls.push({ url, body: options.body ? JSON.parse(options.body) : null, headers: options.headers, keepalive: options.keepalive });
       const payload = responses.shift();
       assert.ok(payload, "Expected a fake response for this HTTP request");
-      return { json: async () => payload };
+      return { ok:true, json: async () => payload };
     },
   });
   async function join() {
@@ -121,7 +133,7 @@ function harness(token = "fictive-station-token", search = "", withUsb = false, 
     assert.equal(get("code").value, "");
     assert.ok(get("keyboard").focused);
   }
-  return { get, calls, document, window, frames, snapshot, respond, cycle, join, board, chosen, clock: (ms) => { now += ms; } };
+  return { get, calls, navigated, bindings, document, window, frames, snapshot, respond, cycle, join, board, chosen, clock: (ms) => { now += ms; } };
 }
 
 test("only the assigned station receives the visible touch/key cue; valid local presses are sent exactly once", async () => {
@@ -428,4 +440,40 @@ test("array room waits for firmware acknowledgement and forwards only the grante
   assert.equal(h.board.commands.includes("finish"), true);
   assert.equal(h.calls.at(-1).body.action, "leave");
   assert.equal(h.get("usb-array").hidden, false);
+});
+
+test("per-board page shortcut requires deliberate opt-in and never navigates for an unbound button", async () => {
+  const h = harness("fake", "", true, {arrayEnabled:true, profileEnabled:true});
+  h.respond({name:"Werkstatt", bindings:{"5":"reaction"}});
+  h.get("usb-protocol").value = "array";
+  h.get("usb").dispatch("click", {isTrusted:true});
+  await drain();
+  assert.match(h.get("usb-array-identity").textContent, /^Werkstatt .*3322110055447766/);
+  assert.equal(h.calls[0].url, "/rooms/pico-profile/3322110055447766");
+  assert.equal(h.calls[0].body, null);
+  const arm = h.get("pico-profile-arm");
+  assert.equal(arm.getAttribute("aria-pressed"), "false");
+  h.board.event({type:"button", button:5});
+  arm.dispatch("click"); // not trusted
+  h.board.event({type:"button", button:5});
+  assert.deepEqual(h.navigated, []);
+  arm.dispatch("click", {isTrusted:true});
+  h.board.event({type:"button", button:4});
+  assert.deepEqual(h.navigated, []);
+  h.board.event({type:"button", button:5});
+  h.board.event({type:"button", button:5});
+  assert.deepEqual(h.navigated, ["https://localhost/kids/reaktionsparcours/"]);
+
+  h.get("pico-profile-name").value = "Eingang";
+  h.get("pico-profile-name").dispatch("input");
+  assert.equal(arm.disabled, true);
+  h.respond({name:"Eingang", bindings:{"5":"reaction"}});
+  h.get("pico-profile-save").dispatch("click", {isTrusted:true});
+  await drain();
+  assert.deepEqual(h.calls[1].body, {name:"Eingang", bindings:{"5":"reaction"}});
+  assert.equal(arm.getAttribute("aria-pressed"), "false");
+  h.document.hidden = true;
+  h.document.dispatch("visibilitychange");
+  h.board.event({type:"button", button:5});
+  assert.equal(h.navigated.length, 1);
 });

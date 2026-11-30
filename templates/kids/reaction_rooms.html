@@ -9,7 +9,8 @@
 <main id="main-content" class="container py-3 reaction-room" data-reaction-room
       data-en="{{ 1 if en else 0 }}" data-csrf="{{ csrf_token() }}"
       data-api="{{ url_for('kids_reaction.room_api') }}"
-      data-qr="{{ url_for('kids_reaction.room_qr') }}">
+      data-qr="{{ url_for('kids_reaction.room_qr') }}"
+      data-pico-profile="{{ url_for('kids_reaction.room_pico_profile', identity='0000000000000000') }}">
   <h1>{{ 'Reaction rooms' if en else 'Reaktionsräume' }}</h1>
   <p><a href="{{ url_for('kids_reaction.index') }}">{{ 'Play on this device only' if en else 'Nur auf diesem Gerät spielen' }}</a></p>
   <p>{{ 'Play together in one room with two or three phones or computers. Stay in a clear space and do not run.' if en else 'Spielt gemeinsam im selben Raum mit zwei bis drei Handys oder PCs. Haltet den Bereich frei und rennt nicht.' }}</p>
@@ -41,6 +42,28 @@
         </div>
         <p class="small mt-2">{{ 'Shortcut mode checks buttons without running actions. A room needs game mode enabled and confirmed by the Pico.' if en else 'Der Shortcut-Modus prüft Tasten, ohne Aktionen auszuführen. Für einen Raum muss der Pico den Spielbetrieb freigeben und bestätigen.' }}</p>
         <p data-room-usb-array-note role="status"></p>
+        <details data-room-pico-profile hidden>
+          <summary>{{ 'Name and shortcuts' if en else 'Name und Shortcuts' }}</summary>
+          <p class="small mt-2">{{ 'Shortcuts open only named app pages, in this tab. Connecting or saving does not enable them.' if en else 'Shortcuts öffnen nur die gewählten App-Seiten in diesem Tab. Verbinden oder Speichern schaltet sie nicht ein.' }}</p>
+          <p data-room-pico-profile-status role="status"></p>
+          <label for="pico-profile-name">{{ 'Station name' if en else 'Stationsname' }}</label>
+          <input id="pico-profile-name" data-room-pico-profile-name data-no-help="true" class="form-control mb-2" maxlength="48">
+          <div class="d-flex flex-wrap gap-2 mb-2" data-room-pico-bindings>
+            {% for number in range(1, 8) %}
+            <div data-pico-binding-row>
+              <label for="pico-button-{{ number }}">{{ ('Button ' if en else 'Taste ') ~ number }}</label>
+              <select id="pico-button-{{ number }}" data-pico-button="{{ number }}" data-no-help="true" class="form-select">
+                <option value="">{{ 'No action' if en else 'Keine Aktion' }}</option>
+                {% for action, (endpoint, label_en, label_de) in pico_page_actions.items() %}
+                <option value="{{ action }}" data-pico-url="{{ url_for(endpoint) }}">{{ label_en if en else label_de }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            {% endfor %}
+          </div>
+          <button type="button" data-room-pico-profile-save class="btn btn-outline-secondary">{{ 'Save profile' if en else 'Profil speichern' }}</button>
+          <button type="button" data-room-pico-profile-arm class="btn btn-outline-primary" aria-pressed="false" disabled>{{ 'Enable shortcuts in this tab' if en else 'Shortcuts in diesem Tab aktivieren' }}</button>
+        </details>
       </section>
     </div>
     <details class="small mb-3">
@@ -102,6 +125,6 @@
 <script defer src="{{ url_for('static', filename='js/kids_reaction_game.js', v=app_build.version) }}"></script>
 <script defer src="{{ url_for('static', filename='js/kids_reaction_usb.js', v=app_build.version) }}"></script>
 <script defer src="{{ url_for('static', filename='js/kids_reaction_array_usb.js', v=app_build.version) }}"></script>
-<script defer src="{{ url_for('static', filename='js/kids_reaction_rooms.js', v=app_build.version, pico_schema=2) }}"></script>
+<script defer src="{{ url_for('static', filename='js/kids_reaction_rooms.js', v=app_build.version, pico_schema=3) }}"></script>
 {% endif %}
 {% endblock %}

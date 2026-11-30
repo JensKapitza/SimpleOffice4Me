@@ -49,6 +49,91 @@
   const arrayGame = element("usb-array-game");
   const arrayShortcut = element("usb-array-shortcut");
   const arrayLocate = element("usb-array-locate");
+  const profilePanel = element("pico-profile");
+  const profileName = element("pico-profile-name");
+  const profileStatus = element("pico-profile-status");
+  const profileSave = element("pico-profile-save");
+  const profileArm = element("pico-profile-arm");
+  const profilesAvailable = !!(page.dataset.picoProfile && profilePanel && profileName && profileStatus &&
+    profileSave && profileArm && element("pico-bindings"));
+  const bindingFields = profilesAvailable ? Array.from(element("pico-bindings").querySelectorAll("[data-pico-button]")) : [];
+  const profileIsCurrent = own => usbSession === own && own?.array && own.ready && !own.acquiring && !room && !busy && !document.hidden;
+
+  function renderProfile(own, loadValues = false) {
+    if (!profilesAvailable) return;
+    profilePanel.hidden = !profileIsCurrent(own);
+    const profile = own?.profile;
+    const canEdit = !!(profile && !own.profileRequest);
+    profileName.disabled = profileSave.disabled = !canEdit;
+    if (loadValues) profileName.value = profile?.name || "";
+    for (const field of bindingFields) {
+      const present = Number(field.dataset.picoButton) <= (own?.board?.count || 0);
+      field.closest("[data-pico-binding-row]").hidden = !present;
+      field.disabled = !canEdit || !present;
+      if (loadValues) field.value = profile?.bindings?.[field.dataset.picoButton] || "";
+    }
+    const canArm = profileIsCurrent(own) && canEdit && !own.profileDirty && !own.board.pending && own.board.mode === "shortcut" &&
+      Object.keys(profile.bindings).length > 0;
+    if (!canArm && own) own.profileArmed = false;
+    profileArm.disabled = !canArm;
+    profileArm.setAttribute("aria-pressed", String(!!own?.profileArmed));
+  }
+
+  async function readOrSaveProfile(own, payload = undefined) {
+    if (!profilesAvailable || !profileIsCurrent(own) || own.profileRequest ||
+        !/^[a-f0-9]{16}$/.test(own.board.identity || "")) return;
+    const controller = new AbortController();
+    own.profileRequest = controller;
+    own.profileArmed = false;
+    renderProfile(own);
+    copy(profileStatus, text("Checking profile…", "Profil wird geprüft …"));
+    const deadline = window.setTimeout(() => controller.abort(), 4000);
+    let loaded = false;
+    try {
+      const response = await fetch(page.dataset.picoProfile.replace(/0000000000000000$/, own.board.identity), {
+        method: payload ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+        signal: controller.signal, ...(payload && {
+          headers: {"Content-Type": "application/json", "X-CSRF-Token": page.dataset.csrf},
+          body: JSON.stringify(payload),
+        }),
+      });
+      if (!response.ok) throw new Error("profile unavailable");
+      const data = await response.json();
+      if (!profileIsCurrent(own) || controller.signal.aborted) return;
+      if (typeof data?.name !== "string" || !data.bindings || typeof data.bindings !== "object") {
+        throw new Error("profile invalid");
+      }
+      own.profile = data;
+      own.profileDirty = false;
+      loaded = true;
+      copy(profileStatus, payload ? text("Profile saved.", "Profil gespeichert.") :
+        text("Profile loaded. Shortcuts are off.", "Profil geladen. Shortcuts sind aus."));
+      arrayEvent(own, {type: "profile"});
+    } catch {
+      if (profileIsCurrent(own)) {
+        copy(profileStatus, text("Could not load or save the profile. Check the connection and reconnect if needed.",
+          "Profil lässt sich nicht laden oder speichern. Prüfe die Verbindung und verbinde den Pico bei Bedarf neu."));
+      }
+    } finally {
+      window.clearTimeout(deadline);
+      if (own.profileRequest === controller) own.profileRequest = null;
+      if (profileIsCurrent(own)) renderProfile(own, loaded);
+    }
+  }
+
+  function navigatePicoShortcut(own, button) {
+    if (!profilesAvailable || !profileIsCurrent(own) || own.board.mode !== "shortcut" ||
+        !own.profileArmed || own.profileDirty || own.profileRequest || own.board.pending) return;
+    const action = own.profile?.bindings?.[String(button)];
+    const field = bindingFields.find(item => Number(item.dataset.picoButton) === button && !item.disabled);
+    const option = field && Array.from(field.options).find(item => item.value === action);
+    if (!option?.dataset.picoUrl) return;
+    const destination = new URL(option.dataset.picoUrl, window.location.href);
+    if (destination.origin !== window.location.origin || !["http:", "https:"].includes(destination.protocol)) return;
+    own.profileArmed = false;
+    renderProfile(own);
+    window.location.assign(destination.href);
+  }
   const canUsb = !!(usbButton && usbStatus && usbApi && window.top === window
     && window.isSecureContext && navigator.serial?.requestPort);
   let usbSession = null;
@@ -81,7 +166,8 @@
       locked: text("Locked", "Gesperrt"), game: text("Game", "Spiel"),
       shortcut: text("Shortcuts", "Shortcuts"),
     };
-    copy(arrayIdentity, `${text("Station ID", "Stations-ID")} ${device.identity} · ${device.count} ${text("buttons", "Tasten")}`);
+    const name = profilesAvailable ? (own.profile?.name || text("Unnamed", "Unbenannt")) + " · " : "";
+    copy(arrayIdentity, `${name}${text("Station ID", "Stations-ID")} ${device.identity} · ${device.count} ${text("buttons", "Tasten")}`);
     const permission = device.permission === true ? text("Game allowed", "Spiel erlaubt") :
       device.permission === false ? text("Game disabled at the DIP switch", "Spiel am DIP gesperrt") :
       text("Checking permission", "Spielfreigabe wird geprüft");
@@ -100,12 +186,16 @@
     };
     if (message.type === "ready") copy(arrayNote, "");
     else if (notes[message.type]) copy(arrayNote, notes[message.type]);
+    renderProfile(own);
+    if (message.type === "button") navigatePicoShortcut(own, message.button);
     usbControls();
   }
 
   function closeUsb() {
     const own = usbSession;
     usbSession = null;
+    own?.profileRequest?.abort();
+    renderProfile(null, true);
     if (own?.board) void own.board.close();
     usbControls();
     if (canUsb) copy(usbStatus, text("On-screen controls ready.", "Bildschirmsteuerung bereit."));
@@ -172,6 +262,7 @@
         usbControls();
         if (array) {
           arrayEvent(own, {type: "ready"});
+          void readOrSaveProfile(own);
           copy(usbStatus, text("Array connected. Select game mode to enter a room.",
             "Taster-Array verbunden. Wähle den Spielmodus, um einen Raum zu öffnen."));
         } else copy(usbStatus, text("Pico connected. Open or join a room.", "Pico verbunden. Raum öffnen oder beitreten."));
@@ -367,7 +458,7 @@
     drawn = null;
     hideCue();
     if (!keepArray) closeUsb();
-    else usbControls();
+    else { usbControls(); renderProfile(usbSession); }
     window.clearTimeout(pollTimer);
     render(feedback);
     if (previousToken) void post(action, {}, previousToken, true).catch(() => {
@@ -477,6 +568,8 @@
     if (busy || own.acquiring || !own.ready || document.hidden || own.board.mode !== "game" ||
         own.board.permission !== true) return;
     own.acquiring = true;
+    own.profileArmed = false;
+    renderProfile(own);
     usbControls();
     const confirmed = await own.board.begin();
     if (usbSession !== own || document.hidden) return;
@@ -489,6 +582,37 @@
     }
     usbControls();
     wake(action, data);
+  }
+
+  if (profilesAvailable) {
+    const trackChanges = () => {
+      if (!profileIsCurrent(usbSession)) return;
+      usbSession.profileDirty = true;
+      usbSession.profileArmed = false;
+      renderProfile(usbSession);
+    };
+    profileName.addEventListener("input", trackChanges);
+    for (const field of bindingFields) field.addEventListener("change", trackChanges);
+    profileSave.addEventListener("click", event => {
+      const own = usbSession;
+      if (!event.isTrusted || !profileIsCurrent(own) || !own.profile || own.profileRequest) return;
+      const bindings = {...own.profile.bindings};
+      for (const field of bindingFields.filter(item => !item.disabled)) {
+        const button = field.dataset.picoButton;
+        if (field.value) bindings[button] = field.value;
+        else delete bindings[button];
+      }
+      void readOrSaveProfile(own, {name: profileName.value, bindings});
+    });
+    profileArm.addEventListener("click", event => {
+      const own = usbSession;
+      if (event.isTrusted && profileIsCurrent(own) && !profileArm.disabled) {
+        own.profileArmed = !own.profileArmed;
+        renderProfile(own);
+        copy(profileStatus, own.profileArmed ? text("Shortcuts on for this tab.", "Shortcuts für diesen Tab sind an.") :
+          text("Shortcuts are off.", "Shortcuts sind aus."));
+      }
+    });
   }
 
   hostButton.addEventListener("click", () => { void enterRoom("host"); });

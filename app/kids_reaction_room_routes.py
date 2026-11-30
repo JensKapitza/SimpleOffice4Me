@@ -7,6 +7,7 @@ from flask import current_app, g, jsonify, make_response, render_template, reque
 from .auth import login_required
 from .desktop_proxy_status import _lan_proxy_status
 from .federation_qr_image import render_qr_svg
+from .kids_reaction_pico_profiles import PAGE_ACTIONS, STATION_ID, load_profile, save_profile, validate_profile
 from .kids_reaction_room import CODE, MAX_TICKETS, TOKEN, ReactionRooms, RoomError, digest
 
 
@@ -78,6 +79,7 @@ def room_page():
             lan_url = origin.rstrip("/") + url_for("kids_reaction.rooms")
     return _response(render_template(
         "kids/reaction_rooms.html", kids_mode=True, rooms_allowed=allowed, room_lan_url=lan_url,
+        pico_page_actions=PAGE_ACTIONS if allowed else {},
     ), local_serial=allowed)
 
 
@@ -146,3 +148,26 @@ def room_api():
         return _response(jsonify(rooms.act(actor, browser, token, action, data)))
     except RoomError as exc:
         return _response(jsonify(error=exc.code), exc.status)
+
+
+@login_required
+def room_pico_profile(identity):
+    if not _room_network() or request.headers.get("Origin", request.host_url.rstrip("/")) != request.host_url.rstrip("/"):
+        return _response(jsonify(error="local_https_only"), 403)
+    if not STATION_ID.fullmatch(identity):
+        return _response(jsonify(error="bad_request"), 400)
+    raw = None
+    if request.method == "POST":
+        # The application's existing CSRF gate also applies here.
+        if request.mimetype != "application/json" or not 2 <= (request.content_length or 0) <= 2048:
+            return _response(jsonify(error="bad_request"), 400)
+        try:
+            raw = validate_profile(request.get_json(silent=True))
+        except ValueError:
+            return _response(jsonify(error="bad_request"), 400)
+    root, owner = current_app.config["DOCUMENT_ROOT"], g.user["id"]
+    try:
+        profile = load_profile(root, owner, identity) if raw is None else save_profile(root, owner, identity, raw)
+    except (OSError, ValueError):
+        return _response(jsonify(error="profile_unavailable"), 409)
+    return _response(jsonify(profile))

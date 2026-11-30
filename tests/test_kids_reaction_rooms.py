@@ -53,6 +53,33 @@ class ReactionRoomTests(PublicHttpTestCase):
         self.assertEqual("private, no-store", response.headers["Cache-Control"])
         return response.get_json()
 
+    def test_pico_profile_persists_per_account_and_device_without_execution(self):
+        identity = "0123456789abcdef"
+        path = f"{PAGE}/pico-profile/{identity}"
+        payload = {"name": "Werkstatt", "bindings": {"1": "reaction", "7": "datalogger"}}
+        headers = {"X-CSRF-Token": self.csrf[self.client], "Origin": ORIGIN}
+        response = self.client.post(path, base_url=ORIGIN, headers=headers, json=payload)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        self.assertEqual(payload, response.get_json())
+        self.assertEqual(payload, self.client.get(path, base_url=ORIGIN).get_json())
+        self.assertEqual({"name": "", "bindings": {}}, self.visitor.get(path, base_url=ORIGIN).get_json())
+        other = self.client.get(f"{PAGE}/pico-profile/fedcba9876543210", base_url=ORIGIN)
+        self.assertEqual({"name": "", "bindings": {}}, other.get_json())
+
+    def test_pico_profile_rejects_unapproved_actions_origins_and_unauthenticated_reads(self):
+        path = f"{PAGE}/pico-profile/0123456789abcdef"
+        headers = {"X-CSRF-Token": self.csrf[self.client], "Origin": ORIGIN}
+        for bindings in ({"1": "https://example.invalid"}, {"8": "reaction"}, {"01": "logic"}):
+            response = self.client.post(path, base_url=ORIGIN, headers=headers, json={"name": "Array", "bindings": bindings})
+            self.assertEqual(400, response.status_code)
+        response = self.client.post(path, base_url=ORIGIN, headers={**headers, "Origin": "https://example.invalid"},
+                                    json={"name": "Other origin", "bindings": {}})
+        self.assertEqual(403, response.status_code)
+        response = app.test_client().get(path, base_url=ORIGIN)
+        self.assertIn(response.status_code, (302, 401, 403))
+        self.assertEqual({"name": "", "bindings": {}}, self.client.get(path, base_url=ORIGIN).get_json())
+
     def enroll(self):
         a = self.send(self.client, "host", status=201)
         b = self.send(self.phone, "join", status=201, code=a["join_code"])

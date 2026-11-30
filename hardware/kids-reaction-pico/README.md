@@ -122,3 +122,17 @@ verschiedene Textgrößen. Das Display bleibt optional. Es gibt hier noch
 keinen I²C-/SPI-Treiber, keine Web-Zuordnung und keine HTTP-Aktion.
 Alle Tests verwenden synthetische GPIOs, UART und Anzeigeprofile; keine
 Aussage über konkrete E-Paper-Controller, reale Hardware oder WLAN.
+
+### Station benennen und einfache Shortcuts testen
+
+Im verbundenen Array **Name und Shortcuts** öffnen. Namen und die gewünschten
+Seiten für einzelne Tasten wählen und speichern. Profile gehören zum
+angemeldeten Konto und der bestätigten Pico-Kennung. Bis zu 20 Profile pro
+Konto. Ein leerer Name ohne Belegung entfernt das gespeicherte Profil.
+Nur drei eingebaute Seiten sind als Ziele verfügbar; URLs können nicht
+eingegeben werden. Der Browser muss sich im Shortcut-Modus befinden und
+**Shortcuts in diesem Tab aktivieren** muss ausdrücklich gewählt werden.
+Ein passender Tastendruck öffnet die Seite im selben Tab und deaktiviert
+Shortcuts. Verbinden, Speichern, Spielbetrieb, Hintergrund und Trennen
+aktivieren sie nicht automatisch. Daraus entstehen keine Workflow- oder
+HTTP-Aktionen auf dem Pico.
