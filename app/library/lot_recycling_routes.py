@@ -60,8 +60,11 @@ def _respond(code=200, **values):
 @login_required
 def lot_recycling():
     _admin()
+    lot_ref = request.args.get("lot", "")[:96]
+    if not lot_ref:
+        return redirect(url_for("library.lot_movements"))
     try:
-        lot_id = _identifier(request.args.get("lot", "")[:96])
+        lot_id = _identifier(lot_ref)
         item = _objects().object(lot_id)
         lot = LotMovementLog(_store()).describe(lot_id)
     except ValueError:
@@ -149,8 +152,11 @@ def lot_recycling_confirm():
 @login_required
 def lot_recycling_pickup():
     _admin()
+    lot_ref = request.args.get("lot", "")[:96]
+    if not lot_ref:
+        return redirect(url_for("library.lot_movements"))
     try:
-        lot_id = _identifier(request.args.get("lot", "")[:96])
+        lot_id = _identifier(lot_ref)
         item = _objects().object(lot_id)
         lot = LotMovementLog(_store()).describe(lot_id)
     except ValueError:

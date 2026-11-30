@@ -131,6 +131,16 @@ class LotRecyclingHttpTests(PublicHttpTestCase):
         page = self.client.get("/library/lots", query_string={"lot": scrap}).get_data(as_text=True)
         self.assertIn("Zur Nachbearbeitung zurück", page)
 
+    def test_device_agnostic_entry_returns_to_lot_selection(self):
+        for path in (self.path, self.path + "/pickup"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(302, response.status_code)
+                self.assertTrue(response.location.endswith("/library/lots"))
+                self.assertEqual(200, self.client.get(response.location).status_code)
+                self.assertEqual(404, self.client.get(path, query_string={"lot": "does-not-exist"}).status_code)
+        self.assertNotIn("lot_provenance", LibraryStore(app.config["DOCUMENT_ROOT"])._read())
+
     def confirm(self, path, preview, headers):
         token = BeautifulSoup(preview.data, "html.parser").select_one('[name="confirmation"]')["value"]
         return self.client.post(path, headers=headers, data={"confirmation": token})
