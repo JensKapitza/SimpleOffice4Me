@@ -5,6 +5,7 @@ import tempfile
 from flask import current_app
 
 from . import access_hand_staging
+from .inventory_asset_types import is_software_type
 from .documents_core import *  # noqa: F401,F403
 from .preview_service import AUDIO_SUFFIXES, IMAGE_SUFFIXES, VIDEO_SUFFIXES, media_mimetype
 from .v2.contracts import LogicalObjectId
@@ -365,9 +366,12 @@ def objects():
     query = request.args.get("q", "").strip()
     from .object_duplicates import suggest_object_duplicates
 
+    software_view = request.args.get("asset") == "software"
     found = _objects().objects(query)
+    if software_view:
+        found = [item for item in found if is_software_type(item.get("type"))]
     return render_template(
-        "documents/objects.html", objects=found, query=query,
+        "documents/objects.html", objects=found, query=query, software_view=software_view,
         duplicate_suggestions=suggest_object_duplicates(found))
 
 

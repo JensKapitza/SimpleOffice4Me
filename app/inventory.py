@@ -601,6 +601,14 @@ def record_inventory_task_completion(root: str | Path, task: dict[str, Any], act
     return True
 
 
+@bp.get("/manage")
+@login_required
+def manage_stock():
+    """One Work entry point over the existing inventory and object catalog."""
+    missing = _objects().low_stock()
+    return render_template("inventory/manage.html", low_stock=missing[:8], low_stock_count=len(missing))
+
+
 @bp.get("")
 @login_required
 def index():

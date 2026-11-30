@@ -1,0 +1,53 @@
+"""Work navigation and software use the existing shared object catalog."""
+
+from app import app
+from app.inventory_asset_types import is_software_type
+from app.object_store import ObjectStore
+from tests.http_api_fixture import PublicHttpTestCase
+
+
+HUB = "/inventory/manage"
+OBJECTS = "/documents/objects"
+
+
+class InventoryWorkHubTests(PublicHttpTestCase):
+    def test_hub_links_to_existing_stock_locations_and_software_catalog(self):
+        self.assertEqual(302, app.test_client().get(HUB).status_code)
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        low = store.create({"name": "M8 screw box", "type": "consumable", "quantity": "2",
+                            "min_stock": "8", "unit": "pcs"}, "owner")
+        page = self.client.get(HUB)
+        self.assertEqual(200, page.status_code)
+        html = page.get_data(as_text=True)
+        self.assertIn(f'href="{HUB}"', html)
+        self.assertIn('aria-labelledby="nav-work"', html)
+        self.assertIn(f'href="{OBJECTS}?asset=software"', html)
+        self.assertIn('href="/inventory"', html)
+        self.assertIn('href="/library#locations"', html)
+        self.assertIn("M8 screw box", html)
+        self.assertIn(low["object_id"], html)
+
+    def test_software_and_licences_are_filtered_but_use_the_same_creation_route(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        store.create({"name": "Example Graphics", "type": "Software"}, "owner")
+        store.create({"name": "Example Editor Subscription", "type": "Lizenz"}, "owner")
+        store.create({"name": "Example Hardware", "type": "device", "description": "software compatible"}, "owner")
+        response = self.client.get(OBJECTS, query_string={"asset": "software", "q": "Example"})
+        self.assertEqual(200, response.status_code)
+        html = response.get_data(as_text=True)
+        self.assertIn('name="asset" value="software"', html)
+        self.assertIn('value="Software"', html)
+        self.assertIn("Example Graphics", html)
+        self.assertIn("Example Editor Subscription", html)
+        self.assertNotIn("Example Hardware", html)
+        created = self.client.post(OBJECTS + "?asset=software", data={"name": "Local Designer", "type": "Software"},
+                                   headers=self._csrf_headers(self.client, OBJECTS))
+        self.assertEqual(302, created.status_code)
+        self.assertEqual(["Local Designer"], [row["name"] for row in store.objects("Local Designer")])
+        self.assertIn("Example Hardware", self.client.get(OBJECTS).get_data(as_text=True))
+
+    def test_exact_type_aliases_do_not_match_descriptive_hardware(self):
+        for value in ("Software", " Software-Lizenz ", "  software   licence ", "Lizenz"):
+            self.assertTrue(is_software_type(value))
+        for value in ("Device with software", "Freie Leistung", "license server", None):
+            self.assertFalse(is_software_type(value))

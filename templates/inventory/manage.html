@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main id="main-content" class="container-xl py-3 py-md-4">
+  <h1 class="h2">{{ 'Stock & inventory' if en else 'Lager & Bestand' }}</h1>
+  <p>{{ 'Manage physical items, storage locations, software and licence records in one place.' if en else 'Physische Gegenstände, Lagerorte, Software und Lizenzen von einer Stelle aus verwalten.' }}</p>
+  <div class="row g-3 mb-4">
+    <section class="col-md-6" aria-labelledby="physical-stock-title">
+      <div class="card card-body h-100">
+        <h2 class="h4" id="physical-stock-title">{{ 'Physical items' if en else 'Physische Gegenstände' }}</h2>
+        <p>{{ 'Find or record stock and equipment, or organize shelves and boxes.' if en else 'Bestand und Geräte suchen oder erfassen sowie Regale und Kisten organisieren.' }}</p>
+        <div class="d-flex flex-wrap gap-2">
+          <a class="btn btn-primary" href="{{ url_for('inventory.index') }}">{{ 'Open inventory' if en else 'Inventar öffnen' }}</a>
+          <a class="btn btn-outline-secondary" href="{{ url_for('library.index', _anchor='locations') }}">{{ 'Storage locations' if en else 'Lagerorte verwalten' }}</a>
+          <a class="btn btn-outline-secondary" href="{{ url_for('inventory.mixed_intake') }}">{{ 'Capture books and items' if en else 'Bücher und Gegenstände erfassen' }}</a>
+        </div>
+      </div>
+    </section>
+    <section class="col-md-6" aria-labelledby="software-stock-title">
+      <div class="card card-body h-100">
+        <h2 class="h4" id="software-stock-title">{{ 'Software & licences' if en else 'Software & Lizenzen' }}</h2>
+        <p>{{ 'Record and edit software and licences in the existing object catalog. There is no separate database.' if en else 'Software und Lizenzen im vorhandenen Objektbestand anlegen und bearbeiten. Es gibt keinen separaten Datenbestand.' }}</p>
+        <div class="d-flex flex-wrap gap-2">
+          <a class="btn btn-primary" href="{{ url_for('documents.objects', asset='software') }}">{{ 'Manage software' if en else 'Software verwalten' }}</a>
+          <a class="btn btn-outline-secondary" href="{{ url_for('documents.objects') }}">{{ 'All objects' if en else 'Alle Objekte' }}</a>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section aria-labelledby="low-stock-title">
+    <h2 class="h4" id="low-stock-title">{{ 'Below minimum stock' if en else 'Unter Mindestbestand' }}</h2>
+    {% if low_stock %}
+    <ul class="list-group">
+      {% for item in low_stock %}
+      <li class="list-group-item d-flex flex-wrap justify-content-between gap-2">
+        <a href="{{ url_for('inventory.item_detail', object_id=item.object_id) }}">{{ item.name }}</a>
+        <span>{{ item.quantity }} {{ item.unit }} · {{ 'Minimum' if en else 'Mindestbestand' }}: {{ item.min_stock }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if low_stock_count > low_stock|length %}
+    <p class="mt-2">{{ 'Showing the first eight.' if en else 'Die ersten acht Einträge werden angezeigt.' }} <a href="{{ url_for('inventory.index') }}">{{ 'Open inventory' if en else 'Inventar öffnen' }}</a></p>
+    {% endif %}
+    {% else %}
+    <p>{{ 'No entries with a configured minimum are below it.' if en else 'Kein Eintrag mit eingestelltem Mindestbestand liegt darunter.' }}</p>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}
