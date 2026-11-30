@@ -1,0 +1,25 @@
+[Unit]
+Description=SimpleOffice Scan Station local boot check
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+DynamicUser=yes
+RuntimeDirectory=simpleoffice-scanstation
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/python3 -I /usr/lib/simpleoffice-scanstation/station_health.py --status /run/simpleoffice-scanstation/state.json
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+TimeoutStartSec=10
+
+[Install]
+WantedBy=multi-user.target

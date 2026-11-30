@@ -1,0 +1,68 @@
+name: Debian Mini-Station image
+on:
+  pull_request:
+    paths:
+      - 'hardware/mini-station/**'
+      - '.github/workflows/pi-ministation-image.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: debian-mini-station-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  image:
+    name: Build ${{ matrix.profile }} image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [trixie-arm64, forky-arm64-preview]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install image tools on disposable runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static
+      - name: Validate the overlay and reject bad downloads
+        working-directory: hardware/mini-station
+        run: |
+          bash -n build_image.sh
+          python3 -m unittest -v test_stage test_debian_source
+      - name: Build image and exercise actual Debian ARM user space
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: bash hardware/mini-station/build_image.sh "$PROFILE" "$RUNNER_TEMP/ministation-image"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mini-station-${{ matrix.profile }}
+          path: ${{ runner.temp }}/ministation-image/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  verify-artifact:
+    name: Download and verify images
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mini-station-*
+          path: images
+      - name: Verify both downloaded artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for profile in trixie-arm64 forky-arm64-preview; do
+            (
+              cd "images/mini-station-$profile"
+              test -s debian-base.json
+              test -s upstream.txt
+              sha256sum --check --strict SHA256SUMS
+              xz --test "simpleoffice-ministation-$profile.img.xz"
+            )
+          done
