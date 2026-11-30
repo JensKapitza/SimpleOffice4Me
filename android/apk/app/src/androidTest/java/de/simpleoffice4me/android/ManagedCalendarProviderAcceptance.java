@@ -3,6 +3,8 @@ package de.simpleoffice4me.android;
 import android.Manifest;
 import android.accounts.Account;
 import android.app.UiAutomation;
+import android.content.ContentProviderOperation;
+import android.content.ContentProviderResult;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
@@ -174,9 +176,12 @@ final class ManagedCalendarProviderAcceptance {
     }
 
     private static boolean localCalendarVisible(ContentResolver resolver, LocalFixture fixture, String phase) {
-        try (Cursor calendar = resolver.query(ContentUris.withAppendedId(Calendars.CONTENT_URI, fixture.calendarId()),
+        String selector = Calendars._ID + "=? AND " + Calendars.ACCOUNT_NAME + "=? AND "
+                + Calendars.ACCOUNT_TYPE + "=?";
+        try (Cursor calendar = resolver.query(Calendars.CONTENT_URI,
                 new String[]{Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.VISIBLE},
-                null, null, null)) {
+                selector, new String[]{Long.toString(fixture.calendarId()), LOCAL_NAME,
+                        CalendarContract.ACCOUNT_TYPE_LOCAL}, null)) {
             require(calendar != null, "Unrelated local calendar could not be queried " + phase);
             if (!calendar.moveToFirst()) return false;
             require(LOCAL_NAME.equals(calendar.getString(0))
@@ -230,7 +235,7 @@ final class ManagedCalendarProviderAcceptance {
                 .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL).build();
     }
 
-    private static LocalFixture createUnrelatedEvent(ContentResolver resolver) {
+    private static LocalFixture createUnrelatedEvent(ContentResolver resolver) throws Exception {
         ContentValues calendar = new ContentValues();
         calendar.put(Calendars.ACCOUNT_NAME, LOCAL_NAME);
         calendar.put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL);
@@ -241,11 +246,7 @@ final class ManagedCalendarProviderAcceptance {
         calendar.put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER);
         calendar.put(Calendars.VISIBLE, 1);
         calendar.put(Calendars.SYNC_EVENTS, 1);
-        Uri localCalendar = resolver.insert(localFixtureScope(Calendars.CONTENT_URI), calendar);
-        require(localCalendar != null, "Unrelated local calendar fixture was not created");
-
         ContentValues event = new ContentValues();
-        event.put(Events.CALENDAR_ID, ContentUris.parseId(localCalendar));
         event.put(Events.TITLE, LOCAL_TITLE);
         event.put(Events._SYNC_ID, "external-local-event");
         event.put(Events.DTSTART, ms(LOCAL_START));
@@ -253,9 +254,20 @@ final class ManagedCalendarProviderAcceptance {
         event.put(Events.EVENT_TIMEZONE, "UTC");
         event.put(Events.ALL_DAY, 0);
         event.put(Events.STATUS, Events.STATUS_CONFIRMED);
-        Uri localEvent = resolver.insert(localFixtureScope(Events.CONTENT_URI), event);
-        require(localEvent != null, "Unrelated local event fixture was not created");
-        return new LocalFixture(ContentUris.parseId(localCalendar), ContentUris.parseId(localEvent));
+        // Keep the unrelated fixture under its own LOCAL account and publish
+        // both rows together. The event references the provider-assigned ID.
+        ArrayList<ContentProviderOperation> operations = new ArrayList<>();
+        operations.add(ContentProviderOperation.newInsert(localFixtureScope(Calendars.CONTENT_URI))
+                .withValues(calendar).build());
+        operations.add(ContentProviderOperation.newInsert(localFixtureScope(Events.CONTENT_URI))
+                .withValues(event).withValueBackReference(Events.CALENDAR_ID, 0).build());
+        ContentProviderResult[] results = resolver.applyBatch(CalendarContract.AUTHORITY, operations);
+        require(results.length == 2 && results[0].uri != null && results[1].uri != null,
+                "Unrelated local calendar and event fixtures were not created together");
+        long calendarId = ContentUris.parseId(results[0].uri);
+        long eventId = ContentUris.parseId(results[1].uri);
+        require(calendarId > 0 && eventId > 0, "Unrelated local fixtures returned invalid IDs");
+        return new LocalFixture(calendarId, eventId);
     }
 
     private static long ms(String timestamp) { return Instant.parse(timestamp).toEpochMilli(); }
