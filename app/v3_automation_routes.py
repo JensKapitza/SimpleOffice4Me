@@ -318,7 +318,9 @@ def local_lamp_settings():
     if operation not in forms:
         abort(400)
     required = forms[operation] | {"operation"}
-    if (set(request.form) - {"_csrf_token"} != required
+    optional = {"clear_trust"} if operation == "save" else set()
+    supplied = set(request.form) - {"_csrf_token"}
+    if (not required <= supplied or supplied - required - optional
             or any(len(request.form.getlist(key)) != 1 for key in request.form)):
         abort(400)
     current = local_lamp.settings(root)
@@ -328,6 +330,9 @@ def local_lamp_settings():
             abort(403)
         expected = request.form["revision"]
         if operation == "save":
+            clear_trust = request.form.get("clear_trust")
+            if clear_trust not in (None, "1"):
+                abort(400)
             trigger = {"browser": COPY_EVENT, "job": JOB_EVENT_NAME}.get(request.form["source"])
             state = {"on": True, "off": False}.get(request.form["action"])
             seconds = request.form["timeout_seconds"]
@@ -338,7 +343,8 @@ def local_lamp_settings():
                 "address": request.form["address"].strip(), "unit_uid": request.form["unit_uid"].strip(),
                 "username": request.form["username"].strip(), "trigger": trigger, "active": state,
                 "timeout_seconds": int(seconds), "origin_timezone": request.form["zone"].strip(),
-                "trust_pem": request.form["trust_pem"].strip(),
+                "trust_pem": ("" if clear_trust == "1" else
+                              request.form["trust_pem"].strip() or (profile.trust_pem if profile else "")),
             }, request.form["password"], expected_revision=expected)
         elif operation in {"discover", "select"}:
             actor, account_id = g.user["username"], g.user["id"]

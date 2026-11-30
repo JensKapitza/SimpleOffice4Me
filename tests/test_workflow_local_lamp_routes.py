@@ -58,6 +58,38 @@ class LocalLampRouteTests(PublicHttpTestCase):
             self.assertNotIn(PROFILE["username"].encode(), page.data)
         gateway.assert_not_called()
 
+    def test_blank_certificate_preserves_custom_ca_and_clear_is_explicit(self):
+        certificate = "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----"
+        with patch("app.fritz_lamp_config.ssl.create_default_context"):
+            self.assertEqual(303, self._post(**{**PROFILE, "trust_pem": certificate}).status_code)
+        configured = self._profile()
+        self.assertEqual(certificate, configured.trust_pem)
+        page = self.client.get(INDEX)
+        self.assertTrue(b"saved custom CA is kept" in page.data
+                        or "eigenes CA-Zertifikat bleibt erhalten".encode() in page.data)
+        self.assertNotIn(certificate.encode(), page.data)
+
+        update = {**PROFILE, "revision": configured.revision, "trust_pem": ""}
+        with patch("app.fritz_lamp_config.ssl.create_default_context"):
+            self.assertEqual(303, self._post(**update).status_code)
+        preserved = self._profile()
+        self.assertEqual(certificate, preserved.trust_pem)
+
+        self.assertEqual(303, self._post(operation="arm", revision=preserved.revision).status_code)
+        active = self._profile()
+        page = self.client.get(INDEX)
+        self.assertTrue(b"Saving changes below pauses this rule" in page.data
+                        or "wird diese Regel pausiert".encode() in page.data)
+        with patch("app.fritz_lamp_config.ssl.create_default_context"):
+            self.assertEqual(303, self._post(**{**update, "revision": active.revision}).status_code)
+        paused = self._profile()
+        self.assertFalse(paused.enabled)
+        self.assertEqual(certificate, paused.trust_pem)
+
+        clear = {**update, "revision": paused.revision, "clear_trust": "1"}
+        self.assertEqual(303, self._post(**clear).status_code)
+        self.assertEqual("", self._profile().trust_pem)
+
     def test_explicit_enable_pause_peer_exclusion_and_stale_revision(self):
         self.assertEqual(self._post(**PROFILE).status_code, 303)
         first = self._profile()

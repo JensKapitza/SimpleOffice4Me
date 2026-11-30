@@ -5,6 +5,7 @@
     <p>{{ 'Optional: control one approved FRITZ! bulb from this server after a successful copy. A background worker is required. Pausing never changes the lamp directly.' if en else 'Optional: Eine freigegebene FRITZ!-Lampe nach einer erfolgreichen Kopie von diesem Server aus schalten. Dafür muss der Hintergrunddienst laufen. Pausieren schaltet die Lampe nicht direkt.' }}</p>
     {% if local_lamp.configured %}
     <p><strong>{{ ('Active' if en else 'Aktiv') if local_lamp.enabled else ('Paused' if en else 'Pausiert') }}</strong></p>
+    {% if local_lamp.enabled %}<p class="text-warning">{{ 'Saving changes below pauses this rule; enable it again after saving.' if en else 'Wenn du die folgenden Änderungen speicherst, wird diese Regel pausiert. Aktiviere sie danach bei Bedarf wieder.' }}</p>{% endif %}
     {% if local_lamp.unit_uid %}<p>{{ 'Selected bulb:' if en else 'Ausgewählte Lampe:' }} {{ local_lamp.unit_uid }}</p>{% endif %}
     <form method="post" action="{{ url_for('v3_automation.local_lamp_settings') }}" class="mb-3">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
@@ -58,7 +59,12 @@
         {% endfor %}
         <div class="col-12">
           <label class="form-label" for="local-lamp-cert">{{ 'Trusted router CA certificate (PEM, if required)' if en else 'Vertrauenswürdiges Router-CA-Zertifikat (PEM, falls nötig)' }}</label>
-          <textarea class="form-control" id="local-lamp-cert" name="trust_pem" rows="2" maxlength="3000"></textarea>
+          <textarea class="form-control" id="local-lamp-cert" name="trust_pem" rows="2" maxlength="3000" aria-describedby="local-lamp-cert-help"></textarea>
+          <div class="form-text" id="local-lamp-cert-help">{{ 'A saved custom CA is kept when this field is left empty.' if en else 'Ein gespeichertes eigenes CA-Zertifikat bleibt erhalten, wenn du dieses Feld leer lässt.' }}</div>
+          {% if local_lamp.trust_configured %}<div class="form-check mt-2">
+            <input class="form-check-input" type="checkbox" id="local-lamp-clear-cert" name="clear_trust" value="1">
+            <label class="form-check-label" for="local-lamp-clear-cert">{{ 'Remove the saved custom CA' if en else 'Gespeichertes eigenes CA-Zertifikat entfernen' }}</label>
+          </div>{% endif %}
         </div>
         <div class="col-md-6">
           <label class="form-label" for="local-lamp-source">{{ 'Trigger' if en else 'Auslöser' }}</label>

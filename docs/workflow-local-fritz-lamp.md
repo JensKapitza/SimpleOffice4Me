@@ -8,6 +8,12 @@ Voraussetzungen: SimpleOffice-Administratorkonto, aktivierte V3-Aktivitäten, -A
 4. Speichere zunächst ohne Aktivierung. **Lampen suchen, ohne zu schalten** listet erreichbare kompatible Farblampen aus dem gespeicherten Gateway. Wähle die Lampe nach ihrem Namen; die daneben angezeigte Einheitenkennung unterscheidet gleichnamige Lampen. Speichere die Auswahl, während die Regel pausiert bleibt. Falls die Kennung schon bekannt ist, kann sie auch direkt eingetragen werden. **Verbindung prüfen, ohne zu schalten** prüft die aktuell ausgewählte Lampe.
 5. Aktiviere ausdrücklich für künftige Kopien. **Pausieren** verwirft die Freigabe für ausstehende Aktionen, lässt aber den aktuellen Lampenzustand unverändert.
 
+Beim Bearbeiten bleibt ein gespeichertes eigenes CA-Zertifikat erhalten, wenn
+das Feld leer bleibt. Zum Entfernen muss die entsprechende Option ausdrücklich
+angekreuzt werden. Das Speichern geänderter Einstellungen pausiert eine aktive
+Regel; die Seite weist darauf hin und die Regel kann nach der Prüfung wieder
+aktiviert werden.
+
 Die Frist begrenzt den Start der Aktion, nicht die Leuchtdauer. Ein automatisches Ausschalten nach Dauer, eine föderierte Lampensteuerung und eine Bestätigung durch physische Zustandsmessung sind nicht Teil des Piloten. „Vom Gateway angenommen“ ist keine Bestätigung, dass die Lampe tatsächlich leuchtet. Bleibt die Antwort eines versendeten Schaltbefehls unklar, wird dieser nicht nochmals geschickt. Abgelaufene Ereignisse schalten nicht nachträglich. Die Kontaktintegration und ihre Anmeldedaten werden nicht verwendet.
 
 [FRITZ! Smart Home REST API](https://fritz.support/resources/SmarthomeRestApiFRITZOS85.html) · [FRITZ! Session-ID-Referenz](https://fritz.support/resources/HTTP_Session-ID_EN.pdf)

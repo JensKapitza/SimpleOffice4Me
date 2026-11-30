@@ -253,7 +253,7 @@ def management_view(root, principal, account_id):
         info.update(configured=True, revision=profile.revision, enabled=profile.enabled,
                     address=profile.address, hostname=profile.hostname, unit_uid=profile.unit_uid,
                     trigger=profile.trigger, active=profile.active, timeout_seconds=profile.timeout_seconds,
-                    origin_timezone=profile.origin_timezone)
+                    origin_timezone=profile.origin_timezone, trust_configured=bool(profile.trust_pem))
         for job in JobStore(root).recent_for_principal(principal, KIND, limit=12):
             account = job.payload.get("account")
             if not isinstance(account, list) or not account or account[0] != account_id:
