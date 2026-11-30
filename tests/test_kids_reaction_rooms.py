@@ -2,6 +2,7 @@
 import os
 import threading
 import unittest
+from contextlib import ExitStack
 
 from app import app
 from app.kids_reaction_room import ReactionRooms
@@ -311,7 +312,7 @@ class ReactionRoomMobileBrowserTests(PublicHttpTestCase):
                     with page.expect_navigation(wait_until="domcontentloaded"):
                         page.locator("form").filter(has=username).locator('button[type="submit"]').click()
                     page.goto(origin + PAGE, wait_until="domcontentloaded")
-                    details = page.locator("[data-room-entry] details")
+                    details = page.locator("[data-room-entry] > details")
                     expect(details.locator("summary")).to_be_visible()
                     details.locator("summary").click()
                     expect(details).to_contain_text("Pico GPIO")
@@ -321,3 +322,96 @@ class ReactionRoomMobileBrowserTests(PublicHttpTestCase):
                     context.close()
             finally:
                 browser.close()
+
+    def test_shortcut_profile_saved_and_used_in_the_real_authenticated_page(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        wire = """
+        (() => {
+          const identity = "1234567890abcdef";
+          let epoch, controller, mode = "locked", event = 0;
+          const enc = new TextEncoder(), dec = new TextDecoder();
+          const emit = line => controller.enqueue(enc.encode(line + "\\n"));
+          const port = Object.assign(new EventTarget(), {
+            async open() {
+              this.readable = new ReadableStream({start(c) { controller = c; }});
+              this.writable = new WritableStream({
+                write(frame) {
+                  const [verb, incoming, seq, key] = dec.decode(frame).trim().split(" ");
+                  if (verb === "HELLO2") {
+                    epoch = incoming;
+                    emit(`READY2 ${epoch} ${identity} 5 locked`);
+                  } else if (verb === "KEEP2") {
+                    emit(`PONG2 ${epoch} ${identity} ${seq} ${mode} 1`);
+                  } else if (verb === "MODE2") {
+                    mode = key;
+                    emit(`MODE2 ${epoch} ${identity} ${key} ${seq}`);
+                  }
+                }
+              });
+            },
+            async close() {}
+          });
+          Object.defineProperty(navigator, "serial", {
+            configurable: true, value: {async requestPort() { return port; }}
+          });
+          window.pressTestPicoButton = (number) => emit(`BUTTON2 ${epoch} ${identity} ${++event} ${number}`);
+        })();
+        """
+        server = make_server("127.0.0.1", 0, app, threaded=True, ssl_context="adhoc")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        origin = f"https://127.0.0.1:{server.server_port}"
+        binary = os.getenv("SIMPLEOFFICE_INTAKE_CHROMIUM")
+        options = {"executable_path": binary} if binary else {"channel": "chromium"}
+        with sync_playwright() as runtime, ExitStack() as stack:
+            browser = runtime.chromium.launch(headless=True, **options)
+            stack.callback(browser.close)
+            context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True,
+                                          ignore_https_errors=True, service_workers="block")
+            stack.callback(context.close)
+            page = context.new_page()
+            page.add_init_script(wire)
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/")
+                       else route.abort())
+            page.goto(origin + "/auth/login")
+            username = page.locator('input[name="username"]')
+            username.fill("owner")
+            page.locator('input[name="password"]').fill("test-only-api-password")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+
+            def connect():
+                page.goto(origin + PAGE)
+                page.locator("[data-room-usb-protocol]").select_option("array")
+                page.locator("[data-room-usb]").click()
+                expect(page.locator("[data-room-usb-array-identity]")).to_contain_text("1234567890abcdef")
+                page.locator("[data-room-pico-profile] summary").click()
+                expect(page.locator("[data-room-pico-profile-name]")).to_be_enabled()
+
+            connect()
+            name = page.locator("[data-room-pico-profile-name]")
+            name.fill("Werkstatt")
+            page.locator("#pico-button-5").select_option("reaction")
+            with page.expect_response(lambda r: r.request.method == "POST" and "/pico-profile/" in r.url) as saved:
+                page.locator("[data-room-pico-profile-save]").click()
+            self.assertEqual(200, saved.value.status)
+            connect()
+            expect(name).to_have_value("Werkstatt")
+            expect(page.locator("#pico-button-5")).to_have_value("reaction")
+            page.locator("[data-room-usb-array-shortcut]").click()
+            arm = page.locator("[data-room-pico-profile-arm]")
+            expect(arm).to_be_enabled()
+            page.evaluate("window.pressTestPicoButton(5)")
+            expect(page.locator("[data-room-usb-array-note]")).to_contain_text("5")
+            self.assertEqual(origin + PAGE, page.url)
+            arm.click()
+            page.evaluate("window.pressTestPicoButton(4)")
+            expect(page.locator("[data-room-usb-array-note]")).to_contain_text("4")
+            self.assertEqual(origin + PAGE, page.url)
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                page.evaluate("window.pressTestPicoButton(5)")
+            self.assertEqual(origin + "/kids/reaktionsparcours/", page.url)
