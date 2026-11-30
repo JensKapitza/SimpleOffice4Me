@@ -38,7 +38,7 @@ jobs:
         # Pinned to v2.5.0: the v2.6.0 container image manifest is missing on
         # ghcr.io (all runs fail pulling it since 2026-11-24). Re-bump only
         # after verifying the published image exists.
-        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         env:
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
         with:
@@ -62,7 +62,7 @@ jobs:
       # on main/scheduled/manual runs where publish_results is enabled.
       - name: Upload to code scanning
         if: github.event_name != 'pull_request'
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         env:
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
         with:
