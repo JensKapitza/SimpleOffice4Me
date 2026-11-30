@@ -168,8 +168,10 @@ und absoluten Grenzen. Neustart, kurze Ausfälle und erneute Versuche ändern
 diese Zeiten nicht. Regelversion, Kontorechte, Vertrauen und Empfangsfreigabe
 werden erneut geprüft. Unter „Zustellstatus für gekoppelte Kopiermeldungen“
 stehen die aktuellen Ergebnisse der letzten 50 Hintergrundaufträge,
-gruppiert nach Kopie: je Regel ein Ergebnis mit Frist in der Absenderzeitzone
-und Anzahl der Versuche. Ein geplanter Wiederholungsversuch nach Ablauf wird
+gruppiert nach Kopie: je Regel ein Ergebnis mit Auslösezeit, ursprünglichem
+Beginn und Frist in ihrer Absenderzeitzone sowie der Anzahl der Versuche.
+Der nächste Versuch wird separat angezeigt; er verschiebt das Zeitfenster
+nicht. Ein geplanter Wiederholungsversuch nach Ablauf wird
 als „Kein weiterer Versuch vor Fristablauf“ ausgewiesen. Nach Ablauf erscheint
 „Zeitfenster verpasst“ auch, wenn der Hintergrunddienst noch nicht wieder
 läuft. „Bereitgestellt“ bestätigt einen Eintrag im Zielkonto, nicht das

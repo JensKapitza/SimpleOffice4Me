@@ -295,10 +295,14 @@ def _receipt_schedule(job, window, state, *, now, end, zone):
 def _add_receipt(groups, labels, *, event_id, rule, window, state, attempt, next_attempt=None):
     end = utc_instant(window["expires_at"])
     zone = ZoneInfo(window["origin_timezone"])
-    group = groups.setdefault(event_id, {"at": utc_instant(window["requested_at"]).isoformat(), "targets": []})
+    requested = utc_instant(window["requested_at"])
+    start = utc_instant(window["not_before"]) if "not_before" in window else None
+    group = groups.setdefault(event_id, {"at": requested.isoformat(), "targets": []})
     group["targets"].append({
         "name": labels.get(rule, ""),
         "state": state,
+        "requested_local": _local_time(requested, zone),
+        "original_start": None if start is None else {"at": start.isoformat(), "local": _local_time(start, zone)},
         "deadline": end.isoformat(),
         "local": _local_time(end, zone),
         "zone": zone.key,

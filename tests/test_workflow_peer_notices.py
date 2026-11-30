@@ -508,6 +508,41 @@ class WorkflowPeerNoticeRuleTests(_WorkflowPeerNoticeFixture):
         self.assertIsNone(waiting["targets"][0]["next_attempt"])
         self.assertIsNone(expired["targets"][0]["next_attempt"])
 
+    def test_receipt_shows_same_copy_in_each_rules_original_time_zone(self):
+        from zoneinfo import ZoneInfo
+        from bs4 import BeautifulSoup
+        from app.document_copy_events import capture_copy_completed
+        from app.v3_automation_timing import utc_instant
+        from app.v3_jobs import JobStore
+        from app.workflow_peer_notice_jobs import KIND
+
+        self._create()
+        self.form.update({"destination": "c" * 32, "delay": "30", "zone": "America/New_York"})
+        self._create()
+        with app.app_context():
+            capture_copy_completed(self.root, "owner", "receipt-time-zones")
+        page = self.client.get("/automation-v3")
+        box = BeautifulSoup(page.data, "html.parser").select_one("section[aria-labelledby=peer-copy-receipts-title]")
+        rows = box.select("[data-delivery-state]")
+        self.assertEqual(1, len(box.select("h3")))
+        self.assertEqual(2, len(rows))
+        group_stamp = box.select_one("h3 time")["datetime"]
+        windows = {job.payload["window"]["origin_timezone"]: job.payload["window"]
+                   for job in JobStore(self.root).list(kind=KIND)}
+        self.assertEqual({"Europe/Berlin", "America/New_York"}, set(windows))
+        for zone, window in windows.items():
+            with self.subTest(zone=zone):
+                row, = [row for row in rows if zone in row.get_text()]
+                for selector, key in (("[data-requested-at]", "requested_at"),
+                                      ("[data-window-start]", "not_before"),
+                                      ("[data-window-deadline]", "expires_at")):
+                    shown = row.select_one(selector)
+                    instant = utc_instant(window[key])
+                    self.assertEqual(instant.isoformat(), shown["datetime"])
+                    self.assertEqual(instant.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M:%S %Z"),
+                                     shown.get_text(strip=True))
+                self.assertEqual(group_stamp, row.select_one("[data-requested-at]")["datetime"])
+
     def test_receipts_show_retry_eligibility_in_sender_zone_without_promising_delivery(self):
         from unittest.mock import patch
         from bs4 import BeautifulSoup
@@ -532,6 +567,9 @@ class WorkflowPeerNoticeRuleTests(_WorkflowPeerNoticeFixture):
         self.assertIsNotNone(row)
         expected = datetime.fromtimestamp(now + 5, timezone.utc)
         self.assertEqual(expected.isoformat(), row.select_one("[data-next-attempt]")["datetime"])
+        start = utc_instant(job.payload["window"]["not_before"])
+        self.assertEqual(start.isoformat(), row.select_one("[data-window-start]")["datetime"])
+        self.assertLess(start, expected)
         self.assertIn("Asia/Kathmandu", row.get_text())
         self.assertNotIn("b" * 32, row.get_text())
 
