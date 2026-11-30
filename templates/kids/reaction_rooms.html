@@ -123,7 +123,7 @@
 </main>
 {% if rooms_allowed %}
 <script defer src="{{ url_for('static', filename='js/kids_reaction_game.js', v=app_build.version) }}"></script>
-<script defer src="{{ url_for('static', filename='js/kids_reaction_usb.js', v=app_build.version) }}"></script>
+<script defer src="{{ url_for('static', filename='js/kids_reaction_usb.js', v=app_build.version, serial_schema=2) }}"></script>
 <script defer src="{{ url_for('static', filename='js/kids_reaction_array_usb.js', v=app_build.version) }}"></script>
 <script defer src="{{ url_for('static', filename='js/kids_reaction_rooms.js', v=app_build.version, pico_schema=3) }}"></script>
 {% endif %}

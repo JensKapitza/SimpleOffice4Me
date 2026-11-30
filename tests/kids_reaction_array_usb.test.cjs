@@ -209,3 +209,42 @@ test("physical DIP denial during a granted room releases the port and ignores fo
   assert.equal(c.events.filter(x => x.type === "hit").length, 0);
   assert.equal(c.a.armTarget, null);
 });
+
+test("serial connection preserves the browser timer receiver when it opens and closes", async () => {
+  const oldInterval = globalThis.setInterval;
+  const oldClear = globalThis.clearInterval;
+  let set = 0, cleared = 0, portClosed = 0;
+  globalThis.setInterval = function (callback, ms) {
+    assert.equal(this, globalThis, "the browser timer must be called on its host");
+    assert.equal(typeof callback, "function");
+    assert.equal(ms, 400);
+    set++;
+    return 83;
+  };
+  globalThis.clearInterval = function (id) {
+    assert.equal(this, globalThis, "the browser timer must be cleared on its host");
+    assert.equal(id, 83);
+    cleared++;
+  };
+  let endRead;
+  const port = {
+    async open() {},
+    addEventListener() {}, removeEventListener() {},
+    readable: {getReader: () => ({
+      read: () => new Promise(resolve => { endRead = resolve; }),
+      async cancel() { endRead({done:true}); },
+      releaseLock() {},
+    })},
+    writable: {getWriter: () => ({async write() {}, async abort() {}, releaseLock() {}})},
+    async close() { portClosed++; },
+  };
+  try {
+    const a = new ArrayStations(port, () => {}, () => {}, {epoch});
+    await a.open();
+    await a.close();
+    assert.deepEqual([set, cleared, portClosed], [1, 1, 1]);
+  } finally {
+    globalThis.setInterval = oldInterval;
+    globalThis.clearInterval = oldClear;
+  }
+});

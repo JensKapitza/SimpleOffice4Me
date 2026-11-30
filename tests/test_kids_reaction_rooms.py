@@ -329,19 +329,23 @@ class ReactionRoomMobileBrowserTests(PublicHttpTestCase):
         wire = """
         (() => {
           const identity = "1234567890abcdef";
+          const stage = window.picoFixtureStage = {chosen: 0, opened: 0, hello: 0, heartbeat: 0, closed: 0};
           let epoch, controller, mode = "locked", event = 0;
           const enc = new TextEncoder(), dec = new TextDecoder();
           const emit = line => controller.enqueue(enc.encode(line + "\\n"));
           const port = Object.assign(new EventTarget(), {
             async open() {
+              stage.opened++;
               this.readable = new ReadableStream({start(c) { controller = c; }});
               this.writable = new WritableStream({
                 write(frame) {
                   const [verb, incoming, seq, key] = dec.decode(frame).trim().split(" ");
                   if (verb === "HELLO2") {
+                    stage.hello++;
                     epoch = incoming;
                     emit(`READY2 ${epoch} ${identity} 5 locked`);
                   } else if (verb === "KEEP2") {
+                    stage.heartbeat++;
                     emit(`PONG2 ${epoch} ${identity} ${seq} ${mode} 1`);
                   } else if (verb === "MODE2") {
                     mode = key;
@@ -350,10 +354,10 @@ class ReactionRoomMobileBrowserTests(PublicHttpTestCase):
                 }
               });
             },
-            async close() {}
+            async close() { stage.closed++; }
           });
           Object.defineProperty(navigator, "serial", {
-            configurable: true, value: {async requestPort() { return port; }}
+            configurable: true, value: {async requestPort() { stage.chosen++; return port; }}
           });
           window.pressTestPicoButton = (number) => emit(`BUTTON2 ${epoch} ${identity} ${++event} ${number}`);
         })();
@@ -388,7 +392,10 @@ class ReactionRoomMobileBrowserTests(PublicHttpTestCase):
                 page.goto(origin + PAGE)
                 page.locator("[data-room-usb-protocol]").select_option("array")
                 page.locator("[data-room-usb]").click()
-                expect(page.locator("[data-room-usb-array-identity]")).to_contain_text("1234567890abcdef")
+                try:
+                    expect(page.locator("[data-room-usb-array-identity]")).to_contain_text("1234567890abcdef")
+                except AssertionError as exc:
+                    self.fail(f"Serial fixture counters: {page.evaluate('window.picoFixtureStage')}. {exc}")
                 page.locator("[data-room-pico-profile] summary").click()
                 expect(page.locator("[data-room-pico-profile-name]")).to_be_enabled()
 
