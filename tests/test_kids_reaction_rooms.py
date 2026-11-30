@@ -1,7 +1,12 @@
 """Real signed-in Flask clients with independent sessions; no phone is simulated as hardware."""
+import os
+import threading
+import unittest
+
 from app import app
 from app.kids_reaction_room import ReactionRooms
 from tests.http_api_fixture import CsrfMetadata, PublicHttpTestCase
+from werkzeug.serving import make_server
 
 
 ORIGIN = "https://192.168.5.10:8443"
@@ -132,6 +137,9 @@ class ReactionRoomTests(PublicHttpTestCase):
         with self.client.get(PAGE, base_url=ORIGIN) as page:
             self.assertIn(b"data-room-host", page.data)
             self.assertIn(b'value="ordered"', page.data)
+            self.assertIn(b"Pico GPIO", page.data)
+            self.assertTrue(b"Full wiring and test guide" in page.data
+                            or "Vollständige Anschluss- und Testanleitung".encode() in page.data)
             self.assertIn("no-referrer", page.headers["Referrer-Policy"])
         with self.client.get(PAGE, base_url="http://192.168.5.10") as page:
             self.assertNotIn(b"data-room-host", page.data)
@@ -236,3 +244,53 @@ class ReactionRoomTests(PublicHttpTestCase):
         self.assertEqual(302, anonymous.get(f"{PAGE}/qr?code={a['join_code']}", base_url=ORIGIN).status_code)
         plain = self.client.get(f"{PAGE}/qr?code={a['join_code']}", base_url="http://192.168.5.10:8443")
         self.assertEqual(403, plain.status_code)
+
+
+class ReactionRoomMobileBrowserTests(PublicHttpTestCase):
+    @classmethod
+    def setUpClass(cls):
+        if os.getenv("SIMPLEOFFICE_KIDS_REACTION_BROWSER_REQUIRED") != "1":
+            raise unittest.SkipTest("Set SIMPLEOFFICE_KIDS_REACTION_BROWSER_REQUIRED=1 for the mobile Chromium check")
+        from tests import test_inventory_intake_browser as browser_fixture
+        if browser_fixture.sync_playwright is None:
+            raise RuntimeError("Use the project's Playwright Chromium test extra.")
+
+    def test_mobile_lobby_exposes_pico_safety_without_horizontal_overflow(self):
+        from playwright.sync_api import expect, sync_playwright
+        from tests import test_inventory_intake_browser as browser_fixture
+
+        server = make_server("127.0.0.1", 0, app, threaded=True, ssl_context="adhoc")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        origin = f"https://127.0.0.1:{server.server_port}"
+        configured = os.getenv("SIMPLEOFFICE_INTAKE_CHROMIUM")
+        engine = {"executable_path": configured} if configured else {"channel": "chromium"}
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, **engine)
+            try:
+                context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
+                                              has_touch=True, ignore_https_errors=True, service_workers="block")
+                try:
+                    page = context.new_page()
+                    page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/")
+                               else route.abort())
+                    page.goto(origin + "/auth/login")
+                    username = page.locator('input[name="username"]')
+                    username.fill("owner")
+                    page.locator('input[name="password"]').fill("test-only-api-password")
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+                    page.goto(origin + PAGE, wait_until="domcontentloaded")
+                    details = page.locator("[data-room-entry] details")
+                    expect(details.locator("summary")).to_be_visible()
+                    details.locator("summary").click()
+                    expect(details).to_contain_text("Pico GPIO")
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),
+                                         page.evaluate("window.innerWidth"))
+                finally:
+                    context.close()
+            finally:
+                browser.close()

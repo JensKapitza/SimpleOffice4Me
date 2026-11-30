@@ -24,6 +24,11 @@
       <button type="button" class="btn btn-outline-secondary" data-room-usb hidden aria-describedby="reaction-room-usb-status">{{ 'Connect Pico (adult setup)' if en else 'Pico verbinden (mit Erwachsenen)' }}</button>
       <p id="reaction-room-usb-status" data-room-usb-status class="small" role="status"></p>
     </div>
+    <details class="small mb-3">
+      <summary>{{ 'Pico wiring safety (adult setup)' if en else 'Pico-Aufbau und Sicherheit (Erwachsene)' }}</summary>
+      <p class="mt-2">{{ 'Use 3.3 V logic only. Never connect mains or 5/12 V directly to a Pico GPIO. A separate driver must keep the load off during reset and power loss.' if en else 'Nur 3,3-V-Logik verwenden. Netzspannung sowie 5/12 V niemals direkt mit einem Pico-GPIO verbinden. Ein separater Treiber muss die Last bei Neustart und Stromausfall ausgeschaltet halten.' }}</p>
+      <a href="https://github.com/JensKapitza/SimpleOffice4Me/blob/main/hardware/kids-reaction-pico/README.md" target="_blank" rel="noopener noreferrer">{{ 'Full wiring and test guide' if en else 'Vollständige Anschluss- und Testanleitung' }}</a>
+    </details>
     <h2 class="h4">{{ 'Open or join a room' if en else 'Raum öffnen oder beitreten' }}</h2>
     <p>{{ 'Everyone signs in on their own browser and opens this page on the same SimpleOffice server. The host reads out the short code.' if en else 'Alle melden sich im eigenen Browser an und öffnen diese Seite auf demselben SimpleOffice-Server. Der Host liest den kurzen Code vor.' }}</p>
     {% if room_lan_url %}<p><a href="{{ room_lan_url }}">{{ 'Page for other devices' if en else 'Seite für weitere Geräte' }}</a></p>{% endif %}
