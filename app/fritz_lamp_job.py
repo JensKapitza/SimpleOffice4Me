@@ -62,7 +62,7 @@ def enqueue_copy_lamp(queue, event: CopyEvent, principal: str, account: tuple[in
     key = hashlib.sha256(f"{KIND}\0{account[0]}\0{event.event_id}".encode()).hexdigest()
     queue.enqueue(
         KIND, {"event_id": event.event_id, "actor": event.actor, "account": list(account),
-               "revision": grant.revision, "window": window},
+               "revision": grant.revision, "window": window, "active": grant.active},
         principal, idempotency_key=key, max_attempts=1, max_open_per_principal=20,
         max_open_total=100, max_created_per_principal_window=60, window_seconds=3600,
     )
@@ -76,6 +76,8 @@ def eligibility(event: CopyEvent | None, principal: str, data: dict, account: tu
         return "denied"
     if (event is None or not _valid_event(event, principal) or event.event_id != data.get("event_id")
             or event.actor != data.get("actor") or not grant.revision or grant.revision != data.get("revision")):
+        return "denied"
+    if "active" in data and (type(data["active"]) is not bool or data["active"] != grant.active):
         return "denied"
     actual = grant.window(event)
     if actual is None or actual != data.get("window"):

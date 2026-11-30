@@ -1,4 +1,5 @@
 """Real SQLite queue/worker and event storage against a synthetic gateway."""
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -107,9 +108,25 @@ class CopyLampBridgeTests(TestCase):
         view = lamp.management_view(self.root, "alice", 12)
         self.assertEqual(view["receipts"][0]["state"], "accepted")
 
-    def test_setup_check_reads_bulb_with_rule_paused_and_never_switches(self):
-        from dataclasses import replace
+    def test_receipt_keeps_original_action_and_deadline_after_rule_edit(self):
+        self.enqueue()
+        original = self.source.load.return_value
+        self.source.load.return_value = replace(original, revision="b" * 32, active=False)
+        receipt, = lamp.management_view(self.root, "alice", 12)["receipts"]
+        self.assertEqual(("on", "blocked", "Europe/Berlin"),
+                         (receipt["action"], receipt["state"], receipt["zone"]))
+        self.assertEqual(timedelta(seconds=120), datetime.fromisoformat(receipt["expires"]) -
+                         datetime.fromisoformat(receipt["when"]))
+        self.assertEqual("lamp_denied", self.worker.run_once().last_error)
+        self.router.write_state.assert_not_called()
 
+    def test_mutated_action_is_refused_even_under_current_revision(self):
+        self.enqueue()
+        self.source.load.return_value = replace(self.source.load.return_value, active=False)
+        self.assertEqual("lamp_denied", self.worker.run_once().last_error)
+        self.router.write_state.assert_not_called()
+
+    def test_setup_check_reads_bulb_with_rule_paused_and_never_switches(self):
         current = replace(self.source.load.return_value, enabled=False)
         self.source.load.return_value = current
         self.assertTrue(lamp.check_connection(self.root, "alice", 12, current.revision))

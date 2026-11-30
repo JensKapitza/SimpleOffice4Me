@@ -102,10 +102,18 @@
       'running': ('Running', 'Wird verarbeitet'),
       'unavailable': ('Gateway or bulb unavailable', 'Gateway oder Lampe nicht erreichbar')
     } %}
+    {% set actions = {
+      'on': ('Switch on', 'Einschalten'), 'off': ('Switch off', 'Ausschalten'),
+      'unknown': ('Action not recorded', 'Aktion nicht aufgezeichnet')
+    } %}
     <h3 class="h6 mt-3">{{ 'Recent attempts' if en else 'Letzte Versuche' }}</h3>
-    <ul class="mb-0">
+    <ul class="mb-0" id="local-lamp-receipts">
     {% for receipt in local_lamp.receipts %}
-      <li>{{ labels[receipt.state][0 if en else 1] }} · <time datetime="{{ receipt.when }}">{{ receipt.when[:19] | replace('T', ' ') }} UTC</time></li>
+      <li>
+        <strong>{{ actions[receipt.action][0 if en else 1] }}</strong> · {{ labels[receipt.state][0 if en else 1] }}<br>
+        <span>{{ 'Triggered:' if en else 'Ausgelöst:' }} <time datetime="{{ receipt.when }}">{{ receipt.when[:19] | replace('T', ' ') }}</time></span> ·
+        <span>{{ 'Deadline:' if en else 'Frist:' }} <time datetime="{{ receipt.expires }}">{{ receipt.expires[:19] | replace('T', ' ') }}</time> ({{ receipt.zone }})</span>
+      </li>
     {% endfor %}
     </ul>
     {% endif %}

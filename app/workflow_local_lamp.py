@@ -8,6 +8,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from cryptography.exceptions import InvalidTag
 from flask import current_app, has_app_context
@@ -23,7 +24,7 @@ from .fritz_lamp_tls import DispatchCancelled, GatewayError, GatewaySessionRejec
 from .security_controls import unprotect_value
 from .v3_activity import ActivityStore
 from .v3_capabilities import enabled
-from .v3_automation_timing import received_window_status
+from .v3_automation_timing import received_window_status, utc_instant
 from .v3_jobs import JobStore, PermanentJobError
 
 _LOG = logging.getLogger(__name__)
@@ -145,7 +146,8 @@ class _SessionGateway:
 
 def deliver(root, job):
     data, principal = job.payload, job.principal
-    if not available(root) or set(data) != {"event_id", "actor", "account", "revision", "window"}:
+    required = {"event_id", "actor", "account", "revision", "window"}
+    if not available(root) or set(data) not in (required, required | {"active"}):
         raise PermanentJobError("lamp_denied")
     event = ActivityStore(root).find_for_actor(data["event_id"], data["actor"])
     cfg = settings(root)
@@ -265,6 +267,8 @@ def management_view(root, principal, account_id):
                 continue
             if job.state == "succeeded":
                 state = "accepted"
+            elif job.state == "queued" and job.payload.get("revision") != profile.revision:
+                state = "blocked"
             elif job.last_error == "lamp_window_missed" or (job.state == "queued" and window_status == "window_missed"):
                 state = "missed"
             elif job.last_error == "lamp_unconfirmed":
@@ -275,5 +279,12 @@ def management_view(root, principal, account_id):
                 state = job.state
             else:
                 state = "unavailable"
-            info["receipts"].append({"state": state, "when": window["requested_at"], "expires": window["expires_at"]})
+            zone = ZoneInfo(window["origin_timezone"])
+            active = job.payload.get("active")
+            info["receipts"].append({
+                "state": state, "zone": zone.key,
+                "action": "on" if active is True else "off" if active is False else "unknown",
+                "when": utc_instant(window["requested_at"]).astimezone(zone).isoformat(),
+                "expires": utc_instant(window["expires_at"]).astimezone(zone).isoformat(),
+            })
     return info

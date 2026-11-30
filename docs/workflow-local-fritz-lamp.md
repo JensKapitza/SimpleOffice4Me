@@ -17,3 +17,8 @@ aktiviert werden.
 Die Frist begrenzt den Start der Aktion, nicht die Leuchtdauer. Ein automatisches Ausschalten nach Dauer, eine föderierte Lampensteuerung und eine Bestätigung durch physische Zustandsmessung sind nicht Teil des Piloten. „Vom Gateway angenommen“ ist keine Bestätigung, dass die Lampe tatsächlich leuchtet. Bleibt die Antwort eines versendeten Schaltbefehls unklar, wird dieser nicht nochmals geschickt. Abgelaufene Ereignisse schalten nicht nachträglich. Die Kontaktintegration und ihre Anmeldedaten werden nicht verwendet.
 
 [FRITZ! Smart Home REST API](https://fritz.support/resources/SmarthomeRestApiFRITZOS85.html) · [FRITZ! Session-ID-Referenz](https://fritz.support/resources/HTTP_Session-ID_EN.pdf)
+
+## Verlauf nach Änderung einer Regel
+
+Jeder neue Versuch speichert, ob die freigegebene Regel ein- oder ausschalten wollte. Der Verlauf zeigt die ursprüngliche Auslösezeit und Frist mit gespeicherter Absenderzeitzone. Ältere Aufträge ohne Aufzeichnung werden nicht als Ein- oder Ausschalten geraten. Aufträge einer inzwischen geänderten Regel werden als blockiert gezeigt. „Vom Gateway angenommen“ bedeutet keine Bestätigung des physischen Zustands.
+
