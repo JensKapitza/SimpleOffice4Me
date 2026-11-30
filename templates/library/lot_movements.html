@@ -3,6 +3,9 @@
 {% macro kg(grams) -%}
   {%- if grams is not none -%}{{ '-' if grams < 0 else '' }}{{ (grams|abs) // 1000 }}{% if (grams|abs) % 1000 %},{{ '%03d'|format((grams|abs) % 1000) }}{% endif %} kg{%- else -%}offen{%- endif -%}
 {%- endmacro %}
+{% macro location_name(value) -%}
+  {{ value.name or value.code or value.id if value else 'Nicht zugeordnet' }}
+{%- endmacro %}
 {% block body %}
 <main id="main-content" class="container-xl py-4">
   <h1 class="h2">Chargen und Gewichte</h1>
@@ -29,6 +32,17 @@
         {% if found.upstream %}<ul>{% for ancestor in found.upstream %}<li><a href="{{ url_for('library.lot_movements', lot=ancestor) }}">Herkunft: {{ ancestor }}</a></li>{% endfor %}</ul>{% endif %}
         {% if found.downstream %}<ul>{% for child in found.downstream %}<li><a href="{{ url_for('library.lot_movements', lot=child) }}">Ausgang: {{ child }}</a></li>{% endfor %}</ul>{% endif %}
       </details>
+      <p class="mb-1">Aktueller Lagerort: <strong>{{ location_name(found.assigned_location) }}</strong></p>
+      {% if found.location_events %}
+        <details class="mt-2" id="lot-location-history">
+          <summary>Lagerbewegungen ({{ found.location_events|length }})</summary>
+          <ul class="mb-0">
+            {% for event in found.location_events %}
+              <li>{{ event.at }} · {{ event.actor }}: {{ location_name(event['from']) }} → {{ location_name(event.to) }}</li>
+            {% endfor %}
+          </ul>
+        </details>
+      {% endif %}
       {% if found.measurements %}
         <details class="mt-2">
           <summary>Nachwiegungen und frühere Gewichte ({{ found.measurements|length }})</summary>

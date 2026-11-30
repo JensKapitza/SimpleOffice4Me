@@ -10,6 +10,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import hashlib
 import json
+from uuid import uuid4
 
 from ..file_lock import exclusive_file_lock
 from .lot_mass_balance import Mass, _lot_ref, receipt_variance, reconcile_split, related_lots
@@ -56,6 +57,34 @@ def _mass_record(mass):
     result = asdict(mass)
     result["inputs"] = list(result["inputs"])
     return result
+
+
+def _assignment_location(state, assignment):
+    if not isinstance(assignment, dict) or not assignment.get("location_id"):
+        return None
+    location_id = assignment["location_id"]
+    row = next((loc for loc in state["locations"] if isinstance(loc, dict)
+                and loc.get("location_id") == location_id), {})
+    return {"id": location_id, "name": row.get("name", ""), "code": assignment.get("location_code", "")}
+
+
+def record_canonical_location_change(state, lot_id, before, after, *, actor, timestamp):
+    """Call inside LibraryStore's own transaction; never move or split a lot."""
+    if "lot_provenance" not in state:
+        return
+    ledger = _ledger(state)
+    lot = ledger["lots"].get(lot_id)
+    if not lot or lot["spent_by"]:
+        return
+    source = _assignment_location(state, before)
+    target = _assignment_location(state, after)
+    if (source or {}).get("id") == (target or {}).get("id"):
+        return
+    event_id = str(uuid4())
+    ledger["events"][event_id] = {"event_id": event_id, "kind": "location-assignment",
+                                  "lot_id": lot_id, "at": timestamp, "actor": _actor(actor),
+                                  "from": source, "to": target}
+    lot.setdefault("location_event_ids", []).append(event_id)
 
 
 class LotMovementLog:
@@ -230,7 +259,8 @@ class LotMovementLog:
     def describe(self, lot_id):
         """One lot and its immutable creation evidence, without inventory fields."""
         lot_id = _lot_ref(lot_id)
-        ledger = _ledger(self.store._read())
+        state = self.store._read()
+        ledger = _ledger(state)
         row = ledger["lots"].get(lot_id)
         if not row:
             raise ValueError("Unknown lot")
@@ -243,6 +273,8 @@ class LotMovementLog:
             "lot_id": lot_id, "mass": row["mass"], "spent": bool(row["spent_by"]),
             "creation": ledger["events"][row["created_by_event"]],
             "measurements": measurements,
+            "assigned_location": _assignment_location(state, state.get("assignments", {}).get(lot_id)),
+            "location_events": [ledger["events"][ref] for ref in row.get("location_event_ids", [])],
             "upstream": related_lots(ledger["edges"], lot_id, upstream=True),
             "downstream": related_lots(ledger["edges"], lot_id),
         }

@@ -81,6 +81,41 @@ class LotMovementsHttpTests(PublicHttpTestCase):
             self.assertIn(label, page)
         self.assertNotIn('id="lot-measured"', page)
 
+    def test_existing_scanner_records_location_changes_without_changing_lot_origin(self):
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        pallet, scrap, box, other = [objects.create({"name": name, "type": "item"}, "owner")["object_id"]
+                                     for name in ("Ursprung", "Schrott", "Rest", "Kein Los")]
+        library = LibraryStore(app.config["DOCUMENT_ROOT"])
+        shelf_a = library.create_location("Regal A", "owner")["location_id"]
+        shelf_b = library.create_location("Regal B", "owner")["location_id"]
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "receipt", "lot": pallet, "ordered": "100", "delivered": "100"})).status_code)
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "split", "lot": pallet, "target_a": scrap, "weight_a": "60",
+             "target_b": box, "weight_b": ""})).status_code)
+        headers = self._csrf_headers(self.client, self.endpoint)
+        for obj, mode, target in (
+            (box, "einlagern", shelf_a), (box, "einlagern", shelf_a), (box, "einlagern", shelf_b),
+            (other, "einlagern", shelf_a), (box, "entnehmen", ""),
+        ):
+            response = self.client.post("/library/scan", json={"code": obj, "mode": mode, "target": target},
+                                        headers=headers)
+            self.assertEqual(200, response.status_code)
+        lot = LotMovementLog(LibraryStore(app.config["DOCUMENT_ROOT"])).describe(box)
+        movements = lot["location_events"]
+        self.assertEqual([(None, shelf_a), (shelf_a, shelf_b), (shelf_b, None)], [
+            ((row["from"] or {}).get("id"), (row["to"] or {}).get("id")) for row in movements
+        ])
+        self.assertTrue(all(row["actor"] == "owner" and row["at"] for row in movements))
+        self.assertIsNone(lot["assigned_location"])
+        self.assertEqual((pallet,), lot["upstream"])
+        self.assertEqual(40_000, lot["mass"]["grams"])
+        self.assertEqual(5, len(library._read()["lot_provenance"]["events"]))
+        page = self.client.get(self.endpoint, query_string={"lot": box})
+        history = BeautifulSoup(page.data, "html.parser").select_one("#lot-location-history").text
+        self.assertIn("Regal A → Regal B", history)
+        self.assertIn("Regal B → Nicht zugeordnet", history)
+
     def test_non_admin_cannot_read_or_review(self):
         self._register(self.client, "viewer-lot")
         viewer = app.test_client()
