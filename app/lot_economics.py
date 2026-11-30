@@ -1,0 +1,198 @@
+"""Read-only, internal EUR projections for confirmed lot economics.
+
+This module does not post invoices, time entries, cash movements or estimates.
+Adapters own authorization and provision the confirmed input snapshots.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from collections.abc import Iterable
+
+
+def _identifier(value: str) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 160:
+        raise ValueError("A stable internal identifier is required")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class Eur:
+    """An exact amount in EUR cents; no floating-point or exchange conversion."""
+
+    cents: int
+
+    def __post_init__(self) -> None:
+        if type(self.cents) is not int:
+            raise TypeError("EUR cents must be integers")
+
+    def __add__(self, other: Eur) -> Eur:
+        if not isinstance(other, Eur):
+            return NotImplemented
+        return Eur(self.cents + other.cents)
+
+    def __sub__(self, other: Eur) -> Eur:
+        if not isinstance(other, Eur):
+            return NotImplemented
+        return Eur(self.cents - other.cents)
+
+
+class Component(Enum):
+    REVENUE = "revenue"
+    CREDIT = "credit"
+    DIRECT = "direct_cost"
+    PROCUREMENT = "procurement_cost"
+    OVERHEAD = "overhead_cost"
+    LABOR = "labor_cost"
+
+
+@dataclass(frozen=True, slots=True)
+class BookedWork:
+    """Confirmed minutes and the rate captured at the time of the booking."""
+
+    minutes: int | None
+    hourly_rate: Eur | None
+
+    def __post_init__(self) -> None:
+        if self.minutes is not None and (type(self.minutes) is not int or self.minutes < 0):
+            raise ValueError("Booked minutes must be a non-negative integer")
+        if self.hourly_rate is not None:
+            _nonnegative(self.hourly_rate)
+
+    def cost(self) -> Eur | None:
+        if self.minutes is None or self.hourly_rate is None:
+            return None
+        # Round half up once per booking, not via a floating-point hourly fraction.
+        return Eur((self.minutes * self.hourly_rate.cents + 30) // 60)
+
+
+def _nonnegative(amount: Eur) -> None:
+    if not isinstance(amount, Eur) or amount.cents < 0:
+        raise ValueError("Entry amounts must be non-negative EUR; the component determines the sign")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Booking:
+    booking_id: str
+    component: Component
+    amount: Eur | None = None
+    work: BookedWork | None = None
+
+    def __post_init__(self) -> None:
+        _identifier(self.booking_id)
+        if not isinstance(self.component, Component):
+            raise ValueError("Unknown economic component")
+        if self.component == Component.LABOR:
+            if self.amount is not None or not isinstance(self.work, BookedWork):
+                raise ValueError("Labor requires a minutes and hourly-rate snapshot")
+        elif self.work is not None:
+            raise ValueError("Time snapshots only belong to labor bookings")
+        if self.amount is not None:
+            _nonnegative(self.amount)
+
+    def value(self) -> Eur | None:
+        return self.work.cost() if self.work is not None else self.amount
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalMargin:
+    revenue: Eur
+    credits: Eur
+    direct: Eur
+    procurement: Eur
+    overhead: Eur
+    labor: Eur
+    missing_booking_ids: tuple[str, ...]
+    sources_complete: bool
+
+    @property
+    def known_net_revenue(self) -> Eur:
+        return self.revenue - self.credits
+
+    @property
+    def known_subtotal(self) -> Eur:
+        return self.known_net_revenue - self.direct - self.procurement - self.overhead - self.labor
+
+    @property
+    def margin(self) -> Eur | None:
+        if not self.sources_complete or self.missing_booking_ids:
+            return None
+        return self.known_subtotal
+
+
+def historical_margin(bookings: Iterable[Booking], *, sources_complete: bool) -> HistoricalMargin:
+    """Summarize one authorized, already scoped lot or route.
+
+    A caller must explicitly attest that input sources are complete. A missing
+    amount and an explicit recorded zero have different meanings. Abort instead
+    of double-counting a repeated booking ID (e.g. joined invoice and ledger rows).
+    """
+    if type(sources_complete) is not bool:
+        raise TypeError("Source completeness must be explicit")
+    totals = dict.fromkeys(Component, Eur(0))
+    missing, seen = [], set()
+    for booking in bookings:
+        if booking.booking_id in seen:
+            raise ValueError("Duplicate economic booking")
+        seen.add(booking.booking_id)
+        amount = booking.value()
+        if amount is None:
+            missing.append(booking.booking_id)
+        else:
+            totals[booking.component] += amount
+    return HistoricalMargin(
+        totals[Component.REVENUE], totals[Component.CREDIT], totals[Component.DIRECT],
+        totals[Component.PROCUREMENT], totals[Component.OVERHEAD], totals[Component.LABOR],
+        tuple(missing), sources_complete,
+    )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Scenario:
+    """An estimate, not a booking. Only amounts affected by this decision."""
+
+    label: str
+    future_revenue: Eur | None
+    future_credits: Eur | None
+    avoidable_costs: Eur | None
+    future_work: BookedWork
+
+    def __post_init__(self) -> None:
+        _identifier(self.label)
+        for amount in (self.future_revenue, self.future_credits, self.avoidable_costs):
+            if amount is not None:
+                _nonnegative(amount)
+        if not isinstance(self.future_work, BookedWork):
+            raise ValueError("Estimated minutes and internal hourly rate are required")
+
+    def contribution(self) -> Eur | None:
+        labor = self.future_work.cost()
+        if any(value is None for value in (self.future_revenue, self.future_credits, self.avoidable_costs, labor)):
+            return None
+        return self.future_revenue - self.future_credits - self.avoidable_costs - labor
+
+
+@dataclass(frozen=True, slots=True)
+class ScenarioComparison:
+    current_label: str
+    alternative_label: str
+    current_contribution: Eur | None
+    alternative_contribution: Eur | None
+    shared_sunk_cost_excluded: Eur | None
+
+    @property
+    def alternative_difference(self) -> Eur | None:
+        if self.alternative_contribution is None or self.current_contribution is None:
+            return None
+        return self.alternative_contribution - self.current_contribution
+
+
+def compare_scenarios(
+    current: Scenario, alternative: Scenario, *, shared_sunk_cost: Eur | None,
+) -> ScenarioComparison:
+    """Compare only future contributions. Echo sunk cost for disclosure only."""
+    if shared_sunk_cost is not None:
+        _nonnegative(shared_sunk_cost)
+    return ScenarioComparison(
+        current.label, alternative.label, current.contribution(), alternative.contribution(), shared_sunk_cost,
+    )
