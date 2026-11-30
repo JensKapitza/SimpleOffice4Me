@@ -279,3 +279,59 @@ test('manual finder cancels delayed requests on explicit click and background wi
   assert.equal(cancel.hidden, true);
   assert.equal(results.rows.length, 0);
 });
+
+test('only a fresh exact no-match can deliberately copy UID into an empty capture draft', async () => {
+  const window = new EventTarget();
+  const document = new EventTarget();
+  const form = new EventTarget();
+  form.querySelector = () => ({value: 'fixture-csrf'});
+  const uid = Object.assign(new EventTarget(), {value: '00-ff-12-34'});
+  const capture = Object.assign(new EventTarget(), {value: 'AABB', focus() { this.focused = true; }});
+  const use = Object.assign(new EventTarget(), {hidden: true});
+  const scan = new EventTarget(), status = {};
+  const results = {replaceChildren() {}};
+  const controls = {'form': form, '#nfc-find-uid': uid, '[data-nfc-find-scan]': scan,
+    '[data-nfc-find-use]': use, '[data-nfc-find-status]': status, '[data-nfc-find-results]': results};
+  const panel = {dataset:{endpoint:'/inventory/nfc-find', detail:'/inventory/__OBJECT__'},
+    querySelector: key => controls[key]};
+  Object.assign(document, {documentElement:{lang:'en'}, getElementById:key =>
+    key === 'inventory-nfc-find' ? panel : key === 'nfc-id' ? capture : null});
+  const requests = [];
+  const fetch = (url, options) => new Promise(resolve => requests.push({url, options, resolve}));
+  class TrustedClick extends Event { get isTrusted() { return true; } }
+  runInNewContext(script, {window, document, AbortController, Event, fetch, setTimeout, clearTimeout});
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const find = () => form.dispatchEvent(new Event('submit', {cancelable: true}));
+  const resolve = (req, limited) => req.resolve({ok:true,json:async()=>({matches:[],limited})});
+  let writes = 0, submits = 0;
+  capture.addEventListener('input', () => { writes++; });
+  form.addEventListener('submit', () => { submits++; });
+  find();
+  assert.equal(use.hidden,true);
+  resolve(requests[0],false);
+  await tick();
+  assert.equal(use.hidden,false);
+  use.dispatchEvent(new TrustedClick('click'));
+  assert.equal(capture.value,'AABB');
+  assert.match(status.textContent,/different tag/);
+  capture.value='';
+  use.dispatchEvent(new Event('click'));
+  assert.equal(writes,0,'untrusted click cannot fill draft');
+  use.dispatchEvent(new TrustedClick('click'));
+  assert.equal(capture.value,'00FF1234');
+  assert.equal(capture.focused,true);
+  assert.equal(writes,1);
+  assert.equal(submits,1);
+  assert.equal(requests.length,1);
+  assert.equal(use.hidden,true);
+  find();
+  uid.value='1100';
+  uid.dispatchEvent(new Event('input'));
+  resolve(requests[1],false);
+  await tick();
+  assert.equal(use.hidden,true,'stale responses cannot create an offer');
+  find();
+  resolve(requests[2],true);
+  await tick();
+  assert.equal(use.hidden,true,'incomplete lookup cannot create an offer');
+});
