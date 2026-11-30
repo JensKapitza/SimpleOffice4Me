@@ -31,6 +31,8 @@ jobs:
         working-directory: hardware/mini-station
         run: |
           bash -n build_image.sh
+          bash -n unmount_image.sh
+          bash test_unmount_image.sh
           python3 -m unittest -v test_stage test_debian_source
       - name: Build image and exercise actual Debian ARM user space
         env:

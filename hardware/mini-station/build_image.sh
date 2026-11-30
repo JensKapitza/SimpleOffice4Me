@@ -2,6 +2,7 @@
 # Only modifies a new regular image file mounted on its own loop device.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$here/unmount_image.sh"
 profile="${1:?Use trixie-arm64 or forky-arm64-preview}"
 out="${2:?Provide a new staging/output directory}"
 plan_source=""
@@ -35,8 +36,8 @@ work="$(mktemp -d -t simpleoffice-zero2w.XXXXXXXX)"
 loop=""
 cleanup() {
   local rc=$?
-  if mountpoint -q "$work/boot"; then sudo umount -- "$work/boot" || return 1; fi
-  if mountpoint -q "$work/root"; then sudo umount -- "$work/root" || return 1; fi
+  if mountpoint -q "$work/boot"; then unmount_image_mount "$work/boot" || return 1; fi
+  if mountpoint -q "$work/root"; then unmount_image_mount "$work/root" || return 1; fi
   if [[ -n "$loop" ]]; then sudo losetup -d "$loop" || return 1; fi
   rm -rf -- "$work"
   return "$rc"
@@ -81,7 +82,7 @@ done
 [[ -n "$boot_partition" && -n "$root_partition" ]]
 sudo mount -o ro,nosuid,nodev,noexec -- "$boot_partition" "$work/boot"
 test -f "$work/boot/config.txt"
-sudo umount -- "$work/boot"
+unmount_image_mount "$work/boot"
 sudo mount -o rw,nosuid,nodev -- "$root_partition" "$work/root"
 test -f "$work/root/etc/debian_version" -a -x "$work/root/usr/bin/python3"
 
@@ -131,7 +132,7 @@ if [[ -n "$plan_source" ]]; then
 fi
 echo "scanstation_arm_userspace=pass"
 sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
-sudo umount -- "$work/root"
+unmount_image_mount "$work/root"
 sudo losetup -d "$loop"
 loop=""
 
