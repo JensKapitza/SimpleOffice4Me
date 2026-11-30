@@ -216,6 +216,22 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
         expect(status).to_have_text("Notifications are up to date.")
         expect(refresh).to_be_enabled()
 
+        # Keep the POST pending in the browser, without submitting a second
+        # real read receipt. An already sent write would not be rolled back.
+        read_url = feed_url + "/read"
+        held = []
+        page.route(read_url, held.append)
+        read = page.locator("[data-copy-read-button]")
+        with page.expect_request(lambda request: request.url == read_url and request.method == "POST"):
+            read.click()
+        expect(read).to_be_disabled()
+        page.route(feed_url, lambda route: route.fulfill(status=403, json={"error": "test access revoked"}))
+        with page.expect_event("requestfailed", predicate=lambda request: request.url == read_url):
+            refresh.click()
+        expect(rows).to_have_count(0)
+        expect(read).to_be_hidden()
+        expect(page.locator("[data-copy-read-status]")).to_be_empty()
+
     def _verify_delivery_preview(self, page, origin, root):
         from app.v3_automation import AutomationStore
         from app.v3_jobs import JobStore

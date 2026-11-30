@@ -192,6 +192,50 @@ test('temporary failure keeps the last notice; revoked access clears it and stop
   assert.equal(c.timers.size, 0);
 });
 
+test('permission loss or disabled notices cancels a pending read without a late success message', async () => {
+  for (const denied of [{ok: false, status: 403},
+    {ok: true, status: 200, json: async () => ({enabled: false})}]) {
+    const c = setup();
+    await c.answer(good(row), c.start(5000));
+    c.readButton.dispatchEvent(new Event('click'));
+    const receipt = c.pending.shift();
+    await c.answer(denied, c.start(5000));
+    assert.equal(receipt.options.signal.aborted, true);
+    assert.equal(c.readButton.hidden, true);
+    assert.equal(c.readStatus.textContent, '');
+    assert.equal(c.list.rows[0].textContent, 'No notifications');
+    receipt.resolve({status: 204});
+    await new Promise(setImmediate);
+    assert.equal(c.readStatus.textContent, '');
+    assert.equal(c.timers.size, 0);
+  }
+});
+
+test('leaving the page cancels the read; after history restore only a new receipt updates it', async () => {
+  const c = setup();
+  await c.answer(good(row), c.start(5000));
+  c.readButton.dispatchEvent(new Event('click'));
+  const previous = c.pending.shift();
+  c.window.dispatchEvent(new Event('pagehide'));
+  assert.equal(previous.options.signal.aborted, true);
+  assert.equal(c.timers.size, 0);
+  c.window.dispatchEvent(Object.assign(new Event('pageshow'), {persisted: true}));
+  await c.answer(good(row), c.start(0));
+  assert.equal(c.readButton.disabled, false);
+  c.readButton.dispatchEvent(new Event('click'));
+  const current = c.pending.shift();
+  previous.resolve({status: 204});
+  await new Promise(setImmediate);
+  assert.equal(c.readStatus.textContent, '');
+  assert.equal(c.list.rows[0].dataset.noticeRead, '0');
+  assert.equal(current.options.signal.aborted, false);
+  assert.equal(c.readButton.disabled, true);
+  current.resolve({status: 204});
+  await new Promise(setImmediate);
+  assert.equal(c.list.rows[0].dataset.noticeRead, '1');
+  assert.equal(c.readStatus.textContent, 'Visible notices marked as read.');
+});
+
 test('stalled feed is aborted and retried with a backoff', async () => {
   const c = setup();
   const request = c.start(5000);

@@ -153,6 +153,15 @@
       previous.abort();
     }
   };
+  const cancelRead = () => {
+    if (marking) {
+      const previous = marking;
+      marking = undefined;
+      clearTimeout(previous.timeout);
+      previous.controller.abort();
+    }
+    if (readStatus) readStatus.textContent = '';
+  };
   const schedule = (delay) => {
     if (active && !stopped && !document.hidden && navigator.onLine !== false) {
       clearTimeout(timer);
@@ -228,6 +237,14 @@
     announcement.textContent = announce && newRows.length ? pane.dataset.newLabel : '';
     if (announce && newRows.some(item => audible(item, performance.now() - requestStarted))) playTone();
   };
+  const stopFeed = () => {
+    stopped = true;
+    cancelRead();
+    updateFeed();
+    disarm();
+    if (audioControls) audioControls.hidden = true;
+    render([], false);
+  };
   const refresh = async () => {
     timer = undefined;
     if (!active || stopped || document.hidden || navigator.onLine === false || controller) return;
@@ -244,22 +261,14 @@
       });
       if (controller !== own) return;
       if (response.type === 'opaqueredirect' || [302, 401, 403, 404].includes(response.status)) {
-        stopped = true;
-        updateFeed();
-        disarm();
-        if (audioControls) audioControls.hidden = true;
-        render([], false);
+        stopFeed();
         return;
       }
       if (!response.ok) throw new Error('copy notice feed unavailable');
       const payload = await response.json();
       if (controller !== own) return;
       if (payload?.enabled === false) {
-        stopped = true;
-        updateFeed();
-        disarm();
-        if (audioControls) audioControls.hidden = true;
-        render([], false);
+        stopFeed();
         return;
       }
       const rows = payload?.notices;
@@ -290,15 +299,17 @@
     if (!token || !pane.dataset.readEndpoint || !maySound() || marking) return;
     const ids = visibleIds.filter(id => !seenIds.has(id));
     if (!ids.length) return;
-    marking = new AbortController();
-    const timeout = setTimeout(() => marking?.abort(), TIMEOUT);
+    const receipt = new AbortController();
+    const own = {controller: receipt, timeout: setTimeout(() => receipt.abort(), TIMEOUT)};
+    marking = own;
     updateReadButton();
     try {
       const response = await fetch(pane.dataset.readEndpoint, {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: marking.signal,
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: receipt.signal,
         headers: {'Content-Type': 'application/json', 'X-CSRF-Token': token}, body: JSON.stringify({ids}),
       });
-      if (response.status !== 204) throw new Error('copy notice receipt unavailable');
+      if (marking !== own) return;
+      if (receipt.signal.aborted || response.status !== 204) throw new Error('copy notice receipt unavailable');
       seenIds = new Set([...seenIds, ...ids]);
       for (const row of list.querySelectorAll('[data-notice-id]')) {
         if (!ids.includes(row.dataset.noticeId)) continue;
@@ -307,13 +318,15 @@
       updateReadButton();
       if (readStatus) readStatus.textContent = pane.dataset.readOk;
     } catch (_error) {
-      if (readStatus) readStatus.textContent = pane.dataset.readFailed;
+      if (marking === own && readStatus) readStatus.textContent = pane.dataset.readFailed;
     } finally {
-      clearTimeout(timeout);
-      marking = undefined;
-      updateReadButton();
-      cancel();
-      schedule(0);
+      if (marking === own) {
+        clearTimeout(own.timeout);
+        marking = undefined;
+        updateReadButton();
+        cancel();
+        schedule(0);
+      }
     }
   });
   refreshButton?.addEventListener('click', () => {
@@ -334,9 +347,16 @@
   });
   window.addEventListener('offline', () => { disarm(); cancel(); updateReadButton(); updateFeed(); });
   window.addEventListener('online', () => { updateReadButton(); resume(); });
-  window.addEventListener('pagehide', () => { active = false; disarm(); cancel(); updateFeed(); });
+  window.addEventListener('pagehide', () => {
+    active = false;
+    disarm();
+    cancel();
+    cancelRead();
+    updateReadButton();
+    updateFeed();
+  });
   window.addEventListener('pageshow', event => {
-    if (event.persisted) { active = true; resume(); }
+    if (event.persisted) { active = true; updateReadButton(); resume(); }
   });
   schedule(REFRESH);
 })();
