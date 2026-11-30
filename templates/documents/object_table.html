@@ -2,7 +2,7 @@
 {% set en = g.language == 'en' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <section data-record-view="{{ 'software' if software_view else 'objects' }}.{{ g.user.username }}">
-<form hidden data-record-default-form aria-label="{{ 'Default detail level' if en else 'Standard-Detailgrad' }}"
+<form method="get" hidden data-record-default-form aria-label="{{ 'Default detail level' if en else 'Standard-Detailgrad' }}"
       data-saved="{{ 'Saved for this view in this browser.' if en else 'Für diese Ansicht in diesem Browser gespeichert.' }}"
       data-unsaved="{{ 'Applied but this browser cannot save the setting.' if en else 'Angewendet, aber in diesem Browser nicht speicherbar.' }}"
       class="border rounded p-3 mb-3">
@@ -14,7 +14,7 @@
   <button type="submit" class="btn btn-outline-primary">{{ 'Save' if en else 'Speichern' }}</button>
   <span role="status"></span>
 </form>
-<form role="search" aria-label="{{ 'Filter object table' if en else 'Objekttabelle filtern' }}" method="get" class="border rounded p-3 mb-3">
+<form aria-label="{{ 'Filter object table' if en else 'Objekttabelle filtern' }}" method="get" class="border rounded p-3 mb-3">
   <input type="hidden" name="view" value="table">
   {% if software_view %}<input type="hidden" name="asset" value="software">{% endif %}
   {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
