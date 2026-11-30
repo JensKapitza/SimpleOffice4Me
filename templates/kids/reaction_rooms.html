@@ -47,6 +47,9 @@
           <summary>{{ 'Name and shortcuts' if en else 'Name und Shortcuts' }}</summary>
           <p class="small mt-2">{{ 'Shortcuts open only named app pages, in this tab. Connecting or saving does not enable them.' if en else 'Shortcuts öffnen nur die gewählten App-Seiten in diesem Tab. Verbinden oder Speichern schaltet sie nicht ein.' }}</p>
           <p data-room-pico-profile-status role="status"></p>
+          {% if pico_task_setup %}
+          <p class="small"><a href="{{ url_for('v3_automation.index', _anchor='pico-task-setup') }}">{{ 'Set up a personal task' if en else 'Persönliche Aufgabe einrichten' }}</a></p>
+          {% endif %}
           <label for="pico-profile-name">{{ 'Station name' if en else 'Stationsname' }}</label>
           <input id="pico-profile-name" data-room-pico-profile-name data-no-help="true" class="form-control mb-2" maxlength="48">
           <div class="d-flex flex-wrap gap-2 mb-2" data-room-pico-bindings>

@@ -77,7 +77,7 @@ class PicoWorkflows:
                     or rule_reference(profile["bindings"].get(button)) != rule.rule_id):
                 return "workflow_unavailable"
             event_id = uuid4().hex
-            result = AutomationEngine(self.store, default_action_registry(self.root)).execute(
+            result = AutomationEngine(self.store, default_action_registry(self.root, require_private_default=True)).execute(
                 rule, {"id": event_id, "name": "pico.button", "station": station, "button": button},
                 principal=actor, trigger_type="event", correlation_id=event_id,
             )

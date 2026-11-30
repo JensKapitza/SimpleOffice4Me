@@ -140,4 +140,6 @@ HTTP-Aktionen auf dem Pico.
 
 ### Persönliche Aufgaben per Taste
 
+Einfacher Weg: Unter **Automation 3.0 → Persönliche Aufgabe für eine Pico-Taste** nur den Titel eingeben und speichern. Im Stationsprofil ist dort auch ein Link. Speichern legt nur die Regel an. Die Aufgabe wird erst beim freigegebenen Tastendruck erstellt. Ist die Standardliste geteilt oder archiviert, wird keine Aufgabe angelegt.
+
 Mit **Automation 3.0** in den gespeicherten Einstellungen kann ein Admin eine aktivierte eigene Regel mit Auslöser `{"type":"event","name":"pico.button"}` und genau einer Aktion `{"type":"task.create","payload":{"title":"Lager prüfen","values":{}}}` einer Taste zuordnen. Zusätzlicher Geltungsbereich, Bedingungen, geteilte Listen, beliebige Befehle oder Netzwerkziele sind hier nicht zugelassen. In **Name und Shortcuts** die passende Aufgabe wählen und das Profil speichern. Shortcut-Modus bestätigen und einmalig freigeben. Nur eine konfigurierte Aktion innerhalb von höchstens 30 Sekunden. Tabwechsel, Verbindungsverlust, Wechsel zum Spiel oder Profiländerungen setzen die browserseitige Freigabe zurück. Bei unklarem Ergebnis nicht automatisch wiederholen. Die serverseitige Freigabe ist sitzungsgebunden und kurzlebig; das ersetzt keinen Hardware-Nachweis und kein direktes WLAN-HTTP des Pico.

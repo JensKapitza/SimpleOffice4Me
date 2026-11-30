@@ -76,3 +76,13 @@ class PicoWorkflowHttpTests(PublicHttpTestCase):
         ):
             response = self.client.post(WORKFLOW, base_url=base, json={"action": "arm"}, headers=headers)
             self.assertEqual(403, response.status_code)
+
+    def test_private_default_is_checked_before_creating_a_task(self):
+        store = TodoStore(self.root)
+        list_id = store.default_list_id("owner")
+        store.create_list({"name": "Shared default"}, "owner", list_id=list_id)
+        store.update_list(list_id, {"permissions": {"other": ["read"]}}, "owner")
+        self.assertEqual(200, self.bind().status_code)
+        token = self.post("arm").json["token"]
+        self.assertEqual(409, self.post("press", button="3", token=token).status_code)
+        self.assertEqual([], store.items("owner"))

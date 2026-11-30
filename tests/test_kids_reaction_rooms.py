@@ -432,10 +432,16 @@ class ReactionRoomMobileBrowserTests(PublicHttpTestCase):
             values = settings.settings()
             values["v3"]["v3.automation"] = True
             settings.save(values, "owner")
-            rule = AutomationStore(root).create("owner", {
-                "name": "Check stock", "enabled": True, "trigger": {"type": "event", "name": "pico.button"},
-                "actions": [{"type": "task.create", "payload": {"title": "Check workshop stock", "values": {}}}],
-            })
+            connect()
+            setup = page.locator('[data-room-pico-profile] a[href="/automation-v3#pico-task-setup"]')
+            setup.click()
+            expect(page.locator("#pico-task-title")).to_be_visible()
+            page.locator("#pico-task-title").fill("Check workshop stock")
+            with page.expect_response(lambda r: r.url.endswith("/automation-v3/pico-task")) as preset:
+                page.locator("#pico-task-setup button").click()
+            self.assertEqual(303, preset.value.status)
+            self.assertEqual([], TodoStore(root).items("owner"))
+            rule, = AutomationStore(root).list("owner")
             connect()
             page.locator("#pico-button-5").select_option("task:" + rule.rule_id)
             with page.expect_response(lambda r: r.request.method == "POST" and "/pico-profile/" in r.url) as saved:

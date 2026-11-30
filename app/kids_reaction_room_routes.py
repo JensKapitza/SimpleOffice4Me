@@ -82,11 +82,12 @@ def room_page():
             lan_url = origin.rstrip("/") + url_for("kids_reaction.rooms")
     task_choices = {}
     root = current_app.config["DOCUMENT_ROOT"]
-    if allowed and _pico_workflows_allowed(root):
+    workflow_setup = allowed and _pico_workflows_allowed(root)
+    if workflow_setup:
         task_choices = PicoWorkflows(root).choices(str(g.user["username"]))
     return _response(render_template(
         "kids/reaction_rooms.html", kids_mode=True, rooms_allowed=allowed, room_lan_url=lan_url,
-        pico_page_actions=PAGE_ACTIONS if allowed else {}, pico_task_choices=task_choices,
+        pico_page_actions=PAGE_ACTIONS if allowed else {}, pico_task_choices=task_choices, pico_task_setup=workflow_setup,
     ), local_serial=allowed)
 
 
