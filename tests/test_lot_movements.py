@@ -1,0 +1,106 @@
+"""Transactional lot fixtures using the application lock and a temporary JSON file."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from importlib import import_module
+import json
+from pathlib import Path
+import sys
+import tempfile
+from threading import Barrier
+from types import ModuleType
+import unittest
+
+root = Path(__file__).resolve().parents[1]
+# Use real standard-library modules without starting the Flask app or its background workers.
+for module_name, path in (("lot_fixture_app", root / "app"), ("lot_fixture_app.library", root / "app/library")):
+    module = ModuleType(module_name)
+    module.__path__ = [str(path)]
+    sys.modules[module_name] = module
+core = import_module("lot_fixture_app.library.lot_mass_balance")
+movements = import_module("lot_fixture_app.library.lot_movements")
+AT = datetime(2026, 11, 30, 18, tzinfo=timezone.utc)
+
+
+class JsonFixture:
+    def __init__(self, path):
+        self.directory = path
+        self.lock_path = path / ".library-write.lock"
+        self.path = path / "state.json"
+
+    def _read(self):
+        return json.loads(self.path.read_text()) if self.path.is_file() else {"locations": [{"location_id": "shelf-1"}]}
+
+    def _write(self, state):
+        temp = self.path.with_suffix(".tmp")
+        temp.write_text(json.dumps(state), encoding="utf-8")
+        temp.replace(self.path)
+
+
+class LotMovementTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.store = JsonFixture(Path(temp.name))
+        self.ledger = movements.LotMovementLog(self.store)
+        self.ordered = core.Mass(100_000, "entered", "order-line")
+        self.delivered = core.Mass(100_000, "weighed", "receiving-scale")
+        self.outputs = (("scrap", core.Mass(60_000, "weighed", "scrap-scale")), ("box", None))
+
+    def receive(self):
+        return self.ledger.confirm_receipt("receipt-1", "pallet", self.ordered, self.delivered, actor="warehouse", at=AT)
+
+    def test_receipt_and_split_are_atomic_and_replay_safe_across_restart(self):
+        first = self.receive()
+        self.assertEqual(first, self.receive())
+        before = self.store.path.read_bytes()
+        preview, revision = self.ledger.preview_split("pallet", self.outputs, actor="warehouse", at=AT)
+        self.assertEqual(40_000, dict(preview.outputs)["box"].grams)
+        self.assertEqual(before, self.store.path.read_bytes(), "a preview must not book data")
+        event = self.ledger.confirm_split("positive-split", "pallet", self.outputs,
+                                          actor="warehouse", at=AT, expected=revision)
+        reopened = movements.LotMovementLog(JsonFixture(self.store.directory))
+        self.assertEqual(event, reopened.confirm_split("positive-split", "pallet", self.outputs,
+                                                        actor="warehouse", at=AT, expected=revision))
+        self.assertEqual(("pallet",), reopened.lineage("box", upstream=True))
+        self.assertEqual(("box", "scrap"), reopened.lineage("pallet"))
+        self.assertEqual([{"location_id": "shelf-1"}], self.store._read()["locations"])
+
+    def test_measurement_preserves_original_rest_and_shows_difference(self):
+        self.receive()
+        _, revision = self.ledger.preview_split("pallet", self.outputs, actor="warehouse", at=AT)
+        self.ledger.confirm_split("split-1", "pallet", self.outputs, actor="warehouse", at=AT, expected=revision)
+        result = self.ledger.confirm_measurement("weigh-1", "box", core.Mass(38_500, "weighed", "later-scale"),
+                                                 actor="checker", at=AT, expected_reference="box")
+        self.assertEqual(-1500, result["difference_grams"])
+        state = self.store._read()["lot_provenance"]
+        self.assertEqual("calculated", state["events"]["split-1"]["outputs"]["box"]["provenance"])
+        self.assertEqual("weighed", state["lots"]["box"]["mass"]["provenance"])
+
+    def test_two_confirmations_cannot_both_consume_the_same_input(self):
+        self.receive()
+        _, revision = self.ledger.preview_split("pallet", self.outputs, actor="warehouse", at=AT)
+        start = Barrier(2)
+
+        def post(event_id):
+            start.wait(timeout=5)
+            adapter = movements.LotMovementLog(JsonFixture(self.store.directory))
+            try:
+                adapter.confirm_split(event_id, "pallet", self.outputs, actor="warehouse", at=AT, expected=revision)
+                return True
+            except ValueError:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual([False, True], sorted(pool.map(post, ("split-A", "split-B"))))
+        self.assertEqual(2, len(self.store._read()["lot_provenance"]["events"]))
+
+    def test_unreviewed_or_out_of_tolerance_change_remains_unbooked(self):
+        self.receive()
+        proposed = (("one", core.Mass(80_000, "weighed", "scale-2")),)
+        preview, rev = self.ledger.preview_split("pallet", proposed, actor="warehouse", at=AT)
+        self.assertEqual("review", preview.status)
+        with self.assertRaisesRegex(ValueError, "requires separate review"):
+            self.ledger.confirm_split("not-ok", "pallet", proposed, actor="warehouse", at=AT, expected=rev)
+        with self.assertRaisesRegex(ValueError, "preview"):
+            self.ledger.confirm_split("not-reviewed", "pallet", self.outputs, actor="warehouse", at=AT, expected=rev)
+        self.assertEqual({"receipt-1"}, set(self.store._read()["lot_provenance"]["events"]))

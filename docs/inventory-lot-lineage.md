@@ -11,3 +11,13 @@ Dieser Baustein berechnet eine Vorschau. Er erstellt noch keine Bewegungsbuchung
 ```sh
 python -m unittest discover -s tests -p test_lot_mass_balance.py -v
 ```
+
+## Internes Vorgangsprotokoll
+
+`LotMovementLog` nimmt bestätigte Wareneingänge, Ganzlos-Teilungen und spätere Wiegungen unter dem vorhandenen Schreiblock des LibraryStore an. Die Einträge liegen im bestehenden Lagerzustand; Artikel- und Standortzuordnungen bleiben unangetastet. Eine frische Vorschau bindet Akteur, Ausgangslos, Eingaben und Toleranz an den späteren Schreibvorgang. Ein wiederholter identischer Vorgang verwendet denselben Eintrag; dieselbe Kennung mit anderen Daten ist ein Konflikt. Dasselbe Ausgangslos kann nicht parallel zweimal aufgeteilt werden. Bei offenem oder unzulässigem Ergebnis bucht der Baustein nicht. Die 40-kg-Berechnung bleibt im Teilungseintrag stehen, selbst wenn eine spätere Wiegung z. B. 38,5 kg ergibt.
+
+Keine Routen oder automatischen Bestandsbuchungen freigeschaltet. Für die spätere Anwendung müssen Berechtigung und bestätigte Ereignisse an bestehenden Wareneingangs-/Lagerworkflows angebunden werden. Bestehende Belege bleiben in ihren jeweiligen Modulen.
+
+```sh
+python -m unittest discover -s tests -p 'test_lot_*.py' -v
+```

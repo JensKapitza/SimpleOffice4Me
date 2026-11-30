@@ -1,0 +1,187 @@
+"""Append-only lot provenance overlay in the shared LibraryStore transaction.
+
+Only internal confirmed, authorized workflows may call this adapter. It stores
+lot evidence, not a second physical inventory, and exposes no web endpoints.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import datetime, timezone
+import hashlib
+import json
+
+from ..file_lock import exclusive_file_lock
+from .lot_mass_balance import Mass, _lot_ref, receipt_variance, reconcile_split, related_lots
+
+
+def _digest(value):
+    canonical = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _utc(at):
+    if not isinstance(at, datetime) or at.utcoffset() is None:
+        raise ValueError("A timezone-aware timestamp is required")
+    return at.astimezone(timezone.utc).isoformat()
+
+
+def _actor(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 160:
+        raise ValueError("An accountable actor is required")
+    return value
+
+
+def _ledger(state):
+    ledger = state.get("lot_provenance", {"events": {}, "lots": {}, "edges": []})
+    if not isinstance(ledger, dict) or not all(isinstance(ledger.get(k), t)
+                                             for k, t in (("events", dict), ("lots", dict), ("edges", list))):
+        raise ValueError("Invalid lot provenance ledger")
+    return ledger
+
+
+def _existing(ledger, event_id, digest):
+    existing = ledger["events"].get(event_id)
+    if existing is not None and existing.get("fingerprint") != digest:
+        raise ValueError("Event ID was already used for a different booking")
+    return existing
+
+
+def _make_mass(value):
+    return Mass(value["grams"], value["provenance"], value["reference"],
+                tuple(value.get("inputs", ())), value.get("formula", ""))
+
+
+def _mass_record(mass):
+    result = asdict(mass)
+    result["inputs"] = list(result["inputs"])
+    return result
+
+
+class LotMovementLog:
+    """Records receipt and whole-lot split evidence under the existing lock."""
+
+    def __init__(self, library_store):
+        self.store = library_store
+
+    def _transaction(self, operation):
+        self.store.directory.mkdir(parents=True, exist_ok=True)
+        with exclusive_file_lock(self.store.lock_path):
+            state = self.store._read()
+            ledger = _ledger(state)
+            record, changed = operation(ledger)
+            if changed:
+                state["lot_provenance"] = ledger
+                self.store._write(state)
+            return record
+
+    def confirm_receipt(self, event_id, lot_id, ordered, delivered, *, actor, at, tolerance_basis_points=400):
+        timestamp = _utc(at)
+        event_id, lot_id = _lot_ref(event_id), _lot_ref(lot_id)
+        actor = _actor(actor)
+        if delivered.grams <= 0 or delivered.provenance == "calculated":
+            raise ValueError("A positive receipt needs independently recorded evidence")
+        variance = receipt_variance(ordered, delivered, tolerance_basis_points=tolerance_basis_points)
+        signature = _digest(["receipt", lot_id, actor, _mass_record(ordered), _mass_record(delivered), tolerance_basis_points])
+
+        def operation(ledger):
+            prior = _existing(ledger, event_id, signature)
+            if prior is not None:
+                return prior, False
+            if lot_id in ledger["lots"]:
+                raise ValueError("Lot already exists")
+            entry = {"event_id": event_id, "kind": "receipt", "actor": actor, "at": timestamp,
+                     "fingerprint": signature, "lot_id": lot_id, "mass": _mass_record(delivered),
+                     "order": _mass_record(ordered), "variance": asdict(variance)}
+            ledger["events"][event_id] = entry
+            ledger["lots"][lot_id] = {"created_by_event": event_id, "mass": _mass_record(delivered), "spent_by": None}
+            return entry, True
+
+        return self._transaction(operation)
+
+    def preview_split(self, source, outputs, *, actor, at, tolerance_basis_points=400):
+        ledger = _ledger(self.store._read())
+        return self._split(ledger, source, tuple(outputs), actor=actor, at=at, tolerance_basis_points=tolerance_basis_points)
+
+    @staticmethod
+    def _split(ledger, source, outputs, *, actor, at, tolerance_basis_points):
+        lot = ledger["lots"].get(_lot_ref(source))
+        if not lot or lot["spent_by"]:
+            raise ValueError("Source lot is missing or already split")
+        if any(out_id in ledger["lots"] for out_id, _ in outputs):
+            raise ValueError("An output lot already exists")
+        try:
+            received = _make_mass(lot["mass"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Source lot mass is not readable") from exc
+        preview = reconcile_split(source, received, outputs, actor=actor, at=at,
+                                  tolerance_basis_points=tolerance_basis_points)
+        # Bind the reviewed source state and exact inputs, independent of display time.
+        revision = _digest([source, lot, [[key, _mass_record(item) if item else None] for key, item in outputs],
+                            actor, tolerance_basis_points])
+        return preview, revision
+
+    def confirm_split(self, event_id, source, outputs, *, actor, at, expected, tolerance_basis_points=400):
+        timestamp = _utc(at)
+        event_id, source, actor = _lot_ref(event_id), _lot_ref(source), _actor(actor)
+        pairs = tuple(outputs)
+        signature = _digest(["split", source, [[key, _mass_record(item) if item else None] for key, item in pairs],
+                             actor, expected, tolerance_basis_points])
+
+        def operation(ledger):
+            prior = _existing(ledger, event_id, signature)
+            if prior is not None:
+                return prior, False
+            preview, revision = self._split(ledger, source, pairs, actor=actor, at=at,
+                                            tolerance_basis_points=tolerance_basis_points)
+            if revision != expected:
+                raise ValueError("Reviewed lot inputs changed; preview the split again")
+            if preview.status not in {"within_tolerance", "calculated_pending_measurement"}:
+                raise ValueError("Incomplete or out-of-tolerance split requires separate review")
+            created = {key: _mass_record(value) for key, value in preview.outputs}
+            entry = {"event_id": event_id, "kind": "split", "actor": actor, "at": timestamp,
+                     "fingerprint": signature, "source": source, "outputs": created,
+                     "status": preview.status, "difference_grams": preview.difference_grams,
+                     "within_tolerance": preview.within_tolerance}
+            ledger["events"][event_id] = entry
+            ledger["lots"][source]["spent_by"] = event_id
+            for key, value in created.items():
+                ledger["lots"][key] = {"created_by_event": event_id, "mass": value, "spent_by": None}
+                ledger["edges"].append([source, key])
+            return entry, True
+
+        return self._transaction(operation)
+
+    def confirm_measurement(self, event_id, lot_id, measured, *, actor, at, expected_reference):
+        """Post a new measurement, preserving the original calculation event."""
+        timestamp = _utc(at)
+        event_id, lot_id, actor = _lot_ref(event_id), _lot_ref(lot_id), _actor(actor)
+        if measured.provenance != "weighed" or measured.reference == expected_reference:
+            raise ValueError("A separate weighing observation is required")
+        signature = _digest(["measurement", lot_id, actor, _mass_record(measured), expected_reference])
+
+        def operation(ledger):
+            prior = _existing(ledger, event_id, signature)
+            if prior is not None:
+                return prior, False
+            lot = ledger["lots"].get(lot_id)
+            if not lot or lot["spent_by"]:
+                raise ValueError("Source lot is missing or already split")
+            before = lot["mass"]
+            if before["reference"] != expected_reference:
+                raise ValueError("Lot mass changed before the measurement was confirmed")
+            entry = {"event_id": event_id, "kind": "measurement", "actor": actor,
+                     "at": timestamp, "fingerprint": signature, "lot_id": lot_id,
+                     "previous": before, "mass": _mass_record(measured),
+                     "difference_grams": measured.grams - before["grams"]}
+            ledger["events"][event_id] = entry
+            lot["mass"] = entry["mass"]
+            return entry, True
+
+        return self._transaction(operation)
+
+    def lineage(self, lot_id, *, upstream=False):
+        ledger = _ledger(self.store._read())
+        if _lot_ref(lot_id) not in ledger["lots"]:
+            raise ValueError("Unknown lot")
+        return related_lots(ledger["edges"], lot_id, upstream=upstream)
