@@ -70,6 +70,24 @@ class LocationCodeHttpTests(PublicHttpTestCase):
         self.assertIn("nur historisch", page.get_data(as_text=True))
         self.assertEqual("inactive", self.store.resolve_location_code(shelf["code"])["status"])
 
+    def test_resolver_never_guesses_from_a_shared_or_inactive_barcode(self):
+        endpoint = "/library/locations/resolve"
+        target = self.target["location_id"]
+        old = self.original["location_id"]
+        self.assertEqual(old, self.client.get(endpoint, query_string={"code": "old-123"}).get_json()["location"]["location_id"])
+        self.assertEqual(303, self.confirm(self.token(self.review("add", target))).status_code)
+        both = self.client.get(endpoint, query_string={"code": "old-123"})
+        self.assertEqual(409, both.status_code)
+        self.assertEqual("shared", both.get_json()["status"])
+        self.assertFalse(both.get_json()["found"])
+        self.assertEqual({old, target}, {row["location_id"] for row in both.get_json()["choices"]})
+        for location in (old, target):
+            self.assertEqual(303, self.confirm(self.token(self.review("deactivate", location))).status_code)
+        inactive = self.client.get(endpoint, query_string={"code": "old-123"})
+        self.assertEqual(409, inactive.status_code)
+        self.assertEqual({"code": "OLD-123", "found": False, "status": "inactive", "choices": []}, inactive.get_json())
+        self.assertEqual(old, self.client.get(endpoint, query_string={"code": old}).get_json()["location"]["location_id"])
+
     def test_non_admin_and_stale_review_do_not_change_store(self):
         self._register(self.client, "viewer")
         viewer = app.test_client()

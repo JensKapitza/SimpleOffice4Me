@@ -314,14 +314,9 @@ def create_location():
 @bp.get("/locations/resolve")
 @login_required
 def resolve_location():
-    row = _store().find_location(request.args.get("code", ""))
-    if row is None:
-        return jsonify({"found": False}), 404
-    return jsonify({
-        "found": True,
-        "location": row,
-        "path": _store().location_path(row["location_id"]),
-    })
+    from .location_code_routes import scan_location_result
+
+    return scan_location_result(_store(), request.args.get("code", ""))
 
 
 @bp.get("/find")

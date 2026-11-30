@@ -1,6 +1,6 @@
 """Location-code review and confirmation within the shared library inventory."""
 
-from flask import abort, current_app, g, make_response, redirect, render_template, request, url_for
+from flask import abort, current_app, g, jsonify, make_response, redirect, render_template, request, url_for
 from itsdangerous import BadData, URLSafeTimedSerializer
 
 from ..auth import login_required
@@ -129,3 +129,20 @@ def confirm_location_code():
     except ValueError as exc:
         return _screen(proposal["code"], error=str(exc), status=409)
     return redirect(url_for("library.location_codes", code=proposal["code"]), code=303)
+
+
+def scan_location_result(store, value):
+    resolution = store.resolve_location_code(value)
+    status = resolution["status"]
+    if status in {"shared", "inactive"}:
+        choices = [{"location_id": key, "path": store.location_path(key)}
+                   for key in resolution["active"]]
+        response = jsonify(found=False, status=status, code=resolution["code"], choices=choices)
+        response.status_code = 409
+    else:
+        row = store.find_location(value)
+        response = (jsonify(found=True, status="single", location=row, path=store.location_path(row["location_id"]))
+                    if row else jsonify(found=False, status="unknown", choices=[]))
+        response.status_code = 200 if row else 404
+    response.headers["Cache-Control"] = "private, no-store"
+    return response

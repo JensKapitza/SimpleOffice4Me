@@ -109,11 +109,12 @@
       </div>
       <div class="row g-2 align-items-end">
         <div class="col-md-6"><label class="form-label" for="bulk-location">Aktives Regal</label><select class="form-select form-select-lg" id="bulk-location"><option value="">– Regal auswählen –</option>{% for location in locations %}<option value="{{ location.location_id }}" data-code="{{ location.code }}" {% if selected_location == location.location_id %}selected{% endif %}>{{ location.name }} · {{ location.code }}</option>{% endfor %}</select></div>
-        <div class="col-md-4"><label class="form-label" for="location-scan-code">Regalcode scannen</label><input class="form-control form-control-lg" id="location-scan-code" autocomplete="off" placeholder="LIB-L…"></div>
+        <div class="col-md-4"><label class="form-label" for="location-scan-code">Regalcode scannen</label><input class="form-control form-control-lg" id="location-scan-code" data-resolve-url="{{ url_for('library.resolve_location') }}" autocomplete="off" placeholder="LIB-L…"></div>
         <div class="col-md-2 d-grid"><button type="button" class="btn btn-outline-primary btn-lg" data-scan-target="location-scan-code"><i class="fa-solid fa-camera" aria-hidden="true"></i><span class="visually-hidden">Regalcode scannen</span></button></div>
         <div class="col-md-9"><label class="form-label" for="bulk-book-code">Nächstes Buch</label><input class="form-control form-control-lg" id="bulk-book-code" autocomplete="off" inputmode="text" placeholder="ISBN/Barcode scannen"></div>
         <div class="col-md-3 d-grid"><button type="button" class="btn btn-primary btn-lg" id="bulk-scan-book">Scannen</button></div>
       </div>
+      <div id="bulk-location-choices" class="mt-2" role="group" aria-label="Mögliche Lagerorte" hidden></div>
       <div class="d-flex flex-wrap gap-2 mt-2"><button type="button" class="btn btn-outline-primary" data-scan-target="bulk-book-code"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Kamera starten</button><span class="small text-secondary align-self-center">USB-/Bluetooth-Barcodescanner können einfach in das Feld schreiben und Enter senden.</span></div>
       <div class="border rounded p-3 mt-3" id="ocr-page-tools">
         <h2 class="h6">Buchseite für OCR vorbereiten</h2>
@@ -482,21 +483,6 @@
     target.className = 'list-group mt-3';
   });
 
-  const locationCode = document.getElementById('location-scan-code');
-  const resolveLocation = async () => {
-    const code = locationCode.value.trim(); if (!code) return;
-    const response = await fetch({{ url_for('library.resolve_location')|tojson }} + '?code=' + encodeURIComponent(code), {headers:{'Accept':'application/json'}});
-    const data = await response.json();
-    const status = document.getElementById('bulk-status');
-    if (data.found) {
-      selected.value = data.location.location_id;
-      localStorage.setItem('simpleoffice-library-location', selected.value);
-      status.replaceChildren(safeDom.alertNode(`Aktives Regal: ${data.path ?? ''} · ${data.location?.code ?? ''}`, 'alert alert-success py-2'));
-    } else status.replaceChildren(safeDom.alertNode('Regalcode nicht gefunden.'));
-  };
-  locationCode?.addEventListener('change', resolveLocation);
-  locationCode?.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); resolveLocation(); } });
-
   const assignBook = async () => {
     const code = bookInput.value.trim(); const locationId = selected.value;
     const status = document.getElementById('bulk-status');
@@ -718,4 +704,5 @@
 })();
 </script>
 <script defer src="{{ url_for('static', filename='js/library-inline-copies.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/library-location-choice.js') }}"></script>
 {% endblock %}

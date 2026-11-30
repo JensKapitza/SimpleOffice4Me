@@ -12,6 +12,7 @@ except ImportError:
 from werkzeug.serving import make_server
 
 from app import app
+from app.library.store import LibraryStore
 from app.object_store import ObjectStore
 from tests.http_api_fixture import PublicHttpTestCase
 
@@ -101,6 +102,51 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
                 expect(panel.locator("[data-copy-status]")).to_have_text("2 Exemplare")
                 self.assertEqual([origin + expected_url], started)
                 expect(page.locator("#books input[name='object_id']").first).to_be_visible()
+            finally:
+                browser.close()
+
+    def test_scanning_shared_location_requires_explicit_choice_then_clears_old_selection(self):
+        if sync_playwright is None:
+            self.fail("Work inventory gate requires Playwright")
+        store = LibraryStore(app.config["DOCUMENT_ROOT"])
+        first = store.create_location("Regal Rot", "owner", code="SHARED-2026")
+        second = store.create_location("Regal Blau", "owner")
+        review = store.plan_location_code_change("SHARED-2026", "add", second["location_id"], "owner")
+        store.apply_location_code_change("SHARED-2026", "add", second["location_id"], "owner", expected=review["revision"])
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 900}, service_workers="block")
+                page.goto(origin + "/auth/login")
+                username = page.locator('input[name="username"]')
+                username.fill("owner")
+                page.locator('input[name="password"]').fill("test-only-api-password")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+                page.goto(origin + "/library?location=" + first["location_id"] + "#bulk-scan")
+                writes = []
+                page.on("request", lambda request: writes.append(request.url) if request.method == "POST" else None)
+                selected = page.locator("#bulk-location")
+                entry = page.locator("#location-scan-code")
+                group = page.locator("#bulk-location-choices")
+                expect(selected).to_have_value(first["location_id"])
+                entry.fill("SHARED-2026")
+                entry.press("Enter")
+                expect(group.get_by_role("button", name="Regal Rot")).to_be_visible()
+                expect(selected).to_have_value("")
+                group.get_by_role("button", name="Regal Blau").click()
+                expect(selected).to_have_value(second["location_id"])
+                expect(group).to_be_hidden()
+                for target in (first, second):
+                    proposal = store.plan_location_code_change("SHARED-2026", "deactivate", target["location_id"], "owner")
+                    store.apply_location_code_change("SHARED-2026", "deactivate", target["location_id"], "owner", expected=proposal["revision"])
+                entry.fill("")
+                entry.fill("SHARED-2026")
+                entry.press("Enter")
+                expect(page.locator("#bulk-status")).to_contain_text("Code ist inaktiv")
+                expect(selected).to_have_value("")
+                expect(group).to_be_hidden()
+                self.assertEqual([], writes)
             finally:
                 browser.close()
 
