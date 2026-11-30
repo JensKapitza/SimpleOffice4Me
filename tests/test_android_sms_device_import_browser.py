@@ -195,14 +195,14 @@ class AndroidDeviceSmsBrowserTests(PublicHttpTestCase):
 
                 # Capture only the native response timeout; keep real DOM events
                 # and the local archive route without waiting two minutes.
-                page.add_init_script("""() => {
+                page.add_init_script("""(() => {
                     const later = window.setTimeout.bind(window);
                     window.setTimeout = (callback, delay, ...args) => {
                         if (delay !== 120000) return later(callback, delay, ...args);
                         window.expireSmsImport = callback;
                         return later(callback, delay, ...args);
                     };
-                }""")
+                })();""")
                 page.goto(origin + "/communication/sms")
                 page.evaluate("""() => {
                     const channel = new MessageChannel();
@@ -212,7 +212,9 @@ class AndroidDeviceSmsBrowserTests(PublicHttpTestCase):
                     window.postMessage('simpleoffice:sms-device-import', location.origin, [channel.port2]);
                 }""")
                 button.click()
-                page.wait_for_function("() => window.oldSmsRequests.length === 1")
+                page.wait_for_function(
+                    "() => window.oldSmsRequests.length === 1 && typeof window.expireSmsImport === 'function'"
+                )
                 page.evaluate("() => window.expireSmsImport()")
                 expect(status).to_contain_text("did not respond in time")
                 expect(button).to_be_disabled()
