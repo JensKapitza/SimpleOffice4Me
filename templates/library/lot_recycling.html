@@ -1,0 +1,53 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">Verwertungsnachweis</h1>
+  {% if item %}<p><strong>{{ item.name }}</strong></p>{% endif %}
+  <p>Dokumentiert eine bestätigte Abgabe an einen Verwerter. Bestand, Rechnungen und Zahlungen bleiben unverändert.</p>
+  {% if error %}
+    <p class="alert alert-danger" role="alert">{{ error }}</p>
+  {% elif recorded %}
+    {% if current %}<p>Abgabe dokumentiert: {{ current[0] }} · {{ current[1] }}.</p>
+       <p>Bestätigt: {{ receipt.at }} · {{ receipt.actor }}</p>
+    {% else %}<p>Ein früherer Nachweis ist vorhanden, aber die Quelle ist nicht mehr zugänglich oder hat sich geändert.</p>{% endif %}
+  {% elif token %}
+    <p>Vorschau, noch nicht gespeichert: {{ preview[0] }} · {{ preview[1] }}</p>
+    <form method="post" action="{{ url_for('library.lot_recycling_confirm') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="confirmation" value="{{ token }}">
+      <button type="submit" class="btn btn-primary">Abgabe dokumentieren</button>
+      <a class="btn btn-link" href="{{ url_for('library.lot_recycling', lot=lot) }}">Abbrechen</a>
+    </form>
+  {% else %}
+    <form method="get" action="{{ url_for('library.lot_recycling') }}" class="mb-3">
+      <input type="hidden" name="lot" value="{{ lot }}">
+      <label class="form-label" for="recycler-find">Kontakt suchen</label>
+      <input class="form-control mb-2" id="recycler-find" name="q" maxlength="96" value="{{ query }}">
+      <button class="btn btn-outline-secondary" type="submit">Suchen</button>
+    </form>
+    {% if not docs %}
+      <p>Verknüpfe zuerst einen vorhandenen Beleg mit dem <a href="{{ url_for('documents.object_detail', object_id=lot) }}">Inventarobjekt</a>.</p>
+    {% elif not contacts %}
+      <p>Keine passenden, verwaltbaren Kontakte gefunden.</p>
+    {% else %}
+      <form method="post" action="{{ url_for('library.lot_recycling_review') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="lot" value="{{ lot }}">
+        <label class="form-label" for="recycler-id">Verwerter aus den Kontakten</label>
+        <select class="form-select mb-2" id="recycler-id" name="contact" required>
+          <option value="">Bitte auswählen</option>
+          {% for id, label in contacts %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+        </select>
+        <label class="form-label" for="recycler-document">Vorhandener, verknüpfter Abgabebeleg</label>
+        <select class="form-select mb-2" id="recycler-document" name="document" required>
+          <option value="">Bitte auswählen</option>
+          {% for id, label in docs %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+        </select>
+        <button class="btn btn-outline-primary" type="submit">Abgabe prüfen</button>
+      </form>
+    {% endif %}
+  {% endif %}
+  <p class="mt-3"><a href="{{ url_for('library.lot_movements', lot=lot) if lot else url_for('library.lot_movements') }}">Zurück zur Charge</a></p>
+</main>
+{% endblock %}

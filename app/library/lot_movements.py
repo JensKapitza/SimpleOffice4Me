@@ -209,6 +209,32 @@ class LotMovementLog:
 
         return self._transaction(operation)
 
+    def record_recycling_receipt(self, event_id, lot_id, contact_id, document_id, digest, *,
+                                 actor, at, expected_reference):
+        """Attach evidence of transfer; do not book disposal, cash or an invoice."""
+        timestamp = _utc(at)
+        event_id, lot_id, contact_id, document_id = map(_lot_ref, (event_id, lot_id, contact_id, document_id))
+        actor = _actor(actor)
+        signature = _digest([lot_id, contact_id, document_id, digest, actor, expected_reference])
+
+        def operation(ledger, _state):
+            prior = _existing(ledger, event_id, signature)
+            if prior is not None:
+                return prior, False
+            lot = ledger["lots"].get(lot_id)
+            if not lot or lot["spent_by"] or lot["mass"]["reference"] != expected_reference:
+                raise ValueError("Lot changed since review")
+            if lot.get("recycling_receipt_id"):
+                raise ValueError("Recycling receipt already recorded")
+            record = {"event_id": event_id, "kind": "recycling-receipt", "fingerprint": signature,
+                      "actor": actor, "at": timestamp, "lot_id": lot_id, "contact_id": contact_id,
+                      "document_id": document_id, "document_sha256": digest, "mass": lot["mass"]}
+            ledger["events"][event_id] = record
+            lot["recycling_receipt_id"] = event_id
+            return record, True
+
+        return self._transaction(operation)
+
     def confirm_handling(self, event_id, lot_id, target_location, *, actor, at, expected_location):
         """Repack or unpack an existing lot without changing its origin or mass."""
         timestamp = _utc(at)
@@ -274,6 +300,7 @@ class LotMovementLog:
             "creation": ledger["events"][row["created_by_event"]],
             "measurements": measurements,
             "assigned_location": _assignment_location(state, state.get("assignments", {}).get(lot_id)),
+            "recycling_receipt": ledger["events"].get(row.get("recycling_receipt_id")),
             "location_events": [ledger["events"][ref] for ref in row.get("location_event_ids", [])],
             "upstream": related_lots(ledger["edges"], lot_id, upstream=True),
             "downstream": related_lots(ledger["edges"], lot_id),

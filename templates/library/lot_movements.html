@@ -33,6 +33,9 @@
         {% if found.downstream %}<ul>{% for child in found.downstream %}<li><a href="{{ url_for('library.lot_movements', lot=child) }}">Ausgang: {{ child }}</a></li>{% endfor %}</ul>{% endif %}
       </details>
       <p class="mb-1">Aktueller Lagerort: <strong>{{ location_name(found.assigned_location) }}</strong></p>
+      {% if found.recycling_receipt or not found.spent %}
+        <p><a href="{{ url_for('library.lot_recycling', lot=lot_id) }}">{{ 'Verwertungsnachweis ansehen' if found.recycling_receipt else 'Abgabe an Verwerter dokumentieren' }}</a></p>
+      {% endif %}
       {% if found.location_events %}
         <details class="mt-2" id="lot-location-history">
           <summary>Lagerbewegungen ({{ found.location_events|length }})</summary>
