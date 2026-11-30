@@ -39,7 +39,8 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
             self.fail("Work inventory gate requires Playwright")
         store = ObjectStore(app.config["DOCUMENT_ROOT"])
         store.create({"name": "Screw stock", "type": "consumable", "quantity": "2", "min_stock": "5"}, "owner")
-        store.create({"name": "Editing licence", "type": "Lizenz", "description": "Local example", "location": "Box A"}, "owner")
+        store.create({"name": "Editing licence", "type": "Lizenz", "description": "Local example", "location": "Box A",
+                      "fields": {"Seats": "2,5"}}, "owner")
         for idx in range(1, 9):
             store.create({"name": f"Z Shortage {idx:02}", "type": "consumable", "quantity": "1",
                           "min_stock": "5"}, "owner")
@@ -105,6 +106,17 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
                 expect(row).not_to_have_attribute("open", "")
                 page.reload()
                 expect(row).not_to_have_attribute("open", "")
+                property_select = main.locator('select[name="property"]')
+                property_select.locator("xpath=ancestor::details[1]").locator("summary").click()
+                property_select.select_option("Seats")
+                main.locator('select[name="property_kind"]').select_option("number")
+                main.locator('select[name="sort"]').select_option("custom_property")
+                main.locator('input[name="property_match"]').fill("2.50")
+                filters = property_select.locator("xpath=ancestor::form")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    filters.locator('button[type="submit"]').click()
+                expect(main.get_by_role("columnheader", name="Seats")).to_be_visible()
+                expect(main.get_by_role("cell", name="2,5")).to_be_visible()
             form = page.locator("#new-object-form")
             expect(form.locator('[name="type"]')).to_have_value("Software")
             form.locator('[name="name"]').fill(name)

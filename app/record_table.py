@@ -1,5 +1,6 @@
 """Read-only sorting and filtering for server-rendered expandable record tables."""
 
+from .object_table_properties import FIELD_COLUMN, apply_property, property_context
 
 
 def select_records(records, args, columns, *, default_sort, filters=()):
@@ -38,8 +39,14 @@ def object_table_context(records, args, *, english):
         records, args, columns, default_sort="name", filters=("type", "status", "location")
     )
     visible = set(args.getlist("column")) if args.get("columns_set") == "1" else {"type", "status", "location"}
+    custom = property_context(records, args, selected_type=selected["type"])
+    custom_sort = bool(custom["field"] and args.get("sort") == FIELD_COLUMN)
+    rows = apply_property(rows, custom, sort=custom_sort, descending=descending)
+    visible_columns = [column for column in columns if column[0] == "name" or column[0] in visible]
+    if custom["field"]:
+        visible_columns.append((FIELD_COLUMN, custom["field"]))
     return {
         "objects": rows, "table_view": True, "table_columns": columns, "table_visible": visible,
-        "table_visible_columns": [column for column in columns if column[0] == "name" or column[0] in visible],
-        "table_filters": selected, "table_options": options, "table_sort": sort, "table_desc": descending,
+        "table_visible_columns": visible_columns, "table_property": custom,
+        "table_filters": selected, "table_options": options, "table_sort": FIELD_COLUMN if custom_sort else sort, "table_desc": descending,
     }

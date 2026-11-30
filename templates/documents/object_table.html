@@ -28,13 +28,38 @@
     </label>
     {% endfor %}
     <label>{{ 'Sort by' if en else 'Sortieren nach' }}
-      <select class="form-select" name="sort">{% for key, label in table_columns %}<option value="{{ key }}"{% if table_sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <select class="form-select" name="sort">{% for key, label in table_columns %}<option value="{{ key }}"{% if table_sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}{% if table_property.options %}<option value="custom_property"{% if table_sort == 'custom_property' %} selected{% endif %}>{{ 'Selected property' if en else 'Gewählte Eigenschaft' }}</option>{% endif %}</select>
     </label>
     <label>{{ 'Direction' if en else 'Reihenfolge' }}
       <select class="form-select" name="order"><option value="asc">{{ 'Ascending' if en else 'Aufsteigend' }}</option><option value="desc"{% if table_desc %} selected{% endif %}>{{ 'Descending' if en else 'Absteigend' }}</option></select>
     </label>
     <button class="btn btn-outline-primary" type="submit">{{ 'Apply' if en else 'Anwenden' }}</button>
   </div>
+  {% if table_property.options %}
+  <details class="mt-3"{% if table_property.field %} open{% endif %}>
+    <summary>{{ 'Own property as column' if en else 'Eigene Eigenschaft als Spalte' }}</summary>
+    <div class="d-flex flex-wrap gap-3 mt-2">
+      <label>{{ 'Property' if en else 'Eigenschaft' }}
+        <select class="form-select" name="property">
+          <option value="">{{ 'None' if en else 'Keine' }}</option>
+          {% for name in table_property.options %}<option value="{{ name }}"{% if table_property.field == name %} selected{% endif %}>{{ name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>{{ 'Compare as' if en else 'Vergleichen als' }}
+        <select class="form-select" name="property_kind">
+          <option value="text"{% if table_property.kind == 'text' %} selected{% endif %}>Text</option>
+          <option value="number"{% if table_property.kind == 'number' %} selected{% endif %}>{{ 'Number' if en else 'Zahl' }}</option>
+          <option value="date"{% if table_property.kind == 'date' %} selected{% endif %}>{{ 'Date (YYYY-MM-DD)' if en else 'Datum (JJJJ-MM-TT)' }}</option>
+        </select>
+      </label>
+      <label>{{ 'Exact value (optional)' if en else 'Genauer Wert (optional)' }}
+        <input class="form-control" name="property_match" value="{{ table_property.target }}" maxlength="120" autocomplete="off">
+      </label>
+    </div>
+    <p class="small text-secondary mt-2">{{ 'Uses existing object fields. Do not use confidential values in filters; they appear in the address.' if en else 'Verwendet vorhandene Objektfelder. Keine vertraulichen Werte filtern; Filterwerte stehen in der Adresse.' }}</p>
+    {% if table_property.invalid %}<p role="status" class="text-danger">{{ 'The value does not match the selected format.' if en else 'Der Wert passt nicht zum gewählten Format.' }}</p>{% endif %}
+  </details>
+  {% endif %}
   <details class="mt-3">
     <summary>{{ 'Visible columns' if en else 'Sichtbare Spalten' }}</summary>
     <input type="hidden" name="columns_set" value="1">

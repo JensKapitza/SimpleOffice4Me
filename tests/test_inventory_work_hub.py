@@ -62,6 +62,28 @@ class InventoryWorkHubTests(PublicHttpTestCase):
         self.assertIn(f'href="{OBJECTS}/{item["object_id"]}"', html)
         self.assertEqual(302, app.test_client().get(OBJECTS, query_string=params).status_code)
 
+    def test_table_property_is_opt_in_and_can_sort_or_filter_as_number(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        for name, value in (("Alpha", "10"), ("Bravo", "2,5"), ("Charlie", ""), ("Delta", "unknown")):
+            store.create({"name": name, "type": "Sensor", "fields": {"Messbereich": value, "Intern": "not listed"}},
+                         "owner")
+        base = {"view": "table", "type": "Sensor"}
+        normal = self.client.get(OBJECTS, query_string=base).get_data(as_text=True)
+        self.assertNotIn("<th scope=\"col\">Messbereich</th>", normal)
+        params = {**base, "property": "Messbereich", "property_kind": "number", "sort": "custom_property"}
+        expanded = self.client.get(OBJECTS, query_string=params).get_data(as_text=True)
+        self.assertIn("<th scope=\"col\">Messbereich</th>", expanded)
+        self.assertNotIn("not listed", expanded)
+        self.assertLess(expanded.index("<summary>Bravo"), expanded.index("<summary>Alpha"))
+        self.assertLess(expanded.index("<summary>Alpha"), expanded.index("<summary>Charlie"))
+        found = self.client.get(OBJECTS, query_string={**params, "property_match": "2.50"}).get_data(as_text=True)
+        self.assertIn("<summary>Bravo", found)
+        self.assertNotIn("<summary>Alpha", found)
+        invalid = self.client.get(OBJECTS, query_string={**params, "property_match": "NaN"}).get_data(as_text=True)
+        self.assertNotIn("<summary>Bravo", invalid)
+        self.assertIn('role="status" class="text-danger"', invalid)
+        self.assertEqual("2,5", store.objects("Bravo")[0]["fields"]["Messbereich"])
+
     def test_exact_type_aliases_do_not_match_descriptive_hardware(self):
         for value in ("Software", " Software-Lizenz ", "  software   licence ", "Lizenz"):
             self.assertTrue(is_software_type(value))
