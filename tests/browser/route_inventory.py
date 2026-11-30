@@ -55,6 +55,7 @@ NON_PAGE_ENDPOINTS = {
     "shopping.barcode_lookup",
     "vault.api_search",
 }
+
 NON_PAGE_RULE_SUFFIXES = (
     ".js",
     ".json",
