@@ -38,11 +38,11 @@ function response(bytes = wav(), type = 'audio/wav', status = 200) {
 
 function fixture({
   url = endpoint, ocrUrl, token = 'fixture-csrf', page = '4', hasAudio = true, playResults = [], pageCount,
-  epub = false,
+  epub = false, textUrl,
 } = {}) {
   const root = new Element();
   root.dataset = {
-    speechUrl: url, speechOcrUrl: ocrUrl, speechLoading: 'Lädt', speechPaused: 'Pausiert', speechPlaying: 'Liest',
+    speechUrl: url, speechOcrUrl: ocrUrl, speechOcrTextUrl: textUrl, speechLoading: 'Lädt', speechPaused: 'Pausiert', speechPlaying: 'Liest',
     speechOcrLoading: 'OCR lädt', speechOcrUnavailable: 'OCR fehlt', speechOcrNoText: 'OCR leer',
     speechOcrTimeout: 'OCR Zeitlimit', speechPdfTextUnavailable: 'PDF nicht lesbar',
     speechUnavailable: 'Nicht verfügbar', speechPauseLabel: 'Pause', speechResumeLabel: 'Weiter',
@@ -65,6 +65,12 @@ function fixture({
   root.closest = () => reader;
   const controls = Object.fromEntries(['start', 'pause', 'stop', 'status'].map(key => [key, new Element()]));
   if (ocrUrl !== undefined) controls.ocr = new Element();
+  if (textUrl !== undefined) {
+    for (const key of ['ocr-text', 'ocr-result', 'ocr-output', 'ocr-select']) controls[key] = new Element();
+    controls['ocr-result'].hidden = true;
+    controls['ocr-output'].select = () => { controls['ocr-output'].selected = true; };
+    controls['ocr-output'].focus = () => { controls['ocr-output'].focused = true; };
+  }
   if (pageCount !== undefined) {
     controls.continuous = new Element();
     controls.jump = new Element();
@@ -636,4 +642,37 @@ test('EPUB reads only the selected segment of a committed chapter, without prefe
   f.commitChapter(3, 0);
   assert.equal(f.start.disabled, true);
   assert.equal(f.part.textContent, 'Kein Text');
+});
+
+test('OCR text works without audio and clears on navigation or rotation', async () => {
+  const f = fixture({ocrUrl: ocrEndpoint, textUrl: '/reader/book/pdf/ocr-text', hasAudio: false});
+  assert.equal(f.start.disabled, true);
+  assert.equal(f['ocr-text'].disabled, false);
+  assert.equal(f.rotation.disabled, false);
+  f.rotation.value = '270';
+  const first = f['ocr-text'].fire('click');
+  assert.equal(f.requests[0].opts.headers.Accept, 'text/plain');
+  assert.deepEqual(JSON.parse(f.requests[0].opts.body), {page: 4, document_version: 'version-2', ocr_clockwise: 270});
+  f.requests.shift().resolve(response('<strong>First scan</strong>\nZweite Zeile', 'text/plain; charset=utf-8'));
+  await first;
+  assert.equal(f['ocr-result'].hidden, false);
+  assert.equal(f['ocr-output'].value, '<strong>First scan</strong>\nZweite Zeile');
+  assert.equal(f.audios.length, 0);
+  f['ocr-select'].fire('click');
+  assert.equal(f['ocr-output'].selected, true);
+  f.rotation.fire('change');
+  assert.equal(f['ocr-result'].hidden, true);
+  assert.equal(f['ocr-output'].value, '');
+  const late = f['ocr-text'].fire('click');
+  const req = f.requests.shift();
+  f.goTo(5);
+  assert.equal(req.opts.signal.aborted, true);
+  req.resolve(response('belongs to page 4', 'text/plain'));
+  await late;
+  assert.equal(f['ocr-result'].hidden, true);
+  assert.equal(f['ocr-output'].value, '');
+  const third = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response('<html>not text</html>', 'text/html'));
+  await third;
+  assert.equal(f['ocr-result'].hidden, true);
 });

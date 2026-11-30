@@ -17,7 +17,7 @@ from .document_store import DocumentStore
 from .epub_reader import EpubBook, MAX_EPUB_BYTES
 from .pdf_limits import MAX_PDF_BYTES
 from .private_read_aloud import (
-    ReadAloudError, private_audio_response, read_aloud_epub_request, read_aloud_error,
+    ReadAloudError, private_audio_response, private_ocr_text_response, read_aloud_epub_request, read_aloud_error,
     read_aloud_ocr_request, read_aloud_request,
 )
 from .reader_page_ocr import pdf_page_has_images, recognize_pdf_page, supplement_native_text
@@ -375,7 +375,14 @@ def read_aloud_ocr(document_id: str):
     return _read_aloud(document_id, allow_ocr=True)
 
 
-def _read_aloud(document_id: str, *, allow_ocr: bool):
+@bp.post("/<document_id>/pdf/ocr-text")
+@login_required
+def pdf_ocr_text(document_id: str):
+    """Show OCR for the selected page without audio or a saved derivative."""
+    return _read_aloud(document_id, allow_ocr=True, text_only=True)
+
+
+def _read_aloud(document_id: str, *, allow_ocr: bool, text_only: bool = False):
     _require_documents()
     try:
         document, suffix = _speech_document(document_id)
@@ -416,7 +423,8 @@ def _read_aloud(document_id: str, *, allow_ocr: bool):
                 raise ReadAloudError("invalid_page", 404)
             return sections[page - 1]
 
-        response = private_audio_response(load_text, language=g.language, allow_device_voice=True)
+        response = (private_ocr_text_response(load_text) if text_only else
+                    private_audio_response(load_text, language=g.language, allow_device_voice=True))
         if response.status_code == 200:
             current, _ = _speech_document(document_id)
             if version != reader_version(current):

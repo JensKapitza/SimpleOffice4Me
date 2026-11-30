@@ -8,6 +8,10 @@ auch in der OCR-Ausgabe gefunden wird. Für das Vorlesen muss weiterhin
 eine lokal verfügbare Stimme eingerichtet sein. Die Funktion **Bis zu fünf Seiten
 vorlesen** bleibt im Textmodus und stoppt an der ersten Seite ohne Textschicht.
 Bei weiteren Scanseiten muss **OCR und vorlesen** erneut gewählt werden.
+**Erkannten Text anzeigen** zeigt die erkannte Seite auch ohne installierte
+Stimme. Der Text lässt sich markieren und über die normale Auswahl kopieren.
+Die Vorschau wird nicht gespeichert und verschwindet beim Seitenwechsel,
+Drehen der OCR-Auswahl oder Verlassen der Ansicht.
 
 Die Erkennung verwendet die bereits eingebauten deutschen und englischen
 Tesseract-Modelle. Es wird kein PDF an einen Server gesendet. Die App
