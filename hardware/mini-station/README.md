@@ -98,3 +98,12 @@ Nutzerdaten außer der von dir gewählten Stationsbezeichnung. Das allgemeine
 CI-Abbild bleibt ohne Plan. Das Skript beschreibt keine SD-Karte; es montiert
 nur eine selbst angelegte temporäre Image-Datei. WLAN und Kopplung folgen
 separat.
+
+### USB-Leser vor dem Flashen prüfen
+
+Unter **Mini-Station vorbereiten** den vorhandenen USB-Leser an einem bereits
+laufenden Rechner im Tastaturmodus prüfen. Zuerst EAN-13, anschließend QR
+mit `BOX-YZ-07`. Bei 1D-Lesern denselben Code-128-Test wählen. Prüfe Y/Z,
+Bindestriche und das ausgegebene Abschlusszeichen. Das Feld speichert oder
+sendet nichts. Es prüft keine tatsächliche QR-Fähigkeit ohne Scan und macht
+keine Aussage über Treiber oder Verbindung am konkreten Pi.

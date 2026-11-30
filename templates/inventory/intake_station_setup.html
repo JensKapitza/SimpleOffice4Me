@@ -26,5 +26,32 @@
     <button type="submit" class="btn btn-primary align-self-start">{{ 'Download setup file' if en else 'Einrichtungsdatei herunterladen' }}</button>
   </form>
   <p>{{ 'This step does not write to the SD card, connect to Wi-Fi, or pair the station.' if en else 'Dieser Schritt beschreibt keine SD-Karte, verbindet kein WLAN und koppelt keine Station.' }}</p>
+  <section class="card card-body mt-4" data-usb-scanner-test aria-labelledby="scanner-test-heading"
+           data-expected-ean="9780140328721" data-expected-box="BOX-YZ-07"
+           data-match="{{ 'Exact match.' if en else 'Stimmt genau überein.' }}"
+           data-mismatch="{{ 'Different value. Check keyboard layout and scanner settings.' if en else 'Anderer Wert. Prüfe Tastaturlayout und Scanner-Einstellung.' }}"
+           data-empty="{{ 'No characters received.' if en else 'Keine Zeichen empfangen.' }}"
+           data-enter="{{ 'Suffix: Enter.' if en else 'Abschluss: Enter.' }}"
+           data-tab="{{ 'Suffix: Tab.' if en else 'Abschluss: Tab.' }}">
+    <h2 class="h4" id="scanner-test-heading">{{ 'Test a USB scanner before installation' if en else 'USB-Scanner vor der Installation testen' }}</h2>
+    <p>{{ 'Connect it to this computer in keyboard mode. Choose a label, place the cursor in the test field and scan. This does not save anything or submit the station form.' if en else 'Schließe ihn im Tastaturmodus an diesen Rechner an. Wähle ein Etikett, setze den Cursor ins Testfeld und scanne. Nichts wird gespeichert oder an das Einrichtungsformular gesendet.' }}</p>
+    <label for="scanner-label-type" class="form-label">{{ 'Test label' if en else 'Testetikett' }}</label>
+    <select id="scanner-label-type" class="form-select mb-2" data-usb-test-kind>
+      <option value="ean">EAN-13 · 9780140328721</option>
+      <option value="qr">QR · BOX-YZ-07</option>
+      <option value="code128">Code 128 · BOX-YZ-07</option>
+    </select>
+    {% for kind in ['ean', 'qr', 'code128'] %}
+    <figure data-usb-test-label="{{ kind }}"{% if kind != 'ean' %} hidden{% endif %}>
+      <img src="{{ url_for('inventory.intake_station_test_label', kind=kind) }}" class="img-fluid bg-white p-2" alt="{{ 'Synthetic scanner test label' if en else 'Synthetisches Etikett für den Scannertest' }} ({{ kind }})">
+    </figure>
+    {% endfor %}
+    <label for="scanner-test-input" class="form-label">{{ 'Received text' if en else 'Empfangener Text' }}</label>
+    <input id="scanner-test-input" class="form-control" maxlength="80" autocomplete="off" spellcheck="false" data-usb-test-input>
+    <button type="button" class="btn btn-outline-primary mt-2 align-self-start" data-usb-test-compare>{{ 'Compare' if en else 'Vergleichen' }}</button>
+    <p class="small mt-2 mb-0" role="status" data-usb-test-status></p>
+    <noscript><p>{{ 'Without JavaScript, compare the typed text to the label yourself.' if en else 'Ohne JavaScript kannst du den eingetippten Text selbst mit dem Etikett vergleichen.' }}</p></noscript>
+  </section>
 </main>
+<script defer src="{{ url_for('static', filename='js/inventory_station_scanner_test.js') }}"></script>
 {% endblock %}

@@ -157,6 +157,31 @@ def intake_station_setup():
     return reply
 
 
+@bp.get("/capture/intake/station-setup/test-label/<kind>")
+@login_required
+def intake_station_test_label(kind):
+    """Render fixed inert labels only; there is no user-supplied barcode payload."""
+    if kind == "qr":
+        from .federation_qr_image import render_qr_svg
+
+        output = render_qr_svg("BOX-YZ-07", size=200)
+    elif kind in {"ean", "code128"}:
+        from reportlab.graphics import renderSVG
+        from reportlab.graphics.barcode import createBarcodeDrawing
+
+        encoding, value = ("EAN13", "978014032872") if kind == "ean" else ("Code128", "BOX-YZ-07")
+        output = renderSVG.drawToString(createBarcodeDrawing(
+            encoding, value=value, barWidth=1.2, barHeight=52, humanReadable=True,
+        ))
+    else:
+        abort(404)
+    reply = make_response(output)
+    reply.mimetype = "image/svg+xml"
+    reply.headers["Cache-Control"] = "private, no-store"
+    reply.headers["X-Content-Type-Options"] = "nosniff"
+    return reply
+
+
 @bp.get("/capture/intake")
 @login_required
 def mixed_intake():
