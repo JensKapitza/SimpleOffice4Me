@@ -108,7 +108,8 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
         self.assertEqual(302, app.test_client().get(path).status_code)
         other = app.test_client()
         other_credentials = {"username": "not-invoice-owner", "password": "unrelated-browser-password"}
-        other.post("/auth/register", data=other_credentials)
+        approved = self.client.post("/auth/register", data=other_credentials)
+        self.assertEqual(302, approved.status_code)
         other.post("/auth/login", data=other_credentials)
         self.assertEqual(403, other.get(path).status_code)
         self.assertEqual(404, self.client.get("/documents/business/invoices/missing/positions.json").status_code)

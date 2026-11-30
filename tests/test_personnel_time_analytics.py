@@ -144,7 +144,8 @@ class PersonnelTimeAnalyticsTest(unittest.TestCase):
         self.assertEqual(302, app.test_client().get(path, query_string=filters).status_code)
         viewer = app.test_client()
         credentials = {"username": "time-viewer", "password": "unrelated-test-password"}
-        viewer.post("/auth/register", data=credentials)
+        approved = self.client.post("/auth/register", data=credentials)
+        self.assertEqual(302, approved.status_code)
         viewer.post("/auth/login", data=credentials)
         self.assertEqual(403, viewer.get(path, query_string=filters).status_code)
 
