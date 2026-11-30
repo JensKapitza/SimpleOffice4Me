@@ -4,6 +4,7 @@ from flask import abort, current_app, g, make_response, redirect, render_templat
 from itsdangerous import BadData, URLSafeTimedSerializer
 
 from ..auth import login_required
+from .location_code_label import FORMATS, label_svg, validate_label
 from .location_codes import normalize_code
 from .routes import _actor, _store, bp
 
@@ -26,7 +27,7 @@ def _admin():
         abort(403)
 
 
-def _screen(code="", *, proposed=None, token="", error="", status=200):
+def _screen(code="", *, proposed=None, token="", error="", status=200, label=""):
     store = _store()
     locations, codes = store.location_code_inventory()
     rows = sorted(
@@ -42,7 +43,7 @@ def _screen(code="", *, proposed=None, token="", error="", status=200):
     response = make_response(render_template(
         "library/location_codes.html", rows=rows, memberships=memberships,
         names=dict(rows), selected=selected, code=code, actions=ACTIONS,
-        proposed=proposed, token=token, error=error,
+        proposed=proposed, token=token, error=error, label_formats=FORMATS, label=label,
         is_admin=bool(g.user and g.user["is_admin"]),
     ), status)
     response.headers["Cache-Control"] = "private, no-store"
@@ -59,7 +60,33 @@ def location_codes():
         code = normalize_code(submitted)
     except ValueError as exc:
         return _screen(error=str(exc), status=400)
-    return _screen(code)
+    kind = request.args.get("label", "")
+    if kind:
+        try:
+            validate_label(code, kind)
+        except ValueError as exc:
+            return _screen(code, error=str(exc), status=400)
+    return _screen(code, label=kind)
+
+
+@bp.get("/locations/codes/label.svg")
+@login_required
+def location_code_label():
+    try:
+        kind = request.args.get("label", "")
+        code = validate_label(request.args.get("code", ""), kind)
+    except ValueError as exc:
+        abort(400, description=str(exc))
+    if _store().resolve_location_code(code)["status"] == "unknown":
+        abort(404)
+    response = make_response(label_svg(code, kind))
+    response.headers.update({
+        "Content-Type": "image/svg+xml; charset=utf-8",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    })
+    return response
 
 
 @bp.post("/locations/codes/review")

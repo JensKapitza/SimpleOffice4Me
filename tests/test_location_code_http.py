@@ -52,6 +52,24 @@ class LocationCodeHttpTests(PublicHttpTestCase):
         self.assertEqual(303, self.confirm(self.token(reactivation)).status_code)
         self.assertEqual("shared", self.store.resolve_location_code("OLD-123")["status"])
 
+    def test_registered_labels_render_exact_code_and_keep_history_inactive(self):
+        shelf = self.store.create_location("Barcode-Regal", "owner", code="9780140328721")
+        route = self.endpoint + "/label.svg"
+        for fmt in ("code128", "qr", "ean13"):
+            response = self.client.get(route, query_string={"code": shelf["code"], "label": fmt})
+            self.assertEqual(200, response.status_code)
+            self.assertEqual("image/svg+xml", response.mimetype)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertIn(b"<svg", response.data)
+        self.assertEqual(400, self.client.get(route, query_string={"code": "OLD-123", "label": "ean13"}).status_code)
+        self.assertEqual(404, self.client.get(route, query_string={"code": "UNKNOWN-1", "label": "qr"}).status_code)
+        self.assertEqual(302, app.test_client().get(route, query_string={"code": shelf["code"], "label": "ean13"}).status_code)
+        plan = self.store.plan_location_code_change(shelf["code"], "deactivate", shelf["location_id"], "owner")
+        self.store.apply_location_code_change(shelf["code"], "deactivate", shelf["location_id"], "owner", expected=plan["revision"])
+        page = self.client.get(self.endpoint, query_string={"code": shelf["code"], "label": "ean13"})
+        self.assertIn("nur historisch", page.get_data(as_text=True))
+        self.assertEqual("inactive", self.store.resolve_location_code(shelf["code"])["status"])
+
     def test_non_admin_and_stale_review_do_not_change_store(self):
         self._register(self.client, "viewer")
         viewer = app.test_client()

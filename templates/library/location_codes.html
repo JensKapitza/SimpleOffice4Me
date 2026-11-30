@@ -42,6 +42,18 @@
           <li>{{ names.get(identifier, 'Historischer Standort') }}: {{ 'Aktiv' if active else 'Inaktiv' }}</li>
           {% endfor %}
         </ul>
+        <div class="d-flex flex-wrap gap-2 mb-2" aria-label="Etikettenvorschau">
+          {% for kind, title in label_formats.items() %}
+          <a class="btn btn-sm btn-outline-primary" href="{{ url_for('library.location_codes', code=code, label=kind) }}">{{ title }} ansehen</a>
+          {% endfor %}
+        </div>
+        {% if label %}
+          <figure class="mt-2">
+            <img class="img-fluid bg-white border p-2" alt="{{ label_formats[label] }} für {{ code }}"
+                 loading="lazy" decoding="async" src="{{ url_for('library.location_code_label', code=code, label=label) }}">
+            <figcaption>{{ label_formats[label] }} · <code>{{ code }}</code>{% if true not in selected.links.values() %} · nur historisch, derzeit kein aktives Scanziel{% endif %}</figcaption>
+          </figure>
+        {% endif %}
         {% if is_admin %}<details><summary>Zuordnungshistorie</summary>
           <ul>{% for event in selected.history|reverse %}
             <li>{{ event.at }} · {{ event.actor or 'Unbekannt' }} · {{ names.get(event.location_id, 'Historischer Standort') }} · {{ 'Aktiv' if event.active else 'Inaktiv' }}</li>
