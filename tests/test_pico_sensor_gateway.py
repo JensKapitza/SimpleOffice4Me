@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -231,6 +232,26 @@ class PicoSetupHttpTest(PublicHttpTestCase):
         self.assertEqual(3, status().count('data-pico-source-state="gateway_error"'))
         self.assertNotIn('data-pico-source-state="offline"', status())
 
+    def test_setup_explains_disabled_autostart_without_claiming_worker_state(self):
+        page = "/datalogger/serial"
+        marker = b'data-pico-worker-autostart="off"'
+        root = app.config["DOCUMENT_ROOT"]
+        SettingsStore(root).save({"server": {"datalogger_enabled": True}}, "owner")
+        headers = self._csrf_headers(self.client, page)
+        with patch.dict(os.environ, {"SIMPLEOFFICE_DATALOGGER": "0"}):
+            disabled = self.client.get(page)
+            self.assertIn(marker, disabled.data)
+            self.assertIn(b"/admin/settings/server#server-datalogger", disabled.data)
+            response = self.client.post(self.url, data={"gateway_ip": "127.0.0.1"},
+                                        headers=headers)
+            self.assertEqual((303, "/datalogger/serial#pico-status"), (response.status_code, response.location))
+            with self.client.session_transaction() as session:
+                self.assertTrue(any("Messwerte erscheinen nach der ersten Abfrage." in message
+                                    for _, message in session.get("_flashes", [])))
+            self.assertEqual(2, self.client.get(page).data.count(b'data-pico-source-state="pending"'))
+        with patch.dict(os.environ, {"SIMPLEOFFICE_DATALOGGER": "1"}):
+            self.assertNotIn(marker, self.client.get(page).data)
+
     def test_checks_authority_csrf_and_explicit_allowlist_before_writing(self):
         root = app.config["DOCUMENT_ROOT"]
         token = self._csrf_headers(self.client, "/datalogger/serial")
@@ -296,6 +317,27 @@ class PicoSetupHttpTest(PublicHttpTestCase):
         denied = pico_status(store, "owner", root)["127.0.0.1:8080"]["room_a"]["value"]
         self.assertEqual("blocked", denied["state"])
         self.assertEqual(21.0, denied["value"])
+
+    def test_no_first_poll_becomes_overdue_without_showing_a_node_or_gateway_failure(self):
+        root = app.config["DOCUMENT_ROOT"]
+        store = DataLoggerStore(root)
+        initial = datetime.now(timezone.utc)
+        url = "http://127.0.0.1:8080/status"
+        with patch("app.datalogger_store.utc_now", return_value=initial.isoformat()):
+            store.provision_pico_example("owner", url, "°C", availability=True)
+
+        def states(seconds):
+            with patch("app.datalogger_pico_status.datetime", wraps=datetime) as observed_clock, \
+                 patch.object(DataLoggerStore, "poll_interval_seconds", return_value=90):
+                observed_clock.now.return_value = initial + timedelta(seconds=seconds)
+                rendered = self.client.get("/datalogger/serial").data
+            return rendered
+
+        self.assertEqual(4, states(180).count(b'data-pico-source-state="pending"'))
+        overdue = states(181)
+        self.assertEqual(4, overdue.count(b'data-pico-source-state="first_poll_overdue"'))
+        self.assertNotIn(b'data-pico-source-state="offline"', overdue)
+        self.assertNotIn(b'data-pico-source-state="gateway_error"', overdue)
 
     def test_failed_provisioning_does_not_leave_partial_channels(self):
         store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
