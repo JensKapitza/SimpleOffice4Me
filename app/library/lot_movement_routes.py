@@ -96,12 +96,23 @@ def lot_movement_review():
                        "difference": checked.difference_grams, "allowed": allowed,
                        "note": ("Berechneter Rest ist keine unabhängige Messung." if checked.status == "calculated_pending_measurement"
                                 else "Gewicht innerhalb der Toleranz." if allowed else "Vor dem Buchen Gewichte prüfen.")}
+        elif operation == "measurement":
+            lot = LotMovementLog(_store()).describe(lot_id)
+            before = lot["mass"]
+            if lot["spent"] or before["provenance"] != "calculated":
+                raise ValueError("Nur ein aktives Los mit berechnetem Gewicht kann nachgewogen werden.")
+            measured = _reading(data.get("measured", ""), "weighed", event_id + ":measurement")
+            payload.update(measured=_mass_record(measured), reference=before["reference"])
+            preview = {"operation": operation, "source_name": source_name,
+                       "outputs": [("Bisher", before), ("Nachgewogen", _mass_record(measured))],
+                       "difference": measured.grams - before["grams"], "allowed": True,
+                       "note": "Die ursprüngliche Berechnung bleibt erhalten. Die Wiegung ändert keine Lagerorte."}
         else:
             raise ValueError("Unbekannter Vorgang.")
     except ValueError as exc:
         return _screen(error=str(exc), status=400)
     token = _signer().dumps(payload) if preview["allowed"] else ""
-    return _screen(lot_id=lot_id if operation == "split" else "", preview=preview, token=token)
+    return _screen(lot_id=lot_id if operation != "receipt" else "", preview=preview, token=token)
 
 
 @bp.post("/lots/confirm")
@@ -127,6 +138,9 @@ def lot_movement_confirm():
         elif payload["operation"] == "split":
             outputs = [(_identifier(target), _make_mass(mass) if mass else None) for target, mass in payload["outputs"]]
             log.confirm_split(payload["id"], lot, outputs, actor=_actor(), at=at, expected=payload["revision"])
+        elif payload["operation"] == "measurement":
+            log.confirm_measurement(payload["id"], lot, _make_mass(payload["measured"]), actor=_actor(),
+                                    at=at, expected_reference=payload["reference"])
         else:
             abort(400)
     except ValueError as exc:

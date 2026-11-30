@@ -234,9 +234,15 @@ class LotMovementLog:
         row = ledger["lots"].get(lot_id)
         if not row:
             raise ValueError("Unknown lot")
+        measurements = sorted(
+            (event for event in ledger["events"].values()
+             if event.get("kind") == "measurement" and event.get("lot_id") == lot_id),
+            key=lambda event: (event["at"], event["event_id"]),
+        )
         return {
             "lot_id": lot_id, "mass": row["mass"], "spent": bool(row["spent_by"]),
             "creation": ledger["events"][row["created_by_event"]],
+            "measurements": measurements,
             "upstream": related_lots(ledger["edges"], lot_id, upstream=True),
             "downstream": related_lots(ledger["edges"], lot_id),
         }

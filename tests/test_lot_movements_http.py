@@ -46,6 +46,41 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         self.assertIn("Berechnet", page.get_data(as_text=True))
         self.assertIn("no-store", page.headers["Cache-Control"])
 
+    def test_reweighing_keeps_calculation_and_rejects_stale_preview(self):
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        pallet, scrap, box = [objects.create({"name": name, "type": "item"}, "owner")["object_id"]
+                              for name in ("Palette", "Schrott", "Kiste")]
+        library = LibraryStore(app.config["DOCUMENT_ROOT"])
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "receipt", "lot": pallet, "ordered": "100", "delivered": "100"})).status_code)
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "split", "lot": pallet, "target_a": scrap, "weight_a": "60",
+             "target_b": box, "weight_b": ""})).status_code)
+        log = LotMovementLog(library)
+        original = log.describe(box)["mass"]
+        self.assertEqual(400, self.review({"operation": "measurement", "lot": scrap, "measured": "38"}).status_code)
+        self.assertEqual(400, self.review({"operation": "measurement", "lot": box, "measured": "-1"}).status_code)
+        review = self.review({"operation": "measurement", "lot": box, "measured": "38,5"})
+        stale = self.review({"operation": "measurement", "lot": box, "measured": "39"})
+        self.assertEqual(200, review.status_code)
+        self.assertIn("-1,500 kg", review.get_data(as_text=True))
+        self.assertEqual(original, log.describe(box)["mass"])
+        token = BeautifulSoup(review.data, "html.parser").select_one('input[name="confirmation"]')["value"]
+        unprotected = self.client.post(self.endpoint + "/confirm", data={"confirmation": token})
+        self.assertGreaterEqual(unprotected.status_code, 400)
+        self.assertEqual(303, self.confirm(review).status_code)
+        self.assertEqual(303, self.confirm(review).status_code)
+        self.assertEqual(409, self.confirm(stale).status_code)
+        lot = log.describe(box)
+        self.assertEqual((38500, "weighed"), (lot["mass"]["grams"], lot["mass"]["provenance"]))
+        self.assertEqual((pallet,), lot["upstream"])
+        self.assertEqual(1, len(lot["measurements"]))
+        self.assertEqual(original, lot["measurements"][0]["previous"])
+        page = self.client.get(self.endpoint, query_string={"lot": box}).get_data(as_text=True)
+        for label in ("38,500 kg", "40 kg", "Berechnet", "Gewogen", "-1,500 kg", lot["measurements"][0]["at"]):
+            self.assertIn(label, page)
+        self.assertNotIn('id="lot-measured"', page)
+
     def test_non_admin_cannot_read_or_review(self):
         self._register(self.client, "viewer-lot")
         viewer = app.test_client()

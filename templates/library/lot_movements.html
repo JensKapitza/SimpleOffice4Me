@@ -6,7 +6,7 @@
 {% block body %}
 <main id="main-content" class="container-xl py-4">
   <h1 class="h2">Chargen und Gewichte</h1>
-  <p>Dokumentiert Wareneingang oder Teilung mit vorhandenen Inventarobjekten. Es werden keine Artikel, Lagerorte oder Rechnungen angelegt. Bis zur Bestätigung wird nichts gebucht.</p>
+  <p>Dokumentiert Wareneingang, Teilung oder Nachwiegen mit vorhandenen Inventarobjekten. Es werden keine Artikel, Lagerorte oder Rechnungen angelegt. Bis zur Bestätigung wird nichts gebucht.</p>
   {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
   <datalist id="lot-inventory-choices">
     {% for item in choices %}<option value="{{ item.object_id }}">{{ item.name }}</option>{% endfor %}
@@ -23,12 +23,40 @@
       <p><strong>{{ kg(found.mass.grams) }}</strong> · <span class="badge text-bg-secondary">{{ labels[found.mass.provenance] }}</span></p>
       <details>
         <summary>Herkunft, Quelle und Zeitpunkt</summary>
-        <p>{{ found.creation.at }} · {{ found.creation.actor }} · Vorgang <code>{{ found.creation.event_id }}</code></p>
-        <p>Gewichtsquelle <code>{{ found.mass.reference }}</code></p>
+        <p>Angelegt: {{ found.creation.at }} · {{ found.creation.actor }} · Vorgang <code>{{ found.creation.event_id }}</code></p>
+        <p>Aktuelle Gewichtsquelle <code>{{ found.mass.reference }}</code></p>
         {% if found.mass.inputs %}<p>Eingang abzüglich bekannter Ausgänge; Quellen: {{ found.mass.inputs|join(', ') }}</p>{% endif %}
         {% if found.upstream %}<ul>{% for ancestor in found.upstream %}<li><a href="{{ url_for('library.lot_movements', lot=ancestor) }}">Herkunft: {{ ancestor }}</a></li>{% endfor %}</ul>{% endif %}
         {% if found.downstream %}<ul>{% for child in found.downstream %}<li><a href="{{ url_for('library.lot_movements', lot=child) }}">Ausgang: {{ child }}</a></li>{% endfor %}</ul>{% endif %}
       </details>
+      {% if found.measurements %}
+        <details class="mt-2">
+          <summary>Nachwiegungen und frühere Gewichte ({{ found.measurements|length }})</summary>
+          <ul class="mb-0">
+            {% for event in found.measurements %}
+              <li>{{ event.at }} · {{ event.actor }}:
+                {{ kg(event.previous.grams) }} ({{ labels[event.previous.provenance] }}) →
+                {{ kg(event.mass.grams) }} (Gewogen). Abweichung: {{ kg(event.difference_grams) }}.
+                <details>
+                  <summary>Nachweise</summary>
+                  <p>Wiegung: <code>{{ event.mass.reference }}</code> · Vorher: <code>{{ event.previous.reference }}</code></p>
+                  {% if event.previous.inputs %}<p>Eingang abzüglich bekannter Ausgänge; Quellen: {{ event.previous.inputs|join(', ') }}</p>{% endif %}
+                </details>
+              </li>
+            {% endfor %}
+          </ul>
+        </details>
+      {% endif %}
+      {% if not found.spent and found.mass.provenance == 'calculated' and not preview %}
+        <form method="post" action="{{ url_for('library.lot_movement_review') }}" class="mt-3">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="operation" value="measurement">
+          <input type="hidden" name="lot" value="{{ lot_id }}">
+          <label class="form-label" for="lot-measured">Jetzt gewogene Nettomasse (kg)</label>
+          <input id="lot-measured" name="measured" class="form-control mb-2" maxlength="16" inputmode="decimal" required>
+          <button type="submit" class="btn btn-outline-primary">Nachwiegung prüfen</button>
+        </form>
+      {% endif %}
     </section>
   {% endif %}
   {% if preview %}
