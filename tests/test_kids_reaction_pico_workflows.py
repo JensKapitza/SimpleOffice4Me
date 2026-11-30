@@ -1,9 +1,7 @@
 """Actual same-origin authenticated HTTPS Flask requests to V3 and the task store."""
 
-import os
-from unittest.mock import patch
-
 from app import app
+from app.settings_store import SettingsStore
 from app.todo_store import TodoStore
 from app.v3_automation import AutomationStore
 from tests.http_api_fixture import CsrfMetadata, PublicHttpTestCase
@@ -17,10 +15,11 @@ WORKFLOW = PROFILE + "/workflow"
 class PicoWorkflowHttpTests(PublicHttpTestCase):
     def setUp(self):
         super().setUp()
-        env = patch.dict(os.environ, {"SIMPLEOFFICE_V3_AUTOMATION_ENABLED": "1"})
-        env.start()
-        self.addCleanup(env.stop)
         self.root = app.config["DOCUMENT_ROOT"]
+        settings = SettingsStore(self.root)
+        values = settings.settings()
+        values["v3"]["v3.automation"] = True
+        settings.save(values, "owner")
         cookie = self.client.get_cookie(app.config["SESSION_COOKIE_NAME"])
         self.client.set_cookie(cookie.key, cookie.value, domain="192.168.5.10")
         page = self.client.get(PAGE, base_url=ORIGIN)

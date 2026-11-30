@@ -80,9 +80,13 @@ def room_page():
         origin = proxy.get("origin", "")
         if proxy.get("state") == "running" and _local_origin(origin):
             lan_url = origin.rstrip("/") + url_for("kids_reaction.rooms")
+    task_choices = {}
+    root = current_app.config["DOCUMENT_ROOT"]
+    if allowed and _pico_workflows_allowed(root):
+        task_choices = PicoWorkflows(root).choices(str(g.user["username"]))
     return _response(render_template(
         "kids/reaction_rooms.html", kids_mode=True, rooms_allowed=allowed, room_lan_url=lan_url,
-        pico_page_actions=PAGE_ACTIONS if allowed else {},
+        pico_page_actions=PAGE_ACTIONS if allowed else {}, pico_task_choices=task_choices,
     ), local_serial=allowed)
 
 

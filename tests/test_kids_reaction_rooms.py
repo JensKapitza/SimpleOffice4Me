@@ -422,3 +422,39 @@ class ReactionRoomMobileBrowserTests(PublicHttpTestCase):
             with page.expect_navigation(wait_until="domcontentloaded"):
                 page.evaluate("window.pressTestPicoButton(5)")
             self.assertEqual(origin + "/kids/reaktionsparcours/", page.url)
+
+            from app.settings_store import SettingsStore
+            from app.todo_store import TodoStore
+            from app.v3_automation import AutomationStore
+
+            root = app.config["DOCUMENT_ROOT"]
+            settings = SettingsStore(root)
+            values = settings.settings()
+            values["v3"]["v3.automation"] = True
+            settings.save(values, "owner")
+            rule = AutomationStore(root).create("owner", {
+                "name": "Check stock", "enabled": True, "trigger": {"type": "event", "name": "pico.button"},
+                "actions": [{"type": "task.create", "payload": {"title": "Check workshop stock", "values": {}}}],
+            })
+            connect()
+            page.locator("#pico-button-5").select_option("task:" + rule.rule_id)
+            with page.expect_response(lambda r: r.request.method == "POST" and "/pico-profile/" in r.url) as saved:
+                page.locator("[data-room-pico-profile-save]").click()
+            self.assertEqual(200, saved.value.status)
+            connect()
+            expect(page.locator("#pico-button-5")).to_have_value("task:" + rule.rule_id)
+            page.locator("[data-room-usb-array-shortcut]").click()
+            expect(arm).to_be_enabled()
+            page.evaluate("window.pressTestPicoButton(5)")
+            expect(page.locator("[data-room-usb-array-note]")).to_contain_text("5")
+            self.assertEqual([], TodoStore(root).items("owner"))
+            with page.expect_response(lambda r: r.url.endswith("/workflow") and r.status == 201):
+                arm.click()
+            expect(arm).to_have_attribute("aria-pressed", "true")
+            with page.expect_response(lambda r: r.url.endswith("/workflow") and r.status == 200) as written:
+                page.evaluate("window.pressTestPicoButton(5)")
+            self.assertEqual("succeeded", written.value.json()["status"])
+            expect(arm).to_have_attribute("aria-pressed", "false")
+            page.evaluate("window.pressTestPicoButton(5)")
+            expect(page.locator("[data-room-usb-array-note]")).to_contain_text("5")
+            self.assertEqual(["Check workshop stock"], [row["title"] for row in TodoStore(root).items("owner")])

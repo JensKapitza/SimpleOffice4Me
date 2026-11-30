@@ -10,7 +10,8 @@
       data-en="{{ 1 if en else 0 }}" data-csrf="{{ csrf_token() }}"
       data-api="{{ url_for('kids_reaction.room_api') }}"
       data-qr="{{ url_for('kids_reaction.room_qr') }}"
-      data-pico-profile="{{ url_for('kids_reaction.room_pico_profile', identity='0000000000000000') }}">
+      data-pico-profile="{{ url_for('kids_reaction.room_pico_profile', identity='0000000000000000') }}"{% if pico_task_choices %}
+      data-pico-workflow="{{ url_for('kids_reaction.room_pico_workflow', identity='0000000000000000') }}"{% endif %}>
   <h1>{{ 'Reaction rooms' if en else 'Reaktionsräume' }}</h1>
   <p><a href="{{ url_for('kids_reaction.index') }}">{{ 'Play on this device only' if en else 'Nur auf diesem Gerät spielen' }}</a></p>
   <p>{{ 'Play together in one room with two or three phones or computers. Stay in a clear space and do not run.' if en else 'Spielt gemeinsam im selben Raum mit zwei bis drei Handys oder PCs. Haltet den Bereich frei und rennt nicht.' }}</p>
@@ -56,6 +57,9 @@
                 <option value="">{{ 'No action' if en else 'Keine Aktion' }}</option>
                 {% for action, (endpoint, label_en, label_de) in pico_page_actions.items() %}
                 <option value="{{ action }}" data-pico-url="{{ url_for(endpoint) }}">{{ label_en if en else label_de }}</option>
+                {% endfor %}
+                {% for key, name in pico_task_choices.items() %}
+                <option value="task:{{ key }}" data-pico-workflow-action>{{ 'Task' if en else 'Aufgabe' }}: {{ name }}</option>
                 {% endfor %}
               </select>
             </div>

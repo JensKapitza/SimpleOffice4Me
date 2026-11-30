@@ -59,6 +59,103 @@
   const bindingFields = profilesAvailable ? Array.from(element("pico-bindings").querySelectorAll("[data-pico-button]")) : [];
   const profileIsCurrent = own => usbSession === own && own?.array && own.ready && !own.acquiring && !room && !busy && !document.hidden;
 
+  function workflowRequest(own, payload, {keepalive = false} = {}) {
+    const identity = own.board.identity;
+    if (!page.dataset.picoWorkflow || !/^[a-f0-9]{16}$/.test(identity || "")) {
+      return Promise.reject(new Error("workflow unavailable"));
+    }
+    const path = page.dataset.picoWorkflow.replace("0000000000000000/workflow", identity + "/workflow");
+    return fetch(path, {
+      method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", keepalive,
+      headers: {"Content-Type": "application/json", "X-CSRF-Token": page.dataset.csrf},
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(4000),
+    });
+  }
+
+  function disarmShortcuts(own, revoke = true) {
+    if (!own) return;
+    own.profileArmed = false;
+    own.workflowArming = null;
+    if (own.workflowTimer != null) window.clearTimeout(own.workflowTimer);
+    own.workflowTimer = null;
+    const token = own.workflowGrant;
+    own.workflowGrant = null;
+    if (token && revoke) void workflowRequest(own, {action: "revoke", token}, {keepalive: true}).catch(() => {});
+  }
+
+  async function armShortcuts(own) {
+    if (own.profileArmed) {
+      disarmShortcuts(own);
+      renderProfile(own);
+      copy(profileStatus, text("Shortcuts are off.", "Shortcuts sind aus."));
+      return;
+    }
+    const eligible = () => profileIsCurrent(own) && !document.hidden && !own.profileDirty &&
+      !own.profileRequest && !own.board.pending && own.board.mode === "shortcut";
+    const needsWorkflow = Object.values(own.profile.bindings).some(value => value.startsWith("task:"));
+    if (!needsWorkflow) {
+      own.profileArmed = true;
+      renderProfile(own);
+      copy(profileStatus, text("Shortcuts on for this tab.", "Shortcuts für diesen Tab sind an."));
+      return;
+    }
+    if (!eligible() || own.workflowArming) return;
+    const pending = {};
+    own.workflowArming = pending;
+    renderProfile(own);
+    try {
+      const response = await workflowRequest(own, {action: "arm"});
+      if (!response.ok) throw new Error("arm rejected");
+      const {token, expires_in} = await response.json();
+      if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token) || expires_in !== 30) {
+        throw new Error("arm invalid");
+      }
+      if (!eligible() || own.workflowArming !== pending) {
+        void workflowRequest(own, {action: "revoke", token}, {keepalive: true}).catch(() => {});
+        return;
+      }
+      own.workflowGrant = token;
+      own.profileArmed = true;
+      own.workflowTimer = window.setTimeout(() => {
+        disarmShortcuts(own);
+        if (profileIsCurrent(own)) {
+          renderProfile(own);
+          copy(profileStatus, text("Workflow approval expired.", "Workflow-Freigabe abgelaufen."));
+        }
+      }, 29_000);
+      copy(profileStatus, text("One action enabled for 30 seconds.", "Eine Aktion ist für 30 Sekunden freigegeben."));
+    } catch {
+      if (eligible() && own.workflowArming === pending) {
+        copy(profileStatus, text("Workflow could not be enabled.", "Workflow konnte nicht freigegeben werden."));
+      }
+    } finally {
+      if (own.workflowArming === pending) own.workflowArming = null;
+      if (profileIsCurrent(own)) renderProfile(own);
+    }
+  }
+
+  async function runPicoWorkflow(own, button) {
+    const token = own.workflowGrant;
+    if (!token) return;
+    disarmShortcuts(own, false);
+    renderProfile(own);
+    try {
+      const response = await workflowRequest(own, {action: "press", button: String(button), token});
+      const data = await response.json();
+      if (profileIsCurrent(own)) {
+        copy(profileStatus, response.ok && data.status === "succeeded" ?
+          text("Task created.", "Aufgabe angelegt.") :
+          text("Task not confirmed. Check the task list before re-enabling.",
+            "Aufgabe nicht bestätigt. Prüfe die Aufgabenliste vor einer neuen Freigabe."));
+      }
+    } catch {
+      if (profileIsCurrent(own)) copy(profileStatus,
+        text("Result unknown. Check the task list before re-enabling.",
+          "Ergebnis unklar. Prüfe die Aufgabenliste vor einer neuen Freigabe."));
+    }
+  }
+
   function renderProfile(own, loadValues = false) {
     if (!profilesAvailable) return;
     profilePanel.hidden = !profileIsCurrent(own);
@@ -74,8 +171,8 @@
     }
     const canArm = profileIsCurrent(own) && canEdit && !own.profileDirty && !own.board.pending && own.board.mode === "shortcut" &&
       Object.keys(profile.bindings).length > 0;
-    if (!canArm && own) own.profileArmed = false;
-    profileArm.disabled = !canArm;
+    if (!canArm) disarmShortcuts(own);
+    profileArm.disabled = !canArm || !!own?.workflowArming;
     profileArm.setAttribute("aria-pressed", String(!!own?.profileArmed));
   }
 
@@ -84,7 +181,7 @@
         !/^[a-f0-9]{16}$/.test(own.board.identity || "")) return;
     const controller = new AbortController();
     own.profileRequest = controller;
-    own.profileArmed = false;
+    disarmShortcuts(own);
     renderProfile(own);
     copy(profileStatus, text("Checking profile…", "Profil wird geprüft …"));
     const deadline = window.setTimeout(() => controller.abort(), 4000);
@@ -123,14 +220,18 @@
 
   function navigatePicoShortcut(own, button) {
     if (!profilesAvailable || !profileIsCurrent(own) || own.board.mode !== "shortcut" ||
-        !own.profileArmed || own.profileDirty || own.profileRequest || own.board.pending) return;
+        document.hidden || !own.profileArmed || own.profileDirty || own.profileRequest || own.board.pending) return;
     const action = own.profile?.bindings?.[String(button)];
     const field = bindingFields.find(item => Number(item.dataset.picoButton) === button && !item.disabled);
     const option = field && Array.from(field.options).find(item => item.value === action);
+    if (option && Object.hasOwn(option.dataset, "picoWorkflowAction")) {
+      void runPicoWorkflow(own, button);
+      return;
+    }
     if (!option?.dataset.picoUrl) return;
     const destination = new URL(option.dataset.picoUrl, window.location.href);
     if (destination.origin !== window.location.origin || !["http:", "https:"].includes(destination.protocol)) return;
-    own.profileArmed = false;
+    disarmShortcuts(own);
     renderProfile(own);
     window.location.assign(destination.href);
   }
@@ -194,6 +295,7 @@
   function closeUsb() {
     const own = usbSession;
     usbSession = null;
+    disarmShortcuts(own);
     own?.profileRequest?.abort();
     renderProfile(null, true);
     if (own?.board) void own.board.close();
@@ -568,7 +670,7 @@
     if (busy || own.acquiring || !own.ready || document.hidden || own.board.mode !== "game" ||
         own.board.permission !== true) return;
     own.acquiring = true;
-    own.profileArmed = false;
+    disarmShortcuts(own);
     renderProfile(own);
     usbControls();
     const confirmed = await own.board.begin();
@@ -588,7 +690,7 @@
     const trackChanges = () => {
       if (!profileIsCurrent(usbSession)) return;
       usbSession.profileDirty = true;
-      usbSession.profileArmed = false;
+      disarmShortcuts(usbSession);
       renderProfile(usbSession);
     };
     profileName.addEventListener("input", trackChanges);
@@ -606,11 +708,8 @@
     });
     profileArm.addEventListener("click", event => {
       const own = usbSession;
-      if (event.isTrusted && profileIsCurrent(own) && !profileArm.disabled) {
-        own.profileArmed = !own.profileArmed;
-        renderProfile(own);
-        copy(profileStatus, own.profileArmed ? text("Shortcuts on for this tab.", "Shortcuts für diesen Tab sind an.") :
-          text("Shortcuts are off.", "Shortcuts sind aus."));
+      if (event.isTrusted && profileIsCurrent(own) && !profileArm.disabled && !document.hidden) {
+        void armShortcuts(own);
       }
     });
   }
