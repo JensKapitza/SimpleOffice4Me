@@ -99,6 +99,7 @@ jobs:
         run: python -m playwright install --with-deps chromium webkit
       - name: Test desktop/mobile search, capture, invoice icons, media previews and reports
         env:
+          SIMPLEOFFICE_LIBRARY_PRESENCE_BROWSER: '1'
           SIMPLEOFFICE_HTML5_SNAPSHOT: ${{ runner.temp }}/documents-folder-picker.html
         run: >-
           python -m unittest
@@ -107,6 +108,7 @@ jobs:
           tests.test_contact_birthday_review_browser
           tests.test_android_device_sources
           tests.test_capture_first_browser
+          tests.test_library_presence_browser
           tests.test_kids_shinobi
           tests.test_kids_shinobi_browser
           tests.test_invoice_icons_browser

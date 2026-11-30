@@ -43,7 +43,7 @@ class LibraryPresenceHttpTests(PublicHttpTestCase):
     def test_requires_admin_and_csrf(self):
         self.assertEqual(302, app.test_client().get(PRESENCE).status_code)
         other = app.test_client()
-        self._register(other, "viewer")
+        self._register(self.client, "viewer")
         self._login(other, "viewer")
         self.assertEqual(403, other.get(PRESENCE).status_code)
         headers = self._csrf_headers(other)

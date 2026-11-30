@@ -1,0 +1,102 @@
+"""Chromium acceptance with synthetic copy and box labels, no real scanner."""
+
+from contextlib import contextmanager
+import os
+import threading
+import unittest
+
+try:
+    from playwright.sync_api import expect, sync_playwright
+except ImportError:
+    sync_playwright = None
+from werkzeug.serving import make_server
+
+from app import app
+from app.library.store import LibraryStore
+from app.object_store import ObjectStore
+from tests.http_api_fixture import PublicHttpTestCase
+
+PRESENCE = "/library/presence"
+
+
+@contextmanager
+def app_origin():
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        worker.join(timeout=5)
+        server.server_close()
+
+
+@unittest.skipUnless(os.getenv("SIMPLEOFFICE_LIBRARY_PRESENCE_BROWSER") == "1", "Chromium library presence gate")
+class LibraryPresenceBrowserTests(PublicHttpTestCase):
+    def test_explicit_return_after_a_wrong_box(self):
+        if sync_playwright is None:
+            self.fail("Chromium library presence gate requires Playwright")
+        root = app.config["DOCUMENT_ROOT"]
+        objects, library = ObjectStore(root), LibraryStore(root)
+        first = objects.create({"name": "Copy A", "type": "book", "identifier": "9780140328721"}, "owner")
+        second = objects.create({"name": "Copy B", "type": "book", "identifier": "9780140328721"}, "owner")
+        for item, code, title in ((first, "BOX-A", "Kiste A"), (second, "BOX-B", "Kiste B")):
+            box = library.create_location(title, "owner", code=code)
+            library.assign(item["object_id"], box["location_id"], "owner")
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(service_workers="block")
+                self._open_presence(page, origin)
+                post_requests = []
+                page.on("request", lambda req: post_requests.append(req.url)
+                        if req.method == "POST" and req.url.endswith(PRESENCE) else None)
+                form = self._form(page, "take")
+                form.locator('[name="object_id"]').fill(first["object_id"])
+                box = form.locator('[name="box_code"]')
+                box.fill("BOX-A")
+                box.press("Enter")
+                expect(box).to_be_focused()
+                self.assertEqual([], post_requests)
+                self.assertEqual([], library.pending_presence())
+                self._submit(page, "take", 200)
+                self.assertEqual([first["object_id"]], [row["object_id"] for row in library.pending_presence()])
+                self._return(page, first["object_id"], "BOX-B", 409)
+                expect(page.locator("main [role=alert]")).to_contain_text("Kiste A")
+                expect(self._form(page, "return")).to_contain_text("Copy A")
+                self._return(page, first["object_id"], "BOX-A", 200)
+                self.assertEqual([], library.pending_presence())
+                expect(page.locator('button[name="action"][value="return"]')).to_have_count(0)
+            finally:
+                browser.close()
+
+    @staticmethod
+    def _open_presence(page, origin):
+        page.goto(origin + "/auth/login")
+        username = page.locator('input[name="username"]')
+        username.fill("owner")
+        page.locator('input[name="password"]').fill("test-only-api-password")
+        with page.expect_navigation(wait_until="domcontentloaded"):
+            page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+        page.goto(origin + "/library")
+        page.locator('a[href="/library/presence"]').click()
+        expect(page.locator("#copy-take")).to_be_visible()
+
+    @staticmethod
+    def _form(page, action):
+        return page.locator("main form").filter(has=page.locator(f'button[name="action"][value="{action}"]'))
+
+    @staticmethod
+    def _submit(page, action, code):
+        with page.expect_response(lambda reply: reply.url.endswith(PRESENCE) and reply.request.method == "POST") as hit:
+            page.locator(f'button[name="action"][value="{action}"]').click()
+        if hit.value.status != code:
+            raise AssertionError(f"Expected HTTP {code}, got {hit.value.status}")
+
+    @classmethod
+    def _return(cls, page, identifier, box, status):
+        form = cls._form(page, "return")
+        form.locator('[name="object_id"]').fill(identifier)
+        form.locator('[name="box_code"]').fill(box)
+        cls._submit(page, "return", status)
