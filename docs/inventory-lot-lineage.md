@@ -1,0 +1,13 @@
+# Lagerherkunft und Massenbilanz
+
+Dieser Baustein berechnet eine Vorschau. Er erstellt noch keine Bewegungsbuchung und verarbeitet keine produktiven Daten.
+
+- **Wareneingang:** Bestellte gegen eingegangene Nettomasse. Fehlende Messung bedeutet offene Bilanz. Diese Differenz nicht als Lagerverlust zählen.
+- **Verarbeitung:** Tatsächlichen Eingang mit dokumentierten Ausgängen, Bestand und ausdrücklich erfassten Verlusten vergleichen. Stückzahl ist kein Gewicht. Gramm sind die exakte interne Einheit. Standardtoleranz 4 % inklusiv, bei Bedarf in der Anwendung konfigurierbar machen.
+- **Herkunft:** Exakte Los-IDs als gerichtete Kanten verwenden: Palette → Kiste → Mainboard → RAM. Standortcodes dürfen sich ändern und sind keine Los-IDs. Ab Los vorwärts betroffene Teile finden und vom Teil zurück zur Quelle gehen.
+- **Provenienz:** Nur bei genau einem offenen Ausgang und gesicherter Eingangs-/Ausgangsbasis einen Rest ableiten. Bei 100 kg Eingang und 60 kg Schrott ist der Rest 40 kg, gekennzeichnet als „Berechnet“. Diese Zahl ist keine Kontrollmessung. In einer späteren Oberfläche Herkunft einzeln zeigen: Eingegeben / Gewogen / Berechnet / Geschätzt plus Quellen, Formel, Zeitpunkt und Akteur. Eine spätere Wiegung ist ein neues Ereignis, keine Überschreibung.
+- **Anbindung:** Bestehenden Objekt-/Standortbestand verwenden. Bestätigte Wareneingänge, Teilungen, Zerlegungen, Verkäufe und Recycler-Belege nach eindeutiger Vorgangs-ID mitbuchen, ohne Doppelerfassung. Korrekturen als nachvollziehbare Gegenereignisse. Berechnung, Historie, Mengenbuchung und Finanzbelege nicht vermischen.
+
+```sh
+python -m unittest discover -s tests -p test_lot_mass_balance.py -v
+```
