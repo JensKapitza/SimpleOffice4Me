@@ -84,8 +84,12 @@ class ArraySession:
         args = command[3:]
         if verb == "KEEP2" and not args:
             self.last_contact = now
-        elif verb == "MODE2" and len(args) == 1 and self.inputs.select_mode(args[0]):
-            self._send("MODE2", epoch, self.id, self.inputs.mode)
+            self._send("PONG2", epoch, self.id, control, self.inputs.mode, int(self.inputs.game_allowed))
+        elif verb == "MODE2" and len(args) == 1 and args[0] in ("game", "shortcut"):
+            if self.inputs.select_mode(args[0]):
+                self._send("MODE2", epoch, self.id, self.inputs.mode, control)
+            else:
+                self._send("DENIED2", epoch, self.id, control, "mode")
         elif verb == "ROUND2" and not args and self.inputs.begin_round():
             self.locating = None
             if self.find_led:
@@ -95,10 +99,13 @@ class ArraySession:
             self._clear_cue()
             self.inputs.finish_round()
             self._send("ENDED2", epoch, self.id, self.inputs.mode)
-        elif verb == "LOCATE2" and args == [self.id] and not self.inputs.round_active and self.find_led:
-            self.locating = now
-            self.find_led(True)
-            self._send("LOCATE2", epoch, self.id)
+        elif verb == "LOCATE2" and args == [self.id]:
+            if not self.inputs.round_active and self.find_led:
+                self.locating = now
+                self.find_led(True)
+                self._send("LOCATE2", epoch, self.id, control)
+            else:
+                self._send("DENIED2", epoch, self.id, control, "locate")
         elif verb == "ARM2" and len(args) == 2 and self.inputs.round_active and self.active_cue is None:
             ticket, duration = _number(args[0]), _number(args[1], 8000)
             if ticket is None or ticket <= self.ticket or duration is None or duration < 4000:

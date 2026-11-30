@@ -21,8 +21,27 @@
   {% else %}
   <section class="card card-body mb-3" data-room-entry>
     <div class="mb-2">
+      <div class="mb-2" data-room-usb-protocol-wrap hidden>
+        <label for="reaction-pico-type" class="form-label">{{ 'Pico type' if en else 'Pico-Typ' }}</label>
+        <select id="reaction-pico-type" class="form-select w-auto" data-room-usb-protocol data-no-help="true">
+          <option value="single">{{ 'Single button (game)' if en else 'Einzeltaster (Spiel)' }}</option>
+          <option value="array">{{ 'Button array (setup)' if en else 'Taster-Array (Einrichtung)' }}</option>
+        </select>
+      </div>
       <button type="button" class="btn btn-outline-secondary" data-room-usb hidden aria-describedby="reaction-room-usb-status">{{ 'Connect Pico (adult setup)' if en else 'Pico verbinden (mit Erwachsenen)' }}</button>
       <p id="reaction-room-usb-status" data-room-usb-status class="small" role="status"></p>
+      <section data-room-usb-array hidden>
+        <h2 class="h5">{{ 'Array setup' if en else 'Taster-Array einrichten' }}</h2>
+        <p data-room-usb-array-identity></p>
+        <p data-room-usb-array-status role="status"></p>
+        <div class="d-flex gap-2 flex-wrap">
+          <button type="button" class="btn btn-outline-secondary" data-room-usb-array-locate disabled>{{ 'Find this Pico' if en else 'Diesen Pico finden' }}</button>
+          <button type="button" class="btn btn-outline-secondary" data-room-usb-array-game disabled>{{ 'Select game mode' if en else 'Spielmodus wählen' }}</button>
+          <button type="button" class="btn btn-outline-secondary" data-room-usb-array-shortcut disabled>{{ 'Select shortcut mode' if en else 'Shortcut-Modus wählen' }}</button>
+        </div>
+        <p class="small mt-2">{{ 'Setup checks buttons without running actions. The game room still uses single-button firmware.' if en else 'Die Einrichtung prüft Tasten, ohne Aktionen auszuführen. Der Spielraum nutzt weiterhin die Einzeltaster-Firmware.' }}</p>
+        <p data-room-usb-array-note role="status"></p>
+      </section>
     </div>
     <details class="small mb-3">
       <summary>{{ 'Pico wiring safety (adult setup)' if en else 'Pico-Aufbau und Sicherheit (Erwachsene)' }}</summary>
@@ -82,6 +101,7 @@
 {% if rooms_allowed %}
 <script defer src="{{ url_for('static', filename='js/kids_reaction_game.js', v=app_build.version) }}"></script>
 <script defer src="{{ url_for('static', filename='js/kids_reaction_usb.js', v=app_build.version) }}"></script>
-<script defer src="{{ url_for('static', filename='js/kids_reaction_rooms.js', v=app_build.version) }}"></script>
+<script defer src="{{ url_for('static', filename='js/kids_reaction_array_usb.js', v=app_build.version) }}"></script>
+<script defer src="{{ url_for('static', filename='js/kids_reaction_rooms.js', v=app_build.version, pico_schema=2) }}"></script>
 {% endif %}
 {% endblock %}

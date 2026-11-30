@@ -87,7 +87,8 @@ class DriverTests(unittest.TestCase):
         with self.assertRaises(EndLoop):
             run(Pin, UART, lambda: now, lambda a, b: a - b, sleep, "0123456789abcdef",
                 buttons=(15, 10, 11, 12, 13), dip=2, find_led="LED")
-        self.assertEqual(1, sum(x.endswith(" 0123456789abcdef game") for x in frames))
+        self.assertEqual(1, sum(x.endswith(" 0123456789abcdef game 2") for x in frames))
+        self.assertTrue(any(x.startswith("DENIED2 ") and x.endswith(" 1 mode") for x in frames))
         self.assertEqual(1, sum(x.startswith("TARGET2 ") for x in frames))
         self.assertEqual(1, sum(x.startswith("ABORTED2 ") for x in frames))
         self.assertEqual(1, sum(x.startswith("BUTTON2 ") and x.endswith(" 1 2") for x in frames))

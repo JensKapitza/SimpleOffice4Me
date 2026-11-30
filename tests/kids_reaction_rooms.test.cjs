@@ -82,6 +82,14 @@ function harness(token = "fictive-station-token", search = "", withUsb = false, 
     off() { board.commands.push("stop"); }
     async close() { board.commands.push("close"); }
   }
+  class FakeArray extends FakeSerial {
+    identity = "3322110055447766";
+    count = 7;
+    mode = "locked";
+    permission = false;
+    setMode(mode) { board.commands.push("mode:" + mode); }
+    locate() { board.commands.push("locate:" + this.identity); }
+  }
   runInNewContext(script, {
     document, window, AbortController, URLSearchParams,
     navigator: withUsb ? { serial: { async requestPort(portOptions) {
@@ -91,6 +99,7 @@ function harness(token = "fictive-station-token", search = "", withUsb = false, 
       return "explicit port";
     } } } : {},
     KidsReactionUsb: withUsb ? { UsbStations: FakeSerial, PORT_FILTERS: [{ usbVendorId: 0x10c4 }] } : undefined,
+    KidsReactionArrayUsb: options.arrayEnabled ? {ArrayStations: FakeArray} : undefined,
     KidsReactionGame: { keyStation, elapsedMs: (start) => elapsedMs(start, now) },
     performance: { now: () => now },
     async fetch(url, options) {
@@ -353,4 +362,31 @@ test("leaving while the browser chooser is open ignores its later selection", as
   assert.equal(h.get("usb").disabled, false);
   assert.equal(h.get("host").disabled, false);
   assert.equal(h.calls.length, 0);
+});
+
+test("array setup shows confirmed identity, blocks rooms and never dispatches a workflow", async () => {
+  const h = harness("fake", "", true, {arrayEnabled:true});
+  assert.equal(h.get("usb-protocol-wrap").hidden, false);
+  h.get("usb-protocol").value = "array";
+  h.get("usb").dispatch("click", {isTrusted:true});
+  await drain();
+  assert.equal(h.get("usb-array").hidden, false);
+  assert.match(h.get("usb-array-identity").textContent, /3322110055447766.*7 buttons/);
+  assert.match(h.get("usb-array-status").textContent, /Connected.*Locked.*DIP/);
+  assert.equal(h.get("usb-array-game").disabled, true);
+  assert.equal(h.get("code").disabled, true);
+  h.get("host").dispatch("click", {isTrusted:true});
+  h.get("join").dispatch("submit");
+  h.get("usb-array-locate").dispatch("click"); // not a physical UI gesture
+  assert.deepEqual(h.board.commands, []);
+  h.get("usb-array-locate").dispatch("click", {isTrusted:true});
+  assert.deepEqual(h.board.commands, ["locate:3322110055447766"]);
+  h.board.event({type:"button", button:3});
+  assert.equal(h.get("usb-array-note").textContent, "Button pressed: 3");
+  assert.deepEqual(h.calls, []);
+  h.document.hidden = true;
+  h.document.dispatch("visibilitychange");
+  assert.equal(h.get("usb-array").hidden, true);
+  assert.equal(h.get("code").disabled, false);
+  assert.deepEqual(h.board.commands, ["locate:3322110055447766", "close"]);
 });

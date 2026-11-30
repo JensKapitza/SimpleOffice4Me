@@ -119,6 +119,8 @@ jobs:
           exit "$failed"
       - name: Test the foreground workflow notice feed
         run: node --test tests/v3_copy_notices.test.cjs
+      - name: Test Pico station setup and the actual v2 firmware wire contract
+        run: node --test tests/kids_reaction_array_usb.test.cjs tests/kids_reaction_rooms.test.cjs
       - name: Mini Services software acceptance smoke
         shell: bash
         run: |

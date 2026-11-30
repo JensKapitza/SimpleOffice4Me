@@ -39,6 +39,16 @@
   const usbButton = element("usb");
   const usbStatus = element("usb-status");
   const usbApi = globalThis.KidsReactionUsb;
+  const arrayApi = globalThis.KidsReactionArrayUsb;
+  const protocol = element("usb-protocol");
+  const protocolWrap = element("usb-protocol-wrap");
+  const arrayPanel = element("usb-array");
+  const arrayIdentity = element("usb-array-identity");
+  const arrayStatus = element("usb-array-status");
+  const arrayNote = element("usb-array-note");
+  const arrayGame = element("usb-array-game");
+  const arrayShortcut = element("usb-array-shortcut");
+  const arrayLocate = element("usb-array-locate");
   const canUsb = !!(usbButton && usbStatus && usbApi && window.top === window
     && window.isSecureContext && navigator.serial?.requestPort);
   let usbSession = null;
@@ -49,7 +59,10 @@
   function usbControls() {
     if (!canUsb) return;
     const pending = !!usbSession && !usbSession.ready;
-    hostButton.disabled = joinButton.disabled = roomCode.disabled = pending;
+    const setupOnly = usbSession?.array === true;
+    hostButton.disabled = joinButton.disabled = roomCode.disabled = pending || setupOnly;
+    if (protocol) protocol.disabled = !!usbSession;
+    if (arrayPanel) arrayPanel.hidden = !setupOnly || !usbSession.ready;
     // The browser owns the chooser. Allow cancellation from the app once the
     // port has been selected, without leaving a second chooser open.
     usbButton.disabled = pending && !usbSession.board;
@@ -57,6 +70,33 @@
       pending ? (usbSession.board ? text("Cancel Pico setup", "Pico-Einrichtung abbrechen") :
         text("Select an adapter…", "Adapter auswählen …")) :
       text("Connect Pico (adult setup)", "Pico verbinden (mit Erwachsenen)"));
+  }
+
+  function arrayEvent(own, message) {
+    if (usbSession !== own || !own.ready || document.hidden) return;
+    const { board: device } = own;
+    const modes = {
+      locked: text("Locked", "Gesperrt"), game: text("Game", "Spiel"),
+      shortcut: text("Shortcuts", "Shortcuts"),
+    };
+    copy(arrayIdentity, `${text("Station ID", "Stations-ID")} ${device.identity} · ${device.count} ${text("buttons", "Tasten")}`);
+    const permission = device.permission === true ? text("Game allowed", "Spiel erlaubt") :
+      device.permission === false ? text("Game disabled at the DIP switch", "Spiel am DIP gesperrt") :
+      text("Checking permission", "Spielfreigabe wird geprüft");
+    copy(arrayStatus, `${text("Connected", "Verbunden")} · ${modes[device.mode]} · ${permission}`);
+    arrayGame.disabled = !!device.pending || device.permission !== true;
+    arrayShortcut.disabled = arrayLocate.disabled = !!device.pending;
+    const notes = {
+      pending: text("Waiting for confirmation…", "Warte auf Bestätigung …"),
+      denied: text("Station declined the request. Check the DIP or the LED profile.",
+        "Station hat die Anfrage abgelehnt. Prüfe DIP-Schalter oder LED-Profil."),
+      "not-confirmed": text("Station did not confirm the request.", "Station hat die Anfrage nicht bestätigt."),
+      "mode-confirmed": text("Mode confirmed.", "Modus bestätigt."),
+      located: text("Find signal confirmed.", "Blinksignal bestätigt."),
+      button: `${text("Button pressed", "Taste gedrückt")}: ${message.button}`,
+    };
+    if (message.type === "ready") copy(arrayNote, "");
+    else if (notes[message.type]) copy(arrayNote, notes[message.type]);
   }
 
   function closeUsb() {
@@ -103,19 +143,25 @@
       if (usbSession.board) closeUsb();
       return;
     }
-    const own = { ready: false, board: null };
+    const array = !!(arrayApi && protocol?.value === "array");
+    const own = { ready: false, board: null, array };
     usbSession = own;
     usbControls();
     copy(usbStatus, text("Select the Pico's UART adapter…", "Wähle den UART-Adapter des Pico …"));
     try {
       const port = await navigator.serial.requestPort({ filters: usbApi.PORT_FILTERS });
       if (usbSession !== own || document.hidden) return;
-      own.board = new usbApi.UsbStations(port, (message) => boardEvent(own, message), (status) => {
+      const Controller = array ? arrayApi.ArrayStations : usbApi.UsbStations;
+      own.board = new Controller(port, (message) => array ? arrayEvent(own, message) : boardEvent(own, message), (status) => {
         if (usbSession !== own) return;
         if (status !== "ready") { usbFailure(own, status); return; }
         own.ready = true;
         usbControls();
-        copy(usbStatus, text("Pico connected. Open or join a room.", "Pico verbunden. Raum öffnen oder beitreten."));
+        if (array) {
+          arrayEvent(own, {type: "ready"});
+          copy(usbStatus, text("Array connected for setup. Disconnect it to play on-screen.",
+            "Taster-Array zur Einrichtung verbunden. Zum Bildschirmspiel zuerst trennen."));
+        } else copy(usbStatus, text("Pico connected. Open or join a room.", "Pico verbunden. Raum öffnen oder beitreten."));
       });
       usbControls();
       copy(usbStatus, text("Waiting for the Pico to answer…", "Warte auf die Antwort des Pico …"));
@@ -392,17 +438,27 @@
   if (canUsb) {
     usbButton.hidden = false;
     usbButton.addEventListener("click", chooseUsb);
+    if (arrayApi && protocolWrap && arrayPanel) {
+      protocolWrap.hidden = false;
+      const control = (event, command) => {
+        const own = usbSession;
+        if (event.isTrusted && !document.hidden && own?.array && own.ready && !room && !busy) command(own.board);
+      };
+      arrayGame.addEventListener("click", event => control(event, device => device.setMode("game")));
+      arrayShortcut.addEventListener("click", event => control(event, device => device.setMode("shortcut")));
+      arrayLocate.addEventListener("click", event => control(event, device => device.locate()));
+    }
     usbControls();
   } else if (usbStatus) {
     copy(usbStatus, text("A Pico needs a desktop browser with Web Serial and trusted HTTPS. You can play on-screen here.",
       "Ein Pico braucht einen Desktop-Browser mit Web Serial und vertrauenswürdigem HTTPS. Hier kannst du am Bildschirm spielen."));
   }
   hostButton.addEventListener("click", () => {
-    if (!usbSession || usbSession.ready) wake("host");
+    if (!usbSession || (usbSession.ready && !usbSession.array)) wake("host");
   });
   element("join").addEventListener("submit", (event) => {
     event.preventDefault();
-    if (usbSession && !usbSession.ready) return;
+    if (usbSession && (!usbSession.ready || usbSession.array)) return;
     const code = roomCode.value.trim().toUpperCase();
     if (!CODE_PATTERN.test(code)) {
       copy(notice, languageError("bad_request"));

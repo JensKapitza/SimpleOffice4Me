@@ -103,8 +103,14 @@ steigende Befehlsnummer: `KEEP2`, `MODE2 game|shortcut`, `ROUND2`,
 und nicht während eines Spiels. Der LED-Ausgang ist optional. Bei
 Verbindungsausfall werden Signale ausgeschaltet und Eingaben gesperrt.
 Die Felder nach der Befehlsnummer fehlen, wenn kein Argument angegeben ist.
-Der bisherige Spiel-Browser verwendet noch v1; v2 zunächst nur mit einem
-gezielt ausgewählten Testhost im Labor verwenden.
+Der bisherige Spielraum verwendet v1. Für v2 kannst du auf derselben Seite
+gezielt **Taster-Array (Einrichtung)** wählen und den eigenen Adapter
+bestätigen. Die Seite zeigt bestätigte ID, Tastenanzahl, Modus und DIP-Freigabe.
+**Diesen Pico finden** funktioniert, wenn die Station ein LED-Profil hat.
+Im Shortcut-Modus zeigt die Prüfung die Nummer der gedrückten Taste an,
+führt aber keine Aktion aus. Solange das Array zur Einrichtung verbunden ist,
+startet der Browser keinen Spielraum. Eine fehlende Bestätigung zählt nicht
+als Moduswechsel; beim Trennen sperrt der Firmware-Watchdog.
 
 `station_display.py` berechnet eine Übersicht oder mehrere Seiten für
 verschiedene Textgrößen. Das Display bleibt optional. Es gibt hier noch
