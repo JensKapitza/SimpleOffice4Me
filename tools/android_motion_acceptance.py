@@ -29,6 +29,33 @@ def open_motion(page):
     return status
 
 
+@contextmanager
+def cookie_response_counts(page, phases, phase):
+    """Record only bounded, fixed WebView resource categories; never header values."""
+    allowed = {"document", "stylesheet", "script", "image", "font", "fetch", "xhr"}
+    pending = []
+
+    def observe(response):
+        if response.url.startswith(ORIGIN + "/") and len(pending) < 96:
+            pending.append((phase(), response))
+
+    page.on("response", observe)
+    try:
+        yield
+    finally:
+        page.remove_listener("response", observe)
+        for stage, response in pending:
+            try:
+                if response.header_value("set-cookie") is None:
+                    continue
+                kind = response.request.resource_type
+                counts = phases.setdefault(stage, {})
+                kind = kind if kind in allowed else "other"
+                counts[kind] = counts.get(kind, 0) + 1
+            except PlaywrightError:
+                continue
+
+
 def capture(page, status):
     measure = page.locator('[data-motion-kind="acceleration"]')
     expect(measure).to_be_enabled()
@@ -118,11 +145,21 @@ def launch(serial):
 
 def verify_pause(page, serial):
     assert page.url.startswith(ORIGIN + "/"), "Test was not attached to the bundled WebView"
-    open_motion(page)
-    channel = fixture(page)
-    status = open_motion(page)
+    phase = "first_navigation"
+    cookie_counts = {}
+    try:
+        with cookie_response_counts(page, cookie_counts, lambda: phase):
+            open_motion(page)
+            phase = "channel_setup"
+            channel = fixture(page)
+            phase = "second_navigation"
+            status = open_motion(page)
+            phase = "first_capture"
+            capture(page, status)
+    except (AssertionError, PlaywrightError):
+        print("Android motion: WebView Set-Cookie counts by phase:", cookie_counts, flush=True)
+        raise
     save = page.locator('[data-motion-save] button[type="submit"]')
-    capture(page, status)
     page.locator("#motion-channel").select_option(channel)
     expect(save).to_be_enabled()
     assert samples(page, channel) == [], "Sensor preview already changed persistent data"
