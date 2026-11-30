@@ -189,6 +189,17 @@ class InventoryIntakeBrowserTests(PublicHttpTestCase):
             expect(second).to_be_visible()
             expect(query).to_be_focused()
             self.assertFalse(any(row["name"] == "Manueller Text noch ungespeichert" for row in self.objects.objects()))
+            # Model a restored view: browser-restored fields do not emit change,
+            # and the saved-draft fragment is already present before pageshow.
+            saved_id = first.get_attribute("id")
+            page.evaluate("""savedId => {
+                history.replaceState(null, "", "#" + savedId);
+                document.getElementById("intake-draft-state").value = "confirmed";
+                window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
+            }""", saved_id)
+            expect(first).to_be_visible()
+            expect(state).to_have_value("")
+            expect(title).to_have_value("Manueller Text noch ungespeichert")
 
     def test_mobile_mixed_batch_destination_is_optional_and_only_applies_to_future_drafts(self):
         original = self.objects.object(self.first["object_id"])

@@ -53,11 +53,18 @@
   query.addEventListener("input", render);
   state.addEventListener("change", render);
   reset.addEventListener("click", () => { clear(); query.focus(); });
-  window.addEventListener("hashchange", () => {
+  function revealLinkedDraft() {
     const item = cards.find(({card}) => "#" + card.id === window.location.hash)?.card;
     if (item?.hidden) { clear(); item.scrollIntoView(); }
-  });
-  window.addEventListener("pageshow", render);
+  }
+  function restoreView() {
+    render();
+    // A reload or history restore can start with the new draft's fragment
+    // already set and reflected form values, without dispatching hashchange.
+    revealLinkedDraft();
+  }
+  window.addEventListener("hashchange", revealLinkedDraft);
+  window.addEventListener("pageshow", restoreView);
   controls.hidden = false;
-  render();
+  restoreView();
 })();

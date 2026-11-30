@@ -3,9 +3,9 @@ const {readFileSync} = require("node:fs");
 const test = require("node:test");
 const {runInNewContext} = require("node:vm");
 
-test("draft filters stay local, preserve editors, and reveal an explicit draft anchor", () => {
+function fixture(initialState = "", initialQuery = "", hash = "") {
   const e = (fields = {}) => Object.assign(new EventTarget(), fields);
-  const state = e({value: ""}), query = e({value: "", focus() { this.focused = true; }}), reset = e();
+  const state = e({value: initialState}), query = e({value: initialQuery, focus() { this.focused = true; }}), reset = e();
   const status = {};
   const controls = {hidden: true, querySelector: selector => selector.includes("reset") ? reset : status};
   function item(id, kind, title, barcode) {
@@ -19,7 +19,7 @@ test("draft filters stay local, preserve editors, and reveal an explicit draft a
   const two = item("draft-b", "question", "Grüne Kiste", "ABCD");
   const three = item("draft-c", "confirmed", "Testbuch Abgelegt", "9780804429573");
   const list = {querySelectorAll: () => [one, two, three]};
-  const window = e({location: {hash: ""}});
+  const window = e({location: {hash}});
   const document = {getElementById: id => ({
     "intake-draft-filter": controls, "intake-draft-cards": list,
     "intake-draft-search": query, "intake-draft-state": state,
@@ -28,6 +28,11 @@ test("draft filters stay local, preserve editors, and reveal an explicit draft a
   const search = value => { query.value = value; query.dispatchEvent(new Event("input")); };
   const select = value => { state.value = value; state.dispatchEvent(new Event("change")); };
   const visible = () => [one, two, three].filter(row => !row.hidden).map(row => row.id);
+  return {controls, one, three, window, query, state, reset, status, search, select, visible};
+}
+
+test("draft filters stay local, preserve editors, and reveal an explicit draft anchor", () => {
+  const {controls, one, three, window, query, reset, status, search, select, visible} = fixture();
   assert.equal(controls.hidden, false);
   assert.deepEqual(visible(), ["draft-a", "draft-b", "draft-c"]);
   select("open");
@@ -58,4 +63,27 @@ test("draft filters stay local, preserve editors, and reveal an explicit draft a
   assert.equal(query.focused, true);
   assert.equal(one.unsaved, "manual field stays untouched");
   assert.match(status.textContent, /3 von 3/);
+});
+
+test("a saved draft link overrides a restored filter only when it would hide the target", () => {
+  const {window, query, state, one, three, select, visible} = fixture("confirmed", "", "#draft-a");
+  assert.deepEqual(visible(), ["draft-a", "draft-b", "draft-c"]);
+  assert.equal(one.scrolled, true);
+  assert.equal(query.focused, undefined);
+  // The user may still hide the anchored draft by changing the filter.
+  select("confirmed");
+  assert.deepEqual(visible(), ["draft-c"]);
+  // History restoration can restore input properties without user input events.
+  window.dispatchEvent(new Event("pageshow"));
+  assert.deepEqual(visible(), ["draft-a", "draft-b", "draft-c"]);
+  window.location.hash = "#draft-c";
+  select("confirmed");
+  window.dispatchEvent(new Event("pageshow"));
+  assert.deepEqual(visible(), ["draft-c"]);
+  assert.equal(state.value, "confirmed");
+  assert.equal(three.scrolled, undefined);
+  window.location.hash = "#draft-not-on-this-page";
+  window.dispatchEvent(new Event("pageshow"));
+  assert.deepEqual(visible(), ["draft-c"]);
+  assert.equal(state.value, "confirmed");
 });
