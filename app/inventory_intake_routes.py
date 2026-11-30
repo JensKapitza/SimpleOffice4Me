@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from hashlib import sha256
+import re
 from threading import BoundedSemaphore
 
 from flask import (
@@ -130,6 +131,30 @@ def _verify_intake_storage():
     } and request.method == "POST" and not intake_storage_supported(current_app.config["DOCUMENT_ROOT"]):
         return _result(error="Private Entwurfsfotos sind mit dieser Speicherart noch nicht verfügbar.", code=409)
     return None
+
+
+@bp.route("/capture/intake/station-setup", methods=("GET", "POST"))
+@login_required
+def intake_station_setup():
+    error = False
+    if request.method == "POST":
+        station_ids = request.form.getlist("station_id")
+        scanners = request.form.getlist("scanner")
+        if (
+            set(request.form) <= {"_csrf_token", "station_id", "scanner"}
+            and not request.files
+            and len(station_ids) == len(scanners) == 1
+            and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?", station_ids[0])
+            and scanners[0] in {"usb-hid", "none"}
+        ):
+            reply = jsonify(schema=1, station_id=station_ids[0], scanner=scanners[0])
+            reply.headers["Content-Disposition"] = 'attachment; filename="plan.json"'
+            reply.headers["Cache-Control"] = "no-store"
+            return reply
+        error = True
+    reply = make_response(render_template("inventory/intake_station_setup.html", error=error), 400 if error else 200)
+    reply.headers["Cache-Control"] = "no-store"
+    return reply
 
 
 @bp.get("/capture/intake")

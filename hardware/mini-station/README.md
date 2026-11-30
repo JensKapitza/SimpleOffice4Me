@@ -76,3 +76,9 @@ Kennwörter, WLAN-Daten, unbekannte oder doppelte Felder werden zurückgewiesen.
 Eine fehlende oder ungültige Datei lässt die Station ungekoppelt und ohne
 Netzwerkanmeldung. Ein gültiger Plan ebenfalls. Er bereitet ausschließlich
 die spätere Einrichtung vor. Die generischen Downloads enthalten keinen Plan.
+
+In SimpleOffice lässt sich die Datei unter **Bücher und Gegenstände erfassen →
+Mini-Station vorbereiten** herunterladen. Das Formular verwendet die bestehende
+Anmeldung und den normalen CSRF-Schutz. Der Download verändert weder den
+Inventarbestand noch Datenträger. Kopplung und Einspielen des Plans auf die
+Station sind noch nicht Teil des Webschritts.

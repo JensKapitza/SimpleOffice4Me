@@ -1,0 +1,30 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main id="main-content" class="container py-3 py-md-4">
+  <p><a href="{{ url_for('inventory.mixed_intake') }}">{{ 'Back to capture' if en else 'Zurück zur Erfassung' }}</a></p>
+  <h1 class="h2">{{ 'Prepare Mini-Station' if en else 'Mini-Station vorbereiten' }}</h1>
+  <p>{{ 'Download the setup file for a native Debian Mini-Station. It contains only the station label and the requested scanner, not Wi-Fi details or pairing credentials.' if en else 'Lade die Einrichtungsdatei für eine Mini-Station mit nativem Debian herunter. Sie enthält nur die Stationskennung und den gewünschten Scanner, keine WLAN- oder Kopplungsdaten.' }}</p>
+  {% if error %}
+  <p class="alert alert-danger" role="alert">{{ 'Use a valid station ID and select one scanner option.' if en else 'Gib eine gültige Stationskennung ein und wähle genau eine Scanner-Option.' }}</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('inventory.intake_station_setup') }}" class="card card-body mb-3">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="mb-3">
+      <label for="station-id" class="form-label">{{ 'Station ID' if en else 'Stationskennung' }}</label>
+      <input required id="station-id" name="station_id" class="form-control" maxlength="32" pattern="[a-z0-9](?:[a-z0-9\-]{0,30}[a-z0-9])?" autocomplete="off" aria-describedby="station-id-help">
+      <p id="station-id-help" class="form-text">{{ '1 to 32 lowercase letters or digits. Hyphens are allowed in the middle. Example: storage-1.' if en else '1 bis 32 Kleinbuchstaben oder Ziffern. Bindestriche sind in der Mitte erlaubt. Beispiel: lager-1.' }}</p>
+    </div>
+    <div class="mb-3">
+      <label for="station-scanner" class="form-label">{{ 'Requested scanner' if en else 'Gewünschter Scanner' }}</label>
+      <select id="station-scanner" name="scanner" class="form-select">
+        <option value="usb-hid">{{ 'USB barcode scanner (keyboard mode)' if en else 'USB-Barcodescanner (Tastaturmodus)' }}</option>
+        <option value="none">{{ 'No scanner yet' if en else 'Noch kein Scanner' }}</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary align-self-start">{{ 'Download setup file' if en else 'Einrichtungsdatei herunterladen' }}</button>
+  </form>
+  <p>{{ 'This step does not write to the SD card, connect to Wi-Fi, or pair the station.' if en else 'Dieser Schritt beschreibt keine SD-Karte, verbindet kein WLAN und koppelt keine Station.' }}</p>
+</main>
+{% endblock %}
