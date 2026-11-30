@@ -10,7 +10,7 @@ import re
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .sqlite_utils import connect as sqlite_connect
@@ -77,7 +77,8 @@ class DataLoggerStore:
                   source_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL REFERENCES metric_channel(channel_id) ON DELETE CASCADE,
                   name TEXT NOT NULL, kind TEXT NOT NULL, config TEXT NOT NULL DEFAULT '{}', interval_seconds INTEGER NOT NULL,
                   enabled INTEGER NOT NULL DEFAULT 1, next_run_at TEXT, last_run_at TEXT, last_status TEXT, last_error_code TEXT,
-                  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                  poll_generation INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS source_due ON metric_source(enabled, next_run_at);
                 CREATE TABLE IF NOT EXISTS metric_sample (
@@ -103,6 +104,14 @@ class DataLoggerStore:
                   updated_at TEXT NOT NULL, updated_by TEXT NOT NULL
                 );
             """)
+            if not self._has_poll_generation(db):
+                db.execute("BEGIN IMMEDIATE")
+                if not self._has_poll_generation(db):
+                    db.execute("ALTER TABLE metric_source ADD COLUMN poll_generation INTEGER NOT NULL DEFAULT 0")
+
+    @staticmethod
+    def _has_poll_generation(db):
+        return any(row["name"] == "poll_generation" for row in db.execute("PRAGMA table_info(metric_source)"))
 
     @staticmethod
     def _validate_poll_interval(value) -> int:
@@ -304,7 +313,10 @@ class DataLoggerStore:
         if not channel or not self.can_edit(channel, actor, admin):
             raise PermissionError
         with self.connect() as db:
-            db.execute("UPDATE metric_source SET enabled=?,next_run_at=?,updated_at=? WHERE source_id=?", (int(bool(enabled)), utc_now(), utc_now(), source_id))
+            db.execute(
+                "UPDATE metric_source SET enabled=?,next_run_at=?,updated_at=?,poll_generation=poll_generation+1 "
+                "WHERE source_id=?", (int(bool(enabled)), utc_now(), utc_now(), source_id),
+            )
             self._event(db, actor, "source_enabled" if enabled else "source_disabled", "source", source_id)
 
     def add_sample(self, channel_id, value, actor, source_id=None, measured_at=None, metadata=None, admin=False):
@@ -337,12 +349,31 @@ class DataLoggerStore:
             self._write_sample(db, channel_id, None, utc_now(), number, {"observation": kind}, actor)
 
     def _write_sample(self, db, channel_id, source_id, when, number, metadata, actor):
-        db.execute("INSERT OR IGNORE INTO metric_sample(channel_id,source_id,measured_at,value,metadata) VALUES(?,?,?,?,?)",
-                   (channel_id, source_id, when, number, json.dumps(metadata or {}, ensure_ascii=False)))
+        sample = db.execute(
+            "INSERT OR IGNORE INTO metric_sample(channel_id,source_id,measured_at,value,metadata) VALUES(?,?,?,?,?)",
+            (channel_id, source_id, when, number, json.dumps(metadata or {}, ensure_ascii=False)),
+        )
+        if not sample.rowcount:
+            return False
         self._event(db, actor, "sample_recorded", "channel", channel_id, detail={"source_id": source_id or "manual"})
+        return True
+
+    def _write_pico_availability(self, db, channel_id, source_id, when, value):
+        """Record only actual transitions between inserted, valid observations."""
+        if type(value) not in (int, float) or value not in (0, 1):
+            raise ValueError("invalid numeric sensor availability")
+        previous = db.execute(
+            """SELECT value FROM metric_sample WHERE channel_id=? AND source_id=?
+               ORDER BY sample_id DESC LIMIT 1""", (channel_id, source_id),
+        ).fetchone()
+        actor = "system:datalogger"
+        if (self._write_sample(db, channel_id, source_id, when, value, None, actor)
+                and previous and previous["value"] in (0, 1) and previous["value"] != value):
+            change = "pico_available" if value == 1 else "pico_unavailable"
+            self._event(db, actor, change, "channel", channel_id, detail={"source_id": source_id})
 
     def add_pico_availability_sample(self, channel_id, source_id, value):
-        """Persist one trusted poll's observation and any change in a single transaction."""
+        """Persist a trusted availability observation for an enabled Pico source."""
         if type(value) not in (int, float) or value not in (0, 1):
             raise ValueError("invalid numeric sensor availability")
         with self.connect() as db:
@@ -353,24 +384,7 @@ class DataLoggerStore:
             ).fetchone()
             if not src or not src["enabled"] or not tracks_pico_availability(json.loads(src["config"])):
                 return False
-            previous = db.execute(
-                """SELECT value FROM metric_sample WHERE channel_id=? AND source_id=?
-                   ORDER BY sample_id DESC LIMIT 1""",
-                (channel_id, source_id),
-            ).fetchone()
-            sample = db.execute(
-                """INSERT OR IGNORE INTO metric_sample(channel_id,source_id,measured_at,value)
-                   VALUES(?,?,?,?)""",
-                (channel_id, source_id, utc_now(), value),
-            )
-            if not sample.rowcount:
-                return True
-            actor = "system:datalogger"
-            detail = {"source_id": source_id}
-            self._event(db, actor, "sample_recorded", "channel", channel_id, detail=detail)
-            if previous and previous["value"] in (0, 1) and previous["value"] != value:
-                change = "pico_available" if value == 1 else "pico_unavailable"
-                self._event(db, actor, change, "channel", channel_id, detail=detail)
+            self._write_pico_availability(db, channel_id, source_id, utc_now(), value)
             return True
 
     def pico_availability_changes(self, channel_id):
@@ -459,16 +473,59 @@ class DataLoggerStore:
         with self.connect() as db:
             return db.execute("SELECT * FROM metric_source WHERE enabled=1 AND (next_run_at IS NULL OR next_run_at<=?) ORDER BY next_run_at LIMIT ?", (utc_now(), limit)).fetchall()
 
-    def finish_source(self, source_id, status, error_code=""):
-        from datetime import timedelta
+    @staticmethod
+    def _current_poll(db, scheduled):
+        return db.execute(
+            """SELECT * FROM metric_source WHERE source_id=? AND enabled=1
+               AND poll_generation=? AND next_run_at IS ?""",
+            (scheduled["source_id"], scheduled["poll_generation"], scheduled["next_run_at"]),
+        ).fetchone()
+
+    def poll_is_current(self, scheduled):
+        """Check snapshots again before dispatch, without holding a lock during I/O."""
         with self.connect() as db:
-            row = db.execute("SELECT channel_id,interval_seconds FROM metric_source WHERE source_id=?", (source_id,)).fetchone()
-            if not row: return
-            now = datetime.now(timezone.utc).replace(microsecond=0)
-            db.execute("UPDATE metric_source SET last_run_at=?,next_run_at=?,last_status=?,last_error_code=?,updated_at=? WHERE source_id=?", (now.isoformat(), (now + timedelta(seconds=row["interval_seconds"])).isoformat(), status, error_code[:80], now.isoformat(), source_id))
-            if status == 'error':
-                self._event(db, 'worker', 'collection_error', 'channel', row['channel_id'],
-                            outcome='error', detail={'source_id': source_id, 'code': error_code[:80]})
+            return self._current_poll(db, scheduled) is not None
+
+    def complete_poll(self, scheduled, *, value=None, error_code=""):
+        """Commit the result only for the enabled source and unchanged scheduled poll."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            source = self._current_poll(db, scheduled)
+            if source is None:
+                return False
+            if not error_code:
+                number = float(value)
+                if not math.isfinite(number):
+                    raise ValueError("invalid numeric observation")
+                channel_id, source_id = source["channel_id"], source["source_id"]
+                if source["kind"] == "http_json" and tracks_pico_availability(json.loads(source["config"])):
+                    self._write_pico_availability(db, channel_id, source_id, utc_now(), number)
+                else:
+                    self._write_sample(db, channel_id, source_id, utc_now(), number, None, "system:datalogger")
+            self._finish_poll(db, source, "error" if error_code else "ok", error_code)
+            return True
+
+    def finish_source(self, source_id, status, error_code=""):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            source = db.execute(
+                "SELECT * FROM metric_source WHERE source_id=? AND enabled=1", (source_id,),
+            ).fetchone()
+            if source:
+                self._finish_poll(db, source, status, error_code)
+
+    def _finish_poll(self, db, source, status, error_code):
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        next_run = now + timedelta(seconds=source["interval_seconds"])
+        code = error_code[:80]
+        db.execute(
+            "UPDATE metric_source SET last_run_at=?,next_run_at=?,last_status=?,last_error_code=?,updated_at=?,"
+            "poll_generation=poll_generation+1 WHERE source_id=?",
+            (now.isoformat(), next_run.isoformat(), status, code, now.isoformat(), source["source_id"]),
+        )
+        if status == "error":
+            self._event(db, "worker", "collection_error", "channel", source["channel_id"],
+                        outcome="error", detail={"source_id": source["source_id"], "code": code})
 
     def collection_errors(self, channel_id, utc_window, *, limit=50):
         with self.connect() as db:

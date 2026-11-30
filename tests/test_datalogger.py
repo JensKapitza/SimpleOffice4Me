@@ -59,6 +59,101 @@ class DataLoggerStoreTest(unittest.TestCase):
             automatic["source_name"], automatic["source_kind"], automatic["source_metric"],
         ))
 
+    def _audit_actions(self, channel_id):
+        with self.store.connect() as db:
+            return [row["action"] for row in db.execute(
+                "SELECT action FROM metric_event WHERE target_id=? ORDER BY event_id", (channel_id,),
+            )]
+
+    def test_duplicate_automatic_sample_does_not_emit_a_second_event(self):
+        channel = self.store.create_channel("Synthetic", "alice")
+        source = self.store.add_source(channel, "alice", "linux", "Source", {"metric": "load1"})
+        when = "2026-11-29T02:40:00+00:00"
+        for value in (1, 5):
+            self.store.add_sample(channel, value, "system:datalogger", source_id=source, measured_at=when)
+        self.assertEqual([1], [row["value"] for row in self.store.samples(channel)])
+        self.assertEqual(1, self._audit_actions(channel).count("sample_recorded"))
+
+    def test_worker_drops_result_after_source_is_disabled_or_restarted(self):
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                with patch("app.datalogger_store.utc_now", return_value="2026-11-29T02:40:00+00:00"):
+                    channel = self.store.create_channel("Synthetic", "alice")
+                    source = self.store.add_source(channel, "alice", "linux", "Source", {"metric": "load1"})
+
+                    def collect_old(*_):
+                        self.store.set_source_enabled(source, "alice", False)
+                        if restart:
+                            self.store.set_source_enabled(source, "alice", True)
+                        return 8
+
+                    with patch("tools.datalogger_worker.collect", side_effect=collect_old), patch("tools.datalogger_worker.os.nice", create=True):
+                        run(self.temp.name, once=True)
+                    self.assertEqual([], self.store.samples(channel))
+                    self.assertIsNone(self.store.sources(channel)[0]["last_status"])
+                    self.assertNotIn("sample_recorded", self._audit_actions(channel))
+                    if restart:
+                        with patch("tools.datalogger_worker.collect", return_value=9), patch("tools.datalogger_worker.os.nice", create=True):
+                            run(self.temp.name, once=True)
+                        self.assertEqual([9], [row["value"] for row in self.store.samples(channel)])
+                    self.store.set_source_enabled(source, "alice", False)
+
+    def test_worker_skips_revoked_sources_waiting_in_its_batch(self):
+        channel = self.store.create_channel("Synthetic", "alice")
+        sources = [self.store.add_source(channel, "alice", "linux", name, {"metric": name})
+                   for name in ("first", "disabled", "restarted", "unchanged")]
+        snapshots = {row["source_id"]: row for row in self.store.due_sources()}
+        seen = []
+
+        def collect_in_order(_kind, config, _root):
+            seen.append(config["metric"])
+            if config["metric"] == "first":
+                self.store.set_source_enabled(sources[1], "alice", False)
+                self.store.set_source_enabled(sources[2], "alice", False)
+                self.store.set_source_enabled(sources[2], "alice", True)
+            return 9
+
+        with (patch.object(DataLoggerStore, "due_sources", return_value=[snapshots[key] for key in sources]),
+              patch("tools.datalogger_worker.collect", side_effect=collect_in_order),
+              patch("tools.datalogger_worker.os.nice", create=True)):
+            run(self.temp.name, once=True)
+        self.assertEqual(["first", "unchanged"], seen)
+        self.assertEqual({sources[0], sources[3]},
+                         {row["source_id"] for row in self.store.samples(channel)})
+        self.assertEqual({sources[2]}, {row["source_id"] for row in self.store.due_sources()})
+
+    def test_stale_error_cannot_finish_restarted_pico_poll(self):
+        self.store.provision_pico_example("alice", "http://127.0.0.1:8080/status", "°C", availability=True)
+        pico = next(row for row in self.store.due_sources()
+                    if json.loads(row["config"]).get("track_availability"))
+        source, channel = pico["source_id"], pico["channel_id"]
+        self.store.set_source_enabled(source, "alice", False)
+        self.store.set_source_enabled(source, "alice", True)
+
+        self.assertFalse(self.store.complete_poll(pico, error_code="timeout"))
+        self.assertFalse(self.store.complete_poll(pico, value=0))
+        self.assertEqual([], self.store.samples(channel))
+        self.assertIsNone(self.store.sources(channel)[0]["last_status"])
+        self.assertNotIn("collection_error", self._audit_actions(channel))
+        fresh = next(row for row in self.store.due_sources() if row["source_id"] == source)
+        self.assertTrue(self.store.complete_poll(fresh, value=1))
+        self.assertFalse(self.store.complete_poll(fresh, value=0))
+        self.assertEqual([1], [row["value"] for row in self.store.samples(channel)])
+        self.assertEqual(["pico_preset_created", "sample_recorded"], self._audit_actions(channel))
+
+    def test_existing_logger_database_gains_poll_generation_without_losing_data(self):
+        channel = self.store.create_channel("Synthetic", "alice")
+        source = self.store.add_source(channel, "alice", "linux", "Source", {"metric": "load1"})
+        self.store.add_sample(channel, 2, "system:datalogger", source_id=source)
+        with self.store.connect() as db:
+            db.execute("ALTER TABLE metric_source DROP COLUMN poll_generation")
+        reopened = DataLoggerStore(self.temp.name)
+        again = DataLoggerStore(self.temp.name)
+        self.assertEqual(0, reopened.sources(channel)[0]["poll_generation"])
+        self.assertEqual([2], [row["value"] for row in again.samples(channel)])
+        again.set_source_enabled(source, "alice", False)
+        self.assertEqual(1, reopened.sources(channel)[0]["poll_generation"])
+
     def test_reader_cannot_write_but_editor_can(self):
         channel = self.store.create_channel("X", "alice", readers=["reader"], editors=["editor"])
         with self.assertRaises(PermissionError): self.store.add_sample(channel, 1, "reader")

@@ -24,22 +24,22 @@ def run(root, once=False):
     store = DataLoggerStore(root)
     while running:
         for source in store.due_sources():
+            if not running:
+                break
+            if not store.poll_is_current(source):
+                continue
             try:
                 config = json.loads(source["config"])
                 value = collect(source["kind"], config, root)
-                if source["kind"] == "http_json" and tracks_pico_availability(config):
-                    if value not in (0, 1):
-                        raise CollectionError("availability_invalid")
-                    if not store.add_pico_availability_sample(source["channel_id"], source["source_id"], value):
-                        continue
-                else:
-                    store.add_sample(source["channel_id"], value, "system:datalogger", source_id=source["source_id"])
-                store.finish_source(source["source_id"], "ok")
+                if (source["kind"] == "http_json" and tracks_pico_availability(config)
+                        and value not in (0, 1)):
+                    raise CollectionError("availability_invalid")
+                store.complete_poll(source, value=value)
             except CollectionError as exc:
-                store.finish_source(source["source_id"], "error", exc.code)
+                store.complete_poll(source, error_code=exc.code)
             except Exception:
-                store.finish_source(source["source_id"], "error", "internal_error")
-        if once: break
+                store.complete_poll(source, error_code="internal_error")
+        if once or not running: break
         time.sleep(store.poll_interval_seconds())
 
 
