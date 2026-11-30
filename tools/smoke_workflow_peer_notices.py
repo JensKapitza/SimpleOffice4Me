@@ -201,7 +201,7 @@ def main():
         if offline_row["data-delivery-state"] == "peer_unreachable":
             assert next_attempt
             assert datetime.fromisoformat(next_attempt["datetime"]) < datetime.fromisoformat(
-                offline_row.select_one("time:not([data-next-attempt])")["datetime"],
+                offline_row.select_one("[data-window-deadline]")["datetime"],
             )
         else:
             assert not next_attempt
