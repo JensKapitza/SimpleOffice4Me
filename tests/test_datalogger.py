@@ -340,7 +340,11 @@ class DataLoggerWebTest(unittest.TestCase):
         auth = {"X-CSRF-Token": token}
         self.assertEqual(403, self.reader.post(preflight, headers={**auth, "X-Forwarded-For": "192.0.2.9"}).status_code)
         self.assertEqual(400, self.reader.post(preflight, headers=auth, data={"sample": "0"}).status_code)
-        self.assertEqual(204, self.reader.post(preflight, headers=auth).status_code)
+        with self.reader.session_transaction() as session:
+            session.permanent = True
+        checked = self.reader.post(preflight, headers=auth)
+        self.assertEqual(204, checked.status_code)
+        self.assertFalse(checked.headers.getlist("Set-Cookie"), "Read-only preflight must not refresh the session")
         self.assertEqual([], store.samples(motion))
         store.update_channel(motion, "owner", unit="m/s²", editors=["reader"])
         self.assertEqual(422, self.reader.post(url, data={**body, "_csrf_token": token}).status_code)
@@ -524,3 +528,4 @@ class DataLoggerWebTest(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
+
