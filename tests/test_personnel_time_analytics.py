@@ -1,6 +1,7 @@
+import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -51,11 +52,11 @@ class PersonnelTimeAnalyticsTest(unittest.TestCase):
         with app.app_context():
             return int(database.get_db().execute("SELECT id FROM employee WHERE contact_id=?", (contact["contact_id"],)).fetchone()[0])
 
-    def _insert_day(self, employee_id, start_hour=8, end_hour=16, *, source_kind="local", source_peer=""):
+    def _insert_day(self, employee_id, start_hour=8, end_hour=16, *, end_minute=0, source_kind="local", source_peer=""):
         shown = personnel._local_now().date()
         zone = personnel._personnel_timezone()
         start = datetime.combine(shown, datetime.min.time(), zone).replace(hour=start_hour).astimezone(timezone.utc).isoformat(timespec="seconds")
-        end = datetime.combine(shown, datetime.min.time(), zone).replace(hour=end_hour).astimezone(timezone.utc).isoformat(timespec="seconds")
+        end = datetime.combine(shown, datetime.min.time(), zone).replace(hour=end_hour, minute=end_minute).astimezone(timezone.utc).isoformat(timespec="seconds")
         with app.app_context():
             db = database.get_db()
             db.execute(
@@ -105,6 +106,47 @@ class PersonnelTimeAnalyticsTest(unittest.TestCase):
         self.assertEqual(8 * 60, sites["local"]["work_minutes"])
         self.assertEqual(6 * 60, sites["peer-a"]["work_minutes"])
         self.assertEqual(1, sites["peer-a"]["employee_count"])
+
+    def test_team_row_and_inline_days_keep_three_distinct_time_values(self):
+        day_b = self._insert_day(self.employee_id, 8, 17, end_minute=30)
+        day_a = day_b - timedelta(days=1)
+        schedule = {
+            str(day_a.weekday()): {"hours": 8, "start": "08:00"},
+            str(day_b.weekday()): {"hours": 7, "start": "08:00"},
+        }
+        with app.app_context():
+            db = database.get_db()
+            db.execute("UPDATE employee SET schedule_json=? WHERE id=?", (json.dumps(schedule), self.employee_id))
+            db.execute("INSERT INTO employee_absence(employee_id,kind,starts_on,ends_on,status,requested_at) VALUES(?,?,?,?,?,?)",
+                       (self.employee_id, "vacation", day_a.isoformat(), day_a.isoformat(), "approved", day_a.isoformat()))
+            personnel._update_flex_day(self.employee_id, day_b, schedule)
+            db.commit()
+            row = next(item for item in team_statistics(day_a, day_b)["rows"] if item["employee_id"] == self.employee_id)
+        self.assertEqual((900, 420, 570, 150), tuple(row[key] for key in ("contract_minutes", "target_minutes", "work_minutes", "balance_minutes")))
+        path = f"/personnel/time-admin/analytics/employees/{self.employee_id}/days.json"
+        filters = {"period": "custom", "start": day_a.isoformat(), "end": day_b.isoformat()}
+        response = self.client.get(path, query_string=filters)
+        self.assertEqual(200, response.status_code)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        recent, absent = response.get_json()["days"]
+        self.assertEqual((420, 420, 570, 150, 120), tuple(recent[k] for k in ("contract", "target", "work", "balance", "flex")))
+        self.assertEqual((480, 0, 0, 0, None, True), tuple(absent[k] for k in ("contract", "target", "work", "balance", "flex", "absence")))
+        self.assertNotIn("kind", absent)
+        with app.app_context():
+            self.assertEqual(1, database.get_db().execute(
+                "SELECT COUNT(*) FROM employee_flex_day WHERE employee_id=?", (self.employee_id,),
+            ).fetchone()[0])
+        overview = self.client.get("/personnel/time-admin/analytics", query_string=filters).get_data(as_text=True)
+        self.assertIn(path, overview)
+        for summary in ("Vertragssoll", "Anwesenheitssoll", "Zeitraumsaldo", "15:00 h", "+2:30 h"):
+            self.assertIn(summary, overview)
+        self.assertEqual(400, self.client.get(path, query_string={**filters, "end": "not-a-date"}).status_code)
+        self.assertEqual(302, app.test_client().get(path, query_string=filters).status_code)
+        viewer = app.test_client()
+        credentials = {"username": "time-viewer", "password": "unrelated-test-password"}
+        viewer.post("/auth/register", data=credentials)
+        viewer.post("/auth/login", data=credentials)
+        self.assertEqual(403, viewer.get(path, query_string=filters).status_code)
 
     def test_auto_sync_settings_are_persisted(self):
         self._mapping()

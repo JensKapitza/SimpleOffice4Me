@@ -22,6 +22,8 @@
 </section>
 {%- endmacro %}
 {% block body %}
+{% from "components/record_disclosure.html" import disclosure %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <main id="main-content" class="container-xl py-4">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-4">
     <div><h1 class="h2 mb-1">Stempeluhr · Team &amp; Standorte</h1><p class="text-secondary mb-0">Wochen-/Monatsverläufe, Teamkennzahlen und automatische Federation-Synchronisation.</p></div>
@@ -70,8 +72,18 @@
     <div class="card-header"><strong>Teamstatistik</strong></div>
     <div class="table-responsive">
       <table class="table table-sm align-middle mb-0">
-        <thead><tr><th scope="col">Mitarbeiter</th><th scope="col">Arbeit</th><th scope="col">Soll</th><th scope="col">Saldo</th><th scope="col">Pause</th><th scope="col">Abwesenheit</th><th scope="col">Fehltage</th><th scope="col">Pause prüfen</th><th scope="col">Verspätet</th><th scope="col">Offen</th></tr></thead>
-        <tbody>{% for row in team.rows %}<tr><td><a href="{{ url_for('personnel_time_analytics.index', employee_id=row.employee_id, period=period, start=start.isoformat(), end=end.isoformat()) }}">{{ row.name }}</a></td><td>{{ duration(row.work_minutes) }} h</td><td>{{ duration(row.target_minutes) }} h</td><td class="{{ 'text-success' if row.balance_minutes >= 0 else 'text-danger' }}">{{ '+' if row.balance_minutes > 0 else '' }}{{ duration(row.balance_minutes) }} h</td><td>{{ duration(row.break_minutes) }} h</td><td>{{ row.absence_days }} T.</td><td>{{ row.missing_days }}</td><td>{{ row.missing_break_days }}</td><td>{{ row.late_days }}</td><td>{{ row.open_days }}</td></tr>{% else %}<tr><td colspan="10" class="text-secondary">Keine Mitarbeiterdaten.</td></tr>{% endfor %}</tbody>
+        <thead><tr><th scope="col">Mitarbeiter</th><th scope="col">Arbeit</th><th scope="col">Vertragssoll</th><th scope="col">Anwesenheitssoll</th><th scope="col">Zeitraumsaldo</th><th scope="col">Pause</th><th scope="col">Abwesenheit</th><th scope="col">Fehltage</th><th scope="col">Pause prüfen</th><th scope="col">Verspätet</th><th scope="col">Offen</th></tr></thead>
+        <tbody>{% for row in team.rows %}<tr data-team-employee="{{ row.employee_id }}"><th scope="row">
+          {% call disclosure(row.name, false) %}
+            <section aria-label="Tage im gewählten Zeitraum" data-personnel-days
+                data-url="{{ url_for('personnel_time_analytics.employee_days', employee_id=row.employee_id, period='custom', start=start.isoformat(), end=end.isoformat()) }}">
+              <p role="status" aria-live="polite" data-days-status>Tageswerte anzeigen</p>
+              <ul class="list-unstyled mb-2" data-days-list></ul>
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-days-retry hidden>Erneut laden</button>
+              <a href="{{ url_for('personnel_time_analytics.index', employee_id=row.employee_id, period=period, anchor=end.isoformat(), start=start.isoformat(), end=end.isoformat()) }}">Mitarbeiterauswertung öffnen</a>
+            </section>
+          {% endcall %}
+        </th><td>{{ duration(row.work_minutes) }} h</td><td>{{ duration(row.contract_minutes) }} h</td><td>{{ duration(row.target_minutes) }} h</td><td class="{{ 'text-success' if row.balance_minutes >= 0 else 'text-danger' }}">{{ '+' if row.balance_minutes > 0 else '' }}{{ duration(row.balance_minutes) }} h</td><td>{{ duration(row.break_minutes) }} h</td><td>{{ row.absence_days }} T.</td><td>{{ row.missing_days }}</td><td>{{ row.missing_break_days }}</td><td>{{ row.late_days }}</td><td>{{ row.open_days }}</td></tr>{% else %}<tr><td colspan="11" class="text-secondary">Keine Mitarbeiterdaten.</td></tr>{% endfor %}</tbody>
       </table>
     </div>
   </section>
@@ -108,4 +120,5 @@
     </tbody></table></div>
   </section>
 </main>
+<script defer src="{{ url_for('static', filename='js/personnel-inline-days.js') }}"></script>
 {% endblock %}
