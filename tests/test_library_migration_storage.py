@@ -7,7 +7,7 @@ from threading import Barrier
 import unittest
 from unittest.mock import patch
 
-from app.library.migration_csv import CsvMigrationError
+from app.library.migration_csv import MAX_DATA_ROWS, CsvMigrationError
 from app.library.migration_service import commit_import, preview_import
 from app.object_store import ObjectStore, atomic_json_write
 from tests.test_library_migration_csv import BOOKS, MAPPING
@@ -33,6 +33,14 @@ class LibraryMigrationStorageTests(unittest.TestCase):
         preview_import(self.root, BOOKS, MAPPING, "owner", "7", "collection")
         self.assertEqual(before, old.read_bytes())
         self.assertFalse(self.objects.sequence_path.exists())
+
+    def test_row_limit_rejects_preview_and_commit_before_creating_catalog_objects(self):
+        content = ("Title\n" + "".join(f"Book {index}\n" for index in range(MAX_DATA_ROWS + 1))).encode()
+        mapping = {"title": "Title"}
+        for action in (preview_import, commit_import):
+            with self.subTest(action=action.__name__), self.assertRaisesRegex(CsvMigrationError, "too_many_rows"):
+                action(self.root, content, mapping, "owner", "7", "collection")
+            self.assertEqual([], list(self.objects.iter_owned_inventory("owner")))
 
     def test_same_isbn_is_two_copies_and_replay_keeps_manual_changes(self):
         report = commit_import(self.root, BOOKS, MAPPING, "owner", "7", "collection")

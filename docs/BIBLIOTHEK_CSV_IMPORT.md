@@ -3,9 +3,10 @@
 Unter **Bibliothek → CSV importieren** können Administratoren Bücher aus einer
 UTF-8-CSV in den vorhandenen Objektbestand übernehmen. Die Datei kann
 Komma, Semikolon oder Tabulator als Trennzeichen verwenden; die erste Zeile
-enthält die Überschriften. Eine Datei darf bis zu 8 MiB groß sein. Es gibt
-keine feste Anzahl Bücher pro Datei. Für mehrere Dateien desselben Bestands
-denselben Bestandsnamen und nach Möglichkeit stabile Kopie-IDs verwenden.
+enthält die Überschriften. Eine Datei darf bis zu 8 MiB und 10.000 Datenzeilen
+groß sein. Auch leere Datensätze zählen zum Zeilenlimit. Für mehrere Dateien
+desselben Bestands denselben Bestandsnamen und nach Möglichkeit stabile
+Kopie-IDs verwenden.
 
 1. Datei auswählen und **Spalten lesen**. Die Datei bleibt für die weiteren
    Schritte ausgewählt.

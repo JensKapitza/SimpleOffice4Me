@@ -14,6 +14,7 @@ import uuid
 
 MAX_CSV_BYTES = 8 * 1024 * 1024
 MAX_COLUMNS = 128
+MAX_DATA_ROWS = 10_000
 DELIMITERS = (",", ";", "\t")
 LIMITS = {
     "copy_key": 160, "title": 300, "handwritten_title": 300, "isbn": 40,
@@ -118,11 +119,15 @@ def book_rows(content: bytes, mapping: Mapping[str, str], delimiter: str = ",") 
     if len(set(indices.values())) != len(indices):
         raise CsvMigrationError("invalid_mapping")
     try:
+        data_rows = 0
         while True:
             first_line = reader.line_num + 1
             raw = next(reader, None)
             if raw is None:
                 return
+            data_rows += 1
+            if data_rows > MAX_DATA_ROWS:
+                raise CsvMigrationError("too_many_rows")
             if not any(value.strip() for value in raw):
                 continue
             if len(raw) != len(header):

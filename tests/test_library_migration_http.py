@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from flask import Flask, g, session
 
@@ -31,6 +32,7 @@ class LibraryMigrationHttpTests(unittest.TestCase):
 
         @self.app.before_request
         def identify_user():
+            g.language = session.get("simpleoffice_language", "de")
             if username := session.get("username"):
                 g.user = {"id": 1, "username": username, "is_admin": session.get("admin", True),
                           "is_disabled": False}
@@ -43,11 +45,21 @@ class LibraryMigrationHttpTests(unittest.TestCase):
         self.client = self._session()
         self.objects = ObjectStore(self.root)
 
-    def _session(self, token=CSRF, admin=True):
+    def _session(self, token=CSRF, admin=True, language="de"):
         client = self.app.test_client()
         with client.session_transaction() as state:
-            state.update(username="admin", admin=admin, _csrf_token=token)
+            state.update(username="admin", admin=admin, _csrf_token=token, simpleoffice_language=language)
         return client
+
+    def test_import_page_uses_selected_english_language_and_shows_limits(self):
+        with patch("app.library.migration_routes.render_template",
+                   return_value='data-language="en" 10000 rows Read columns') as render:
+            response = self._session(language="en").get(self.PATH)
+        self.assertEqual(200, response.status_code)
+        page = response.get_data(as_text=True)
+        self.assertIn('data-language="en"', page)
+        self.assertTrue(render.call_args.kwargs["english"])
+        self.assertEqual(10000, render.call_args.kwargs["max_rows"])
 
     def _post(self, action, *, content=BOOKS, client=None, csrf=CSRF, **overrides):
         data = {"action": action, "delimiter": "comma", "source": "books", "mapping": json.dumps(MAPPING),

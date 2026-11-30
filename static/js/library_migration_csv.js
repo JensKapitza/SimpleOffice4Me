@@ -18,7 +18,21 @@
   const summary = find('summary');
   const rowList = find('rows');
   const limit = find('limit');
-  const messages = {
+  const english = form.dataset.language === 'en';
+  const messages = english ? {
+    invalid_file_size: 'Choose a non-empty file no larger than 8 MiB.',
+    invalid_encoding: 'Save the file as UTF-8 CSV.',
+    invalid_delimiter: 'Choose a supported delimiter.',
+    invalid_header: 'Check the delimiter and use unique, non-empty column headers.',
+    invalid_mapping: 'Map a title and use each column at most once.',
+    malformed_csv: 'The CSV cannot be read. Check its quotes and delimiter.',
+    invalid_source: 'Use letters, numbers, hyphens, underscores, or dots for the collection name.',
+    preview_required: 'The preview expired or no longer matches this file. Preview it again.',
+    confirmation_required: 'Confirm the import explicitly.',
+    confirm_valid_only: 'Conflicts were found. Review the preview again.',
+    storage_retry: 'Saving was interrupted. Review the preview and retry; saved books will be recognized.',
+    too_many_rows: 'The CSV exceeds the limit of 10,000 rows.',
+  } : {
     invalid_file_size: 'Wähle eine nicht leere Datei mit höchstens 8 MiB.',
     invalid_encoding: 'Speichere die Datei als UTF-8-CSV.',
     invalid_delimiter: 'Wähle ein unterstütztes Trennzeichen.',
@@ -30,13 +44,21 @@
     confirmation_required: 'Bestätige den Import ausdrücklich.',
     confirm_valid_only: 'Inzwischen gibt es Konflikte. Prüfe die Vorschau erneut.',
     storage_retry: 'Speichern unterbrochen. Prüfe die Vorschau erneut; bereits gespeicherte Bücher werden erkannt.',
+    too_many_rows: 'Die CSV-Datei überschreitet die Grenze von 10.000 Zeilen.',
   };
-  const states = {
+  const states = english ? {
+    new: 'new', already_imported: 'already imported', created: 'created', invalid: 'invalid',
+    changed_source_record: 'copy ID has changed source data', conflicting_source_key: 'conflicting copy ID',
+    duplicate_source_key: 'duplicate copy ID in this file',
+  } : {
     new: 'neu', already_imported: 'bereits importiert', created: 'angelegt', invalid: 'ungültig',
     changed_source_record: 'Kopie-ID mit geänderten Quelldaten', conflicting_source_key: 'widersprüchliche Kopie-ID',
     duplicate_source_key: 'identische Kopie-ID in dieser Datei',
   };
-  const problems = {
+  const problems = english ? {
+    column_count: 'wrong number of columns', missing_title: 'missing title', invalid_isbn: 'invalid ISBN',
+    field_too_long: 'field is too long', invalid_character: 'invalid character',
+  } : {
     column_count: 'falsche Spaltenzahl', missing_title: 'kein Titel', invalid_isbn: 'ungültige ISBN',
     field_too_long: 'Feld zu lang', invalid_character: 'unzulässiges Zeichen',
   };
@@ -76,7 +98,7 @@
     for (const field of fields) {
       const placeholder = document.createElement('option');
       placeholder.value = '';
-      placeholder.textContent = 'Nicht übernehmen';
+      placeholder.textContent = english ? 'Do not import' : 'Nicht übernehmen';
       const options = columns.map(name => {
         const option = document.createElement('option');
         option.value = name;
@@ -92,7 +114,8 @@
 
   function formatSummary(totals) {
     return Object.entries(totals).filter(([, count]) => count > 0)
-      .map(([name, count]) => `${count} ${states[name] || name}`).join(' · ') || 'Keine Buchzeilen.';
+      .map(([name, count]) => `${count} ${states[name] || name}`).join(' · ') ||
+      (english ? 'No book rows.' : 'Keine Buchzeilen.');
   }
 
   function showReview(result) {
@@ -101,8 +124,9 @@
       const tr = document.createElement('tr');
       const details = row.values;
       const place = [details.location, details.shelf_code].filter(Boolean).join(' / ');
+      const problem = problems[row.problem] || (english ? 'row error' : 'Zeilenfehler');
       const values = [row.line, details.title, details.handwritten_title, details.isbn, place,
-        states[row.state] + (row.problem ? `: ${problems[row.problem] || 'Zeilenfehler'}` : '')];
+        states[row.state] + (row.problem ? `: ${problem}` : '')];
       for (const value of values) {
         const td = document.createElement('td');
         td.textContent = value || '–';
@@ -142,7 +166,9 @@
     }
     busy = true;
     controls();
-    status.textContent = action === 'commit' ? 'Bücher werden gespeichert …' : 'Datei wird geprüft …';
+    status.textContent = action === 'commit' ?
+      (english ? 'Saving books …' : 'Bücher werden gespeichert …') :
+      (english ? 'Checking file …' : 'Datei wird geprüft …');
     try {
       const response = await fetch(form.dataset.endpoint, {
         method: 'POST', body: data, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
@@ -150,23 +176,26 @@
       const result = await response.json();
       if (!response.ok) {
         if (action === 'commit') clearReview();
-        status.textContent = messages[result.error] || 'Die Datei konnte nicht verarbeitet werden.';
+        status.textContent = messages[result.error] || (english ?
+          'The file could not be processed.' : 'Die Datei konnte nicht verarbeitet werden.');
         return;
       }
       if (action === 'headers') {
         showColumns(result.headers);
-        status.textContent = 'Spalten erkannt. Prüfe die Zuordnung.';
+        status.textContent = english ? 'Columns found. Check the mapping.' : 'Spalten erkannt. Prüfe die Zuordnung.';
       } else if (action === 'preview') {
         showReview(result);
-        status.textContent = 'Vorschau bereit. Es wurde noch nichts gespeichert.';
+        status.textContent = english ? 'Preview ready. Nothing has been saved.' :
+          'Vorschau bereit. Es wurde noch nichts gespeichert.';
       } else {
         status.textContent = formatSummary(result.summary);
         clearReview();
       }
     } catch {
       if (action === 'commit') clearReview();
-      status.textContent = action === 'commit' ? messages.storage_retry :
-        'Verbindung unterbrochen. Prüfe die Verbindung und versuche es erneut.';
+      status.textContent = action === 'commit' ? messages.storage_retry : (english ?
+        'Connection lost. Check the connection and try again.' :
+        'Verbindung unterbrochen. Prüfe die Verbindung und versuche es erneut.');
     } finally {
       busy = false;
       controls();

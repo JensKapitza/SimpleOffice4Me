@@ -1,79 +1,81 @@
 {% extends "layout.html" %}
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
-{% block title %}Bücher aus CSV importieren{% endblock %}
+{% block title %}{{ 'Import books from CSV' if english else 'Bücher aus CSV importieren' }}{% endblock %}
 {% block body %}
 <main id="main-content" class="container-xl py-4">
-  <a href="{{ url_for('library.index') }}">Zur Bibliothek</a>
-  <h1 class="h3 mt-2">Bücher aus CSV importieren</h1>
-  <p>Wähle deine UTF-8-CSV-Datei, ordne die Spalten zu und prüfe die Vorschau. Erst „Import bestätigen“ legt Bücher im bestehenden Bestand an.</p>
-  <p>Gleiche ISBNs dürfen zu verschiedenen Exemplaren gehören. Eine Kopie-ID ist hilfreich, aber nicht nötig. Namen und Regalcodes werden übernommen, ohne vorhandene Regale anzulegen oder zu verschieben.</p>
-  <form method="post" enctype="multipart/form-data" data-library-csv-import data-endpoint="{{ url_for('library.import_books_csv') }}" data-max-bytes="{{ max_bytes }}"
+  <a href="{{ url_for('library.index') }}">{{ 'Back to library' if english else 'Zur Bibliothek' }}</a>
+  <h1 class="h3 mt-2">{{ 'Import books from CSV' if english else 'Bücher aus CSV importieren' }}</h1>
+  <p>{{ 'Choose a UTF-8 CSV file, map its columns, and review the preview. Books are added to the existing catalog only after you confirm the import.' if english else 'Wähle deine UTF-8-CSV-Datei, ordne die Spalten zu und prüfe die Vorschau. Erst „Import bestätigen“ legt Bücher im bestehenden Bestand an.' }}</p>
+  <p>{{ 'Multiple copies may share an ISBN. A copy ID is useful but optional. Names and shelf codes are imported without creating or moving shelves.' if english else 'Gleiche ISBNs dürfen zu verschiedenen Exemplaren gehören. Eine Kopie-ID ist hilfreich, aber nicht nötig. Namen und Regalcodes werden übernommen, ohne vorhandene Regale anzulegen oder zu verschieben.' }}</p>
+  <form method="post" enctype="multipart/form-data" data-library-csv-import data-language="{{ 'en' if english else 'de' }}" data-endpoint="{{ url_for('library.import_books_csv') }}" data-max-bytes="{{ max_bytes }}"
         class="mb-3" autocomplete="off">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-    <label for="library-csv-file" class="form-label">CSV-Datei (bis 8 MiB)</label>
+    <label for="library-csv-file" class="form-label">{{ 'CSV file (up to 8 MiB and ' ~ max_rows ~ ' rows)' if english else 'CSV-Datei (bis 8 MiB und ' ~ max_rows ~ ' Zeilen)' }}</label>
     <input id="library-csv-file" name="file" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values"
            class="form-control w-auto mb-2" required>
-    <label for="library-csv-delimiter" class="form-label">Trennzeichen</label>
+    <label for="library-csv-delimiter" class="form-label">{{ 'Delimiter' if english else 'Trennzeichen' }}</label>
     <select id="library-csv-delimiter" name="delimiter" class="form-select w-auto mb-2">
-      <option value="comma">Komma (,)</option>
-      <option value="semicolon">Semikolon (;)</option>
-      <option value="tab">Tabulator</option>
+      <option value="comma">{{ 'Comma (,)' if english else 'Komma (,)' }}</option>
+      <option value="semicolon">{{ 'Semicolon (;)' if english else 'Semikolon (;)' }}</option>
+      <option value="tab">{{ 'Tab' if english else 'Tabulator' }}</option>
     </select>
-    <button type="button" class="btn btn-outline-primary mb-3" data-csv-headers disabled>Spalten lesen</button>
+    <button type="button" class="btn btn-outline-primary mb-3" data-csv-headers disabled>{{ 'Read columns' if english else 'Spalten lesen' }}</button>
 
     <fieldset data-csv-mapping hidden disabled>
-      <legend class="h5">Spalten zuordnen</legend>
-      <label for="library-csv-source" class="form-label">Name dieses Importbestands</label>
+      <legend class="h5">{{ 'Map columns' if english else 'Spalten zuordnen' }}</legend>
+      <label for="library-csv-source" class="form-label">{{ 'Name of this imported collection' if english else 'Name dieses Importbestands' }}</label>
       <input id="library-csv-source" name="source" value="buchbestand" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"
              aria-describedby="library-csv-source-help" class="form-control w-auto" required>
       <p id="library-csv-source-help" class="form-text">
+        {% if english %}Use the same name and copy-ID mapping for repeat imports. A different name may add copies, even when importing an export from this library. Check the “new” count in the preview before confirming. Names may contain letters, numbers, hyphens, underscores, and dots.{% else %}
         Behalte für Wiederholungen denselben Namen und dieselbe Zuordnung der Kopie-ID.
         Ein anderer Name kann weitere Exemplare anlegen, auch wenn die Datei ein Export
         dieser Bibliothek ist. Prüfe vor dem Bestätigen die Anzahl „neu“ in der Vorschau.
         Im Namen sind Buchstaben, Ziffern, Bindestriche, Unterstriche und Punkte erlaubt.
+        {% endif %}
       </p>
       <div class="row g-2 mb-3">
-      {% for field, label, examples in [
-           ('title', 'Titel (Pflichtfeld)', 'Titel|Title|printed_title'),
-           ('copy_key', 'Kopie-ID', 'Kopie-ID|ID|copy_key'),
-           ('handwritten_title', 'Handschriftlicher Titel', 'Handschriftlicher Titel|handwritten_title'),
-           ('isbn', 'ISBN', 'ISBN'),
-           ('authors', 'Autoren', 'Autoren|Autor|authors|author'),
-           ('publisher', 'Verlag', 'Verlag|publisher'),
-           ('year', 'Jahr', 'Jahr|year'),
-           ('language', 'Sprache', 'Sprache|language'),
-           ('genre', 'Genre', 'Genre'),
-           ('series', 'Reihe', 'Reihe|series'),
-           ('series_number', 'Band', 'Band|series_number'),
-           ('description', 'Beschreibung', 'Beschreibung|description'),
-           ('location', 'Standort', 'Standort|place|location'),
-           ('shelf_code', 'Regalcode', 'Regalcode|shelf_code')] %}
+      {% for field, label_de, label_en, examples in [
+           ('title', 'Titel (Pflichtfeld)', 'Title (required)', 'Titel|Title|printed_title'),
+           ('copy_key', 'Kopie-ID', 'Copy ID', 'Kopie-ID|ID|copy_key'),
+           ('handwritten_title', 'Handschriftlicher Titel', 'Handwritten title', 'Handschriftlicher Titel|handwritten_title'),
+           ('isbn', 'ISBN', 'ISBN', 'ISBN'),
+           ('authors', 'Autoren', 'Authors', 'Autoren|Autor|authors|author'),
+           ('publisher', 'Verlag', 'Publisher', 'Verlag|publisher'),
+           ('year', 'Jahr', 'Year', 'Jahr|year'),
+           ('language', 'Sprache', 'Language', 'Sprache|language'),
+           ('genre', 'Genre', 'Genre', 'Genre'),
+           ('series', 'Reihe', 'Series', 'Reihe|series'),
+           ('series_number', 'Band', 'Volume', 'Band|series_number'),
+           ('description', 'Beschreibung', 'Description', 'Beschreibung|description'),
+           ('location', 'Standort', 'Location', 'Standort|place|location'),
+           ('shelf_code', 'Regalcode', 'Shelf code', 'Regalcode|shelf_code')] %}
         <div class="col-sm-6 col-lg-4">
-          <label for="library-csv-{{ field }}" class="form-label">{{ label }}</label>
+          <label for="library-csv-{{ field }}" class="form-label">{{ label_en if english else label_de }}</label>
           <select id="library-csv-{{ field }}" data-csv-field="{{ field }}" data-csv-aliases="{{ examples }}"
                   class="form-select"{% if field == 'title' %} required{% endif %}></select>
         </div>
       {% endfor %}
       </div>
-      <button type="button" class="btn btn-primary" data-csv-preview>Vorschau anzeigen</button>
+      <button type="button" class="btn btn-primary" data-csv-preview>{{ 'Show preview' if english else 'Vorschau anzeigen' }}</button>
     </fieldset>
 
     <p data-csv-status role="status" class="my-3"></p>
     <section data-csv-review hidden aria-labelledby="library-csv-review">
-      <h2 id="library-csv-review" class="h5">Vorschau – noch nichts gespeichert</h2>
+      <h2 id="library-csv-review" class="h5">{{ 'Preview — nothing saved yet' if english else 'Vorschau – noch nichts gespeichert' }}</h2>
       <p data-csv-summary></p>
-      <p data-csv-limit hidden>Die Tabelle zeigt die ersten Datensätze und eine Auswahl problematischer Zeilen.</p>
+      <p data-csv-limit hidden>{{ 'The table shows the first records and a selection of rows with problems.' if english else 'Die Tabelle zeigt die ersten Datensätze und eine Auswahl problematischer Zeilen.' }}</p>
       <div class="table-responsive">
         <table class="table table-sm">
-          <thead><tr><th scope="col">Zeile</th><th scope="col">Titel</th><th scope="col">Handschriftlich</th><th scope="col">ISBN</th><th scope="col">Standort / Regalcode</th><th scope="col">Ergebnis</th></tr></thead>
+          <thead><tr><th scope="col">{{ 'Row' if english else 'Zeile' }}</th><th scope="col">{{ 'Title' if english else 'Titel' }}</th><th scope="col">{{ 'Handwritten' if english else 'Handschriftlich' }}</th><th scope="col">ISBN</th><th scope="col">{{ 'Location / shelf code' if english else 'Standort / Regalcode' }}</th><th scope="col">{{ 'Result' if english else 'Ergebnis' }}</th></tr></thead>
           <tbody data-csv-rows></tbody>
         </table>
       </div>
-      <label data-csv-valid-box class="mb-2" hidden><input type="checkbox" data-csv-valid-only> Nur neue und gültige Zeilen importieren; alle anderen überspringen</label>
-      <div><button type="button" class="btn btn-primary" data-csv-commit disabled>Import bestätigen</button></div>
+      <label data-csv-valid-box class="mb-2" hidden><input type="checkbox" data-csv-valid-only> {{ 'Import only new and valid rows; skip all others' if english else 'Nur neue und gültige Zeilen importieren; alle anderen überspringen' }}</label>
+      <div><button type="button" class="btn btn-primary" data-csv-commit disabled>{{ 'Confirm import' if english else 'Import bestätigen' }}</button></div>
     </section>
   </form>
-  <noscript><p>Die Dateivorschau benötigt JavaScript. Ohne Vorschau wird nichts importiert.</p></noscript>
+  <noscript><p>{{ 'The file preview requires JavaScript. Nothing is imported without a preview.' if english else 'Die Dateivorschau benötigt JavaScript. Ohne Vorschau wird nichts importiert.' }}</p></noscript>
 </main>
 <script src="{{ url_for('static', filename='js/library_migration_csv.js') }}" defer></script>
 {% endblock %}

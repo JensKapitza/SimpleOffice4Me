@@ -2,7 +2,8 @@
 import unittest
 
 from app.library.migration_csv import (
-    MAX_CSV_BYTES, CsvMigrationError, book_rows, copy_identity, csv_headers, import_plan, preview_identity,
+    MAX_CSV_BYTES, MAX_DATA_ROWS, CsvMigrationError, book_rows, copy_identity, csv_headers,
+    import_plan, preview_identity,
 )
 
 BOOKS = """copy_key,printed_title,handwritten_title,isbn,place,shelf_code
@@ -112,6 +113,18 @@ class LibraryMigrationCsvTests(unittest.TestCase):
     def test_more_than_the_legacy_five_hundred_row_limit_is_parsed(self):
         data = b"Title\n" + b"Atlas\n" * 1203
         self.assertEqual(1203, sum(not row.problem for row in book_rows(data, {"title": "Title"})))
+
+    def test_import_rejects_data_rows_over_the_explicit_cap(self):
+        # Unique short rows represent the worst case for identity/fingerprint state.
+        records = (f"Title {index}\n" for index in range(MAX_DATA_ROWS + 1))
+        data = ("Title\n" + "".join(records)).encode()
+        with self.assertRaisesRegex(CsvMigrationError, "too_many_rows"):
+            list(book_rows(data, {"title": "Title"}))
+
+    def test_blank_records_also_count_toward_the_row_cap(self):
+        data = b"Title\n" + b"\n" * (MAX_DATA_ROWS + 1)
+        with self.assertRaisesRegex(CsvMigrationError, "too_many_rows"):
+            list(book_rows(data, {"title": "Title"}))
 
 
 if __name__ == "__main__":

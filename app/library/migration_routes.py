@@ -10,7 +10,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from ..access_control import audit, is_admin
 from ..auth import login_required
 from ..security_controls import csrf_token
-from .migration_csv import CsvMigrationError, MAX_CSV_BYTES, csv_headers, preview_identity
+from .migration_csv import CsvMigrationError, MAX_CSV_BYTES, MAX_DATA_ROWS, csv_headers, preview_identity
 from .migration_service import BLOCKED_STATES, commit_import, preview_import
 from .routes import _actor, _root, bp
 
@@ -63,7 +63,8 @@ def import_books_csv():
     if not is_admin(g.user):
         abort(403)
     if request.method == "GET":
-        return render_template("library/migration_csv.html", max_bytes=MAX_CSV_BYTES)
+        return render_template("library/migration_csv.html", max_bytes=MAX_CSV_BYTES,
+                               max_rows=MAX_DATA_ROWS, english=getattr(g, "language", "de") == "en")
     try:
         source_file = request.files.get("file")
         if source_file is None:
