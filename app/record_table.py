@@ -24,3 +24,22 @@ def select_records(records, args, columns, *, default_sort, filters=()):
     filtered.sort(key=lambda row: normalized(row, default_sort))
     filtered.sort(key=lambda row: normalized(row, sort), reverse=descending)
     return filtered, selected, options, sort, descending
+
+
+def object_table_context(records, args, *, english):
+    """Adapt the object catalog without introducing a parallel data store."""
+    if args.get("view") != "table":
+        return {"objects": records, "table_view": False}
+    columns = [
+        ("name", "Name"), ("type", "Type" if english else "Typ"), ("status", "Status"),
+        ("location", "Location" if english else "Ort"), ("identifier", "Identifier" if english else "Kennung"),
+    ]
+    rows, selected, options, sort, descending = select_records(
+        records, args, columns, default_sort="name", filters=("type", "status", "location")
+    )
+    visible = set(args.getlist("column")) if args.get("columns_set") == "1" else {"type", "status", "location"}
+    return {
+        "objects": rows, "table_view": True, "table_columns": columns, "table_visible": visible,
+        "table_visible_columns": [column for column in columns if column[0] == "name" or column[0] in visible],
+        "table_filters": selected, "table_options": options, "table_sort": sort, "table_desc": descending,
+    }

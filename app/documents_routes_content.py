@@ -6,6 +6,7 @@ from flask import current_app
 
 from . import access_hand_staging
 from .inventory_asset_types import is_software_type
+from .record_table import object_table_context
 from .documents_core import *  # noqa: F401,F403
 from .preview_service import AUDIO_SUFFIXES, IMAGE_SUFFIXES, VIDEO_SUFFIXES, media_mimetype
 from .v2.contracts import LogicalObjectId
@@ -370,31 +371,9 @@ def objects():
     found = _objects().objects(query)
     if software_view:
         found = [item for item in found if is_software_type(item.get("type"))]
-    table_view = request.args.get("view") == "table"
-    context = {}
-    duplicates = suggest_object_duplicates(found)
-    if table_view:
-        from .record_table import select_records
-
-        en = g.language == "en"
-        columns = [
-            ("name", "Name"), ("type", "Type" if en else "Typ"), ("status", "Status"),
-            ("location", "Location" if en else "Ort"), ("identifier", "Identifier" if en else "Kennung"),
-        ]
-        found, selected, options, sort, desc = select_records(
-            found, request.args, columns, default_sort="name", filters=("type", "status", "location")
-        )
-        visible = set(request.args.getlist("column")) if request.args.get("columns_set") == "1" else {
-            "type", "status", "location",
-        }
-        context.update(
-            table_columns=columns, table_visible=visible,
-            table_visible_columns=[column for column in columns if column[0] == "name" or column[0] in visible],
-            table_filters=selected, table_options=options, table_sort=sort, table_desc=desc,
-        )
     return render_template(
-        "documents/objects.html", objects=found, query=query, software_view=software_view,
-        table_view=table_view, duplicate_suggestions=duplicates, **context)
+        "documents/objects.html", query=query, software_view=software_view, duplicate_suggestions=suggest_object_duplicates(found),
+        **object_table_context(found, request.args, english=g.language == "en"))
 
 
 @bp.route("/objects/<object_id>", methods=("GET", "POST"))
