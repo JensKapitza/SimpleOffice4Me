@@ -1,0 +1,16 @@
+{% set en = g.language == 'en' %}
+<section aria-label="{{ 'Invoice positions' if en else 'Rechnungspositionen' }}" data-invoice-inline
+    data-url="{{ url_for('.invoice_inline_positions', invoice_id=row.invoice_id) }}"
+    data-loading="{{ 'Loading positions …' if en else 'Positionen werden geladen …' }}"
+    data-error="{{ 'Could not load positions.' if en else 'Positionen konnten nicht geladen werden.' }}"
+    data-empty="{{ 'No positions.' if en else 'Keine Positionen.' }}"
+    data-count="{{ 'Positions:' if en else 'Positionen:' }}"
+    data-truncated="{{ 'The full invoice has more positions.' if en else 'Die vollständige Rechnung enthält weitere Positionen.' }}"
+    data-quantity="{{ 'Quantity' if en else 'Menge' }}" data-unit-price="{{ 'Unit price net' if en else 'Einzelpreis netto' }}"
+    data-discount="{{ 'Discount' if en else 'Rabatt' }}" data-vat="{{ 'VAT' if en else 'MwSt.' }}"
+    data-net="{{ 'Net' if en else 'Netto' }}" data-gross="{{ 'Gross' if en else 'Brutto' }}">
+  <p data-position-status role="status" aria-live="polite">{{ 'Load positions' if en else 'Positionen anzeigen' }}</p>
+  <ol data-position-list class="list-unstyled mb-2"></ol>
+  <button type="button" class="btn btn-sm btn-outline-secondary" data-position-retry hidden>{{ 'Retry' if en else 'Erneut laden' }}</button>
+  <noscript><a href="{{ url_for('.invoice_detail', invoice_id=row.invoice_id) }}">{{ tr('invoice.open') }}</a></noscript>
+</section>

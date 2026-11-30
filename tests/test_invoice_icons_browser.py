@@ -81,7 +81,9 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
                 "name": "Example Ltd", "street": "Street 1", "postal": "12345",
                 "city": "Berlin", "country": "DE", "iban": "",
             },
-            "lines": [],
+            "lines": [{"description": "Reinigung <b>Nord</b>", "quantity": "2", "unit": "C62",
+                       "net_unit_price": "50.00", "vat_rate": "19", "net_total": "100.00",
+                       "gross_total": "119.00", "internal_reference": "not for preview"}],
             "totals": {
                 "net": "100.00", "tax": "19.00", "gross": "119.00", "due": "119.00",
                 "vat_groups": {"19": {"basis": "100.00", "tax": "19.00"}},
@@ -96,6 +98,59 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
         directory = self.root / CONTROL_DIR / "invoices"
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "invoice-icon-test.json").write_text(json.dumps(invoice), encoding="utf-8")
+
+    def test_inline_positions_are_private_and_not_embedded_in_overview(self):
+        path = "/documents/business/invoices/invoice-icon-test/positions.json"
+        direct = self.client.get(path)
+        self.assertEqual(direct.status_code, 200)
+        self.assertIn("no-store", direct.headers["Cache-Control"])
+        self.assertNotIn("internal_reference", direct.get_json()["positions"][0])
+        self.assertEqual(302, app.test_client().get(path).status_code)
+        other = app.test_client()
+        other_credentials = {"username": "not-invoice-owner", "password": "unrelated-browser-password"}
+        other.post("/auth/register", data=other_credentials)
+        other.post("/auth/login", data=other_credentials)
+        self.assertEqual(403, other.get(path).status_code)
+        self.assertEqual(404, self.client.get("/documents/business/invoices/missing/positions.json").status_code)
+        html = self.client.get("/documents/business/invoices").get_data(as_text=True)
+        self.assertNotIn("Reinigung", html)
+        self.assertIn(path, html)
+
+    def test_inline_positions_expand_with_keyboard_without_leaving_filtered_list(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        path = "/documents/business/invoices/invoice-icon-test/positions.json"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
+                context.add_cookies([{
+                    "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                    "value": self.cookie, "url": self.base_url,
+                }])
+                page = context.new_page()
+                requests = []
+                page.on("request", lambda req: requests.append(req.method) if req.url.endswith(path) else None)
+                overview = self.base_url + "/documents/business/invoices?status=open"
+                page.goto(overview)
+                self.assertEqual([], requests)
+                panel = page.locator("[data-invoice-inline]")
+                invoice = panel.locator("xpath=ancestor::details[1]/summary")
+                with page.expect_response(lambda response: response.url.endswith(path)) as pending:
+                    invoice.press("Enter")
+                self.assertEqual(200, pending.value.status)
+                line = panel.locator("details").first
+                expect(line.locator("summary")).to_have_text("1. Reinigung <b>Nord</b>")
+                expect(line.locator("b")).to_have_count(0)
+                line.locator("summary").press("Enter")
+                expect(line.get_by_text("119.00 EUR", exact=True)).to_be_visible()
+                expect(page).to_have_url(overview)
+                invoice.press("Enter")
+                invoice.press("Enter")
+                expect(panel.locator("[data-position-status]")).to_contain_text("1")
+                self.assertEqual(["GET"], requests)
+            finally:
+                browser.close()
 
     def test_invoice_actions_are_labeled_and_visible_on_mobile_in_dark_mode(self):
         from playwright.sync_api import sync_playwright
