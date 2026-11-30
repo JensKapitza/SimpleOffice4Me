@@ -69,6 +69,8 @@ class AndroidDeviceSourceTests(PublicHttpTestCase):
             calendars = CalendarCollections(app.config["DOCUMENT_ROOT"])
             for number in range(9):
                 calendars.create(f"Calendar fixture {number}", "owner")
+            calendars.create("Sitzungen", "owner", calendar_id="team-sitzungen")
+            calendars.create("sitzungen", "owner", calendar_id="intern-sitzungen")
         name = app.config["SESSION_COOKIE_NAME"]
         cookie = self.mobile.get_cookie(name, domain="127.0.0.1")
 
@@ -153,6 +155,15 @@ class AndroidDeviceSourceTests(PublicHttpTestCase):
                     for item in items:
                         expect(item).to_be_visible()
                         expect(item).not_to_be_checked()
+                    search.fill("sitzungen")
+                    team = page.get_by_role("checkbox", name="team-sitzungen · Sitzungen", exact=True)
+                    internal = page.get_by_role("checkbox", name="intern-sitzungen · sitzungen", exact=True)
+                    expect(team).to_be_visible()
+                    expect(internal).to_be_visible()
+                    team.check()
+                    expect(internal).not_to_be_checked()
+                    expect(team).to_have_attribute("data-calendar-label", "team-sitzungen · Sitzungen")
+                    expect(preview).to_be_enabled()
                     self.assertEqual([], calls)
                 finally:
                     browser.close()
@@ -165,6 +176,19 @@ class AndroidDeviceSourceTests(PublicHttpTestCase):
         page = self.mobile.get(PAGE, base_url=ORIGIN, headers=APK)
         self.assertEqual(200, page.status_code)
         self.assertIn('data-calendar-label="Work &lt;team&gt; &amp; home"', page.get_data(as_text=True))
+
+    def test_equal_calendar_names_are_distinct_without_exposing_an_unshared_collection(self):
+        with app.app_context():
+            calendars = CalendarCollections(app.config["DOCUMENT_ROOT"])
+            calendars.create("Sitzungen", "owner", calendar_id="team-sitzungen")
+            calendars.create("sitzungen", "owner", calendar_id="intern-sitzungen")
+            calendars.create("Sitzungen", "another-account", calendar_id="private-sitzungen")
+        page = self.mobile.get(PAGE, base_url=ORIGIN, headers=APK)
+        self.assertEqual(200, page.status_code)
+        html = page.get_data(as_text=True)
+        self.assertIn('data-calendar-label="team-sitzungen · Sitzungen" value="team-sitzungen"', html)
+        self.assertIn('data-calendar-label="intern-sitzungen · sitzungen" value="intern-sitzungen"', html)
+        self.assertNotIn("private-sitzungen", html)
 
     def test_non_apk_and_forwarded_requests_get_help_without_provider_controls(self):
         for origin, headers, environ in (

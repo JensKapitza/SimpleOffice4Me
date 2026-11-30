@@ -1,5 +1,8 @@
 """Authorize the native APK's local, read-only device-source overview."""
 
+from collections import Counter
+from unicodedata import normalize
+
 from flask import Blueprint, abort, current_app, g, jsonify, make_response, render_template, request
 
 from .access_control import has_feature
@@ -37,6 +40,17 @@ def _source_context():
     )}
 
 
+def _calendar_picker_choices(choices):
+    # Keep a unique name unchanged. Prefix duplicate names with the already
+    # visible identifier so it survives the Android dialog's label truncation.
+    named = [(item, " ".join(normalize("NFKC", item["name"]).split()).casefold()) for item in choices]
+    occurrences = Counter(key for _, key in named)
+    return [
+        {**item, "picker_label": f'{item["calendar_id"]} · {item["name"]}' if occurrences[key] > 1 else item["name"]}
+        for item, key in named
+    ]
+
+
 @bp.get("/")
 @login_required
 def index():
@@ -50,7 +64,8 @@ def index():
         if "contacts" in allowed:
             choices.append({"calendar_id": BIRTHDAYS, "name": "SimpleOffice Geburtstage"})
     response = make_response(render_template(
-        "android/device_sources.html", sources=allowed, calendars=choices, max_calendars=MAX_CALENDAR_SELECTION,
+        "android/device_sources.html", sources=allowed, calendars=_calendar_picker_choices(choices),
+        max_calendars=MAX_CALENDAR_SELECTION,
     ))
     response.headers["Cache-Control"] = "no-store"
     return response
