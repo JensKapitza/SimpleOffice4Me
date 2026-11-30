@@ -1,6 +1,7 @@
 """Admin-reviewed inventory lot evidence; no invoice or physical stock writes."""
 
 from datetime import datetime, timezone
+from heapq import nsmallest
 from itertools import islice
 from uuid import uuid4
 
@@ -30,8 +31,44 @@ def _identifier(value):
     return found["object_id"]
 
 
+def _inventory_matches(query):
+    folded = query.casefold()
+    if not folded:
+        return [], False
+
+    def rank(item):
+        name = item["name"].casefold()
+        sequence = str(item.get("sequence_id") or "")
+        exact_id = folded in (item["object_id"], item.get("display_id"), sequence)
+        if exact_id or folded in name:
+            return (0 if exact_id else 1 if name == folded else 2, name, item["object_id"])
+        return None
+
+    def matches():
+        for item in _objects().iter_objects():
+            key = rank(item)
+            if key is not None:
+                yield key, {field: item[field] for field in ("object_id", "name", "display_id")}
+
+    results = nsmallest(26, matches(), key=lambda entry: entry[0])
+    return [entry[1] for entry in results[:25]], len(results) > 25
+
+
 def _screen(*, lot_id="", preview=None, token="", error="", status=200):
-    objects = list(islice(_objects().iter_objects(), 120))
+    query = request.args.get("q", "")[:96].strip() if request.method == "GET" else ""
+    matches, more = _inventory_matches(query)
+    objects = matches if query else list(islice(_objects().iter_objects(), 120))
+    picks = {}
+    if request.method == "GET":
+        for field in ("receipt", "target_a", "target_b"):
+            reference = request.args.get(field, "")[:96]
+            if reference:
+                try:
+                    item = _objects().object(reference)
+                except ValueError:
+                    error = error or "Das ausgewählte Inventarobjekt ist nicht mehr verfügbar."
+                else:
+                    picks[field] = {key: item[key] for key in ("object_id", "name", "display_id")}
     found = None
     if lot_id:
         try:
@@ -42,6 +79,7 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200):
     response = make_response(render_template(
         "library/lot_movements.html", choices=objects, lot_id=lot_id, found=found, preview=preview,
         token=token, error=error, labels=SOURCE_LABELS, return_reasons=RETURN_REASONS,
+        query=query, matches=matches, more=more, picks=picks,
     ), status)
     response.headers["Cache-Control"] = "private, no-store"
     return response

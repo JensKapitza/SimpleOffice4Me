@@ -116,11 +116,46 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         self.assertIn("Regal A → Regal B", history)
         self.assertIn("Regal B → Nicht zugeordnet", history)
 
+    def test_inventory_search_prefills_late_objects_without_booking(self):
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        created = [objects.create({"name": f"Inventurregal {i:03}", "type": "item"}, "owner")
+                   for i in range(122)]
+        library = LibraryStore(app.config["DOCUMENT_ROOT"])
+        page = BeautifulSoup(self.client.get(self.endpoint).data, "html.parser")
+        initial = {option["value"] for option in page.select("#lot-inventory-choices option")}
+        late = [item for item in created if item["object_id"] not in initial]
+        self.assertGreaterEqual(len(late), 2)
+        source, target = late[:2]
+        response = self.client.get(self.endpoint, query_string={"q": source["name"].upper()})
+        self.assertEqual(200, response.status_code)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        page = BeautifulSoup(response.data, "html.parser")
+        self.assertEqual([source["object_id"]], [option["value"] for option in page.select(
+            "#lot-inventory-choices option")])
+        pick = page.select_one('a[aria-label^="Für Wareneingang auswählen:"]')["href"]
+        selected = self.client.get(pick.split("#", 1)[0])
+        self.assertEqual(source["object_id"], BeautifulSoup(selected.data, "html.parser")
+                         .select_one("#receipt-lot")["value"])
+
+        response = self.client.get(self.endpoint, query_string={
+            "q": target["display_id"], "receipt": source["object_id"]})
+        page = BeautifulSoup(response.data, "html.parser")
+        hit = page.select_one('a[aria-label^="Als Ziel B auswählen:"]')["href"]
+        selected = BeautifulSoup(self.client.get(hit.split("#", 1)[0]).data, "html.parser")
+        self.assertEqual(source["object_id"], selected.select_one("#receipt-lot")["value"])
+        self.assertEqual(target["object_id"], selected.select_one("#split-target-b")["value"])
+        self.assertNotIn("lot_provenance", library._read())
+        many = self.client.get(self.endpoint, query_string={"q": "Inventurregal"}).get_data(as_text=True)
+        self.assertIn("Die ersten 25 Treffer", many)
+        missing = self.client.get(self.endpoint, query_string={"q": "unbekanntes Suchwort"})
+        self.assertIn("Keine passenden Inventarobjekte", missing.get_data(as_text=True))
+
     def test_non_admin_cannot_read_or_review(self):
         self._register(self.client, "viewer-lot")
         viewer = app.test_client()
         self._login(viewer, "viewer-lot")
         self.assertEqual(403, viewer.get(self.endpoint).status_code)
+        self.assertEqual(403, viewer.get(self.endpoint, query_string={"q": "Inventur"}).status_code)
         # Reuse an ordinary public logged-in page only to obtain a valid CSRF token.
         headers = self._csrf_headers(viewer, "/library")
         self.assertEqual(403, viewer.post(self.endpoint + "/review", data={"operation": "receipt"}, headers=headers).status_code)

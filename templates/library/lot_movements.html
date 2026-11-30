@@ -19,6 +19,39 @@
       <input id="find-lot" name="lot" list="lot-inventory-choices" maxlength="96" class="form-control" value="{{ lot_id }}" required></div>
     <button class="btn btn-outline-primary" type="submit">Herkunft anzeigen</button>
   </form>
+  <section class="card card-body mb-4" aria-labelledby="lot-inventory-search">
+    <h2 class="h5" id="lot-inventory-search">Im ganzen Inventar suchen</h2>
+    <form method="get" action="{{ url_for('library.lot_movements', _anchor='lot-inventory-search') }}" class="d-flex flex-wrap gap-2 mb-2 align-items-end">
+      {% if lot_id %}<input type="hidden" name="lot" value="{{ lot_id }}">{% endif %}
+      {% for field, item in picks.items() %}<input type="hidden" name="{{ field }}" value="{{ item.object_id }}">{% endfor %}
+      <div><label for="lot-inventory-query" class="form-label">Name oder Inventarnummer</label>
+        <input id="lot-inventory-query" name="q" value="{{ query }}" maxlength="96" class="form-control" required></div>
+      <button class="btn btn-outline-primary" type="submit">Suchen</button>
+    </form>
+    <p class="form-text">Wähle die Objekte zuerst aus und gib danach die Gewichte ein.</p>
+    {% if query %}
+      {% if more %}<p>Die ersten 25 Treffer. Mit einer genaueren Suche kannst du die Auswahl eingrenzen.</p>{% endif %}
+      {% if not matches %}<p>Keine passenden Inventarobjekte gefunden.</p>{% endif %}
+      {% if matches %}
+        <ul class="list-group list-group-flush" aria-label="Inventartreffer">
+          {% for item in matches %}
+            <li class="list-group-item px-0">
+              <strong>{{ item.name }}</strong> · Inventarnummer {{ item.display_id }}
+              <div class="d-flex flex-wrap gap-2 mt-1">
+                {% set a = picks.get('target_a', {}).get('object_id') %}
+                {% set b = picks.get('target_b', {}).get('object_id') %}
+                {% set receipt = picks.get('receipt', {}).get('object_id') %}
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Herkunft anzeigen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=item.object_id, q=query, receipt=receipt, target_a=a, target_b=b, _anchor='find-lot') }}">Herkunft anzeigen</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Für Wareneingang auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=item.object_id, target_a=a, target_b=b, _anchor='receipt-lot') }}">Für Wareneingang</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel A auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=item.object_id, target_b=b, _anchor='split-target-a') }}">Als Ziel A</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel B auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=a, target_b=item.object_id, _anchor='split-target-b') }}">Als Ziel B</a>
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% endif %}
+  </section>
   {% if found %}
     <section class="card card-body mb-4" aria-labelledby="lot-current-title">
       <h2 class="h5" id="lot-current-title">Erfasster Bestand</h2>
@@ -129,7 +162,8 @@
       <fieldset class="border rounded p-3"><legend class="h5">Wareneingang erfassen</legend>
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="operation" value="receipt">
         <label class="form-label" for="receipt-lot">Vorhandenes Inventarobjekt</label>
-        <input id="receipt-lot" name="lot" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" required>
+        <input id="receipt-lot" name="lot" value="{{ picks.get('receipt', {}).get('object_id', '') }}" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" required>
+        {% if picks.receipt %}<p class="form-text">Ausgewählt: {{ picks.receipt.name }} ({{ picks.receipt.display_id }})</p>{% endif %}
         <label class="form-label" for="ordered-mass">Bestellte Nettomasse (kg)</label>
         <input id="ordered-mass" name="ordered" class="form-control mb-2" maxlength="16" inputmode="decimal" required>
         <label class="form-label" for="received-mass">Mit der Waage ermittelte Nettomasse (kg)</label>
@@ -144,7 +178,9 @@
         <input name="lot" id="split-lot" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" value="{{ lot_id }}" required>
         {% for slot, letter in [('a','A'),('b','B')] %}
           <label class="form-label" for="split-target-{{ slot }}">Vorhandenes Zielobjekt {{ letter }}</label>
-          <input name="target_{{ slot }}" id="split-target-{{ slot }}" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" required>
+          <input name="target_{{ slot }}" id="split-target-{{ slot }}" value="{{ picks.get('target_' ~ slot, {}).get('object_id', '') }}" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" required>
+          {% set target = picks.get('target_' ~ slot) %}
+          {% if target %}<p class="form-text">Ausgewählt: {{ target.name }} ({{ target.display_id }})</p>{% endif %}
           <label class="form-label" for="split-weight-{{ slot }}">Gewogene Nettomasse {{ letter }} (kg)</label>
           <input name="weight_{{ slot }}" id="split-weight-{{ slot }}" maxlength="16" inputmode="decimal" class="form-control mb-2">
         {% endfor %}
