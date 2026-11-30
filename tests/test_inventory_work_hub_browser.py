@@ -1,0 +1,85 @@
+"""Real Chromium acceptance for both layouts of the Work stock entry."""
+
+from contextlib import contextmanager
+import os
+import threading
+import unittest
+
+try:
+    from playwright.sync_api import expect, sync_playwright
+except ImportError:
+    sync_playwright = None
+from werkzeug.serving import make_server
+
+from app import app
+from app.object_store import ObjectStore
+from tests.http_api_fixture import PublicHttpTestCase
+
+HUB = "/inventory/manage"
+CATALOG = "/documents/objects?asset=software"
+
+
+@contextmanager
+def app_origin():
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+
+
+@unittest.skipUnless(os.getenv("SIMPLEOFFICE_WORK_INVENTORY_BROWSER") == "1", "Chromium Work inventory gate")
+class WorkInventoryBrowserTests(PublicHttpTestCase):
+    def test_stock_is_reachable_and_software_can_be_created_from_work(self):
+        if sync_playwright is None:
+            self.fail("Work inventory gate requires Playwright")
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        store.create({"name": "Screw stock", "type": "consumable", "quantity": "2", "min_stock": "5"}, "owner")
+        store.create({"name": "Editing licence", "type": "Lizenz"}, "owner")
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                for width, name in ((1600, "Desktop Editor"), (390, "Mobile Editor")):
+                    with self.subTest(width=width):
+                        self._walk(browser, origin, width, name)
+            finally:
+                browser.close()
+        for name in ("Desktop Editor", "Mobile Editor"):
+            self.assertEqual(["Software"], [row["type"] for row in store.objects(name)])
+
+    def _walk(self, browser, origin, width, name):
+        page = browser.new_page(viewport={"width": width, "height": 900}, service_workers="block")
+        try:
+            page.goto(origin + "/auth/login")
+            username = page.locator('input[name="username"]')
+            username.fill("owner")
+            page.locator('input[name="password"]').fill("test-only-api-password")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+            page.goto(origin + "/documents/dashboard")
+            toggle = page.locator('button[aria-controls="main-navigation"]')
+            if width < 800:
+                expect(toggle).to_be_visible()
+                toggle.click()
+            page.locator("#nav-work").click()
+            page.locator(f'ul[aria-labelledby="nav-work"] a[href="{HUB}"]').click()
+            expect(page).to_have_url(origin + HUB)
+            main = page.locator("main")
+            expect(main.locator('a[href="/library#locations"]')).to_be_visible()
+            expect(main.get_by_role("link", name="Screw stock")).to_be_visible()
+            main.locator(f'a[href="{CATALOG}"]').click()
+            expect(page).to_have_url(origin + CATALOG)
+            expect(page.get_by_role("heading", name="Editing licence")).to_be_visible()
+            expect(page.get_by_role("heading", name="Screw stock")).to_have_count(0)
+            form = page.locator("#new-object-form")
+            expect(form.locator('[name="type"]')).to_have_value("Software")
+            form.locator('[name="name"]').fill(name)
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                form.locator('button[type="submit"]').click()
+            expect(page.locator("main h1")).to_contain_text(name)
+        finally:
+            page.close()
