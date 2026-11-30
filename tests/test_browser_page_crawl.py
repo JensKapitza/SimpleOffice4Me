@@ -43,8 +43,10 @@ class BrowserPageCrawlTests(unittest.TestCase):
         self.assertEqual((False, "native-android-acceptance"), browser_candidate(route, "datalogger.android_motion"))
         self.assertFalse(browser_page_candidate(base + route, base))
         self.assertFalse(browser_page_candidate(base + route + "?reload=1", base))
+        self.assertFalse(browser_page_candidate(base + route + "?view=table", base))
         self.assertTrue(browser_page_candidate(base + "/datalogger/", base))
         self.assertTrue(browser_page_candidate(base + "/android/device-sources/", base))
+        self.assertTrue(browser_page_candidate(base + "/library", base))
         self.assertEqual((True, ""), browser_candidate("/datalogger/", "datalogger.index"))
 
     def test_nested_api_routes_are_not_html_inventory_candidates(self):
