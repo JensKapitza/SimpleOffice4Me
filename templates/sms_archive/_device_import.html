@@ -15,6 +15,7 @@
     <button class="btn btn-outline-primary" type="submit" id="sms-device-preview">{{ 'Preview SMS' if en else 'SMS-Vorschau' }}</button>
     <button class="btn btn-primary" type="submit" id="sms-device-commit" hidden>{{ 'Archive previewed SMS' if en else 'Geprüfte SMS archivieren' }}</button>
     <button class="btn btn-outline-secondary" type="button" id="sms-device-discard" hidden>{{ 'Discard preview' if en else 'Vorschau verwerfen' }}</button>
+    <button class="btn btn-outline-secondary" type="button" id="sms-device-reload" hidden>{{ 'Reload archive' if en else 'Archiv neu laden' }}</button>
     <p id="sms-device-status" class="mt-2 mb-0" role="status" aria-live="polite"></p>
   </form>
   <form id="sms-device-backup" class="mt-2" method="post" action="{{ url_for('sms_archive.backup_range') }}" hidden>

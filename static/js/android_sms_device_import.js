@@ -6,6 +6,7 @@
   const previewButton = document.getElementById("sms-device-preview");
   const commitButton = document.getElementById("sms-device-commit");
   const discardButton = document.getElementById("sms-device-discard");
+  const reloadButton = document.getElementById("sms-device-reload");
   const from = document.getElementById("sms-device-from");
   const through = document.getElementById("sms-device-through");
   const status = document.getElementById("sms-device-status");
@@ -28,6 +29,7 @@
     unauthorized: text("Melde dich erneut in der App an.", "Sign in to the app again."),
   };
   let channel = null;
+  let disconnected = false;
   let pending = "";
   let preview = "";
   let timer;
@@ -74,9 +76,26 @@
 
   function setPending(stage) {
     pending = stage;
-    const disabled = Boolean(stage);
+    const disabled = Boolean(stage) || disconnected;
     previewButton.disabled = commitButton.disabled = from.disabled = through.disabled = disabled;
     if (discardButton) discardButton.disabled = disabled;
+  }
+
+  // Native replies do not carry a request ID. Do not reuse a port after a
+  // timeout: a late reply on it must never become the result of another import.
+  function disconnect(message) {
+    if (!channel) return;
+    clearTimeout(timer);
+    const port = channel;
+    channel = null;
+    port.onmessage = null;
+    port.close();
+    disconnected = true;
+    setPending("");
+    dropPreview();
+    showBackup();
+    status.textContent = message;
+    if (reloadButton) reloadButton.hidden = false;
   }
 
   function finish(data) {
@@ -115,7 +134,7 @@
   }
 
   window.addEventListener("message", (event) => {
-    if (channel || event.data !== "simpleoffice:sms-device-import" || event.ports.length !== 1 ||
+    if (channel || disconnected || event.data !== "simpleoffice:sms-device-import" || event.ports.length !== 1 ||
         (event.origin && event.origin !== "null" && event.origin !== location.origin) ||
         (event.source && event.source !== window) || location.pathname !== "/communication/sms" || location.search ||
         !["", "#sms-manual", "#sms-restore"].includes(location.hash)) return;
@@ -155,7 +174,10 @@
       : text("Auswahl wird geprüft …", "Checking previewed messages …");
     try {
       channel.postMessage(JSON.stringify(values));
-      timer = setTimeout(() => finish({state: "unavailable"}), 120000);
+      timer = setTimeout(() => disconnect(text(
+        "Der SMS-Import hat nicht rechtzeitig geantwortet. Lade das Archiv neu und prüfe den Bestand vor einem weiteren Import.",
+        "SMS import did not respond in time. Reload the archive and check its contents before trying again.",
+      )), 120000);
     } catch {
       finish({state: "unavailable"});
     }
@@ -178,11 +200,11 @@
     });
   }
 
-  window.addEventListener("pagehide", () => {
-    clearTimeout(timer);
-    channel?.close();
-    channel = null;
-    setPending("");
-    dropPreview();
+  reloadButton?.addEventListener("click", event => {
+    if (event.isTrusted && disconnected) location.reload();
   });
+  window.addEventListener("pagehide", () => disconnect(text(
+    "Die Verbindung zum SMS-Import wurde geschlossen. Lade das Archiv neu, um wieder SMS zu importieren.",
+    "The device SMS connection was closed. Reload the archive to import again.",
+  )));
 })();

@@ -192,6 +192,49 @@ class AndroidDeviceSmsBrowserTests(PublicHttpTestCase):
                     backup.locator('button[type="submit"]').click()
                 self.assertEqual(200, repeated.value.status)
                 expect(page.locator("[data-sms-range-count]")).to_have_text("2")
+
+                # Capture only the native response timeout; keep real DOM events
+                # and the local archive route without waiting two minutes.
+                page.add_init_script("""() => {
+                    const later = window.setTimeout.bind(window);
+                    window.setTimeout = (callback, delay, ...args) => {
+                        if (delay !== 120000) return later(callback, delay, ...args);
+                        window.expireSmsImport = callback;
+                        return later(callback, delay, ...args);
+                    };
+                }""")
+                page.goto(origin + "/communication/sms")
+                page.evaluate("""() => {
+                    const channel = new MessageChannel();
+                    window.oldSmsPort = channel.port1;
+                    window.oldSmsRequests = [];
+                    channel.port1.onmessage = event => window.oldSmsRequests.push(JSON.parse(event.data));
+                    window.postMessage('simpleoffice:sms-device-import', location.origin, [channel.port2]);
+                }""")
+                button.click()
+                page.wait_for_function("() => window.oldSmsRequests.length === 1")
+                page.evaluate("() => window.expireSmsImport()")
+                expect(status).to_contain_text("did not respond in time")
+                expect(button).to_be_disabled()
+                page.evaluate("""async () => {
+                    window.oldSmsPort.postMessage(JSON.stringify({
+                        state: 'preview', preview: 'd'.repeat(32), added: 1, already: 0
+                    }));
+                    const another = new MessageChannel();
+                    window.postMessage('simpleoffice:sms-device-import', location.origin, [another.port2]);
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                }""")
+                expect(commit).to_be_hidden()
+                expect(backup).to_be_hidden()
+                expect(button).to_be_disabled()
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    section.get_by_role("button", name="Reload archive").click()
+                expect(section).to_be_hidden()
+                page.evaluate("""() => {
+                    const channel = new MessageChannel();
+                    window.postMessage('simpleoffice:sms-device-import', location.origin, [channel.port2]);
+                }""")
+                expect(button).to_be_enabled()
             finally:
                 browser.close()
                 server.shutdown()
