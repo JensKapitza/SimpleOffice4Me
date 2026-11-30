@@ -32,7 +32,7 @@ python -m py_compile app/lot_economics.py tests/test_lot_economics.py
 
 ## Plan B in der Oberfläche
 
-Admins öffnen im Bibliotheksmenü **Verwertungswege vergleichen**. Die beiden Wege vergleichen erwartete Nettoerlöse abzüglich Erstattungen, zusätzlicher Kosten und interner Arbeit. Eine leere Angabe bleibt unbekannt; 0 gilt ausdrücklich als null. Bei 0 Minuten ist kein Kostensatz erforderlich. Gemeinsame, bereits angefallene Kosten werden nur separat angezeigt. Die Eingaben bleiben ausschließlich in der aktuellen Formularantwort und werden nicht als Buchungen oder Szenarien gespeichert. Der Plan-B-Vergleich ist keine historische Losmarge und liest noch keine Rechnungen oder Zeiterfassung aus.
+Admins öffnen **Werkzeuge & Dienste → Bibliothek → Lager und Verwertung → Verwertungswege vergleichen**. Die beiden Wege vergleichen erwartete Nettoerlöse abzüglich Erstattungen, zusätzlicher Kosten und interner Arbeit. Eine leere Angabe bleibt unbekannt; 0 gilt ausdrücklich als null. Bei 0 Minuten ist kein Kostensatz erforderlich. Gemeinsame, bereits angefallene Kosten werden nur separat angezeigt. Die Eingaben bleiben ausschließlich in der aktuellen Formularantwort und werden nicht als Buchungen oder Szenarien gespeichert. Der Plan-B-Vergleich ist keine historische Losmarge und liest noch keine Rechnungen oder Zeiterfassung aus.
 
 ```sh
 python -m unittest -v tests.test_lot_economics tests.test_lot_economics_http

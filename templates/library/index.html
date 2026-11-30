@@ -18,6 +18,14 @@
     <a class="btn btn-outline-secondary" href="{{ url_for('inventory.capture_inbox') }}"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Fotoeingang</a>
   </div>
 
+  {% if g.user and g.user["is_admin"] and not g.user["is_disabled"] %}
+    <section class="card card-body mb-3" aria-labelledby="recovery-compare-heading">
+      <h2 class="h5" id="recovery-compare-heading">{{ 'Inventory and recovery' if g.language == 'en' else 'Lager und Verwertung' }}</h2>
+      <p class="mb-2">{{ 'Compare two routes and check the recorded labor and invoice evidence for an inventory item.' if g.language == 'en' else 'Vergleiche zwei Wege und prüfe zugeordnete Arbeitszeit und Rechnungsnachweise für ein Inventarobjekt.' }}</p>
+      <div><a class="btn btn-outline-primary" data-recovery-compare href="{{ url_for('library.lot_economics_estimate') }}">{{ 'Compare recovery routes' if g.language == 'en' else 'Verwertungswege vergleichen' }}</a></div>
+    </section>
+  {% endif %}
+
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
   {% if captured_item %}<div class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" aria-live="polite"><span>Buch <strong>#{{ captured_item.display_id }} · {{ captured_item.name }}</strong> ist im Inventar gespeichert und {{ captured_item.library_location_path }} zugeordnet.</span><a class="btn btn-sm btn-success" href="{{ url_for('inventory.item_detail', object_id=captured_item.object_id) }}">Inventareintrag öffnen</a></div>{% endif %}
   {% if duplicate_suggestions %}
