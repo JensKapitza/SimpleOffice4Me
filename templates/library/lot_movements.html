@@ -1,0 +1,85 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% macro kg(grams) -%}
+  {%- if grams is not none -%}{{ '-' if grams < 0 else '' }}{{ (grams|abs) // 1000 }}{% if (grams|abs) % 1000 %},{{ '%03d'|format((grams|abs) % 1000) }}{% endif %} kg{%- else -%}offen{%- endif -%}
+{%- endmacro %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">Chargen und Gewichte</h1>
+  <p>Dokumentiert Wareneingang oder Teilung mit vorhandenen Inventarobjekten. Es werden keine Artikel, Lagerorte oder Rechnungen angelegt. Bis zur Bestätigung wird nichts gebucht.</p>
+  {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
+  <datalist id="lot-inventory-choices">
+    {% for item in choices %}<option value="{{ item.object_id }}">{{ item.name }}</option>{% endfor %}
+  </datalist>
+  <form method="get" action="{{ url_for('library.lot_movements') }}" class="d-flex flex-wrap gap-2 mb-4 align-items-end">
+    <div><label class="form-label" for="find-lot">Inventarobjekt nachsehen</label>
+      <input id="find-lot" name="lot" list="lot-inventory-choices" maxlength="96" class="form-control" value="{{ lot_id }}" required></div>
+    <button class="btn btn-outline-primary" type="submit">Herkunft anzeigen</button>
+  </form>
+  {% if found %}
+    <section class="card card-body mb-4" aria-labelledby="lot-current-title">
+      <h2 class="h5" id="lot-current-title">Erfasster Bestand</h2>
+      <p><a href="{{ url_for('inventory.item_detail', object_id=found.lot_id) }}">Inventarobjekt öffnen</a> · {{ 'Bereits aufgeteilt' if found.spent else 'Aktives Los' }}</p>
+      <p><strong>{{ kg(found.mass.grams) }}</strong> · <span class="badge text-bg-secondary">{{ labels[found.mass.provenance] }}</span></p>
+      <details>
+        <summary>Herkunft, Quelle und Zeitpunkt</summary>
+        <p>{{ found.creation.at }} · {{ found.creation.actor }} · Vorgang <code>{{ found.creation.event_id }}</code></p>
+        <p>Gewichtsquelle <code>{{ found.mass.reference }}</code></p>
+        {% if found.mass.inputs %}<p>Eingang abzüglich bekannter Ausgänge; Quellen: {{ found.mass.inputs|join(', ') }}</p>{% endif %}
+        {% if found.upstream %}<ul>{% for ancestor in found.upstream %}<li><a href="{{ url_for('library.lot_movements', lot=ancestor) }}">Herkunft: {{ ancestor }}</a></li>{% endfor %}</ul>{% endif %}
+        {% if found.downstream %}<ul>{% for child in found.downstream %}<li><a href="{{ url_for('library.lot_movements', lot=child) }}">Ausgang: {{ child }}</a></li>{% endfor %}</ul>{% endif %}
+      </details>
+    </section>
+  {% endif %}
+  {% if preview %}
+    <section class="card card-body mb-4 border-warning" aria-labelledby="lot-review">
+      <h2 class="h5" id="lot-review">Vorschau, noch nicht gebucht</h2>
+      <p><strong>{{ preview.source_name }}</strong>{% if preview.operation == 'receipt' %} · Bestellt: {{ kg(preview.ordered) }}{% endif %}</p>
+      <p>{{ preview.note }}{% if preview.difference is not none %} Differenz: {{ kg(preview.difference) }}.{% endif %}</p>
+      <ul>{% for name, value in preview.outputs %}
+        <li>{{ name }}: {% if value %}<strong>{{ kg(value.grams) }}</strong>
+          <span class="badge text-bg-secondary">{{ labels[value.provenance] }}</span>
+          {% if value.inputs %}<details><summary>Berechnung ansehen</summary><p>Eingang abzüglich bekannter Ausgänge: {{ value.inputs|join(', ') }}</p></details>{% endif %}
+          {% else %}offen{% endif %}</li>
+      {% endfor %}</ul>
+      {% if token %}
+        <form method="post" action="{{ url_for('library.lot_movement_confirm') }}">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="confirmation" value="{{ token }}">
+          <button type="submit" class="btn btn-warning">Vorgang bestätigen</button>
+        </form>
+      {% endif %}
+      <a href="{{ url_for('library.lot_movements', lot=lot_id) }}">Abbrechen</a>
+    </section>
+  {% endif %}
+  <div class="row g-3">
+    <form method="post" action="{{ url_for('library.lot_movement_review') }}" class="col-md-6">
+      <fieldset class="border rounded p-3"><legend class="h5">Wareneingang erfassen</legend>
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="operation" value="receipt">
+        <label class="form-label" for="receipt-lot">Vorhandenes Inventarobjekt</label>
+        <input id="receipt-lot" name="lot" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" required>
+        <label class="form-label" for="ordered-mass">Bestellte Nettomasse (kg)</label>
+        <input id="ordered-mass" name="ordered" class="form-control mb-2" maxlength="16" inputmode="decimal" required>
+        <label class="form-label" for="received-mass">Mit der Waage ermittelte Nettomasse (kg)</label>
+        <input id="received-mass" name="delivered" class="form-control mb-2" maxlength="16" inputmode="decimal" required>
+        <button type="submit" class="btn btn-outline-primary">Eingang prüfen</button>
+      </fieldset>
+    </form>
+    <form method="post" action="{{ url_for('library.lot_movement_review') }}" class="col-md-6">
+      <fieldset class="border rounded p-3"><legend class="h5">Ein Los in zwei vorhandene Objekte aufteilen</legend>
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="operation" value="split">
+        <label class="form-label" for="split-lot">Erfasstes Ausgangslos</label>
+        <input name="lot" id="split-lot" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" value="{{ lot_id }}" required>
+        {% for slot, letter in [('a','A'),('b','B')] %}
+          <label class="form-label" for="split-target-{{ slot }}">Vorhandenes Zielobjekt {{ letter }}</label>
+          <input name="target_{{ slot }}" id="split-target-{{ slot }}" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" required>
+          <label class="form-label" for="split-weight-{{ slot }}">Gewogene Nettomasse {{ letter }} (kg)</label>
+          <input name="weight_{{ slot }}" id="split-weight-{{ slot }}" maxlength="16" inputmode="decimal" class="form-control mb-2">
+        {% endfor %}
+        <p class="form-text">Bei genau einem offenen Ausgang zeigt die Vorschau den berechneten Rest. Der Rest gilt erst nach einer echten Wiegung als gewogen.</p>
+        <button type="submit" class="btn btn-outline-primary">Teilung prüfen</button>
+      </fieldset>
+    </form>
+  </div>
+</main>
+{% endblock %}

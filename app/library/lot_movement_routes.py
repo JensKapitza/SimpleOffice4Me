@@ -1,0 +1,134 @@
+"""Admin-reviewed inventory lot evidence; no invoice or physical stock writes."""
+
+from datetime import datetime, timezone
+from itertools import islice
+from uuid import uuid4
+
+from flask import abort, current_app, g, make_response, redirect, render_template, request, url_for
+from itsdangerous import BadData, URLSafeTimedSerializer
+
+from ..auth import login_required
+from .lot_mass_balance import Mass, net_grams, receipt_variance
+from .lot_movements import LotMovementLog, _make_mass, _mass_record
+from .routes import _actor, _objects, _store, bp
+
+SOURCE_LABELS = {"entered": "Eingegeben", "weighed": "Gewogen", "estimated": "Geschätzt", "calculated": "Berechnet"}
+
+
+def _signer():
+    return URLSafeTimedSerializer(current_app.secret_key, salt="simpleoffice.library.lot-review.v1")
+
+
+def _admin():
+    if not g.user or not g.user["is_admin"]:
+        abort(403)
+
+
+def _identifier(value):
+    clean = str(value or "").strip()
+    found = _objects().object(clean)
+    return found["object_id"]
+
+
+def _screen(*, lot_id="", preview=None, token="", error="", status=200):
+    objects = list(islice(_objects().iter_objects(), 120))
+    found = None
+    if lot_id:
+        try:
+            lot_id = _identifier(lot_id)
+            found = LotMovementLog(_store()).describe(lot_id)
+        except ValueError:
+            error = error or "Zu diesem Objekt sind keine Chargenvorgänge erfasst."
+    response = make_response(render_template(
+        "library/lot_movements.html", choices=objects, lot_id=lot_id, found=found, preview=preview,
+        token=token, error=error, labels=SOURCE_LABELS,
+    ), status)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def _reading(raw, provenance, reference):
+    return Mass(net_grams(str(raw).strip(), "kg"), provenance, reference)
+
+
+@bp.get("/lots")
+@login_required
+def lot_movements():
+    _admin()
+    return _screen(lot_id=request.args.get("lot", "")[:96])
+
+
+@bp.post("/lots/review")
+@login_required
+def lot_movement_review():
+    _admin()
+    data = request.form
+    actor, event_id, at = _actor(), str(uuid4()), datetime.now(timezone.utc)
+    operation = data.get("operation", "")
+    try:
+        lot_id = _identifier(data.get("lot"))
+        source_name = _objects().object(lot_id)["name"]
+        payload = {"actor": actor, "id": event_id, "lot": lot_id, "operation": operation}
+        if operation == "receipt":
+            ordered = _reading(data.get("ordered", ""), "entered", event_id + ":order")
+            delivered = _reading(data.get("delivered", ""), "weighed", event_id + ":receipt")
+            if delivered.grams <= 0:
+                raise ValueError("Der Wareneingang benötigt ein positives Gewicht.")
+            checked = receipt_variance(ordered, delivered)
+            payload.update(ordered=_mass_record(ordered), delivered=_mass_record(delivered))
+            preview = {"operation": operation, "source_name": source_name, "ordered": ordered.grams,
+                       "outputs": [("Wareneingang", _mass_record(delivered))],
+                       "difference": checked.difference_grams, "allowed": True,
+                       "note": "Innerhalb der Toleranz." if checked.within_tolerance else "Bestellung und Wareneingang weichen ab."}
+        elif operation == "split":
+            outputs = []
+            for slot in ("a", "b"):
+                target = _identifier(data.get("target_" + slot))
+                raw = data.get("weight_" + slot, "").strip()
+                outputs.append((target, _reading(raw, "weighed", event_id + ":" + slot) if raw else None))
+            checked, revision = LotMovementLog(_store()).preview_split(lot_id, outputs, actor=actor, at=at)
+            payload.update(outputs=[(target, _mass_record(mass) if mass else None) for target, mass in outputs],
+                           revision=revision)
+            allowed = checked.status in {"within_tolerance", "calculated_pending_measurement"}
+            preview = {"operation": operation, "source_name": source_name,
+                       "outputs": [(_objects().object(target)["name"], _mass_record(mass) if mass else None)
+                                   for target, mass in checked.outputs],
+                       "difference": checked.difference_grams, "allowed": allowed,
+                       "note": ("Berechneter Rest ist keine unabhängige Messung." if checked.status == "calculated_pending_measurement"
+                                else "Gewicht innerhalb der Toleranz." if allowed else "Vor dem Buchen Gewichte prüfen.")}
+        else:
+            raise ValueError("Unbekannter Vorgang.")
+    except ValueError as exc:
+        return _screen(error=str(exc), status=400)
+    token = _signer().dumps(payload) if preview["allowed"] else ""
+    return _screen(lot_id=lot_id if operation == "split" else "", preview=preview, token=token)
+
+
+@bp.post("/lots/confirm")
+@login_required
+def lot_movement_confirm():
+    _admin()
+    raw = request.form.get("confirmation", "")
+    if len(raw) > 16000:
+        abort(400)
+    try:
+        payload = _signer().loads(raw, max_age=300)
+    except BadData:
+        return _screen(error="Die Vorschau ist ungültig oder abgelaufen.", status=400)
+    if payload["actor"] != _actor():
+        abort(403)
+    at = datetime.now(timezone.utc)
+    log = LotMovementLog(_store())
+    try:
+        lot = _identifier(payload["lot"])
+        if payload["operation"] == "receipt":
+            log.confirm_receipt(payload["id"], lot, _make_mass(payload["ordered"]), _make_mass(payload["delivered"]),
+                                actor=_actor(), at=at)
+        elif payload["operation"] == "split":
+            outputs = [(_identifier(target), _make_mass(mass) if mass else None) for target, mass in payload["outputs"]]
+            log.confirm_split(payload["id"], lot, outputs, actor=_actor(), at=at, expected=payload["revision"])
+        else:
+            abort(400)
+    except ValueError as exc:
+        return _screen(error=str(exc), status=409)
+    return redirect(url_for("library.lot_movements", lot=lot), code=303)

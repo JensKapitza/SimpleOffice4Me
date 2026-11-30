@@ -227,6 +227,20 @@ class LotMovementLog:
             key=lambda row: (row["at"], row["event_id"]),
         ))
 
+    def describe(self, lot_id):
+        """One lot and its immutable creation evidence, without inventory fields."""
+        lot_id = _lot_ref(lot_id)
+        ledger = _ledger(self.store._read())
+        row = ledger["lots"].get(lot_id)
+        if not row:
+            raise ValueError("Unknown lot")
+        return {
+            "lot_id": lot_id, "mass": row["mass"], "spent": bool(row["spent_by"]),
+            "creation": ledger["events"][row["created_by_event"]],
+            "upstream": related_lots(ledger["edges"], lot_id, upstream=True),
+            "downstream": related_lots(ledger["edges"], lot_id),
+        }
+
     def lineage(self, lot_id, *, upstream=False):
         ledger = _ledger(self.store._read())
         if _lot_ref(lot_id) not in ledger["lots"]:
