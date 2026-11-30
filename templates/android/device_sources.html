@@ -35,14 +35,14 @@
       {% if calendars %}
       <div class="mb-2" data-calendar-filter-controls hidden>
         <label class="form-label" for="managed-calendar-filter">{{ 'Find calendars by name' if g.language == 'en' else 'Kalender nach Namen suchen' }}</label>
-        <input id="managed-calendar-filter" class="form-control" type="search" autocomplete="off" maxlength="120">
+        <input id="managed-calendar-filter" class="form-control" type="search" data-no-help="true" autocomplete="off" maxlength="120">
         <p class="small text-secondary mb-0" id="managed-calendar-filter-status" role="status" aria-live="polite" aria-atomic="true"></p>
         <button class="btn btn-sm btn-outline-secondary mt-1" type="button" data-managed-calendars-clear disabled>{{ 'Clear calendar selection' if g.language == 'en' else 'Kalenderauswahl leeren' }}</button>
       </div>
       {% endif %}
       {% for item in calendars %}
       <div data-managed-calendar-row>
-        <input id="managed-calendar-choice-{{ loop.index }}" class="form-check-input" type="checkbox" aria-labelledby="managed-calendar-label-{{ loop.index }}" data-managed-calendar data-calendar-label="{{ item.picker_label }}" value="{{ item.calendar_id }}">
+        <input id="managed-calendar-choice-{{ loop.index }}" class="form-check-input" type="checkbox" data-no-help="true" aria-labelledby="managed-calendar-label-{{ loop.index }}" data-managed-calendar data-calendar-label="{{ item.picker_label }}" value="{{ item.calendar_id }}">
         <label id="managed-calendar-label-{{ loop.index }}" class="form-check-label text-break" for="managed-calendar-choice-{{ loop.index }}">{{ item.picker_label }}</label>
       </div>
       {% endfor %}

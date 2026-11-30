@@ -129,7 +129,7 @@ class AndroidDeviceSourceTests(PublicHttpTestCase):
                         label = page.locator(f"#{label_id}")
                         expect(label).to_contain_text(f"Calendar fixture {idx}")
                         expect(label).to_have_attribute("for", item.get_attribute("id"))
-                    search = page.locator("#managed-calendar-filter")
+                    search = page.get_by_role("searchbox", name=re.compile(r"^(Find calendars by name|Kalender nach Namen suchen)$"))
                     search_status = page.locator("#managed-calendar-filter-status")
                     clear = page.locator("[data-managed-calendars-clear]")
                     items[0].check()
