@@ -1,0 +1,61 @@
+"""Chromium acceptance of the real Mini-Station setup download."""
+from contextlib import contextmanager
+import json
+import os
+import threading
+import unittest
+
+try:
+    from playwright.sync_api import expect, sync_playwright
+except ImportError:
+    sync_playwright = None
+from werkzeug.serving import make_server
+
+from app import app
+from tests.http_api_fixture import PublicHttpTestCase
+
+
+@contextmanager
+def app_origin():
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        worker.join(timeout=5)
+        server.server_close()
+
+
+@unittest.skipUnless(os.getenv("SIMPLEOFFICE_STATION_SETUP_BROWSER") == "1", "Chromium station gate")
+class InventoryStationSetupBrowserTests(PublicHttpTestCase):
+    def test_preparing_a_station_downloads_the_exact_plan(self):
+        if sync_playwright is None:
+            self.fail("Chromium station gate requires Playwright")
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(accept_downloads=True, service_workers="block")
+                page.goto(origin + "/auth/login")
+                username = page.locator('input[name="username"]')
+                username.fill("owner")
+                page.locator('input[name="password"]').fill("test-only-api-password")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+                page.goto(origin + "/inventory/capture/intake")
+                page.locator('a[href="/inventory/capture/intake/station-setup"]').click()
+                form = page.locator('form[action="/inventory/capture/intake/station-setup"]')
+                expect(form).to_be_visible()
+                form.locator("#station-id").fill("lager-1")
+                form.locator("#station-scanner").select_option("usb-hid")
+                with page.expect_download() as download_info:
+                    form.locator('button[type="submit"]').click()
+                download = download_info.value
+                self.assertEqual("plan.json", download.suggested_filename)
+                self.assertEqual(
+                    {"schema": 1, "station_id": "lager-1", "scanner": "usb-hid"},
+                    json.loads(download.path().read_bytes()),
+                )
+            finally:
+                browser.close()
