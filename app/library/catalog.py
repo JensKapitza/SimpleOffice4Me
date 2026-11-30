@@ -168,6 +168,7 @@ def _copy_inventory(rows: list[dict[str, Any]], source_id: str) -> dict[str, Any
                 "name": row.get("name", ""),
                 "identifier": row.get("identifier", ""),
                 "location": row.get("location", ""),
+                "condition": row.get("condition", ""),
             }
             for row in rows
         ],

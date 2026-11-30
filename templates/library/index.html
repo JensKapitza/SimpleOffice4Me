@@ -1,6 +1,8 @@
 {% extends "layout.html" %}
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
+{% from "components/record_disclosure.html" import disclosure %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <main id="main-content" class="container-xl py-3 py-md-4">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
     <div>
@@ -177,9 +179,21 @@
           <tbody>{% for book in books %}<tr>
             <td><input class="form-check-input" type="checkbox" name="object_id" value="{{ book.object_id }}" aria-label="{{ book.name }} für Etikett oder Export auswählen"></td>
             <td><a href="{{ url_for('inventory.item_detail', object_id=book.object_id) }}">#{{ book.display_id }}</a></td>
-            <td>{{ book.name }}<div class="small text-secondary">{{ book.fields.get('authors','') }} · {{ book.identifier }}</div></td>
+            <td>
+              {% call disclosure(book.name, false) %}
+                <section aria-label="Exemplare dieser Ausgabe" data-book-copy-inline
+                    data-copies-url="{{ url_for('library.book_copies', object_id=book.object_id) }}"
+                    data-detail-url="{{ url_for('inventory.item_detail', object_id='00000000-0000-0000-0000-000000000000') }}">
+                  <p data-copy-status role="status" aria-live="polite">Lädt die physischen Exemplare.</p>
+                  <ul data-copy-list class="list-unstyled mb-1"></ul>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-retry hidden>Erneut laden</button>
+                  <noscript><a href="{{ url_for('inventory.item_detail', object_id=book.object_id) }}">Exemplare am Inventareintrag ansehen</a></noscript>
+                </section>
+              {% endcall %}
+              <div class="small text-secondary">{{ book.fields.get('authors','') }} · {{ book.identifier }}</div>
+            </td>
             <td>{{ book.library_location_path or 'nicht zugeordnet' }}{% if book.library_location.code %}<br><code>{{ book.library_location.code }}</code>{% endif %}</td>
-            <td><div class="d-flex gap-1"><button class="btn btn-sm btn-outline-secondary list-book-copies" type="button" data-url="{{ url_for('library.book_copies', object_id=book.object_id) }}" data-title="{{ book.name }}" title="Exemplare anzeigen"><i class="fa-solid fa-layer-group" aria-hidden="true"></i><span class="visually-hidden">Exemplare von {{ book.name }} anzeigen</span></button><button class="btn btn-sm btn-outline-secondary create-book-copy" type="button" data-url="{{ url_for('library.create_book_copy', object_id=book.object_id) }}" data-title="{{ book.name }}" title="Weiteres Exemplar derselben Ausgabe anlegen"><i class="fa-solid fa-copy" aria-hidden="true"></i><span class="visually-hidden">Weiteres Exemplar derselben Ausgabe von {{ book.name }} anlegen</span></button><button class="btn btn-sm btn-outline-secondary create-book-edition" type="button" data-url="{{ url_for('library.create_book_edition', object_id=book.object_id) }}" data-title="{{ book.name }}" title="Neue Ausgabe anlegen"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span class="visually-hidden">Neue Ausgabe von {{ book.name }} anlegen</span></button></div></td>
+            <td><div class="d-flex gap-1"><button class="btn btn-sm btn-outline-secondary create-book-copy" type="button" data-url="{{ url_for('library.create_book_copy', object_id=book.object_id) }}" data-title="{{ book.name }}" title="Weiteres Exemplar derselben Ausgabe anlegen"><i class="fa-solid fa-copy" aria-hidden="true"></i><span class="visually-hidden">Weiteres Exemplar derselben Ausgabe von {{ book.name }} anlegen</span></button><button class="btn btn-sm btn-outline-secondary create-book-edition" type="button" data-url="{{ url_for('library.create_book_edition', object_id=book.object_id) }}" data-title="{{ book.name }}" title="Neue Ausgabe anlegen"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span class="visually-hidden">Neue Ausgabe von {{ book.name }} anlegen</span></button></div></td>
           </tr>{% else %}<tr><td colspan="5" class="text-secondary">Noch keine Bücher gefunden.</td></tr>{% endfor %}</tbody>
         </table></div>
         <div class="p-2 d-flex flex-wrap gap-2 align-items-center">
@@ -248,26 +262,6 @@
   });
   scanController?.load();
 
-
-  document.querySelectorAll('.list-book-copies').forEach(button => button.addEventListener('click', async () => {
-    const status = document.getElementById('book-label-status');
-    button.disabled = true;
-    status.textContent = `Exemplare von ${button.dataset.title || 'Buch'} werden geladen…`;
-    try {
-      const response = await fetch(button.dataset.url, {headers: {'Accept': 'application/json'}});
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Exemplare konnten nicht geladen werden.');
-      const visible = result.copies.slice(0, 10).map(copy =>
-        `#${copy.display_id || '?'}${copy.location ? ' · ' + copy.location : ' · nicht zugeordnet'}`
-      );
-      const remainder = result.count > visible.length ? ` · und ${result.count - visible.length} weitere` : '';
-      status.textContent = `${result.count} Exemplar${result.count === 1 ? '' : 'e'}: ${visible.join(' | ')}${remainder}`;
-    } catch (error) {
-      status.textContent = error.message || 'Exemplare konnten nicht geladen werden.';
-    } finally {
-      button.disabled = false;
-    }
-  }));
 
   document.querySelectorAll('.create-book-copy').forEach(button => button.addEventListener('click', async () => {
     const status = document.getElementById('book-label-status');
@@ -723,4 +717,5 @@
   }));
 })();
 </script>
+<script defer src="{{ url_for('static', filename='js/library-inline-copies.js') }}"></script>
 {% endblock %}

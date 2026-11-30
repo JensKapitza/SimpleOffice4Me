@@ -56,6 +56,54 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
         for name in ("Desktop Editor", "Mobile Editor"):
             self.assertEqual(["Software"], [row["type"] for row in store.objects(name)])
 
+    def test_library_reveals_exact_copies_in_the_filtered_table(self):
+        if sync_playwright is None:
+            self.fail("Work inventory gate requires Playwright")
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        edition = "20baf022-163f-4787-a909-1758962a224f"
+        source = store.create({"name": "Tent Book", "type": "book", "identifier": "9780000000021",
+                               "location": "Shelf Alpha", "condition": "new",
+                               "fields": {"library_edition_id": edition}}, "owner")
+        second = store.create({"name": "Tent Book duplicate copy", "type": "book", "identifier": "9780000000021",
+                               "location": "Shelf Beta", "condition": "used",
+                               "fields": {"library_edition_id": edition}}, "owner")
+        unrelated = store.create({"name": "Tent Book unrelated edition", "type": "book", "identifier": "9780000000021",
+                                  "location": "Shelf Gamma"}, "owner")
+        expected_url = f"/library/books/{source['object_id']}/copies"
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 800, "height": 900}, service_workers="block")
+                page.goto(origin + "/auth/login")
+                username = page.locator('input[name="username"]')
+                username.fill("owner")
+                page.locator('input[name="password"]').fill("test-only-api-password")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+                started = []
+                page.on("request", lambda req: started.append(req.url) if req.url.endswith("/copies") else None)
+                page.goto(origin + "/library?q=Tent+Book#books", wait_until="load")
+                self.assertEqual([], started)
+                panel = page.locator(f'[data-copies-url="{expected_url}"]')
+                summary = panel.locator("xpath=ancestor::details[1]/summary")
+                with page.expect_response(lambda res: res.url.endswith(expected_url)) as queried:
+                    summary.press("Enter")
+                self.assertEqual(200, queried.value.status)
+                expect(panel.locator("[data-copy-status]")).to_have_text("2 Exemplare")
+                copy = panel.locator("details").filter(has_text="Shelf Beta")
+                copy.locator("summary").click()
+                expect(copy.get_by_text("Zustand: Gebraucht", exact=True)).to_be_visible()
+                expect(copy.locator("a")).to_have_attribute("href", origin + f"/inventory/{second['object_id']}")
+                expect(panel.locator(f'a[href$="{unrelated["object_id"]}"]')).to_have_count(0)
+                self.assertTrue(page.url.endswith("/library?q=Tent+Book#books"))
+                summary.press("Enter")
+                summary.press("Enter")
+                expect(panel.locator("[data-copy-status]")).to_have_text("2 Exemplare")
+                self.assertEqual([origin + expected_url], started)
+                expect(page.locator("#books input[name='object_id']").first).to_be_visible()
+            finally:
+                browser.close()
+
     def _walk(self, browser, origin, width, name):
         page = browser.new_page(viewport={"width": width, "height": 900}, service_workers="block")
         try:

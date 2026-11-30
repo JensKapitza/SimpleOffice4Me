@@ -1,4 +1,5 @@
 {% from "components/record_table.html" import table %}
+{% from "components/record_disclosure.html" import disclosure %}
 {% set en = g.language == 'en' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <section data-record-view="{{ 'software' if software_view else 'objects' }}.{{ g.user.username }}">
@@ -69,9 +70,7 @@
   </details>
 </form>
 {% call(item) table(table_visible_columns, objects, ('Objects' if en else 'Objekte'), ('No objects found.' if en else 'Keine Objekte gefunden.')) %}
-  <details class="text-wrap record-table-disclosure" data-record-level>
-    <summary>{{ item.name }}</summary>
-    <div class="fw-normal small py-2">
+  {% call disclosure(item.name) %}
       <p class="mb-1">{{ ('Record' if en else 'Datensatz') }} #{{ item.display_id }} · {{ item.type }}</p>
       <p class="mb-1">{{ ('Status' if en else 'Zustand') }}: {{ item.status or '–' }} · {{ ('Location' if en else 'Ort') }}: {{ item.location or '–' }}</p>
       {% if item.description or item.tags or item.identifier %}
@@ -83,8 +82,7 @@
       </details>
       {% endif %}
       <a href="{{ url_for('documents.object_detail', object_id=item.object_id) }}">{{ 'Open and edit' if en else 'Öffnen und bearbeiten' }}</a>
-    </div>
-  </details>
+  {% endcall %}
 {% endcall %}
 </section>
 <script defer src="{{ url_for('static', filename='js/record-table.js') }}"></script>
