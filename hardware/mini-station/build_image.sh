@@ -4,7 +4,13 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 profile="${1:?Use trixie-arm64 or forky-arm64-preview}"
 out="${2:?Provide a new staging/output directory}"
-[[ $# -eq 2 ]]
+plan_source=""
+if [[ $# -eq 4 && "$3" == "--plan" && -n "$4" ]]; then
+  plan_source="$4"
+elif [[ $# -ne 2 ]]; then
+  echo 'Usage: build_image.sh PROFILE NEW_OUTPUT_DIRECTORY [--plan LOCAL_PLAN_JSON]' >&2
+  exit 2
+fi
 case "$profile" in
   trixie-arm64)
     os_path='trixie/daily/latest/debian-13-raspi-arm64-daily'
@@ -16,7 +22,11 @@ case "$profile" in
 esac
 readonly profile os_path
 readonly base_origin='https://cloud.debian.org/images/cloud/'
-readonly image_name="simpleoffice-ministation-$profile.img.xz"
+if [[ -n "$plan_source" ]]; then
+  readonly image_name="simpleoffice-ministation-$profile-configured.img.xz"
+else
+  readonly image_name="simpleoffice-ministation-$profile.img.xz"
+fi
 [[ ! -e "$out" && ! -L "$out" ]]
 out="$(realpath -- "$out")"
 qemu="$(command -v qemu-aarch64-static)"
@@ -33,6 +43,10 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$work/boot" "$work/root"
+if [[ -n "$plan_source" ]]; then
+  # Parse as the invoking user before downloads or privileged work.
+  python3 "$here/stage_plan.py" "$plan_source" "$work/selected-plan.json"
+fi
 
 fetch() {
   curl --fail --location --proto '=https' --proto-redir '=https' --silent --show-error \
@@ -83,27 +97,40 @@ sudo ln -s -- /usr/lib/systemd/system/simpleoffice-scanstation-health.service \
   "$work/root/etc/systemd/system/multi-user.target.wants/simpleoffice-scanstation-health.service"
 
 # Execute the actual ARM userland binary inside the image, not host Python.
-# Temporary QA files are removed before packaging; no plan is baked in.
+# Test the same default plan path and installation used by a configured build.
+station_plan="$work/root/etc/simpleoffice-scanstation/plan.json"
+install_plan() {
+  sudo test ! -e "$station_plan"
+  sudo test ! -L "$station_plan"
+  sudo install -D -m 0644 -- "$1" "$station_plan"
+}
 sudo install -m 0755 "$qemu" "$work/root/tmp/simpleoffice-qemu"
 printf '%s\0' "$model" | sudo tee "$work/root/tmp/simpleoffice-model" >/dev/null
 smoke() {
   sudo timeout 30s chroot "$work/root" /tmp/simpleoffice-qemu /usr/bin/python3 -I \
     /usr/lib/simpleoffice-scanstation/station_health.py \
-    --model-path /tmp/simpleoffice-model --plan /tmp/simpleoffice-plan.json \
-    --status /tmp/simpleoffice-health.json
+    --model-path /tmp/simpleoffice-model --status /tmp/simpleoffice-health.json
   sudo cat "$work/root/tmp/simpleoffice-health.json" | python3 -c \
-    'import json,sys;r=json.load(sys.stdin);assert r["arch"]=="aarch64" and r["hardware"]!="unverified" and r["state"]=="unpaired" and r["network_join"]=="not_requested" and r["setup_plan"]==sys.argv[1];assert (r.get("scanner_requested")=="usb-hid" and r.get("station_id")=="ci-station") if sys.argv[1]=="valid" else ("station_id" not in r and "scanner_requested" not in r); print("scanstation_arm_plan="+sys.argv[1])' "$1"
+    'import json,sys;r=json.load(sys.stdin);assert r["arch"]=="aarch64" and r["hardware"]!="unverified" and r["state"]=="unpaired" and r["network_join"]=="not_requested" and r["setup_plan"]==sys.argv[1];assert ("station_id" in r and "scanner_requested" in r) == (sys.argv[1]=="valid");print("scanstation_arm_plan="+sys.argv[1])' "$1"
 }
 smoke not_provided
-printf '%s\n' '{"schema":1,"station_id":"ci-station","scanner":"usb-hid"}' \
-  | sudo tee "$work/root/tmp/simpleoffice-plan.json" >/dev/null
+printf '%s\n' '{"schema":1,"station_id":"ci-station","scanner":"usb-hid"}' > "$work/fixture.json"
+python3 "$here/stage_plan.py" "$work/fixture.json" "$work/fixture-staged.json"
+install_plan "$work/fixture-staged.json"
 smoke valid
+sudo cat "$work/root/tmp/simpleoffice-health.json" | python3 -c \
+  'import json,sys;r=json.load(sys.stdin);assert r["station_id"]=="ci-station" and r["scanner_requested"]=="usb-hid"'
 printf '%s\n' '{"schema":1,"station_id":"ci-station","scanner":"usb-hid","password":"synthetic"}' \
-  | sudo tee "$work/root/tmp/simpleoffice-plan.json" >/dev/null
+  | sudo tee "$station_plan" >/dev/null
 smoke invalid
+sudo rm -- "$station_plan"
+smoke not_provided
+if [[ -n "$plan_source" ]]; then
+  install_plan "$work/selected-plan.json"
+  smoke valid
+fi
 echo "scanstation_arm_userspace=pass"
-sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" \
-  "$work/root/tmp/simpleoffice-health.json" "$work/root/tmp/simpleoffice-plan.json"
+sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
 sudo umount -- "$work/root"
 sudo losetup -d "$loop"
 loop=""

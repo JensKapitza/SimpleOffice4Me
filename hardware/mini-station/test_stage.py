@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from stage_overlay import stage
+from stage_plan import stage_plan
 from station_health import first_boot_plan
 
 
@@ -83,6 +84,27 @@ class StagingTests(unittest.TestCase):
             plan.write_text('{"schema":1,"station_id":"zimmer","scanner":"none"}')
             plan.chmod(0o666)
             self.assertEqual(invalid, first_boot_plan(plan))
+
+    def test_prepare_plan_command_creates_only_a_verified_new_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "download.json"
+            target = root / "staged.json"
+            source.write_bytes(b'{"scanner":"none","schema":1,"station_id":"lager-1"}')
+            command = [sys.executable, str(SOURCE / "stage_plan.py"), str(source), str(target)]
+            subprocess.run(command, check=True)
+            self.assertEqual(
+                {"setup_plan": "valid", "scanner_requested": "none", "station_id": "lager-1"},
+                first_boot_plan(target),
+            )
+            prior = target.read_bytes()
+            self.assertEqual(2, subprocess.run(command, capture_output=True).returncode)
+            self.assertEqual(prior, target.read_bytes())
+            source.write_text('{"schema":1,"station_id":"lager-1","scanner":"none","token":"synthetic"}')
+            target.unlink()
+            with self.assertRaises(ValueError):
+                stage_plan(source, target)
+            self.assertFalse(target.exists())
 
     def test_existing_output_and_incomplete_payload_are_non_destructive(self):
         with tempfile.TemporaryDirectory() as temp:

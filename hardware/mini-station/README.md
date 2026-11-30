@@ -82,3 +82,19 @@ Mini-Station vorbereiten** herunterladen. Das Formular verwendet die bestehende
 Anmeldung und den normalen CSRF-Schutz. Der Download verändert weder den
 Inventarbestand noch Datenträger. Kopplung und Einspielen des Plans auf die
 Station sind noch nicht Teil des Webschritts.
+
+### Ein lokales Abbild mit Einrichtungsplan bauen
+
+Auf dem vorbereiteten Linux-Buildrechner kann die heruntergeladene Datei
+vor dem SD-Schreibschritt in ein neues, getrenntes Abbild übernommen werden:
+
+```bash
+bash hardware/mini-station/build_image.sh trixie-arm64 /tmp/mini-lager-1 --plan ./plan.json
+```
+
+Dabei entstehen `simpleoffice-ministation-trixie-arm64-configured.img.xz` und
+`SHA256SUMS`. Der Plan enthält keine WLAN-Zugangsdaten, Kopplungscodes oder
+Nutzerdaten außer der von dir gewählten Stationsbezeichnung. Das allgemeine
+CI-Abbild bleibt ohne Plan. Das Skript beschreibt keine SD-Karte; es montiert
+nur eine selbst angelegte temporäre Image-Datei. WLAN und Kopplung folgen
+separat.

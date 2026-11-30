@@ -43,6 +43,16 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Build and validate a configured image locally without publishing it
+        if: matrix.profile == 'trixie-arm64'
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/scanstation-plan.json"
+          printf '%s\n' '{"schema":1,"station_id":"ci-configured-station","scanner":"none"}' > "$fixture"
+          bash hardware/mini-station/build_image.sh trixie-arm64 "$RUNNER_TEMP/ministation-configured" --plan "$fixture"
+          cd "$RUNNER_TEMP/ministation-configured"
+          test -f simpleoffice-ministation-trixie-arm64-configured.img.xz
+          sha256sum --check --strict SHA256SUMS
   verify-artifact:
     name: Download and verify images
     needs: image
