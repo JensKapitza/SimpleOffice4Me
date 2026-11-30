@@ -85,8 +85,10 @@ function harness(token = "fictive-station-token", search = "", withUsb = false, 
   class FakeArray extends FakeSerial {
     identity = "3322110055447766";
     count = 7;
-    mode = "locked";
-    permission = false;
+    mode = options.arrayGameReady ? "game" : "locked";
+    permission = Boolean(options.arrayGameReady);
+    begin() { board.commands.push("begin"); return options.arrayConfirm ?? Promise.resolve(true); }
+    finish() { board.commands.push("finish"); return Promise.resolve(true); }
     setMode(mode) { board.commands.push("mode:" + mode); }
     locate() { board.commands.push("locate:" + this.identity); }
   }
@@ -389,4 +391,41 @@ test("array setup shows confirmed identity, blocks rooms and never dispatches a 
   assert.equal(h.get("usb-array").hidden, true);
   assert.equal(h.get("code").disabled, false);
   assert.deepEqual(h.board.commands, ["locate:3322110055447766", "close"]);
+});
+
+test("array room waits for firmware acknowledgement and forwards only the granted cue", async () => {
+  let approve;
+  const arrayConfirm = new Promise(resolve => { approve = resolve; });
+  const h = harness("fictive-station-token", "", true, {arrayEnabled:true, arrayGameReady:true, arrayConfirm});
+  h.get("usb-protocol").value = "array";
+  h.get("usb").dispatch("click", {isTrusted:true});
+  await drain();
+  assert.equal(h.get("host").disabled, false);
+  h.respond(h.snapshot({token:"fictive-station-token"}));
+  h.get("code").value = "AAAB2222";
+  h.get("join").dispatch("submit");
+  assert.deepEqual(h.board.commands, ["begin"]);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.get("host").disabled, true);
+  approve(true);
+  await drain();
+  assert.equal(h.calls[0].body.action, "join");
+  const target = h.snapshot({phase:"playing", target:{station:2, ticket:7, window:4500}});
+  h.respond(target);
+  h.respond(target);
+  await h.cycle();
+  assert.equal(h.board.commands.at(-1).arm.ticket, 7);
+  h.board.event({type:"hit", id:1, ticket:7, ms:82});
+  assert.equal(h.calls.filter(x => x.body.action === "press").length, 0);
+  h.board.event({type:"target", id:1, ticket:7});
+  h.respond(target);
+  h.board.event({type:"hit", id:1, ticket:7, ms:82});
+  await drain();
+  assert.deepEqual(h.calls.at(-1).body, {action:"press", ticket:7, ms:82});
+  h.respond({});
+  h.get("leave").dispatch("click");
+  await drain();
+  assert.equal(h.board.commands.includes("finish"), true);
+  assert.equal(h.calls.at(-1).body.action, "leave");
+  assert.equal(h.get("usb-array").hidden, false);
 });

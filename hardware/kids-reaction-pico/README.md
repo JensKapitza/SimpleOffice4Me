@@ -98,19 +98,24 @@ Netzbefehle oder Firmwarebefehle. Gerätekennung ist kein Berechtigungsnachweis.
 `HELLO2 <16 Hexzeichen>` liefert `READY2` mit ID, Tastenanzahl und Modus.
 Weitere Befehle tragen zuerst dieselbe Sitzung und eine positive,
 steigende Befehlsnummer: `KEEP2`, `MODE2 game|shortcut`, `ROUND2`,
-`ARM2 <Ticket> <Dauer-ms>`, `END2`, `LOCATE2 <Geräte-ID>`.
+`ARM2 <Ticket> <Dauer-ms>`, `CANCEL2 <Ticket>`, `END2`, `LOCATE2 <Geräte-ID>`.
+`ARM2` nutzt Dauer 0 für den Übungsmodus. Bestätigungen der Spielfreigabe
+und Tastenmessungen enthalten die Kennung des bestätigten Raumintervalls.
 `LOCATE2` wirkt nur auf die passende eigene Kennung, maximal 1,2 Sekunden
 und nicht während eines Spiels. Der LED-Ausgang ist optional. Bei
 Verbindungsausfall werden Signale ausgeschaltet und Eingaben gesperrt.
 Die Felder nach der Befehlsnummer fehlen, wenn kein Argument angegeben ist.
-Der bisherige Spielraum verwendet v1. Für v2 kannst du auf derselben Seite
-gezielt **Taster-Array (Einrichtung)** wählen und den eigenen Adapter
+Für v2 kannst du auf der Spielraumseite gezielt **Taster-Array** wählen
+und den eigenen Adapter
 bestätigen. Die Seite zeigt bestätigte ID, Tastenanzahl, Modus und DIP-Freigabe.
 **Diesen Pico finden** funktioniert, wenn die Station ein LED-Profil hat.
 Im Shortcut-Modus zeigt die Prüfung die Nummer der gedrückten Taste an,
-führt aber keine Aktion aus. Solange das Array zur Einrichtung verbunden ist,
-startet der Browser keinen Spielraum. Eine fehlende Bestätigung zählt nicht
-als Moduswechsel; beim Trennen sperrt der Firmware-Watchdog.
+führt aber keine Aktion aus. Wähle den Spielmodus bei freigegebenem DIP.
+Vor Raumstart oder Beitritt wartet der Browser auf die Bestätigung des Pico.
+Im Raum gelten nur die entprellten Flanken der freigegebenen Spielaufforderung.
+Bei Verbindungsausfall oder DIP-Entzug endet der Raum lokal ohne Umstieg auf
+virtuelle Eingabe. Beim bestätigten lokalen Raumende bleibt der Pico verbunden;
+ein per Langdruck vorgemerkter Wechsel wird erst dann angewendet.
 
 `station_display.py` berechnet eine Übersicht oder mehrere Seiten für
 verschiedene Textgrößen. Das Display bleibt optional. Es gibt hier noch

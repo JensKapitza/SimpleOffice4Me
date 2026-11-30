@@ -59,10 +59,12 @@
   function usbControls() {
     if (!canUsb) return;
     const pending = !!usbSession && !usbSession.ready;
-    const setupOnly = usbSession?.array === true;
-    hostButton.disabled = joinButton.disabled = roomCode.disabled = pending || setupOnly;
+    const array = usbSession?.array === true;
+    const arrayBlocked = array && (usbSession.acquiring || usbSession.board?.pending ||
+      usbSession.board?.mode !== "game" || usbSession.board?.permission !== true);
+    hostButton.disabled = joinButton.disabled = roomCode.disabled = pending || Boolean(arrayBlocked);
     if (protocol) protocol.disabled = !!usbSession;
-    if (arrayPanel) arrayPanel.hidden = !setupOnly || !usbSession.ready;
+    if (arrayPanel) arrayPanel.hidden = !array || !usbSession.ready;
     // The browser owns the chooser. Allow cancellation from the app once the
     // port has been selected, without leaving a second chooser open.
     usbButton.disabled = pending && !usbSession.board;
@@ -93,10 +95,12 @@
       "not-confirmed": text("Station did not confirm the request.", "Station hat die Anfrage nicht bestätigt."),
       "mode-confirmed": text("Mode confirmed.", "Modus bestätigt."),
       located: text("Find signal confirmed.", "Blinksignal bestätigt."),
+      "mode-deferred": text("Mode will change after the room closes.", "Moduswechsel nach dem Schließen des Raums."),
       button: `${text("Button pressed", "Taste gedrückt")}: ${message.button}`,
     };
     if (message.type === "ready") copy(arrayNote, "");
     else if (notes[message.type]) copy(arrayNote, notes[message.type]);
+    usbControls();
   }
 
   function closeUsb() {
@@ -110,7 +114,9 @@
   function usbFailure(own, reason) {
     if (usbSession !== own) return;
     closeUsb();
-    if (room || busy) retire(text("Pico disconnected. Room ended.", "Pico getrennt. Raum beendet."));
+    if (room || busy) retire(reason === "dip-abort" ?
+      text("Game disabled at the DIP switch. Room ended.", "Spiel am DIP gesperrt. Raum beendet.") :
+      text("Pico disconnected. Room ended.", "Pico getrennt. Raum beendet."));
     const message = reason === "unrecognized" ?
       text("Pico did not answer. Check the firmware and UART adapter, or use on-screen controls.",
         "Pico antwortet nicht. Prüfe Firmware und UART-Adapter oder nutze die Bildschirmsteuerung.") :
@@ -123,7 +129,7 @@
   }
 
   function boardEvent(own, event) {
-    if (usbSession !== own || !own.ready || document.hidden || !cue || cue.ticket !== event.ticket
+    if (usbSession !== own || !own.ready || own.finishing || document.hidden || !cue || cue.ticket !== event.ticket
         || event.id !== 1 || room?.station !== cue.station) return;
     if (event.type === "target") {
       cue.boardAck = true;
@@ -152,15 +158,22 @@
       const port = await navigator.serial.requestPort({ filters: usbApi.PORT_FILTERS });
       if (usbSession !== own || document.hidden) return;
       const Controller = array ? arrayApi.ArrayStations : usbApi.UsbStations;
-      own.board = new Controller(port, (message) => array ? arrayEvent(own, message) : boardEvent(own, message), (status) => {
+      own.board = new Controller(port, (message) => {
+        if (!array || ["target", "hit", "miss"].includes(message.type)) boardEvent(own, message);
+        else arrayEvent(own, message);
+        if (array && message.type === "mode-deferred" && room && usbSession === own) {
+          own.pendingMode = true;
+          copy(notice, text("Pico mode will change after the room closes.", "Pico-Moduswechsel nach dem Schließen des Raums."));
+        }
+      }, (status) => {
         if (usbSession !== own) return;
         if (status !== "ready") { usbFailure(own, status); return; }
         own.ready = true;
         usbControls();
         if (array) {
           arrayEvent(own, {type: "ready"});
-          copy(usbStatus, text("Array connected for setup. Disconnect it to play on-screen.",
-            "Taster-Array zur Einrichtung verbunden. Zum Bildschirmspiel zuerst trennen."));
+          copy(usbStatus, text("Array connected. Select game mode to enter a room.",
+            "Taster-Array verbunden. Wähle den Spielmodus, um einen Raum zu öffnen."));
         } else copy(usbStatus, text("Pico connected. Open or join a room.", "Pico verbunden. Raum öffnen oder beitreten."));
       });
       usbControls();
@@ -303,6 +316,9 @@
     else if (room.mode === "duel") copy(notice, `${text("Turn", "Durchgang")} ${room.turn}`);
     else copy(notice, room.mode === "ordered" ? text("Sequence round", "Reihenfolge-Runde") :
       text("Practice round", "Übungsrunde"));
+    if (!feedback && usbSession?.pendingMode) {
+      copy(notice, text("Pico mode will change after the room closes.", "Pico-Moduswechsel nach dem Schließen des Raums."));
+    }
     renderScore();
   }
 
@@ -340,7 +356,7 @@
     else paint();
   }
 
-  function retire(feedback = "") {
+  function retire(feedback = "", keepArray = false) {
     const previousToken = token;
     const action = room?.role === "host" ? "stop" : "leave";
     epoch++;
@@ -350,7 +366,8 @@
     busy = false;
     drawn = null;
     hideCue();
-    closeUsb();
+    if (!keepArray) closeUsb();
+    else usbControls();
     window.clearTimeout(pollTimer);
     render(feedback);
     if (previousToken) void post(action, {}, previousToken, true).catch(() => {
@@ -371,6 +388,7 @@
         return;
       }
       if (snapshot.error) {
+        if (!oldToken && usbSession?.array) closeUsb();
         if (!oldToken || ["not_ready", "round_limit", "stale"].includes(snapshot.error)) {
           if (snapshot.error === "stale" && action === "ack") {
             retire(languageError("disconnected"));
@@ -407,7 +425,7 @@
   }
 
   function wake(action, data = {}) {
-    if (document.hidden) return;
+    if (document.hidden || usbSession?.finishing) return;
     if (!busy) { void send(action, data); return; }
     // A valid action can follow an in-flight room refresh; don't issue two
     // simultaneous state-mutating requests or overwrite an enrolled session.
@@ -453,23 +471,54 @@
     copy(usbStatus, text("A Pico needs a desktop browser with Web Serial and trusted HTTPS. You can play on-screen here.",
       "Ein Pico braucht einen Desktop-Browser mit Web Serial und vertrauenswürdigem HTTPS. Hier kannst du am Bildschirm spielen."));
   }
-  hostButton.addEventListener("click", () => {
-    if (!usbSession || (usbSession.ready && !usbSession.array)) wake("host");
-  });
+  async function enterRoom(action, data = {}) {
+    const own = usbSession;
+    if (!own?.array) { if (!own || own.ready) wake(action, data); return; }
+    if (busy || own.acquiring || !own.ready || document.hidden || own.board.mode !== "game" ||
+        own.board.permission !== true) return;
+    own.acquiring = true;
+    usbControls();
+    const confirmed = await own.board.begin();
+    if (usbSession !== own || document.hidden) return;
+    own.acquiring = false;
+    if (!confirmed) {
+      closeUsb();
+      copy(notice, text("Pico did not confirm game mode. Reconnect before entering.",
+        "Der Pico hat den Spielbetrieb nicht bestätigt. Verbinde ihn erneut, bevor du den Raum betrittst."));
+      return;
+    }
+    usbControls();
+    wake(action, data);
+  }
+
+  hostButton.addEventListener("click", () => { void enterRoom("host"); });
   element("join").addEventListener("submit", (event) => {
     event.preventDefault();
-    if (usbSession && (!usbSession.ready || usbSession.array)) return;
+    if (usbSession && (!usbSession.ready || usbSession.acquiring ||
+        (usbSession.array && (usbSession.board.mode !== "game" || usbSession.board.permission !== true)))) return;
     const code = roomCode.value.trim().toUpperCase();
     if (!CODE_PATTERN.test(code)) {
       copy(notice, languageError("bad_request"));
       return;
     }
     roomCode.value = "";
-    wake("join", { code });
+    void enterRoom("join", { code });
   });
   kickoff.addEventListener("click", () => wake("start", { mode: mode.value }));
   next.addEventListener("click", () => wake("next"));
-  leave.addEventListener("click", () => retire(text("Room closed on this browser.", "Raum in diesem Browser geschlossen.")));
+  leave.addEventListener("click", async () => {
+    const feedback = text("Room closed on this browser.", "Raum in diesem Browser geschlossen.");
+    const own = usbSession;
+    if (!own?.array || !own.ready) { retire(feedback); return; }
+    if (own.finishing) return;
+    own.finishing = true;
+    hideCue();
+    const released = await own.board.finish();
+    if (usbSession !== own) return;
+    own.finishing = false;
+    own.pendingMode = false;
+    retire(feedback, released && !document.hidden);
+  });
   touch.addEventListener("click", press);
   keyboard.addEventListener("keydown", (event) => {
     const focus = event.target === touch ? touch : keyboard;

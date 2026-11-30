@@ -25,7 +25,7 @@
         <label for="reaction-pico-type" class="form-label">{{ 'Pico type' if en else 'Pico-Typ' }}</label>
         <select id="reaction-pico-type" class="form-select w-auto" data-room-usb-protocol data-no-help="true">
           <option value="single">{{ 'Single button (game)' if en else 'Einzeltaster (Spiel)' }}</option>
-          <option value="array">{{ 'Button array (setup)' if en else 'Taster-Array (Einrichtung)' }}</option>
+          <option value="array">{{ 'Button array' if en else 'Taster-Array' }}</option>
         </select>
       </div>
       <button type="button" class="btn btn-outline-secondary" data-room-usb hidden aria-describedby="reaction-room-usb-status">{{ 'Connect Pico (adult setup)' if en else 'Pico verbinden (mit Erwachsenen)' }}</button>
@@ -39,7 +39,7 @@
           <button type="button" class="btn btn-outline-secondary" data-room-usb-array-game disabled>{{ 'Select game mode' if en else 'Spielmodus wählen' }}</button>
           <button type="button" class="btn btn-outline-secondary" data-room-usb-array-shortcut disabled>{{ 'Select shortcut mode' if en else 'Shortcut-Modus wählen' }}</button>
         </div>
-        <p class="small mt-2">{{ 'Setup checks buttons without running actions. The game room still uses single-button firmware.' if en else 'Die Einrichtung prüft Tasten, ohne Aktionen auszuführen. Der Spielraum nutzt weiterhin die Einzeltaster-Firmware.' }}</p>
+        <p class="small mt-2">{{ 'Shortcut mode checks buttons without running actions. A room needs game mode enabled and confirmed by the Pico.' if en else 'Der Shortcut-Modus prüft Tasten, ohne Aktionen auszuführen. Für einen Raum muss der Pico den Spielbetrieb freigeben und bestätigen.' }}</p>
         <p data-room-usb-array-note role="status"></p>
       </section>
     </div>

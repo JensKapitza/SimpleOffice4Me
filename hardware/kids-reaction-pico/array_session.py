@@ -7,6 +7,7 @@ from button_modes import ButtonModes
 
 LEASE_MS = 2000
 FIND_MS = 1200
+PRACTICE_MS = 120_000
 MAX_FRAME = 96
 
 
@@ -33,7 +34,7 @@ class ArraySession:
         self.find_led, self.page = find_led, page
         self.epoch = None
         self.last_contact = 0
-        self.controls = self.ticket = self.events = 0
+        self.controls = self.ticket = self.events = self.round_seq = 0
         self.active_cue = self.locating = None
         self.recent = []
         self._line = bytearray()
@@ -72,7 +73,7 @@ class ArraySession:
                 return
             self.close()
             self.epoch = epoch
-            self.controls = self.ticket = self.events = 0
+            self.controls = self.ticket = self.events = self.round_seq = 0
             self.last_contact = now
             self._send("READY2", epoch, self.id, self.inputs.count, self.inputs.mode)
             return
@@ -91,14 +92,24 @@ class ArraySession:
             else:
                 self._send("DENIED2", epoch, self.id, control, "mode")
         elif verb == "ROUND2" and not args and self.inputs.begin_round():
+            self.round_seq = control
+            self.ticket = 0
             self.locating = None
             if self.find_led:
                 self.find_led(False)
-            self._send("ROUND2", epoch, self.id)
+            self._send("ROUND2", epoch, self.id, control)
         elif verb == "END2" and not args and self.inputs.round_active:
             self._clear_cue()
             self.inputs.finish_round()
-            self._send("ENDED2", epoch, self.id, self.inputs.mode)
+            self._send("ENDED2", epoch, self.id, self.inputs.mode, control)
+        elif verb == "ROUND2" and not args:
+            self._send("DENIED2", epoch, self.id, control, "round")
+        elif verb == "CANCEL2" and len(args) == 1 and self.inputs.round_active:
+            ticket = _number(args[0])
+            if ticket is None:
+                return
+            if self.active_cue and self.active_cue[0] == ticket:
+                self._clear_cue()
         elif verb == "LOCATE2" and args == [self.id]:
             if not self.inputs.round_active and self.find_led:
                 self.locating = now
@@ -107,13 +118,14 @@ class ArraySession:
             else:
                 self._send("DENIED2", epoch, self.id, control, "locate")
         elif verb == "ARM2" and len(args) == 2 and self.inputs.round_active and self.active_cue is None:
-            ticket, duration = _number(args[0]), _number(args[1], 8000)
-            if ticket is None or ticket <= self.ticket or duration is None or duration < 4000:
+            ticket = _number(args[0])
+            duration = 0 if args[1] == "0" else _number(args[1], 8000)
+            if ticket is None or ticket <= self.ticket or duration is None or (duration and duration < 4000):
                 return
             self.ticket = ticket
             self.cue(True)
-            self.active_cue = (ticket, self.clock(), duration)
-            self._send("TARGET2", epoch, self.id, ticket)
+            self.active_cue = (ticket, self.clock(), duration or PRACTICE_MS)
+            self._send("TARGET2", epoch, self.id, self.round_seq, ticket, duration)
         else:
             return
         self.controls = control
@@ -160,7 +172,7 @@ class ArraySession:
             ticket, started, duration = self.active_cue
             if self.diff(now, started) >= duration:
                 self._clear_cue()
-                self._send("MISS2", self.epoch, self.id, ticket)
+                self._send("MISS2", self.epoch, self.id, self.round_seq, ticket)
         for event in self.inputs.sample(pressed, now):
             if event[0] == "display_next":
                 if self.page:
@@ -173,7 +185,7 @@ class ArraySession:
                 elapsed = self.diff(event[2], started)
                 if 0 <= elapsed < duration:
                     self._clear_cue()
-                    self._send("HIT2", self.epoch, self.id, ticket, event[1], elapsed)
+                    self._send("HIT2", self.epoch, self.id, self.round_seq, ticket, event[1], elapsed)
             elif event[0] == "shortcut_press" and self.inputs.mode == ButtonModes.SHORTCUT:
                 if self.events >= 0xFFFFFFFF:
                     self.close()

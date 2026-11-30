@@ -99,7 +99,7 @@ for line in sys.stdin:
     item = json.loads(line)
     now += item.get("wait", 0)
     wire = (item["frame"] + chr(10)).encode() if "frame" in item else b""
-    board.pump(tuple(i in item.get("keys", []) for i in range(1, 6)), wire, False)
+    board.pump(tuple(i in item.get("keys", []) for i in range(1, 6)), wire, item.get("allow", False))
     print(json.dumps({"out": out, "led": led[-1], "mode": board.inputs.mode}), flush=True)
     out.clear()
 `;
@@ -112,8 +112,9 @@ for line in sys.stdin:
   child.stderr.setEncoding("utf8").on("data", part => { errors += part; });
   const closed = new Promise(resolve => child.once("close", resolve));
   try {
+    let allowed = false;
     const device = async options => {
-      child.stdin.write(JSON.stringify(options) + "\n");
+      child.stdin.write(JSON.stringify({allow:allowed, ...options}) + "\n");
       const row = await results.next();
       assert.equal(row.done, false, errors);
       const reply = JSON.parse(row.value);
@@ -142,6 +143,47 @@ for line in sys.stdin:
     const blink = await device({frame:c.frames.shift()});
     assert.equal(blink.led, true);
     assert.equal(c.events.at(-1).type, "located");
+
+    allowed = true;
+    c.step(400);
+    await flush();
+    assert.equal(c.a.permission, true);
+    assert.equal(c.a.setMode("game"), true);
+    await flush();
+    const began = c.a.begin();
+    await flush();
+    assert.equal(await began, true);
+    assert.equal(c.a.locate(), false);
+    assert.equal(c.a.setMode("shortcut"), false);
+    c.a.arm({ticket:1, id:1, window:0});
+    await flush();
+    assert.equal(c.events.at(-1).type, "target");
+    await device({wait:55, keys:[4]});
+    await device({wait:25, keys:[4]});
+    assert.deepEqual(c.events.at(-1), {type:"hit", id:1, ticket:1, ms:55});
+    c.a.arm({ticket:2, id:1, window:4500});
+    await flush();
+    assert.equal(c.events.at(-1).type, "target");
+    c.a.off();
+    await flush();
+    const ended = c.a.finish();
+    await flush();
+    assert.equal(await ended, true);
+    assert.equal(c.a.round, false);
+    const previous = c.a.roundSequence;
+    const again = c.a.begin();
+    await flush();
+    assert.equal(await again, true);
+    assert.notEqual(c.a.roundSequence, previous);
+    c.a.arm({ticket:1, id:1, window:4500});
+    await flush();
+    c.emit("HIT2", `${previous} 1 4 12`, c.a.identity);
+    assert.ok(c.a.armTarget, "prior room's cue reply was ignored");
+    const leftAgain = c.a.finish();
+    await flush();
+    assert.equal(await leftAgain, true);
+    assert.equal(c.a.locate(), true);
+    await flush();
     const expired = await device({wait:2200});
     assert.equal(expired.led, false);
     assert.equal(expired.mode, "locked");
@@ -150,4 +192,20 @@ for line in sys.stdin:
     cli.close();
     assert.equal(await closed, 0, errors);
   }
+});
+
+test("physical DIP denial during a granted room releases the port and ignores following hits", async () => {
+  const c = setup();
+  c.emit("READY2", "5 locked");
+  c.emit("PONG2", "1 game 1");
+  const acquired = c.a.begin();
+  c.emit("ROUND2", "2");
+  assert.equal(await acquired, true);
+  c.a.arm({ticket:6,id:1,window:7000});
+  c.emit("TARGET2", "2 6 7000");
+  c.emit("ABORTED2", "game_disabled");
+  c.emit("HIT2", "2 6 1 81");
+  assert.deepEqual(c.statuses, ["ready", "dip-abort"]);
+  assert.equal(c.events.filter(x => x.type === "hit").length, 0);
+  assert.equal(c.a.armTarget, null);
 });

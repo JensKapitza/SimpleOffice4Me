@@ -17,6 +17,7 @@
       this.mode = "locked";
       this.permission = null;
       this.pending = null;
+      this.round = false;
     }
 
     command(verb, ...args) {
@@ -38,29 +39,61 @@
         void this.close("lost");
         return;
       }
+      if (this.armTarget && time > this.armTarget.deadline) { void this.close("lost"); return; }
       if (this.pending && time > this.pending.expires) this.complete("not-confirmed");
       const keep = this.command("KEEP2");
       if (keep === null) void this.close("lost");
       else this.keeps = [...this.keeps, keep].slice(-6);
     }
 
-    request(verb, ...args) {
+    request(verb, args = [], result = null) {
       if (this.pending) return false;
       const seq = this.command(verb, ...args);
       if (seq === null || this.closed) return false;
-      this.pending = { seq, verb, mode: args[0], expires: this.now() + 1100 };
+      this.pending = { seq, verb, mode: args[0], result, expires: this.now() + 1100 };
       this.event({type: "pending"});
       return true;
     }
 
     setMode(mode) {
-      return ["shortcut", "game"].includes(mode) && this.request("MODE2", mode);
+      return ["shortcut", "game"].includes(mode) && !this.round && this.request("MODE2", [mode]);
     }
 
-    locate() { return this.request("LOCATE2", this.identity); }
+    locate() { return !this.round && this.request("LOCATE2", [this.identity]); }
+
+    begin() {
+      if (this.round || this.mode !== "game" || this.permission !== true) return Promise.resolve(false);
+      return new Promise(resolve => { if (!this.request("ROUND2", [], resolve)) resolve(false); });
+    }
+
+    finish() {
+      if (!this.round) return Promise.resolve(false);
+      this.off();
+      return new Promise(resolve => { if (!this.request("END2", [], resolve)) resolve(false); });
+    }
+
+    arm({ticket, id, window}) {
+      if (!this.round || this.armTarget || id !== 1 || !Number.isSafeInteger(ticket) ||
+          ticket <= this.lastTicket || ticket > U32 ||
+          (window !== 0 && (!Number.isInteger(window) || window < 4000 || window > 8000))) {
+        void this.close("lost");
+        return;
+      }
+      this.lastTicket = ticket;
+      this.armTarget = {ticket, id, window, ack: false, deadline: this.now() + 1400};
+      if (this.command("ARM2", ticket, window) === null) void this.close("lost");
+    }
+
+    off() {
+      const ticket = this.armTarget?.ticket;
+      this.armTarget = null;
+      if (this.round && ticket) this.command("CANCEL2", ticket);
+    }
 
     complete(result) {
+      const done = this.pending?.result;
       this.pending = null;
+      done?.(result === "round-confirmed" || result === "round-finished");
       this.event({type: result});
     }
 
@@ -72,7 +105,7 @@
     onLine(line) {
       if (this.closed) return;
       const fields = line.split(" ");
-      const [verb, epoch, identity, a, b, c] = fields;
+      const [verb, epoch, identity, a, b, c, d] = fields;
       if (epoch !== this.epoch || !ID.test(identity ?? "")) return;
       if (verb === "READY2" && fields.length === 5 && !this.ready && b === "locked") {
         const count = bounded(a, 7);
@@ -105,14 +138,32 @@
           this.updateMode(a);
           this.complete("mode-confirmed");
         }
+      } else if (verb === "ROUND2" && fields.length === 4 && this.pending?.verb === "ROUND2" &&
+          bounded(a) === this.pending.seq) {
+        this.round = true;
+        this.roundSequence = this.pending.seq;
+        this.lastTicket = 0;
+        this.complete("round-confirmed");
+      } else if (verb === "ENDED2" && fields.length === 5 && this.pending?.verb === "END2" &&
+          MODES.includes(a) && bounded(b) === this.pending.seq) {
+        this.round = false;
+        this.updateMode(a);
+        this.complete("round-finished");
+      } else if (verb === "ABORTED2" && fields.length === 4 && a === "game_disabled" && this.round) {
+        void this.close("dip-abort");
+      } else if (verb === "PENDING2" && fields.length === 4 && a === "shortcut" && this.round) {
+        this.event({type: "mode-deferred"});
+      } else if (this.round && this.armTarget && bounded(a) === this.roundSequence &&
+          ["TARGET2", "HIT2", "MISS2"].includes(verb)) {
+        this.roundFrame(verb, fields.length, b, c, d);
       } else if (verb === "DENIED2" && fields.length === 5 && this.pending &&
           bounded(a) === this.pending.seq &&
-          b === (this.pending.verb === "MODE2" ? "mode" : "locate")) {
+          b === {MODE2: "mode", LOCATE2: "locate", ROUND2: "round"}[this.pending.verb]) {
         this.complete("denied");
       } else if (verb === "LOCATE2" && fields.length === 4 && this.pending?.verb === "LOCATE2" &&
           bounded(a) === this.pending.seq) {
         this.complete("located");
-      } else if (verb === "BUTTON2" && fields.length === 5 && this.mode === "shortcut") {
+      } else if (verb === "BUTTON2" && fields.length === 5 && this.mode === "shortcut" && !this.round) {
         const seq = bounded(a);
         const button = bounded(b, this.count);
         if (seq !== null && seq > this.seq && button !== null) {
@@ -123,8 +174,28 @@
       }
     }
 
+    roundFrame(verb, length, a, b, c) {
+      const target = this.armTarget;
+      if (bounded(a) !== target.ticket) return;
+      if (verb === "TARGET2" && length === 6 && !target.ack && b === String(target.window)) {
+        target.ack = true;
+        target.deadline = this.now() + (target.window || 120000) + 1400;
+        this.event({type: "target", id: 1, ticket: target.ticket, window: target.window});
+      } else if (target.ack && verb === "MISS2" && length === 5) {
+        this.armTarget = null;
+        this.event({type: "miss", id: 1, ticket: target.ticket});
+      } else if (target.ack && verb === "HIT2" && length === 7 && bounded(b, this.count) !== null &&
+          /^(0|[1-9][0-9]{0,5})$/.test(c ?? "") && Number(c) < (target.window || 120000)) {
+        this.armTarget = null;
+        this.event({type: "hit", id: 1, ticket: target.ticket, ms: Number(c)});
+      }
+    }
+
     async close(reason) {
+      const done = this.pending?.result;
       this.pending = null;
+      this.round = false;
+      done?.(false);
       return super.close(reason);
     }
   }
