@@ -4,10 +4,13 @@ from urllib.parse import urlsplit
 
 from flask import current_app, g, jsonify, make_response, render_template, request, session, url_for
 
+from .access_control import has_feature, is_admin
 from .auth import login_required
 from .desktop_proxy_status import _lan_proxy_status
 from .federation_qr_image import render_qr_svg
 from .kids_reaction_pico_profiles import PAGE_ACTIONS, STATION_ID, load_profile, save_profile, validate_profile
+from .kids_reaction_pico_workflow_service import PicoWorkflows, rule_reference
+from .v3_capabilities import enabled
 from .kids_reaction_room import CODE, MAX_TICKETS, TOKEN, ReactionRooms, RoomError, digest
 
 
@@ -167,7 +170,56 @@ def room_pico_profile(identity):
             return _response(jsonify(error="bad_request"), 400)
     root, owner = current_app.config["DOCUMENT_ROOT"], g.user["id"]
     try:
+        if raw is not None and any(rule_reference(action) for action in raw["bindings"].values()):
+            if not _pico_workflows_allowed(root):
+                return _response(jsonify(error="workflow_not_permitted"), 403)
+            PicoWorkflows(root).verify_bindings(str(g.user["username"]), raw)
         profile = load_profile(root, owner, identity) if raw is None else save_profile(root, owner, identity, raw)
     except (OSError, ValueError):
         return _response(jsonify(error="profile_unavailable"), 409)
+    if raw is not None and _pico_workflows_allowed(root):
+        PicoWorkflows(root).revoke(str(g.user["username"]), identity)
     return _response(jsonify(profile))
+
+
+def _pico_workflows_allowed(root):
+    # Pilot remains adult/admin-controlled with the same project permission as tasks.
+    return is_admin() and has_feature(g.user, "projects") and enabled("v3.automation", root=root)
+
+
+@login_required
+def room_pico_workflow(identity):
+    origin = request.host_url.rstrip("/")
+    if not _room_network() or request.headers.get("Origin") != origin:
+        return _response(jsonify(error="local_https_only"), 403)
+    if not STATION_ID.fullmatch(identity):
+        return _response(jsonify(error="bad_request"), 400)
+    root = current_app.config["DOCUMENT_ROOT"]
+    browser_key = session.get("_csrf_token")
+    if not _pico_workflows_allowed(root) or not isinstance(browser_key, str) or not browser_key or not browser_key.isascii():
+        return _response(jsonify(error="workflow_not_permitted"), 403)
+    if request.mimetype != "application/json" or not 2 <= (request.content_length or 0) <= 192:
+        return _response(jsonify(error="bad_request"), 400)
+    raw = request.get_json(silent=True)
+    action = raw.get("action") if isinstance(raw, dict) else None
+    keys = {"arm": {"action"}, "press": {"action", "button", "token"}, "revoke": {"action", "token"}}
+    if not isinstance(action, str) or action not in keys or set(raw) != keys[action]:
+        return _response(jsonify(error="bad_request"), 400)
+    if action == "press" and (not isinstance(raw["button"], str) or raw["button"] not in tuple("1234567")):
+        return _response(jsonify(error="bad_request"), 400)
+    actor, browser = str(g.user["username"]), digest(browser_key)
+
+    def read_profile():
+        return load_profile(root, g.user["id"], identity)
+
+    try:
+        workflows = PicoWorkflows(root)
+        if action == "arm":
+            return _response(jsonify(workflows.arm(actor, browser, identity, read_profile())), 201)
+        if action == "revoke":
+            workflows.revoke(actor, identity, browser=browser, token=raw["token"])
+            return _response(jsonify(status="revoked"))
+        status = workflows.press(actor, browser, identity, read_profile, raw["button"], raw["token"])
+    except (ValueError, OSError):
+        return _response(jsonify(error="workflow_unavailable"), 409)
+    return _response(jsonify(status=status), 200 if status == "succeeded" else 409)

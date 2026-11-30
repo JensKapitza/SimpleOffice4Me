@@ -3,7 +3,7 @@ from flask import Blueprint, make_response, render_template
 
 from .auth import login_required
 from .local_device_access import direct_loopback_request
-from .kids_reaction_room_routes import room_api, room_page, room_pico_profile, room_qr
+from .kids_reaction_room_routes import room_api, room_page, room_pico_profile, room_pico_workflow, room_qr
 
 
 bp = Blueprint("kids_reaction", __name__, url_prefix="/kids/reaktionsparcours")
@@ -29,3 +29,5 @@ bp.add_url_rule("/rooms/api", endpoint="room_api", view_func=room_api, methods=[
 bp.add_url_rule("/rooms/qr", endpoint="room_qr", view_func=room_qr, methods=["GET"])
 bp.add_url_rule("/rooms/pico-profile/<identity>", endpoint="room_pico_profile",
                 view_func=room_pico_profile, methods=["GET", "POST"])
+bp.add_url_rule("/rooms/pico-profile/<identity>/workflow", endpoint="room_pico_workflow",
+                view_func=room_pico_workflow, methods=["POST"])

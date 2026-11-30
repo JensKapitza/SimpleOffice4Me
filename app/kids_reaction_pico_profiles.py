@@ -6,6 +6,7 @@ from unicodedata import category
 
 from .document_store import CONTROL_DIR, atomic_json_write
 from .file_lock import exclusive_file_lock
+from .kids_reaction_pico_workflow_arm import RULE_ID
 from .safe_paths import resolve_under
 
 STATION_ID = re.compile(r"[a-f0-9]{16}")
@@ -14,8 +15,15 @@ PAGE_ACTIONS = {
     "logic": ("kids_learning.logic_workshop", "Logic workshop", "Logikwerkstatt"),
     "datalogger": ("datalogger.index", "Data logger", "Datenlogger"),
 }
+TASK_PREFIX = "task:"
 MAX_PROFILES = 20
 MAX_PROFILE_FILE = 32_768
+
+
+def valid_action(action):
+    return isinstance(action, str) and (
+        action in PAGE_ACTIONS or action.startswith(TASK_PREFIX) and bool(RULE_ID.fullmatch(action[5:]))
+    )
 
 
 def validate_profile(raw):
@@ -26,7 +34,7 @@ def validate_profile(raw):
         raise ValueError("profile name")
     if type(bindings) is not dict or len(bindings) > 7:
         raise ValueError("profile buttons")
-    if any(type(button) is not str or len(button) != 1 or button not in "1234567" or type(action) is not str or action not in PAGE_ACTIONS
+    if any(type(button) is not str or len(button) != 1 or button not in "1234567" or not valid_action(action)
            for button, action in bindings.items()):
         raise ValueError("unknown button or action")
     return {"name": name.strip(), "bindings": dict(bindings)}
