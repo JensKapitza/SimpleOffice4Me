@@ -47,6 +47,19 @@ def _response(*, code=200, **values):
 @login_required
 def lot_labor():
     actor = _actor()
+    if not request.args.get("entry") and (request.args.get("project") or request.args.get("task")):
+        try:
+            project, task = (_uuid(request.args.get(key, "")) for key in ("project", "task"))
+            raw_page = request.args.get("page", "1")
+            if not raw_page.isascii() or not raw_page.isdecimal() or len(raw_page) > 3:
+                raise ValueError("Invalid project time page")
+            page_number = int(raw_page)
+            entries, has_more = _service().time_page(project, task, page_number, actor=actor)
+            if not entries:
+                raise ValueError("Project time entries are not available")
+        except ValueError:
+            return _response(code=404, error="Für diese Aufgabe sind keine zugänglichen Zeitbuchungen auf dieser Seite verfügbar.")
+        return _response(time_entries=entries, project=project, task=task, page_number=page_number, has_more=has_more)
     query = request.args.get("q", "")[:96]
     needle = query.casefold().strip()
     choices = list(islice(

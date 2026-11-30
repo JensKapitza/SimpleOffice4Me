@@ -35,12 +35,39 @@ class LotLabor:
             raise ValueError("Invalid labor attribution data")
         return state
 
-    def _source(self, project_id, task_id, entry_id, actor):
+    def _task_entries(self, project_id, task_id, actor):
         if not actor:
             raise ValueError("A signed-in source reader is required")
-        tasks = self.todo.project_tasks(project_id, actor)
-        matching = [entry for task in tasks if task["task_id"] == task_id
-                    for entry in task.get("time_entries", []) if entry.get("entry_id") == entry_id]
+        tasks = [task for task in self.todo.project_tasks(project_id, actor) if task["task_id"] == task_id]
+        if len(tasks) != 1:
+            return []
+        return tasks[0].get("time_entries", [])
+
+    def time_page(self, project_id, task_id, page, *, actor):
+        project_id, task_id = map(_uuid, (project_id, task_id))
+        if type(page) is not int or not 1 <= page <= 400:
+            raise ValueError("Invalid project time page")
+        entries = self._task_entries(project_id, task_id, actor)
+        offset = (page - 1) * 25
+        choices = []
+        for row in reversed(entries):
+            if not isinstance(row, dict) or type(row.get("minutes")) is not int or not 1 <= row["minutes"] <= 1440:
+                continue
+            try:
+                entry_id = _uuid(row.get("entry_id"))
+            except ValueError:
+                continue
+            if offset:
+                offset -= 1
+                continue
+            choices.append({"id": entry_id, "date": row.get("date"), "minutes": row["minutes"]})
+            if len(choices) > 25:
+                break
+        return choices[:25], len(choices) > 25
+
+    def _source(self, project_id, task_id, entry_id, actor):
+        matching = [entry for entry in self._task_entries(project_id, task_id, actor)
+                    if isinstance(entry, dict) and entry.get("entry_id") == entry_id]
         if len(matching) != 1:
             return None
         row = matching[0]

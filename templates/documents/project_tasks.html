@@ -112,6 +112,9 @@
             <div class="col-md-2 d-flex align-items-end"><button type="submit" class="btn btn-outline-primary w-100">{{ 'Book time' if g.language == 'en' else 'Zeit buchen' }}</button></div>
             <div class="col-12"><div class="btn-group btn-group-sm" role="group" aria-label="{{ 'Quick-select date' if g.language == 'en' else 'Datum schnell wählen' }}"><button type="button" class="btn btn-outline-secondary" data-date-offset="0">{{ 'Today' if g.language == 'en' else 'Heute' }}</button><button type="button" class="btn btn-outline-secondary" data-date-offset="-1">{{ 'Yesterday' if g.language == 'en' else 'Gestern' }}</button><button type="button" class="btn btn-outline-secondary" data-date-offset="1">{{ 'Tomorrow' if g.language == 'en' else 'Morgen' }}</button></div>{% for entry in task.time_entries|default([])|reverse %}{% if loop.index <= 3 %}<span class="small text-secondary ms-2">{{ entry.date }}: {{ entry.minutes // 60 }}:{{ '%02d'|format(entry.minutes % 60) }} h{% if g.user['is_admin'] and entry.entry_id %} · <a data-lot-labor-time href="{{ url_for('library.lot_labor', project=project.project_id, task=task.task_id, entry=entry.entry_id) }}">{{ 'Assign to inventory lot' if g.language == 'en' else 'Los zuordnen' }}</a>{% endif %}</span>{% endif %}{% endfor %}</div>
           </form>
+          {% if g.user['is_admin'] and task.time_entries|default([])|length > 3 %}
+            <a class="btn btn-link px-0 mt-2" data-lot-labor-all-time href="{{ url_for('library.lot_labor', project=project.project_id, task=task.task_id) }}">{{ 'Choose older time bookings for a lot' if g.language == 'en' else 'Ältere Zeitbuchungen einem Los zuordnen' }}</a>
+          {% endif %}
         </div>
       </article>
     {% else %}

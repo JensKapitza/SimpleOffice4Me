@@ -60,6 +60,39 @@ class LotLaborHttpTests(PublicHttpTestCase):
         token = BeautifulSoup(response.data, "html.parser").select_one('[name="confirmation"]')["value"]
         return self.client.post(self.path + "/confirm", data={"confirmation": token}, headers=headers)
 
+    def test_older_task_time_can_be_selected_from_the_next_page(self):
+        root = app.config["DOCUMENT_ROOT"]
+        project = ProjectStore(root).create_project({"title": "Sortieren"}, "owner")["project_id"]
+        todo = TodoStore(root)
+        task = todo.add("Vorsortieren", "owner", {"project_id": project})["id"]
+        oldest = todo.book_time(task, 58, "Private work note", "owner", "2026-10-25")
+        for _ in range(25):
+            todo.book_time(task, 60, "Private work note", "owner", "2026-11-30")
+        with app.test_request_context():
+            source_path = url_for("documents.project_tasks", project_id=project)
+        source = BeautifulSoup(self.client.get(source_path).data, "html.parser")
+        link = source.select_one("[data-lot-labor-all-time]")
+        self.assertIsNotNone(link)
+        first = self.client.get(link["href"])
+        self.assertEqual(200, first.status_code)
+        self.assertIn("no-store", first.headers["Cache-Control"])
+        html = BeautifulSoup(first.data, "html.parser")
+        self.assertEqual(25, len(html.select("[data-project-time-entry]")))
+        self.assertNotIn(oldest["entry_id"].encode(), first.data)
+        self.assertNotIn(b"Private work note", first.data)
+        next_page = self.client.get(html.select_one("[data-more-project-time]")["href"])
+        self.assertEqual(200, next_page.status_code)
+        extra = BeautifulSoup(next_page.data, "html.parser")
+        only, = extra.select("[data-project-time-entry]")
+        self.assertIn(oldest["entry_id"], only["href"])
+        selected = self.client.get(only["href"])
+        self.assertEqual(200, selected.status_code)
+        self.assertIn(b"58 Minuten", selected.data)
+        self.assertEqual(404, self.client.get(link["href"] + "&page=3").status_code)
+        private = todo.add("Private task", "someone", {"project_id": project})["id"]
+        todo.book_time(private, 101, "", "someone", "2026-11-30")
+        self.assertEqual(404, self.client.get(self.path, query_string={"project": project, "task": private}).status_code)
+
     def test_admin_and_csrf_are_required(self):
         self.assertGreaterEqual(self.client.post(self.path + "/confirm", data={"confirmation": "x"}).status_code, 400)
         self._register(self.client, "labor-viewer")
