@@ -43,7 +43,7 @@
     </select>
     {% for kind in ['ean', 'qr', 'code128'] %}
     <figure data-usb-test-label="{{ kind }}"{% if kind != 'ean' %} hidden{% endif %}>
-      <img src="{{ url_for('inventory.intake_station_test_label', kind=kind) }}" class="img-fluid bg-white p-2" alt="{{ 'Synthetic scanner test label' if en else 'Synthetisches Etikett für den Scannertest' }} ({{ kind }})">
+      <img src="{{ url_for('inventory.intake_station_test_label', kind=kind) }}" class="img-fluid bg-white p-2" loading="lazy" decoding="async" alt="{{ 'Synthetic scanner test label' if en else 'Synthetisches Etikett für den Scannertest' }} ({{ kind }})">
     </figure>
     {% endfor %}
     <label for="scanner-test-input" class="form-label">{{ 'Received text' if en else 'Empfangener Text' }}</label>
