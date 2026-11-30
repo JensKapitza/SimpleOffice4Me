@@ -2,12 +2,20 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 <main id="main-content" class="container-xl py-4">
-  <h1 class="h2">{{ "Übergabe an Verwerter" if pickup else "Verwertungsnachweis" }}</h1>
+  <h1 class="h2">{{ "Rücknahme ins Lager" if return_preview else "Übergabe an Verwerter" if pickup else "Verwertungsnachweis" }}</h1>
   {% if item %}<p><strong>{{ item.name }}</strong></p>{% endif %}
-  {% if pickup %}<p>Erfasst die tatsächliche Weitergabe im Chargenbestand. Der Verwertungsbeleg kann vorher oder danach ergänzt werden. Bucht keine Zahlung oder Rechnung.</p>
+  {% if return_preview %}<p>Nur für die tatsächliche, vollständige Rückkehr des Loses. Keine Korrektur einer falschen Übergabebuchung und keine Teilrückgabe.</p>
+  {% elif pickup %}<p>Erfasst die tatsächliche Weitergabe im Chargenbestand. Der Verwertungsbeleg kann vorher oder danach ergänzt werden. Bucht keine Zahlung oder Rechnung.</p>
   {% else %}<p>Dokumentiert einen vorhandenen Beleg. Die tatsächliche Übergabe wird getrennt bestätigt; dieser Beleg verändert den Bestand nicht.</p>{% endif %}
   {% if error %}
     <p class="alert alert-danger" role="alert">{{ error }}</p>
+  {% elif return_preview %}
+    <p>Vorschau: {{ returned_from }} · {{ reason }}. Das Los zählt nach Bestätigung wieder zum Chargenbestand, noch ohne Regalort.</p>
+    <form method="post" action="{{ url_for('library.lot_recycling_return_confirm') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="confirmation" value="{{ token }}">
+      <button type="submit" class="btn btn-primary">Vollständige Rücknahme bestätigen</button>
+    </form>
   {% elif pickup_status %}
     <p role="status">{{ pickup_status }}</p>
   {% elif pickup_preview %}

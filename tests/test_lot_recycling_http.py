@@ -110,6 +110,27 @@ class LotRecyclingHttpTests(PublicHttpTestCase):
         all_events = library._read()["lot_provenance"]["events"].values()
         self.assertEqual(1, sum(row["kind"] == "recycling-handoff" for row in all_events))
 
+        return_path = self.path + "/return"
+        return_fields = {"lot": scrap, "reason": "returned_for_processing"}
+        self.assertEqual(409, self.client.post(return_path + "/review", headers=headers,
+                                               data={**return_fields, "reason": "unbekannt"}).status_code)
+        review_return = self.client.post(return_path + "/review", headers=headers, data=return_fields)
+        other_return = self.client.post(return_path + "/review", headers=headers, data=return_fields)
+        self.assertEqual(200, review_return.status_code)
+        self.assertEqual(40_000, log.describe(pallet)["balance"]["on_hand"])
+        self.assertEqual(303, self.confirm(return_path + "/confirm", review_return, headers).status_code)
+        self.assertEqual(409, self.confirm(return_path + "/confirm", other_return, headers).status_code)
+        self.assertEqual(200, move("einlagern").status_code)
+        self.assertEqual(303, self.confirm(return_path + "/confirm", review_return, headers).status_code)
+        result = log.describe(scrap)
+        self.assertEqual((100_000, 0, True), tuple(log.describe(pallet)["balance"].values()))
+        self.assertEqual(shelf, result["assigned_location"]["id"])
+        self.assertEqual(1, len(result["returns"]))
+        self.assertEqual("recycling-handoff", result["returns"][0]["departure"]["kind"])
+        self.assertIsNotNone(result["recycling_receipt"])
+        page = self.client.get("/library/lots", query_string={"lot": scrap}).get_data(as_text=True)
+        self.assertIn("Zur Nachbearbeitung zurück", page)
+
     def confirm(self, path, preview, headers):
         token = BeautifulSoup(preview.data, "html.parser").select_one('[name="confirmation"]')["value"]
         return self.client.post(path, headers=headers, data={"confirmation": token})

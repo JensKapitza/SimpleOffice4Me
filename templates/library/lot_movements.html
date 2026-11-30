@@ -36,11 +36,32 @@
       <p>Chargenbestand mit Teillosen: <strong>{{ kg(found.balance.on_hand) }}</strong>{% if found.balance.provisional %} (teilweise berechnet oder geschätzt){% endif %}; übergeben: <strong>{{ kg(found.balance.transferred) }}</strong>.</p>
       {% if found.handoff %}
         <p>Übergabe bestätigt: {{ found.handoff.at }} · {{ found.handoff.actor }}</p>
+        <form method="post" action="{{ url_for('library.lot_recycling_return_review') }}" class="mb-3">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="lot" value="{{ lot_id }}">
+          <label for="lot-return-reason" class="form-label">Rücknahmegrund, nur für das ganze zurückgekehrte Los</label>
+          <select id="lot-return-reason" name="reason" class="form-select mb-2" required>
+            <option value="">Bitte auswählen</option>
+            {% for key, label in return_reasons.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+          </select>
+          <button type="submit" class="btn btn-outline-primary">Rücknahme prüfen</button>
+        </form>
       {% elif not found.spent %}
         <p><a href="{{ url_for('library.lot_recycling_pickup', lot=lot_id) }}">Tatsächliche Übergabe erfassen</a></p>
       {% endif %}
       {% if found.recycling_receipt or not found.spent %}
         <p><a href="{{ url_for('library.lot_recycling', lot=lot_id) }}">{{ 'Verwertungsnachweis ansehen' if found.recycling_receipt else 'Abgabe an Verwerter dokumentieren' }}</a></p>
+      {% endif %}
+      {% if found.returns %}
+        <details class="mt-2">
+          <summary>Frühere Übergaben und Rücknahmen ({{ found.returns|length }})</summary>
+          <ul class="mb-0">
+            {% for entry in found.returns %}
+              <li>Übergabe: {{ entry.departure.at }} · {{ entry.departure.actor }} · {{ kg(entry.departure.mass.grams) }}.
+                  Rücknahme: {{ entry.record.at }} · {{ entry.record.actor }} · {{ return_reasons[entry.record.reason] }}.</li>
+            {% endfor %}
+          </ul>
+        </details>
       {% endif %}
       {% if found.location_events %}
         <details class="mt-2" id="lot-location-history">

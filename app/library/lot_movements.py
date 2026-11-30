@@ -16,6 +16,13 @@ from ..file_lock import exclusive_file_lock
 from .lot_mass_balance import Mass, _lot_ref, receipt_variance, reconcile_split, related_lots
 
 
+RETURN_REASONS = {
+    "rejected": "Abnahme verweigert",
+    "returned_for_processing": "Zur Nachbearbeitung zurück",
+    "whole_lot_returned": "Los vollständig zurückgegeben",
+}
+
+
 def _digest(value):
     canonical = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -280,6 +287,33 @@ class LotMovementLog:
 
         return self._transaction(operation)
 
+    def confirm_return(self, event_id, lot_id, *, actor, at, expected_handoff, reason):
+        """Restore custody without changing the historical handoff or the original mass."""
+        event_id, lot_id, expected_handoff = map(_lot_ref, (event_id, lot_id, expected_handoff))
+        timestamp, actor = _utc(at), _actor(actor)
+        if reason not in RETURN_REASONS:
+            raise ValueError("A return reason is required")
+        signature = _digest(["recycling-return", lot_id, actor, expected_handoff, reason])
+
+        def operation(ledger, state):
+            prior = _existing(ledger, event_id, signature)
+            if prior is not None:
+                return prior, False
+            lot = ledger["lots"].get(lot_id)
+            if (not lot or lot["spent_by"] or lot.get("handoff_id") != expected_handoff
+                    or state["assignments"].get(lot_id)):
+                raise ValueError("The reviewed handoff is no longer current")
+            departure = ledger["events"][expected_handoff]
+            entry = {"event_id": event_id, "kind": "recycling-return", "fingerprint": signature,
+                     "lot_id": lot_id, "at": timestamp, "actor": actor, "reason": reason,
+                     "departure": expected_handoff, "mass": departure["mass"]}
+            ledger["events"][event_id] = entry
+            lot.setdefault("return_ids", []).append(event_id)
+            del lot["handoff_id"]
+            return entry, True
+
+        return self._transaction(operation)
+
     def confirm_handling(self, event_id, lot_id, target_location, *, actor, at, expected_location):
         """Repack or unpack an existing lot without changing its origin or mass."""
         timestamp = _utc(at)
@@ -346,6 +380,11 @@ class LotMovementLog:
         transferred = [ledger["events"][leaf["handoff_id"]]["mass"] for leaf in leaves if leaf.get("handoff_id")]
         return {
             "handoff": ledger["events"].get(row.get("handoff_id")),
+            "returns": [
+                {"record": ledger["events"][ref],
+                 "departure": ledger["events"][ledger["events"][ref]["departure"]]}
+                for ref in row.get("return_ids", [])
+            ],
             "balance": {"on_hand": sum(value["grams"] for value in on_hand),
                         "transferred": sum(value["grams"] for value in transferred),
                         "provisional": any(value["provenance"] in {"estimated", "calculated"} for value in on_hand)},

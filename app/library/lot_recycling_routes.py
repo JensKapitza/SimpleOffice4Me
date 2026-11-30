@@ -14,7 +14,7 @@ from ..contact_store import ContactStore
 from ..document_store import DocumentStore
 from ..document_transfer_access import transferable
 from .lot_movement_routes import _admin, _identifier
-from .lot_movements import LotMovementLog
+from .lot_movements import LotMovementLog, RETURN_REASONS
 from .routes import _actor, _objects, _root, _store, bp
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -213,4 +213,51 @@ def lot_recycling_pickup_confirm():
         )
     except ValueError:
         return _respond(409, error="Los oder Standort haben sich geändert. Erstelle eine neue Vorschau.")
+    return redirect(url_for("library.lot_movements", lot=data["lot"]), code=303)
+
+
+@bp.post("/lots/recycling/return/review")
+@login_required
+def lot_recycling_return_review():
+    _admin()
+    actor = _actor()
+    try:
+        lot_id = _identifier(request.form.get("lot", "")[:96])
+        item = _objects().object(lot_id)
+        departure = LotMovementLog(_store()).describe(lot_id)["handoff"]
+        reason = request.form.get("reason", "")[:64]
+        if not departure or reason not in RETURN_REASONS:
+            raise ValueError("Missing return reason or active handoff")
+        contact = _contact(ContactStore(_root()), departure["contact_id"], actor)
+    except ValueError:
+        return _respond(409, error="Prüfe Übergabe, Kontaktberechtigung und Rücknahmegrund.")
+    payload = {"operation": "return", "event": str(uuid4()), "actor": actor, "lot": lot_id,
+               "contact": contact["contact_id"], "handoff": departure["event_id"], "reason": reason}
+    return _respond(item=item, lot=lot_id, return_preview=True, reason=RETURN_REASONS[reason],
+                    returned_from=_display_contact(contact), token=_signer().dumps(payload))
+
+
+@bp.post("/lots/recycling/return/confirm")
+@login_required
+def lot_recycling_return_confirm():
+    _admin()
+    actor = _actor()
+    raw = request.form.get("confirmation", "")
+    if len(raw) > 4000:
+        abort(400)
+    try:
+        data = _signer().loads(raw, max_age=300)
+    except BadData:
+        return _respond(400, error="Die Vorschau ist ungültig oder abgelaufen.")
+    if data.get("operation") != "return" or data.get("actor") != actor:
+        abort(403)
+    try:
+        _identifier(data["lot"])
+        _contact(ContactStore(_root()), data["contact"], actor)
+        LotMovementLog(_store()).confirm_return(
+            data["event"], data["lot"], actor=actor, at=datetime.now(timezone.utc),
+            expected_handoff=data["handoff"], reason=data["reason"],
+        )
+    except ValueError:
+        return _respond(409, error="Die Übergabe ist nicht mehr aktuell. Erstelle eine neue Vorschau.")
     return redirect(url_for("library.lot_movements", lot=data["lot"]), code=303)

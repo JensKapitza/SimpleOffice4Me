@@ -9,7 +9,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 
 from ..auth import login_required
 from .lot_mass_balance import Mass, net_grams, receipt_variance
-from .lot_movements import LotMovementLog, _make_mass, _mass_record
+from .lot_movements import LotMovementLog, RETURN_REASONS, _make_mass, _mass_record
 from .routes import _actor, _objects, _store, bp
 
 SOURCE_LABELS = {"entered": "Eingegeben", "weighed": "Gewogen", "estimated": "Geschätzt", "calculated": "Berechnet"}
@@ -41,7 +41,7 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200):
             error = error or "Zu diesem Objekt sind keine Chargenvorgänge erfasst."
     response = make_response(render_template(
         "library/lot_movements.html", choices=objects, lot_id=lot_id, found=found, preview=preview,
-        token=token, error=error, labels=SOURCE_LABELS,
+        token=token, error=error, labels=SOURCE_LABELS, return_reasons=RETURN_REASONS,
     ), status)
     response.headers["Cache-Control"] = "private, no-store"
     return response
