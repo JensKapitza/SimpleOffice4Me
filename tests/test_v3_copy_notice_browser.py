@@ -220,7 +220,7 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
         # real read receipt. An already sent write would not be rolled back.
         read_url = feed_url + "/read"
         held = []
-        page.route(read_url, held.append)
+        page.route(read_url, lambda route: held.append(route))
         read = page.locator("[data-copy-read-button]")
         with page.expect_request(lambda request: request.url == read_url and request.method == "POST"):
             read.click()
@@ -228,6 +228,7 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
         page.route(feed_url, lambda route: route.fulfill(status=403, json={"error": "test access revoked"}))
         with page.expect_event("requestfailed", predicate=lambda request: request.url == read_url):
             refresh.click()
+        self.assertEqual(1, len(held))
         expect(rows).to_have_count(0)
         expect(read).to_be_hidden()
         expect(page.locator("[data-copy-read-status]")).to_be_empty()
