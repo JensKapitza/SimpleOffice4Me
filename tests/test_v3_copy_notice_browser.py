@@ -76,7 +76,8 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 origin = f"http://127.0.0.1:{server.server_port}"
-                context = browser.new_context(service_workers="block")
+                context = browser.new_context(service_workers="block", viewport={"width": 390, "height": 844},
+                                              is_mobile=True, has_touch=True)
                 try:
                     context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                     self._verify(context.new_page(), origin, root)
