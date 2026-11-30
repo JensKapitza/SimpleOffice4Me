@@ -145,7 +145,11 @@ def main():
         queued = src.page("/automation-v3").select_one('[data-delivery-state="peer_queued"]')
         assert queued
         at = datetime.fromisoformat(queued.find_parent("ul").find_parent("li").select_one("h3 time")["datetime"])
-        until = datetime.fromisoformat(queued.select_one("time")["datetime"])
+        requested = datetime.fromisoformat(queued.select_one("[data-requested-at]")["datetime"])
+        start = datetime.fromisoformat(queued.select_one("[data-window-start]")["datetime"])
+        until = datetime.fromisoformat(queued.select_one("[data-window-deadline]")["datetime"])
+        assert at == requested == start
+        assert "Europe/Berlin" in queued.get_text()
         assert (until - at).total_seconds() == 75
         _work(root / a, tls)
         assert len(src.page("/automation-v3").select('[data-delivery-state="delivered"]')) == 1
@@ -233,7 +237,7 @@ def main():
         _copy(root / a, tls, a, "synthetic-workflow-run-offline-expired")
         waiting = src.page("/automation-v3").select_one('[data-delivery-state="peer_queued"]')
         assert waiting is not None, "Short-window copy was not queued"
-        deadline = datetime.fromisoformat(waiting.select_one("time")["datetime"])
+        deadline = datetime.fromisoformat(waiting.select_one("[data-window-deadline]")["datetime"])
         remaining = (deadline - datetime.now(timezone.utc)).total_seconds()
         assert 0 < remaining <= 10, "Unexpected test action window"
         time.sleep(remaining + 1)
@@ -284,7 +288,7 @@ def main():
         queued = src.page("/automation-v3").select_one('[data-delivery-state="peer_queued"]')
         assert queued
         at = datetime.fromisoformat(queued.find_parent("ul").find_parent("li").select_one("h3 time")["datetime"])
-        until = datetime.fromisoformat(queued.select_one("time")["datetime"])
+        until = datetime.fromisoformat(queued.select_one("[data-window-deadline]")["datetime"])
         assert (until - at).total_seconds() == 90
         _work(root / a, tls)
         resumed_target = json.loads(dst.request("/automation-v3/copy-notices"))["notices"]
