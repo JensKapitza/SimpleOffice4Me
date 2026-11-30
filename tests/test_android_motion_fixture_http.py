@@ -2,8 +2,9 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import threading
 import unittest
+from unittest.mock import Mock
 
-from tools.android_motion_fixture_http import MotionFixture
+from tools.android_motion_fixture_http import MotionFixture, webview_cookies
 
 ID = "29a25501-feab-4fdf-8ce9-4fa33d757f59"
 COOKIES = [{"name": "session", "value": "synthetic-session"}]
@@ -45,6 +46,22 @@ def fixture_server(location=f"/datalogger/channels/{ID}"):
 
 
 class AndroidMotionFixtureTests(unittest.TestCase):
+    def test_cookie_read_targets_selected_webview_and_only_fixed_local_urls(self):
+        page = Mock()
+        page.url = "http://127.0.0.1:8765/datalogger/android-motion"
+        session = page.context.new_cdp_session.return_value
+        session.send.return_value = {"cookies": [dict(COOKIES[0], httpOnly=True)]}
+        path = f"/datalogger/channels/{ID}/data.json"
+        self.assertTrue(webview_cookies(page, path)[0]["httpOnly"])
+        page.context.new_cdp_session.assert_called_once_with(page)
+        session.send.assert_called_once_with(
+            "Network.getCookies", {"urls": ["http://127.0.0.1:8765" + path]}
+        )
+        session.detach.assert_called_once_with()
+        with self.assertRaises(ValueError):
+            webview_cookies(page, "//external.invalid/")
+        self.assertEqual(1, page.context.new_cdp_session.call_count)
+
     def test_setup_and_read_do_not_follow_or_keep_session_refresh(self):
         with fixture_server() as (lab, calls):
             self.assertEqual(ID, lab.create_channel(COOKIES, "synthetic-csrf"))

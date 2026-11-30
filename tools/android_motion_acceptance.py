@@ -11,7 +11,7 @@ import time
 from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 
 from tools.android_emulator_smoke import _adb
-from tools.android_motion_fixture_http import MotionFixture
+from tools.android_motion_fixture_http import MotionFixture, webview_cookies
 from tools.android_nfc_fallback_acceptance import APP, ORIGIN, webview_port
 
 PAGE = ORIGIN + "/datalogger/android-motion"
@@ -100,13 +100,13 @@ def motion_fixture(serial):
 
 
 def fixture(page, lab):
-    cookies = page.context.cookies([ORIGIN])
+    cookies = webview_cookies(page, "/datalogger/channels")
     csrf = page.locator("[data-motion-csrf]").input_value()
     return lab.create_channel(cookies, csrf)
 
 
 def samples(page, lab, channel):
-    return lab.samples(page.context.cookies([ORIGIN]), channel)
+    return lab.samples(webview_cookies(page, f"/datalogger/channels/{channel}/data.json"), channel)
 
 
 def navigation_is_resumed(activity_dump):

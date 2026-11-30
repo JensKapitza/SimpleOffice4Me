@@ -24,6 +24,23 @@ def cookie_header(cookies):
     return "; ".join(pairs)
 
 
+def webview_cookies(page, path):
+    """Read HttpOnly cookies for a fixed local path through the page CDP target."""
+    if not page.url.startswith(ORIGIN + "/"):
+        raise AssertionError("Expected the bundled WebView")
+    if path != "/datalogger/channels" and not (
+        path.endswith("/data.json") and CHANNEL.fullmatch(path.removesuffix("/data.json"))
+    ):
+        raise ValueError("Unexpected synthetic cookie scope")
+    # Android WebView does not implement browser-level Storage.getCookies.
+    # Network.getCookies on this page target does not need a browser context ID.
+    session = page.context.new_cdp_session(page)
+    try:
+        return session.send("Network.getCookies", {"urls": [ORIGIN + path]})["cookies"]
+    finally:
+        session.detach()
+
+
 class MotionFixture:
     def __init__(self, port):
         if type(port) is not int or not 1 <= port <= 65535:
