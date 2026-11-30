@@ -1,0 +1,120 @@
+import sys
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import shutil
+import socket
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hardware" / "kids-reaction-pico"))
+try:
+    from network_shortcuts import NetworkShortcuts
+    from pico_fixed_https import Target, perform
+finally:
+    sys.path.pop(0)
+
+
+@unittest.skipUnless(shutil.which("openssl"), "OpenSSL required for local TLS fixture")
+class FixedHttpsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        root = Path(temp.name)
+        cls.cert, cls.key = root / "cert.pem", root / "key.pem"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+             "-keyout", str(cls.key), "-out", str(cls.cert), "-subj", "/CN=pico-fixture.test",
+             "-addext", "subjectAltName=DNS:pico-fixture.test"],
+            check=True, capture_output=True,
+        )
+        cls.der = ssl.PEM_cert_to_DER_cert(cls.cert.read_text())
+
+    @contextmanager
+    def sink(self):
+        seen = []
+
+        class Receiver(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return None
+
+            def do_POST(self):
+                seen.append((self.path, self.headers.get("Authorization", "")))
+                if self.path == "/redirect":
+                    self.send_response(307)
+                    self.send_header("Location", "/other")
+                    self.end_headers()
+                elif self.path == "/accepted":
+                    self.send_response(204)
+                    self.end_headers()
+                # /lost intentionally receives and closes before replying.
+
+        server = HTTPServer(("127.0.0.1", 0), Receiver)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.cert, self.key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        worker = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        worker.start()
+        try:
+            yield server.server_port, seen
+        finally:
+            server.shutdown()
+            worker.join(timeout=3)
+            server.server_close()
+
+    def call(self, port, path, *, name="pico-fixture.test", clock=True):
+        target = Target("127.0.0.1", name, port, path, "POST", self.der, "fixture-local-token")
+        return perform(
+            target, clock_ready=clock, monotonic_ms=lambda: time.monotonic_ns() // 1_000_000,
+            ticks_diff=lambda left, right: left - right, socket_module=socket, ssl_module=ssl,
+        )
+
+    def test_one_verified_post_to_fixed_origin(self):
+        with self.sink() as (port, seen):
+            self.assertEqual("accepted", self.call(port, "/accepted"))
+            self.assertEqual([("/accepted", "Bearer fixture-local-token")], seen)
+
+    def test_redirect_and_uncertain_write_never_try_again(self):
+        with self.sink() as (port, seen):
+            self.assertEqual("redirect_not_followed", self.call(port, "/redirect"))
+            self.assertEqual("result_unknown", self.call(port, "/lost"))
+            self.assertEqual(["/redirect", "/lost"], [row[0] for row in seen])
+
+    def test_name_and_clock_must_be_verified_before_sending(self):
+        with self.sink() as (port, seen):
+            self.assertEqual("not_sent", self.call(port, "/accepted", name="different.test"))
+            self.assertEqual("clock_unverified", self.call(port, "/accepted", clock=False))
+            self.assertEqual([], seen)
+
+    def test_invalid_profile_is_rejected(self):
+        for path in ("https://invalid.test/", "/foo/../bar", "/foo?bar", "/a%0d", "//elsewhere"):
+            with self.assertRaises(ValueError):
+                Target("127.0.0.1", "pico-fixture.test", 443, path, "POST", self.der)
+        with self.assertRaises(ValueError):
+            Target("127.0.0.1", "pico-fixture.test", 443, "/", "POST", self.der, "token\r\nFake: header")
+
+
+    def test_armed_key_produces_exactly_one_tls_request(self):
+        with self.sink() as (port, seen):
+            target = Target("127.0.0.1", "pico-fixture.test", port, "/accepted", "POST", self.der)
+            station = NetworkShortcuts(2, {2: target}, lambda a, b: a - b, lambda: True,
+                                       lambda configured: perform(
+                                           configured, clock_ready=True,
+                                           monotonic_ms=lambda: time.monotonic_ns() // 1_000_000,
+                                           ticks_diff=lambda a, b: a - b, socket_module=socket, ssl_module=ssl,
+                                       ))
+            for t, keys in ((0, (False, False)), (30, (False, False)), (100, (True, False))):
+                station.sample(keys, t)
+            self.assertEqual("armed", station.sample((True, False), 2200))
+            station.sample((False, False), 2300)
+            station.sample((False, False), 2330)
+            station.sample((False, True), 2600)
+            self.assertEqual("accepted", station.sample((False, True), 2630))
+            for t, keys in ((2700, (False, False)), (2740, (False, False)), (2780, (False, True)), (2820, (False, True))):
+                station.sample(keys, t)
+            self.assertEqual([("/accepted", "")], seen)

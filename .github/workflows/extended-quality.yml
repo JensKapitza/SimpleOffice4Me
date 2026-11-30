@@ -164,6 +164,8 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Verify navigation, consent, notices and history in Chromium
         run: python tests/browser/screen_support_smoke.py
+      - name: Verify standalone one-shot Pico actions against a local TLS receiver
+        run: python -m unittest -v tests.test_network_shortcuts tests.test_pico_fixed_https
       - name: Verify authorized local Pico task workflows through the app
         run: python -m unittest -v tests.test_kids_reaction_pico_workflows
       - name: Verify saved Pico profiles and shortcut activation in signed-in Chromium
