@@ -76,3 +76,38 @@ nicht am echten Pico oder einer echten 12-V-Anzeige verifiziert. Ein
 ausstehender physischer Abnahmetest umfasst den Ausgangspegel beim
 Ein-/Ausschalten, ein vollständiges Spiel sowie Abziehen des USB-Adapters
 während einer Runde.
+
+## Firmware-Entwurf: mehrere Taster pro Pico (v2)
+
+Die vorhandene Einzeltaster-Firmware und ihr Browser bleiben unverändert. Für
+den separaten v2-Aufbau `array_boot.py` als `main.py`, sowie
+`array_driver.py`, `array_session.py` und `button_modes.py` auf das Board
+kopieren. `array_profile.example.py` als `array_profile.py` an den Aufbau
+anpassen. Das Beispiel nutzt fünf Taster und einen getrennten DIP; weitere
+Taster bekommen jeweils einen eigenen GPIO. Der DIP ist optional; bei
+konfiguriertem DIP ist offen/abgezogen gleich „Spiel gesperrt“. Einschalten
+erlaubt das Spiel, startet es aber nicht. Ausschalten während der Runde
+bricht ab und sperrt. Langer Druck auf Taste 1 wechselt den lokalen Modus
+genau einmal; innerhalb einer Runde wird der Wechsel bis zum bestätigten
+Ende vorgemerkt. Ein Timeout verwirft die Vormerkung. Gedrückt gehaltene
+Tasten werden bei einem Wechsel für die neue Funktion nicht übernommen.
+
+Die v2-Strecke auf dem ausdrücklich ausgewählten lokalen UART meldet die
+stabile Gerätekennung und getypte Ereignisse. Sie akzeptiert weder URLs noch
+Netzbefehle oder Firmwarebefehle. Gerätekennung ist kein Berechtigungsnachweis.
+`HELLO2 <16 Hexzeichen>` liefert `READY2` mit ID, Tastenanzahl und Modus.
+Weitere Befehle tragen zuerst dieselbe Sitzung und eine positive,
+steigende Befehlsnummer: `KEEP2`, `MODE2 game|shortcut`, `ROUND2`,
+`ARM2 <Ticket> <Dauer-ms>`, `END2`, `LOCATE2 <Geräte-ID>`.
+`LOCATE2` wirkt nur auf die passende eigene Kennung, maximal 1,2 Sekunden
+und nicht während eines Spiels. Der LED-Ausgang ist optional. Bei
+Verbindungsausfall werden Signale ausgeschaltet und Eingaben gesperrt.
+Die Felder nach der Befehlsnummer fehlen, wenn kein Argument angegeben ist.
+Der bisherige Spiel-Browser verwendet noch v1; v2 zunächst nur mit einem
+gezielt ausgewählten Testhost im Labor verwenden.
+
+`station_display.py` berechnet eine Übersicht oder mehrere Seiten für
+verschiedene Textgrößen. Das Display bleibt optional. Es gibt hier noch
+keinen I²C-/SPI-Treiber, keine Web-Zuordnung und keine HTTP-Aktion.
+Alle Tests verwenden synthetische GPIOs, UART und Anzeigeprofile; keine
+Aussage über konkrete E-Paper-Controller, reale Hardware oder WLAN.
