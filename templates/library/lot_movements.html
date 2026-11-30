@@ -22,7 +22,7 @@
   {% if found %}
     <section class="card card-body mb-4" aria-labelledby="lot-current-title">
       <h2 class="h5" id="lot-current-title">Erfasster Bestand</h2>
-      <p><a href="{{ url_for('inventory.item_detail', object_id=found.lot_id) }}">Inventarobjekt öffnen</a> · {{ 'Bereits aufgeteilt' if found.spent else 'Aktives Los' }}</p>
+      <p><a href="{{ url_for('inventory.item_detail', object_id=found.lot_id) }}">Inventarobjekt öffnen</a> · {{ 'An Verwerter übergeben' if found.handoff else 'Bereits aufgeteilt' if found.spent else 'Aktives Los' }}</p>
       <p><strong>{{ kg(found.mass.grams) }}</strong> · <span class="badge text-bg-secondary">{{ labels[found.mass.provenance] }}</span></p>
       <details>
         <summary>Herkunft, Quelle und Zeitpunkt</summary>
@@ -33,6 +33,12 @@
         {% if found.downstream %}<ul>{% for child in found.downstream %}<li><a href="{{ url_for('library.lot_movements', lot=child) }}">Ausgang: {{ child }}</a></li>{% endfor %}</ul>{% endif %}
       </details>
       <p class="mb-1">Aktueller Lagerort: <strong>{{ location_name(found.assigned_location) }}</strong></p>
+      <p>Chargenbestand mit Teillosen: <strong>{{ kg(found.balance.on_hand) }}</strong>{% if found.balance.provisional %} (teilweise berechnet oder geschätzt){% endif %}; übergeben: <strong>{{ kg(found.balance.transferred) }}</strong>.</p>
+      {% if found.handoff %}
+        <p>Übergabe bestätigt: {{ found.handoff.at }} · {{ found.handoff.actor }}</p>
+      {% elif not found.spent %}
+        <p><a href="{{ url_for('library.lot_recycling_pickup', lot=lot_id) }}">Tatsächliche Übergabe erfassen</a></p>
+      {% endif %}
       {% if found.recycling_receipt or not found.spent %}
         <p><a href="{{ url_for('library.lot_recycling', lot=lot_id) }}">{{ 'Verwertungsnachweis ansehen' if found.recycling_receipt else 'Abgabe an Verwerter dokumentieren' }}</a></p>
       {% endif %}
@@ -64,7 +70,7 @@
           </ul>
         </details>
       {% endif %}
-      {% if not found.spent and found.mass.provenance == 'calculated' and not preview %}
+      {% if not found.spent and not found.handoff and found.mass.provenance == 'calculated' and not preview %}
         <form method="post" action="{{ url_for('library.lot_movement_review') }}" class="mt-3">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="operation" value="measurement">

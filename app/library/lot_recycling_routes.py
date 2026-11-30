@@ -143,3 +143,74 @@ def lot_recycling_confirm():
     except ValueError:
         return _respond(409, error="Los oder Nachweis haben sich geändert. Erstelle eine neue Vorschau.")
     return redirect(url_for("library.lot_recycling", lot=data["lot"]), code=303)
+
+
+@bp.get("/lots/recycling/pickup")
+@login_required
+def lot_recycling_pickup():
+    _admin()
+    try:
+        lot_id = _identifier(request.args.get("lot", "")[:96])
+        item = _objects().object(lot_id)
+        lot = LotMovementLog(_store()).describe(lot_id)
+    except ValueError:
+        abort(404)
+    contacts, actor = ContactStore(_root()), _actor()
+    query = request.args.get("q", "")[:96].casefold().strip()
+    candidates = ((row["contact_id"], _display_contact(row)) for row in contacts.contacts(actor)
+                  if contacts.can_manage_contact(row, actor) and query in _display_contact(row).casefold())
+    if lot["handoff"]:
+        status = "Die tatsächliche Abgabe ist bereits erfasst."
+    elif lot["spent"]:
+        status = "Dieses Los wurde bereits aufgeteilt. Wähle ein noch vorhandenes Teillos."
+    elif lot["assigned_location"]:
+        status = "Entnimm das Los zuerst mit dem vorhandenen Lager-Scanner. Erst dann bestätige hier die Übergabe."
+    else:
+        status = ""
+    return _respond(item=item, lot=lot_id, pickup=True, pickup_status=status,
+                    contacts=list(islice(candidates, 60)), query=query)
+
+
+@bp.post("/lots/recycling/pickup/review")
+@login_required
+def lot_recycling_pickup_review():
+    _admin()
+    actor = _actor()
+    try:
+        lot_id = _identifier(request.form.get("lot", "")[:96])
+        item = _objects().object(lot_id)
+        contact = _contact(ContactStore(_root()), request.form.get("contact", "")[:96], actor)
+        log = LotMovementLog(_store())
+        revision = log.preview_handoff(lot_id, contact["contact_id"])
+    except ValueError:
+        return _respond(409, error="Los oder Kontakt sind nicht verfügbar. Prüfe Entnahme, Bestand und Empfänger.")
+    payload = {"operation": "pickup", "event": str(uuid4()), "actor": actor, "lot": lot_id,
+               "contact": contact["contact_id"], "revision": revision}
+    return _respond(item=item, lot=lot_id, pickup=True, pickup_preview=_display_contact(contact),
+                    token=_signer().dumps(payload))
+
+
+@bp.post("/lots/recycling/pickup/confirm")
+@login_required
+def lot_recycling_pickup_confirm():
+    _admin()
+    actor = _actor()
+    raw = request.form.get("confirmation", "")
+    if len(raw) > 4000:
+        abort(400)
+    try:
+        data = _signer().loads(raw, max_age=300)
+    except BadData:
+        return _respond(400, error="Die Vorschau ist ungültig oder abgelaufen.")
+    if data.get("operation") != "pickup" or data.get("actor") != actor:
+        abort(403)
+    try:
+        _identifier(data["lot"])
+        _contact(ContactStore(_root()), data["contact"], actor)
+        LotMovementLog(_store()).confirm_handoff(
+            data["event"], data["lot"], data["contact"], actor=actor,
+            at=datetime.now(timezone.utc), expected=data["revision"],
+        )
+    except ValueError:
+        return _respond(409, error="Los oder Standort haben sich geändert. Erstelle eine neue Vorschau.")
+    return redirect(url_for("library.lot_movements", lot=data["lot"]), code=303)

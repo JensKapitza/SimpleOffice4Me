@@ -62,6 +62,54 @@ class LotRecyclingHttpTests(PublicHttpTestCase):
         self.assertIn(b"Abgabe dokumentiert", stored.data)
         self.assertIn("no-store", stored.headers["Cache-Control"])
 
+    def test_scanner_removal_and_handoff_leave_only_the_40_kg_sibling_on_hand(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        root.mkdir(parents=True, exist_ok=True)
+        objects, contacts = ObjectStore(root), ContactStore(root)
+        pallet, scrap, rest = [objects.create({"type": "item", "name": label}, "owner")["object_id"]
+                               for label in ("Palette", "Verwertung", "Rest")]
+        recycler = contacts.upsert({"display_name": "Test Recycler"}, "owner")["contact_id"]
+        library = LibraryStore(root)
+        shelf = library.create_location("Abholregal", "owner")["location_id"]
+        headers = self._csrf_headers(self.client, "/library/lots")
+
+        def move(mode):
+            return self.client.post("/library/scan", headers=headers,
+                                    json={"code": scrap, "mode": mode, "target": shelf})
+
+        for operation in ({"operation": "receipt", "lot": pallet, "ordered": "100", "delivered": "100"},
+                          {"operation": "split", "lot": pallet, "target_a": scrap, "weight_a": "60",
+                           "target_b": rest, "weight_b": ""}):
+            preview = self.client.post("/library/lots/review", headers=headers, data=operation)
+            self.assertEqual(303, self.confirm("/library/lots/confirm", preview, headers).status_code)
+        self.assertEqual(200, move("einlagern").status_code)
+        fields = {"lot": scrap, "contact": recycler}
+        path = self.path + "/pickup"
+        self.assertEqual(409, self.client.post(path + "/review", headers=headers, data=fields).status_code)
+        self.assertEqual(200, move("entnehmen").status_code)
+        log = LotMovementLog(library)
+        self.assertEqual(100_000, log.describe(pallet)["balance"]["on_hand"])
+        stale = self.client.post(path + "/review", headers=headers, data=fields)
+        self.assertEqual(200, move("einlagern").status_code)
+        self.assertEqual(200, move("entnehmen").status_code)
+        self.assertEqual(409, self.confirm(path + "/confirm", stale, headers).status_code)
+        reviewed = self.client.post(path + "/review", headers=headers, data=fields)
+        for _ in range(2):
+            self.assertEqual(303, self.confirm(path + "/confirm", reviewed, headers).status_code)
+        self.assertIsNone(library.assignment(scrap))
+        self.assertEqual("", objects.object(scrap)["location"])
+        self.assertEqual((40_000, 60_000, True), tuple(log.describe(pallet)["balance"].values()))
+        self.assertEqual((pallet,), log.describe(scrap)["upstream"])
+        self.assertEqual(400, move("einlagern").status_code)
+        self.assertIsNone(library.assignment(scrap))
+        doc = DocumentStore(root).create_document_at("Nachgereicht.txt", b"Late receipt", "owner")["document_id"]
+        objects.attach_document(scrap, doc, "owner")
+        evidence = self.client.post(self.path + "/review", headers=headers, data={**fields, "document": doc})
+        self.assertEqual(303, self.confirm(self.path + "/confirm", evidence, headers).status_code)
+        self.assertEqual((40_000, 60_000, True), tuple(log.describe(pallet)["balance"].values()))
+        all_events = library._read()["lot_provenance"]["events"].values()
+        self.assertEqual(1, sum(row["kind"] == "recycling-handoff" for row in all_events))
+
     def confirm(self, path, preview, headers):
         token = BeautifulSoup(preview.data, "html.parser").select_one('[name="confirmation"]')["value"]
         return self.client.post(path, headers=headers, data={"confirmation": token})

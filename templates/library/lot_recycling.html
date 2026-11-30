@@ -2,11 +2,40 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 <main id="main-content" class="container-xl py-4">
-  <h1 class="h2">Verwertungsnachweis</h1>
+  <h1 class="h2">{{ "Übergabe an Verwerter" if pickup else "Verwertungsnachweis" }}</h1>
   {% if item %}<p><strong>{{ item.name }}</strong></p>{% endif %}
-  <p>Dokumentiert eine bestätigte Abgabe an einen Verwerter. Bestand, Rechnungen und Zahlungen bleiben unverändert.</p>
+  {% if pickup %}<p>Erfasst die tatsächliche Weitergabe im Chargenbestand. Der Verwertungsbeleg kann vorher oder danach ergänzt werden. Bucht keine Zahlung oder Rechnung.</p>
+  {% else %}<p>Dokumentiert einen vorhandenen Beleg. Die tatsächliche Übergabe wird getrennt bestätigt; dieser Beleg verändert den Bestand nicht.</p>{% endif %}
   {% if error %}
     <p class="alert alert-danger" role="alert">{{ error }}</p>
+  {% elif pickup_status %}
+    <p role="status">{{ pickup_status }}</p>
+  {% elif pickup_preview %}
+    <p>Vorschau: Das ganze Los wurde an <strong>{{ pickup_preview }}</strong> übergeben und zählt nach Bestätigung nicht mehr zum Chargenbestand.</p>
+    <form method="post" action="{{ url_for('library.lot_recycling_pickup_confirm') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="confirmation" value="{{ token }}">
+      <button type="submit" class="btn btn-primary">Tatsächliche Übergabe bestätigen</button>
+    </form>
+  {% elif pickup %}
+    <form method="get" action="{{ url_for('library.lot_recycling_pickup') }}" class="mb-3">
+      <input type="hidden" name="lot" value="{{ lot }}">
+      <label class="form-label" for="pickup-query">Empfänger suchen</label>
+      <input class="form-control mb-2" id="pickup-query" name="q" maxlength="96" value="{{ query }}">
+      <button class="btn btn-outline-secondary" type="submit">Suchen</button>
+    </form>
+    {% if contacts %}
+      <form method="post" action="{{ url_for('library.lot_recycling_pickup_review') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="lot" value="{{ lot }}">
+        <label class="form-label" for="pickup-contact">Verwerter aus den Kontakten</label>
+        <select class="form-select mb-2" id="pickup-contact" name="contact" required>
+          <option value="">Bitte auswählen</option>
+          {% for id, label in contacts %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+        </select>
+        <button class="btn btn-outline-primary" type="submit">Übergabe prüfen</button>
+      </form>
+    {% else %}<p>Keine passenden, verwaltbaren Kontakte gefunden.</p>{% endif %}
   {% elif recorded %}
     {% if current %}<p>Abgabe dokumentiert: {{ current[0] }} · {{ current[1] }}.</p>
        <p>Bestätigt: {{ receipt.at }} · {{ receipt.actor }}</p>

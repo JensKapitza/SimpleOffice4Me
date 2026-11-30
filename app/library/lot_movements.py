@@ -74,7 +74,11 @@ def record_canonical_location_change(state, lot_id, before, after, *, actor, tim
         return
     ledger = _ledger(state)
     lot = ledger["lots"].get(lot_id)
-    if not lot or lot["spent_by"]:
+    if not lot:
+        return
+    if lot.get("handoff_id") and after is not None:
+        raise ValueError("Übergebenes Los kann nicht erneut eingelagert werden.")
+    if lot["spent_by"]:
         return
     source = _assignment_location(state, before)
     target = _assignment_location(state, after)
@@ -135,8 +139,8 @@ class LotMovementLog:
     @staticmethod
     def _split(ledger, source, outputs, *, actor, at, tolerance_basis_points):
         lot = ledger["lots"].get(_lot_ref(source))
-        if not lot or lot["spent_by"]:
-            raise ValueError("Source lot is missing or already split")
+        if not lot or lot["spent_by"] or lot.get("handoff_id"):
+            raise ValueError("Source lot is unavailable for split")
         if any(out_id in ledger["lots"] for out_id, _ in outputs):
             raise ValueError("An output lot already exists")
         try:
@@ -194,8 +198,8 @@ class LotMovementLog:
             if prior is not None:
                 return prior, False
             lot = ledger["lots"].get(lot_id)
-            if not lot or lot["spent_by"]:
-                raise ValueError("Source lot is missing or already split")
+            if not lot or lot["spent_by"] or lot.get("handoff_id"):
+                raise ValueError("Source lot is unavailable for reweighing")
             before = lot["mass"]
             if before["reference"] != expected_reference:
                 raise ValueError("Lot mass changed before the measurement was confirmed")
@@ -224,6 +228,9 @@ class LotMovementLog:
             lot = ledger["lots"].get(lot_id)
             if not lot or lot["spent_by"] or lot["mass"]["reference"] != expected_reference:
                 raise ValueError("Lot changed since review")
+            handoff = ledger["events"].get(lot.get("handoff_id"))
+            if handoff and handoff["contact_id"] != contact_id:
+                raise ValueError("Evidence and handoff need the same recipient")
             if lot.get("recycling_receipt_id"):
                 raise ValueError("Recycling receipt already recorded")
             record = {"event_id": event_id, "kind": "recycling-receipt", "fingerprint": signature,
@@ -232,6 +239,44 @@ class LotMovementLog:
             ledger["events"][event_id] = record
             lot["recycling_receipt_id"] = event_id
             return record, True
+
+        return self._transaction(operation)
+
+    @staticmethod
+    def _handoff_revision(ledger, state, lot_id, contact_id):
+        lot = ledger["lots"].get(lot_id)
+        if not lot or lot["spent_by"] or lot.get("handoff_id"):
+            raise ValueError("Lot is no longer on hand")
+        if state["assignments"].get(lot_id):
+            raise ValueError("Remove the lot from its shelf via the scanner first")
+        receipt = ledger["events"].get(lot.get("recycling_receipt_id"))
+        if receipt and receipt["contact_id"] != contact_id:
+            raise ValueError("Evidence and handoff need the same recipient")
+        return _digest([lot_id, contact_id, lot])
+
+    def preview_handoff(self, lot_id, contact_id):
+        state = self.store._read()
+        return self._handoff_revision(_ledger(state), state, _lot_ref(lot_id), _lot_ref(contact_id))
+
+    def confirm_handoff(self, event_id, lot_id, contact_id, *, actor, at, expected):
+        """Record custody after physical removal, independently of documentary proof."""
+        event_id, lot_id, contact_id = map(_lot_ref, (event_id, lot_id, contact_id))
+        timestamp, actor = _utc(at), _actor(actor)
+        signature = _digest(["recycling-handoff", lot_id, contact_id, actor, expected])
+
+        def operation(ledger, state):
+            prior = _existing(ledger, event_id, signature)
+            if prior is not None:
+                return prior, False
+            if self._handoff_revision(ledger, state, lot_id, contact_id) != expected:
+                raise ValueError("Lot changed since review")
+            lot = ledger["lots"][lot_id]
+            entry = {"event_id": event_id, "kind": "recycling-handoff", "fingerprint": signature,
+                     "lot_id": lot_id, "contact_id": contact_id, "mass": lot["mass"], "at": timestamp,
+                     "actor": actor}
+            ledger["events"][event_id] = entry
+            lot["handoff_id"] = event_id
+            return entry, True
 
         return self._transaction(operation)
 
@@ -252,8 +297,8 @@ class LotMovementLog:
             if prior is not None:
                 return prior, False
             lot = ledger["lots"].get(lot_id)
-            if not lot or lot["spent_by"]:
-                raise ValueError("Only an existing, unspent lot can be repacked")
+            if not lot or lot["spent_by"] or lot.get("handoff_id"):
+                raise ValueError("Only an active on-hand lot can be repacked")
             if lot.get("handling_location_id") != expected_location:
                 raise ValueError("The lot was moved in the meantime")
             if target_location is not None and not any(
@@ -295,7 +340,15 @@ class LotMovementLog:
              if event.get("kind") == "measurement" and event.get("lot_id") == lot_id),
             key=lambda event: (event["at"], event["event_id"]),
         )
+        family = (lot_id, *related_lots(ledger["edges"], lot_id))
+        leaves = [ledger["lots"][key] for key in family if not ledger["lots"][key]["spent_by"]]
+        on_hand = [leaf["mass"] for leaf in leaves if not leaf.get("handoff_id")]
+        transferred = [ledger["events"][leaf["handoff_id"]]["mass"] for leaf in leaves if leaf.get("handoff_id")]
         return {
+            "handoff": ledger["events"].get(row.get("handoff_id")),
+            "balance": {"on_hand": sum(value["grams"] for value in on_hand),
+                        "transferred": sum(value["grams"] for value in transferred),
+                        "provisional": any(value["provenance"] in {"estimated", "calculated"} for value in on_hand)},
             "lot_id": lot_id, "mass": row["mass"], "spent": bool(row["spent_by"]),
             "creation": ledger["events"][row["created_by_event"]],
             "measurements": measurements,

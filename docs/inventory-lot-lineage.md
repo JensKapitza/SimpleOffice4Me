@@ -31,3 +31,7 @@ Ein vorhandenes Los, das lediglich in eine andere Kiste oder auf einen anderen L
 ## Abgabe an Verwerter dokumentieren
 
 Vom aktiven Los aus einen vorhandenen verwaltbaren Kontakt und einen zuvor mit dem Inventarobjekt verknüpften Beleg auswählen. Die bestätigte Vorschau speichert Objekt, Kontakt, Dokument-ID, dokumentierten Dateistand, Gewicht zum Zeitpunkt der Bestätigung und Akteur. Eine geänderte Auswahl oder ein entfernter Beleg widerlegt die Vorschau. Die Ansicht zeigt Metadaten weiterhin nur bei bestehendem Zugriff und unverändertem Beleg. Kein Versand, keine Änderung von Bestand, Rechnung oder Zahlung; der Verwertungsnachweis ist noch keine vollständige Abrechnung oder Ausbuchung.
+
+## Tatsächliche Übergabe und Chargenbestand
+
+Liegt ein Los auf einem Regal, zuerst mit dem vorhandenen Scanner entnehmen. Bis zur separat bestätigten Übergabe gilt es weiterhin als verfügbarer Chargenbestand. Dann mit verwaltbarem Empfänger bestätigen; eine erneute Lagerbewegung oder Gewichtsänderung seit der Vorschau sperrt sie. Diese Reihenfolge nutzt die bestehende Regalzuordnung und vermeidet eine zweite, inkonsistente Ortsspeicherung. Übergebene Lose bleiben in der Herkunft sichtbar, können aber nicht erneut eingelagert, gewogen oder geteilt werden. Der Beleg kann vorher oder danach ergänzt werden und zieht nichts erneut ab. Die Summe gilt für den Chargenbaum, nicht für das allgemeine Stückzahlfeld. Berechnete Anteile bleiben gekennzeichnet. Rücknahme/Korrektur der Übergabe ist noch nicht freigeschaltet.
