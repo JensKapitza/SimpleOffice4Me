@@ -83,15 +83,27 @@ sudo ln -s -- /usr/lib/systemd/system/simpleoffice-scanstation-health.service \
   "$work/root/etc/systemd/system/multi-user.target.wants/simpleoffice-scanstation-health.service"
 
 # Execute the actual ARM userland binary inside the image, not host Python.
-# These three temporary QA files are removed before packaging.
+# Temporary QA files are removed before packaging; no plan is baked in.
 sudo install -m 0755 "$qemu" "$work/root/tmp/simpleoffice-qemu"
 printf '%s\0' "$model" | sudo tee "$work/root/tmp/simpleoffice-model" >/dev/null
-sudo timeout 30s chroot "$work/root" /tmp/simpleoffice-qemu /usr/bin/python3 -I \
-  /usr/lib/simpleoffice-scanstation/station_health.py \
-  --model-path /tmp/simpleoffice-model --status /tmp/simpleoffice-health.json
-sudo cat "$work/root/tmp/simpleoffice-health.json" | python3 -c \
-  'import json,sys;r=json.load(sys.stdin);assert r["arch"]=="aarch64" and r["hardware"]!="unverified" and r["state"]=="unpaired" and r["network_join"]=="not_requested";print("scanstation_arm_userspace=pass")'
-sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
+smoke() {
+  sudo timeout 30s chroot "$work/root" /tmp/simpleoffice-qemu /usr/bin/python3 -I \
+    /usr/lib/simpleoffice-scanstation/station_health.py \
+    --model-path /tmp/simpleoffice-model --plan /tmp/simpleoffice-plan.json \
+    --status /tmp/simpleoffice-health.json
+  sudo cat "$work/root/tmp/simpleoffice-health.json" | python3 -c \
+    'import json,sys;r=json.load(sys.stdin);assert r["arch"]=="aarch64" and r["hardware"]!="unverified" and r["state"]=="unpaired" and r["network_join"]=="not_requested" and r["setup_plan"]==sys.argv[1];assert (r.get("scanner_requested")=="usb-hid" and r.get("station_id")=="ci-station") if sys.argv[1]=="valid" else ("station_id" not in r and "scanner_requested" not in r); print("scanstation_arm_plan="+sys.argv[1])' "$1"
+}
+smoke not_provided
+printf '%s\n' '{"schema":1,"station_id":"ci-station","scanner":"usb-hid"}' \
+  | sudo tee "$work/root/tmp/simpleoffice-plan.json" >/dev/null
+smoke valid
+printf '%s\n' '{"schema":1,"station_id":"ci-station","scanner":"usb-hid","password":"synthetic"}' \
+  | sudo tee "$work/root/tmp/simpleoffice-plan.json" >/dev/null
+smoke invalid
+echo "scanstation_arm_userspace=pass"
+sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" \
+  "$work/root/tmp/simpleoffice-health.json" "$work/root/tmp/simpleoffice-plan.json"
 sudo umount -- "$work/root"
 sudo losetup -d "$loop"
 loop=""

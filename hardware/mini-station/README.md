@@ -58,3 +58,21 @@ sind nicht in diesem Stand enthalten. Die endgültige Einrichtung soll ohne
 SSH auskommen. Beschrieben wird später nur der ausdrücklich ausgewählte
 Datenträger; es gibt hier keine automatische SD-Beschreibung. Keine
 physische Boot-, Scanner-, Kamera- oder Displayprüfung erfolgt.
+
+### Lokaler Einrichtungsplan
+
+Optional liest der Bereitschaftsdienst
+`/etc/simpleoffice-scanstation/plan.json`. Das Dateiformat ist als gemeinsame
+Schnittstelle für den späteren Assistenten gedacht. Beispiel:
+
+```json
+{"schema":1,"station_id":"lager-1","scanner":"usb-hid"}
+```
+
+`station_id` ist eine lokale Bezeichnung, keine Kopplungs- oder
+Benutzerkennung. `scanner` kann `usb-hid` oder `none` sein und bedeutet
+nur einen gewünschten Eingang, keinen angeschlossenen oder getesteten Scanner.
+Kennwörter, WLAN-Daten, unbekannte oder doppelte Felder werden zurückgewiesen.
+Eine fehlende oder ungültige Datei lässt die Station ungekoppelt und ohne
+Netzwerkanmeldung. Ein gültiger Plan ebenfalls. Er bereitet ausschließlich
+die spätere Einrichtung vor. Die generischen Downloads enthalten keinen Plan.

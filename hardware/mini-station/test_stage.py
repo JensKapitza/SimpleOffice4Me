@@ -1,6 +1,7 @@
 from pathlib import Path
 import hashlib
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import tempfile
 import unittest
 
 from stage_overlay import stage
+from station_health import first_boot_plan
 
 
 SOURCE = Path(__file__).resolve().parent
@@ -29,12 +31,58 @@ class StagingTests(unittest.TestCase):
             fixture.write_bytes(b"Raspberry Pi Zero 2 W Rev 1.0\x00")
             status = root / "status.json"
             subprocess.run([sys.executable, "-I", str(output / "usr/lib/simpleoffice-scanstation/station_health.py"),
-                            "--model-path", str(fixture), "--status", str(status)], check=True)
+                            "--model-path", str(fixture), "--plan", str(root / "absent"), "--status", str(status)], check=True)
             status_content = json.loads(status.read_text())
             self.assertEqual("Raspberry Pi Zero 2 W", status_content["hardware"])
             self.assertEqual("unpaired", status_content["state"])
             self.assertEqual("not_requested", status_content["network_join"])
+            self.assertEqual("not_provided", status_content["setup_plan"])
             self.assertEqual(0o600, stat.S_IMODE(status.stat().st_mode))
+
+    def test_plan_can_be_read_on_first_boot_and_reread_after_restart(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            plan = root / "plan.json"
+            plan.write_text('{"schema":1,"station_id":"lager-1","scanner":"usb-hid"}')
+            model = root / "model"
+            status = root / "status.json"
+            cmd = [sys.executable, "-I", str(SOURCE / "station_health.py"),
+                   "--model-path", str(model), "--plan", str(plan), "--status", str(status)]
+            for _ in range(2):
+                subprocess.run(cmd, check=True)
+                result = json.loads(status.read_text())
+                self.assertEqual("valid", result["setup_plan"])
+                self.assertEqual("lager-1", result["station_id"])
+                self.assertEqual("usb-hid", result["scanner_requested"])
+                self.assertEqual("unpaired", result["state"])
+                self.assertEqual("not_requested", result["network_join"])
+            plan.unlink()
+            subprocess.run(cmd, check=True)
+            self.assertNotIn("station_id", json.loads(status.read_text()))
+
+    def test_invalid_plan_never_surfaces_supplied_values(self):
+        with tempfile.TemporaryDirectory() as temp:
+            plan = Path(temp) / "plan"
+            invalid = {"setup_plan": "invalid"}
+            plan.symlink_to("missing")
+            self.assertEqual(invalid, first_boot_plan(plan))
+            plan.unlink()
+            os.mkfifo(plan)
+            self.assertEqual(invalid, first_boot_plan(plan))
+            plan.unlink()
+            for blob in (
+                b"x" * 1025, b"\xff", b"null",
+                b'{"schema":1,"station_id":"zimmer","scanner":"usb-hid","token":"synthetic"}',
+                b'{"schema":1,"schema":1,"station_id":"zimmer","scanner":"none"}',
+                b'{"schema":true,"station_id":"zimmer","scanner":"none"}',
+                b'{"schema":1,"station_id":"umlaut?","scanner":"none"}',
+                b'{"schema":1,"station_id":"zimmer","scanner":"camera"}',
+            ):
+                plan.write_bytes(blob)
+                self.assertEqual(invalid, first_boot_plan(plan))
+            plan.write_text('{"schema":1,"station_id":"zimmer","scanner":"none"}')
+            plan.chmod(0o666)
+            self.assertEqual(invalid, first_boot_plan(plan))
 
     def test_existing_output_and_incomplete_payload_are_non_destructive(self):
         with tempfile.TemporaryDirectory() as temp:
