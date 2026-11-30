@@ -98,6 +98,13 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
     def _verify(self, page, origin, root):
         page.add_init_script("""
             window.copyTones = [];
+            const NativeAudioContext = window.AudioContext;
+            window.AudioContext = class extends NativeAudioContext {
+                constructor(...args) {
+                    super(...args);
+                    window.copyAudioContext = this;
+                }
+            };
             const start = OscillatorNode.prototype.start;
             OscillatorNode.prototype.start = function(...args) {
                 window.copyTones.push(this.frequency.value);
@@ -129,6 +136,14 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
         self.assertEqual(2, page.locator("[data-copy-notice-list] [data-notice-id]").count())
         with page.expect_response(lambda response: response.url.endswith("/automation-v3/copy-notices"), timeout=10_000):
             pass
+        self.assertEqual([660], page.evaluate("() => window.copyTones"))
+        page.evaluate("() => window.copyAudioContext.suspend()")
+        page.wait_for_selector('[data-copy-notice-sound][aria-pressed="false"]')
+        self.assertIn("Sound interrupted.", page.locator("[data-copy-notice-sound-status]").inner_text())
+        self.assertTrue(page.locator("[data-copy-notice-test-sound]").is_disabled())
+        self.assertEqual(2, page.locator("[data-copy-notice-list] [data-notice-id]").count())
+        button.click()
+        page.wait_for_selector('[data-copy-notice-sound][aria-pressed="true"]')
         self.assertEqual([660], page.evaluate("() => window.copyTones"))
         button.click()
         self.assertEqual("false", button.get_attribute("aria-pressed"))

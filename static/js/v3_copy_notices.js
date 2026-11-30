@@ -61,10 +61,14 @@
     armedAt = undefined;
     tone = undefined;
     if (previous) {
-      void previous.close().catch(() => {});
+      if (previous.state !== 'closed') void previous.close().catch(() => {});
       showSoundState(pane.dataset.soundOffLabel);
     }
     return hadSound;
+  };
+  const resetInterruptedSound = () => {
+    disarm();
+    showSoundState(pane.dataset.soundInterruptedLabel);
   };
   const maySound = () => active && !stopped && !document.hidden && navigator.onLine !== false;
   if (soundButton && soundStatus && Audio) {
@@ -76,6 +80,9 @@
       try {
         own = new Audio();
         audio = own;
+        own.addEventListener('statechange', () => {
+          if (audio === own && armedSource && own.state !== 'running') resetInterruptedSound();
+        });
         await own.resume();
         if (audio !== own) return;
         if (!maySound()) { disarm(); return; }
@@ -94,7 +101,9 @@
     });
   }
   const playTone = () => {
-    if (tone || !armedSource || !audio || audio.state !== 'running' || !maySound()) return;
+    if (!armedSource || !audio || !maySound()) return;
+    if (audio.state !== 'running') { resetInterruptedSound(); return; }
+    if (tone) return;
     try {
       const own = audio;
       const now = own.currentTime;

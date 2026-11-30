@@ -50,7 +50,7 @@ function setup(initial = [], enableAudio = false) {
       feedConnecting: 'Connecting', feedLive: 'Up to date', feedRetry: 'Retrying; list may be stale',
       feedOffline: 'Offline; list may be stale', feedStopped: 'Updates unavailable', jobLabel: 'Job complete', browserLabel: 'Document copied',
       peerLabel: 'Paired notice', emptyLabel: 'No notifications', newLabel: 'New notification',
-      soundOnLabel: 'On', soundOffLabel: 'Off', soundUnavailableLabel: 'Unavailable'},
+      soundOnLabel: 'On', soundOffLabel: 'Off', soundUnavailableLabel: 'Unavailable', soundInterruptedLabel: 'Interrupted; turn sound back on.'},
     querySelector(sel) {
       return {'[data-copy-notice-list]': list, '[data-copy-notice-announcement]': status,
         '[data-copy-feed-status]': feedStatus, '[data-copy-refresh-button]': refreshButton,
@@ -64,12 +64,22 @@ function setup(initial = [], enableAudio = false) {
   const window = new EventTarget();
   const sounds = [];
   let closed = 0;
+  const contexts = [];
   if (enableAudio) {
-    window.AudioContext = class {
+    window.AudioContext = class extends EventTarget {
+      constructor() { super(); contexts.push(this); }
+      interrupt() {
+        this.state = 'interrupted';
+        this.dispatchEvent(new Event('statechange'));
+      }
       currentTime = 0;
       destination = {};
       async resume() { this.state = 'running'; }
-      async close() { this.state = 'closed'; closed++; }
+      async close() {
+        this.state = 'closed';
+        closed++;
+        this.dispatchEvent(new Event('statechange'));
+      }
       createGain() {
         return {gain: {setValueAtTime() {}, linearRampToValueAtTime() {}}, connect() {}, disconnect() {}};
       }
@@ -102,7 +112,7 @@ function setup(initial = [], enableAudio = false) {
     await promise;
   };
   return {list, status, readStatus, readButton, feedStatus, refreshButton, timers, pending, document, window, navigator, tick, start, answer,
-    sounds, soundButton, soundStatus, audioControls, sourceSelect, testSound, closeCount: () => closed,
+    sounds, contexts, soundButton, soundStatus, audioControls, sourceSelect, testSound, closeCount: () => closed,
     advance: ms => { monotonic += ms; }};
 }
 
@@ -397,4 +407,29 @@ test('new notices and read receipts preserve existing task rows; duplicate ids f
   await c.answer(good(newer), c.start(30000));
   assert.equal(c.list.rows.length, 1);
   assert.equal(c.list.rows[0].dataset.noticeId, newer.id);
+});
+
+test('audio interruption resets opt-in without stopping notices or replaying silent arrivals', async () => {
+  const c = setup([], true);
+  c.soundButton.dispatchEvent(new Event('click'));
+  await new Promise(setImmediate);
+  const original = c.contexts[0];
+  original.interrupt();
+  assert.equal(c.closeCount(), 1);
+  assert.equal(c.soundButton.attributes['aria-pressed'], 'false');
+  assert.equal(c.testSound.disabled, true);
+  assert.equal(c.soundStatus.textContent, 'Interrupted; turn sound back on.');
+
+  const missed = peer('b');
+  await c.answer(good(missed), c.start(5000));
+  assert.equal(c.list.rows[0].dataset.noticeId, missed.id);
+  assert.deepEqual(c.sounds, []);
+  c.soundButton.dispatchEvent(new Event('click'));
+  await new Promise(setImmediate);
+  original.dispatchEvent(new Event('statechange'));
+  assert.equal(c.soundButton.attributes['aria-pressed'], 'true');
+  await c.answer(good(missed), c.start(5000));
+  assert.deepEqual(c.sounds, []);
+  await c.answer(good(peer('c'), missed), c.start(5000));
+  assert.deepEqual(c.sounds, [660]);
 });

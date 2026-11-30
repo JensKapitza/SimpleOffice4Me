@@ -36,6 +36,7 @@
            data-new-label="{{ 'New copy notification.' if g.language == 'en' else 'Neue Kopiermeldung.' }}"
            data-sound-on-label="{{ 'Sound on for the selected notifications in this tab.' if g.language == 'en' else 'Ton für die ausgewählten Meldungen in diesem Tab an.' }}"
            data-sound-off-label="{{ 'Sound off.' if g.language == 'en' else 'Ton aus.' }}"
+           data-sound-interrupted-label="{{ 'Sound interrupted. Turn it on again to hear new notifications.' if g.language == 'en' else 'Ton unterbrochen. Schalte ihn für neue Meldungen wieder ein.' }}"
            data-sound-unavailable-label="{{ 'Sound unavailable here; visual notices still work.' if g.language == 'en' else 'Hier ist kein Ton verfügbar. Die Meldungen bleiben sichtbar.' }}">
     <div class="card-body">
       <h2 class="h5" id="copy-notices-heading">{{ 'Local copy notifications' if g.language == 'en' else 'Lokale Kopiermeldungen' }}</h2>
@@ -255,6 +256,6 @@
   {% endif %}
 </main>
 {% if enabled and copy_notices_enabled %}
-<script src="{{ url_for('static', filename='js/v3_copy_notices.js', v=app_build.version, notice_schema=2) }}" defer></script>
+<script src="{{ url_for('static', filename='js/v3_copy_notices.js', v=app_build.version, notice_schema=3) }}" defer></script>
 {% endif %}
 {% endblock %}
