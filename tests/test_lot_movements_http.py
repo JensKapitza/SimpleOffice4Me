@@ -19,6 +19,46 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         return self.client.post(self.endpoint + "/confirm", data={"confirmation": token},
                                 headers=self._csrf_headers(self.client, self.endpoint))
 
+    def test_admin_can_find_exact_internal_case_without_putting_it_in_url_or_booking(self):
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        store = LibraryStore(app.config["DOCUMENT_ROOT"])
+        first, second, unrelated = [objects.create({"name": name, "type": "item"}, "owner")["object_id"]
+                                    for name in ("Kiste A", "Kiste B", "Falscher Präfix")]
+        for lot in (first, second, unrelated):
+            self.assertEqual(303, self.confirm(self.review(
+                {"operation": "receipt", "lot": lot, "ordered": "10", "delivered": "10"})).status_code)
+            self.assertEqual(303, self.confirm(self.review({
+                "operation": "incident", "lot": lot, "reason": "customer_report",
+                "case_reference": "RMA-29" if lot != unrelated else "RMA-290",
+            })).status_code)
+        before = store._read()
+        initial = BeautifulSoup(self.client.get(self.endpoint).data, "html.parser")
+        target = initial.select_one('#lot-incident-query').find_parent("form")["action"].split("#")[0]
+        headers = self._csrf_headers(self.client, self.endpoint)
+        reply = self.client.post(target, headers=headers, data={"case_reference": " rma-29 "})
+        self.assertEqual(200, reply.status_code)
+        self.assertIn("no-store", reply.headers["Cache-Control"])
+        self.assertEqual("no-referrer", reply.headers["Referrer-Policy"])
+        self.assertNotIn("RMA-29", reply.get_data(as_text=True))
+        result = BeautifulSoup(reply.data, "html.parser")
+        links = result.select('ul[aria-label="Gefundene Prüfhinweise"] a')
+        self.assertEqual(2, len(links))
+        self.assertEqual({f"{self.endpoint}?lot={lot}&events=incidents#lot-chain-timeline" for lot in (first, second)},
+                         {link["href"] for link in links})
+        for invalid in ("", "A" * 49, "Kunde Name", "<x>"):
+            invalid_reply = self.client.post(target, headers=headers, data={"case_reference": invalid})
+            self.assertEqual(400, invalid_reply.status_code)
+        empty = self.client.post(target, headers=headers, data={"case_reference": "RMA"})
+        self.assertIn("Kein zugänglicher Prüfhinweis", empty.get_data(as_text=True))
+        self.assertEqual(before, store._read())
+        self._register(self.client, "viewer")
+        viewer = app.test_client()
+        self._login(viewer, "viewer")
+        denied = viewer.post(target, headers=self._csrf_headers(viewer, "/library"),
+                             data={"case_reference": "RMA-29"})
+        self.assertEqual(403, denied.status_code)
+        self.assertNotIn("Kiste A", denied.get_data(as_text=True))
+
     def test_confirmed_receipt_and_split_keep_one_exact_calculated_ancestry(self):
         objects = ObjectStore(app.config["DOCUMENT_ROOT"])
         pallet, scrap, box = [objects.create({"name": name, "type": "item"}, "owner")["object_id"]

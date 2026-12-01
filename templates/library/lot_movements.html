@@ -52,6 +52,32 @@
       {% endif %}
     {% endif %}
   </section>
+  <section class="card card-body mb-4" aria-labelledby="lot-incident-search">
+    <h2 class="h5" id="lot-incident-search">Prüfhinweis nach Aktenzeichen finden</h2>
+    <form method="post" action="{{ url_for('library.lot_incident_search', _anchor='lot-incident-search') }}" class="d-flex flex-wrap gap-2 align-items-end">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div><label for="lot-incident-query" class="form-label">Internes Aktenzeichen</label>
+        <input id="lot-incident-query" name="case_reference" maxlength="48" autocomplete="off" class="form-control" required></div>
+      <button type="submit" class="btn btn-outline-primary">Prüfhinweise suchen</button>
+    </form>
+    <p class="form-text mb-0">Nur vollständige Aktenzeichen; keine Namen oder Kundendaten eingeben. Die Suche bucht nichts.</p>
+    {% if incident_search %}
+      {% if incident_search.error %}<p role="alert" class="text-danger mt-2 mb-0">{{ incident_search.error }}</p>
+      {% else %}
+        {% if incident_search.more %}<p class="mt-2">Die neuesten 25 Prüfhinweise werden angezeigt.</p>{% endif %}
+        {% if incident_search.rows %}
+          <ul class="list-group list-group-flush mt-2" aria-label="Gefundene Prüfhinweise">
+            {% for row in incident_search.rows %}
+            <li class="list-group-item px-0">
+              {{ row.reason }} · {{ row.at }}
+              <a href="{{ url_for('library.lot_movements', lot=row.lot_id, events='incidents', _anchor='lot-chain-timeline') }}">#{{ row.number }} {{ row.name }}: Prüfhinweise öffnen</a>
+            </li>
+            {% endfor %}
+          </ul>
+        {% else %}<p role="status" class="mt-2 mb-0">Kein zugänglicher Prüfhinweis zu diesem Aktenzeichen gefunden.</p>{% endif %}
+      {% endif %}
+    {% endif %}
+  </section>
   {% if found %}
     <section class="card card-body mb-4" aria-labelledby="lot-current-title">
       <h2 class="h5" id="lot-current-title">Erfasster Bestand</h2>

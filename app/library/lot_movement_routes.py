@@ -56,7 +56,7 @@ def _inventory_matches(query):
     return [entry[1] for entry in results[:25]], len(results) > 25
 
 
-def _screen(*, lot_id="", preview=None, token="", error="", status=200):
+def _screen(*, lot_id="", preview=None, token="", error="", status=200, incident_search=None):
     query = request.args.get("q", "")[:96].strip() if request.method == "GET" else ""
     matches, more = _inventory_matches(query)
     objects = matches if query else list(islice(_objects().iter_objects(), 120))
@@ -97,9 +97,11 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200):
         "library/lot_movements.html", choices=objects, lot_id=lot_id, found=found, preview=preview,
         token=token, error=error, labels=SOURCE_LABELS, return_reasons=RETURN_REASONS,
         query=query, matches=matches, more=more, picks=picks, timeline_names=timeline_names,
-        incident_reasons=INCIDENT_REASONS, incident_outcomes=INCIDENT_OUTCOMES,
+        incident_reasons=INCIDENT_REASONS, incident_outcomes=INCIDENT_OUTCOMES, incident_search=incident_search,
     ), status)
     response.headers["Cache-Control"] = "private, no-store"
+    if incident_search is not None:
+        response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
@@ -112,6 +114,30 @@ def _reading(raw, provenance, reference):
 def lot_movements():
     _admin()
     return _screen(lot_id=request.args.get("lot", "")[:96])
+
+
+@bp.post("/lots/incidents/find")
+@login_required
+def lot_incident_search():
+    _admin()
+    submitted = request.form.getlist("case_reference")
+    search = {"rows": [], "more": False, "error": ""}
+    try:
+        if len(submitted) != 1:
+            raise ValueError("Gib genau ein internes Aktenzeichen ein.")
+        rows, more = LotMovementLog(_store()).find_incidents(submitted[0].strip())
+    except ValueError as exc:
+        search["error"] = str(exc)
+        return _screen(incident_search=search, status=400)
+    objects = _objects()
+    for row in rows:
+        try:
+            item = objects.object(row["lot_id"])
+        except ValueError:
+            continue
+        search["rows"].append({**row, "number": item["display_id"], "name": item["name"]})
+    search["more"] = more
+    return _screen(incident_search=search)
 
 
 @bp.post("/lots/review")

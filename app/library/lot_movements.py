@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timezone
 import hashlib
+from heapq import nlargest
 import json
 import re
 from uuid import uuid4
@@ -385,6 +386,24 @@ class LotMovementLog:
             return entry, True
 
         return self._transaction(operation)
+
+    def find_incidents(self, reference):
+        """Return at most 25 reports for an exact internal case reference."""
+        if not reference or not _CASE_REFERENCE.fullmatch(reference):
+            raise ValueError("Gib ein vollständiges internes Aktenzeichen ein (maximal 48 Zeichen).")
+        ledger = _ledger(self.store._read())
+        folded = reference.casefold()
+        matches = (
+            event for event in ledger["events"].values()
+            if isinstance(event, dict) and event.get("kind") == "incident"
+            and event.get("lot_id") in ledger["lots"]
+            and str(event.get("case_reference", "")).casefold() == folded
+        )
+        newest = nlargest(26, matches, key=lambda event: (event["at"], event["event_id"]))
+        return [{
+            "lot_id": event["lot_id"], "at": event["at"],
+            "reason": INCIDENT_REASONS.get(event["reason"], "Prüfhinweis"),
+        } for event in newest[:25]], len(newest) > 25
 
     def incident_for_review(self, lot_id, incident_id):
         return _incident_and_review(_ledger(self.store._read()), _lot_ref(lot_id), _lot_ref(incident_id))
