@@ -67,8 +67,9 @@
     }
   },
   "overrides": {
-    "minimatch": "11.0.3",
-    "glob": "14.0.3",
+    "minimatch": "11.0.5",
+    "glob": "14.0.6",
+    "cross-spawn": "7.1.2",
     "@electron/asar": "4.3.0",
     "dir-compare": "5.0.0",
     "filelist": "2.0.2",
