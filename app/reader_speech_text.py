@@ -272,7 +272,7 @@ def _python_pdf_page_text(source: Path, page: int) -> str:
             raise ReadAloudError("invalid_page", 404)
         if not response.startswith(b"\x01"):
             raise ReadAloudError("pdf_text_unavailable", 422)
-        return response[1:].decode("utf-8", errors="replace")
+        return _normalize_pdf_page_text(response[1:].decode("utf-8", errors="replace"))
     except ReadAloudError:
         raise
     except Exception as exc:
@@ -283,9 +283,17 @@ def pdf_page_text(source: Path, page: int) -> str:
     tool = shutil.which("pdftotext")
     if not tool:
         return _python_pdf_page_text(source, page)
-    return bounded_tool_output(
+    text = bounded_tool_output(
         [tool, "-f", str(page), "-l", str(page), "-enc", "UTF-8", str(source), "-"],
         max_output=MAX_PDF_STDOUT_BYTES, timeout=_PDF_TIMEOUT_SECONDS,
         unavailable_code="pdf_extractor_unavailable", failure_code="pdf_text_unavailable",
         timeout_code="read_aloud_timeout",
     ).decode("utf-8", errors="replace")
+    return _normalize_pdf_page_text(text)
+
+
+def _normalize_pdf_page_text(text: str) -> str:
+    """Keep the page separator stable across pdftotext and pypdf extractors."""
+    if not text or text.endswith("\n"):
+        return text
+    return text + "\n"
