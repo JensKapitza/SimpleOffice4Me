@@ -16,6 +16,13 @@ from .routes import _actor, _root, bp
 
 DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t"}
 PREVIEW_SECONDS = 15 * 60
+_PUBLIC_ERRORS = {
+    code: code for code in (
+        "confirm_valid_only", "invalid_copy_identity", "invalid_delimiter", "invalid_encoding",
+        "invalid_file_size", "invalid_header", "invalid_mapping", "invalid_source",
+        "malformed_csv", "too_many_rows",
+    )
+}
 
 
 def _signer() -> URLSafeTimedSerializer:
@@ -101,7 +108,10 @@ def import_books_csv():
                       "already_imported": summary["already_imported"]})
         return jsonify(summary=dict(summary))
     except CsvMigrationError as exc:
-        return jsonify(error=str(exc)), 400
+        # Only known, user-actionable codes cross the HTTP boundary. If a future
+        # parser adds exception details, they must not be reflected to the client.
+        error_code = _PUBLIC_ERRORS.get(str(exc), "import_failed")
+        return jsonify(error=error_code), 400
     except OSError:
         # The caller can retry; completed writes are discovered by copy ID.
         return jsonify(error="storage_retry"), 503

@@ -21,6 +21,7 @@
   const english = form.dataset.language === 'en';
   const messages = english ? {
     invalid_file_size: 'Choose a non-empty file no larger than 8 MiB.',
+    import_failed: 'The CSV import could not be completed. Review the file and try again.',
     invalid_encoding: 'Save the file as UTF-8 CSV.',
     invalid_delimiter: 'Choose a supported delimiter.',
     invalid_header: 'Check the delimiter and use unique, non-empty column headers.',
@@ -34,6 +35,7 @@
     too_many_rows: 'The CSV exceeds the limit of 10,000 rows.',
   } : {
     invalid_file_size: 'Wähle eine nicht leere Datei mit höchstens 8 MiB.',
+    import_failed: 'Der CSV-Import konnte nicht abgeschlossen werden. Prüfe die Datei und versuche es erneut.',
     invalid_encoding: 'Speichere die Datei als UTF-8-CSV.',
     invalid_delimiter: 'Wähle ein unterstütztes Trennzeichen.',
     invalid_header: 'Prüfe das Trennzeichen und verwende eindeutige, nicht leere Spaltenüberschriften.',

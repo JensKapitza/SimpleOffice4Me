@@ -9,6 +9,7 @@ from unittest.mock import patch
 from flask import Flask, g, session
 
 from app import db as database
+from app.library.migration_csv import CsvMigrationError
 from app.library.routes import bp
 from app.object_store import ObjectStore
 from app.security_controls import protect_browser_mutation
@@ -119,6 +120,14 @@ class LibraryMigrationHttpTests(unittest.TestCase):
         rejected = self._post("commit", csrf=None, preview_token=token, confirm="1")
         self.assertIn(rejected.status_code, (400, 403))
         self.assertFalse(self.objects.directory.exists())
+
+    def test_internal_parser_exception_details_are_not_reflected(self):
+        with patch("app.library.migration_routes.csv_headers",
+                   side_effect=CsvMigrationError("private parser details")):
+            response = self._post("headers")
+        self.assertEqual(400, response.status_code)
+        self.assertEqual("import_failed", response.get_json()["error"])
+        self.assertNotIn("private parser details", response.get_data(as_text=True))
 
     def test_conflicting_input_only_accepts_explicit_valid_only_mode(self):
         dataset = BOOKS + b"fixture-01,Conflicting,,,,\n"
