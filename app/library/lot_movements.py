@@ -413,7 +413,7 @@ class LotMovementLog:
         ))
 
     @staticmethod
-    def _timeline(ledger, selected, upstream, creation, page):
+    def _timeline(ledger, selected, upstream, creation, page, *, incidents_only):
         # A confirmed split creates previously unused lots, so a lot has one receipt root.
         root = next((key for key in upstream
                      if ledger["events"][ledger["lots"][key]["created_by_event"]]["kind"] == "receipt"),
@@ -423,6 +423,8 @@ class LotMovementLog:
         rows = []
         for event in ledger["events"].values():
             kind = event.get("kind")
+            if incidents_only and kind != "incident":
+                continue
             origin = event.get("source") if kind == "split" else event.get("lot_id")
             if kind not in TIMELINE_KINDS or (origin not in scope and event["event_id"] != creation["event_id"]):
                 continue
@@ -441,9 +443,10 @@ class LotMovementLog:
                 item["incident"] = {"reason": INCIDENT_REASONS[event["reason"]],
                                     "reference": event["case_reference"]}
             visible.append(item)
-        return {"rows": visible, "page": page, "last_page": last_page, "count": len(rows), "root_id": root}
+        return {"rows": visible, "page": page, "last_page": last_page, "count": len(rows), "root_id": root,
+                "incidents_only": incidents_only}
 
-    def describe(self, lot_id, *, timeline_page=None):
+    def describe(self, lot_id, *, timeline_page=None, incidents_only=False):
         """One lot and its immutable creation evidence, without inventory fields."""
         lot_id = _lot_ref(lot_id)
         state = self.store._read()
@@ -469,7 +472,8 @@ class LotMovementLog:
             reconciliation["tolerance_percent"] = DEFAULT_TOLERANCE_BASIS_POINTS // 100
         return {
             "reconciliation": reconciliation,
-            "timeline": self._timeline(ledger, lot_id, upstream, creation, timeline_page) if timeline_page else None,
+            "timeline": self._timeline(ledger, lot_id, upstream, creation, timeline_page,
+                                       incidents_only=incidents_only) if timeline_page else None,
             "handoff": ledger["events"].get(row.get("handoff_id")),
             "returns": [
                 {"record": ledger["events"][ref],

@@ -221,6 +221,61 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         unrelated = self.client.get(self.endpoint, query_string={"lot": other, "timeline": 1})
         self.assertNotIn("RMA-004", unrelated.get_data(as_text=True))
 
+    def test_incident_filter_paginates_before_limiting_and_keeps_delivery_scope(self):
+        from datetime import datetime, timedelta, timezone
+        from uuid import uuid4
+
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        pallet, scrap, box, other = (objects.create({"name": name, "type": "item"}, "owner")["object_id"]
+                                    for name in ("Prüflos", "Schrott", "Prüfkiste", "Andere Lieferung"))
+        library = LibraryStore(app.config["DOCUMENT_ROOT"])
+        for lot in (pallet, other):
+            self.assertEqual(303, self.confirm(self.review(
+                {"operation": "receipt", "lot": lot, "ordered": "100", "delivered": "100"})).status_code)
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "split", "lot": pallet, "target_a": scrap, "weight_a": "60",
+             "target_b": box, "weight_b": ""})).status_code)
+        now = datetime.now(timezone.utc)
+        log = LotMovementLog(library)
+        for i in range(21):
+            log.confirm_incident(str(uuid4()), box, "missing_item", f"CASE-{i:02}", actor="owner",
+                                 at=now - timedelta(days=1, minutes=21-i))
+        log.confirm_incident(str(uuid4()), other, "damage", "CASE-FREMD", actor="owner", at=now)
+        before = library._read()
+        overview = BeautifulSoup(self.client.get(self.endpoint, query_string={"lot": box}).data, "html.parser")
+        link = overview.find("a", string="Prüfhinweise dieser Lieferung ansehen")["href"].split("#", 1)[0]
+        filtered_response = self.client.get(link)
+        self.assertIn("no-store", filtered_response.headers["Cache-Control"])
+        filtered = BeautifulSoup(filtered_response.data, "html.parser").select_one("#lot-chain-timeline")
+        self.assertEqual(20, len(filtered.select("tbody tr")))
+        self.assertEqual("Nur Prüfhinweise", filtered.select_one('[aria-current="true"]').text.strip())
+        self.assertIn("21 Prüfhinweise", filtered.text)
+        self.assertIn("CASE-20", filtered.text)
+        self.assertNotIn("CASE-00", filtered.text)
+        self.assertNotIn("CASE-FREMD", filtered.text)
+        self.assertNotIn("Teilung", filtered.text)
+        older = filtered.find("a", string="Ältere Ereignisse")["href"].split("#", 1)[0]
+        second = BeautifulSoup(self.client.get(older).data, "html.parser").select_one("#lot-chain-timeline")
+        self.assertEqual(1, len(second.select("tbody tr")))
+        self.assertIn("CASE-00", second.text)
+        self.assertIn("events=incidents", filtered.find("a", string="Prüflos")["href"])
+        all_link = second.find("a", string="Alle Ereignisse")["href"].split("#", 1)[0]
+        all_events = BeautifulSoup(self.client.get(all_link).data, "html.parser").select_one("#lot-chain-timeline")
+        self.assertIn("23 Ereignisse", all_events.text)
+        self.assertIn("Teilung", all_events.text)
+
+        empty = objects.create({"name": "Keine Hinweise", "type": "item"}, "owner")["object_id"]
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "receipt", "lot": empty, "ordered": "100", "delivered": "100"})).status_code)
+        empty_before = library._read()
+        html = self.client.get(self.endpoint, query_string={"lot": empty, "events": "incidents"})
+        self.assertIn("keine Prüfhinweise erfasst", html.get_data(as_text=True))
+        self.assertEqual(empty_before, library._read())
+        self.assertEqual(before["lot_provenance"]["events"], {
+            key: value for key, value in empty_before["lot_provenance"]["events"].items()
+            if value.get("lot_id") != empty})
+        self.assertEqual(302, app.test_client().get(link).status_code)
+
     def test_receipt_reconciliation_separates_supplier_and_warehouse_variance(self):
         objects = ObjectStore(app.config["DOCUMENT_ROOT"])
         pallet, scrap, rest = [objects.create({"name": name, "type": "item"}, "owner")["object_id"]

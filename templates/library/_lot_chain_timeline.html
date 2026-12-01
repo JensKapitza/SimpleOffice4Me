@@ -1,12 +1,24 @@
 <section id="lot-chain-timeline" class="border rounded p-3 mb-3" aria-labelledby="lot-timeline-title">
   <h3 id="lot-timeline-title" class="h6">Ereigniskette mit Teillosen</h3>
   {% set root = timeline_names.get(found.timeline.root_id) %}
+  {% set event_filter = 'incidents' if found.timeline.incidents_only else none %}
   <p>Die Kette beginnt beim Wareneingang und umfasst alle daraus entstandenen Teillose.
     {% if root and found.timeline.root_id != lot_id %}
-      Ursprung: <a href="{{ url_for('library.lot_movements', lot=found.timeline.root_id, timeline=1, _anchor='lot-chain-timeline') }}">{{ root.name }}</a> · {{ root.number }}.
+      Ursprung: <a href="{{ url_for('library.lot_movements', lot=found.timeline.root_id, timeline=1, events=event_filter, _anchor='lot-chain-timeline') }}">{{ root.name }}</a> · {{ root.number }}.
     {% endif %}
   </p>
-  <p>{{ found.timeline.count }} Ereignisse · neueste zuerst · Zeiten in UTC.</p>
+  <nav aria-label="Ansicht der Ereigniskette" class="d-flex flex-wrap gap-2 mb-2">
+    <a class="btn btn-sm {{ 'btn-primary' if not event_filter else 'btn-outline-primary' }}"
+       {% if not event_filter %}aria-current="true"{% endif %}
+       href="{{ url_for('library.lot_movements', lot=lot_id, timeline=1, _anchor='lot-chain-timeline') }}">Alle Ereignisse</a>
+    <a class="btn btn-sm {{ 'btn-primary' if event_filter else 'btn-outline-primary' }}"
+       {% if event_filter %}aria-current="true"{% endif %}
+       href="{{ url_for('library.lot_movements', lot=lot_id, timeline=1, events='incidents', _anchor='lot-chain-timeline') }}">Nur Prüfhinweise</a>
+  </nav>
+  <p>{{ found.timeline.count }} {{ 'Prüfhinweise' if event_filter else 'Ereignisse' }} · neueste zuerst · Zeiten in UTC.</p>
+  {% if event_filter and not found.timeline.rows %}
+    <p>Für diese Lieferung sind keine Prüfhinweise erfasst.</p>
+  {% else %}
   <div class="table-responsive">
     <table class="table table-sm">
       <caption class="visually-hidden">Zeitpunkt, Los, Vorgang und ausführende Person</caption>
@@ -16,7 +28,7 @@
           {% set item = timeline_names.get(event.lot_id) %}
           <tr data-event="{{ event.id }}">
             <td><time datetime="{{ event.at }}">{{ event.at[:10] }} {{ event.at[11:19] }}</time></td>
-            <td>{% if item %}<a href="{{ url_for('library.lot_movements', lot=event.lot_id, timeline=1, _anchor='lot-chain-timeline') }}">{{ item.name }}</a> · {{ item.number }}{% else %}Nicht verfügbar <code>{{ event.lot_id }}</code>{% endif %}</td>
+            <td>{% if item %}<a href="{{ url_for('library.lot_movements', lot=event.lot_id, timeline=1, events=event_filter, _anchor='lot-chain-timeline') }}">{{ item.name }}</a> · {{ item.number }}{% else %}Nicht verfügbar <code>{{ event.lot_id }}</code>{% endif %}</td>
             <td>{{ event.label }}
               {% if event.incident %} · {{ event.incident.reason }} (gemeldet, nicht bestätigt){% if event.incident.reference %} · {{ event.incident.reference }}{% endif %}{% endif %}
               {% if event.mass %} · {{ kg(event.mass.grams) }} ({{ labels[event.mass.provenance] }}){% endif %}
@@ -29,8 +41,9 @@
     </table>
   </div>
   <nav aria-label="Seiten der Ereigniskette" class="d-flex flex-wrap gap-2">
-    {% if found.timeline.page > 1 %}<a href="{{ url_for('library.lot_movements', lot=lot_id, timeline=found.timeline.page-1, _anchor='lot-chain-timeline') }}">Neuere Ereignisse</a>{% endif %}
+    {% if found.timeline.page > 1 %}<a href="{{ url_for('library.lot_movements', lot=lot_id, timeline=found.timeline.page-1, events=event_filter, _anchor='lot-chain-timeline') }}">Neuere Ereignisse</a>{% endif %}
     <span>Seite {{ found.timeline.page }} von {{ found.timeline.last_page }}</span>
-    {% if found.timeline.page < found.timeline.last_page %}<a href="{{ url_for('library.lot_movements', lot=lot_id, timeline=found.timeline.page+1, _anchor='lot-chain-timeline') }}">Ältere Ereignisse</a>{% endif %}
+    {% if found.timeline.page < found.timeline.last_page %}<a href="{{ url_for('library.lot_movements', lot=lot_id, timeline=found.timeline.page+1, events=event_filter, _anchor='lot-chain-timeline') }}">Ältere Ereignisse</a>{% endif %}
   </nav>
+  {% endif %}
 </section>
