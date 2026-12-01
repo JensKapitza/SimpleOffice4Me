@@ -15,7 +15,7 @@ function realm(scope, localStorage, rows = [{open: false}, {open: false}]) {
         elements: {namedItem: () => preference}, querySelector: () => status,
         addEventListener: (name, fn) => { form.submit = fn; },
     };
-    const table = {dataset: {recordView: scope}, querySelector: () => form,
+    const table = {dataset: {recordView: scope}, querySelector: (selector) => selector === "[data-record-default-form]" ? form : null,
         querySelectorAll: () => rows};
     const context = {localStorage, document: {querySelectorAll: () => [table]}};
     vm.runInNewContext(script, context);
@@ -93,4 +93,56 @@ test("preset opens remote detail shells without fetch; click or manual reopen lo
     rows[0].toggle();
     assert.deepEqual(loaded, [0, 1, 0]);
     assert.ok(realm("invoices.fixture", storage, [remoteRow()]).rows.every(row => !row.open));
+});
+
+test("expanded field preferences are isolated per view and account and can be reset", () => {
+    const saved = new Map();
+    function make(scope, storage = {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value)}) {
+        const name = ['location', 'identifier', 'description'];
+        const inputs = name.map(value => ({value, checked: true, defaultChecked: true}));
+        const fields = name.map(recordField => ({hidden: false, dataset: {recordField}}));
+        const group = {hidden: false, querySelectorAll: () => fields.slice(1)};
+        const status = {textContent: ""};
+        const reset = {addEventListener: (_, listener) => { reset.click = listener; }};
+        const form = {
+            dataset: {saved: "stored", unsaved: "not stored"},
+            querySelectorAll: () => inputs,
+            querySelector: selector => selector === "[role=status]" ? status : reset,
+            addEventListener: (_, listener) => { form.submit = listener; },
+        };
+        const panel = {hidden: true, querySelector: () => form};
+        const context = {localStorage: storage, document: {querySelectorAll: () => []}};
+        vm.runInNewContext(script, context);
+        context.configureRecordFields({
+            dataset: {recordView: scope}, querySelector: () => panel,
+            querySelectorAll: selector => selector === "[data-record-field]" ? fields : [group],
+        });
+        return {panel, fields, group, status, reset,
+            set(values) {
+                for (const input of inputs) input.checked = values.includes(input.value);
+                form.submit({preventDefault() {}});
+            },
+            visible: () => fields.filter(field => !field.hidden).map(field => field.dataset.recordField),
+        };
+    }
+    const hardware = make("objects.jens");
+    const software = make("software.jens");
+    assert.equal(hardware.panel.hidden, false);
+    hardware.set(["location"]);
+    software.set(["identifier", "description"]);
+    assert.equal(hardware.group.hidden, true);
+    assert.deepEqual(make("objects.jens").visible(), ["location"]);
+    assert.deepEqual(make("software.jens").visible(), ["identifier", "description"]);
+    assert.deepEqual(make("objects.other").visible(), ["location", "identifier", "description"]);
+    assert.deepEqual(make("objects.bad", {getItem: () => '["unsupported"]'}).visible(),
+                     ["location", "identifier", "description"]);
+    hardware.set([]);
+    assert.deepEqual(make("objects.jens").visible(), []);
+    hardware.reset.click();
+    assert.deepEqual(make("objects.jens").visible(), ["location", "identifier", "description"]);
+    const blocked = () => { throw new Error("blocked"); };
+    const ephemeral = make("software.jens", {getItem: blocked, setItem: blocked});
+    ephemeral.set(["identifier"]);
+    assert.deepEqual(ephemeral.visible(), ["identifier"]);
+    assert.equal(ephemeral.status.textContent, "not stored");
 });

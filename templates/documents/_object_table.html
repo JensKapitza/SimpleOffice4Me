@@ -5,6 +5,24 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <section data-record-view="{{ 'software' if software_view else 'objects' }}.{{ g.user.username }}">
 {{ record_mode('object-table-default-detail', en, lazy=not software_view) }}
+<details hidden data-record-fields-panel class="border rounded p-3 mb-3">
+  <summary>{{ 'Fields in the expanded row' if en else 'Felder in der aufgeklappten Zeile' }}</summary>
+  <form method="get" data-record-fields-form
+        data-saved="{{ 'Saved for this view in this browser.' if en else 'Für diese Ansicht in diesem Browser gespeichert.' }}"
+        data-unsaved="{{ 'Applied but this browser cannot save the setting.' if en else 'Angewendet, aber in diesem Browser nicht speicherbar.' }}">
+    <fieldset class="mt-2">
+      <legend class="h6">{{ 'Show these details' if en else 'Diese Details anzeigen' }}</legend>
+      {% for key, label in [('status', ('Status' if en else 'Zustand')), ('location', ('Location' if en else 'Ort')), ('identifier', ('Identifier' if en else 'Kennung')), ('description', ('Description' if en else 'Beschreibung')), ('tags', 'Tags')] %}
+      <label class="d-inline-block me-3 mb-2"><input type="checkbox" name="detail_field" value="{{ key }}" checked> {{ label }}</label>
+      {% endfor %}
+    </fieldset>
+    <div class="d-flex flex-wrap gap-2 mb-1">
+      <button type="submit" class="btn btn-sm btn-outline-primary">{{ 'Save fields' if en else 'Felder speichern' }}</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-record-fields-reset>{{ 'Restore defaults' if en else 'Standard wiederherstellen' }}</button>
+    </div>
+    <p role="status" class="mb-0"></p>
+  </form>
+</details>
 <form aria-label="{{ 'Filter object table' if en else 'Objekttabelle filtern' }}" method="get" class="border rounded p-3 mb-3">
   <input type="hidden" name="view" value="table">
   {% if software_view %}<input type="hidden" name="asset" value="software">{% endif %}
@@ -62,13 +80,14 @@
 {% call(item) table(table_visible_columns, objects, ('Objects' if en else 'Objekte'), ('No objects found.' if en else 'Keine Objekte gefunden.')) %}
   {% call disclosure(item.name) %}
       <p class="mb-1">{{ ('Record' if en else 'Datensatz') }} #{{ item.display_id }} · {{ item.type }}</p>
-      <p class="mb-1">{{ ('Status' if en else 'Zustand') }}: {{ item.status or '–' }} · {{ ('Location' if en else 'Ort') }}: {{ item.location or '–' }}</p>
+      <p class="mb-1" data-record-field="status">{{ 'Status' if en else 'Zustand' }}: {{ item.status or '–' }}</p>
+      <p class="mb-1" data-record-field="location">{{ 'Location' if en else 'Ort' }}: {{ item.location or '–' }}</p>
       {% if item.description or item.tags or item.identifier %}
-      <details class="mb-1 record-table-disclosure" data-record-level>
+      <details class="mb-1 record-table-disclosure" data-record-level data-record-fields-group>
         <summary>{{ 'Properties' if en else 'Eigenschaften' }}</summary>
-        {% if item.identifier %}<p class="mb-1">{{ 'Identifier' if en else 'Kennung' }}: {{ item.identifier }}</p>{% endif %}
-        {% if item.description %}<p class="mb-1">{{ item.description }}</p>{% endif %}
-        {% if item.tags %}<p class="mb-1">Tags: {{ item.tags|join(', ') }}</p>{% endif %}
+        {% if item.identifier %}<p class="mb-1" data-record-field="identifier">{{ 'Identifier' if en else 'Kennung' }}: {{ item.identifier }}</p>{% endif %}
+        {% if item.description %}<p class="mb-1" data-record-field="description">{{ item.description }}</p>{% endif %}
+        {% if item.tags %}<p class="mb-1" data-record-field="tags">Tags: {{ item.tags|join(', ') }}</p>{% endif %}
       </details>
       {% endif %}
       {% if not software_view and not item.quantity %}

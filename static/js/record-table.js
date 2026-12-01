@@ -25,6 +25,7 @@ for (const table of document.querySelectorAll("[data-record-view]")) {
         // A blocked storage backend must not disable native row disclosure.
     }
     form.hidden = false;
+    configureRecordFields(table);
     form.addEventListener("submit", (event) => {
         event.preventDefault();
         const value = preference.value === "detail" ? "detail" : "simple";
@@ -36,6 +37,52 @@ for (const table of document.querySelectorAll("[data-record-view]")) {
             status.textContent = form.dataset.unsaved;
         }
     });
+}
+
+function configureRecordFields(table) {
+    const panel = table.querySelector("[data-record-fields-panel]");
+    if (!panel) return;
+    const form = panel.querySelector("[data-record-fields-form]");
+    const inputs = Array.from(form.querySelectorAll('input[name="detail_field"]'));
+    const status = form.querySelector("[role=status]");
+    const key = "simpleoffice.record-table.fields.v1." + table.dataset.recordView;
+    const defaults = inputs.filter(input => input.defaultChecked).map(input => input.value);
+
+    function apply(fields) {
+        const chosen = new Set(fields);
+        for (const input of inputs) input.checked = chosen.has(input.value);
+        for (const field of table.querySelectorAll("[data-record-field]")) {
+            field.hidden = !chosen.has(field.dataset.recordField);
+        }
+        for (const group of table.querySelectorAll("[data-record-fields-group]")) {
+            group.hidden = Array.from(group.querySelectorAll("[data-record-field]")).every(field => field.hidden);
+        }
+    }
+
+    function save(fields) {
+        apply(fields);
+        try {
+            localStorage.setItem(key, JSON.stringify(fields));
+            status.textContent = form.dataset.saved;
+        } catch {
+            status.textContent = form.dataset.unsaved;
+        }
+    }
+
+    try {
+        const stored = JSON.parse(localStorage.getItem(key));
+        if (Array.isArray(stored) && stored.every(value => inputs.some(input => input.value === value))) {
+            apply(stored);
+        }
+    } catch {
+        // Invalid or unavailable preferences leave the rendered default intact.
+    }
+    form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        save(inputs.filter(input => input.checked).map(input => input.value));
+    });
+    form.querySelector("[data-record-fields-reset]").addEventListener("click", () => save(defaults));
+    panel.hidden = false;
 }
 
 // The saved detail level may open many rows. Opening them as a preset never

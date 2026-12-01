@@ -169,6 +169,47 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
             finally:
                 browser.close()
 
+    def test_stock_and_software_remember_independent_expanded_fields(self):
+        if sync_playwright is None:
+            self.fail("Work inventory gate requires Playwright")
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        objects.create({"type": "PC", "name": "Office fixture", "location": "Shelf P", "identifier": "PC-001"}, "owner")
+        objects.create({"type": "Software", "name": "Editor fixture", "location": "Rack S", "identifier": "APP-01"}, "owner")
+        stock = "/documents/objects?view=table&q=Office"
+        software = "/documents/objects?view=table&asset=software&q=Editor"
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 900}, service_workers="block")
+                page.goto(origin + "/auth/login")
+                user = page.locator('input[name="username"]')
+                user.fill("owner")
+                page.locator('input[name="password"]').fill("test-only-api-password")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator("form").filter(has=user).locator('button[type="submit"]').click()
+                for key in ("objects.owner", "software.owner"):
+                    page.evaluate("(key) => localStorage.setItem('simpleoffice.record-table.detail.v1.' + key, 'detail')", key)
+                for path, retained, hidden in ((stock, "location", "identifier"), (software, "identifier", "location")):
+                    page.goto(origin + path)
+                    panel = page.locator("[data-record-fields-panel]")
+                    panel.locator("summary").click()
+                    panel.locator(f'input[value="{hidden}"]').uncheck()
+                    panel.locator('button[type="submit"]').click()
+                    expect(page.locator(f'[data-record-field="{retained}"]')).to_be_visible()
+                    expect(page.locator(f'[data-record-field="{hidden}"]')).to_be_hidden()
+                    page.reload()
+                    expect(page.locator(f'[data-record-field="{retained}"]')).to_be_visible()
+                    expect(page.locator(f'[data-record-field="{hidden}"]')).to_be_hidden()
+                page.goto(origin + stock)
+                expect(page.locator('[data-record-field="identifier"]')).to_be_hidden()
+                page.locator("[data-record-fields-panel] summary").click()
+                page.locator("[data-record-fields-reset]").click()
+                expect(page.locator('[data-record-field="identifier"]')).to_be_visible()
+                page.goto(origin + software)
+                expect(page.locator('[data-record-field="location"]')).to_be_hidden()
+            finally:
+                browser.close()
+
     def test_scanning_shared_location_requires_explicit_choice_then_clears_old_selection(self):
         if sync_playwright is None:
             self.fail("Work inventory gate requires Playwright")
