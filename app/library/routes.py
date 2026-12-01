@@ -47,7 +47,7 @@ def protect_export_and_ocr_responses(response):
         "library.export_books_calibre",
         "library.optimize_ocr_image", "library.analyze_ocr_upload", "library.print_book_labels",
         "library.export_book_labels_pdf", "library.import_books_calibre",
-        "library.import_books_ris", "library.import_books_bibtex",
+        "library.import_books_ris", "library.import_books_bibtex", "library.import_books_csv",
         "library.create_book_copy", "library.create_book_edition", "library.book_copies",
         "library.scan_session", "library.assign_book",
     }:
@@ -226,7 +226,8 @@ def _books_with_assignments(
             continue
         haystack = " ".join((
             str(item.get("display_id", "")), str(item.get("name", "")), str(item.get("identifier", "")),
-            authors, genres, location_path, str(location.get("code", "")),
+            authors, genres, location_path, str(location.get("code") or fields.get("library_location_code", "")),
+            str(fields.get("handwritten_title", "")),
         )).casefold()
         if needle and needle not in haystack:
             continue
