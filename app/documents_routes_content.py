@@ -6,7 +6,7 @@ from flask import current_app
 
 from . import access_hand_staging
 from .documents_core import *  # noqa: F401,F403
-from .object_evidence_navigation import lot_evidence_context, object_document_target
+from .object_evidence_navigation import attached_object_documents, lot_evidence_context, object_document_target
 from .preview_service import AUDIO_SUFFIXES, IMAGE_SUFFIXES, VIDEO_SUFFIXES, media_mimetype
 from .v2.contracts import LogicalObjectId
 
@@ -384,12 +384,7 @@ def object_detail(object_id: str):
     except ValueError as exc:
         flash(str(exc))
         return redirect(url_for("documents.objects"))
-    attached = []
-    for document_id in item.get("document_ids", []):
-        try:
-            attached.append(_store().get_document(document_id))
-        except ValueError:
-            attached.append({"document_id": document_id, "last_path": "[Dokument fehlt]"})
+    attached = attached_object_documents(_store(), item.get("document_ids", []))
     document_query = request.args.get("document_query", "").strip()
     matches = _store().search(document_query, limit=20) if document_query else []
     return render_template(
