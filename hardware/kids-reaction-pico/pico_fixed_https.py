@@ -89,6 +89,11 @@ def perform(target, *, clock_ready, monotonic_ms, ticks_diff, socket_module, ssl
         # negotiated versions are determined by the firmware's mbedTLS build.
         if hasattr(ssl_module, "TLSVersion") and hasattr(context, "minimum_version"):
             context.minimum_version = ssl_module.TLSVersion.TLSv1_2
+        try:
+            context.options |= ssl_module.OP_NO_TLSv1 | ssl_module.OP_NO_TLSv1_1
+        except AttributeError:
+            # MicroPython's ssl API may expose only the firmware protocol set.
+            pass
         context.verify_mode = ssl_module.CERT_REQUIRED
         context.load_verify_locations(cadata=ca_der)
         raw = socket_module.socket(socket_module.AF_INET, socket_module.SOCK_STREAM)

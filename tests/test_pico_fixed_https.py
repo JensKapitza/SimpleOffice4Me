@@ -57,6 +57,7 @@ class FixedHttpsTests(unittest.TestCase):
         server = HTTPServer(("127.0.0.1", 0), Receiver)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.options |= ssl.OP_NO_TLSv1 | ssl.OP_NO_TLSv1_1
         context.load_cert_chain(self.cert, self.key)
         server.socket = context.wrap_socket(server.socket, server_side=True)
         worker = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
