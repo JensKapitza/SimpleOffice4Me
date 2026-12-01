@@ -1,6 +1,7 @@
 """Authenticated review and confirmation using the original inventory state."""
 from app import app
 from app.library.store import LibraryStore
+from app.object_store import ObjectStore
 from bs4 import BeautifulSoup
 from tests.http_api_fixture import PublicHttpTestCase
 
@@ -87,6 +88,36 @@ class LocationCodeHttpTests(PublicHttpTestCase):
         self.assertEqual(409, inactive.status_code)
         self.assertEqual({"code": "OLD-123", "found": False, "status": "inactive", "choices": []}, inactive.get_json())
         self.assertEqual(old, self.client.get(endpoint, query_string={"code": old}).get_json()["location"]["location_id"])
+
+    def test_shared_location_choice_is_required_and_only_the_exact_book_is_assigned(self):
+        target = self.target["location_id"]
+        old = self.original["location_id"]
+        self.assertEqual(303, self.confirm(self.token(self.review("add", target))).status_code)
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        first = store.create({"name": "Atlas", "type": "book", "identifier": "SCANNED-ATLAS-1"}, "owner")
+        second = store.create({"name": "Atlas", "type": "book", "identifier": "SCANNED-ATLAS-2"}, "owner")
+        self.store.assign(second["object_id"], old, "owner")
+        before = self.store._read()
+        choices = self.client.get("/library/locations/resolve", query_string={"code": "OLD-123"})
+        self.assertEqual(409, choices.status_code)
+        self.assertEqual({old, target}, {row["location_id"] for row in choices.json["choices"]})
+        self.assertEqual(before, self.store._read(), "Reading location choices must not book stock")
+        headers = self._csrf_headers(self.client, "/library")
+        start = self.client.post("/library/scan-session", headers=headers,
+                                 data={"action": "start", "location_id": target})
+        self.assertEqual(200, start.status_code)
+        request = {"book_code": "SCANNED-ATLAS-1", "scan_id": "optical-one",
+                   "scan_session_id": start.json["session"]["session_id"]}
+        wrong = self.client.post("/library/assign", headers=headers, data={**request, "location_id": old})
+        self.assertEqual(409, wrong.status_code)
+        self.assertIsNone(self.store.assignment(first["object_id"]))
+        after = self.client.post("/library/assign", headers=headers, data={**request, "location_id": target})
+        self.assertEqual(200, after.status_code)
+        self.assertEqual(target, self.store.assignment(first["object_id"])["location_id"])
+        self.assertEqual(old, self.store.assignment(second["object_id"])["location_id"])
+        repeated = self.client.post("/library/assign", headers=headers, data={**request, "location_id": target})
+        self.assertTrue(repeated.json["replayed"])
+        self.assertEqual(1, repeated.json["scan_session"]["assigned"])
 
     def test_non_admin_and_stale_review_do_not_change_store(self):
         self._register(self.client, "viewer")
