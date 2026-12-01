@@ -47,6 +47,10 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
     except ValueError:
         abort(404)
     service = _costs()
+    invoice_positions = {}
+    for line in evidence:
+        if line["status"] == "verified":
+            invoice_positions.setdefault(line["document_id"], []).append(line)
     cost_rows, proceeds_rows, documents = [], [], []
     for row in service.for_lot(lot_id):
         if row["status"] != "confirmed":
@@ -59,7 +63,9 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
         rows.append({"status": "confirmed", "amount": row["booking"].value(), "at": effective["at"],
                           "actor": effective["actor"], "category": EVIDENCE_LABELS[effective["category"]],
                           "bucket": effective["category"],
-                          "history": history, "document": _document_label(row["source"])})
+                          "history": history, "document": _document_label(row["source"]),
+                          "invoice_positions": invoice_positions.get(record["document_id"], ())
+                          if effective["category"] == RECYCLER_PROCEEDS else ()})
     if not review:
         for document_id in islice(lot.get("document_ids", ()), 80):
             try:

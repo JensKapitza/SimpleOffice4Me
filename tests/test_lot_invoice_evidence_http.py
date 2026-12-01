@@ -18,10 +18,11 @@ from tests.http_api_fixture import PublicHttpTestCase
 
 
 class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
-    def invoice(self, root, contact_id, number, lot, *, currency="EUR", status="open", freeze=True):
+    def invoice(self, root, contact_id, number, lot, *, currency="EUR", status="open", freeze=True,
+                document_id="test-invoice-document"):
         invoice_id = uuid4().hex
         row = {"invoice_id": invoice_id, "invoice_number": number, "contact_id": contact_id,
-               "status": status, "currency": currency, "document_id": "test-invoice-document",
+               "status": status, "currency": currency, "document_id": document_id,
                "issue_date": "2026-11-30", "totals": {"gross": "142.80"},
                "credit_notes": [{"gross": "10.00"}],
                "lines": [{"line_id": 1, "object_id": lot, "net_total": "120.00"},
@@ -131,6 +132,49 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         self._login(viewer, "viewer-lot-report")
         self.assertEqual(403, viewer.get(prefix + lot).status_code)
 
+
+    def test_only_exact_verified_visible_invoice_positions_overlap_recycler_evidence(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        contacts, objects, catalog = ContactStore(root), ObjectStore(root), DocumentStore(root)
+        lot = objects.create({"type": "item", "name": "Kiste"}, "owner")["object_id"]
+        other = objects.create({"type": "item", "name": "Andere Kiste"}, "owner")["object_id"]
+        visible = contacts.upsert({"display_name": "Berechtigter Kontakt"}, "owner")["contact_id"]
+        hidden = contacts.upsert({"display_name": "Privater Kontakt"}, "other")["contact_id"]
+        matching = catalog.create_document_at("Kontrollbeleg.txt", b"fixture", "owner")["document_id"]
+        independent = catalog.create_document_at("Anderer Beleg.txt", b"other fixture", "owner")["document_id"]
+        self.invoice(root, visible, "SICHTBARE-POSITION", lot, document_id=matching)
+        self.invoice(root, visible, "ANDERE-KISTE", other, document_id=matching)
+        self.invoice(root, visible, "NICHT-FINAL", lot, status="draft", document_id=matching)
+        self.invoice(root, visible, "NICHT-GEPRUEFT", lot, freeze=False, document_id=matching)
+        self.invoice(root, hidden, "NICHT-BERECHTIGT", lot, document_id=matching)
+        path = "/library/lots/evidence/" + lot
+        for document, amount in ((matching, "85,00"), (independent, "120,00")):
+            objects.attach_document(lot, document, "owner")
+            headers = self._csrf_headers(self.client, path)
+            preview = self.client.post(path + "/cost/review", headers=headers, data={
+                "category": "recycler_proceeds", "document": document, "amount": amount, "whole": "yes"})
+            self.assertEqual(200, preview.status_code)
+            token = BeautifulSoup(preview.data, "html.parser").select_one('input[name="confirmation"]')["value"]
+            self.assertEqual(303, self.client.post(path + "/cost/confirm", headers=headers,
+                                                   data={"confirmation": token}).status_code)
+        page = BeautifulSoup(self.client.get(path).data, "html.parser")
+        overlaps = page.select("[data-proceeds-invoice-overlap]")
+        self.assertEqual(1, len(overlaps))
+        overlap = overlaps[0]
+        self.assertIn("Kontrollbeleg.txt", overlap.parent.text)
+        self.assertNotIn("Anderer Beleg.txt", overlap.parent.text)
+        self.assertIn("SICHTBARE-POSITION · Position 1 · 120,00", overlap.text)
+        self.assertIn("Gleicher Beleg bedeutet nicht gleicher Betrag", overlap.text)
+        for label in ("ANDERE-KISTE", "NICHT-FINAL", "NICHT-GEPRUEFT", "NICHT-BERECHTIGT", "95,00"):
+            self.assertNotIn(label, overlap.text)
+        self.assertIn("205,00", page.select_one("#lot-recycler-proceeds").text)
+        self.assertIn("120,00", page.select_one("#lot-invoiced").text)
+        self.assertIn("Nicht verfügbar", page.select_one("#lot-covered-balance").text)
+        self.assertIn("Offen", page.select_one("#lot-margin").text)
+        objects.detach_document(lot, matching, "owner")
+        lost = BeautifulSoup(self.client.get(path).data, "html.parser")
+        self.assertFalse(lost.select("[data-proceeds-invoice-overlap]"))
+        self.assertNotIn("Kontrollbeleg.txt", lost.text)
 
     def test_existing_document_cost_is_reviewed_once_and_excluded_after_detach(self):
         root = Path(app.config["DOCUMENT_ROOT"])

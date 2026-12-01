@@ -87,6 +87,7 @@ def lot_invoice_evidence(root, lot_id, actor, labor_rows, *, invoice_rows=None):
                                     component=Component.REVENUE, amount=amount))
             evidence.append({
                 "status": "verified", "number": snapshot["invoice_number"], "line": line_id,
+                "document_id": row["document_id"],
                 "date": snapshot["issue_date"], "net": amount, "unassigned_adjustments": bool(
                     row.get("credit_notes") or row.get("write_offs")
                     or row.get("status") in {"credited", "written_off"}

@@ -8,6 +8,15 @@
     {% for row in rows %}
       {% if row.status == 'confirmed' %}
         <li>{{ row.category }} · {{ euros(row.amount) }} · {{ row.document }} · von {{ row.actor }} am <time datetime="{{ row.at }}">{{ row.at[:10] }}</time>
+          {% if row.invoice_positions %}
+            <details class="mt-1" data-proceeds-invoice-overlap>
+              <summary>Derselbe Beleg ist auch einer Rechnung zugeordnet</summary>
+              <p>Nur geprüfte, für dieses Los sichtbare Positionen. Gleicher Beleg bedeutet nicht gleicher Betrag.</p>
+              <ul>{% for line in row.invoice_positions %}
+                <li>{{ line.number }} · Position {{ line.line }} · {{ euros(line.net) }} netto</li>
+              {% endfor %}</ul>
+            </details>
+          {% endif %}
           {% if row.history|length > 1 %}
             <details><summary>Ursprünglicher Eintrag und Korrekturen</summary>
               <ol>{% for entry in row.history %}
