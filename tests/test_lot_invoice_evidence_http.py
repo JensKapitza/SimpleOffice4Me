@@ -31,6 +31,41 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
             row["einvoice_snapshot"] = write_snapshot(root, invoice_id, build_snapshot(row))
         atomic_json_write(_invoice_store_path(root, invoice_id), row)
 
+    def test_report_links_exact_object_and_returns_after_document_attachment(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        objects = ObjectStore(root)
+        lot = objects.create({"name": "Palette A", "type": "item"}, "owner")["object_id"]
+        other_lot = objects.create({"name": "Palette A", "type": "item"}, "owner")["object_id"]
+        doc = DocumentStore(root).create_document_at("Synthetic recycler receipt.txt", b"fixture", "owner")["document_id"]
+        report = f"/library/lots/evidence/{lot}"
+        report_html = BeautifulSoup(self.client.get(report).data, "html.parser")
+        link = report_html.select_one("#link-object-evidence")["href"]
+        self.assertEqual(f"/documents/objects/{lot}?lot_evidence=1#object-documents", link)
+        page = BeautifulSoup(self.client.get(link.split("#")[0]).data, "html.parser")
+        self.assertEqual(report + "#lot-costs", page.select_one("#return-lot-evidence")["href"])
+        self.assertEqual("1", page.select_one('#object-documents input[name="lot_evidence"]')["value"])
+        search = f"/documents/objects/{lot}?lot_evidence=1&document_query=Synthetic%20recycler"
+        hit = BeautifulSoup(self.client.get(search).data, "html.parser")
+        form = hit.select_one(f'#object-documents input[name="document_id"][value="{doc}"]').find_parent("form")
+        self.assertEqual(f"/documents/objects/{lot}/documents?lot_evidence=1", form["action"])
+        csrf = self._csrf_headers(self.client, search)
+        linked = self.client.post(form["action"], headers=csrf, data={"document_id": doc})
+        self.assertEqual(302, linked.status_code)
+        self.assertEqual(link, linked.headers["Location"])
+        self.assertEqual([doc], objects.object(lot)["document_ids"])
+        self.assertFalse(objects.object(other_lot)["document_ids"])
+        post = BeautifulSoup(self.client.get(report).data, "html.parser")
+        self.assertIsNotNone(post.select_one(f'#lot-cost-document option[value="{doc}"]'))
+        self.assertIsNone(post.select_one("#lot-costs-total"))
+        self.assertIsNone(post.select_one("#lot-recycler-proceeds"))
+        self.assertIn("Offen", post.select_one("#lot-margin").text)
+        self._register(self.client, "other")
+        limited = app.test_client()
+        self._login(limited, "other")
+        self.assertEqual(403, limited.get(report).status_code)
+        self.assertIsNone(BeautifulSoup(limited.get(link.split("#")[0]).data,
+                                        "html.parser").select_one("#return-lot-evidence"))
+
     def test_exact_frozen_line_and_labor_never_become_final_margin(self):
         root = Path(app.config["DOCUMENT_ROOT"])
         contacts, objects = ContactStore(root), ObjectStore(root)

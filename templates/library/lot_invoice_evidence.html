@@ -77,6 +77,7 @@
     <h2 class="h5" id="lot-costs-title">Verknüpfte Kosten- und Erlösbelege</h2>
     <h3 class="h6">Einkaufs- und Verwertungskosten</h3>
     <p>Zuordnungen gelten nur für dieses Inventarobjekt. Sie lösen keine Zahlung aus und ändern keine Rechnung.</p>
+    {% if not review %}<p><a id="link-object-evidence" class="btn btn-outline-secondary" href="{{ url_for('documents.object_detail', object_id=lot.object_id, lot_evidence=1, _anchor='object-documents') }}">Dokument am Inventarobjekt verbinden</a></p>{% endif %}
     {% if known_costs is not none %}<p><strong>Summe der verfügbaren Kostennachweise: <span id="lot-costs-total">{{ euros(known_costs) }}</span></strong></p>{% endif %}
     {{ evidence_rows(costs, 'Noch keine Kostennachweise zugeordnet.') }}
     <h3 class="h6">Erlöse laut Verwerterabrechnung</h3>
@@ -112,7 +113,7 @@
         {% if known_costs is not none or proceeds_total is not none %}<button type="submit" name="operation" value="correction" class="btn btn-outline-secondary">Bestehende Zuordnung korrigieren</button>{% endif %}
       </form>
     {% else %}
-      <p>Verknüpfe den Beleg zuerst am vorhandenen <a href="{{ url_for('inventory.item_detail', object_id=lot.object_id) }}">Inventarobjekt</a>.</p>
+      <p>Noch kein verwendbarer Beleg. Verbinde zuerst ein vorhandenes Dokument am Inventarobjekt.</p>
     {% endif %}
   </section>
   <a href="{{ url_for('library.lot_labor', lot=lot.object_id) }}">Zurück zum Zeitverlauf</a>

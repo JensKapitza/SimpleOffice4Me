@@ -6,6 +6,7 @@ from flask import current_app
 
 from . import access_hand_staging
 from .documents_core import *  # noqa: F401,F403
+from .object_evidence_navigation import lot_evidence_context, object_document_target
 from .preview_service import AUDIO_SUFFIXES, IMAGE_SUFFIXES, VIDEO_SUFFIXES, media_mimetype
 from .v2.contracts import LogicalObjectId
 
@@ -397,6 +398,7 @@ def object_detail(object_id: str):
         attached=attached,
         matches=[match for match in matches if match["document_id"] not in item.get("document_ids", [])],
         document_query=document_query,
+        lot_evidence=lot_evidence_context(),
     )
 
 
@@ -410,7 +412,7 @@ def attach_object_document(object_id: str):
         flash("Dokument wurde mit dem Objekt verbunden.")
     except ValueError as exc:
         flash(str(exc))
-    return redirect(url_for("documents.object_detail", object_id=object_id))
+    return redirect(object_document_target(object_id))
 
 
 @bp.post("/objects/<object_id>/documents/<document_id>/remove")
@@ -421,7 +423,7 @@ def detach_object_document(object_id: str, document_id: str):
         flash("Dokumentverknüpfung wurde entfernt; die Datei blieb unverändert.")
     except ValueError as exc:
         flash(str(exc))
-    return redirect(url_for("documents.object_detail", object_id=object_id))
+    return redirect(object_document_target(object_id))
 
 
 @bp.post("/objects/<object_id>/notes")
