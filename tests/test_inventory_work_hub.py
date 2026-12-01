@@ -63,6 +63,24 @@ class InventoryWorkHubTests(PublicHttpTestCase):
         self.assertIn(f'href="{OBJECTS}/{item["object_id"]}"', html)
         self.assertEqual(302, app.test_client().get(OBJECTS, query_string=params).status_code)
 
+    def test_location_filter_uses_the_entire_path_without_matching_a_shared_prefix(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        shared = ("Werkstatt " + "A" * 52 + " / Regal " + "B" * 51 + " / Kiste")
+        one = shared + " Links"
+        two = shared + " Rechts"
+        self.assertGreater(len(shared), 120)
+        left = store.create({"name": "Linke Kiste", "type": "shelf", "location": one}, "owner")
+        right = store.create({"name": "Rechte Kiste", "type": "shelf", "location": two}, "owner")
+        prefix = store.create({"name": "Kürzerer Altpfad", "type": "shelf", "location": one[:120]}, "owner")
+        for path, match, excluded in ((one, left, (right, prefix)), (two, right, (left, prefix))):
+            response = self.client.get(OBJECTS, query_string={"view": "table", "location": path})
+            self.assertEqual(200, response.status_code)
+            html = response.get_data(as_text=True)
+            self.assertIn(f'<option value="{path}" selected>', html)
+            self.assertIn(f'href="{OBJECTS}/{match["object_id"]}"', html)
+            for record in excluded:
+                self.assertNotIn(f'href="{OBJECTS}/{record["object_id"]}"', html)
+
     def test_table_property_is_opt_in_and_can_sort_or_filter_as_number(self):
         store = ObjectStore(app.config["DOCUMENT_ROOT"])
         for name, value in (("Alpha", "10"), ("Bravo", "2,5"), ("Charlie", ""), ("Delta", "unknown")):

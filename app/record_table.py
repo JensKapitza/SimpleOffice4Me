@@ -13,14 +13,17 @@ def select_records(records, args, columns, *, default_sort, filters=()):
     def normalized(record, key):
         return str(record.get(key) or "").strip().casefold()
 
-    selected = {key: args.get(key, "").strip()[:120] for key in filters}
+    # Compare exactly what the dropdown submits. Truncating a stored path
+    # can select a different item whose path is the same shortened prefix.
+    selected = {key: args.get(key, "").strip() for key in filters}
+    requested = {key: value.casefold() for key, value in selected.items() if value}
     options = {
         key: sorted({str(row.get(key) or "").strip() for row in records} - {""}, key=str.casefold)
         for key in filters
     }
     filtered = [
         row for row in records
-        if all(not value or normalized(row, key) == value.casefold() for key, value in selected.items())
+        if all(normalized(row, key) == value for key, value in requested.items())
     ]
     filtered.sort(key=lambda row: normalized(row, default_sort))
     filtered.sort(key=lambda row: normalized(row, sort), reverse=descending)
