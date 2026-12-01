@@ -8,6 +8,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -26,6 +27,53 @@ MAX_READ_ALOUD_TEXT_SECTION_CHARS = 1200
 MAX_PDF_STDOUT_BYTES = 256 * 1024
 _PDF_TIMEOUT_SECONDS = 6
 _PDF_STAGE_SECONDS = 10
+_PDF_PARSER_ENV_KEYS = (
+    "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "LC_ALL",
+    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH",
+)
+_PYTHON_PDF_PAGE_SCRIPT = r"""
+import sys
+
+try:
+    import resource
+except ImportError:
+    pass
+else:
+    try:
+        memory_limit = 512 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (memory_limit, memory_limit))
+    except (AttributeError, OSError, ValueError):
+        pass
+    try:
+        resource.setrlimit(resource.RLIMIT_CPU, (5, 5))
+    except (AttributeError, OSError, ValueError):
+        pass
+
+from pypdf import PdfReader
+
+limit = int(sys.argv[1])
+page_number = int(sys.argv[2])
+reader = PdfReader(sys.stdin.buffer, strict=True)
+if reader.is_encrypted or not 1 <= page_number <= min(10_000, len(reader.pages)):
+    sys.stdout.buffer.write(b"\x00")
+    raise SystemExit(0)
+
+output = sys.stdout.buffer
+output.write(b"\x01")
+written = 0
+
+def collect(text, *_args):
+    global written
+    encoded = text.encode("utf-8", errors="replace")
+    if written + len(encoded) > limit:
+        output.write(b"x" * (limit + 2))
+        output.flush()
+        raise SystemExit(2)
+    output.write(encoded)
+    written += len(encoded)
+
+reader.pages[page_number - 1].extract_text(visitor_text=collect)
+"""
 
 
 class _VerifiedCopyTarget:
@@ -142,14 +190,20 @@ def plain_text_sections(payload: bytes) -> list[str]:
 
 
 def bounded_tool_output(
-    command: list[str], *, payload: bytes | None = None, max_output: int, timeout: float,
+    command: list[str], *, payload: bytes | None = None, input_path: Path | None = None,
+    max_output: int, timeout: float,
     unavailable_code: str, failure_code: str, timeout_code: str, failure_status: int = 422,
     overflow_code: str = "too_much_text", env: dict[str, str] | None = None,
 ) -> bytes:
     """Run a selected local tool with optional private stdin, bounded output and no diagnostics."""
     if timeout <= 0:
         raise ReadAloudError(timeout_code, 503)
-    input_file = tempfile.TemporaryFile(mode="w+b") if payload is not None else nullcontext(subprocess.DEVNULL)
+    if payload is not None and input_path is not None:
+        raise ValueError("choose either a payload or an input path")
+    if input_path is not None:
+        input_file = input_path.open("rb")
+    else:
+        input_file = tempfile.TemporaryFile(mode="w+b") if payload is not None else nullcontext(subprocess.DEVNULL)
     with input_file as source:
         if payload is not None:
             assert not isinstance(source, int)
@@ -197,33 +251,28 @@ def bounded_tool_output(
 
 
 def _python_pdf_page_text(source: Path, page: int) -> str:
-    """Extract the selected text layer when the packaged platform lacks Poppler."""
-    try:
-        from pypdf import PdfReader
-    except ImportError as exc:
-        raise ReadAloudError("pdf_extractor_unavailable", 503) from exc
+    """Extract PDF text in a disposable time-bounded process with POSIX resource limits."""
+    if type(page) is not int or not 1 <= page <= 10_000:
+        raise ReadAloudError("invalid_page", 404)
     try:
         with source.open("rb") as stream:
             if os.fstat(stream.fileno()).st_size > MAX_READ_ALOUD_PDF_BYTES:
                 raise ReadAloudError("document_too_large", 413)
             if stream.read(5) != b"%PDF-":
                 raise ReadAloudError("pdf_text_unavailable", 422)
-            stream.seek(0)
-            pdf = PdfReader(stream, strict=True)
-            if pdf.is_encrypted:
-                raise ReadAloudError("pdf_text_unavailable", 422)
-            if type(page) is not int or not 1 <= page <= 10_000 or page > len(pdf.pages):
-                raise ReadAloudError("invalid_page", 404)
-            collected = bytearray()
-
-            def collect(text, *_args):
-                encoded = text.encode("utf-8", errors="replace")
-                if len(collected) + len(encoded) > MAX_PDF_STDOUT_BYTES:
-                    raise ReadAloudError("too_much_text", 413)
-                collected.extend(encoded)
-
-            pdf.pages[page - 1].extract_text(visitor_text=collect)
-            return collected.decode("utf-8")
+        response = bounded_tool_output(
+            [sys.executable, "-c", _PYTHON_PDF_PAGE_SCRIPT, str(MAX_PDF_STDOUT_BYTES), str(page)],
+            input_path=source, max_output=MAX_PDF_STDOUT_BYTES + 1, timeout=_PDF_TIMEOUT_SECONDS,
+            unavailable_code="pdf_extractor_unavailable", failure_code="pdf_text_unavailable",
+            timeout_code="read_aloud_timeout",
+            env={**{key: os.environ[key] for key in _PDF_PARSER_ENV_KEYS if key in os.environ},
+                 "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+        )
+        if response == b"\x00":
+            raise ReadAloudError("invalid_page", 404)
+        if not response.startswith(b"\x01"):
+            raise ReadAloudError("pdf_text_unavailable", 422)
+        return response[1:].decode("utf-8", errors="replace")
     except ReadAloudError:
         raise
     except Exception as exc:

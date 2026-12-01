@@ -5,6 +5,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import wave
@@ -23,7 +24,10 @@ from app import db as database
 from app.android_speech_settings import DEFAULTS as ANDROID_SPEECH_DEFAULTS
 from app.audio_output_engine import render_tts
 from app.document_store import DocumentStore
-from app.reader_speech_text import MAX_READ_ALOUD_PDF_BYTES, MAX_READ_ALOUD_TEXT_SECTION_CHARS
+from app.reader_speech_text import (
+    MAX_READ_ALOUD_PDF_BYTES, MAX_READ_ALOUD_TEXT_SECTION_CHARS, ReadAloudError,
+    bounded_tool_output, pdf_page_text,
+)
 from app.reading_store import reader_version
 from app.settings_store import SettingsStore
 from app.v2.contracts import ErrorCode, LogicalObjectId, OperationResult, StorageLocation, StoredObject
@@ -463,6 +467,21 @@ class ReaderReadAloudTests(unittest.TestCase):
         self.assert_private_audio(result)
         self.assertEqual(["Überprüfung für Köln."], self.spoken)
         self.assertEqual(pdf, (self.root / document["last_path"]).read_bytes())
+
+    def test_pypdf_fallback_extracts_in_a_bounded_subprocess(self):
+        source = self.root / "embedded-text.pdf"
+        source.write_bytes(self.pdf())
+        with patch("app.reader_speech_text.shutil.which", return_value=None):
+            self.assertEqual("Second unique page\n", pdf_page_text(source, 2))
+
+    def test_bounded_pdf_parser_process_is_killed_after_timeout(self):
+        with self.assertRaises(ReadAloudError) as caught:
+            bounded_tool_output(
+                [sys.executable, "-c", "import time; time.sleep(10)"],
+                max_output=32, timeout=0.1, unavailable_code="unavailable",
+                failure_code="failed", timeout_code="read_aloud_timeout",
+            )
+        self.assertEqual(("read_aloud_timeout", 503), (caught.exception.code, caught.exception.status))
 
     @unittest.skipUnless(all(shutil.which(t) for t in ("gs", "pdftotext", "pdftoppm", "tesseract")),
                          "Ghostscript, Poppler and Tesseract are required for a genuine export")
