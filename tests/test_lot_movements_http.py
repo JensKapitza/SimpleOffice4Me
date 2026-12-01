@@ -59,6 +59,84 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         self.assertEqual(403, denied.status_code)
         self.assertNotIn("Kiste A", denied.get_data(as_text=True))
 
+    def test_invoice_identical_ram_lines_link_to_distinct_original_pallets_without_booking(self):
+        from pathlib import Path
+        from uuid import uuid4
+
+        from app.business_document_generation import _invoice_store_path
+        from app.contact_store import ContactStore
+        from app.document_store import atomic_json_write
+        from app.einvoice_snapshot import _snapshot_path, build_snapshot, write_snapshot
+
+        root = Path(app.config["DOCUMENT_ROOT"])
+        objects, store = ObjectStore(root), LibraryStore(root)
+        branches = {}
+        for name in ("Ursprung Nord", "Ursprung Süd"):
+            pallet, scrap, ram = [objects.create({"name": label, "type": "item"}, "owner")["object_id"]
+                                  for label in (name, f"Schrott {name}", "RAM 8 GB")]
+            for operation in ({"operation": "receipt", "lot": pallet, "ordered": "10", "delivered": "10"},
+                              {"operation": "split", "lot": pallet, "target_a": scrap, "weight_a": "6",
+                               "target_b": ram, "weight_b": ""}):
+                preview = self.review(operation)
+                self.assertEqual(200, preview.status_code)
+                self.assertEqual(303, self.confirm(preview).status_code)
+            branches[name] = ram
+        contacts = ContactStore(root)
+        customer = contacts.upsert({"display_name": "Ein Käufer"}, "owner")["contact_id"]
+        invoice_id = uuid4().hex
+        row = {"invoice_id": invoice_id, "invoice_number": "RAM-SYNTHETISCH", "contact_id": customer,
+               "status": "open", "currency": "EUR", "document_id": "test-invoice-document",
+               "issue_date": "2026-11-30", "due_date": "2026-12-14", "totals": {"gross": "142.80"},
+               "buyer": {"name": "Ein Käufer"},
+               "lines": [{"line_id": i, "object_id": lot, "description": "RAM 8 GB", "net_total": "40.00"}
+                         for i, lot in enumerate([*branches.values(), ""], 1)]}
+        row["einvoice_snapshot"] = write_snapshot(root, invoice_id, build_snapshot(row))
+        canonical = _invoice_store_path(root, invoice_id)
+        snapshot = _snapshot_path(root, invoice_id)
+        atomic_json_write(canonical, row)
+        endpoint = "/documents/business/invoices/" + invoice_id
+
+        def links(client):
+            detail = client.get(endpoint)
+            self.assertEqual(200, detail.status_code)
+            self.assertIn("no-store", detail.headers["Cache-Control"])
+            html = BeautifulSoup(detail.data, "html.parser")
+            return {a["data-invoice-lot-position"]: a["href"] for a in html.select("[data-invoice-lot-position]")}
+
+        before = (canonical.read_bytes(), snapshot.read_bytes(), store._read())
+        anchors = links(self.client)
+        self.assertEqual({"1", "2"}, set(anchors))
+        for index, (name, ram) in enumerate(branches.items(), 1):
+            href = anchors[str(index)]
+            self.assertEqual(f"/library/lots?lot={ram}&timeline=1#lot-chain-timeline", href)
+            page = BeautifulSoup(self.client.get(href.split("#", 1)[0]).data, "html.parser")
+            timeline = page.select_one("#lot-chain-timeline").text
+            self.assertIn(name, timeline)
+            self.assertNotIn(next(other for other in branches if other != name), timeline)
+        self.assertEqual(before, (canonical.read_bytes(), snapshot.read_bytes(), store._read()))
+        self._register(self.client, "ram-viewer")
+        viewer = app.test_client()
+        self._login(viewer, "ram-viewer")
+        contacts.share(customer, ["ram-viewer"], "owner")
+        self.assertEqual({}, links(viewer))
+        self.assertEqual(403, viewer.get(anchors["1"].split("#", 1)[0]).status_code)
+        # A mutable row that changed its association does not replace the frozen identity.
+        row["lines"][0]["object_id"] = list(branches.values())[1]
+        atomic_json_write(canonical, row)
+        self.assertEqual({"2": anchors["2"]}, links(self.client))
+        row["lines"][0]["object_id"] = list(branches.values())[0]
+        row["status"] = "draft"
+        atomic_json_write(canonical, row)
+        self.assertEqual({}, links(self.client))
+        row["status"] = "open"
+        row["einvoice_snapshot"]["sha256"] = "0" * 64
+        atomic_json_write(canonical, row)
+        self.assertEqual({}, links(self.client))
+        row.pop("einvoice_snapshot")
+        atomic_json_write(canonical, row)
+        self.assertEqual({}, links(self.client))
+        self.assertEqual(before[1:], (snapshot.read_bytes(), store._read()))
+
     def test_confirmed_receipt_and_split_keep_one_exact_calculated_ancestry(self):
         objects = ObjectStore(app.config["DOCUMENT_ROOT"])
         pallet, scrap, box = [objects.create({"name": name, "type": "item"}, "owner")["object_id"]

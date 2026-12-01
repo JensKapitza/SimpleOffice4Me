@@ -573,7 +573,11 @@ class LotMovementLog:
 
     def has_lot(self, lot_id):
         """Check exact inventory identity without materializing the timeline."""
-        return _lot_ref(lot_id) in _ledger(self.store._read())["lots"]
+        return bool(self.registered_lots((lot_id,)))
+
+    def registered_lots(self, lot_ids):
+        candidates = {_lot_ref(lot_id) for lot_id in lot_ids}
+        return candidates.intersection(_ledger(self.store._read())["lots"]) if candidates else set()
 
     def lineage(self, lot_id, *, upstream=False):
         ledger = _ledger(self.store._read())
