@@ -16,12 +16,25 @@
   const taskTemplate = pane.querySelector('[data-copy-task-template]');
   const readButton = pane.querySelector('[data-copy-read-button]');
   const readStatus = pane.querySelector('[data-copy-read-status]');
+  const feedStatus = pane.querySelector('[data-copy-feed-status]');
+  const refreshButton = pane.querySelector('[data-copy-refresh-button]');
   const token = pane.querySelector('[data-copy-read-token]')?.value;
   let marking;
   let timer;
   let controller;
   let stopped = false;
   let active = true;
+  let feedState = 'feedConnecting';
+
+  const updateFeed = () => {
+    const state = stopped ? 'feedStopped' : navigator.onLine === false ? 'feedOffline' : feedState;
+    const label = pane.dataset[state] || '';
+    if (feedStatus && feedStatus.textContent !== label) feedStatus.textContent = label;
+    if (refreshButton) {
+      refreshButton.hidden = stopped;
+      refreshButton.disabled = stopped || !active || document.hidden || navigator.onLine === false || Boolean(controller);
+    }
+  };
 
   const audioControls = pane.querySelector('[data-copy-notice-audio]');
   const sourceSelect = pane.querySelector('[data-copy-notice-sound-source]');
@@ -48,10 +61,14 @@
     armedAt = undefined;
     tone = undefined;
     if (previous) {
-      void previous.close().catch(() => {});
+      if (previous.state !== 'closed') void previous.close().catch(() => {});
       showSoundState(pane.dataset.soundOffLabel);
     }
     return hadSound;
+  };
+  const resetInterruptedSound = () => {
+    disarm();
+    showSoundState(pane.dataset.soundInterruptedLabel);
   };
   const maySound = () => active && !stopped && !document.hidden && navigator.onLine !== false;
   if (soundButton && soundStatus && Audio) {
@@ -63,6 +80,9 @@
       try {
         own = new Audio();
         audio = own;
+        own.addEventListener('statechange', () => {
+          if (audio === own && armedSource && own.state !== 'running') resetInterruptedSound();
+        });
         await own.resume();
         if (audio !== own) return;
         if (!maySound()) { disarm(); return; }
@@ -81,7 +101,9 @@
     });
   }
   const playTone = () => {
-    if (tone || !armedSource || !audio || audio.state !== 'running' || !maySound()) return;
+    if (!armedSource || !audio || !maySound()) return;
+    if (audio.state !== 'running') { resetInterruptedSound(); return; }
+    if (tone) return;
     try {
       const own = audio;
       const now = own.currentTime;
@@ -140,10 +162,40 @@
       previous.abort();
     }
   };
+  const cancelRead = () => {
+    if (marking) {
+      const previous = marking;
+      marking = undefined;
+      clearTimeout(previous.timeout);
+      previous.controller.abort();
+    }
+    if (readStatus) readStatus.textContent = '';
+  };
   const schedule = (delay) => {
     if (active && !stopped && !document.hidden && navigator.onLine !== false) {
       clearTimeout(timer);
       timer = setTimeout(refresh, delay);
+    }
+  };
+  const setRead = (row, read) => {
+    row.dataset.noticeRead = read ? '1' : '0';
+    const label = row.querySelector('[data-notice-read-label]');
+    if (label) label.textContent = read ? pane.dataset.readLabel : pane.dataset.unreadLabel;
+  };
+  const reconcile = entries => {
+    const next = new Set(entries);
+    const focus = document.activeElement;
+    // Removing expired rows first keeps surviving rows in place as new notices
+    // are prepended. In particular, a polling refresh cannot drop task focus.
+    for (const child of Array.from(list.children)) {
+      if (!next.has(child)) child.remove();
+    }
+    for (const [index, entry] of entries.entries()) {
+      const current = list.children[index];
+      if (current !== entry) list.insertBefore(entry, current || null);
+    }
+    if (focus && focus !== document.activeElement && list.contains(focus)) {
+      focus.focus({preventScroll: true});
     }
   };
   const render = (rows, announce, read = new Set(), requestStarted = performance.now()) => {
@@ -154,7 +206,16 @@
       updateReadButton();
       return;
     }
+    const existing = new Map(Array.from(list.querySelectorAll('[data-notice-id]'),
+      row => [row.dataset.noticeId, row]));
     const entries = rows.map(item => {
+      const existingRow = existing.get(item.id);
+      if (existingRow) {
+        if ((existingRow.dataset.noticeRead === '1') !== read.has(item.id)) {
+          setRead(existingRow, read.has(item.id));
+        }
+        return existingRow;
+      }
       const li = document.createElement('li');
       const instant = document.createElement('time');
       li.dataset.noticeId = item.id;
@@ -178,12 +239,20 @@
       empty.textContent = pane.dataset.emptyLabel;
       entries.push(empty);
     }
-    list.replaceChildren(...entries);
+    reconcile(entries);
     visibleIds = ids;
     seenIds = read;
     updateReadButton();
     announcement.textContent = announce && newRows.length ? pane.dataset.newLabel : '';
     if (announce && newRows.some(item => audible(item, performance.now() - requestStarted))) playTone();
+  };
+  const stopFeed = () => {
+    stopped = true;
+    cancelRead();
+    updateFeed();
+    disarm();
+    if (audioControls) audioControls.hidden = true;
+    render([], false);
   };
   const refresh = async () => {
     timer = undefined;
@@ -191,6 +260,7 @@
     const own = new AbortController();
     const requestStarted = performance.now();
     controller = own;
+    updateFeed();
     const requestTimeout = setTimeout(() => own.abort(), TIMEOUT);
     let delay = REFRESH;
     try {
@@ -200,20 +270,14 @@
       });
       if (controller !== own) return;
       if (response.type === 'opaqueredirect' || [302, 401, 403, 404].includes(response.status)) {
-        stopped = true;
-        disarm();
-        if (audioControls) audioControls.hidden = true;
-        render([], false);
+        stopFeed();
         return;
       }
       if (!response.ok) throw new Error('copy notice feed unavailable');
       const payload = await response.json();
       if (controller !== own) return;
       if (payload?.enabled === false) {
-        stopped = true;
-        disarm();
-        if (audioControls) audioControls.hidden = true;
-        render([], false);
+        stopFeed();
         return;
       }
       const rows = payload?.notices;
@@ -222,17 +286,20 @@
         ['browser', 'job', 'peer'].includes(item.kind) && typeof item.at === 'string' && !Number.isNaN(Date.parse(item.at)) &&
         (item.alert_for_ms === undefined || (item.kind === 'peer' &&
           Number.isInteger(item.alert_for_ms) && item.alert_for_ms > 0 && item.alert_for_ms <= 20000))
-      ))) throw new Error('copy notice response invalid');
+      )) || new Set(rows.map(item => item.id)).size !== rows.length) throw new Error('copy notice response invalid');
       const read = payload.seen === undefined ? [] : payload.seen;
       if (!Array.isArray(read) || read.length > 10 || !read.every(id => rows.some(row => row.id === id)))
         throw new Error('copy notice receipt invalid');
       render(rows, true, new Set(read), requestStarted);
+      feedState = 'feedLive';
     } catch (_error) {
+      if (controller === own) feedState = 'feedRetry';
       delay = BACKOFF; // Keep the current list during transient failures.
     } finally {
       clearTimeout(requestTimeout);
       if (controller === own) {
         controller = undefined;
+        updateFeed();
         schedule(delay);
       }
     }
@@ -241,45 +308,64 @@
     if (!token || !pane.dataset.readEndpoint || !maySound() || marking) return;
     const ids = visibleIds.filter(id => !seenIds.has(id));
     if (!ids.length) return;
-    marking = new AbortController();
-    const timeout = setTimeout(() => marking?.abort(), TIMEOUT);
+    const receipt = new AbortController();
+    const own = {controller: receipt, timeout: setTimeout(() => receipt.abort(), TIMEOUT)};
+    marking = own;
     updateReadButton();
     try {
       const response = await fetch(pane.dataset.readEndpoint, {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: marking.signal,
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: receipt.signal,
         headers: {'Content-Type': 'application/json', 'X-CSRF-Token': token}, body: JSON.stringify({ids}),
       });
-      if (response.status !== 204) throw new Error('copy notice receipt unavailable');
+      if (marking !== own) return;
+      if (receipt.signal.aborted || response.status !== 204) throw new Error('copy notice receipt unavailable');
       seenIds = new Set([...seenIds, ...ids]);
       for (const row of list.querySelectorAll('[data-notice-id]')) {
         if (!ids.includes(row.dataset.noticeId)) continue;
-        row.dataset.noticeRead = '1';
-        const label = row.querySelector('[data-notice-read-label]');
-        if (label) label.textContent = pane.dataset.readLabel;
+        setRead(row, true);
       }
       updateReadButton();
       if (readStatus) readStatus.textContent = pane.dataset.readOk;
     } catch (_error) {
-      if (readStatus) readStatus.textContent = pane.dataset.readFailed;
+      if (marking === own && readStatus) readStatus.textContent = pane.dataset.readFailed;
     } finally {
-      clearTimeout(timeout);
-      marking = undefined;
-      updateReadButton();
-      cancel();
-      schedule(0);
+      if (marking === own) {
+        clearTimeout(own.timeout);
+        marking = undefined;
+        updateReadButton();
+        cancel();
+        schedule(0);
+      }
     }
   });
+  refreshButton?.addEventListener('click', () => {
+    if (!controller) schedule(0);
+  });
+  const resume = () => {
+    // A previously visible list may be old after sleep or reconnect.
+    if (!controller) feedState = 'feedConnecting';
+    updateFeed();
+    schedule(0);
+  };
   updateReadButton();
+  updateFeed();
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { disarm(); cancel(); }
-    else schedule(0);
+    if (document.hidden) { disarm(); cancel(); updateFeed(); }
+    else resume();
     updateReadButton();
   });
-  window.addEventListener('offline', () => { disarm(); cancel(); updateReadButton(); });
-  window.addEventListener('online', () => { updateReadButton(); schedule(0); });
-  window.addEventListener('pagehide', () => { active = false; disarm(); cancel(); });
+  window.addEventListener('offline', () => { disarm(); cancel(); updateReadButton(); updateFeed(); });
+  window.addEventListener('online', () => { updateReadButton(); resume(); });
+  window.addEventListener('pagehide', () => {
+    active = false;
+    disarm();
+    cancel();
+    cancelRead();
+    updateReadButton();
+    updateFeed();
+  });
   window.addEventListener('pageshow', event => {
-    if (event.persisted) { active = true; schedule(0); }
+    if (event.persisted) { active = true; updateReadButton(); resume(); }
   });
   schedule(REFRESH);
 })();

@@ -76,11 +76,17 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 origin = f"http://127.0.0.1:{server.server_port}"
-                context = browser.new_context(service_workers="block")
+                context = browser.new_context(service_workers="block", viewport={"width": 390, "height": 844},
+                                              is_mobile=True, has_touch=True)
                 try:
                     context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                     self._verify(context.new_page(), origin, root)
                     self._verify_delivery_preview(context.new_page(), origin, root)
+                    status_page = context.new_page()
+                    try:
+                        self._verify_feed_status(status_page, origin)
+                    finally:
+                        status_page.close()
                 finally:
                     context.close()
             finally:
@@ -92,6 +98,13 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
     def _verify(self, page, origin, root):
         page.add_init_script("""
             window.copyTones = [];
+            const NativeAudioContext = window.AudioContext;
+            window.AudioContext = class extends NativeAudioContext {
+                constructor(...args) {
+                    super(...args);
+                    window.copyAudioContext = this;
+                }
+            };
             const start = OscillatorNode.prototype.start;
             OscillatorNode.prototype.start = function(...args) {
                 window.copyTones.push(this.frequency.value);
@@ -123,6 +136,14 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
         self.assertEqual(2, page.locator("[data-copy-notice-list] [data-notice-id]").count())
         with page.expect_response(lambda response: response.url.endswith("/automation-v3/copy-notices"), timeout=10_000):
             pass
+        self.assertEqual([660], page.evaluate("() => window.copyTones"))
+        page.evaluate("() => window.copyAudioContext.suspend()")
+        page.wait_for_selector('[data-copy-notice-sound][aria-pressed="false"]')
+        self.assertIn("Sound interrupted.", page.locator("[data-copy-notice-sound-status]").inner_text())
+        self.assertTrue(page.locator("[data-copy-notice-test-sound]").is_disabled())
+        self.assertEqual(2, page.locator("[data-copy-notice-list] [data-notice-id]").count())
+        button.click()
+        page.wait_for_selector('[data-copy-notice-sound][aria-pressed="true"]')
         self.assertEqual([660], page.evaluate("() => window.copyTones"))
         button.click()
         self.assertEqual("false", button.get_attribute("aria-pressed"))
@@ -172,13 +193,61 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
         self.assertEqual([], tasks.items("owner"))
         recorded, = ActivityStore(root).list(actor="owner", event_type=NOTICE)
         local_notice = page.locator(f'[data-copy-notice-list] [data-notice-id="{recorded.event_id}"]')
+        task_button = local_notice.locator('button[type="submit"]')
+        task_button.focus()
+        task_button.evaluate("button => { window.focusedTaskButton = button; }")
+        newest = ActivityStore(root).record(
+            PEER_NOTICE, "owner", event_id="d" * 64, source="synthetic.focus.smoke"
+        )
+        page.wait_for_selector(f'[data-notice-id="{newest.event_id}"]', timeout=12_000)
+        self.assertTrue(task_button.evaluate(
+            "button => window.focusedTaskButton === button && document.activeElement === button"
+        ))
         with page.expect_response(lambda response: response.url.endswith("/copy-notices/task")) as followup:
-            local_notice.locator('button[type="submit"]').click()
+            page.keyboard.press("Enter")
         self.assertEqual(303, followup.value.status)
         page.wait_for_url("**/tasks/#task-*")
         task, = tasks.items("owner")
         self.assertEqual("Kopie prüfen / Review copy", task["title"])
         self.assertTrue(page.locator(f"#task-{task['id']}").is_visible())
+
+    def _verify_feed_status(self, page, origin):
+        from playwright.sync_api import expect
+
+        feed_url = origin + "/automation-v3/copy-notices"
+        page.route(feed_url, lambda route: route.fulfill(status=503, json={"error": "test unavailable"}))
+        page.goto(origin + "/automation-v3", wait_until="domcontentloaded")
+        status = page.locator("[data-copy-feed-status]")
+        refresh = page.get_by_role("button", name="Check for updates")
+        rows = page.locator("[data-copy-notice-list] [data-notice-id]")
+        original_ids = rows.evaluate_all("rows => rows.map(row => row.dataset.noticeId)")
+        self.assertTrue(original_ids)
+        refresh.click()
+        expect(status).to_have_text("Could not check for updates. The list may be out of date.")
+        self.assertEqual(original_ids, rows.evaluate_all("rows => rows.map(row => row.dataset.noticeId)"))
+
+        page.unroute(feed_url)
+        with page.expect_response(lambda response: response.url == feed_url and response.status == 200):
+            refresh.click()
+        expect(status).to_have_text("Notifications are up to date.")
+        expect(refresh).to_be_enabled()
+
+        # Keep the POST pending in the browser, without submitting a second
+        # real read receipt. An already sent write would not be rolled back.
+        read_url = feed_url + "/read"
+        held = []
+        page.route(read_url, lambda route: held.append(route))
+        read = page.locator("[data-copy-read-button]")
+        with page.expect_request(lambda request: request.url == read_url and request.method == "POST"):
+            read.click()
+        expect(read).to_be_disabled()
+        page.route(feed_url, lambda route: route.fulfill(status=403, json={"error": "test access revoked"}))
+        with page.expect_event("requestfailed", predicate=lambda request: request.url == read_url):
+            refresh.click()
+        self.assertEqual(1, len(held))
+        expect(rows).to_have_count(0)
+        expect(read).to_be_hidden()
+        expect(page.locator("[data-copy-read-status]")).to_be_empty()
 
     def _verify_delivery_preview(self, page, origin, root):
         from app.v3_automation import AutomationStore
