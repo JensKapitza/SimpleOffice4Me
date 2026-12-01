@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from stage_overlay import stage
 from stage_plan import stage_plan
-from station_health import first_boot_plan
+from station_health import classify_network, first_boot_plan, local_network_status
 
 
 SOURCE = Path(__file__).resolve().parent
@@ -105,6 +106,47 @@ class StagingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stage_plan(source, target)
             self.assertFalse(target.exists())
+
+    def test_network_readout_distinguishes_link_address_and_unimplemented_pairing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fake = Path(temp)
+            (fake / "wlan0" / "wireless").mkdir(parents=True)
+            (fake / "enxabcdef" / "device").mkdir(parents=True)
+            (fake / "bridge0").mkdir()
+            def link(name, state, addresses=None):
+                return {"ifname": name, "link_type": "ether", "operstate": state,
+                        "addr_info": addresses, "address": "test-interface-id"}
+            def addr(value, scope="global", **extra):
+                return {"family": "inet6" if ":" in value else "inet", "scope": scope, "local": value, **extra}
+
+            base = [link("bridge0", "UP", [addr("192.0.2.1")]), link("enxabcdef", "DOWN"),
+                    link("../unexpected", "UP", [addr("192.0.2.2")])]
+            down = classify_network([*base, link("wlan0", "DOWN")], fake)
+            self.assertEqual({"link": "down", "ip": "none_observed"}, down["wifi"])
+            self.assertEqual({"link": "down", "ip": "none_observed"}, down["ethernet"])
+            waiting = classify_network([*base, link("wlan0", "DORMANT", [
+                addr("fe80::a", "link"), addr("2001:db8::1", tentative=True)])], fake)
+            self.assertEqual({"link": "waiting", "ip": "none_observed"}, waiting["wifi"])
+            up = classify_network([*base, link("wlan0", "UP", [])], fake)
+            self.assertEqual({"link": "up", "ip": "none_observed"}, up["wifi"])
+            ready = classify_network([*base, link("wlan0", "UP", [addr("192.0.2.25")])], fake)
+            self.assertEqual({"link": "up", "ip": "present"}, ready["wifi"])
+            self.assertEqual("not_implemented", ready["pairing"])
+            for data in ("192.0.2.25", "test-interface-id", "wlan0"):
+                self.assertNotIn(data, json.dumps(ready))
+            self.assertEqual("not_detected", classify_network(base, fake)["wifi"]["link"])
+
+    def test_network_inspection_uses_only_readonly_kernel_command_and_handles_tool_failure(self):
+        with patch("station_health.shutil.which", return_value="/usr/bin/ip"), patch(
+            "station_health.subprocess.run", side_effect=subprocess.TimeoutExpired("ip", 3)
+        ) as command:
+            status = local_network_status()
+            self.assertEqual("unavailable", status["network_probe"])
+            self.assertEqual("unknown", status["wifi"]["link"])
+            self.assertEqual(["/usr/bin/ip", "-json", "address", "show"], command.call_args.args[0])
+            self.assertEqual(3, command.call_args.kwargs["timeout"])
+        with patch("station_health.shutil.which", return_value=None):
+            self.assertEqual("unavailable", local_network_status()["network_probe"])
 
     def test_existing_output_and_incomplete_payload_are_non_destructive(self):
         with tempfile.TemporaryDirectory() as temp:

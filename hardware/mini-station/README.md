@@ -107,3 +107,37 @@ mit `BOX-YZ-07`. Bei 1D-Lesern denselben Code-128-Test wählen. Prüfe Y/Z,
 Bindestriche und das ausgegebene Abschlusszeichen. Das Feld speichert oder
 sendet nichts. Es prüft keine tatsächliche QR-Fähigkeit ohne Scan und macht
 keine Aussage über Treiber oder Verbindung am konkreten Pi.
+
+## WLAN und Ethernet beim ersten Start prüfen
+
+Die normale Bereitschaftsprüfung bleibt netzwerkisoliert und verbindet die
+Station nicht automatisch. Für die Abnahme kann der lokale Host folgende
+Statusausgabe **außerhalb** des isolierten Dienstes erzeugen:
+
+```bash
+python3 -I /usr/lib/simpleoffice-scanstation/station_health.py --network-status
+```
+
+Der Befehl liest lokal den Kernelzustand über `ip` (Paket `iproute2`).
+Er ändert keine Einstellungen, kontaktiert keinen Server und gibt weder
+Adressen, Schnittstellennamen noch Zugangsdaten aus. WLAN und Ethernet
+werden getrennt ausgewiesen. `waiting` oder `down` benennt keinen Fehlergrund;
+der Status kann ein falsches Kennwort nicht von fehlender Funkabdeckung
+unterscheiden. `ip: present` belegt eine Adresse, nicht die Erreichbarkeit
+von SimpleOffice. `pairing: not_implemented` bedeutet, dass es in diesem
+Image noch keine Kopplung gibt. Fehlt `ip` oder wird kein verwertbarer
+Snapshot gelesen, meldet der Befehl `network_probe: unavailable`.
+
+Hardware-Abnahme getrennt je Modellrevision und Image-Prüfsumme protokollieren:
+
+1. Ein Pi mit Ethernet kann den ersten Start ohne WLAN als eigene Prüfung
+   zeigen. Dann Link- und IP-Stufe getrennt notieren.
+2. Auf einem tatsächlich vorhandenen WLAN-Modell eine isolierte
+   2,4-GHz-Testumgebung verwenden, ohne Desktop-Sitzung. Nach Kaltstart mit
+   funktionierenden lokalen Zugangsdaten getrennt prüfen: Link, Adresse,
+   anschließend Kopplung (sobald implementiert).
+3. Fehlende und falsche Testdaten sowie die Korrektur testen. Keine
+   Zugangsdaten, IP-Adressen oder SSIDs in CI-Artefakte übernehmen.
+
+Die lokalen Tests prüfen modellierte Kernelantworten und Fehler des
+Diagnosebefehls. Kein Nachweis für WLAN-Anmeldung, DHCP oder Pi-Kaltstart.

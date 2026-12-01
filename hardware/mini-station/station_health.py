@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import argparse
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import stat
+import subprocess
 import tempfile
 
 SUPPORTED = ("Raspberry Pi Zero 2 W", "Raspberry Pi Zero W", "Raspberry Pi Zero",
@@ -80,6 +83,76 @@ def boot_status(model_path: Path) -> dict[str, str]:
     }
 
 
+def _usable_address(entry) -> bool:
+    if not isinstance(entry, dict) or entry.get("family") not in {"inet", "inet6"}:
+        return False
+    flags = entry.get("flags", ())
+    if entry.get("tentative") or entry.get("dadfailed") or (
+        isinstance(flags, (list, tuple)) and any(flag in flags for flag in ("tentative", "dadfailed"))
+    ):
+        return False
+    raw = entry.get("local")
+    if not isinstance(raw, str):
+        return False
+    try:
+        addr = ip_address(raw)
+    except ValueError:
+        return False
+    return (entry.get("scope") in {"global", "site"} and not addr.is_loopback and not addr.is_link_local
+            and not addr.is_unspecified and not addr.is_multicast)
+
+
+def classify_network(rows, sys_net: Path) -> dict:
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("Invalid network report")
+    paths = {"wifi": [], "ethernet": []}
+    for row in rows:
+        name = row.get("ifname")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}", name):
+            continue
+        if name == "lo" or row.get("link_type") != "ether":
+            continue
+        interface = sys_net / name
+        transport = ("wifi" if (interface / "wireless").is_dir() or (interface / "phy80211").exists()
+                     else "ethernet" if (interface / "device").exists() else None)
+        if transport is not None:
+            paths[transport].append(row)
+
+    status = {}
+    for transport, interfaces in paths.items():
+        states = {str(row.get("operstate", "")) for row in interfaces}
+        # Link status is an observation, not a WLAN authentication diagnosis.
+        if not interfaces:
+            link = "not_detected"
+        elif "UP" in states:
+            link = "up"
+        elif "DORMANT" in states:
+            link = "waiting"
+        elif states <= {"DOWN", "LOWERLAYERDOWN", "NOTPRESENT"}:
+            link = "down"
+        else:
+            link = "unknown"
+        entries = (row["addr_info"] for row in interfaces if isinstance(row.get("addr_info"), list))
+        address = any(_usable_address(entry) for addresses in entries for entry in addresses)
+        status[transport] = {"link": link, "ip": "present" if address else "none_observed"}
+    return {"network_probe": "observed", "pairing": "not_implemented", **status}
+
+
+def local_network_status(sys_net: Path = Path("/sys/class/net")) -> dict:
+    """Read kernel state without joining, testing a remote endpoint or returning addresses."""
+    ip = shutil.which("ip", path="/usr/sbin:/usr/bin:/sbin:/bin")
+    if ip is not None:
+        try:
+            result = subprocess.run([ip, "-json", "address", "show"],
+                                    check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3)
+            return classify_network(json.loads(result.stdout), sys_net)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return {"network_probe": "unavailable", "pairing": "not_implemented",
+            "wifi": {"link": "unknown", "ip": "unknown"},
+            "ethernet": {"link": "unknown", "ip": "unknown"}}
+
+
 def write_status(path: Path, status: dict[str, str]) -> None:
     staging = None
     try:
@@ -98,9 +171,14 @@ def write_status(path: Path, status: dict[str, str]) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-path", default="/proc/device-tree/model", type=Path)
-    parser.add_argument("--status", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--status", type=Path)
+    mode.add_argument("--network-status", action="store_true", help="Read host network state without connecting")
     parser.add_argument("--plan", default="/etc/simpleoffice-scanstation/plan.json", type=Path)
     args = parser.parse_args(argv)
+    if args.network_status:
+        print(json.dumps(local_network_status(), ensure_ascii=True, sort_keys=True))
+        return 0
     status = boot_status(args.model_path)
     status.update(first_boot_plan(args.plan))
     write_status(args.status, status)
