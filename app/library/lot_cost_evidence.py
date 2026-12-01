@@ -1,4 +1,4 @@
-"""One reviewed, whole procurement or processing cost per linked document."""
+"""One reviewed whole-document amount per linked document, in either direction."""
 
 from datetime import datetime, timezone
 import json
@@ -12,11 +12,13 @@ from .lot_labor import _uuid
 
 
 COST_KINDS = {"procurement": Component.PROCUREMENT, "processing": Component.DIRECT}
+RECYCLER_PROCEEDS = "recycler_proceeds"
+DOCUMENT_KINDS = {**COST_KINDS, RECYCLER_PROCEEDS: Component.REVENUE}
 SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
 class LotCostEvidence:
-    """Retains an internal amount, never creates a purchase or payment."""
+    """Retains reviewed internal amounts; never creates invoices or payments."""
 
     def __init__(self, library, objects, documents):
         self.library = library
@@ -48,8 +50,7 @@ class LotCostEvidence:
         return document
 
     def confirm(self, lot_id, document_id, *, category, cents, actor, digest):
-        if not actor or category not in COST_KINDS or type(cents) is not int or not 0 <= cents < 10**12:
-            raise ValueError("Invalid reviewed cost")
+        self._validate_amount(actor, category, cents)
         self.library.directory.mkdir(parents=True, exist_ok=True)
         with exclusive_file_lock(self.library.lock_path):
             source = self.source(lot_id, document_id)
@@ -61,12 +62,21 @@ class LotCostEvidence:
             if document_id in records:
                 old = records[document_id]
                 if not all(old.get(key) == value for key, value in snapshot.items()):
-                    raise ValueError("Document already used for a cost")
+                    raise ValueError("Document already attributed to a lot")
                 return old
             snapshot["at"] = datetime.now(timezone.utc).isoformat()
             records[document_id] = snapshot
             atomic_json_write(self.path, records)
             return snapshot
+
+    @staticmethod
+    def _validate_amount(actor, category, cents):
+        if not actor or category not in DOCUMENT_KINDS or type(cents) is not int or not 0 <= cents < 10**12:
+            raise ValueError("Invalid reviewed document amount")
+
+    @staticmethod
+    def same_direction(previous, requested):
+        return (previous == RECYCLER_PROCEEDS) == (requested == RECYCLER_PROCEEDS)
 
     def _checked_record(self, lot_id, document_id, digest, records):
         source = self.source(lot_id, document_id)
@@ -86,8 +96,7 @@ class LotCostEvidence:
 
     def confirm_correction(self, lot_id, document_id, *, category, cents, actor, digest, revision, revision_id):
         _uuid(revision_id)
-        if not actor or category not in COST_KINDS or type(cents) is not int or not 0 <= cents < 10**12:
-            raise ValueError("Invalid reviewed cost")
+        self._validate_amount(actor, category, cents)
         self.library.directory.mkdir(parents=True, exist_ok=True)
         with exclusive_file_lock(self.library.lock_path):
             records = self._read()
@@ -100,6 +109,8 @@ class LotCostEvidence:
                         raise ValueError("Conflicting revision")
                     return
             current = self._effective(record)
+            if not self.same_direction(current["category"], category):
+                raise ValueError("A correction must keep the original direction")
             if revision != len(history) or (category, cents) == (current["category"], current["net_cents"]):
                 raise ValueError("Cost evidence revision changed or no correction")
             item["at"] = datetime.now(timezone.utc).isoformat()
@@ -122,5 +133,5 @@ class LotCostEvidence:
             effective = self._effective(record)
             yield {"status": "confirmed", "record": record, "effective": effective, "source": source,
                    "booking": Booking(booking_id=f"cost:{record['document_id']}",
-                                      component=COST_KINDS[effective["category"]],
+                                      component=DOCUMENT_KINDS[effective["category"]],
                                       amount=Eur(effective["net_cents"]))}

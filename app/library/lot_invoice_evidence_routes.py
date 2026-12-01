@@ -1,4 +1,4 @@
-"""Private lot-cost evidence drawn from existing business records."""
+"""Private lot evidence drawn from existing business records."""
 
 from pathlib import Path
 from uuid import uuid4
@@ -10,7 +10,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from ..auth import login_required
 from ..document_store import DocumentStore
 from ..lot_economics import Eur
-from .lot_cost_evidence import LotCostEvidence
+from .lot_cost_evidence import LotCostEvidence, RECYCLER_PROCEEDS
 from .lot_economics_routes import _amount
 from .lot_invoice_evidence import lot_invoice_evidence
 from .lot_labor_routes import _actor, _lot, _service
@@ -18,6 +18,7 @@ from .routes import _objects, _root, _store, bp
 
 
 COST_LABELS = {"procurement": "Einkauf", "processing": "Externe Verwertung oder Bearbeitung"}
+EVIDENCE_LABELS = {**COST_LABELS, RECYCLER_PROCEEDS: "Erlös laut Verwerterabrechnung"}
 
 
 def _costs():
@@ -46,16 +47,17 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
     except ValueError:
         abort(404)
     service = _costs()
-    cost_rows, documents = [], []
+    cost_rows, proceeds_rows, documents = [], [], []
     for row in service.for_lot(lot_id):
         if row["status"] != "confirmed":
             cost_rows.append({"status": "unavailable"})
             continue
         record, effective = row["record"], row["effective"]
-        history = [{**entry, "category": COST_LABELS[entry["category"]], "amount": Eur(entry["net_cents"])}
+        history = [{**entry, "category": EVIDENCE_LABELS[entry["category"]], "amount": Eur(entry["net_cents"])}
                    for entry in [record, *record.get("corrections", [])]]
-        cost_rows.append({"status": "confirmed", "amount": row["booking"].value(), "at": effective["at"],
-                          "actor": effective["actor"], "category": COST_LABELS[effective["category"]],
+        rows = proceeds_rows if effective["category"] == RECYCLER_PROCEEDS else cost_rows
+        rows.append({"status": "confirmed", "amount": row["booking"].value(), "at": effective["at"],
+                          "actor": effective["actor"], "category": EVIDENCE_LABELS[effective["category"]],
                           "bucket": effective["category"],
                           "history": history, "document": _document_label(row["source"])})
     if not review:
@@ -71,6 +73,7 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
         entries = [row["amount"].cents for row in confirmed_costs if row["bucket"] == kind]
         by_kind[kind] = Eur(sum(entries)) if entries else None
     known_costs = Eur(sum(row["amount"].cents for row in confirmed_costs)) if confirmed_costs else None
+    proceeds_total = Eur(sum(row["amount"].cents for row in proceeds_rows)) if proceeds_rows else None
     has_labor = any("booking" in x for x in labor)
     has_invoices = any(x["status"] == "verified" for x in evidence)
     covered_balance = known.known_subtotal - known_costs if has_labor and has_invoices and known_costs is not None else None
@@ -78,7 +81,8 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
         "library/lot_invoice_evidence.html", lot=lot, evidence=evidence, known=known,
         labor_open=any(x["status"] != "confirmed" for x in labor),
         has_labor=has_labor, has_invoices=has_invoices,
-        costs=cost_rows, documents=documents, cost_labels=COST_LABELS,
+        costs=cost_rows, proceeds=proceeds_rows, proceeds_total=proceeds_total,
+        documents=documents, evidence_labels=EVIDENCE_LABELS,
         known_costs=known_costs, by_kind=by_kind, covered_balance=covered_balance,
         cost_open=any(row["status"] != "confirmed" for row in cost_rows),
         review=review, confirmation=confirmation, error=error,
@@ -98,7 +102,7 @@ def lot_cost_review(lot_id):
             raise ValueError("Incomplete cost evidence")
         document = request.form["document"]
         category = request.form["category"]
-        if request.form["whole"] != "yes" or category not in COST_LABELS:
+        if request.form["whole"] != "yes" or category not in EVIDENCE_LABELS:
             raise ValueError("Costs must belong to exactly this lot")
         amount = _amount(request.form["amount"].strip())
         service = _costs()
@@ -107,6 +111,9 @@ def lot_cost_review(lot_id):
         if operation not in ([], ["correction"]):
             raise ValueError("Unknown cost action")
         revision_info = service.correction_preview(lot_id, document, source["sha256"]) if operation else None
+        if revision_info and not service.same_direction(revision_info[1], category):
+            return _report(lot_id, actor, status=400,
+                           error="Eine Korrektur darf einen Kostenbeleg nicht in einen Erlösbeleg umwandeln oder umgekehrt.")
         if revision_info and revision_info[1:] == (category, amount.cents):
             raise ValueError("No correction")
     except ValueError:
@@ -114,11 +121,11 @@ def lot_cost_review(lot_id):
                        error="Bitte wähle einen verknüpften Beleg und gib einen Nettobetrag für genau dieses Los ein.")
     payload = {"actor": actor, "lot": lot_id, "document": document, "category": category,
                "cents": amount.cents, "digest": source["sha256"]}
-    review = {"document": _document_label(source), "category": COST_LABELS[category], "amount": amount}
+    review = {"document": _document_label(source), "category": EVIDENCE_LABELS[category], "amount": amount}
     if revision_info:
         revision, old_category, old_cents = revision_info
         payload.update(revision=revision, revision_id=str(uuid4()))
-        review.update(previous_category=COST_LABELS[old_category], previous_amount=Eur(old_cents))
+        review.update(previous_category=EVIDENCE_LABELS[old_category], previous_amount=Eur(old_cents))
     return _report(lot_id, actor, review=review, confirmation=_cost_signer().dumps(payload))
 
 

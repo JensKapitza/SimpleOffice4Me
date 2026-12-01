@@ -87,6 +87,45 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
                                 ("#lot-procurement", "34,50"), ("#lot-processing", "15,50"),
                                 ("#lot-covered-balance", "40,00"), ("#lot-margin", "Offen")):
             self.assertIn(value, saldo.select_one(selector).text)
+        report_path = prefix + lot
+        recycler = catalog.create_document_at("Verwerterabrechnung.txt", b"Generated recycler fixture", "owner")["document_id"]
+        objects.attach_document(lot, recycler, "owner")
+        fields = {"category": "recycler_proceeds", "document": recycler, "amount": "85,00", "whole": "yes"}
+        review_path = report_path + "/cost/review"
+        confirm_path = report_path + "/cost/confirm"
+
+        def approve(form):
+            preview = self.client.post(review_path, headers=headers, data=form)
+            self.assertEqual(200, preview.status_code)
+            self.assertIn("Erlös laut Verwerterabrechnung", preview.get_data(as_text=True))
+            token = BeautifulSoup(preview.data, "html.parser").select_one('input[name="confirmation"]')["value"]
+            response = self.client.post(confirm_path, headers=headers, data={"confirmation": token})
+            self.assertEqual(303, response.status_code)
+
+        approve(fields)
+        approve(fields)
+        changed = BeautifulSoup(self.client.get(report_path).data, "html.parser")
+        self.assertIn("85,00", changed.select_one("#lot-recycler-proceeds").text)
+        self.assertIn("50,00", changed.select_one("#lot-costs-total").text)
+        self.assertIn("40,00", changed.select_one("#lot-covered-balance").text)
+        self.assertIn("120,00", changed.select_one("#lot-invoiced").text)
+        self.assertIn("Offen", changed.select_one("#lot-margin").text)
+        forbidden = self.client.post(review_path, headers=headers,
+                                     data={**fields, "operation": "correction", "category": "processing"})
+        self.assertEqual(400, forbidden.status_code)
+        cost_preview = self.client.post(review_path, headers=headers, data={**fields, "category": "processing"})
+        self.assertEqual(200, cost_preview.status_code)
+        token = BeautifulSoup(cost_preview.data, "html.parser").select_one('input[name="confirmation"]')["value"]
+        self.assertEqual(409, self.client.post(confirm_path, headers=headers, data={"confirmation": token}).status_code)
+        approve({**fields, "operation": "correction", "amount": "80,00"})
+        corrected = BeautifulSoup(self.client.get(report_path).data, "html.parser")
+        self.assertIn("80,00", corrected.select_one("#lot-recycler-proceeds").text)
+        self.assertIn("85,00", corrected.select_one("#lot-costs details li").text)
+        objects.detach_document(lot, recycler, "owner")
+        detached = BeautifulSoup(self.client.get(report_path).data, "html.parser")
+        self.assertIsNone(detached.select_one("#lot-recycler-proceeds"))
+        self.assertNotIn("Verwerterabrechnung.txt", detached.text)
+        self.assertIn("40,00", detached.select_one("#lot-covered-balance").text)
         self._register(self.client, "viewer-lot-report")
         viewer = app.test_client()
         self._login(viewer, "viewer-lot-report")
