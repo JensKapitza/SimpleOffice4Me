@@ -8,6 +8,7 @@ from flask import abort, current_app, make_response, redirect, render_template, 
 from itsdangerous import BadData, URLSafeTimedSerializer
 
 from ..auth import login_required
+from ..business_document_generation import invoices
 from ..document_store import DocumentStore
 from ..lot_economics import Eur
 from .lot_cost_evidence import LotCostEvidence, RECYCLER_PROCEEDS
@@ -39,19 +40,17 @@ def lot_financial_evidence(lot_id):
     return _report(str(lot_id), _actor())
 
 
-def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""):
-    try:
-        lot = _lot(str(lot_id))
-        labor = _service().for_lot(str(lot_id), actor=actor)
-        evidence, known = lot_invoice_evidence(_root(), str(lot_id), actor, labor)
-    except ValueError:
-        abort(404)
+def _financial_values(lot_id, actor, invoice_rows=None):
+    """Reuse the single-lot permissions and arithmetic in read-only views."""
+    lot = _lot(lot_id)
+    labor = _service().for_lot(lot_id, actor=actor)
+    evidence, known = lot_invoice_evidence(_root(), lot_id, actor, labor, invoice_rows=invoice_rows)
     service = _costs()
     invoice_positions = {}
     for line in evidence:
         if line["status"] == "verified":
             invoice_positions.setdefault(line["document_id"], []).append(line)
-    cost_rows, proceeds_rows, documents = [], [], []
+    cost_rows, proceeds_rows = [], []
     for row in service.for_lot(lot_id):
         if row["status"] != "confirmed":
             rows = proceeds_rows if row["proceeds"] else cost_rows
@@ -67,13 +66,6 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
                           "history": history, "document": _document_label(row["source"]),
                           "invoice_positions": invoice_positions.get(record["document_id"], ())
                           if effective["category"] == RECYCLER_PROCEEDS else ()})
-    if not review:
-        for document_id in islice(lot.get("document_ids", ()), 80):
-            try:
-                source = service.source(lot_id, document_id)
-            except ValueError:
-                continue
-            documents.append((document_id, _document_label(source)))
     confirmed_costs = [row for row in cost_rows if row["status"] == "confirmed"]
     by_kind = {}
     for kind in COST_LABELS:
@@ -85,16 +77,83 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
     has_labor = any("booking" in x for x in labor)
     has_invoices = any(x["status"] == "verified" for x in evidence)
     covered_balance = known.known_subtotal - known_costs if has_labor and has_invoices and known_costs is not None else None
+    return dict(
+        lot=lot, evidence=evidence, known=known, labor_open=any(x["status"] != "confirmed" for x in labor),
+        has_labor=has_labor, has_invoices=has_invoices, costs=cost_rows, proceeds=proceeds_rows,
+        proceeds_total=proceeds_total, known_costs=known_costs, by_kind=by_kind,
+        covered_balance=covered_balance, cost_open=any(row["status"] != "confirmed" for row in cost_rows),
+    )
+
+
+def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""):
+    try:
+        values = _financial_values(str(lot_id), actor)
+    except ValueError:
+        abort(404)
+    lot, service, documents = values["lot"], _costs(), []
+    if not review:
+        for document_id in islice(lot.get("document_ids", ()), 80):
+            try:
+                source = service.source(lot_id, document_id)
+            except ValueError:
+                continue
+            documents.append((document_id, _document_label(source)))
     response = make_response(render_template(
-        "library/lot_invoice_evidence.html", lot=lot, evidence=evidence, known=known,
-        labor_open=any(x["status"] != "confirmed" for x in labor),
-        has_labor=has_labor, has_invoices=has_invoices,
-        costs=cost_rows, proceeds=proceeds_rows, proceeds_total=proceeds_total,
-        documents=documents, evidence_labels=EVIDENCE_LABELS,
-        known_costs=known_costs, by_kind=by_kind, covered_balance=covered_balance,
-        cost_open=any(row["status"] != "confirmed" for row in cost_rows),
+        "library/lot_invoice_evidence.html", **values, documents=documents, evidence_labels=EVIDENCE_LABELS,
         review=review, confirmation=confirmation, error=error,
     ), status)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@bp.route("/lots/evidence/compare", methods=["GET", "POST"])
+@login_required
+def lot_financial_compare():
+    actor = _actor()
+    posted = request.method == "POST"
+    actions = request.form.getlist("action") if posted else []
+    action = actions[0] if len(actions) == 1 else "compare"
+    query = (request.form if posted else request.args).get("q", "")[:96].strip()
+    selected, selected_rows, reports = [], {}, []
+    error = ""
+    submitted = request.form.getlist("lot") if posted else request.args.getlist("first")
+    if len(actions) > 1 or action not in {"compare", "search"}:
+        error = "Unbekannte Aktion für den Belegvergleich."
+    elif len(submitted) > (2 if posted else 1):
+        error = "Wähle zwei verschiedene Inventarobjekte."
+    else:
+        try:
+            for raw in submitted:
+                if raw:
+                    row = _lot(raw)
+                    selected_rows[row["object_id"]] = row
+                    selected.append(row["object_id"])
+                else:
+                    selected.append("")
+        except ValueError:
+            selected, selected_rows = [], {}
+            error = "Mindestens ein Inventarobjekt ist nicht verfügbar."
+    if posted and action == "compare" and not error:
+        if len(selected) != 2 or not all(selected) or len(set(selected)) != 2:
+            error = "Wähle zwei verschiedene Inventarobjekte."
+        else:
+            invoice_rows = invoices(_root())
+            try:
+                reports = [_financial_values(lot_id, actor, invoice_rows) for lot_id in selected]
+            except ValueError:
+                error = "Mindestens ein Inventarobjekt ist nicht verfügbar."
+    needle = query.casefold()
+    search = islice((
+        item for item in _objects().iter_objects() if not needle or needle in item["name"].casefold()
+        or needle in item["object_id"] or needle in item.get("display_id", "").casefold()
+    ), 61)
+    matches = list(search)
+    choices = {**selected_rows, **{item["object_id"]: item for item in matches[:60]}}
+    response = make_response(render_template(
+        "library/lot_financial_compare.html", choices=choices.values(), reports=reports,
+        query=query, selected=selected, error=error, limited=len(matches) > 60,
+    ), 400 if error else 200)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response

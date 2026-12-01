@@ -11,6 +11,7 @@
   <p>{{ 'Estimate only. No bookings or settings are changed. Include only amounts that will differ with this decision.' if english else 'Nur eine Schätzung. Buchungen und Einstellungen bleiben unverändert. Erfasse nur künftige Beträge, die von dieser Entscheidung abhängen.' }}</p>
   <p>{{ 'Blank means unknown; enter 0 when there is no cost, refund or time. Zero minutes do not need a rate.' if english else 'Leer bedeutet unbekannt. Gib 0 ein, wenn kein Betrag oder Aufwand anfällt. Bei 0 Minuten ist kein Kostensatz erforderlich.' }}</p>
   <p><a href="{{ url_for('library.lot_labor') }}">{{ 'View confirmed project time by inventory lot' if english else 'Zugeordnete Projektzeit je Inventarobjekt ansehen' }}</a></p>
+  <p><a id="open-lot-evidence-actuals" href="{{ url_for('library.lot_financial_compare') }}">{{ 'Compare existing evidence for two inventory objects' if english else 'Vorhandene Belege zweier Inventarobjekte vergleichen' }}</a></p>
   {% if errors %}<p role="alert" class="alert alert-danger">{{ 'Check the marked fields.' if english else 'Bitte prüfe die markierten Felder.' }}</p>{% endif %}
   <form method="post" action="{{ url_for('library.lot_economics_estimate') }}" autocomplete="off">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">

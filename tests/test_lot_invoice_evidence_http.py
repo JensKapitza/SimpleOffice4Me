@@ -31,6 +31,70 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
             row["einvoice_snapshot"] = write_snapshot(root, invoice_id, build_snapshot(row))
         atomic_json_write(_invoice_store_path(root, invoice_id), row)
 
+    def test_read_only_compare_keeps_exact_same_name_objects_and_unknown_amounts_separate(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        objects = ObjectStore(root)
+        lots = [objects.create({"name": "Palette", "type": "item"}, "owner")["object_id"] for _ in range(2)]
+        contacts = ContactStore(root)
+        visible = contacts.upsert({"display_name": "Visible fixture"}, "owner")["contact_id"]
+        hidden = contacts.upsert({"display_name": "Private fixture"}, "other")["contact_id"]
+        self.invoice(root, visible, "COMPARED-120", lots[0])
+        self.invoice(root, hidden, "HIDDEN-120", lots[1])
+        endpoint = "/library/lots/evidence/compare"
+        csrf = self._csrf_headers(self.client, endpoint)
+        response = self.client.post(endpoint, headers=csrf, data={"lot": lots})
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        page = BeautifulSoup(response.data, "html.parser")
+        self.assertEqual(["120,00 €", "Offen"], [td.get_text(strip=True)
+                                                for td in page.select("#compare-invoiced td")])
+        self.assertEqual(["Offen", "Offen"], [td.get_text(strip=True)
+                                             for td in page.select("#compare-evidence td")])
+        self.assertEqual([f"/library/lots/evidence/{i}" for i in lots],
+                         [a["href"] for a in page.select("table thead a")])
+        self.assertNotIn("HIDDEN-120", response.get_data(as_text=True))
+        self.assertEqual(400, self.client.post(endpoint, headers=csrf,
+                                               data={"lot": [lots[0], lots[0]]}).status_code)
+        self.assertEqual(403, self.client.post(endpoint, data={"lot": lots}).status_code)
+        for invalid in ({"lot": [lots[0], str(uuid4())]}, {"lot": lots, "action": "invalid"}):
+            rejected = self.client.post(endpoint, headers=csrf, data=invalid)
+            self.assertEqual(400, rejected.status_code)
+            self.assertIsNone(BeautifulSoup(rejected.data, "html.parser").select_one("table"))
+        estimate = BeautifulSoup(self.client.get("/library/lots/estimate").data, "html.parser")
+        self.assertEqual(endpoint, estimate.select_one("#open-lot-evidence-actuals")["href"])
+        self._register(self.client, "limited-compare")
+        limited = app.test_client()
+        self._login(limited, "limited-compare")
+        self.assertEqual(403, limited.get(endpoint).status_code)
+
+    def test_compare_search_keeps_prefilled_object_while_finding_another_outside_the_list(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        objects = ObjectStore(root)
+        first = objects.create({"name": "First exact lot", "type": "item"}, "owner")["object_id"]
+        other = objects.create({"name": "Second match outside loaded page", "type": "item"}, "owner")["object_id"]
+        for n in range(63):
+            objects.create({"name": f"Bystander {n}", "type": "item"}, "owner")
+        source = self.client.get(f"/library/lots/evidence/{first}")
+        link = BeautifulSoup(source.data, "html.parser").select_one("#open-lot-evidence-compare")["href"]
+        initial = BeautifulSoup(self.client.get(link).data, "html.parser")
+        self.assertEqual(first, initial.select_one("#lot-compare-0 option[selected]")["value"])
+        self.assertIsNone(initial.select_one(f'#lot-compare-1 option[value="{other}"]'))
+        endpoint = "/library/lots/evidence/compare"
+        csrf = self._csrf_headers(self.client, endpoint)
+        response = self.client.post(endpoint, headers=csrf, data={
+            "action": "search", "q": "outside loaded page", "lot": [first, ""],
+        })
+        page = BeautifulSoup(response.data, "html.parser")
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(first, page.select_one("#lot-compare-0 option[selected]")["value"])
+        self.assertIsNotNone(page.select_one(f'#lot-compare-1 option[value="{other}"]'))
+        self.assertIsNone(page.select_one("table"))
+        result = self.client.post(endpoint, headers=csrf, data={"action": "compare", "lot": [first, other]})
+        self.assertEqual(200, result.status_code)
+        page = BeautifulSoup(result.data, "html.parser")
+        self.assertEqual([f"/library/lots/evidence/{i}" for i in (first, other)],
+                         [a["href"] for a in page.select("table thead a")])
+
     def test_report_links_exact_object_and_returns_after_document_attachment(self):
         root = Path(app.config["DOCUMENT_ROOT"])
         objects = ObjectStore(root)
