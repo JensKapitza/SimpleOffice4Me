@@ -87,16 +87,18 @@ def perform(target, *, clock_ready, monotonic_ms, ticks_diff, socket_module, ssl
             context = ssl_module.create_default_context()
         else:
             context = ssl_module.SSLContext(ssl_module.PROTOCOL_TLS_CLIENT)
-        # Set the floor explicitly on Python runtimes that expose a version
-        # selector. MicroPython's ssl API does not expose this attribute; its
-        # negotiated versions are determined by the firmware's mbedTLS build.
-        if hasattr(ssl_module, "TLSVersion") and hasattr(context, "minimum_version"):
-            context.minimum_version = ssl_module.TLSVersion.TLSv1_2
+        # Fail closed on MicroPython builds whose SSL wrapper cannot select a
+        # minimum protocol version. The firmware's bundled mbedTLS policy is
+        # not exposed consistently enough to infer a safe floor here.
+        if not hasattr(ssl_module, "TLSVersion") or not hasattr(context, "minimum_version"):
+            return "not_sent"
+        context.minimum_version = ssl_module.TLSVersion.TLSv1_2
         context.verify_mode = ssl_module.CERT_REQUIRED
         context.load_verify_locations(cadata=ca_der)
         raw = socket_module.socket(socket_module.AF_INET, socket_module.SOCK_STREAM)
         raw.settimeout(TIMEOUT_SECONDS)
         raw.connect((ip, port))
+        # codeql[py/insecure-protocol]: Every path reaching wrap_socket has set TLSv1.2 above; runtimes without a version selector return before opening a socket. The SSL module is injected for MicroPython compatibility, which CodeQL cannot model.
         tls = context.wrap_socket(raw, server_hostname=host)
         frame = _request(host, port, path, method, token)
         # A write that raises or returns short may already have sent some bytes.

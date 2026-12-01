@@ -123,6 +123,43 @@ class FixedHttpsTests(unittest.TestCase):
         self.assertEqual(ssl.TLSVersion.TLSv1_2, contexts[0].minimum_version)
         self.assertEqual([("/accepted", "")], seen)
 
+    def test_client_fails_closed_when_runtime_cannot_set_tls_floor(self):
+        class NoVersionSelector:
+            CERT_REQUIRED = ssl.CERT_REQUIRED
+
+            @staticmethod
+            def create_default_context():
+                return ssl.create_default_context()
+
+        class NoConnectSocket:
+            connected = False
+
+            def settimeout(self, _timeout):
+                return None
+
+            def connect(self, _target):
+                self.connected = True
+
+            def close(self):
+                return None
+
+        raw = NoConnectSocket()
+
+        class SocketModule:
+            AF_INET = socket.AF_INET
+
+            @staticmethod
+            def socket(_family, _kind=socket.SOCK_STREAM):
+                return raw
+
+        target = Target("127.0.0.1", "pico-fixture.test", 443, "/accepted", "POST", self.der)
+        result = perform(
+            target, clock_ready=True, monotonic_ms=lambda: 0, ticks_diff=lambda a, b: a - b,
+            socket_module=SocketModule, ssl_module=NoVersionSelector,
+        )
+        self.assertEqual("not_sent", result)
+        self.assertFalse(raw.connected)
+
     def test_invalid_profile_is_rejected(self):
         for path in ("https://invalid.test/", "/foo/../bar", "/foo?bar", "/a%0d", "//elsewhere"):
             with self.assertRaises(ValueError):
