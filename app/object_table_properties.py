@@ -76,7 +76,9 @@ def apply_property(rows, config, *, sort, descending):
         if target and key != match:
             continue
         visible = original if len(original) <= PROPERTY_MATCH_LIMIT else original[:PROPERTY_MATCH_LIMIT] + "…"
-        display_row = {**row, FIELD_COLUMN: visible}
+        override = row.get("overrides", {}).get(field)
+        manual = isinstance(override, dict) and bool(str(override.get("value", "") or "").strip())
+        display_row = {**row, FIELD_COLUMN: visible, "table_property_source": "manual" if manual else "stored"}
         display.append(display_row)
         if key is None:
             other.append(display_row)

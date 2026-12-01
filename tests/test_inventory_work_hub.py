@@ -81,6 +81,32 @@ class InventoryWorkHubTests(PublicHttpTestCase):
             for record in excluded:
                 self.assertNotIn(f'href="{OBJECTS}/{record["object_id"]}"', html)
 
+    def test_selected_property_marks_only_known_manual_overrides_as_manual(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        first = store.create({"name": "Manual source fixture", "type": "Sensor",
+                              "fields": {"range": "100", "ignored": "Not requested"}}, "owner")
+        store.set_override(first["object_id"], "range", "20", "owner")
+        store.create({"name": "Stored source fixture", "type": "Sensor",
+                      "fields": {"range": "60"}}, "owner")
+        base = {"view": "table", "type": "Sensor"}
+        ordinary = self.client.get(OBJECTS, query_string=base).get_data(as_text=True)
+        self.assertNotIn("data-property-source", ordinary)
+        for selection, source, value in (("20", "manual", "20"), ("60", "stored", "60")):
+            page = self.client.get(OBJECTS, query_string={
+                **base, "property": "range", "property_kind": "number", "property_match": selection})
+            self.assertEqual(200, page.status_code)
+            markup = page.get_data(as_text=True)
+            self.assertIn(f'data-property-source="{source}"', markup)
+            self.assertIn(f'<strong>{value}</strong>', markup)
+            self.assertNotIn("<strong>100</strong>", markup)
+            self.assertNotIn("Not requested", markup)
+            self.assertNotIn(f'data-property-source="{"stored" if source == "manual" else "manual"}"', markup)
+        store.clear_override(first["object_id"], "range", "owner")
+        restored = self.client.get(OBJECTS, query_string={**base, "property": "range",
+                                   "property_kind": "number", "property_match": "100"}).get_data(as_text=True)
+        self.assertIn('data-property-source="stored"', restored)
+        self.assertNotIn('data-property-source="manual"', restored)
+
     def test_table_property_is_opt_in_and_can_sort_or_filter_as_number(self):
         store = ObjectStore(app.config["DOCUMENT_ROOT"])
         for name, value in (("Alpha", "10"), ("Bravo", "2,5"), ("Charlie", ""), ("Delta", "unknown")):

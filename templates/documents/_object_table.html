@@ -90,6 +90,15 @@
         {% if item.tags %}<p class="mb-1" data-record-field="tags">Tags: {{ item.tags|join(', ') }}</p>{% endif %}
       </details>
       {% endif %}
+      {% if table_property.field and item.custom_property %}
+      <p class="mb-1">
+        {{ table_property.field }}: <strong>{{ item.custom_property }}</strong>
+        <span class="badge rounded-pill border text-body" data-property-source="{{ item.table_property_source }}">
+          {% if item.table_property_source == 'manual' %}{{ 'Manual override' if en else 'Manuell überschrieben' }}
+          {% else %}{{ 'Stored value' if en else 'Gespeicherter Wert' }}{% endif %}
+        </span>
+      </p>
+      {% endif %}
       {% if not software_view and not item.quantity %}
       {% call disclosure(('Copies and photos' if en else 'Exemplare und Fotos'), lazy=true) %}
         <div data-book-copy-inline data-copy-photos
