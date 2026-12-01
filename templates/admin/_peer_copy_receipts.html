@@ -21,6 +21,7 @@
   'sending': 'Delivery in progress' if en else 'Zustellung läuft',
   'denied': 'Target not authorized' if en else 'Ziel nicht freigegeben',
   'cancelled': 'Cancelled' if en else 'Abgebrochen',
+  'rule_changed': 'Not sent: rule was paused or changed' if en else 'Nicht gesendet: Regel wurde pausiert oder geändert',
   'failed': 'Delivery failed' if en else 'Zustellung fehlgeschlagen',
   'unknown': 'No receipt available' if en else 'Keine Bestätigung verfügbar'
 } %}
@@ -30,20 +31,30 @@
   <ul class="list-group mb-2">
     {% for copy in peer_receipts %}
     <li class="list-group-item">
-      <h3 class="h6">{{ 'Copy at' if en else 'Kopie vom' }} <time datetime="{{ copy.at }}">{{ copy.at }}</time></h3>
+      <h3 class="h6">{{ 'Copy at (UTC)' if en else 'Kopie vom (UTC)' }} <time datetime="{{ copy.at }}">{{ copy.at }}</time></h3>
       <ul class="mb-0">
         {% for target in copy.targets %}
         <li data-delivery-state="{{ target.state }}">
           {{ target.name or ('Previous version of a rule' if en else 'Frühere Regelversion') }}:
           <strong>{{ labels[target.state] }}</strong>
-          <span class="small"> · {{ 'Deadline' if en else 'Frist' }}
-            <time datetime="{{ target.deadline }}">{{ target.local }}</time> ({{ target.zone }})
-            · {{ 'Attempts' if en else 'Versuche' }}: {{ target.attempt }}
+          <div class="small">
+            {{ 'Sender time zone' if en else 'Absenderzeitzone' }}: {{ target.zone }}
+            · {{ 'Triggered at' if en else 'Ausgelöst um' }}
+            <time data-requested-at datetime="{{ copy.at }}">{{ target.requested_local }}</time>
+            {% if target.original_start %}
+            · {{ 'Window opens at' if en else 'Zeitfenster ab' }}
+            <time data-window-start datetime="{{ target.original_start.at }}">{{ target.original_start.local }}</time>
+            {% endif %}
+            · {{ 'Deadline' if en else 'Frist' }}
+            <time data-window-deadline datetime="{{ target.deadline }}">{{ target.local }}</time>
+          </div>
+          <div class="small">
+            {{ 'Attempts' if en else 'Versuche' }}: {{ target.attempt }}
             {% if target.next_attempt %}
             · {{ 'Next attempt no earlier than' if en else 'Nächster Versuch frühestens' }}
             <time data-next-attempt datetime="{{ target.next_attempt.at }}">{{ target.next_attempt.local }}</time>
             {% endif %}
-          </span>
+          </div>
         </li>
         {% endfor %}
       </ul>

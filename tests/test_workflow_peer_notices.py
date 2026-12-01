@@ -268,6 +268,139 @@ class WorkflowPeerNoticeRuleTests(_WorkflowPeerNoticeFixture):
         states = {row["status"] for row in AutomationStore(self.root).logs("owner")}
         self.assertEqual({"peer_queued", "peer_unreachable", "delivered"}, states)
 
+    def test_outgoing_rule_controls_are_private_and_pause_is_idempotent(self):
+        from bs4 import BeautifulSoup
+        from unittest.mock import patch
+        from app.v3_automation import AutomationStore
+        from app.v3_jobs import PermanentJobError
+        from app.workflow_peer_notice_jobs import job_handler
+
+        self._create()
+        job = self._queue()
+        store = AutomationStore(self.root)
+        original, = store.list("owner")
+        page = BeautifulSoup(self.client.get("/automation-v3").data, "html.parser")
+        row = page.select_one('[data-outgoing-copy-rule="browser"]')
+        self.assertIsNotNone(row)
+        self.assertIn("test peer", row.get_text())
+        self.assertIn("Europe/Berlin", row.get_text())
+        self.assertIn("120", row.get_text())
+        self.assertNotIn(self.form["destination"], row.get_text())
+        self.assertIn(self.form["destination"][-6:], row.get_text())
+        path = row.form["action"]
+        self.assertEqual("0", row.form.button["value"])
+        self.assertEqual(403, self.client.post(path, data={"enabled": "0"}).status_code)
+        self.assertEqual(400, self.client.post(path, headers=self.csrf, data={"enabled": "other"}).status_code)
+        self._register(self.client, "other")
+        other = app.test_client()
+        self._login(other, "other")
+        self.assertNotIn(b"outgoing-copy-title", other.get("/automation-v3").data)
+        self.assertEqual(404, other.post(path, headers=self._csrf_headers(other), data={"enabled": "0"}).status_code)
+        for _ in range(2):
+            self.assertEqual(302, self.client.post(path, headers=self.csrf, data={"enabled": "0"}).status_code)
+        paused = store.get(original.rule_id, "owner")
+        self.assertFalse(paused.enabled)
+        self.assertEqual(original.version + 1, paused.version)
+        page = BeautifulSoup(self.client.get("/automation-v3").data, "html.parser")
+        self.assertEqual("1", page.select_one('[data-outgoing-copy-rule] button')["value"])
+
+        for _ in range(2):
+            self.assertEqual(302, self.client.post(path, headers=self.csrf, data={"enabled": "1"}).status_code)
+        resumed = store.get(original.rule_id, "owner")
+        self.assertTrue(resumed.enabled)
+        self.assertEqual(paused.version + 1, resumed.version)
+        with patch("app.workflow_peer_notice_jobs.send_notice") as send:
+            with self.assertRaisesRegex(PermanentJobError, "rule has changed"):
+                job_handler(self.root)(job)
+            send.assert_not_called()
+
+    def test_timing_edit_preserves_pause_target_and_original_queued_window(self):
+        from bs4 import BeautifulSoup
+        from unittest.mock import patch
+        from app.document_copy_events import capture_copy_completed
+        from app.v3_automation import AutomationStore
+        from app.v3_automation_timing import utc_instant
+        from app.v3_jobs import JobStore, PermanentJobError
+        from app.workflow_peer_notice_jobs import KIND, job_handler
+
+        self._create()
+        old_job = self._queue()
+        store = AutomationStore(self.root)
+        original, = store.list("owner")
+        toggle = f"/automation-v3/{original.rule_id}/toggle"
+        url = f"/automation-v3/peer-copy-rule/{original.rule_id}/timing"
+        self.assertEqual(302, self.client.post(toggle, headers=self.csrf, data={"enabled": "0"}).status_code)
+        # Submitting the rule's original form again no longer reactivates it.
+        self._create()
+        paused = store.get(original.rule_id, "owner")
+        self.assertFalse(paused.enabled)
+        self.assertEqual(original.version + 1, paused.version)
+        page = BeautifulSoup(self.client.get("/automation-v3").data, "html.parser")
+        form = page.select_one(f'form[action="{url}"]')
+        self.assertEqual(str(paused.version), form.select_one('[name="version"]')["value"])
+        self.assertNotIn(self.form["destination"], str(form))
+        fields = {"version": str(paused.version), "delay": "30", "deadline": "custom",
+                  "deadline_seconds": "75", "zone": "UTC"}
+        self.assertEqual(403, self.client.post(url, data=fields).status_code)
+        self.assertEqual(400, self.client.post(url, headers=self.csrf, data={**fields, "peer": "peer-b"}).status_code)
+        self._register(self.client, "other")
+        other = app.test_client()
+        self._login(other, "other")
+        self.assertEqual(404, other.post(url, headers=self._csrf_headers(other), data=fields).status_code)
+        with patch("app.workflow_peer_notice_jobs.send_notice") as send:
+            self.assertEqual(303, self.client.post(url, headers=self.csrf, data=fields).status_code)
+            edited = store.get(original.rule_id, "owner")
+            self.assertFalse(edited.enabled)
+            self.assertEqual(paused.version + 1, edited.version)
+            self.assertEqual(original.trigger, edited.trigger)
+            self.assertEqual(original.actions[0]["payload"], edited.actions[0]["payload"])
+            self.assertEqual({"delay_seconds": 30, "within_seconds": 75, "timezone": "UTC"},
+                             edited.actions[0]["timing"])
+            self.assertEqual(303, self.client.post(url, headers=self.csrf, data={**fields, "deadline_seconds": "90"}).status_code)
+            self.assertEqual(edited, store.get(original.rule_id, "owner"))
+            self.assertEqual(303, self.client.post(url, headers=self.csrf, data={**fields, "version": edited.version}).status_code)
+            self.assertEqual(edited, store.get(original.rule_id, "owner"))
+            self.assertEqual(302, self.client.post(toggle, headers=self.csrf, data={"enabled": "1"}).status_code)
+            with self.assertRaisesRegex(PermanentJobError, "rule has changed"):
+                job_handler(self.root)(old_job)
+            send.assert_not_called()
+        with app.app_context():
+            capture_copy_completed(self.root, "owner", "synthetic-copy-after-timing-edit")
+        new_job, = [job for job in JobStore(self.root).list(kind=KIND) if job.job_id != old_job.job_id]
+        window = new_job.payload["window"]
+        self.assertNotEqual(old_job.job_id, new_job.job_id)
+        self.assertEqual("UTC", window["origin_timezone"])
+        self.assertEqual(timedelta(seconds=75), utc_instant(window["expires_at"]) - utc_instant(window["requested_at"]))
+
+    def test_custom_copy_notice_deadline_previews_and_persists_only_a_valid_window(self):
+        from bs4 import BeautifulSoup
+        from app.v3_automation import AutomationStore
+        from app.v3_automation_timing import utc_instant
+
+        url = "/automation-v3/peer-copy-rule"
+        fields = {**self.form, "deadline": "custom", "delay": "30"}
+        store = AutomationStore(self.root)
+        for invalid in ("", "9", "30", "601", "1e2", "５５", "0500"):
+            response = self.client.post(url, headers=self.csrf, data={**fields, "deadline_seconds": invalid})
+            self.assertEqual(303, response.status_code)
+            self.assertEqual([], store.list("owner"))
+        fields["deadline_seconds"] = "75"
+        response = self.client.post(url, headers=self.csrf, data={**fields, "operation": "preview"})
+        self.assertEqual(200, response.status_code)
+        soup = BeautifulSoup(response.data, "html.parser")
+        self.assertEqual("custom", soup.select_one("#copy-send-deadline option[selected]")["value"])
+        self.assertEqual("75", soup.select_one("#copy-send-deadline-seconds")["value"])
+        at, start, end = [utc_instant(tag["datetime"]) for tag in soup.select("[data-peer-rule-preview] time")]
+        self.assertEqual(timedelta(seconds=30), start - at)
+        self.assertEqual(timedelta(seconds=75), end - at)
+        self.assertEqual([], store.list("owner"))
+        self.form.update(fields)
+        self._create()
+        job = self._queue()
+        window = job.payload["window"]
+        self.assertEqual("Europe/Berlin", window["origin_timezone"])
+        self.assertEqual(timedelta(seconds=75), utc_instant(window["expires_at"]) - utc_instant(window["requested_at"]))
+
     def test_local_delivery_preview_preserves_form_without_saving_or_contacting_peer(self):
         from unittest.mock import patch
         from bs4 import BeautifulSoup
@@ -375,6 +508,41 @@ class WorkflowPeerNoticeRuleTests(_WorkflowPeerNoticeFixture):
         self.assertIsNone(waiting["targets"][0]["next_attempt"])
         self.assertIsNone(expired["targets"][0]["next_attempt"])
 
+    def test_receipt_shows_same_copy_in_each_rules_original_time_zone(self):
+        from zoneinfo import ZoneInfo
+        from bs4 import BeautifulSoup
+        from app.document_copy_events import capture_copy_completed
+        from app.v3_automation_timing import utc_instant
+        from app.v3_jobs import JobStore
+        from app.workflow_peer_notice_jobs import KIND
+
+        self._create()
+        self.form.update({"destination": "c" * 32, "delay": "30", "zone": "America/New_York"})
+        self._create()
+        with app.app_context():
+            capture_copy_completed(self.root, "owner", "receipt-time-zones")
+        page = self.client.get("/automation-v3")
+        box = BeautifulSoup(page.data, "html.parser").select_one("section[aria-labelledby=peer-copy-receipts-title]")
+        rows = box.select("[data-delivery-state]")
+        self.assertEqual(1, len(box.select("h3")))
+        self.assertEqual(2, len(rows))
+        group_stamp = box.select_one("h3 time")["datetime"]
+        windows = {job.payload["window"]["origin_timezone"]: job.payload["window"]
+                   for job in JobStore(self.root).list(kind=KIND)}
+        self.assertEqual({"Europe/Berlin", "America/New_York"}, set(windows))
+        for zone, window in windows.items():
+            with self.subTest(zone=zone):
+                row, = [row for row in rows if zone in row.get_text()]
+                for selector, key in (("[data-requested-at]", "requested_at"),
+                                      ("[data-window-start]", "not_before"),
+                                      ("[data-window-deadline]", "expires_at")):
+                    shown = row.select_one(selector)
+                    instant = utc_instant(window[key])
+                    self.assertEqual(instant.isoformat(), shown["datetime"])
+                    self.assertEqual(instant.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M:%S %Z"),
+                                     shown.get_text(strip=True))
+                self.assertEqual(group_stamp, row.select_one("[data-requested-at]")["datetime"])
+
     def test_receipts_show_retry_eligibility_in_sender_zone_without_promising_delivery(self):
         from unittest.mock import patch
         from bs4 import BeautifulSoup
@@ -399,6 +567,9 @@ class WorkflowPeerNoticeRuleTests(_WorkflowPeerNoticeFixture):
         self.assertIsNotNone(row)
         expected = datetime.fromtimestamp(now + 5, timezone.utc)
         self.assertEqual(expected.isoformat(), row.select_one("[data-next-attempt]")["datetime"])
+        start = utc_instant(job.payload["window"]["not_before"])
+        self.assertEqual(start.isoformat(), row.select_one("[data-window-start]")["datetime"])
+        self.assertLess(start, expected)
         self.assertIn("Asia/Kathmandu", row.get_text())
         self.assertNotIn("b" * 32, row.get_text())
 

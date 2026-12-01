@@ -27,7 +27,8 @@ from .workflow_peer_notices import DEST, SOURCES, _now, feature_on, permitted_pe
 KIND = "automation.peer_copy_notice"
 ACTION = "app.peer_copy_notice"
 DELAYS = (0, 30)
-DEADLINES = (10, 120, 600)
+MIN_DEADLINE, MAX_DEADLINE = 10, 600
+DEADLINES = (MIN_DEADLINE, 60, 120, 300, MAX_DEADLINE)
 DAY_END = "end_of_day"
 PRESET = {"peer_copy_notice_preset": True}
 LOG = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ def copy_rule_timing(delay, deadline, zone):
         raise ValueError("invalid delay for peer notice")
     if deadline == DAY_END:
         return {"delay_seconds": delay, "end_of_day": True, "timezone": zone}
-    if type(deadline) is not int or deadline not in DEADLINES or delay >= deadline:
+    if type(deadline) is not int or not MIN_DEADLINE <= deadline <= MAX_DEADLINE or delay >= deadline:
         raise ValueError("invalid deadline for peer notice")
     return {"delay_seconds": delay, "within_seconds": deadline, "timezone": zone}
 
@@ -92,11 +93,46 @@ def save_rule(root, owner, peer, destination, event_type, *, delay, deadline, zo
         for rule in store.list(owner):
             previous = _action(rule, event_type)
             if previous and previous["payload"] == action["payload"]:
-                if not rule.enabled or previous != action:
-                    return store.update(rule.rule_id, owner, {"enabled": True, "actions": [action]})
+                if previous != action:
+                    return store.update(rule.rule_id, owner, {"actions": [action]}, expected_version=rule.version)
                 return rule
         return store.create(owner, {"name": name, "enabled": True, "scope": PRESET,
                                     "trigger": {"type": "event", "name": event_type}, "actions": [action]})
+
+
+def edit_rule_timing(root, owner, rule_id, *, version, delay, deadline, zone):
+    """Edit an existing typed rule without changing its target, trigger or on/off state."""
+    if not available(root) or not _account(root, owner):
+        raise PermissionError("workflow notice account is not authorized")
+    store = AutomationStore(root)
+    rule = store.get(rule_id, owner)
+    action = next((preset for event in (EVENT_NAME, JOB_EVENT_NAME)
+                   if (preset := _action(rule, event)) is not None), None)
+    if action is None:
+        raise LookupError("peer copy rule not found")
+    if version != rule.version:
+        raise ValueError("automation rule version changed")
+    timing = copy_rule_timing(delay, deadline, zone)
+    if timing == action["timing"]:
+        return rule
+    return store.update(rule_id, owner, {"actions": [{**action, "timing": timing}]}, expected_version=version)
+
+
+def configured_rules(rules, send_peers):
+    """Present owned presets without exposing the complete peer-issued destination ID."""
+    peers = {item["peer_id"]: item["label"] for item in send_peers}
+    result = []
+    for rule in rules:
+        for source, event_type in (("browser", EVENT_NAME), ("job", JOB_EVENT_NAME)):
+            action = _action(rule, event_type)
+            if action:
+                peer = action["payload"]["peer"]
+                result.append({"id": rule.rule_id, "name": rule.name, "source": source,
+                               "peer": peers.get(peer), "target_suffix": action["payload"]["destination"][-6:],
+                               "timing": action["timing"],
+                               "enabled": rule.enabled, "version": rule.version})
+                break
+    return result
 
 
 def _account_key(account):
@@ -216,6 +252,7 @@ def _receipt_state(job, known, window, now, *, worker_enabled):
             "peer_unreachable": "peer_unreachable_final",
             "recipient_busy": "recipient_busy_final",
             "peer_invalid": "peer_invalid",
+            "peer copy notice rule has changed": "rule_changed",
         }.get(job.last_error, "failed")
     if job.state == "succeeded":
         return "unknown"
@@ -258,10 +295,14 @@ def _receipt_schedule(job, window, state, *, now, end, zone):
 def _add_receipt(groups, labels, *, event_id, rule, window, state, attempt, next_attempt=None):
     end = utc_instant(window["expires_at"])
     zone = ZoneInfo(window["origin_timezone"])
-    group = groups.setdefault(event_id, {"at": utc_instant(window["requested_at"]).isoformat(), "targets": []})
+    requested = utc_instant(window["requested_at"])
+    start = utc_instant(window["not_before"]) if "not_before" in window else None
+    group = groups.setdefault(event_id, {"at": requested.isoformat(), "targets": []})
     group["targets"].append({
         "name": labels.get(rule, ""),
         "state": state,
+        "requested_local": _local_time(requested, zone),
+        "original_start": None if start is None else {"at": start.isoformat(), "local": _local_time(start, zone)},
         "deadline": end.isoformat(),
         "local": _local_time(end, zone),
         "zone": zone.key,

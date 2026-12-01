@@ -138,8 +138,9 @@ Auf der Senderseite mit `v3.jobs` in demselben Bereich **Automatische
 Kopiermeldungen senden** öffnen. Zielinstanz und Zielkennung wählen, als
 Auslöser „Dokument kopiert“ oder „Kopierjob abgeschlossen“ setzen und
 die vorausgewählte Absenderzeitzone prüfen (z. B. `Europe/Berlin`). Die Frist beträgt wahlweise
-10, 120 oder 600 Sekunden **ab Kopie** oder bis zum Ende des ursprünglichen
-Tages in der Absenderzeitzone. Die Frist rollt nicht auf den nächsten Tag,
+10, 60, 120, 300 oder 600 Sekunden **ab Kopie**, als eigene Frist zwischen
+10 und 600 Sekunden oder bis zum Ende des ursprünglichen Tages in der
+Absenderzeitzone. Eine eigene Frist muss länger als die Wartezeit sein. Die Frist rollt nicht auf den nächsten Tag,
 auch nicht nach Zeitzonenwechsel, Neustart oder Sommerzeitumstellung.
 Bei längeren Fristen sind 30 Sekunden Wartezeit möglich. Für „Tagesende“
 müssen beide Instanzen diese Funktion unterstützen; mit älteren Empfängern
@@ -154,14 +155,23 @@ stellt nichts zu und prüft keine Erreichbarkeit oder Empfängerfreigabe.
 derselben Kombination aus Auslöser, Peer und Zielkennung aktualisiert
 die vorhandene Regel.
 
+Unter **Deine Senderegeln** stehen Zielinstanz, Auslöser, Zustellfrist und
+Absenderzeitzone jeder eingerichteten Regel. Über **Regel pausieren** stoppst du
+die Meldungen nur für diese Regel. Bereits gesendete Meldungen bleiben sichtbar.
+Ausstehende Versuche der alten Version werden nicht versendet; **Regel
+fortsetzen** gilt nur für neue Kopien. Ein bereits gestarteter Zustellversuch
+kann nicht zurückgerufen werden. Kopierjobs und Kopien laufen unverändert weiter.
+
 Das Kopieren selbst wartet nicht auf Netzwerk oder Empfänger. Ein
 Hintergrundauftrag speichert die ursprüngliche UTC-Zeit, IANA-Absenderzone
 und absoluten Grenzen. Neustart, kurze Ausfälle und erneute Versuche ändern
 diese Zeiten nicht. Regelversion, Kontorechte, Vertrauen und Empfangsfreigabe
 werden erneut geprüft. Unter „Zustellstatus für gekoppelte Kopiermeldungen“
 stehen die aktuellen Ergebnisse der letzten 50 Hintergrundaufträge,
-gruppiert nach Kopie: je Regel ein Ergebnis mit Frist in der Absenderzeitzone
-und Anzahl der Versuche. Ein geplanter Wiederholungsversuch nach Ablauf wird
+gruppiert nach Kopie: je Regel ein Ergebnis mit Auslösezeit, ursprünglichem
+Beginn und Frist in ihrer Absenderzeitzone sowie der Anzahl der Versuche.
+Der nächste Versuch wird separat angezeigt; er verschiebt das Zeitfenster
+nicht. Ein geplanter Wiederholungsversuch nach Ablauf wird
 als „Kein weiterer Versuch vor Fristablauf“ ausgewiesen. Nach Ablauf erscheint
 „Zeitfenster verpasst“ auch, wenn der Hintergrunddienst noch nicht wieder
 läuft. „Bereitgestellt“ bestätigt einen Eintrag im Zielkonto, nicht das
@@ -258,3 +268,12 @@ nicht die Frist. Authentifizierung und Ziel-Grants müssen vor Auswertung durch
 den späteren Transport geprüft werden. Bei gemessener Uhrunsicherheit wird
 nicht über die Grenze hinaus ausgeführt; ohne verlässliche Uhr keine kurze
 Frist versprechen.
+
+
+In **Deine Senderegeln → Zustellfenster bearbeiten** lässt sich eine bestehende
+föderierte Kopierregel anpassen, ohne Ziel oder Auslöser erneut einzugeben.
+Eine pausierte Regel bleibt nach dem Speichern pausiert; **Regel fortsetzen**
+ist eine eigene Aktion. Eine neue Zeitregel gilt nur für künftige Kopien.
+Alte, noch nicht gesendete Aufträge der geänderten Regel werden nicht mit
+dem neuen Zeitfenster zugestellt. Eine unveränderte Eingabe erzeugt keine
+neue Regelversion.

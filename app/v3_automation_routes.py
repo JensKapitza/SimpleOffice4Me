@@ -110,6 +110,7 @@ def _peer_notice_options():
     return {"peers": peers["receive"], "send": peers["send"] if peer_jobs.available(root) else [],
             "grants": PeerNoticeGrants(root).for_account(g.user),
             "delays": peer_jobs.DELAYS, "deadlines": peer_jobs.DEADLINES,
+            "deadline_min": peer_jobs.MIN_DEADLINE, "deadline_max": peer_jobs.MAX_DEADLINE,
             "zone": g.app_settings.get("interface", {}).get("timezone", "UTC")}
 
 
@@ -147,10 +148,15 @@ def _render_index(actor: str, *, preview=None, peer_preview=None):
         current_app.logger.warning("Could not read copy delivery receipts: %s", type(exc).__name__)
         peer_receipts = None
     rows, seen = _notice_inbox(actor)
+    peer_options = _peer_notice_options()
+    outgoing_rules = (peer_jobs.configured_rules(rules, peer_options["send"])
+                      if peer_options else [])
+    outgoing_ids = {row["id"] for row in outgoing_rules}
     return render_template(
         "admin/v3_automation.html",
         enabled=True,
-        rules=rules,
+        rules=[rule for rule in rules if rule.rule_id not in outgoing_ids],
+        outgoing_rules=outgoing_rules,
         logs=store.logs(actor, limit=50),
         preview=preview,
         peer_preview=peer_preview,
@@ -160,7 +166,7 @@ def _render_index(actor: str, *, preview=None, peer_preview=None):
         copy_notice_delays=copy_notice_delays,
         copy_job_notice_type=JOB_NOTICE,
         peer_notice_type=PEER_NOTICE,
-        peer_notice_options=_peer_notice_options(),
+        peer_notice_options=peer_options,
         peer_receipts=peer_receipts,
         copy_notices=rows,
         read_notices=seen,
@@ -306,6 +312,53 @@ def peer_notices_consent():
     return redirect(url_for("v3_automation.index"), code=303)
 
 
+def _peer_timing_fields():
+    delay, deadline = request.form.get("delay", ""), request.form.get("deadline", "")
+    zone = request.form.get("zone", "")
+    if (delay not in set(map(str, peer_jobs.DELAYS))
+            or deadline not in {*map(str, peer_jobs.DEADLINES), peer_jobs.DAY_END, "custom"}):
+        raise ValueError("invalid copy notice settings")
+    if deadline == "custom":
+        seconds = request.form.get("deadline_seconds", "")
+        if not re.fullmatch(r"[0-9]{1,3}", seconds):
+            raise ValueError("invalid custom deadline")
+        return int(delay), int(seconds), zone
+    return int(delay), peer_jobs.DAY_END if deadline == peer_jobs.DAY_END else int(deadline), zone
+
+
+@bp.post("/peer-copy-rule/<rule_id>/timing")
+@login_required
+def edit_peer_copy_rule_timing(rule_id):
+    root = current_app.config["DOCUMENT_ROOT"]
+    if not peer_jobs.available(root):
+        abort(404)
+    if not has_feature(g.user, "sync"):
+        abort(403)
+    form = {"version", "delay", "deadline", "deadline_seconds", "zone"}
+    if (set(request.form) - {"_csrf_token"} != form
+            or any(len(request.form.getlist(key)) != 1 for key in request.form)
+            or not re.fullmatch(r"[1-9][0-9]{0,17}", request.form["version"])):
+        abort(400)
+    en = g.language == "en"
+    try:
+        delay, deadline, zone = _peer_timing_fields()
+        peer_jobs.edit_rule_timing(root, str(g.user["username"]), rule_id,
+                                  version=int(request.form["version"]), delay=delay, deadline=deadline, zone=zone)
+    except PermissionError:
+        abort(403)
+    except LookupError:
+        abort(404)
+    except ValueError:
+        flash("Timing not changed. Check the values or reload the rule." if en
+              else "Zeitfenster nicht geändert. Prüfe die Angaben oder lade die Regel neu.")
+    except (OSError, sqlite3.Error):
+        abort(503)
+    else:
+        flash("Timing saved. The rule's active or paused state is unchanged." if en
+              else "Zeitfenster gespeichert. Aktiv oder pausiert bleibt unverändert.")
+    return redirect(url_for("v3_automation.index", _anchor="outgoing-copy-title"), code=303)
+
+
 @bp.post("/peer-copy-rule")
 @login_required
 def create_peer_copy_rule():
@@ -324,14 +377,11 @@ def create_peer_copy_rule():
             else ("Kopierjob" if source == "job" else "Dokumentkopie"))
     try:
         peer = permitted_peer(root, request.form.get("peer", ""), "send")
-        delay, deadline = request.form.get("delay", ""), request.form.get("deadline", "")
-        destination, zone = request.form.get("destination", ""), request.form.get("zone", "")
-        if (event_type is None or not DEST.fullmatch(destination)
-                or delay not in set(map(str, peer_jobs.DELAYS))
-                or deadline not in {*map(str, peer_jobs.DEADLINES), peer_jobs.DAY_END}):
+        destination = request.form.get("destination", "")
+        if event_type is None or not DEST.fullmatch(destination):
             raise ValueError("invalid peer copy notice rule")
-        delay_seconds = int(delay)
-        deadline_value = peer_jobs.DAY_END if deadline == peer_jobs.DAY_END else int(deadline)
+        delay_seconds, deadline_value, zone = _peer_timing_fields()
+        deadline = request.form["deadline"]
         timing = peer_jobs.copy_rule_timing(delay_seconds, deadline_value, zone)
         actor = str(g.user["username"])
         if mode == "preview":
@@ -340,12 +390,13 @@ def create_peer_copy_rule():
             local_zone = ZoneInfo(zone)
             return _render_index(actor, peer_preview={
                 "rule": {"peer": peer["peer_id"], "destination": destination, "source": source,
-                         "delay": delay_seconds, "deadline": deadline_value, "zone": zone},
+                         "delay": delay_seconds, "deadline": deadline_value, "zone": zone,
+                         "deadline_choice": deadline},
                 "name": f"{kind} → {peer['label']}",
                 "at": now.astimezone(local_zone), "ready": ready.astimezone(local_zone),
                 "expires": expiry.astimezone(local_zone), "missed": window_status(ready, expiry, now) == "window_missed",
             })
-        peer_jobs.save_rule(
+        saved = peer_jobs.save_rule(
             root, actor, peer["peer_id"], destination, event_type,
             delay=delay_seconds, deadline=deadline_value, zone=zone, name=f"{kind} → {peer['label']}",
         )
@@ -357,7 +408,11 @@ def create_peer_copy_rule():
         current_app.logger.warning("Could not save peer copy rule: %s", type(exc).__name__)
         abort(503)
     else:
-        flash("Peer copy notifications enabled." if language == "en" else "Kopiermeldungen an die Instanz aktiviert.")
+        if saved.enabled:
+            flash("Peer copy notifications enabled." if language == "en" else "Kopiermeldungen an die Instanz aktiviert.")
+        else:
+            flash("Rule saved and still paused. Resume it separately." if language == "en"
+                  else "Regel gespeichert und weiterhin pausiert. Setze sie separat fort.")
     return redirect(url_for("v3_automation.index"), code=303)
 
 
@@ -411,8 +466,14 @@ def toggle(rule_id):
     actor = str(g.user["username"])
     store = _store()
     try:
-        rule = store.get(rule_id, actor)
-        store.update(rule_id, actor, {"enabled": not rule.enabled})
+        desired = request.form.get("enabled")
+        if desired is None:
+            rule = store.get(rule_id, actor)
+            store.update(rule_id, actor, {"enabled": not rule.enabled})
+        elif desired in {"0", "1"}:
+            store.set_enabled(rule_id, actor, desired == "1")
+        else:
+            abort(400)
     except (LookupError, ValueError):
         abort(404)
     return redirect(url_for("v3_automation.index"))

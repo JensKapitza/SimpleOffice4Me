@@ -1,0 +1,61 @@
+{% if outgoing_rules %}
+{% set en = g.language == 'en' %}
+<section class="border-top mt-3 pt-3" aria-labelledby="outgoing-copy-title">
+  <h3 class="h6" id="outgoing-copy-title">{{ 'Your sending rules' if en else 'Deine Senderegeln' }}</h3>
+  <p class="small">{{ 'Pausing stops new notifications and discards pending attempts for this rule. Resuming only applies to new copies.' if en else 'Pausieren stoppt neue Meldungen und verwirft ausstehende Sendeversuche dieser Regel. Beim Fortsetzen zählen nur neue Kopien.' }}</p>
+  <ul class="list-unstyled mb-0">
+    {% for rule in outgoing_rules %}
+    <li class="mb-3" data-outgoing-copy-rule="{{ rule.source }}">
+      <p class="mb-1">
+        <strong>{{ rule.name }}</strong>
+        · {{ ('Copy job completed' if rule.source == 'job' else 'Document copied') if en else ('Kopierjob abgeschlossen' if rule.source == 'job' else 'Dokument kopiert') }}
+        · {{ rule.peer or ('Sending currently unavailable' if en else 'Senden derzeit nicht verfügbar') }}
+        · {{ 'Destination' if en else 'Ziel' }} …{{ rule.target_suffix }}
+      </p>
+      <p class="small mb-1">
+        <span data-outgoing-rule-status="{{ 'active' if rule.enabled else 'paused' }}">{{ ('Active' if rule.enabled else 'Paused') if en else ('Aktiv' if rule.enabled else 'Pausiert') }}</span>
+        · {{ 'Wait after copy' if en else 'Wartezeit nach Kopie' }}: {{ rule.timing.delay_seconds }} s
+        · {{ 'Delivery deadline' if en else 'Zustellfrist' }}:
+        {% if rule.timing.end_of_day|default(false) %}{{ 'End of day' if en else 'Tagesende' }}
+        {% else %}{{ rule.timing.within_seconds }} s{% endif %} ({{ rule.timing.timezone }})
+      </p>
+      <form method="post" action="{{ url_for('v3_automation.toggle',rule_id=rule.id) }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" name="enabled" value="{{ '0' if rule.enabled else '1' }}" class="btn btn-sm btn-outline-secondary"{% if not rule.enabled and not rule.peer %} disabled{% endif %}>
+          {{ ('Pause rule' if rule.enabled else 'Resume rule') if en else ('Regel pausieren' if rule.enabled else 'Regel fortsetzen') }}
+        </button>
+      </form>
+      {% if rule.peer %}
+      <details class="mt-2">
+        <summary>{{ 'Edit delivery window' if en else 'Zustellfenster bearbeiten' }}</summary>
+        <p class="small mb-1">{{ 'The target and active or paused state stay unchanged. A changed window applies only to new copies.' if en else 'Ziel und Status (aktiv oder pausiert) bleiben unverändert. Ein geändertes Fenster gilt nur für neue Kopien.' }}</p>
+        <form method="post" action="{{ url_for('v3_automation.edit_peer_copy_rule_timing', rule_id=rule.id) }}" class="row g-2">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="version" value="{{ rule.version }}">
+          <label class="col-md-3">{{ 'Wait after copy' if en else 'Wartezeit nach Kopie' }}
+            <select class="form-select" name="delay">
+            {% for seconds in peer_notice_options.delays %}<option value="{{ seconds }}"{% if rule.timing.delay_seconds == seconds %} selected{% endif %}>{{ seconds }} s</option>{% endfor %}
+            </select>
+          </label>
+          <label class="col-md-3">{{ 'Delivery deadline' if en else 'Zustellfrist' }}
+            {% set end_of_day = rule.timing.end_of_day|default(false) %}
+            <select class="form-select" name="deadline">
+              <option value="custom"{% if not end_of_day %} selected{% endif %}>{{ 'Seconds from copy' if en else 'Sekunden ab Kopie' }}</option>
+              <option value="end_of_day"{% if end_of_day %} selected{% endif %}>{{ 'End of day' if en else 'Tagesende' }}</option>
+            </select>
+          </label>
+          <label class="col-md-3">{{ 'Seconds (10–600)' if en else 'Sekunden (10–600)' }}
+            <input class="form-control" type="number" name="deadline_seconds" min="10" max="600" step="1" value="{{ rule.timing.within_seconds|default('') }}">
+          </label>
+          <label class="col-md-3">{{ 'Sender time zone' if en else 'Absenderzeitzone' }}
+            <input class="form-control" name="zone" maxlength="80" required value="{{ rule.timing.timezone }}">
+          </label>
+          <div class="col-12"><button type="submit" class="btn btn-sm btn-outline-primary">{{ 'Save delivery window' if en else 'Zustellfenster speichern' }}</button></div>
+        </form>
+      </details>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
