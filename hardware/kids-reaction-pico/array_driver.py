@@ -27,6 +27,8 @@ def validate_profile(buttons, dip, find_led, reserved):
 def run(Pin, UART, ticks_ms, ticks_diff, sleep_ms, identity, *, buttons, dip=None, find_led=None,
         reserved=(), display_key=None, hold_ms=2000):
     validate_profile(buttons, dip, find_led, reserved)
+    inputs = ButtonModes(len(buttons), ticks_diff, hold_ms=hold_ms, display_key=display_key,
+                         game_allowed=dip is None)
     cue = Pin(CUE, Pin.OUT, value=0)
     locator = uart = session = None
     try:
@@ -41,8 +43,6 @@ def run(Pin, UART, ticks_ms, ticks_diff, sleep_ms, identity, *, buttons, dip=Non
             if uart.write(data) != len(data):
                 raise OSError("incomplete array UART write")
 
-        inputs = ButtonModes(len(keys), ticks_diff, hold_ms=hold_ms, display_key=display_key,
-                             game_allowed=permit is None)
         session = ArraySession(identity, inputs, ticks_ms, ticks_diff, write, cue.value,
                                None if locator is None else locator.value)
         grant_since = None

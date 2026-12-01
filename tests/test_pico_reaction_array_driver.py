@@ -21,6 +21,16 @@ class DriverTests(unittest.TestCase):
             with self.subTest(profile=bits), self.assertRaises(ValueError):
                 validate_profile(*bits)
 
+    def test_invalid_display_or_hold_configuration_opens_no_pins_or_uart(self):
+        def forbidden(*args, **kwargs):
+            self.fail("hardware must not be opened for an invalid profile")
+
+        for options in ({"display_key": 1}, {"display_key": 6}, {"hold_ms": 999}, {"hold_ms": 5001}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                run(forbidden, forbidden, lambda: 0, lambda a, b: a - b, forbidden,
+                    "0123456789abcdef", buttons=(15, 10, 11, 12, 13), dip=2, find_led="LED",
+                    **options)
+
     def test_gpio_loop_uses_five_active_low_keys_and_dip_denial(self):
         frames, outputs, sizes = [], [], []
         incoming = bytearray()

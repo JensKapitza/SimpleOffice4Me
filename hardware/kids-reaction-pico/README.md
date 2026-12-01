@@ -118,10 +118,16 @@ virtuelle Eingabe. Beim bestätigten lokalen Raumende bleibt der Pico verbunden;
 ein per Langdruck vorgemerkter Wechsel wird erst dann angewendet.
 
 `station_display.py` berechnet eine Übersicht oder mehrere Seiten für
-verschiedene Textgrößen. Das Display bleibt optional. Es gibt hier noch
-keinen I²C-/SPI-Treiber, keine Web-Zuordnung und keine HTTP-Aktion.
-Alle Tests verwenden synthetische GPIOs, UART und Anzeigeprofile; keine
-Aussage über konkrete E-Paper-Controller, reale Hardware oder WLAN.
+verschiedene Textgrößen. Die Anzeige ist ein Entwurf, kein einsatzbereiter
+I²C-/SPI-Treiber. Lass `DISPLAY_KEY` deshalb zunächst auf `None`.
+Für eine spätere Anzeige ist ein eigener Momenttaster vorgesehen:
+`DISPLAY_KEY` ist dessen Position im Array (2 bis zur Tastenanzahl), nicht
+die GPIO-Nummer. Der DIP bleibt ein eigener Eingang. Die reservierte Taste
+liefert weder Shortcut noch Spieltreffer. `HOLD_MS` muss zwischen 1000 und
+5000 liegen. Ungültige Einstellungen werden vor der GPIO-/UART-Initialisierung
+abgelehnt. Die Web-Zuordnung der normalen Taster und die separate WLAN-Variante
+stehen in den folgenden Abschnitten. Keine Aussage über konkrete E-Paper-Controller
+oder reale Hardware; die GPIO-/UART- und Anzeigetests verwenden Testdoubles.
 
 ### Station benennen und einfache Shortcuts testen
 
