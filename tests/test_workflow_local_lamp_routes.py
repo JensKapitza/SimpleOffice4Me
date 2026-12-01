@@ -213,6 +213,45 @@ class LocalLampRouteTests(PublicHttpTestCase):
         gateway.write_state.assert_not_called()
         self.assertFalse(self._profile().enabled)
 
+    def test_countdown_reports_only_exact_active_configuration_without_switching(self):
+        self.assertEqual(303, self._post(**PROFILE).status_code)
+        profile = self._profile()
+        gateway = Mock()
+        gateway.open_session.return_value = "abcd000000000001"
+        countdown = {"mode": "turnOff", "time": 10}
+        timer = {"timerMode": "countdown", "countdown": countdown}
+        device = {
+            "UID": profile.unit_uid, "unitType": "dimmableColorBulb", "isConnected": True,
+            "isGroupUnit": False, "name": "Sensitive raw gateway value", "timer": timer,
+        }
+        with (patch("app.workflow_local_lamp.LampGateway", return_value=gateway),
+              patch("app.workflow_local_lamp._SESSION", ("", "", 0.0))):
+            self.assertEqual(403, self.client.post(PATH, data={"operation": "countdown", "revision": profile.revision}).status_code)
+            self.assertEqual(400, self._post(operation="countdown", revision=profile.revision, unit_uid="other").status_code)
+            self.assertEqual(303, self._post(operation="countdown", revision="obsolete").status_code)
+            gateway.open_session.assert_not_called()
+            self.client.get(INDEX)
+            for record in (device, {**device, "UID": "other"}, {**device, "isGroupUnit": True},
+                           {**device, "timer": {**timer, "timerMode": "disabled"}},
+                           {**device, "timer": {**timer, "countdown": {**countdown, "mode": "turnOn"}}},
+                           {**device, "timer": {**timer, "countdown": {**countdown, "time": True}}}):
+                gateway.read_unit_configuration.return_value = record
+                self.assertEqual(303, self._post(operation="countdown", revision=profile.revision).status_code)
+                page = self.client.get(INDEX)
+                self.assertIn("no-store", page.headers["Cache-Control"])
+                markup = page.get_data(as_text=True)
+                self.assertNotIn(device["name"], markup)
+                if record is device:
+                    self.assertRegex(markup, r"switch-off countdown: 10 min|Abschalt-Countdown: 10 Min")
+                else:
+                    self.assertRegex(markup, r"No configured switch-off countdown|kein konfigurierter Abschalt-Countdown lesbar")
+            self.assertEqual({profile.unit_uid}, {entry.args[0] for entry in gateway.read_unit_configuration.call_args_list})
+        gateway.write_state.assert_not_called()
+        gateway.read_units.assert_not_called()
+        self.assertEqual(profile.revision, self._profile().revision)
+        self.assertFalse(self._profile().enabled)
+        self.assertEqual([], JobStore(self.root).list(kind="automation.local_copy_lamp"))
+
     def test_chooser_is_private_read_only_and_saves_only_a_current_eligible_unit(self):
         self.assertEqual(self._post(**{**PROFILE, "unit_uid": ""}).status_code, 303)
         first = self._profile()

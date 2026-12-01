@@ -15,6 +15,7 @@
       {% endif %}
       {% if local_lamp.unit_uid %}
       <button class="btn btn-outline-secondary" type="submit" name="operation" value="check">{{ 'Check connection without switching' if en else 'Verbindung prüfen, ohne zu schalten' }}</button>
+      <button class="btn btn-outline-secondary" type="submit" name="operation" value="countdown">{{ 'Read gateway countdown' if en else 'Abschalt-Countdown am Gateway lesen' }}</button>
       <button class="btn btn-outline-primary" type="submit" name="operation" value="{{ 'pause' if local_lamp.enabled else 'arm' }}">{{ ('Pause' if en else 'Pausieren') if local_lamp.enabled else ('Enable for future copies' if en else 'Für künftige Kopien aktivieren') }}</button>
       {% endif %}
     </form>

@@ -24,6 +24,23 @@ Die Frist begrenzt den Start der Aktion, nicht die Leuchtdauer. Ein automatische
 
 [FRITZ! Smart Home REST API](https://fritz.support/resources/SmarthomeRestApiFRITZOS85.html) · [FRITZ! Session-ID-Referenz](https://fritz.support/resources/HTTP_Session-ID_EN.pdf)
 
+## Vorhandenen FRITZ!-Abschalt-Countdown anzeigen
+
+Bei ausgewählter Lampe liest **Abschalt-Countdown am Gateway lesen** optional
+die aktuelle Konfiguration genau dieser Lampe. Angezeigt wird nur ein eindeutig
+als Abschalt-Countdown gemeldeter Wert in Minuten, wenn Gateway und Gerät die
+Angabe liefern. „Nicht lesbar“ bedeutet nicht, dass die Lampe die Funktion
+grundsätzlich nicht unterstützt. SimpleOffice schaltet nicht, startet keinen
+Countdown und ändert weder FRITZ!-Einstellungen noch die Kopierregel. Der
+angezeigte Wert ist kein Nachweis für das tatsächliche Ausschalten.
+
+Für einen Test an einer dafür vorgesehenen Lampe: In der [FRITZ!-Bedienoberfläche zur Geräteautomatik](https://fritz.com/apps/knowledge-base/FRITZ-DECT-500/3541_FRITZ-DECT-500-einsetzen)
+unter **Automatisch Schalten** nach einem **Countdown** suchen. Falls vorhanden,
+als Abschalt-Countdown auf z. B. 10 Minuten einstellen. Separat prüfen, ob
+ein bestätigtes Einschalten aus SimpleOffice den Countdown am Gateway auslöst,
+auch wenn danach SimpleOffice getrennt wird und Gateway und Lampe verbunden
+bleiben. Diese Kombination ist noch nicht auf Hardware bestätigt.
+
 ## Verlauf nach Änderung einer Regel
 
 Jeder neue Versuch speichert, ob die freigegebene Regel ein- oder ausschalten wollte. Der Verlauf zeigt die ursprüngliche Auslösezeit und Frist mit gespeicherter Absenderzeitzone. Ältere Aufträge ohne Aufzeichnung werden nicht als Ein- oder Ausschalten geraten. Aufträge einer inzwischen geänderten Regel werden als blockiert gezeigt. „Vom Gateway angenommen“ bedeutet keine Bestätigung des physischen Zustands.

@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from app.fritz_lamp_contract import list_bulbs, switch_bulb
+from app.fritz_lamp_contract import list_bulbs, reported_off_countdown, switch_bulb
 from app.fritz_lamp_tls import (
     DispatchCancelled, GatewayCertificateError, GatewayError, GatewayLoginDenied, GatewaySessionRejected, LampGateway,
 )
@@ -184,6 +184,18 @@ class TestLampTLS(unittest.TestCase):
         with self.assertRaises(GatewayError):
             self.client().write_state(PATH, False, session=SID, may_dispatch=lambda: True)
         self.assertEqual([r[0] for r in self.server.requests], ["PUT"])
+        self.dial.assert_called_once()
+
+    def test_countdown_reads_only_selected_configuration_over_tls(self):
+        unit = {**BULB, "timer": {"timerMode": "countdown", "countdown": {"mode": "turnOff", "time": 10}}}
+        self.server.get_reply = (200, json.dumps(unit).encode())
+        gateway = self.client()
+        with self.assertRaises(ValueError):
+            gateway.read_unit_configuration("other/../lamp", session=SID, may_dispatch=lambda: True)
+        result = gateway.read_unit_configuration(UID, session=SID, may_dispatch=lambda: True)
+        self.assertEqual(10, reported_off_countdown(result, UID))
+        self.assertEqual(self.server.requests, [("GET", PATH.replace("/overview/", "/configuration/"), None)])
+        self.assertEqual(self.server.auth, [f"AVM-SID {SID}"])
         self.dial.assert_called_once()
 
     def test_wrong_hostname_never_reaches_http(self):

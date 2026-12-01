@@ -11,10 +11,12 @@ import ssl
 import threading
 import time
 from collections.abc import Callable
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
+
+from .fritz_lamp_contract import valid_unit_uid
 
 _PRIVATE = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _HOST = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", re.ASCII)
@@ -155,6 +157,13 @@ class LampGateway:
 
     def read_unit(self, path: str, *, session: str, may_dispatch: Callable[[], bool]) -> object:
         return self._read_json(path, self._unit_headers(path, session), may_dispatch)
+
+    def read_unit_configuration(self, uid: str, *, session: str, may_dispatch: Callable[[], bool]) -> object:
+        """Read configuration of exactly the locally selected unit; no write equivalent."""
+        if not valid_unit_uid(uid):
+            raise ValueError("invalid lamp identifier")
+        path = "/api/v0/smarthome/configuration/units/" + quote(uid, safe="")
+        return self._read_json(path, self._session_headers(session), may_dispatch)
 
     def write_state(self, path: str, active: bool, *, session: str, may_dispatch: Callable[[], bool]) -> None:
         if type(active) is not bool:

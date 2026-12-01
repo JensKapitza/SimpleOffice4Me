@@ -18,7 +18,7 @@ from .db import get_db
 from .file_lock import exclusive_file_lock
 from .fritz_lamp_attempts import LampAttempts, dispatch_lamp
 from .fritz_lamp_config import LampSettings
-from .fritz_lamp_contract import check_bulb, list_bulbs
+from .fritz_lamp_contract import check_bulb, list_bulbs, reported_off_countdown
 from .fritz_lamp_job import KIND, eligibility, enqueue_copy_lamp
 from .fritz_lamp_tls import (
     DispatchCancelled, GatewayCertificateError, GatewayError, GatewayLoginCooldown, GatewayLoginDenied,
@@ -143,6 +143,9 @@ class _SessionGateway:
     def read_units(self, **kwargs):
         return self._request(self.gateway.read_units, **kwargs)
 
+    def read_unit_configuration(self, *args, **kwargs):
+        return self._request(self.gateway.read_unit_configuration, *args, **kwargs)
+
     def write_state(self, *args, **kwargs):
         return self._request(self.gateway.write_state, *args, **kwargs)
 
@@ -245,6 +248,19 @@ def check_connection(root, principal, account_id, revision):
         return "cooldown"
     except (GatewayError, OSError, ValueError):
         return "connection"
+
+
+def inspect_countdown(root, principal, account_id, revision):
+    """Read optional countdown metadata without arming, switching or storing it."""
+    try:
+        profile, gate = _setup_access(root, principal, account_id, revision)
+        if not profile.unit_uid:
+            return None
+        gateway, sid = _setup_transport(profile, gate)
+        unit = gateway.read_unit_configuration(profile.unit_uid, session=sid, may_dispatch=gate)
+        return reported_off_countdown(unit, profile.unit_uid) if gate() else None
+    except (GatewayError, OSError, ValueError):
+        return None
 
 
 def discover_bulbs(root, principal, account_id, revision):

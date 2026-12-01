@@ -76,6 +76,22 @@ def check_bulb(approved_uid: str, read: Callable[[str], object]) -> bool:
     return _bulb_switch_available(read(_endpoint(approved_uid)), approved_uid)
 
 
+def reported_off_countdown(unit: object, approved_uid: str) -> int | None:
+    """Project a configured countdown in minutes, not proof it will run."""
+    if (not valid_unit_uid(approved_uid) or not isinstance(unit, Mapping)
+            or unit.get("UID") != approved_uid or unit.get("unitType") != _BULB
+            or unit.get("isGroupUnit") is not False or unit.get("isConnected") is not True):
+        return None
+    timer = unit.get("timer")
+    if not isinstance(timer, Mapping) or timer.get("timerMode") != "countdown":
+        return None
+    countdown = timer.get("countdown")
+    if not isinstance(countdown, Mapping) or countdown.get("mode") != "turnOff":
+        return None
+    minutes = countdown.get("time")
+    return minutes if type(minutes) is int and 1 <= minutes <= 1440 else None
+
+
 def switch_bulb(
     approved_uid: str,
     active: bool,

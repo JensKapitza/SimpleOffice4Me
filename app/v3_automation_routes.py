@@ -331,6 +331,7 @@ def local_lamp_settings():
     forms = {
         "save": {"revision", "hostname", "address", "unit_uid", "username", "password",
                  "trust_pem", "source", "action", "timeout_seconds", "zone"},
+        "countdown": {"revision"},
         "check": {"revision"},
         "discover": {"revision"},
         "select": {"revision", "unit_uid"},
@@ -383,6 +384,16 @@ def local_lamp_settings():
         elif operation == "check":
             status = local_lamp.check_connection(root, g.user["username"], g.user["id"], expected)
             flash(_lamp_check_message(status))
+        elif operation == "countdown":
+            minutes = local_lamp.inspect_countdown(root, g.user["username"], g.user["id"], expected)
+            if minutes is None:
+                flash("No configured switch-off countdown could be read for this lamp. Nothing was switched."
+                      if g.language == "en"
+                      else "Für diese Lampe war kein konfigurierter Abschalt-Countdown lesbar. Es wurde nichts geschaltet.")
+            else:
+                flash(f"Gateway reports a configured switch-off countdown: {minutes} min. Switching was not tested."
+                      if g.language == "en"
+                      else f"Gateway meldet einen konfigurierten Abschalt-Countdown: {minutes} Min. Schalten nicht getestet.")
         else:
             current.set_enabled(operation == "arm", expected_revision=expected)
     except PermissionError:
