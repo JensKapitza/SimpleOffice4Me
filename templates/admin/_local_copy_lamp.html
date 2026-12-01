@@ -111,8 +111,8 @@
     {% for receipt in local_lamp.receipts %}
       <li>
         <strong>{{ actions[receipt.action][0 if en else 1] }}</strong> · {{ labels[receipt.state][0 if en else 1] }}<br>
-        <span>{{ 'Triggered:' if en else 'Ausgelöst:' }} <time datetime="{{ receipt.when }}">{{ receipt.when[:19] | replace('T', ' ') }}</time></span> ·
-        <span>{{ 'Deadline:' if en else 'Frist:' }} <time datetime="{{ receipt.expires }}">{{ receipt.expires[:19] | replace('T', ' ') }}</time> ({{ receipt.zone }})</span>
+        <span>{{ 'Triggered:' if en else 'Ausgelöst:' }} <time datetime="{{ receipt.when }}">{{ receipt.when_label }}</time></span> ·
+        <span>{{ 'Deadline:' if en else 'Frist:' }} <time datetime="{{ receipt.expires }}">{{ receipt.expires_label }}</time> ({{ receipt.zone }})</span>
       </li>
     {% endfor %}
     </ul>

@@ -245,6 +245,11 @@ def discover_bulbs(root, principal, account_id, revision):
     return bulbs
 
 
+def _receipt_time_label(value):
+    local = value.isoformat(sep=" ", timespec="seconds")
+    return f"{local[:19]} (UTC{local[19:]})"
+
+
 def management_view(root, principal, account_id):
     """Only the owning admin may see target information or private receipts."""
     profile = settings(root).load()
@@ -281,10 +286,12 @@ def management_view(root, principal, account_id):
                 state = "unavailable"
             zone = ZoneInfo(window["origin_timezone"])
             active = job.payload.get("active")
+            triggered = utc_instant(window["requested_at"]).astimezone(zone)
+            deadline = utc_instant(window["expires_at"]).astimezone(zone)
             info["receipts"].append({
                 "state": state, "zone": zone.key,
                 "action": "on" if active is True else "off" if active is False else "unknown",
-                "when": utc_instant(window["requested_at"]).astimezone(zone).isoformat(),
-                "expires": utc_instant(window["expires_at"]).astimezone(zone).isoformat(),
+                "when": triggered.isoformat(), "when_label": _receipt_time_label(triggered),
+                "expires": deadline.isoformat(), "expires_label": _receipt_time_label(deadline),
             })
     return info

@@ -1,4 +1,5 @@
 """Real Flask authenticated lamp setup against a synthetic adapter."""
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -89,6 +90,38 @@ class LocalLampRouteTests(PublicHttpTestCase):
         clear = {**update, "revision": paused.revision, "clear_trust": "1"}
         self.assertEqual(303, self._post(**clear).status_code)
         self.assertEqual("", self._profile().trust_pem)
+
+    def test_receipt_shows_both_offsets_across_the_repeated_hour_without_sending(self):
+        from bs4 import BeautifulSoup
+        from app import workflow_local_lamp as lamp
+        from app.v3_activity import ActivityStore
+
+        origin = datetime.fromisoformat("2026-10-25T00:59:30+00:00")
+        after = datetime.fromisoformat("2026-10-25T01:01:31+00:00")
+        with (patch.object(lamp, "_clock", return_value=origin) as now,
+              patch.object(lamp, "LampGateway") as gateway,
+              patch("app.fritz_lamp_config.datetime", wraps=datetime) as settings_clock):
+            settings_clock.now.return_value = origin
+            self.assertEqual(303, self._post(**PROFILE).status_code)
+            self.assertEqual(303, self._post(operation="arm", revision=self._profile().revision).status_code)
+            record = ActivityStore(self.root).record(
+                "document.copy_completed", "owner", event_id="test-dst-copy",
+                source="browser.document_copy", occurred_at=origin.isoformat(),
+            )
+            with app.app_context():
+                lamp.dispatch(self.root, record, "owner")
+            now.return_value = after
+            page = self.client.get(INDEX)
+            self.assertIn("no-store", page.headers["Cache-Control"])
+            row = BeautifulSoup(page.data, "html.parser").select_one("#local-lamp-receipts li")
+            first, second = row.select("time")
+            self.assertEqual("2026-10-25 02:59:30 (UTC+02:00)", first.get_text(strip=True))
+            self.assertEqual("2026-10-25 02:01:30 (UTC+01:00)", second.get_text(strip=True))
+            self.assertIn("Europe/Berlin", row.text)
+            self.assertRegex(row.text, r"Zeitfenster verpasst|Missed time window")
+            self.assertEqual(120, (datetime.fromisoformat(second["datetime"]) -
+                                   datetime.fromisoformat(first["datetime"])).total_seconds())
+        gateway.assert_not_called()
 
     def test_explicit_enable_pause_peer_exclusion_and_stale_revision(self):
         self.assertEqual(self._post(**PROFILE).status_code, 303)
