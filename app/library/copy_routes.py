@@ -1,7 +1,9 @@
 """HTTP workflow for separately trackable copies of any object type."""
 from __future__ import annotations
 
-from flask import flash, jsonify, redirect, request, url_for
+import re
+
+from flask import current_app, flash, jsonify, redirect, request, url_for
 
 from ..access_control import audit
 from ..auth import login_required
@@ -13,10 +15,35 @@ from .routes import _actor, _objects, bp
 @login_required
 def object_copies(object_id: str):
     """List separately trackable physical copies of the same object."""
+    table_view = request.args.get("view") == "inventory-table"
     try:
-        return jsonify(object_copy_inventory(_objects(), object_id))
+        result = object_copy_inventory(_objects(), object_id, physical_only=table_view)
     except ValueError:
         return jsonify({"ok": False, "error": "Objekt wurde nicht gefunden."}), 404
+    if not table_view:
+        return jsonify(result)
+    _add_copy_photo_urls(result["copies"])
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def _add_copy_photo_urls(copies):
+    """Attach one saved inventory image per returned copy, never another copy's image."""
+    if not copies:
+        return
+    from ..inventory import InventoryEnrichmentStore
+    index = InventoryEnrichmentStore(current_app.config["DOCUMENT_ROOT"]).object_metas()
+    for copy in copies:
+        photos = index.get(copy["object_id"], {}).get("photos", [])
+        if not isinstance(photos, list):
+            continue
+        valid = [photo for photo in photos if isinstance(photo, dict) and
+                 re.fullmatch(r"[0-9a-f]{32}\.(?:jpg|png|webp)", str(photo.get("filename", "")))]
+        if valid:
+            photo = next((photo for photo in reversed(valid) if photo.get("role") == "title"), valid[-1])
+            copy["photo_url"] = url_for("inventory.inventory_media", object_id=copy["object_id"],
+                                        filename=photo["filename"])
 
 
 @bp.post("/objects/<object_id>/copies")

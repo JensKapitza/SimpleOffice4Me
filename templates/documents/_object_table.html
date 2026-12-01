@@ -4,7 +4,7 @@
 {% set en = g.language == 'en' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <section data-record-view="{{ 'software' if software_view else 'objects' }}.{{ g.user.username }}">
-{{ record_mode('object-table-default-detail', en) }}
+{{ record_mode('object-table-default-detail', en, lazy=not software_view) }}
 <form aria-label="{{ 'Filter object table' if en else 'Objekttabelle filtern' }}" method="get" class="border rounded p-3 mb-3">
   <input type="hidden" name="view" value="table">
   {% if software_view %}<input type="hidden" name="asset" value="software">{% endif %}
@@ -71,8 +71,22 @@
         {% if item.tags %}<p class="mb-1">Tags: {{ item.tags|join(', ') }}</p>{% endif %}
       </details>
       {% endif %}
+      {% if not software_view and not item.quantity %}
+      {% call disclosure(('Copies and photos' if en else 'Exemplare und Fotos'), lazy=true) %}
+        <div data-book-copy-inline data-copy-photos
+             data-copies-url="{{ url_for('library.object_copies', object_id=item.object_id, view='inventory-table') }}"
+             data-detail-url="{{ url_for('inventory.item_detail', object_id='00000000-0000-0000-0000-000000000000') }}">
+          <p data-copy-status role="status" aria-live="polite"></p>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-record-load hidden>{{ 'Load copies' if en else 'Exemplare laden' }}</button>
+          <ul data-copy-list class="list-unstyled mb-1"></ul>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-retry hidden>{{ 'Retry' if en else 'Erneut laden' }}</button>
+          <noscript><a href="{{ url_for('inventory.item_detail', object_id=item.object_id) }}">{{ 'Show inventory photos' if en else 'Inventarfotos ansehen' }}</a></noscript>
+        </div>
+      {% endcall %}
+      {% endif %}
       <a href="{{ url_for('documents.object_detail', object_id=item.object_id) }}">{{ 'Open and edit' if en else 'Öffnen und bearbeiten' }}</a>
   {% endcall %}
 {% endcall %}
 </section>
 <script defer src="{{ url_for('static', filename='js/record-table.js') }}"></script>
+{% if not software_view %}<script defer src="{{ url_for('static', filename='js/library-inline-copies.js') }}"></script>{% endif %}

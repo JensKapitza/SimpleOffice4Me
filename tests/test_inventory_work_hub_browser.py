@@ -1,6 +1,7 @@
 """Real Chromium acceptance for both layouts of the Work stock entry."""
 
 from contextlib import contextmanager
+from io import BytesIO
 import os
 import threading
 import unittest
@@ -9,9 +10,12 @@ try:
     from playwright.sync_api import expect, sync_playwright
 except ImportError:
     sync_playwright = None
+from PIL import Image
+from werkzeug.datastructures import FileStorage
 from werkzeug.serving import make_server
 
 from app import app
+from app.inventory import InventoryEnrichmentStore
 from app.library.store import LibraryStore
 from app.object_store import ObjectStore
 from tests.http_api_fixture import PublicHttpTestCase
@@ -102,6 +106,66 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
                 expect(panel.locator("[data-copy-status]")).to_have_text("2 Exemplare")
                 self.assertEqual([origin + expected_url], started)
                 expect(page.locator("#books input[name='object_id']").first).to_be_visible()
+            finally:
+                browser.close()
+
+    def test_object_table_fetches_only_selected_physical_copy_photo(self):
+        if sync_playwright is None:
+            self.fail("Work inventory gate requires Playwright")
+        root = app.config["DOCUMENT_ROOT"]
+        objects = ObjectStore(root)
+        edition = "88c0f310-cce2-4893-82d0-26b26a321f64"
+        data = {"type": "PC", "name": "Workshop fixture", "fields": {"library_edition_id": edition}}
+        first = objects.create({**data, "location": "Cabinet Alpha", "condition": "new"}, "owner")
+        second = objects.create({**data, "location": "Cabinet Beta", "condition": "used"}, "owner")
+        bulk = objects.create({**data, "quantity": "9"}, "owner")
+        unrelated = objects.create({**data, "fields": {}, "location": "Cabinet Gamma"}, "owner")
+        content = BytesIO()
+        Image.new("RGB", (8, 6), "blue").save(content, format="PNG")
+        content.seek(0)
+        photo = InventoryEnrichmentStore(root).save_photo(
+            second["object_id"], FileStorage(stream=content, filename="blue.png"), "owner", "title")
+        copies_url = f"/library/objects/{first['object_id']}/copies?view=inventory-table"
+        media_url = f"/inventory/media/{second['object_id']}/{photo['filename']}"
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 900}, service_workers="block")
+                page.goto(origin + "/auth/login")
+                user = page.locator('input[name="username"]')
+                user.fill("owner")
+                page.locator('input[name="password"]').fill("test-only-api-password")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator("form").filter(has=user).locator('button[type="submit"]').click()
+                page.evaluate("""() => localStorage.setItem(
+                    'simpleoffice.record-table.detail.v1.objects.owner', 'detail')""")
+                requests = []
+                page.on("request", lambda req: requests.append(req.url) if
+                        "/copies?view=inventory-table" in req.url or "/inventory/media/" in req.url else None)
+                page.goto(origin + "/documents/objects?view=table&q=Workshop")
+                panel = page.locator(f'[data-copies-url="{copies_url}"]')
+                expect(panel.locator("[data-record-load]")).to_be_visible()
+                self.assertEqual([], requests)
+                with page.expect_response(lambda res: res.url.endswith(copies_url)) as copies:
+                    panel.locator("[data-record-load]").click()
+                self.assertEqual(200, copies.value.status)
+                expect(panel.locator("[data-copy-object]")).to_have_count(2)
+                for excluded in (bulk, unrelated):
+                    expect(panel.locator(f'[data-copy-object="{excluded["object_id"]}"]')).to_have_count(0)
+                copy = panel.locator(f'[data-copy-object="{second["object_id"]}"]')
+                expect(copy.locator("summary")).to_contain_text("Cabinet Beta")
+                self.assertEqual([origin + copies_url], requests)
+                with page.expect_response(lambda res: res.url.endswith(media_url)) as media:
+                    copy.locator("summary").press("Enter")
+                self.assertEqual(200, media.value.status)
+                image = copy.locator("img")
+                image.evaluate("(image) => image.decode()")
+                expect(image).to_be_visible()
+                expect(copy.locator("p")).to_have_text("Condition: Used" if
+                                                      page.locator("html").get_attribute("lang") == "en"
+                                                      else "Zustand: Gebraucht")
+                expect(copy.locator("a")).to_have_attribute("href", origin + f"/inventory/{second['object_id']}")
+                self.assertEqual([origin + copies_url, origin + media_url], requests)
             finally:
                 browser.close()
 
