@@ -45,3 +45,5 @@ Die interne Schnittstelle `LotLabor` verwendet bestätigte Aufgabeneinträge aus
 ## Wirtschaftliche Nachweise
 
 Im Zeitverlauf eines ausgewählten Inventarobjekts verlinkt **Wirtschaftliche Nachweise ansehen** auf direkte, eingefrorene EUR-Rechnungspositionen. Es gelten weiterhin Kontakt-Verwaltungsrechte. Die Position muss dieselbe Objekt-ID tragen und im Rechnungs-Snapshot mit geprüftem SHA-256 enthalten sein. Der Netto-Rechnungsbetrag ist kein Zahlungseingang. Dokumentweite Gutschriften und Ausbuchungen werden nicht frei auf Positionen verteilt; die endgültige Marge bleibt offen. Keine Vererbung aus dem Chargenbaum, keine Umrechnung fremder Währungen, keine Buchung oder Veränderung von Belegen.
+
+Die Teilrechnung erscheint nur, wenn beide Quellen vorliegen: sichtbarer Netto-Rechnungsbetrag vor Korrekturen minus zuletzt bestätigter interner Zeitaufwand. Fehlender Zeitnachweis oder fehlende Kosten sind keine Nullbuchungen. Ist die Zeitquelle nachträglich geändert, bleibt der zuletzt bestätigte Wert bis zur Freigabe sichtbar; unzugängliche Zeitquellen werden nicht eingerechnet. Die Teilrechnung ist weder die historische Marge noch ein Zahlungseingang.

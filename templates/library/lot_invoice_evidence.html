@@ -9,10 +9,12 @@
   <p>Nur sichtbare Rechnungspositionen, die genau diesem Inventarobjekt zugeordnet sind. Netto-Rechnungsbeträge sind keine Zahlungseingänge.</p>
   <dl class="border rounded p-3">
     <dt>Belegter Netto-Rechnungsbetrag vor Korrekturen</dt><dd id="lot-invoiced">{{ euros(known.revenue) if has_invoices else "Kein Nachweis" }}</dd>
-    <dt>Bestätigter interner Zeitaufwand</dt><dd id="lot-labor">{{ euros(known.labor) if has_labor else "Kein Nachweis" }}</dd>
-    <dt>Historische Marge</dt><dd id="lot-margin"><strong>Offen</strong>. Einkaufs-, Verwertungs- und Korrekturkosten sind noch nicht vollständig zugeordnet.</dd>
+    <dt>Zuletzt bestätigter interner Zeitaufwand</dt><dd id="lot-labor">{{ euros(known.labor) if has_labor else "Kein Nachweis" }}</dd>
+    <dt>Teilrechnung: Netto-Rechnungsbetrag minus interner Zeitaufwand</dt>
+    <dd id="lot-known-subtotal">{% if has_invoices and has_labor %}{{ euros(known.known_subtotal) }}{% else %}Nicht verfügbar: Rechnungs- oder Zeitnachweis fehlt.{% endif %}</dd>
+    <dt>Historische Marge</dt><dd id="lot-margin"><strong>Offen</strong>. Einkauf, Verwertung und Rechnungskorrekturen fehlen in der Teilrechnung. Sie gelten nicht als 0 €. Keine Aussage über den Zahlungseingang.</dd>
   </dl>
-  {% if labor_open %}<p role="status" class="alert alert-warning">Mindestens eine Zeitquelle ist geändert oder nicht verfügbar. Zeitnachweise prüfen.</p>{% endif %}
+  {% if labor_open %}<p role="status" class="alert alert-warning">Mindestens eine Zeitquelle ist geändert oder nicht verfügbar. Geänderte Quellen zählen mit dem zuletzt bestätigten Stand; nicht verfügbare Quellen fehlen in der Teilrechnung.</p>{% endif %}
   <section aria-labelledby="lot-invoice-lines">
     <h2 class="h5" id="lot-invoice-lines">Rechnungspositionen und offene Nachweise</h2>
     <ul>

@@ -57,12 +57,19 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         self.assertIn("120,00", html.select_one("#lot-invoiced").text)
         self.assertIn("30,00", html.select_one("#lot-labor").text)
         self.assertIn("Offen", html.select_one("#lot-margin").text)
+        self.assertIn("90,00", html.select_one("#lot-known-subtotal").text)
         body = response.get_data(as_text=True)
         for label in ("SICHTBAR-120", "anderer Währung", "nicht geprüft", "nicht auf Position verteilt"):
             self.assertIn(label, body)
-        for label in ("95,00", "NICHT-FREIGEGEBEN", "ENTWURF-NICHT-ZAEHLEN", "90,00"):
+        for label in ("95,00", "NICHT-FREIGEGEBEN", "ENTWURF-NICHT-ZAEHLEN"):
             self.assertNotIn(label, body)
-        self.assertIn(b"Kein Nachweis", self.client.get(prefix + other_lot).data)
+        # A known revenue with no labor evidence must never imply zero labor.
+        self.invoice(root, visible, "OHNE-ZEITNACHWEIS", other_lot)
+        missing = BeautifulSoup(self.client.get(prefix + other_lot).data, "html.parser")
+        self.assertIn("120,00", missing.select_one("#lot-invoiced").text)
+        self.assertIn("Kein Nachweis", missing.select_one("#lot-labor").text)
+        self.assertIn("Nicht verfügbar", missing.select_one("#lot-known-subtotal").text)
+        self.assertIn("Offen", missing.select_one("#lot-margin").text)
         self._register(self.client, "viewer-lot-report")
         viewer = app.test_client()
         self._login(viewer, "viewer-lot-report")
