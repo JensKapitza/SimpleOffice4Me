@@ -116,6 +116,36 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         self.assertIn("Regal A → Regal B", history)
         self.assertIn("Regal B → Nicht zugeordnet", history)
 
+    def test_receipt_reconciliation_separates_supplier_and_warehouse_variance(self):
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        pallet, scrap, rest = [objects.create({"name": name, "type": "item"}, "owner")["object_id"]
+                               for name in ("Prüfpalette", "Verwertung", "Rest")]
+        store = LibraryStore(app.config["DOCUMENT_ROOT"])
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "receipt", "lot": pallet, "ordered": "103", "delivered": "100"})).status_code)
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "split", "lot": pallet, "target_a": scrap, "weight_a": "60",
+             "target_b": rest, "weight_b": ""})).status_code)
+        ledger = LotMovementLog(store)
+        deferred = ledger.describe(pallet)["reconciliation"]
+        self.assertIsNone(deferred["within_tolerance"])
+        page = self.client.get(self.endpoint, query_string={"lot": pallet})
+        section = BeautifulSoup(page.data, "html.parser").select_one('[aria-labelledby="mass-reconciliation"]')
+        self.assertIn("Noch nicht durch unabhängige Gewichte bestätigt", section.text)
+
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "measurement", "lot": rest, "measured": "35"})).status_code)
+        before = store._read()
+        result = ledger.describe(pallet)["reconciliation"]
+        self.assertEqual((100_000, 95_000, 5_000, False), (
+            result["expected_grams"], result["received_grams"], result["difference_grams"], result["within_tolerance"]))
+        page = self.client.get(self.endpoint, query_string={"lot": pallet})
+        section = BeautifulSoup(page.data, "html.parser").select_one('[aria-labelledby="mass-reconciliation"]')
+        for label in ("103 kg → 100 kg", "Differenz: 3 kg", "Innerhalb der Toleranz",
+                      "100 kg → 95 kg", "Differenz: 5 kg", "Abweichung prüfen"):
+            self.assertIn(label, section.text)
+        self.assertEqual(before, store._read())
+
     def test_inventory_search_prefills_late_objects_without_booking(self):
         objects = ObjectStore(app.config["DOCUMENT_ROOT"])
         created = [objects.create({"name": f"Inventurregal {i:03}", "type": "item"}, "owner")

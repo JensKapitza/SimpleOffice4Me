@@ -14,6 +14,7 @@ MAGNITUDE = re.compile(r"[0-9]{1,12}(?:[.,][0-9]{1,3})?\Z")
 LOT_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,95}\Z")
 FACTORS = {"g": 1, "kg": 1000}
 MAX_BRANCHES = 256
+DEFAULT_TOLERANCE_BASIS_POINTS = 400
 
 
 def _lot_ref(value: str) -> str:
@@ -68,7 +69,7 @@ def _within(received: int, difference: int, tolerance_basis_points: int) -> bool
     return abs(difference) * 10000 <= received * tolerance_basis_points
 
 
-def receipt_variance(expected: Mass, delivered: Mass | None, *, tolerance_basis_points: int = 400) -> ReceiptVariance:
+def receipt_variance(expected: Mass, delivered: Mass | None, *, tolerance_basis_points: int = DEFAULT_TOLERANCE_BASIS_POINTS) -> ReceiptVariance:
     """Compare ordering and receipt separately from later warehouse handling."""
     _check_tolerance(tolerance_basis_points)
     if expected.grams <= 0:
@@ -81,6 +82,18 @@ def receipt_variance(expected: Mass, delivered: Mass | None, *, tolerance_basis_
     direct = expected.provenance in DIRECT_SOURCES and delivered.provenance in DIRECT_SOURCES
     return ReceiptVariance(expected.grams, delivered.grams, difference,
                            _within(expected.grams, difference, tolerance_basis_points) if direct else None)
+
+
+def handling_variance(received: Mass, accounted: Iterable[Mass]) -> ReceiptVariance:
+    """Compare a receipt with its current leaf masses, including confirmed departures."""
+    masses = tuple(accounted)
+    if not masses:
+        return ReceiptVariance(received.grams, None, None, None)
+    total = sum(mass.grams for mass in masses)
+    difference = received.grams - total
+    verified = received.provenance in DIRECT_SOURCES and all(mass.provenance in DIRECT_SOURCES for mass in masses)
+    return ReceiptVariance(received.grams, total, difference,
+                           _within(received.grams, difference, DEFAULT_TOLERANCE_BASIS_POINTS) if verified else None)
 
 
 @dataclass(frozen=True)

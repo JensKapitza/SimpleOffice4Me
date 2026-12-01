@@ -12,6 +12,19 @@ spec.loader.exec_module(core)
 
 
 class LotMassBalanceTests(unittest.TestCase):
+    def test_handling_variance_uses_exact_grams_and_keeps_provisional_mass_separate(self):
+        received = core.Mass(100_000, "weighed", "receipt")
+        retained = core.Mass(60_000, "weighed", "retained")
+        for weight, accepted in ((40_000, True), (36_000, True), (35_999, False), (45_000, False)):
+            with self.subTest(weight=weight):
+                handoff = core.Mass(weight, "weighed", "departure")
+                result = core.handling_variance(received, (retained, handoff))
+                self.assertEqual(40_000 - weight, result.difference_grams)
+                self.assertIs(accepted, result.within_tolerance)
+        remainder = core.Mass(40_000, "calculated", "remainder", ("retained", "receipt"), "residual")
+        self.assertIsNone(core.handling_variance(received, (retained, remainder)).within_tolerance)
+        self.assertIsNone(core.handling_variance(received, ()).difference_grams)
+
     def split(self, *outputs, source="weighed", tol=400):
         return core.reconcile_split(
             "pallet", core.Mass(100_000, source, "receipt-1"), outputs,

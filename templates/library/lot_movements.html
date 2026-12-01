@@ -67,6 +67,20 @@
       </details>
       <p class="mb-1">Aktueller Lagerort: <strong>{{ location_name(found.assigned_location) }}</strong></p>
       <p>Chargenbestand mit Teillosen: <strong>{{ kg(found.balance.on_hand) }}</strong>{% if found.balance.provisional %} (teilweise berechnet oder geschätzt){% endif %}; übergeben: <strong>{{ kg(found.balance.transferred) }}</strong>.</p>
+      {% if found.reconciliation %}
+        {% set receipt = found.creation.variance %}
+        {% set balance = found.reconciliation %}
+        <section class="border rounded p-3 mb-3" aria-labelledby="mass-reconciliation">
+          <h3 id="mass-reconciliation" class="h6">Massendifferenzen</h3>
+          <p>Bestellung → Eingang: {{ kg(receipt.expected_grams) }} → {{ kg(receipt.received_grams) }}.
+            Differenz: {{ kg(receipt.difference_grams) }}.
+            <strong>{{ 'Innerhalb der Toleranz' if receipt.within_tolerance is sameas true else 'Abweichung prüfen' if receipt.within_tolerance is sameas false else 'Nicht unabhängig bestätigt' }}</strong></p>
+          <p class="mb-1">Eingang → Bestand und Übergaben: {{ kg(balance.expected_grams) }} → {{ kg(balance.received_grams) }}.
+            Differenz: {{ kg(balance.difference_grams) }}.
+            <strong>{{ 'Innerhalb der Toleranz' if balance.within_tolerance is sameas true else 'Abweichung prüfen' if balance.within_tolerance is sameas false else 'Noch nicht durch unabhängige Gewichte bestätigt' }}</strong></p>
+          <p class="form-text mb-0">Aktuelle Prüfschwelle: {{ balance.tolerance_percent }} % vom Eingang. Positive Differenz bedeutet weniger erfasste Masse, nicht automatisch Verlust. Es werden keine Ausgleichsbuchungen erzeugt.</p>
+        </section>
+      {% endif %}
       {% if found.handoff %}
         <p>Übergabe bestätigt: {{ found.handoff.at }} · {{ found.handoff.actor }}</p>
         <form method="post" action="{{ url_for('library.lot_recycling_return_review') }}" class="mb-3">

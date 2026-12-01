@@ -13,7 +13,9 @@ import json
 from uuid import uuid4
 
 from ..file_lock import exclusive_file_lock
-from .lot_mass_balance import Mass, _lot_ref, receipt_variance, reconcile_split, related_lots
+from .lot_mass_balance import (
+    DEFAULT_TOLERANCE_BASIS_POINTS, Mass, _lot_ref, handling_variance, receipt_variance, reconcile_split, related_lots,
+)
 
 
 RETURN_REASONS = {
@@ -115,7 +117,7 @@ class LotMovementLog:
                 self.store._write(state)
             return record
 
-    def confirm_receipt(self, event_id, lot_id, ordered, delivered, *, actor, at, tolerance_basis_points=400):
+    def confirm_receipt(self, event_id, lot_id, ordered, delivered, *, actor, at, tolerance_basis_points=DEFAULT_TOLERANCE_BASIS_POINTS):
         timestamp = _utc(at)
         event_id, lot_id = _lot_ref(event_id), _lot_ref(lot_id)
         actor = _actor(actor)
@@ -139,7 +141,7 @@ class LotMovementLog:
 
         return self._transaction(operation)
 
-    def preview_split(self, source, outputs, *, actor, at, tolerance_basis_points=400):
+    def preview_split(self, source, outputs, *, actor, at, tolerance_basis_points=DEFAULT_TOLERANCE_BASIS_POINTS):
         ledger = _ledger(self.store._read())
         return self._split(ledger, source, tuple(outputs), actor=actor, at=at, tolerance_basis_points=tolerance_basis_points)
 
@@ -161,7 +163,7 @@ class LotMovementLog:
                             actor, tolerance_basis_points])
         return preview, revision
 
-    def confirm_split(self, event_id, source, outputs, *, actor, at, expected, tolerance_basis_points=400):
+    def confirm_split(self, event_id, source, outputs, *, actor, at, expected, tolerance_basis_points=DEFAULT_TOLERANCE_BASIS_POINTS):
         timestamp = _utc(at)
         event_id, source, actor = _lot_ref(event_id), _lot_ref(source), _actor(actor)
         pairs = tuple(outputs)
@@ -378,7 +380,14 @@ class LotMovementLog:
         leaves = [ledger["lots"][key] for key in family if not ledger["lots"][key]["spent_by"]]
         on_hand = [leaf["mass"] for leaf in leaves if not leaf.get("handoff_id")]
         transferred = [ledger["events"][leaf["handoff_id"]]["mass"] for leaf in leaves if leaf.get("handoff_id")]
+        creation = ledger["events"][row["created_by_event"]]
+        reconciliation = None
+        if creation["kind"] == "receipt":
+            reconciliation = asdict(handling_variance(_make_mass(creation["mass"]),
+                                                      map(_make_mass, (*on_hand, *transferred))))
+            reconciliation["tolerance_percent"] = DEFAULT_TOLERANCE_BASIS_POINTS // 100
         return {
+            "reconciliation": reconciliation,
             "handoff": ledger["events"].get(row.get("handoff_id")),
             "returns": [
                 {"record": ledger["events"][ref],
@@ -389,7 +398,7 @@ class LotMovementLog:
                         "transferred": sum(value["grams"] for value in transferred),
                         "provisional": any(value["provenance"] in {"estimated", "calculated"} for value in on_hand)},
             "lot_id": lot_id, "mass": row["mass"], "spent": bool(row["spent_by"]),
-            "creation": ledger["events"][row["created_by_event"]],
+            "creation": creation,
             "measurements": measurements,
             "assigned_location": _assignment_location(state, state.get("assignments", {}).get(lot_id)),
             "recycling_receipt": ledger["events"].get(row.get("recycling_receipt_id")),
