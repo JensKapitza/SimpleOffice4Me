@@ -7,6 +7,7 @@
 <main id="main-content" class="container-xl py-4">
   <h1 class="h2">Wirtschaftliche Nachweise: {{ lot.name }}</h1>
   <p>Nur sichtbare Rechnungspositionen, die genau diesem Inventarobjekt zugeordnet sind. Netto-Rechnungsbeträge sind keine Zahlungseingänge.</p>
+  {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
   <dl class="border rounded p-3">
     <dt>Belegter Netto-Rechnungsbetrag vor Korrekturen</dt><dd id="lot-invoiced">{{ euros(known.revenue) if has_invoices else "Kein Nachweis" }}</dd>
     <dt>Zuletzt bestätigter interner Zeitaufwand</dt><dd id="lot-labor">{{ euros(known.labor) if has_labor else "Kein Nachweis" }}</dd>
@@ -31,6 +32,51 @@
         <li>Keine zugänglichen, finalen Rechnungspositionen zum Objekt gefunden.</li>
       {% endfor %}
     </ul>
+  </section>
+  <section id="lot-costs" aria-labelledby="lot-costs-title" class="border rounded p-3 mb-3">
+    <h2 class="h5" id="lot-costs-title">Belegte Einkaufs- und Verwertungskosten</h2>
+    <p>Zuordnungen gelten nur für dieses Inventarobjekt. Sie lösen keine Zahlung aus und ändern keine Rechnung.</p>
+    {% if known_costs is not none %}<p><strong>Summe der verfügbaren Kostennachweise: <span id="lot-costs-total">{{ euros(known_costs) }}</span></strong></p>{% endif %}
+    <ul class="mb-3">
+      {% for row in costs %}
+        {% if row.status == 'confirmed' %}
+          <li>{{ row.category }} · {{ euros(row.amount) }} · {{ row.document }} · von {{ row.actor }} am <time datetime="{{ row.at }}">{{ row.at[:10] }}</time></li>
+        {% else %}
+          <li>Eine Kostenquelle ist geändert oder nicht verfügbar. Sie wird nicht eingerechnet.</li>
+        {% endif %}
+      {% else %}
+        <li>Noch keine Kostennachweise zugeordnet.</li>
+      {% endfor %}
+    </ul>
+    {% if review %}
+      <p><strong>Vorschau, noch nicht zugeordnet:</strong> {{ review.category }} · {{ euros(review.amount) }} netto · {{ review.document }}</p>
+      <form method="post" action="{{ url_for('library.lot_cost_confirm', lot_id=lot.object_id) }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="confirmation" value="{{ confirmation }}">
+        <button type="submit" class="btn btn-warning">Kostennachweis zuordnen</button>
+        <a href="{{ url_for('library.lot_financial_evidence', lot_id=lot.object_id, _anchor='lot-costs') }}">Abbrechen</a>
+      </form>
+    {% elif documents %}
+      <form method="post" action="{{ url_for('library.lot_cost_review', lot_id=lot.object_id) }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <label for="lot-cost-document" class="form-label">Verknüpfter Beleg</label>
+        <select name="document" id="lot-cost-document" class="form-select mb-2" required>
+          <option value="">Bitte auswählen</option>
+          {% for id, label in documents %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+        </select>
+        <label for="lot-cost-kind" class="form-label">Kostenart</label>
+        <select name="category" id="lot-cost-kind" class="form-select mb-2" required>
+          <option value="">Bitte auswählen</option>
+          {% for key, label in cost_labels.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select>
+        <label for="lot-cost-amount" class="form-label">Betrag vom Beleg: netto in EUR (manuell)</label>
+        <input id="lot-cost-amount" name="amount" maxlength="13" inputmode="decimal" class="form-control mb-2" required>
+        <p><label><input name="whole" type="checkbox" value="yes" required> Der ganze Belegbetrag betrifft nur dieses Los. Belege für mehrere Lose hier nicht zuordnen.</label></p>
+        <button type="submit" class="btn btn-outline-primary">Kostennachweis prüfen</button>
+      </form>
+    {% else %}
+      <p>Verknüpfe den Beleg zuerst am vorhandenen <a href="{{ url_for('inventory.item_detail', object_id=lot.object_id) }}">Inventarobjekt</a>.</p>
+    {% endif %}
   </section>
   <a href="{{ url_for('library.lot_labor', lot=lot.object_id) }}">Zurück zum Zeitverlauf</a>
 </main>

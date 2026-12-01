@@ -1,0 +1,87 @@
+"""One reviewed, whole procurement or processing cost per linked document."""
+
+from datetime import datetime, timezone
+import json
+import re
+
+from ..document_store import atomic_json_write
+from ..document_transfer_access import transferable
+from ..file_lock import exclusive_file_lock
+from ..lot_economics import Booking, Component, Eur
+from .lot_labor import _uuid
+
+
+COST_KINDS = {"procurement": Component.PROCUREMENT, "processing": Component.DIRECT}
+SHA256 = re.compile(r"[a-f0-9]{64}")
+
+
+class LotCostEvidence:
+    """Retains an internal amount, never creates a purchase or payment."""
+
+    def __init__(self, library, objects, documents):
+        self.library = library
+        self.objects = objects
+        self.documents = documents
+        self.path = library.directory / "cost-attribution.json"
+
+    def _read(self):
+        try:
+            records = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        if not isinstance(records, dict):
+            raise ValueError("Cost evidence is unreadable")
+        return records
+
+    def source(self, lot_id, document_id):
+        """Use the signed-in document catalogue lookup; never resolve a raw path."""
+        lot_id = _uuid(lot_id)
+        if not isinstance(document_id, str) or not 1 <= len(document_id) <= 96:
+            raise ValueError("Evidence unavailable")
+        item = self.objects.object(lot_id)
+        if document_id not in item.get("document_ids", ()):
+            raise ValueError("Evidence unavailable")
+        document = self.documents.get_document(document_id)
+        if (document.get("document_id") != document_id or not transferable(document)
+                or not SHA256.fullmatch(document.get("sha256") or "")):
+            raise ValueError("Evidence unavailable")
+        return document
+
+    def confirm(self, lot_id, document_id, *, category, cents, actor, digest):
+        if not actor or category not in COST_KINDS or type(cents) is not int or not 0 <= cents < 10**12:
+            raise ValueError("Invalid reviewed cost")
+        self.library.directory.mkdir(parents=True, exist_ok=True)
+        with exclusive_file_lock(self.library.lock_path):
+            source = self.source(lot_id, document_id)
+            if source["sha256"] != digest:
+                raise ValueError("Evidence changed")
+            records = self._read()
+            snapshot = {"lot_id": lot_id, "document_id": document_id, "digest": digest,
+                        "category": category, "net_cents": cents, "actor": actor}
+            if document_id in records:
+                old = records[document_id]
+                if not all(old.get(key) == value for key, value in snapshot.items()):
+                    raise ValueError("Document already used for a cost")
+                return old
+            snapshot["at"] = datetime.now(timezone.utc).isoformat()
+            records[document_id] = snapshot
+            atomic_json_write(self.path, records)
+            return snapshot
+
+    def for_lot(self, lot_id):
+        lot_id = _uuid(lot_id)
+        for record in self._read().values():
+            if record["lot_id"] != lot_id:
+                continue
+            try:
+                source = self.source(lot_id, record["document_id"])
+            except ValueError:
+                yield {"status": "unavailable"}
+                continue
+            if source["sha256"] != record["digest"]:
+                yield {"status": "unavailable"}
+                continue
+            yield {"status": "confirmed", "record": record, "source": source,
+                   "booking": Booking(booking_id=f"cost:{record['document_id']}",
+                                      component=COST_KINDS[record["category"]],
+                                      amount=Eur(record["net_cents"]))}

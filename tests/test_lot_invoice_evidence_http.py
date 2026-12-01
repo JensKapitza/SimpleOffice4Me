@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 from app import app
 from app.business_document_generation import _invoice_store_path
 from app.contact_store import ContactStore
-from app.document_store import atomic_json_write
+from app.document_store import DocumentStore, atomic_json_write
 from app.einvoice_snapshot import build_snapshot, write_snapshot
 from app.library.lot_labor import LotLabor
 from app.library.store import LibraryStore
@@ -74,3 +74,52 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         viewer = app.test_client()
         self._login(viewer, "viewer-lot-report")
         self.assertEqual(403, viewer.get(prefix + lot).status_code)
+
+
+    def test_existing_document_cost_is_reviewed_once_and_excluded_after_detach(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        objects, catalog = ObjectStore(root), DocumentStore(root)
+        lot = objects.create({"type": "item", "name": "Palette A"}, "owner")["object_id"]
+        other = objects.create({"type": "item", "name": "Palette B"}, "owner")["object_id"]
+        doc = catalog.create_document_at("Einkauf-Test.txt", b"Generated receipt fixture", "owner")["document_id"]
+        private = catalog.create_document_at("Nicht-verknuepft.txt", b"Not linked fixture", "owner")["document_id"]
+        for item in (lot, other):
+            objects.attach_document(item, doc, "owner")
+        prefix = "/library/lots/evidence/"
+        path = prefix + lot
+        fields = {"category": "procurement", "document": doc, "amount": "34,50", "whole": "yes"}
+        headers = self._csrf_headers(self.client, path)
+        self.assertNotIn(b"Nicht-verknuepft.txt", self.client.get(path).data)
+        self.assertEqual(400, self.client.post(path + "/cost/review", headers=headers,
+                                               data={**fields, "document": private}).status_code)
+        self.assertEqual(400, self.client.post(path + "/cost/review", headers=headers,
+                                               data={**fields, "whole": ""}).status_code)
+
+        def review(for_path):
+            response = self.client.post(for_path + "/cost/review", headers=headers, data=fields)
+            self.assertEqual(200, response.status_code)
+            return BeautifulSoup(response.data, "html.parser").select_one('input[name="confirmation"]')["value"]
+
+        token = review(path)
+        self.assertIsNone(BeautifulSoup(self.client.get(path).data, "html.parser").select_one("#lot-costs-total"))
+        other_path = prefix + other
+        self.assertEqual(403, self.client.post(other_path + "/cost/confirm", headers=headers,
+                                               data={"confirmation": token}).status_code)
+        objects.detach_document(lot, doc, "owner")
+        self.assertEqual(409, self.client.post(path + "/cost/confirm", headers=headers,
+                                               data={"confirmation": token}).status_code)
+        objects.attach_document(lot, doc, "owner")
+        token = review(path)
+        for _ in range(2):
+            self.assertEqual(303, self.client.post(path + "/cost/confirm", headers=headers,
+                                                   data={"confirmation": token}).status_code)
+        report = BeautifulSoup(self.client.get(path).data, "html.parser")
+        self.assertIn("34,50", report.select_one("#lot-costs-total").text)
+        self.assertIn("Offen", report.select_one("#lot-margin").text)
+        self.assertEqual(409, self.client.post(other_path + "/cost/confirm", headers=headers,
+                                               data={"confirmation": review(other_path)}).status_code)
+        objects.detach_document(lot, doc, "owner")
+        removed = BeautifulSoup(self.client.get(path).data, "html.parser")
+        self.assertIsNone(removed.select_one("#lot-costs-total"))
+        self.assertIn("nicht verfügbar", removed.select_one("#lot-costs").text)
+        self.assertNotIn("Einkauf-Test.txt", removed.select_one("#lot-costs").text)
