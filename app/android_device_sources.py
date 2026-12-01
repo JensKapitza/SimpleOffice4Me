@@ -1,16 +1,13 @@
 """Authorize the native APK's local, read-only device-source overview."""
 
-from collections import Counter
-from unicodedata import normalize
-
 from flask import Blueprint, abort, current_app, g, jsonify, make_response, render_template, request
 
 from .access_control import has_feature
 from .auth import login_required
 from .calendar_collections import CalendarCollections
 from .android_managed_snapshot import (
-    BIRTHDAYS, MAX_CALENDAR_SELECTION, SnapshotChanged, calendar_page, calendar_rows,
-    contact_page, contact_rows, principal_id,
+    BIRTHDAYS, BIRTHDAYS_LABEL, MAX_CALENDAR_SELECTION, SnapshotChanged, calendar_page, calendar_rows,
+    calendar_picker_choices, contact_page, contact_rows, principal_id,
 )
 from .google_drive_admin import ANDROID_USER_AGENT_TOKEN
 
@@ -40,17 +37,6 @@ def _source_context():
     )}
 
 
-def _calendar_picker_choices(choices):
-    # Keep a unique name unchanged. Prefix duplicate names with the already
-    # visible identifier so it survives the Android dialog's label truncation.
-    named = [(item, " ".join(normalize("NFKC", item["name"]).split()).casefold()) for item in choices]
-    occurrences = Counter(key for _, key in named)
-    return [
-        {**item, "picker_label": f'{item["calendar_id"]} · {item["name"]}' if occurrences[key] > 1 else item["name"]}
-        for item, key in named
-    ]
-
-
 @bp.get("/")
 @login_required
 def index():
@@ -62,9 +48,9 @@ def index():
     if "calendar" in allowed:
         choices = CalendarCollections(current_app.config["DOCUMENT_ROOT"]).calendars(str(g.user["username"]))
         if "contacts" in allowed:
-            choices.append({"calendar_id": BIRTHDAYS, "name": "SimpleOffice Geburtstage"})
+            choices.append({"calendar_id": BIRTHDAYS, "name": BIRTHDAYS_LABEL})
     response = make_response(render_template(
-        "android/device_sources.html", sources=allowed, calendars=_calendar_picker_choices(choices),
+        "android/device_sources.html", sources=allowed, calendars=calendar_picker_choices(choices),
         max_calendars=MAX_CALENDAR_SELECTION,
     ))
     response.headers["Cache-Control"] = "no-store"

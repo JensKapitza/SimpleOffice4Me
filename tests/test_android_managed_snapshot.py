@@ -202,11 +202,46 @@ class AndroidManagedSnapshotTests(fixture.AndroidDeviceSourceTests):
         rows = first["rows"] + last["rows"]
         counts = Counter(row["calendar_id"] for row in rows)
         self.assertEqual({"work-1": 26, "work-2": 1}, counts)
-        self.assertEqual({"Work"}, {r["calendar_name"] for r in rows})
+        names = {r["calendar_id"]: r["calendar_name"] for r in rows}
+        self.assertEqual({"work-1": "work-1 · Work", "work-2": "work-2 · Work"}, names)
+        single = self._calendar_page(["work-2"]).get_json()
+        self.assertEqual("work-2 · Work", single["rows"][0]["calendar_name"])
         self.assertEqual(27, len({(r["calendar_id"], r["id"]) for r in rows}))
         self.assertEqual(422, self._calendar_page([*selected, "private-work"]).status_code)
         self.assertEqual(409, self._calendar_page(selected[:2], 25, first["revision"]).status_code)
 
+
+    def test_native_duplicate_labels_fit_the_android_utf16_limit(self):
+        store = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        name = "😀" * 115
+        first_id, second_id = "one-" + "a" * 54, "two-" + "b" * 54
+        for calendar_id in (first_id, second_id):
+            store.create(name, "owner", calendar_id=calendar_id)
+            store.put_event(calendar_id, "one.ics", {
+                "uid": "emoji", "title": "Synthetic", "start": "2027-01-03",
+            }, "owner")
+        result = self._calendar_page([first_id, second_id])
+        self.assertEqual(200, result.status_code)
+        for row in result.get_json()["rows"]:
+            label = row["calendar_name"]
+            self.assertTrue(label.startswith(row["calendar_id"] + " · "))
+            self.assertLessEqual(len(label.encode("utf-16-le")) // 2, 160)
+            self.assertEqual({"😀"}, set(label.split(" · ", 1)[1]))
+
+    def test_native_birthdays_and_user_calendar_with_same_name_have_distinct_labels(self):
+        store = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        store.create("Geburtstage", "owner", calendar_id="own-birthdays")
+        store.put_event("own-birthdays", "one.ics", {
+            "uid": "own-birthday", "title": "Synthetic", "start": "2027-01-03",
+        }, "owner")
+        ContactStore(app.config["DOCUMENT_ROOT"]).upsert(
+            {"display_name": "Synthetic contact", "birthday": "--02-29"}, "owner", "birthday")
+        result = self._calendar_page(["own-birthdays", "simpleoffice:birthdays"])
+        self.assertEqual(200, result.status_code)
+        self.assertEqual({
+            "own-birthdays": "own-birthdays · Geburtstage",
+            "simpleoffice:birthdays": "simpleoffice:birthdays · Geburtstage",
+        }, {row["calendar_id"]: row["calendar_name"] for row in result.get_json()["rows"]})
 
     def test_bulk_birthday_warning_matches_per_contact_hint(self):
         from app.contact_birthdays import birthday_warning_ids

@@ -83,6 +83,40 @@ final class ManagedCalendarProviderAcceptance {
             verifyLocalFixture(resolver, local, "after sync " + (repetition + 1));
         }
         verifyBirthdaySourceIdentity(context, resolver, account, local);
+        verifyDistinctCalendarLabels(context, resolver, account, local);
+    }
+
+    private static void verifyDistinctCalendarLabels(Context context, ContentResolver resolver,
+            Account account, LocalFixture local) throws Exception {
+        JSONObject first = row("same-entry", "work-1", "Same event", LOCAL_START, LOCAL_END)
+                .put("calendar_name", "work-1 · Work");
+        JSONObject second = row("same-entry", "work-2", "Same event", LOCAL_START, LOCAL_END)
+                .put("calendar_name", "work-2 · Work");
+        var both = AndroidManagedCalendarRows.prepare(List.of(new JSONArray().put(first).put(second)));
+        require(AndroidManagedCalendar.sync(context, both.get(0)) == 2, "Same-name calendar export failed");
+        long firstId = calendarId(resolver, account, "work-1");
+        long secondId = calendarId(resolver, account, "work-2");
+        require(firstId != secondId, "Same-name calendars shared an Android row");
+        checkCalendarLabel(resolver, firstId, "SimpleOffice · work-1 · Work");
+        checkCalendarLabel(resolver, secondId, "SimpleOffice · work-2 · Work");
+        var repeated = AndroidManagedCalendarRows.prepare(List.of(new JSONArray().put(second)));
+        require(AndroidManagedCalendar.sync(context, repeated.get(0)) == 1, "Single-calendar re-export failed");
+        require(firstId == calendarId(resolver, account, "work-1")
+                        && secondId == calendarId(resolver, account, "work-2"),
+                "Single-calendar re-export changed the provider identities");
+        checkCalendarLabel(resolver, firstId, "SimpleOffice · work-1 · Work");
+        checkCalendarLabel(resolver, secondId, "SimpleOffice · work-2 · Work");
+        checkStarts(instances(resolver, firstId, "2027-03-21T00:00:00Z", "2027-03-22T00:00:00Z"), LOCAL_START);
+        checkStarts(instances(resolver, secondId, "2027-03-21T00:00:00Z", "2027-03-22T00:00:00Z"), LOCAL_START);
+        verifyLocalFixture(resolver, local, "after same-name calendar export");
+    }
+
+    private static void checkCalendarLabel(ContentResolver resolver, long id, String expected) {
+        try (Cursor row = resolver.query(ContentUris.withAppendedId(Calendars.CONTENT_URI, id),
+                new String[]{Calendars.CALENDAR_DISPLAY_NAME}, null, null, null)) {
+            require(row != null && row.moveToFirst() && expected.equals(row.getString(0))
+                    && !row.moveToNext(), "Android provider label did not match the preview source");
+        }
     }
 
     private static void verifyBirthdaySourceIdentity(Context context, ContentResolver resolver,
