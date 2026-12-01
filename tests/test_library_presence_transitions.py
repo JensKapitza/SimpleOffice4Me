@@ -1,14 +1,9 @@
 """Pure transition tests independent of Flask and hardware."""
-import importlib.util
-from pathlib import Path
 import unittest
 
+from app.library import presence
 
-spec = importlib.util.spec_from_file_location(
-    "physical_presence", Path(__file__).resolve().parents[1] / "app/library/presence.py"
-)
-presence = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(presence)
+
 FIRST = "10000000-0000-0000-0000-000000000001"
 SECOND = "10000000-0000-0000-0000-000000000002"
 
@@ -59,6 +54,12 @@ class PresenceTests(unittest.TestCase):
         with self.assertRaisesRegex(presence.PresenceRefused, "invalid_box"):
             self.observe("take", FIRST, "Unknown box")
         self.assertEqual(("wrong_box", False), self._status("take", FIRST, "BOX-B"))
+
+    def test_unavailable_or_invalid_registry_never_accepts_old_primary_label(self):
+        self.state["location_codes"] = None
+        with self.assertRaisesRegex(presence.PresenceRefused, "invalid_box"):
+            self.observe("take", FIRST, "BOX-A")
+        self.assertNotIn("presence", self.state)
 
     def test_recent_history_ignores_non_physical_and_caps_results(self):
         details = {"object_id": FIRST, "expected_location_id": "a", "movement_id": "not-for-display"}

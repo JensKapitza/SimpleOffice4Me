@@ -54,11 +54,12 @@ jobs:
           python -m unittest discover -s tests -p 'test_start_script.py' -v
           python -m unittest discover -s tests -p 'test_android_apk_build_matrix.py' -v
           python -m unittest tests.test_finance_fints_sync_http -v
-          python -m unittest -v tests.test_library_presence_transitions tests.test_library_presence_http
       - name: Validate policy and compilation
         run: |
           python tools/check_project_policy.py .
           python -m compileall -q app tools
+      - name: Check physical stock confirmations
+        run: python -m unittest -v tests.test_library_presence_transitions tests.test_library_presence_http
 
   fints-retry-contract:
     name: FinTS retry serialization contract
@@ -99,8 +100,8 @@ jobs:
         run: python -m playwright install --with-deps chromium webkit
       - name: Test desktop/mobile search, capture, invoice icons, media previews and reports
         env:
-          SIMPLEOFFICE_LIBRARY_PRESENCE_BROWSER: '1'
           SIMPLEOFFICE_HTML5_SNAPSHOT: ${{ runner.temp }}/documents-folder-picker.html
+          SIMPLEOFFICE_LIBRARY_PRESENCE_BROWSER: '1'
         run: >-
           python -m unittest
           tests.test_contact_company_search_browser
@@ -108,7 +109,6 @@ jobs:
           tests.test_contact_birthday_review_browser
           tests.test_android_device_sources
           tests.test_capture_first_browser
-          tests.test_library_presence_browser
           tests.test_kids_shinobi
           tests.test_kids_shinobi_browser
           tests.test_invoice_icons_browser
@@ -118,6 +118,7 @@ jobs:
           tests.test_contextflow_angel_browser
           tests.test_v3_copy_notice_browser
           tests.test_pwa_navigation_browser
+          tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
       - name: Validate rendered folder-picker HTML5
         shell: bash

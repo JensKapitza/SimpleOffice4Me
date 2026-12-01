@@ -19,6 +19,31 @@ def exact_copy_id(value: str) -> str:
     return identifier
 
 
+def _box_location_id(state: dict, box_code: str) -> str:
+    if "location_codes" in state:
+        # The registry is introduced separately. Older libraries use exact primary
+        # labels, but persisted history must never silently fall back to those labels.
+        try:
+            from .location_codes import resolve_code
+        except ModuleNotFoundError as exc:
+            if exc.name != f"{__package__}.location_codes":
+                raise
+            raise PresenceRefused("invalid_box") from exc
+        try:
+            resolution = resolve_code(state, box_code)
+        except ValueError as exc:
+            raise PresenceRefused("invalid_box") from exc
+        if resolution["status"] != "single":
+            raise PresenceRefused("invalid_box")
+        location_id, = resolution["active"]
+        return location_id
+    boxes = [row for row in state["locations"] if isinstance(row, dict)
+             and row.get("code") == box_code and row.get("location_id")]
+    if len(boxes) != 1:
+        raise PresenceRefused("invalid_box")
+    return boxes[0]["location_id"]
+
+
 def observe(state: dict, object_id: str, box_code: str, action: str, movement_id: str,
             *, actor: str, recorded_at: str, new_id: str) -> tuple[dict, bool]:
     """Apply one transition. Call inside the store's existing write lock."""
@@ -27,11 +52,7 @@ def observe(state: dict, object_id: str, box_code: str, action: str, movement_id
         raise PresenceRefused("invalid_action")
     if not isinstance(box_code, str) or not 1 <= len(box_code) <= 80:
         raise PresenceRefused("invalid_box")
-    boxes = [row for row in state["locations"] if isinstance(row, dict)
-             and row.get("code") == box_code and row.get("location_id")]
-    if len(boxes) != 1:
-        raise PresenceRefused("invalid_box")
-    seen_at = boxes[0]["location_id"]
+    seen_at = _box_location_id(state, box_code)
     records = state.setdefault("presence", {})
     prior = records.get(object_id)
     if action == "take":

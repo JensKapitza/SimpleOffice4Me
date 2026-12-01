@@ -40,6 +40,49 @@ class LibraryPresenceHttpTests(PublicHttpTestCase):
         self.assertEqual([second], [row["object_id"] for row in LibraryStore(root).pending_presence()])
         self.assertEqual(1, sum(row["kind"] == "physical_copy_returned" for row in library._read()["events"]))
 
+    def test_registry_changes_never_close_a_reminder_at_the_old_box(self):
+        if not hasattr(LibraryStore, "apply_location_code_change"):
+            self.skipTest("Location-code registry is not included in this branch")
+        root = app.config["DOCUMENT_ROOT"]
+        library = LibraryStore(root)
+        box_a = library.create_location("Regal A", "owner", code="OLD-A")["location_id"]
+        box_b = library.create_location("Regal B", "owner", code="BOX-B")["location_id"]
+        item = ObjectStore(root).create({"name": "Exact copy", "type": "book", "identifier": ISBN}, "owner")
+        object_id = item["object_id"]
+        library.assign(object_id, box_a, "owner")
+        headers = self._csrf_headers(self.client, PRESENCE)
+
+        def observe(action, code, movement=""):
+            return self.client.post(PRESENCE, headers=headers, json={
+                "action": action, "object_id": object_id, "box_code": code, "movement_id": movement,
+            })
+
+        def configure(code, operation, target, source=""):
+            reviewed = library.plan_location_code_change(code, operation, target, "owner", source=source)
+            library.apply_location_code_change(
+                code, operation, target, "owner", source=source, expected=reviewed["revision"],
+            )
+
+        taken = observe("take", "OLD-A")
+        self.assertEqual(200, taken.status_code)
+        movement = taken.json["result"]["movement_id"]
+        configure("OLD-A", "transfer", box_b, box_a)
+        wrong = observe("return", "OLD-A", movement)
+        self.assertEqual(409, wrong.status_code)
+        self.assertEqual("wrong_box", wrong.json["result"]["status"])
+        configure("OLD-A", "deactivate", box_b)
+        self.assertEqual(400, observe("return", "OLD-A", movement).status_code)
+        configure("SHARED", "create", box_a)
+        configure("SHARED", "add", box_b)
+        self.assertEqual(400, observe("return", "SHARED", movement).status_code)
+        self.assertEqual([object_id], [row["object_id"] for row in library.pending_presence()])
+        self.assertFalse(any(row["kind"] == "physical_copy_returned" for row in library._read()["events"]))
+        configure("NEW-ALIAS", "create", box_a)
+        self.assertEqual("returned", observe("return", "new-alias", movement).json["result"]["status"])
+        self.assertEqual("already_returned", observe("return", "NEW-ALIAS", movement).json["result"]["status"])
+        self.assertEqual([], library.pending_presence())
+        self.assertEqual(1, sum(row["kind"] == "physical_copy_returned" for row in library._read()["events"]))
+
     def test_requires_admin_and_csrf(self):
         self.assertEqual(302, app.test_client().get(PRESENCE).status_code)
         other = app.test_client()
