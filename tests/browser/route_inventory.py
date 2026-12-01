@@ -11,6 +11,11 @@ from __future__ import annotations
 import json
 import re
 
+# These pages require the app's native, direct-loopback bridge rather than
+# the generic Docker desktop browser. Keep them identified in the inventory;
+# their success and denied contexts are exercised by the Android acceptance.
+NATIVE_ANDROID_PAGES = frozenset({"/datalogger/android-motion"})
+
 PROTOCOL_PREFIXES = (
     "/api/",
     "/caldav",
@@ -80,6 +85,8 @@ def browser_candidate(
         or rule.casefold().endswith(NON_PAGE_RULE_SUFFIXES)
     ):
         return False, "static-asset"
+    if rule in NATIVE_ANDROID_PAGES:
+        return False, "native-android-acceptance"
     if endpoint in NON_PAGE_ENDPOINTS:
         return False, "non-page-get"
     if endpoint.startswith("contextflow.") and not contextflow_enabled:
