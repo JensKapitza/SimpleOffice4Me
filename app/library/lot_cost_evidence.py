@@ -122,15 +122,16 @@ class LotCostEvidence:
         for record in self._read().values():
             if record["lot_id"] != lot_id:
                 continue
+            effective = self._effective(record)
+            unavailable = {"status": "unavailable", "proceeds": effective["category"] == RECYCLER_PROCEEDS}
             try:
                 source = self.source(lot_id, record["document_id"])
             except ValueError:
-                yield {"status": "unavailable"}
+                yield unavailable
                 continue
             if source["sha256"] != record["digest"]:
-                yield {"status": "unavailable"}
+                yield unavailable
                 continue
-            effective = self._effective(record)
             yield {"status": "confirmed", "record": record, "effective": effective, "source": source,
                    "booking": Booking(booking_id=f"cost:{record['document_id']}",
                                       component=DOCUMENT_KINDS[effective["category"]],

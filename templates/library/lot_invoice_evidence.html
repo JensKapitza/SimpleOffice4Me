@@ -54,7 +54,7 @@
     </dd>
     <dt>Historische Marge</dt><dd id="lot-margin"><strong>Offen</strong>. Die Auswertung erfasst nur die verfügbaren Nachweise für genau dieses Los. Ausstehende Belege und Rechnungskorrekturen gelten nicht als 0 €. Kein Zahlungseingang.</dd>
   </dl>
-  {% if cost_open %}<p role="status" class="alert alert-warning">Mindestens eine Belegquelle ist nicht verfügbar. Ihr Betrag wird nicht angezeigt und nicht eingerechnet.</p>{% endif %}
+  {% if cost_open %}<p id="lot-costs-incomplete" role="status" class="alert alert-warning">Mindestens ein Kostennachweis ist nicht verfügbar. Ihr Betrag wird nicht angezeigt und nicht eingerechnet.</p>{% endif %}
   {% if labor_open %}<p role="status" class="alert alert-warning">Mindestens eine Zeitquelle ist geändert oder nicht verfügbar. Geänderte Quellen zählen mit dem zuletzt bestätigten Stand; nicht verfügbare Quellen fehlen in der Teilrechnung.</p>{% endif %}
   <section aria-labelledby="lot-invoice-lines">
     <h2 class="h5" id="lot-invoice-lines">Rechnungspositionen und offene Nachweise</h2>
@@ -83,7 +83,7 @@
     <h3 class="h6">Erlöse laut Verwerterabrechnung</h3>
     <p>Kein Zahlungseingang. Bis zum Abgleich mit Rechnungspositionen werden diese Erlöse nicht zum Zwischensaldo addiert.</p>
     {% if proceeds_total is not none %}<p><strong>Summe der verfügbaren Erlösbelege: <span id="lot-recycler-proceeds">{{ euros(proceeds_total) }}</span></strong></p>{% endif %}
-    {{ evidence_rows(proceeds, 'Noch keine Erlösbelege zugeordnet.') }}
+    <div id="lot-recycler-evidence">{{ evidence_rows(proceeds, 'Noch keine Erlösbelege zugeordnet.') }}</div>
     {% if review %}
       <p><strong>Vorschau, noch nicht zugeordnet:</strong> {{ review.category }} · {{ euros(review.amount) }} netto · {{ review.document }}</p>
       {% if review.previous_amount %}<p>Bisher: {{ review.previous_category }} · {{ euros(review.previous_amount) }} netto. Der bisherige Eintrag bleibt in der Historie.</p>{% endif %}

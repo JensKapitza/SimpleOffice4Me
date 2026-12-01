@@ -54,7 +54,8 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
     cost_rows, proceeds_rows, documents = [], [], []
     for row in service.for_lot(lot_id):
         if row["status"] != "confirmed":
-            cost_rows.append({"status": "unavailable"})
+            rows = proceeds_rows if row["proceeds"] else cost_rows
+            rows.append({"status": "unavailable"})
             continue
         record, effective = row["record"], row["effective"]
         history = [{**entry, "category": EVIDENCE_LABELS[entry["category"]], "amount": Eur(entry["net_cents"])}
@@ -79,7 +80,8 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
         entries = [row["amount"].cents for row in confirmed_costs if row["bucket"] == kind]
         by_kind[kind] = Eur(sum(entries)) if entries else None
     known_costs = Eur(sum(row["amount"].cents for row in confirmed_costs)) if confirmed_costs else None
-    proceeds_total = Eur(sum(row["amount"].cents for row in proceeds_rows)) if proceeds_rows else None
+    confirmed_proceeds = [row for row in proceeds_rows if row["status"] == "confirmed"]
+    proceeds_total = Eur(sum(row["amount"].cents for row in confirmed_proceeds)) if confirmed_proceeds else None
     has_labor = any("booking" in x for x in labor)
     has_invoices = any(x["status"] == "verified" for x in evidence)
     covered_balance = known.known_subtotal - known_costs if has_labor and has_invoices and known_costs is not None else None
