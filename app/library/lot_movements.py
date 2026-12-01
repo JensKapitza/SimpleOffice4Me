@@ -493,6 +493,10 @@ class LotMovementLog:
             "downstream": related_lots(ledger["edges"], lot_id),
         }
 
+    def has_lot(self, lot_id):
+        """Check exact inventory identity without materializing the timeline."""
+        return _lot_ref(lot_id) in _ledger(self.store._read())["lots"]
+
     def lineage(self, lot_id, *, upstream=False):
         ledger = _ledger(self.store._read())
         if _lot_ref(lot_id) not in ledger["lots"]:

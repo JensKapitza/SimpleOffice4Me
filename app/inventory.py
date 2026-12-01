@@ -688,12 +688,20 @@ def item_detail(object_id: str):
         copies = []
     from .inventory_reservations import ReservationStore
     reservations = ReservationStore(current_app.config["DOCUMENT_ROOT"]).reservations(item["object_id"])
+    has_lot_history = False
+    if g.user["is_admin"] and not g.user["is_disabled"]:
+        from .library.lot_movements import LotMovementLog
+        from .library.store import LibraryStore
+        try:
+            has_lot_history = LotMovementLog(LibraryStore(current_app.config["DOCUMENT_ROOT"])).has_lot(item["object_id"])
+        except (ValueError, OSError):
+            pass  # An unreadable history must not make the inventory item unavailable.
     return render_template("inventory/detail.html", item=item, inventory=meta, today=date.today().isoformat(),
                            containing=store.containing(item["object_id"]), all_collections=store.collections(),
                            links=links, copies=copies, open_loan=lending.open_loan(item["object_id"]),
                            loan_history=lending.loans(item["object_id"])[:10],
                            low_stock=_is_low_stock(item), warranty=_warranty_info(item),
-                           reservations=reservations)
+                           reservations=reservations, has_lot_history=has_lot_history)
 
 
 def _warranty_info(item: dict[str, Any]) -> dict[str, Any]:

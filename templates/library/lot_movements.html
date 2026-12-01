@@ -55,7 +55,7 @@
   {% if found %}
     <section class="card card-body mb-4" aria-labelledby="lot-current-title">
       <h2 class="h5" id="lot-current-title">Erfasster Bestand</h2>
-      <p><a href="{{ url_for('inventory.item_detail', object_id=found.lot_id) }}">Inventarobjekt öffnen</a> · {{ 'An Verwerter übergeben' if found.handoff else 'Bereits aufgeteilt' if found.spent else 'Aktives Los' }}</p>
+      <p><a href="{{ url_for('inventory.item_detail', object_id=found.lot_id, _anchor='inventory-lot-history') }}">Inventarobjekt öffnen</a> · {{ 'An Verwerter übergeben' if found.handoff else 'Bereits aufgeteilt' if found.spent else 'Aktives Los' }}</p>
       <p><strong>{{ kg(found.mass.grams) }}</strong> · <span class="badge text-bg-secondary">{{ labels[found.mass.provenance] }}</span></p>
       <details>
         <summary>Herkunft, Quelle und Zeitpunkt</summary>

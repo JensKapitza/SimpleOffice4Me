@@ -306,6 +306,43 @@ class LotMovementsHttpTests(PublicHttpTestCase):
             self.assertIn(label, section.text)
         self.assertEqual(before, store._read())
 
+    def test_inventory_detail_links_only_the_exact_confirmed_lot_for_admin(self):
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        pallet, other = (objects.create({"name": "Kiste", "type": "item"}, "owner")["object_id"]
+                         for _ in range(2))
+        library = LibraryStore(app.config["DOCUMENT_ROOT"])
+        inventory_path = "/inventory/" + pallet
+        initial = self.client.get(inventory_path)
+        self.assertEqual(200, initial.status_code)
+        self.assertIsNone(BeautifulSoup(initial.data, "html.parser").select_one("#inventory-lot-history"))
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "receipt", "lot": pallet, "ordered": "100", "delivered": "100"})).status_code)
+        before = library._read()
+        exact = self.client.get(inventory_path)
+        self.assertEqual(200, exact.status_code)
+        history = BeautifulSoup(exact.data, "html.parser").select_one("#inventory-lot-history")
+        for label, expected in (("Ereigniskette öffnen", "Wareneingang"),
+                                ("Prüfhinweise ansehen", "keine Prüfhinweise erfasst")):
+            url = history.find("a", string=label)["href"].split("#", 1)[0]
+            self.assertIn("lot=" + pallet, url)
+            self.assertNotIn(other, url)
+            response = self.client.get(url)
+            self.assertEqual(200, response.status_code)
+            parsed = BeautifulSoup(response.data, "html.parser")
+            self.assertIn(expected, parsed.select_one("#lot-chain-timeline").text)
+            self.assertEqual(inventory_path + "#inventory-lot-history",
+                             parsed.find("a", string="Inventarobjekt öffnen")["href"])
+        namesake = self.client.get("/inventory/" + other)
+        self.assertIsNone(BeautifulSoup(namesake.data, "html.parser").select_one("#inventory-lot-history"))
+        self._register(self.client, "viewer-stock-history")
+        viewer = app.test_client()
+        self._login(viewer, "viewer-stock-history")
+        item_page = viewer.get(inventory_path)
+        self.assertEqual(200, item_page.status_code)
+        self.assertIsNone(BeautifulSoup(item_page.data, "html.parser").select_one("#inventory-lot-history"))
+        self.assertEqual(403, viewer.get(url).status_code)
+        self.assertEqual(before, library._read())
+
     def test_inventory_search_prefills_late_objects_without_booking(self):
         objects = ObjectStore(app.config["DOCUMENT_ROOT"])
         created = [objects.create({"name": f"Inventurregal {i:03}", "type": "item"}, "owner")
