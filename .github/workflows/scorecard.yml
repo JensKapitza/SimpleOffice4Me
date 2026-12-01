@@ -34,10 +34,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify Scorecard container availability
+        run: docker manifest inspect ghcr.io/ossf/scorecard-action:v2.6.0
+
       - name: Run analysis
-        # Pinned to v2.5.0: the v2.6.0 container image manifest is missing on
-        # ghcr.io (all runs fail pulling it since 2026-11-24). Re-bump only
-        # after verifying the published image exists.
+        # Recheck v2.6.0 before accepting the dependency update.
         uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         env:
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
