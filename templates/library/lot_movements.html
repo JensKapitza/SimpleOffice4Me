@@ -184,6 +184,10 @@
       <p>{{ preview.note }}{% if preview.difference is not none %} Differenz: {{ kg(preview.difference) }}.{% endif %}</p>
       {% if preview.incident %}
         <p><strong>{{ preview.incident.reason }}</strong>{% if preview.incident.reference %} · {{ preview.incident.reference }}{% endif %}</p>
+        {% if preview.incident.outcome %}
+          <p>Neues Ergebnis: <strong>{{ preview.incident.outcome }}</strong>.
+            {% if preview.incident.previous %}Der bisherige Befund „{{ preview.incident.previous }}“ bleibt nachvollziehbar.{% endif %}</p>
+        {% endif %}
       {% else %}
       <ul>{% for name, value in preview.outputs %}
         <li>{{ name }}: {% if value %}<strong>{{ kg(value.grams) }}</strong>
@@ -196,10 +200,12 @@
         <form method="post" action="{{ url_for('library.lot_movement_confirm') }}">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="confirmation" value="{{ token }}">
-          <button type="submit" class="btn btn-warning">{{ 'Prüfhinweis speichern' if preview.incident else 'Vorgang bestätigen' }}</button>
+          <button type="submit" class="btn btn-warning">{{ 'Prüfergebnis speichern' if preview.operation == 'incident-review' else 'Prüfhinweis speichern' if preview.incident else 'Vorgang bestätigen' }}</button>
         </form>
       {% endif %}
-      <a href="{{ url_for('library.lot_movements', lot=lot_id) }}">Abbrechen</a>
+      <a href="{{ url_for('library.lot_movements', lot=lot_id,
+                events='incidents' if preview.operation == 'incident-review' else none,
+                _anchor='lot-chain-timeline' if preview.operation == 'incident-review' else none) }}">Abbrechen</a>
     </section>
   {% endif %}
   <div class="row g-3">

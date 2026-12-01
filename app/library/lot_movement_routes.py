@@ -11,7 +11,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from ..auth import login_required
 from .lot_mass_balance import Mass, net_grams, receipt_variance
 from .lot_movements import (
-    INCIDENT_REASONS, LotMovementLog, RETURN_REASONS, _make_mass, _mass_record, validate_incident,
+    INCIDENT_OUTCOMES, INCIDENT_REASONS, LotMovementLog, RETURN_REASONS, _make_mass, _mass_record, validate_incident,
 )
 from .routes import _actor, _objects, _store, bp
 
@@ -97,7 +97,7 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200):
         "library/lot_movements.html", choices=objects, lot_id=lot_id, found=found, preview=preview,
         token=token, error=error, labels=SOURCE_LABELS, return_reasons=RETURN_REASONS,
         query=query, matches=matches, more=more, picks=picks, timeline_names=timeline_names,
-        incident_reasons=INCIDENT_REASONS,
+        incident_reasons=INCIDENT_REASONS, incident_outcomes=INCIDENT_OUTCOMES,
     ), status)
     response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -174,6 +174,21 @@ def lot_movement_review():
                        "note": "Gemeldet, nicht als Verlust oder Schaden bestätigt. Der Bestand bleibt unverändert.",
                        "difference": None, "outputs": [],
                        "incident": {"reason": INCIDENT_REASONS[reason], "reference": reference}}
+        elif operation == "incident-review":
+            if any(len(data.getlist(field)) != 1 for field in ("incident", "outcome")):
+                raise ValueError("Bitte genau einen Hinweis und ein Prüfergebnis wählen.")
+            incident_id, outcome = data["incident"], data["outcome"]
+            if outcome not in INCIDENT_OUTCOMES:
+                raise ValueError("Bitte ein Prüfergebnis auswählen.")
+            report, prior = LotMovementLog(_store()).incident_for_review(lot_id, incident_id)
+            if prior and prior["outcome"] == outcome:
+                raise ValueError("Dieses Ergebnis wurde bereits festgehalten.")
+            payload.update(incident=incident_id, outcome=outcome, expected=(prior or {}).get("event_id"))
+            preview = {"operation": operation, "source_name": source_name, "allowed": True,
+                       "note": "Das Ergebnis ergänzt die Historie. Menge, Ort und Buchhaltung bleiben unverändert.",
+                       "difference": None, "incident": {"reason": INCIDENT_REASONS[report["reason"]],
+                       "reference": report["case_reference"], "outcome": INCIDENT_OUTCOMES[outcome],
+                       "previous": INCIDENT_OUTCOMES[prior["outcome"]] if prior else None}}
         else:
             raise ValueError("Unbekannter Vorgang.")
     except ValueError as exc:
@@ -211,10 +226,15 @@ def lot_movement_confirm():
         elif payload["operation"] == "incident":
             log.confirm_incident(payload["id"], lot, payload["reason"], payload["case_reference"],
                                  actor=_actor(), at=at)
+        elif payload["operation"] == "incident-review":
+            log.confirm_incident_review(payload["id"], lot, payload["incident"], payload["outcome"],
+                                        actor=_actor(), at=at, expected=payload["expected"])
         else:
             abort(400)
     except ValueError as exc:
         return _screen(error=str(exc), status=409)
     if payload["operation"] == "incident":
         return redirect(url_for("library.lot_movements", lot=lot, timeline=1, _anchor="lot-chain-timeline"), code=303)
+    if payload["operation"] == "incident-review":
+        return redirect(url_for("library.lot_movements", lot=lot, events="incidents", _anchor="lot-chain-timeline"), code=303)
     return redirect(url_for("library.lot_movements", lot=lot), code=303)

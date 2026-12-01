@@ -29,6 +29,7 @@ TIMELINE_KINDS = {
     "recycling-return": "Rücknahme",
     "handling": "Umpacken",
     "incident": "Prüfhinweis",
+    "incident-review": "Prüfergebnis",
 }
 TIMELINE_PAGE_SIZE = 20
 
@@ -36,6 +37,11 @@ INCIDENT_REASONS = {
     "customer_report": "Kundenreklamation",
     "missing_item": "Teil fehlt",
     "damage": "Beschädigung festgestellt",
+}
+INCIDENT_OUTCOMES = {
+    "confirmed": "Abweichung festgestellt",
+    "not_confirmed": "Abweichung nicht bestätigt",
+    "undetermined": "Nicht feststellbar",
 }
 _CASE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}")
 
@@ -75,7 +81,22 @@ def _ledger(state):
     if not isinstance(ledger, dict) or not all(isinstance(ledger.get(k), t)
                                              for k, t in (("events", dict), ("lots", dict), ("edges", list))):
         raise ValueError("Invalid lot provenance ledger")
+    if not isinstance(ledger.get("incident_review_heads", {}), dict):
+        raise ValueError("Invalid incident review index")
     return ledger
+
+
+def _incident_and_review(ledger, lot_id, incident_id):
+    report = ledger["events"].get(incident_id)
+    if (lot_id not in ledger["lots"] or not report or report.get("kind") != "incident"
+            or report.get("lot_id") != lot_id):
+        raise ValueError("Dieser Prüfhinweis gehört nicht zum ausgewählten Los.")
+    review_id = ledger.get("incident_review_heads", {}).get(incident_id)
+    review = ledger["events"].get(review_id)
+    if review_id is not None and (not review or review.get("kind") != "incident-review"
+                                 or review.get("lot_id") != lot_id or review.get("incident_id") != incident_id):
+        raise ValueError("Das letzte Prüfergebnis konnte nicht gelesen werden.")
+    return report, review
 
 
 def _existing(ledger, event_id, digest):
@@ -365,6 +386,35 @@ class LotMovementLog:
 
         return self._transaction(operation)
 
+    def incident_for_review(self, lot_id, incident_id):
+        return _incident_and_review(_ledger(self.store._read()), _lot_ref(lot_id), _lot_ref(incident_id))
+
+    def confirm_incident_review(self, event_id, lot_id, incident_id, outcome, *, actor, at, expected):
+        """Add a reviewed finding without editing the report or confirming stock loss."""
+        event_id, lot_id, incident_id = map(_lot_ref, (event_id, lot_id, incident_id))
+        timestamp, actor = _utc(at), _actor(actor)
+        if outcome not in INCIDENT_OUTCOMES:
+            raise ValueError("Bitte ein Prüfergebnis auswählen.")
+        signature = _digest(["incident-review", lot_id, incident_id, actor, outcome, expected])
+
+        def operation(ledger, _state):
+            existing = _existing(ledger, event_id, signature)
+            if existing is not None:
+                return existing, False
+            _, current = _incident_and_review(ledger, lot_id, incident_id)
+            if (current or {}).get("event_id") != expected:
+                raise ValueError("Der Prüfstand hat sich geändert. Bitte versuche es erneut.")
+            if current and current["outcome"] == outcome:
+                raise ValueError("Dieses Ergebnis wurde bereits festgehalten.")
+            entry = {"event_id": event_id, "kind": "incident-review", "fingerprint": signature,
+                     "lot_id": lot_id, "incident_id": incident_id, "outcome": outcome,
+                     "supersedes": expected, "at": timestamp, "actor": actor}
+            ledger["events"][event_id] = entry
+            ledger.setdefault("incident_review_heads", {})[incident_id] = event_id
+            return entry, True
+
+        return self._transaction(operation)
+
     def confirm_handling(self, event_id, lot_id, target_location, *, actor, at, expected_location):
         """Repack or unpack an existing lot without changing its origin or mass."""
         timestamp = _utc(at)
@@ -442,6 +492,15 @@ class LotMovementLog:
             if kind == "incident":
                 item["incident"] = {"reason": INCIDENT_REASONS[event["reason"]],
                                     "reference": event["case_reference"]}
+                _, review = _incident_and_review(ledger, origin, event_id)
+                if review:
+                    item["incident"]["current"] = {"outcome": INCIDENT_OUTCOMES[review["outcome"]],
+                                                   "at": review["at"], "actor": review["actor"]}
+            if kind == "incident-review":
+                report = ledger["events"].get(event["incident_id"], {})
+                item["resolution"] = {"outcome": INCIDENT_OUTCOMES[event["outcome"]],
+                                      "reference": report.get("case_reference", ""),
+                                      "reason": INCIDENT_REASONS.get(report.get("reason", ""), "")}
             visible.append(item)
         return {"rows": visible, "page": page, "last_page": last_page, "count": len(rows), "root_id": root,
                 "incidents_only": incidents_only}

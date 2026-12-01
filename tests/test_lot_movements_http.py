@@ -221,6 +221,63 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         unrelated = self.client.get(self.endpoint, query_string={"lot": other, "timeline": 1})
         self.assertNotIn("RMA-004", unrelated.get_data(as_text=True))
 
+    def test_incident_review_keeps_original_and_never_changes_inventory(self):
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        pallet, scrap, box, other = (objects.create({"name": name, "type": "item"}, "owner")["object_id"]
+                                    for name in ("Prüflos", "Schrott", "Prüfkiste", "Andere Lieferung"))
+        library = LibraryStore(app.config["DOCUMENT_ROOT"])
+        for lot in (pallet, other):
+            self.assertEqual(303, self.confirm(self.review(
+                {"operation": "receipt", "lot": lot, "ordered": "100", "delivered": "100"})).status_code)
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "split", "lot": pallet, "target_a": scrap, "weight_a": "60",
+             "target_b": box, "weight_b": ""})).status_code)
+        report = {"operation": "incident", "lot": box, "reason": "missing_item", "case_reference": "CASE-TEST"}
+        self.assertEqual(303, self.confirm(self.review(report)).status_code)
+        before = library._read()
+        original = next(row for row in before["lot_provenance"]["events"].values() if row["kind"] == "incident")
+        incident = original["event_id"]
+        fields = {"operation": "incident-review", "lot": box, "incident": incident, "outcome": "confirmed"}
+        self.assertEqual(400, self.review({**fields, "lot": other}).status_code)
+        self.assertEqual(400, self.review({**fields, "outcome": "auto_write_off"}).status_code)
+        page = BeautifulSoup(self.client.get(self.endpoint, query_string={"lot": pallet, "events": "incidents"}).data,
+                             "html.parser")
+        form = page.select_one(f'[data-event="{incident}"] form')
+        self.assertEqual(box, form.select_one('[name="lot"]')["value"])
+        self.assertEqual(incident, form.select_one('[name="incident"]')["value"])
+        first = self.review(fields)
+        stale = self.review({**fields, "outcome": "undetermined"})
+        self.assertEqual(200, first.status_code)
+        self.assertIn("Abweichung festgestellt", first.get_data(as_text=True))
+        self.assertEqual(before, library._read())
+        self.assertEqual(303, self.confirm(first).status_code)
+        self.assertEqual(303, self.confirm(first).status_code)
+        self.assertEqual(409, self.confirm(stale).status_code)
+        self.assertEqual(400, self.review(fields).status_code)
+        fresh = self.review({**fields, "outcome": "not_confirmed"})
+        self.assertEqual(200, fresh.status_code)
+        self.assertIn("bisherige Befund", fresh.get_data(as_text=True))
+        self.assertEqual(303, self.confirm(fresh).status_code)
+
+        after = library._read()
+        prior, final = before["lot_provenance"], after["lot_provenance"]
+        self.assertEqual(original, final["events"][incident])
+        self.assertEqual((prior["lots"], prior["edges"]), (final["lots"], final["edges"]))
+        self.assertEqual({key: value for key, value in before.items() if key != "lot_provenance"},
+                         {key: value for key, value in after.items() if key != "lot_provenance"})
+        review_id = final["incident_review_heads"][incident]
+        earlier = final["events"][review_id]["supersedes"]
+        self.assertEqual({"confirmed", "not_confirmed"}, {final["events"][i]["outcome"] for i in (review_id, earlier)})
+        html = self.client.get(self.endpoint, query_string={"lot": pallet, "events": "incidents"}).get_data(as_text=True)
+        status = BeautifulSoup(html, "html.parser").select_one(f'[data-event="{incident}"]')
+        self.assertIn("Abweichung nicht bestätigt", status.text)
+        self.assertIn("CASE-TEST", status.text)
+        self.assertIsNone(BeautifulSoup(html, "html.parser").select_one(f'[data-event="{earlier}"]'))
+        full = self.client.get(self.endpoint, query_string={"lot": pallet, "timeline": 1})
+        previous = BeautifulSoup(full.data, "html.parser").select_one(f'[data-event="{earlier}"]')
+        self.assertIn("Abweichung festgestellt", previous.text)
+        self.assertEqual(after, library._read())
+
     def test_incident_filter_paginates_before_limiting_and_keeps_delivery_scope(self):
         from datetime import datetime, timedelta, timezone
         from uuid import uuid4

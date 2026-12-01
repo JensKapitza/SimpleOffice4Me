@@ -30,7 +30,28 @@
             <td><time datetime="{{ event.at }}">{{ event.at[:10] }} {{ event.at[11:19] }}</time></td>
             <td>{% if item %}<a href="{{ url_for('library.lot_movements', lot=event.lot_id, timeline=1, events=event_filter, _anchor='lot-chain-timeline') }}">{{ item.name }}</a> · {{ item.number }}{% else %}Nicht verfügbar <code>{{ event.lot_id }}</code>{% endif %}</td>
             <td>{{ event.label }}
-              {% if event.incident %} · {{ event.incident.reason }} (gemeldet, nicht bestätigt){% if event.incident.reference %} · {{ event.incident.reference }}{% endif %}{% endif %}
+              {% if event.incident %}
+                · {{ event.incident.reason }}{% if event.incident.reference %} · {{ event.incident.reference }}{% endif %}
+                {% if event.incident.current %}
+                  <p class="mb-1"><strong>{{ event.incident.current.outcome }}</strong> · {{ event.incident.current.actor }} · <time datetime="{{ event.incident.current.at }}">{{ event.incident.current.at[:10] }} {{ event.incident.current.at[11:19] }} UTC</time></p>
+                {% else %} (gemeldet, nicht bestätigt){% endif %}
+                <details class="mt-1">
+                  <summary>{{ 'Ergebnis korrigieren' if event.incident.current else 'Hinweis prüfen' }}</summary>
+                  <form method="post" action="{{ url_for('library.lot_movement_review') }}">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="operation" value="incident-review">
+                    <input type="hidden" name="lot" value="{{ event.lot_id }}">
+                    <input type="hidden" name="incident" value="{{ event.id }}">
+                    <label class="form-label" for="lot-outcome-{{ event.id }}">Prüfergebnis</label>
+                    <select class="form-select form-select-sm mb-1" id="lot-outcome-{{ event.id }}" name="outcome" required>
+                      <option value="">Bitte auswählen</option>
+                      {% for value, label in incident_outcomes.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                    </select>
+                    <button class="btn btn-sm btn-outline-primary" type="submit">Vorschau</button>
+                  </form>
+                </details>
+              {% endif %}
+              {% if event.resolution %} · {{ event.resolution.reason }} · {{ event.resolution.outcome }}{% if event.resolution.reference %} · {{ event.resolution.reference }}{% endif %}{% endif %}
               {% if event.mass %} · {{ kg(event.mass.grams) }} ({{ labels[event.mass.provenance] }}){% endif %}
               {% if event.location %} · {{ location_name(event.location['from']) }} → {{ location_name(event.location.to) }}{% endif %}
             </td>
