@@ -71,18 +71,24 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         root = Path(app.config["DOCUMENT_ROOT"])
         objects = ObjectStore(root)
         first = objects.create({"name": "First exact lot", "type": "item"}, "owner")["object_id"]
-        other = objects.create({"name": "Second match outside loaded page", "type": "item"}, "owner")["object_id"]
-        for n in range(63):
-            objects.create({"name": f"Bystander {n}", "type": "item"}, "owner")
+        candidates = [
+            objects.create({"name": f"Search fixture {n:02d}", "type": "item"}, "owner")["object_id"]
+            for n in range(64)
+        ]
         source = self.client.get(f"/library/lots/evidence/{first}")
         link = BeautifulSoup(source.data, "html.parser").select_one("#open-lot-evidence-compare")["href"]
         initial = BeautifulSoup(self.client.get(link).data, "html.parser")
         self.assertEqual(first, initial.select_one("#lot-compare-0 option[selected]")["value"])
-        self.assertIsNone(initial.select_one(f'#lot-compare-1 option[value="{other}"]'))
+        # Directory iteration order differs between local and hosted filesystems.
+        # Pick an exact fixture the bounded page actually left out.
+        shown = {option["value"] for option in initial.select("#lot-compare-1 option")}
+        omitted = [object_id for object_id in candidates if object_id not in shown]
+        self.assertTrue(omitted, "The initial list should cap the fixture choices")
+        other = omitted[0]
         endpoint = "/library/lots/evidence/compare"
         csrf = self._csrf_headers(self.client, endpoint)
         response = self.client.post(endpoint, headers=csrf, data={
-            "action": "search", "q": "outside loaded page", "lot": [first, ""],
+            "action": "search", "q": other, "lot": [first, ""],
         })
         page = BeautifulSoup(response.data, "html.parser")
         self.assertEqual(200, response.status_code)
