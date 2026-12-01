@@ -25,10 +25,20 @@ def validate_profile(buttons, dip, find_led, reserved):
 
 
 def run(Pin, UART, ticks_ms, ticks_diff, sleep_ms, identity, *, buttons, dip=None, find_led=None,
-        reserved=(), display_key=None, hold_ms=2000):
+        reserved=(), display_key=None, hold_ms=2000, display_factory=None, display_name=""):
     validate_profile(buttons, dip, find_led, reserved)
     inputs = ButtonModes(len(buttons), ticks_diff, hold_ms=hold_ms, display_key=display_key,
                          game_allowed=dip is None)
+    if (display_key is not None or display_factory is not None) and not callable(display_factory):
+        raise ValueError("display key requires a cooperative display adapter")
+    display = None
+    if display_factory is not None:
+        from station_display import StationDisplay
+        try:
+            display = StationDisplay(display_factory(), ticks_diff, name=display_name)
+        except OSError:
+            # Leave an explicitly reserved display key reserved even if setup fails.
+            display = None
     cue = Pin(CUE, Pin.OUT, value=0)
     locator = uart = session = None
     try:
@@ -44,7 +54,8 @@ def run(Pin, UART, ticks_ms, ticks_diff, sleep_ms, identity, *, buttons, dip=Non
                 raise OSError("incomplete array UART write")
 
         session = ArraySession(identity, inputs, ticks_ms, ticks_diff, write, cue.value,
-                               None if locator is None else locator.value)
+                               None if locator is None else locator.value,
+                               None if display is None else display.next_page)
         grant_since = None
         while True:
             allowed = permit is None
@@ -59,6 +70,9 @@ def run(Pin, UART, ticks_ms, ticks_diff, sleep_ms, identity, *, buttons, dip=Non
             available = uart.any()
             data = uart.read(min(available, MAX_READ)) if available else b""
             session.pump(tuple(not key.value() for key in keys), data or b"", allowed)
+            if display is not None:
+                display.update(ticks_ms(), identity, inputs.mode, session.epoch is not None,
+                               round_active=inputs.round_active)
             sleep_ms(1)
     finally:
         # External loads must also default safely off during power loss.

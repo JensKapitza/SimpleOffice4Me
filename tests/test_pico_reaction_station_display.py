@@ -4,7 +4,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hardware" / "kids-reaction-pico"))
 try:
-    from station_display import status_pages
+    from display_refresh import RefreshGate
+    from station_display import StationDisplay, status_pages
 finally:
     sys.path.pop(0)
 
@@ -23,3 +24,59 @@ class DisplayTests(unittest.TestCase):
         pages = status_pages(25, 6, station_id="B69C", name="Garage", mode="game", master="Alter Master")
         self.assertEqual(1, len(pages))
         self.assertEqual(("ID: B69C", "Name: Garage", "Modus: Spiel", "Link: Getrennt", "Master: -"), pages[0])
+
+
+    def test_idle_snapshot_uses_one_latest_page_and_never_touches_adapter_in_round(self):
+        class Backend:
+            columns, rows = 20, 2
+            waiting = False
+            calls = []
+
+            def busy(self):
+                self.calls.append("busy")
+                return self.waiting
+
+            def start(self, frame):
+                self.calls.append(frame)
+                self.waiting = True
+
+        backend = Backend()
+        display = StationDisplay(backend, lambda a, b: a - b, name="Werkstatt", wait_ms=100)
+        display.update(0, "A7EF", "locked", False)
+        self.assertEqual(["busy", ("Snapshot", "ID: A7EF")], backend.calls)
+        display.next_page()
+        display.update(20, "A7EF", "game", True, round_active=True)
+        self.assertEqual(2, len(backend.calls))
+        backend.waiting = False
+        display.update(30, "A7EF", "shortcut", True)
+        display.update(31, "A7EF", "shortcut", True)
+        self.assertEqual(("Snapshot", "Name: Werkstatt"), backend.calls[-1])
+        backend.waiting = False
+        display.update(32, "A7EF", "shortcut", True)
+        prior = list(backend.calls)
+        display.update(40, "A7EF", "shortcut", True)
+        self.assertEqual(prior, backend.calls)
+
+    def test_busy_before_start_also_times_out_across_tick_wrap(self):
+        refresh = RefreshGate(lambda a, b: (a - b) % 4096, 100)
+        refresh.request(("Snapshot", "Link: Getrennt"))
+        self.assertIsNone(refresh.step(4050, busy=True))
+        self.assertIsNone(refresh.step(53, busy=True))
+        self.assertEqual(("timeout",), refresh.step(54, busy=True))
+        self.assertEqual("preflight_timeout", refresh.fault)
+        self.assertIsNone(refresh.step(55, busy=False))
+        self.assertIsNone(refresh.confirmed)
+
+    def test_timeout_keeps_last_confirmed_frame_and_does_not_retry(self):
+        refresh = RefreshGate(lambda a, b: a - b, 100)
+        offline = ("Snapshot", "Link: Getrennt")
+        online = ("Snapshot", "Link: Verbunden")
+        refresh.request(offline)
+        self.assertEqual(("start", offline), refresh.step(0, busy=False))
+        refresh.transfer_started(0, offline)
+        self.assertEqual(("confirmed", offline), refresh.step(5, busy=False))
+        refresh.request(online)
+        refresh.transfer_started(10, online)
+        self.assertEqual(("timeout",), refresh.step(110, busy=True))
+        self.assertIsNone(refresh.step(111, busy=False))
+        self.assertEqual(offline, refresh.confirmed)

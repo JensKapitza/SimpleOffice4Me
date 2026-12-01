@@ -10,4 +10,6 @@ FIND_LED = "LED"
 RESERVED = ()
 # Leave disabled until an optional display adapter is installed.
 DISPLAY_KEY = None
+DISPLAY_FACTORY = None  # optional, locally supplied cooperative adapter
+DISPLAY_NAME = ""  # local panel label, not a synced browser name
 HOLD_MS = 2000

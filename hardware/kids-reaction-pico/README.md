@@ -117,17 +117,34 @@ Bei Verbindungsausfall oder DIP-Entzug endet der Raum lokal ohne Umstieg auf
 virtuelle Eingabe. Beim bestätigten lokalen Raumende bleibt der Pico verbunden;
 ein per Langdruck vorgemerkter Wechsel wird erst dann angewendet.
 
-`station_display.py` berechnet eine Übersicht oder mehrere Seiten für
-verschiedene Textgrößen. Die Anzeige ist ein Entwurf, kein einsatzbereiter
-I²C-/SPI-Treiber. Lass `DISPLAY_KEY` deshalb zunächst auf `None`.
-Für eine spätere Anzeige ist ein eigener Momenttaster vorgesehen:
-`DISPLAY_KEY` ist dessen Position im Array (2 bis zur Tastenanzahl), nicht
-die GPIO-Nummer. Der DIP bleibt ein eigener Eingang. Die reservierte Taste
-liefert weder Shortcut noch Spieltreffer. `HOLD_MS` muss zwischen 1000 und
-5000 liegen. Ungültige Einstellungen werden vor der GPIO-/UART-Initialisierung
-abgelehnt. Die Web-Zuordnung der normalen Taster und die separate WLAN-Variante
-stehen in den folgenden Abschnitten. Keine Aussage über konkrete E-Paper-Controller
-oder reale Hardware; die GPIO-/UART- und Anzeigetests verwenden Testdoubles.
+`station_display.py` und `display_refresh.py` verbinden die Firmware mit
+einem **optional selbst bereitgestellten Anzeigeadapter**. Standardmäßig bleiben
+`DISPLAY_FACTORY` und `DISPLAY_KEY` auf `None`. Es ist noch kein
+I²C-/SPI-Treiber für ein konkretes E-Paper-Display enthalten.
+
+Für einen geprüften lokalen Adapter: Beide Module auf das Board kopieren und
+in `array_profile.py` eine `DISPLAY_FACTORY` hinterlegen, die ein Objekt mit
+`columns`, `rows`, `busy()` und `start(lines)` liefert. `busy()` ist eine
+einzelne Abfrage; `start(lines)` startet höchstens einen kurzen, begrenzten
+Transfer und darf niemals auf das Ende des Refreshs warten. Nach `start` darf
+`busy()` erst dann wieder falsch melden, wenn die Aktualisierung abgeschlossen ist. Keine synchron
+wartenden Treiber eintragen. Bus-GPIOs in `RESERVED` angeben. `DISPLAY_NAME`
+ist optional, lokal und nicht mit dem Browser synchronisiert. Die Anzeige zeigt
+die Stations-ID und den letzten bestätigten Stand von Modus und USB-Sitzung;
+ein USB-Mastername ist in diesem Protokoll nicht verfügbar. Jede Seite ist mit
+„Snapshot“ markiert, weil E-Paper bei Stromausfall alte Daten behalten kann.
+
+Der Treiber fragt während einer aktiven Runde das Display nicht ab und schreibt
+nichts. Außerhalb der Runde verarbeitet er nur den neuesten gewünschten Stand.
+Nach einem begrenzten BUSY-Timeout bleibt das Display bis zum Neustart inaktiv.
+Eine optionale Blättertaste ist ein eigener Momenttaster, nicht der DIP.
+`DISPLAY_KEY` ist dessen Array-Position (2 bis zur Tastenanzahl), nicht die
+GPIO-Nummer. Ohne Adapter wird eine gesetzte Blättertaste als Fehlkonfiguration
+abgelehnt. Ist ein konfigurierter Adapter während des Betriebs ausgefallen,
+bleibt die Blättertaste reserviert und löst keine andere Aktion aus.
+`HOLD_MS` muss zwischen 1000 und 5000 liegen. Die Abnahme verwendet Testdoubles;
+elektrische Anschlüsse, BUSY-Polarität und Transferdauer für ein bestimmtes
+Panel sind nicht verifiziert.
 
 ### Station benennen und einfache Shortcuts testen
 

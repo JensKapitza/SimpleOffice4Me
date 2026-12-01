@@ -1,3 +1,4 @@
+import importlib
 import sys
 import unittest
 from pathlib import Path
@@ -5,6 +6,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hardware" / "kids-reaction-pico"))
 try:
     from array_driver import CUE, run, validate_profile
+    importlib.import_module("display_refresh")
+    importlib.import_module("station_display")
 finally:
     sys.path.pop(0)
 
@@ -25,14 +28,19 @@ class DriverTests(unittest.TestCase):
         def forbidden(*args, **kwargs):
             self.fail("hardware must not be opened for an invalid profile")
 
-        for options in ({"display_key": 1}, {"display_key": 6}, {"hold_ms": 999}, {"hold_ms": 5001}):
+        for options in ({"display_key": 1}, {"display_key": 6}, {"display_key": 3}, {"hold_ms": 999}, {"hold_ms": 5001}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 run(forbidden, forbidden, lambda: 0, lambda a, b: a - b, forbidden,
                     "0123456789abcdef", buttons=(15, 10, 11, 12, 13), dip=2, find_led="LED",
                     **options)
 
     def test_gpio_loop_uses_five_active_low_keys_and_dip_denial(self):
-        frames, outputs, sizes = [], [], []
+        for display_mode in ("none", "busy", "unavailable"):
+            with self.subTest(display=display_mode):
+                self._run_driver(display_mode)
+
+    def _run_driver(self, display_mode):
+        frames, outputs, sizes, display_calls = [], [], [], []
         incoming = bytearray()
         epoch = "0011223344556677"
         now, closed = 0, False
@@ -51,6 +59,8 @@ class DriverTests(unittest.TestCase):
                     return None
                 if self.pin == 2:
                     return int(now >= 99)
+                if self.pin == 11:
+                    return int(not (68 <= now <= 95))
                 if self.pin == 10:
                     return int(not (120 <= now <= 149))
                 return 1
@@ -94,12 +104,39 @@ class DriverTests(unittest.TestCase):
             elif now == 160:
                 raise EndLoop
 
+        class Backend:
+            columns, rows = 20, 6
+
+            def busy(self):
+                display_calls.append(("busy", now))
+                return bool(now)
+
+            def start(self, frame):
+                self.frame = frame
+                display_calls.append(("start", now))
+
+        display = Backend()
+
+        def unavailable():
+            raise OSError("panel disconnected")
+
+        factory = {"none": None, "busy": lambda: display, "unavailable": unavailable}[display_mode]
         with self.assertRaises(EndLoop):
             run(Pin, UART, lambda: now, lambda a, b: a - b, sleep, "0123456789abcdef",
-                buttons=(15, 10, 11, 12, 13), dip=2, find_led="LED")
+                buttons=(15, 10, 11, 12, 13), dip=2, find_led="LED",
+                display_factory=factory, display_key=None if factory is None else 5)
         self.assertEqual(1, sum(x.endswith(" 0123456789abcdef game 2") for x in frames))
         self.assertTrue(any(x.startswith("DENIED2 ") and x.endswith(" 1 mode") for x in frames))
         self.assertEqual(1, sum(x.startswith("TARGET2 ") for x in frames))
+        hits = [x for x in frames if x.startswith("HIT2 ")]
+        self.assertEqual(1, len(hits))
+        self.assertTrue(hits[0].endswith(" 1 3 24"), hits)
+        if display_mode == "busy":
+            self.assertEqual([("start", 0)], [call for call in display_calls if call[0] == "start"])
+            self.assertTrue(all(not 60 <= tick < 99 for _, tick in display_calls))
+            self.assertEqual("Snapshot", display.frame[0])
+        else:
+            self.assertEqual([], display_calls)
         self.assertEqual(1, sum(x.startswith("ABORTED2 ") for x in frames))
         self.assertEqual(1, sum(x.startswith("BUTTON2 ") and x.endswith(" 1 2") for x in frames))
         self.assertTrue(all(0 < size <= 32 for size in sizes))
