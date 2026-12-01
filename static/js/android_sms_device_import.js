@@ -5,9 +5,13 @@
   const section = document.getElementById("sms-device-import");
   const previewButton = document.getElementById("sms-device-preview");
   const commitButton = document.getElementById("sms-device-commit");
+  const discardButton = document.getElementById("sms-device-discard");
+  const reloadButton = document.getElementById("sms-device-reload");
   const from = document.getElementById("sms-device-from");
   const through = document.getElementById("sms-device-through");
   const status = document.getElementById("sms-device-status");
+  const backup = document.getElementById("sms-device-backup");
+  const backupRange = document.getElementById("sms-device-backup-range");
   const key = "simpleoffice:last-device-sms-import";
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
   const text = (de, en) => form.dataset.language === "en" ? en : de;
@@ -25,10 +29,11 @@
     unauthorized: text("Melde dich erneut in der App an.", "Sign in to the app again."),
   };
   let channel = null;
+  let disconnected = false;
   let pending = "";
   let preview = "";
   let timer;
-  let previous = "";
+  let previous;
 
   function counts(data) {
     if (!["ok", "preview"].includes(data?.state) || !Number.isInteger(data.added) || !Number.isInteger(data.already) ||
@@ -43,21 +48,54 @@
 
   try {
     const cached = JSON.parse(sessionStorage.getItem(key));
-    if (csrf && cached?.session === csrf) previous = counts(cached);
+    if (csrf && cached?.session === csrf && cached.state === "ok" && counts(cached)) previous = cached;
     sessionStorage.removeItem(key);
   } catch {
     // Reload is optional: import itself is already persisted locally.
   }
 
+  function showBackup(receipt) {
+    if (!backup || !backupRange) return;
+    const first = receipt?.from;
+    const last = receipt?.through;
+    const isDate = value => typeof value === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value);
+    const hasArchivedMessages = receipt?.state === "ok" ? receipt.added + receipt.already > 0
+      : receipt?.state === "preview" && receipt.added === 0 && receipt.already > 0;
+    const available = hasArchivedMessages && isDate(first) && isDate(last) && first <= last;
+    backup.hidden = !available;
+    backup.elements.namedItem("date_from").value = available ? first : "";
+    backup.elements.namedItem("date_to").value = available ? last : "";
+    backupRange.textContent = available ? text(`${first} bis ${last}`, `${first} through ${last}`) : "";
+  }
+
   function dropPreview() {
     preview = "";
     commitButton.hidden = true;
+    if (discardButton) discardButton.hidden = true;
   }
 
   function setPending(stage) {
     pending = stage;
-    const disabled = Boolean(stage);
+    const disabled = Boolean(stage) || disconnected;
     previewButton.disabled = commitButton.disabled = from.disabled = through.disabled = disabled;
+    if (discardButton) discardButton.disabled = disabled;
+  }
+
+  // Native replies do not carry a request ID. Do not reuse a port after a
+  // timeout: a late reply on it must never become the result of another import.
+  function disconnect(message) {
+    if (!channel) return;
+    clearTimeout(timer);
+    const port = channel;
+    channel = null;
+    port.onmessage = null;
+    port.close();
+    disconnected = true;
+    setPending("");
+    dropPreview();
+    showBackup();
+    status.textContent = message;
+    if (reloadButton) reloadButton.hidden = false;
   }
 
   function finish(data) {
@@ -69,13 +107,22 @@
     if (stage === "preview" && data?.state === "preview" && count && /^[a-f0-9]{32}$/.test(data.preview)) {
       preview = data.preview;
       commitButton.hidden = data.added === 0;
-      status.textContent = count;
+      if (discardButton) discardButton.hidden = false;
+      const sourceHint = text("Nach Neuinstallation oder Handywechsel können bereits gesicherte SMS als neu erscheinen. Vergleiche den Zeitraum vor dem Archivieren.",
+        "After reinstalling or switching phones, messages already backed up may appear new. Check the date range before archiving.");
+      status.textContent = data.added > 0 ? `${count} ${sourceHint}` : count;
+      if (data.added === 0 && data.already > 0) {
+        showBackup({state: "preview", added: 0, already: data.already, from: from.value, through: through.value});
+      }
       return;
     }
     if (stage === "commit" && data?.state === "ok" && count) {
+      const receipt = {state: "ok", added: data.added, already: data.already,
+        session: csrf, from: from.value, through: through.value};
       status.textContent = count;
+      showBackup(receipt);
       try {
-        sessionStorage.setItem(key, JSON.stringify({state: "ok", added: data.added, already: data.already, session: csrf}));
+        sessionStorage.setItem(key, JSON.stringify(receipt));
         location.replace("/communication/sms");
       } catch {
         // Storage restrictions do not undo the import; user can refresh manually.
@@ -87,7 +134,7 @@
   }
 
   window.addEventListener("message", (event) => {
-    if (channel || event.data !== "simpleoffice:sms-device-import" || event.ports.length !== 1 ||
+    if (channel || disconnected || event.data !== "simpleoffice:sms-device-import" || event.ports.length !== 1 ||
         (event.origin && event.origin !== "null" && event.origin !== location.origin) ||
         (event.source && event.source !== window) || location.pathname !== "/communication/sms" || location.search ||
         !["", "#sms-manual", "#sms-restore"].includes(location.hash)) return;
@@ -102,7 +149,9 @@
       }
     };
     section.hidden = false;
-    status.textContent = previous;
+    status.textContent = counts(previous);
+    showBackup(previous);
+    previous = undefined;
   });
 
   form.addEventListener("submit", (event) => {
@@ -119,30 +168,43 @@
     const stage = event.submitter === commitButton ? "commit" : "preview";
     if (stage === "commit" && !preview) return;
     const values = {csrf, from: from.value, through: through.value, stage, preview: stage === "commit" ? preview : ""};
+    showBackup();
     setPending(stage);
     status.textContent = stage === "preview" ? text("Vorschau wird erstellt …", "Preparing preview …")
       : text("Auswahl wird geprüft …", "Checking previewed messages …");
     try {
       channel.postMessage(JSON.stringify(values));
-      timer = setTimeout(() => finish({state: "unavailable"}), 120000);
+      timer = setTimeout(() => disconnect(text(
+        "Der SMS-Import hat nicht rechtzeitig geantwortet. Lade das Archiv neu und prüfe den Bestand vor einem weiteren Import.",
+        "SMS import did not respond in time. Reload the archive and check its contents before trying again.",
+      )), 120000);
     } catch {
       finish({state: "unavailable"});
     }
   });
 
+  discardButton?.addEventListener("click", (event) => {
+    if (!event.isTrusted || pending || !preview) return;
+    dropPreview();
+    showBackup();
+    status.textContent = messages.cancelled;
+    previewButton.focus();
+  });
+
   for (const date of [from, through]) {
     date.addEventListener("input", () => {
+      showBackup();
       if (!preview) return;
       dropPreview();
       status.textContent = messages.preview_expired;
     });
   }
 
-  window.addEventListener("pagehide", () => {
-    clearTimeout(timer);
-    channel?.close();
-    channel = null;
-    setPending("");
-    dropPreview();
+  reloadButton?.addEventListener("click", event => {
+    if (event.isTrusted && disconnected) location.reload();
   });
+  window.addEventListener("pagehide", () => disconnect(text(
+    "Die Verbindung zum SMS-Import wurde geschlossen. Lade das Archiv neu, um wieder SMS zu importieren.",
+    "The device SMS connection was closed. Reload the archive to import again.",
+  )));
 })();

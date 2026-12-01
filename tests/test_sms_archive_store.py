@@ -34,6 +34,19 @@ class SmsArchiveTests(unittest.TestCase):
             self.archive.append([record(2), record(body="changed")])
         self.assertEqual([record()], self.archive.page())
 
+    def test_recovered_records_are_replayed_only_for_the_same_android_enrollment(self):
+        message = record()
+        self.archive.append([message])
+        stamp = message["date_ms"]
+        backup = self.archive.export_date_range(stamp, stamp)
+        target_dir = self.root / "restored"
+        target_dir.mkdir()
+        restored = SmsArchive(target_dir, "owner-one")
+        self.assertEqual(1, restored.restore(backup))
+        self.assertEqual(0, restored.preview_device_records([message])[1])
+        self.assertEqual(1, restored.preview_device_records([record(source="7" * 32)])[1])
+        self.assertEqual(backup, restored.export_date_range(stamp, stamp))
+
     def test_search_scope_and_pagination_survive_new_instance(self):
         self.archive.append([record(), record(2, address="Other")])
         other = SmsArchive(self.root, "other")
