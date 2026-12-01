@@ -87,10 +87,8 @@ def perform(target, *, clock_ready, monotonic_ms, ticks_diff, socket_module, ssl
         # Set the floor explicitly on Python runtimes that expose a version
         # selector. MicroPython's ssl API does not expose this attribute; its
         # negotiated versions are determined by the firmware's mbedTLS build.
-        tls_version = getattr(ssl_module, "TLSVersion", None)
-        tls_12 = getattr(tls_version, "TLSv1_2", None)
-        if tls_12 is not None and hasattr(context, "minimum_version"):
-            context.minimum_version = tls_12
+        if hasattr(ssl_module, "TLSVersion") and hasattr(context, "minimum_version"):
+            context.minimum_version = ssl_module.TLSVersion.TLSv1_2
         context.verify_mode = ssl_module.CERT_REQUIRED
         context.load_verify_locations(cadata=ca_der)
         raw = socket_module.socket(socket_module.AF_INET, socket_module.SOCK_STREAM)
