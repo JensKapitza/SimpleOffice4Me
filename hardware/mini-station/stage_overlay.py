@@ -5,6 +5,8 @@ import hashlib
 import json
 import shutil
 
+from station_health import IMAGE_TARGETS
+
 
 FILES = {
     "station_health.py": "usr/lib/simpleoffice-scanstation/station_health.py",
@@ -12,7 +14,9 @@ FILES = {
 }
 
 
-def stage(source: Path, output: Path) -> None:
+def stage(source: Path, output: Path, image_profile: str | None = None) -> None:
+    if image_profile is not None and image_profile not in IMAGE_TARGETS:
+        raise ValueError("unrecognized image profile")
     output = output.absolute()
     if output == Path(output.anchor) or output.exists() or output.is_symlink():
         raise ValueError("output must be a new staging directory")
@@ -23,6 +27,13 @@ def stage(source: Path, output: Path) -> None:
             dest = output / target
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / filename, dest)
+            dest.chmod(0o644)
+            manifest[target] = hashlib.sha256(dest.read_bytes()).hexdigest()
+        if image_profile is not None:
+            target = "usr/share/simpleoffice-scanstation/image-profile"
+            dest = output / target
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(image_profile + "\n", encoding="ascii")
             dest.chmod(0o644)
             manifest[target] = hashlib.sha256(dest.read_bytes()).hexdigest()
         enable = output / "etc/systemd/system/multi-user.target.wants/simpleoffice-scanstation-health.service"
@@ -40,5 +51,6 @@ def stage(source: Path, output: Path) -> None:
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path)
+    p.add_argument("--image-profile", choices=IMAGE_TARGETS)
     args = p.parse_args()
-    stage(Path(__file__).resolve().parent, args.output)
+    stage(Path(__file__).resolve().parent, args.output, args.image_profile)

@@ -15,13 +15,15 @@ fi
 case "$profile" in
   trixie-arm64)
     os_path='trixie/daily/latest/debian-13-raspi-arm64-daily'
+    model='Raspberry Pi Zero 2 W Rev 1.0'
     ;;
   forky-arm64-preview)
     os_path='forky/daily/latest/debian-14-raspi-arm64-daily'
+    model='Raspberry Pi 5 Model B Rev 1.0'
     ;;
   *) echo 'Unsupported native Debian Pi image profile' >&2; exit 2 ;;
 esac
-readonly profile os_path
+readonly profile os_path model
 readonly base_origin='https://cloud.debian.org/images/cloud/'
 if [[ -n "$plan_source" ]]; then
   readonly image_name="simpleoffice-ministation-$profile-configured.img.xz"
@@ -31,7 +33,6 @@ fi
 [[ ! -e "$out" && ! -L "$out" ]]
 out="$(realpath -- "$out")"
 qemu="$(command -v qemu-aarch64-static)"
-model='Raspberry Pi Zero 2 W Rev 1.0'
 work="$(mktemp -d -t simpleoffice-zero2w.XXXXXXXX)"
 loop=""
 cleanup() {
@@ -86,7 +87,9 @@ unmount_image_mount "$work/boot"
 sudo mount -o rw,nosuid,nodev -- "$root_partition" "$work/root"
 test -f "$work/root/etc/debian_version" -a -x "$work/root/usr/bin/python3"
 
-python3 "$here/stage_overlay.py" "$work/overlay"
+python3 "$here/stage_overlay.py" "$work/overlay" --image-profile "$profile"
+sudo install -D -m 0644 "$work/overlay/usr/share/simpleoffice-scanstation/image-profile" \
+  "$work/root/usr/share/simpleoffice-scanstation/image-profile"
 sudo install -D -m 0644 "$work/overlay/usr/lib/simpleoffice-scanstation/station_health.py" \
   "$work/root/usr/lib/simpleoffice-scanstation/station_health.py"
 sudo install -D -m 0644 "$work/overlay/usr/lib/systemd/system/simpleoffice-scanstation-health.service" \
@@ -112,9 +115,12 @@ smoke() {
     /usr/lib/simpleoffice-scanstation/station_health.py \
     --model-path /tmp/simpleoffice-model --status /tmp/simpleoffice-health.json
   sudo cat "$work/root/tmp/simpleoffice-health.json" | python3 -c \
-    'import json,sys;r=json.load(sys.stdin);assert r["arch"]=="aarch64" and r["hardware"]!="unverified" and r["state"]=="unpaired" and r["network_join"]=="not_requested" and r["setup_plan"]==sys.argv[1];assert ("station_id" in r and "scanner_requested" in r) == (sys.argv[1]=="valid");print("scanstation_arm_plan="+sys.argv[1])' "$1"
+    'import json,sys;r=json.load(sys.stdin);assert r["arch"]=="aarch64" and r["hardware"]!="unverified" and r["state"]=="unpaired" and r["network_join"]=="not_requested" and r["setup_plan"]==sys.argv[1];assert r["image_profile"]==sys.argv[2] and r["image_model_match"]==sys.argv[3];assert ("station_id" in r and "scanner_requested" in r) == (sys.argv[1]=="valid");print("scanstation_arm_plan="+sys.argv[1])' "$1" "$profile" "${2:-target}"
 }
 smoke not_provided
+printf 'Raspberry Pi Zero W Rev 1.1\0' | sudo tee "$work/root/tmp/simpleoffice-model" >/dev/null
+smoke not_provided different
+printf '%s\0' "$model" | sudo tee "$work/root/tmp/simpleoffice-model" >/dev/null
 printf '%s\n' '{"schema":1,"station_id":"ci-station","scanner":"usb-hid"}' > "$work/fixture.json"
 python3 "$here/stage_plan.py" "$work/fixture.json" "$work/fixture-staged.json"
 install_plan "$work/fixture-staged.json"

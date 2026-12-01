@@ -13,6 +13,14 @@ noch Anmeldedaten, Kopplungscodes oder kundenspezifische Stationseinstellungen.
 | Pi 1 B, originaler Zero/Zero W | eigener Debian-armel-Legacy-Pfad, nicht in diesem Build | bootfähige Basis, Paketversorgung, Performance und reale Geräte |
 | Displays und USB-Hubs | optionale Hardwareprofile | spezifische SPI-/HDMI-/USB-Treiber und analoge Konverter; S-Video nicht mit Composite gleichsetzen |
 
+Der lokale Bootstatus nennt `image_profile` und `image_model_match`.
+`target` heißt nur, dass die erkannte Boardbezeichnung zum vorgesehenen
+Image-Profil passt; es ist kein Nachweis eines Kernel-Boots, realer Hardware
+oder erfolgter Kopplung. `different` kennzeichnet ein anderes bekanntes Board,
+`unknown` eine unbekannte Bezeichnung oder fehlende/ungültige Image-Metadaten.
+Die ARM-Userspace-Prüfung nutzt passend zum Image ein synthetisches Pi-Modell
+und prüft zusätzlich die Gegenprobe mit einem ursprünglichen Zero W.
+
 [Debian Raspberry Pi Images](https://raspi.debian.net/) und
 [Debians Hardwareübersicht](https://wiki.debian.org/RaspberryPi).
 [Debian 13: armel-Grenzen](https://www.debian.org/releases/trixie/release-notes/issues.en.html).

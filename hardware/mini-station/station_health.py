@@ -18,6 +18,26 @@ SUPPORTED = ("Raspberry Pi Zero 2 W", "Raspberry Pi Zero W", "Raspberry Pi Zero"
              "Raspberry Pi Model B Plus", "Raspberry Pi Model B")
 
 
+IMAGE_TARGETS = {
+    "trixie-arm64": ("Raspberry Pi Zero 2 W", "Raspberry Pi 3 Model B", "Raspberry Pi 3 Model B Plus"),
+    "forky-arm64-preview": ("Raspberry Pi 5 Model B",),
+}
+IMAGE_PROFILE_PATH = Path("/usr/share/simpleoffice-scanstation/image-profile")
+
+
+def image_model_status(path: Path, hardware: str) -> dict[str, str]:
+    try:
+        with open_plan(path) as source:
+            profile = source.read(40).decode("ascii").removesuffix("\n")
+        targets = IMAGE_TARGETS.get(profile)
+        if targets is None:
+            return {"image_profile": "unknown", "image_model_match": "unknown"}
+    except (OSError, ValueError):
+        return {"image_profile": "unknown", "image_model_match": "unknown"}
+    match = "unknown" if hardware == "unverified" else "target" if hardware in targets else "different"
+    return {"image_profile": profile, "image_model_match": match}
+
+
 MAX_PLAN_BYTES = 1024
 STATION_ID = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?")
 
@@ -175,11 +195,13 @@ def main(argv=None) -> int:
     mode.add_argument("--status", type=Path)
     mode.add_argument("--network-status", action="store_true", help="Read host network state without connecting")
     parser.add_argument("--plan", default="/etc/simpleoffice-scanstation/plan.json", type=Path)
+    parser.add_argument("--image-profile-path", default=IMAGE_PROFILE_PATH, type=Path)
     args = parser.parse_args(argv)
     if args.network_status:
         print(json.dumps(local_network_status(), ensure_ascii=True, sort_keys=True))
         return 0
     status = boot_status(args.model_path)
+    status.update(image_model_status(args.image_profile_path, status["hardware"]))
     status.update(first_boot_plan(args.plan))
     write_status(args.status, status)
     return 0

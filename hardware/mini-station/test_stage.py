@@ -41,6 +41,37 @@ class StagingTests(unittest.TestCase):
             self.assertEqual("not_provided", status_content["setup_plan"])
             self.assertEqual(0o600, stat.S_IMODE(status.stat().st_mode))
 
+    def test_installed_profile_reports_target_different_and_unknown_without_guessing(self):
+        for profile, target, different in (
+            ("trixie-arm64", "Raspberry Pi Zero 2 W", "Raspberry Pi 5 Model B"),
+            ("forky-arm64-preview", "Raspberry Pi 5 Model B", "Raspberry Pi Zero W"),
+        ):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                output, model, status = root / "overlay", root / "model", root / "status.json"
+                stage(SOURCE, output, profile)
+                relative = "usr/share/simpleoffice-scanstation/image-profile"
+                installed = output / relative
+                manifest = json.loads((output / "simpleoffice-scanstation.manifest.json").read_text())
+                self.assertEqual(hashlib.sha256(installed.read_bytes()).hexdigest(),
+                                 manifest["files_sha256"][relative])
+                self.assertEqual(0o644, stat.S_IMODE(installed.stat().st_mode))
+                command = [sys.executable, "-I", str(output / "usr/lib/simpleoffice-scanstation/station_health.py"),
+                           "--model-path", str(model), "--image-profile-path", str(installed),
+                           "--plan", str(root / "absent"), "--status", str(status)]
+                for value, expected in ((target, "target"), (different, "different"),
+                                        ("Unverified fixture secret", "unknown")):
+                    model.write_bytes((value + " Rev 1.0\0").encode("ascii"))
+                    subprocess.run(command, check=True)
+                    data = json.loads(status.read_text())
+                    self.assertEqual((profile, expected), (data["image_profile"], data["image_model_match"]))
+                    self.assertEqual(("unpaired", "not_requested"), (data["state"], data["network_join"]))
+                    self.assertNotIn("Unverified fixture secret", status.read_text())
+                installed.write_text("invalid-profile-secret")
+                subprocess.run(command, check=True)
+                self.assertEqual("unknown", json.loads(status.read_text())["image_profile"])
+                self.assertNotIn("invalid-profile-secret", status.read_text())
+
     def test_plan_can_be_read_on_first_boot_and_reread_after_restart(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
