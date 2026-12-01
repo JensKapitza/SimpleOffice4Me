@@ -143,6 +143,27 @@
           </ul>
         </details>
       {% endif %}
+      {% if not preview %}
+        <details class="border rounded p-3 mt-3">
+          <summary>Prüfhinweis erfassen</summary>
+          <form method="post" action="{{ url_for('library.lot_movement_review') }}" class="mt-2">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="operation" value="incident">
+            <input type="hidden" name="lot" value="{{ lot_id }}">
+            <p class="form-text">Der Hinweis erscheint in der Ereigniskette. Er ändert weder Standort noch Gewicht und bestätigt keinen Verlust.</p>
+            <label class="form-label" for="lot-incident-reason">Grund</label>
+            <select class="form-select mb-2" id="lot-incident-reason" name="reason" required>
+              <option value="">Bitte auswählen</option>
+              {% for value, label in incident_reasons.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+            <label class="form-label" for="lot-case-reference">Internes Aktenzeichen (optional)</label>
+            <input class="form-control mb-2" id="lot-case-reference" name="case_reference" maxlength="48"
+                   aria-describedby="lot-case-reference-help">
+            <p class="form-text" id="lot-case-reference-help">Nur eine kurze Referenz, keine Namen oder Kundendaten.</p>
+            <button type="submit" class="btn btn-outline-primary">Hinweis prüfen</button>
+          </form>
+        </details>
+      {% endif %}
       {% if not found.spent and not found.handoff and found.mass.provenance == 'calculated' and not preview %}
         <form method="post" action="{{ url_for('library.lot_movement_review') }}" class="mt-3">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
@@ -160,17 +181,21 @@
       <h2 class="h5" id="lot-review">Vorschau, noch nicht gebucht</h2>
       <p><strong>{{ preview.source_name }}</strong>{% if preview.operation == 'receipt' %} · Bestellt: {{ kg(preview.ordered) }}{% endif %}</p>
       <p>{{ preview.note }}{% if preview.difference is not none %} Differenz: {{ kg(preview.difference) }}.{% endif %}</p>
+      {% if preview.incident %}
+        <p><strong>{{ preview.incident.reason }}</strong>{% if preview.incident.reference %} · {{ preview.incident.reference }}{% endif %}</p>
+      {% else %}
       <ul>{% for name, value in preview.outputs %}
         <li>{{ name }}: {% if value %}<strong>{{ kg(value.grams) }}</strong>
           <span class="badge text-bg-secondary">{{ labels[value.provenance] }}</span>
           {% if value.inputs %}<details><summary>Berechnung ansehen</summary><p>Eingang abzüglich bekannter Ausgänge: {{ value.inputs|join(', ') }}</p></details>{% endif %}
           {% else %}offen{% endif %}</li>
       {% endfor %}</ul>
+      {% endif %}
       {% if token %}
         <form method="post" action="{{ url_for('library.lot_movement_confirm') }}">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="confirmation" value="{{ token }}">
-          <button type="submit" class="btn btn-warning">Vorgang bestätigen</button>
+          <button type="submit" class="btn btn-warning">{{ 'Prüfhinweis speichern' if preview.incident else 'Vorgang bestätigen' }}</button>
         </form>
       {% endif %}
       <a href="{{ url_for('library.lot_movements', lot=lot_id) }}">Abbrechen</a>

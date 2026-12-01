@@ -18,6 +18,7 @@
             <td><time datetime="{{ event.at }}">{{ event.at[:10] }} {{ event.at[11:19] }}</time></td>
             <td>{% if item %}<a href="{{ url_for('library.lot_movements', lot=event.lot_id, timeline=1, _anchor='lot-chain-timeline') }}">{{ item.name }}</a> · {{ item.number }}{% else %}Nicht verfügbar <code>{{ event.lot_id }}</code>{% endif %}</td>
             <td>{{ event.label }}
+              {% if event.incident %} · {{ event.incident.reason }} (gemeldet, nicht bestätigt){% if event.incident.reference %} · {{ event.incident.reference }}{% endif %}{% endif %}
               {% if event.mass %} · {{ kg(event.mass.grams) }} ({{ labels[event.mass.provenance] }}){% endif %}
               {% if event.location %} · {{ location_name(event.location['from']) }} → {{ location_name(event.location.to) }}{% endif %}
             </td>

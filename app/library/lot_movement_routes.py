@@ -10,7 +10,9 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 
 from ..auth import login_required
 from .lot_mass_balance import Mass, net_grams, receipt_variance
-from .lot_movements import LotMovementLog, RETURN_REASONS, _make_mass, _mass_record
+from .lot_movements import (
+    INCIDENT_REASONS, LotMovementLog, RETURN_REASONS, _make_mass, _mass_record, validate_incident,
+)
 from .routes import _actor, _objects, _store, bp
 
 SOURCE_LABELS = {"entered": "Eingegeben", "weighed": "Gewogen", "estimated": "Geschätzt", "calculated": "Berechnet"}
@@ -93,6 +95,7 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200):
         "library/lot_movements.html", choices=objects, lot_id=lot_id, found=found, preview=preview,
         token=token, error=error, labels=SOURCE_LABELS, return_reasons=RETURN_REASONS,
         query=query, matches=matches, more=more, picks=picks, timeline_names=timeline_names,
+        incident_reasons=INCIDENT_REASONS,
     ), status)
     response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -158,6 +161,17 @@ def lot_movement_review():
                        "outputs": [("Bisher", before), ("Nachgewogen", _mass_record(measured))],
                        "difference": measured.grams - before["grams"], "allowed": True,
                        "note": "Die ursprüngliche Berechnung bleibt erhalten. Die Wiegung ändert keine Lagerorte."}
+        elif operation == "incident":
+            LotMovementLog(_store()).describe(lot_id)
+            reason, reference = data.get("reason", ""), data.get("case_reference", "").strip()
+            if len(data.getlist("reason")) != 1 or len(data.getlist("case_reference")) > 1:
+                raise ValueError("Bitte genau einen Grund und höchstens ein Aktenzeichen angeben.")
+            validate_incident(reason, reference)
+            payload.update(reason=reason, case_reference=reference)
+            preview = {"operation": operation, "source_name": source_name, "allowed": True,
+                       "note": "Gemeldet, nicht als Verlust oder Schaden bestätigt. Der Bestand bleibt unverändert.",
+                       "difference": None, "outputs": [],
+                       "incident": {"reason": INCIDENT_REASONS[reason], "reference": reference}}
         else:
             raise ValueError("Unbekannter Vorgang.")
     except ValueError as exc:
@@ -192,8 +206,13 @@ def lot_movement_confirm():
         elif payload["operation"] == "measurement":
             log.confirm_measurement(payload["id"], lot, _make_mass(payload["measured"]), actor=_actor(),
                                     at=at, expected_reference=payload["reference"])
+        elif payload["operation"] == "incident":
+            log.confirm_incident(payload["id"], lot, payload["reason"], payload["case_reference"],
+                                 actor=_actor(), at=at)
         else:
             abort(400)
     except ValueError as exc:
         return _screen(error=str(exc), status=409)
+    if payload["operation"] == "incident":
+        return redirect(url_for("library.lot_movements", lot=lot, timeline=1, _anchor="lot-chain-timeline"), code=303)
     return redirect(url_for("library.lot_movements", lot=lot), code=303)

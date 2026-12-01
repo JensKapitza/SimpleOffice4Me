@@ -10,6 +10,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 from uuid import uuid4
 
 from ..file_lock import exclusive_file_lock
@@ -27,8 +28,23 @@ TIMELINE_KINDS = {
     "recycling-handoff": "Übergabe an Verwerter",
     "recycling-return": "Rücknahme",
     "handling": "Umpacken",
+    "incident": "Prüfhinweis",
 }
 TIMELINE_PAGE_SIZE = 20
+
+INCIDENT_REASONS = {
+    "customer_report": "Kundenreklamation",
+    "missing_item": "Teil fehlt",
+    "damage": "Beschädigung festgestellt",
+}
+_CASE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}")
+
+
+def validate_incident(reason, reference):
+    if reason not in INCIDENT_REASONS:
+        raise ValueError("Bitte einen Grund für den Prüfhinweis auswählen.")
+    if reference and not _CASE_REFERENCE.fullmatch(reference):
+        raise ValueError("Das interne Aktenzeichen darf höchstens 48 Zeichen haben und nur Buchstaben, Ziffern, Punkt, Unterstrich oder Bindestrich enthalten.")
 
 RETURN_REASONS = {
     "rejected": "Abnahme verweigert",
@@ -328,6 +344,27 @@ class LotMovementLog:
 
         return self._transaction(operation)
 
+    def confirm_incident(self, event_id, lot_id, reason, reference, *, actor, at):
+        """Keep a reported discrepancy separate from a confirmed stock movement."""
+        event_id, lot_id = _lot_ref(event_id), _lot_ref(lot_id)
+        timestamp, actor = _utc(at), _actor(actor)
+        validate_incident(reason, reference)
+        signature = _digest(["incident", lot_id, actor, reason, reference])
+
+        def operation(ledger, _state):
+            existing = _existing(ledger, event_id, signature)
+            if existing is not None:
+                return existing, False
+            if lot_id not in ledger["lots"]:
+                raise ValueError("Zu diesem Objekt sind keine Chargenvorgänge erfasst.")
+            entry = {"event_id": event_id, "kind": "incident", "lot_id": lot_id,
+                     "fingerprint": signature, "actor": actor, "at": timestamp,
+                     "reason": reason, "case_reference": reference}
+            ledger["events"][event_id] = entry
+            return entry, True
+
+        return self._transaction(operation)
+
     def confirm_handling(self, event_id, lot_id, target_location, *, actor, at, expected_location):
         """Repack or unpack an existing lot without changing its origin or mass."""
         timestamp = _utc(at)
@@ -400,6 +437,9 @@ class LotMovementLog:
                     "actor": event["actor"], "mass": event.get("mass")}
             if kind == "location-assignment":
                 item["location"] = {"from": event.get("from"), "to": event.get("to")}
+            if kind == "incident":
+                item["incident"] = {"reason": INCIDENT_REASONS[event["reason"]],
+                                    "reference": event["case_reference"]}
             visible.append(item)
         return {"rows": visible, "page": page, "last_page": last_page, "count": len(rows), "root_id": root}
 
