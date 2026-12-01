@@ -56,6 +56,7 @@ class FixedHttpsTests(unittest.TestCase):
 
         server = HTTPServer(("127.0.0.1", 0), Receiver)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(self.cert, self.key)
         server.socket = context.wrap_socket(server.socket, server_side=True)
         worker = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
@@ -90,6 +91,31 @@ class FixedHttpsTests(unittest.TestCase):
             self.assertEqual("not_sent", self.call(port, "/accepted", name="different.test"))
             self.assertEqual("clock_unverified", self.call(port, "/accepted", clock=False))
             self.assertEqual([], seen)
+
+    def test_client_context_sets_tls12_minimum(self):
+        contexts = []
+
+        class RecordingSSL:
+            TLSVersion = ssl.TLSVersion
+            PROTOCOL_TLS_CLIENT = ssl.PROTOCOL_TLS_CLIENT
+            CERT_REQUIRED = ssl.CERT_REQUIRED
+
+            @staticmethod
+            def SSLContext(protocol):
+                context = ssl.SSLContext(protocol)
+                contexts.append(context)
+                return context
+
+        with self.sink() as (port, seen):
+            target = Target("127.0.0.1", "pico-fixture.test", port, "/accepted", "POST", self.der)
+            result = perform(
+                target, clock_ready=True, monotonic_ms=lambda: time.monotonic_ns() // 1_000_000,
+                ticks_diff=lambda left, right: left - right,
+                socket_module=socket, ssl_module=RecordingSSL,
+            )
+        self.assertEqual("accepted", result)
+        self.assertEqual(ssl.TLSVersion.TLSv1_2, contexts[0].minimum_version)
+        self.assertEqual([("/accepted", "")], seen)
 
     def test_invalid_profile_is_rejected(self):
         for path in ("https://invalid.test/", "/foo/../bar", "/foo?bar", "/a%0d", "//elsewhere"):
