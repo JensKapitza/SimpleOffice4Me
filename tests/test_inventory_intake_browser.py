@@ -146,6 +146,61 @@ class InventoryIntakeBrowserTests(PublicHttpTestCase):
             expect(card.get_by_role("link", name="Inventareintrag öffnen")).to_be_visible()
             self.assertEqual(1, sum(item["name"] == "Label from photo" for item in self.objects.objects()))
 
+    def test_mobile_filters_drafts_without_losing_unsubmitted_values_or_changing_inventory(self):
+        with sync_playwright() as playwright, self._mobile_context(playwright) as context:
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(self.origin + "/") else route.abort())
+            self._sign_in(page)
+            first = self._scan(page, "0-14-032872-6", 1)
+            expect(first.locator("[data-intake-card-barcode]")).to_have_text(FIRST)
+            second = self._scan(page, "9780441569595", 2)
+            editor = second.locator("[data-intake-editor]")
+            editor.locator('input[name="title"]').fill("Testbuch Abgelegt")
+            editor.locator('select[name="kind"]').select_option("book")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                editor.get_by_role("button", name="Als neues Exemplar lokal speichern").tap()
+            expect(second.locator("[data-intake-state]")).to_have_text("Bestätigt")
+            title = first.locator('input[name="title"]')
+            title.fill("Manueller Text noch ungespeichert")
+            filter_status = page.locator("[data-intake-filter-status]")
+            state = page.locator("#intake-draft-state")
+            query = page.locator("#intake-draft-search")
+            state.select_option("confirmed")
+            expect(first).to_be_hidden()
+            expect(second).to_be_visible()
+            expect(filter_status).to_contain_text("1 von 2")
+            query.fill("testBUCH")
+            expect(second).to_be_visible()
+            query.fill("978-0-14-032872-1")
+            expect(second).to_be_hidden()
+            expect(filter_status).to_contain_text("Keine Entwürfe")
+            state.select_option("open")
+            expect(first).to_be_visible()
+            expect(second).to_be_hidden()
+            query.fill("0-14-032872-7")
+            expect(first).to_be_hidden()
+            query.fill("0-14-032872-6")
+            expect(first).to_be_visible()
+            expect(second).to_be_hidden()
+            expect(title).to_have_value("Manueller Text noch ungespeichert")
+            page.locator("[data-intake-reset-filter]").tap()
+            expect(first).to_be_visible()
+            expect(second).to_be_visible()
+            expect(query).to_be_focused()
+            self.assertFalse(any(row["name"] == "Manueller Text noch ungespeichert" for row in self.objects.objects()))
+            # Model a restored view: browser-restored fields do not emit change,
+            # and the saved-draft fragment is already present before pageshow.
+            saved_id = first.get_attribute("id")
+            page.evaluate("""savedId => {
+                history.replaceState(null, "", "#" + savedId);
+                document.getElementById("intake-draft-state").value = "confirmed";
+                window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
+            }""", saved_id)
+            expect(first).to_be_visible()
+            expect(state).to_have_value("")
+            expect(title).to_have_value("Manueller Text noch ungespeichert")
+
     def test_mobile_mixed_batch_destination_is_optional_and_only_applies_to_future_drafts(self):
         original = self.objects.object(self.first["object_id"])
         with sync_playwright() as playwright, self._mobile_context(playwright) as context:
