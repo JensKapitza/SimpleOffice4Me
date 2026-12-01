@@ -23,9 +23,9 @@
       {% set expected = locations.get(result.expected_location_id, {}).get('name', '') %}
       <p class="alert alert-warning" role="alert">{{ 'Still belongs in:' if en else 'Noch zu:' }} <strong>{{ expected or ('Original box unavailable' if en else 'Ursprüngliche Kiste nicht verfügbar') }}</strong></p>
     {% elif result.status in ('taken', 'already_pending') %}
-      <p class="alert alert-info" role="status">{{ 'Copy is marked as taken.' if en else 'Das Exemplar ist als entnommen markiert.' }}</p>
+      <p class="alert alert-info" role="status" aria-live="polite">{{ 'Copy is marked as taken.' if en else 'Das Exemplar ist als entnommen markiert.' }}</p>
     {% elif result.status in ('returned', 'already_returned') %}
-      <p class="alert alert-success" role="status">{{ 'Return to the right box recorded.' if en else 'Rückgabe in die richtige Kiste bestätigt.' }}</p>
+      <p class="alert alert-success" role="status" aria-live="polite">{{ 'Return to the right box recorded.' if en else 'Rückgabe in die richtige Kiste bestätigt.' }}</p>
     {% else %}
       <p class="alert alert-warning" role="alert">{{ 'Not saved. Check both labels and the selected copy.' if en else 'Nicht gespeichert. Prüfe beide Etiketten und das gewählte Exemplar.' }}</p>
     {% endif %}
