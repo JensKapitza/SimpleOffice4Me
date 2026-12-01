@@ -56,3 +56,14 @@ Im Losbericht wählen berechtigte Admins einen bereits mit dem Inventarobjekt ve
 Betrag oder Kostenart eines zugänglichen, unveränderten Belegs können unter **Bestehende Zuordnung korrigieren** berichtigt werden. Die Vorschau zeigt beide Werte. Der alte Eintrag bleibt in der Historie erhalten; nur die jüngste bestätigte Angabe zählt. Eine überholte Vorschau wird abgewiesen. Beleg oder Los werden dadurch nicht ausgetauscht.
 
 Der belegte Zwischensaldo erscheint, wenn mindestens ein sichtbarer Netto-Rechnungsnachweis, bestätigter Zeitnachweis und bestätigter Sachkostenbeleg vorliegen. Er zieht nur die bestätigten Einkaufs- und Verwertungskosten ab. Fehlende Kosten werden als fehlend angezeigt, nicht als 0. Der Saldo ist weder eine abgeschlossene historische Marge noch ein Zahlungseingang.
+
+
+### Rechnungsempfänger im Vergleich
+
+Im Belegvergleich zweier Inventarobjekte zeigt **Netto fakturiert je
+Rechnungsempfänger** nur geprüfte Positionen aus eingefrorenen Rechnungen,
+getrennt nach Kontakt-ID und Name zum Rechnungszeitpunkt. Gleichnamige Kontakte
+oder geänderte Rechnungsnamen werden nicht vermischt. Eine leere Beleglage
+bleibt „Offen“; eine nachgewiesene Null darf dagegen mit 0,00 € erscheinen.
+Es wird über die Objekte hinweg nicht addiert. Das betrifft weder
+Verwerterabrechnungen noch Zahlungseingänge oder Gewinnmargen.

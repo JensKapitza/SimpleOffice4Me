@@ -57,6 +57,29 @@
       </tbody>
     </table>
   </div>
+  {% if recipient_rows %}
+  <details class="card card-body mt-3">
+    <summary class="fw-semibold">Netto fakturiert je Rechnungsempfänger</summary>
+    <p class="mt-2">Nur geprüfte Rechnungspositionen vor Korrekturen. Der Name stammt aus der Rechnung. Gleiche Namen bei verschiedenen Kontakten oder unterschiedliche Rechnungsnamen bleiben getrennt. Das sind keine Zahlungen oder Margen.</p>
+    {% if recipients_limited %}
+    <p>Hier erscheinen die ersten 50 Empfängerzeilen. Weitere Belege findest du in den Einzelnachweisen der Objekte.</p>
+    {% endif %}
+    <div class="table-responsive">
+      <table class="table" id="compare-recipients">
+        <caption>Fakturierte Netto-Beträge je Kontakt und Rechnungsname, ohne Summe über Objekte</caption>
+        <thead><tr><th scope="col">Rechnungsempfänger</th>{% for report in reports %}
+          <th scope="col">{{ report.lot.name }} · {{ report.lot.display_id }}</th>
+        {% endfor %}</tr></thead>
+        <tbody>
+          {% for contact_id, buyer_name, amounts in recipient_rows %}
+          <tr><th scope="row" class="text-break">{{ buyer_name or 'Rechnungsname nicht hinterlegt' }}<br><small>Kontakt-ID <code>{{ contact_id }}</code></small></th>
+          {% for amount in amounts %}<td>{{ euros(amount) }}</td>{% endfor %}</tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
   {% endif %}
 </main>
 {% endblock %}

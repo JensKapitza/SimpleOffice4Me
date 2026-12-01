@@ -37,6 +37,12 @@ def _snapshot_lines(root, row, lot_id, candidate_lines):
     return snapshot, lines
 
 
+def _buyer_name(snapshot):
+    buyer = snapshot.get("buyer")
+    label = buyer.get("name") if isinstance(buyer, dict) else None
+    return " ".join(label.split()) if isinstance(label, str) else ""
+
+
 def lot_invoice_evidence(root, lot_id, actor, labor_rows, *, invoice_rows=None):
     """Only sources under the existing contact-management permission count.
 
@@ -87,8 +93,8 @@ def lot_invoice_evidence(root, lot_id, actor, labor_rows, *, invoice_rows=None):
                                     component=Component.REVENUE, amount=amount))
             evidence.append({
                 "status": "verified", "number": snapshot["invoice_number"], "line": line_id,
-                "document_id": row["document_id"],
-                "date": snapshot["issue_date"], "net": amount, "unassigned_adjustments": bool(
+                "document_id": row["document_id"], "contact_id": snapshot["contact_id"],
+                "buyer_name": _buyer_name(snapshot), "date": snapshot["issue_date"], "net": amount, "unassigned_adjustments": bool(
                     row.get("credit_notes") or row.get("write_offs")
                     or row.get("status") in {"credited", "written_off"}
                 ),

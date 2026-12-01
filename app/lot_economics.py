@@ -37,6 +37,22 @@ class Eur:
         return Eur(self.cents - other.cents)
 
 
+def invoice_comparison_by_recipient(columns: list[list[tuple[str, str, Eur]]]) -> list[tuple[str, str, list[Eur | None]]]:
+    """Group already verified positions by exact contact and frozen invoice name."""
+    grouped = {}
+    for column, positions in enumerate(columns):
+        for contact_id, buyer_name, amount in positions:
+            values = grouped.setdefault((contact_id, buyer_name), [None] * len(columns))
+            previous = values[column]
+            values[column] = amount if previous is None else previous + amount
+    return [
+        (contact_id, buyer_name, values)
+        for (contact_id, buyer_name), values in sorted(
+            grouped.items(), key=lambda row: (row[0][1].casefold(), row[0][0], row[0][1])
+        )
+    ]
+
+
 class Component(Enum):
     REVENUE = "revenue"
     CREDIT = "credit"

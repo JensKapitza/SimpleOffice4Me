@@ -19,13 +19,13 @@ from tests.http_api_fixture import PublicHttpTestCase
 
 class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
     def invoice(self, root, contact_id, number, lot, *, currency="EUR", status="open", freeze=True,
-                document_id="test-invoice-document"):
+                document_id="test-invoice-document", buyer="", net="120.00"):
         invoice_id = uuid4().hex
         row = {"invoice_id": invoice_id, "invoice_number": number, "contact_id": contact_id,
                "status": status, "currency": currency, "document_id": document_id,
-               "issue_date": "2026-11-30", "totals": {"gross": "142.80"},
+               "issue_date": "2026-11-30", "totals": {"gross": "142.80"}, "buyer": {"name": buyer},
                "credit_notes": [{"gross": "10.00"}],
-               "lines": [{"line_id": 1, "object_id": lot, "net_total": "120.00"},
+               "lines": [{"line_id": 1, "object_id": lot, "net_total": net},
                          {"line_id": 2, "object_id": str(uuid4()), "net_total": "95.00"}]}
         if freeze:
             row["einvoice_snapshot"] = write_snapshot(root, invoice_id, build_snapshot(row))
@@ -66,6 +66,41 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         limited = app.test_client()
         self._login(limited, "limited-compare")
         self.assertEqual(403, limited.get(endpoint).status_code)
+
+    def test_compare_recipient_groups_exact_contact_and_frozen_invoice_name(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        objects, contacts = ObjectStore(root), ContactStore(root)
+        lots = [objects.create({"name": "Palette", "type": "item"}, "owner")["object_id"] for _ in range(2)]
+        one = contacts.upsert({"display_name": "Current contact label 1"}, "owner")["contact_id"]
+        other = contacts.upsert({"display_name": "Current contact label 2"}, "owner")["contact_id"]
+        hidden = contacts.upsert({"display_name": "Restricted contact fixture"}, "other")["contact_id"]
+        self.invoice(root, one, "SAME-BUYER-1", lots[0], buyer="Kunde <A>", net="120.00")
+        self.invoice(root, one, "SAME-BUYER-2", lots[0], buyer="Kunde <A>", net="10.00")
+        self.invoice(root, one, "SAME-BUYER-3", lots[1], buyer="Kunde <A>", net="45.00")
+        self.invoice(root, other, "DISTINCT-SAME-NAME", lots[0], buyer="Kunde <A>", net="60.00")
+        self.invoice(root, one, "HISTORICAL-NAME", lots[1], buyer="Alter Rechnungsname", net="0.00")
+        self.invoice(root, hidden, "RESTRICTED", lots[1], buyer="Restricted buyer fixture", net="900.00")
+        self.invoice(root, one, "NOT-VERIFIED", lots[1], buyer="Unverified buyer fixture", freeze=False)
+        endpoint = "/library/lots/evidence/compare"
+        response = self.client.post(endpoint, headers=self._csrf_headers(self.client, endpoint), data={"lot": lots})
+        self.assertEqual((200, "private, no-store"), (response.status_code, response.headers["Cache-Control"]))
+        raw = response.get_data(as_text=True)
+        for invisible in ("Current contact label", hidden, "Restricted buyer fixture", "Unverified buyer fixture", "900,00"):
+            self.assertNotIn(invisible, raw)
+        self.assertNotIn("Kunde <A>", raw)
+        page = BeautifulSoup(raw, "html.parser")
+        rows = page.select("#compare-recipients tbody tr")
+
+        def net_for(identifier, label):
+            [row] = [row for row in rows if identifier == row.select_one("code").text and label in row.th.text]
+            return [cell.get_text(strip=True) for cell in row.select("td")]
+
+        self.assertEqual(3, len(rows))
+        self.assertEqual(["130,00 €", "45,00 €"], net_for(one, "Kunde <A>"))
+        self.assertEqual(["60,00 €", "Offen"], net_for(other, "Kunde <A>"))
+        self.assertEqual(["Offen", "0,00 €"], net_for(one, "Alter Rechnungsname"))
+        self.assertEqual(["190,00 €", "45,00 €"], [cell.text.strip() for cell in page.select("#compare-invoiced td")])
+        self.assertEqual(["Offen", "Offen"], [cell.text.strip() for cell in page.select("#compare-evidence td")])
 
     def test_compare_search_keeps_prefilled_object_while_finding_another_outside_the_list(self):
         root = Path(app.config["DOCUMENT_ROOT"])

@@ -17,6 +17,17 @@ def entry(booking_id, component, cents):
 
 
 class LotEconomicsTests(unittest.TestCase):
+    def test_invoice_recipient_comparison_preserves_distinct_ids_and_missing_columns(self):
+        result = MODEL.invoice_comparison_by_recipient([
+            [("a", "Common", Eur(12000)), ("a", "Common", Eur(1000)), ("b", "Common", Eur(6000))],
+            [("a", "Common", Eur(4500)), ("a", "Historical", Eur(0))],
+        ])
+        self.assertEqual([
+            ("a", "Common", [Eur(13000), Eur(4500)]),
+            ("b", "Common", [Eur(6000), None]),
+            ("a", "Historical", [None, Eur(0)]),
+        ], result)
+
     def test_confirmed_net_credits_and_snapshot_labor_are_separate(self):
         report = MODEL.historical_margin(
             [
