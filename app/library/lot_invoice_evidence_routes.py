@@ -1,6 +1,7 @@
 """Private lot-cost evidence drawn from existing business records."""
 
 from pathlib import Path
+from uuid import uuid4
 from itertools import islice
 
 from flask import abort, current_app, make_response, redirect, render_template, request, url_for
@@ -50,10 +51,12 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
         if row["status"] != "confirmed":
             cost_rows.append({"status": "unavailable"})
             continue
-        record = row["record"]
-        cost_rows.append({"status": "confirmed", "amount": row["booking"].value(), "at": record["at"],
-                          "actor": record["actor"], "category": COST_LABELS[record["category"]],
-                          "document": _document_label(row["source"])})
+        record, effective = row["record"], row["effective"]
+        history = [{**entry, "category": COST_LABELS[entry["category"]], "amount": Eur(entry["net_cents"])}
+                   for entry in [record, *record.get("corrections", [])]]
+        cost_rows.append({"status": "confirmed", "amount": row["booking"].value(), "at": effective["at"],
+                          "actor": effective["actor"], "category": COST_LABELS[effective["category"]],
+                          "history": history, "document": _document_label(row["source"])})
     if not review:
         for document_id in islice(lot.get("document_ids", ()), 80):
             try:
@@ -88,13 +91,24 @@ def lot_cost_review(lot_id):
         if request.form["whole"] != "yes" or category not in COST_LABELS:
             raise ValueError("Costs must belong to exactly this lot")
         amount = _amount(request.form["amount"].strip())
-        source = _costs().source(lot_id, document)
+        service = _costs()
+        source = service.source(lot_id, document)
+        operation = request.form.getlist("operation")
+        if operation not in ([], ["correction"]):
+            raise ValueError("Unknown cost action")
+        revision_info = service.correction_preview(lot_id, document, source["sha256"]) if operation else None
+        if revision_info and revision_info[1:] == (category, amount.cents):
+            raise ValueError("No correction")
     except ValueError:
         return _report(lot_id, actor, status=400,
                        error="Bitte wähle einen verknüpften Beleg und gib einen Nettobetrag für genau dieses Los ein.")
     payload = {"actor": actor, "lot": lot_id, "document": document, "category": category,
                "cents": amount.cents, "digest": source["sha256"]}
     review = {"document": _document_label(source), "category": COST_LABELS[category], "amount": amount}
+    if revision_info:
+        revision, old_category, old_cents = revision_info
+        payload.update(revision=revision, revision_id=str(uuid4()))
+        review.update(previous_category=COST_LABELS[old_category], previous_amount=Eur(old_cents))
     return _report(lot_id, actor, review=review, confirmation=_cost_signer().dumps(payload))
 
 
@@ -113,9 +127,14 @@ def lot_cost_confirm(lot_id):
     if payload["actor"] != actor or payload["lot"] != lot_id:
         abort(403)
     try:
-        _costs().confirm(lot_id, payload["document"], category=payload["category"], cents=payload["cents"],
-                         actor=actor, digest=payload["digest"])
+        service = _costs()
+        fields = {"category": payload["category"], "cents": payload["cents"], "actor": actor, "digest": payload["digest"]}
+        if "revision" in payload:
+            service.confirm_correction(lot_id, payload["document"], **fields,
+                                       revision=payload["revision"], revision_id=payload["revision_id"])
+        else:
+            service.confirm(lot_id, payload["document"], **fields)
     except ValueError:
         return _report(lot_id, actor, status=409,
-                       error="Der Beleg ist geändert, nicht mehr verfügbar oder bereits zugeordnet.")
+                       error="Beleg oder Zuordnung haben sich geändert oder sind nicht mehr verfügbar. Bitte prüfe den aktuellen Stand.")
     return redirect(url_for("library.lot_financial_evidence", lot_id=lot_id, _anchor="lot-costs"), code=303)

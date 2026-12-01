@@ -118,6 +118,25 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         self.assertIn("Offen", report.select_one("#lot-margin").text)
         self.assertEqual(409, self.client.post(other_path + "/cost/confirm", headers=headers,
                                                data={"confirmation": review(other_path)}).status_code)
+        correction = {**fields, "amount": "30,00", "category": "processing", "operation": "correction"}
+        desired = self.client.post(path + "/cost/review", headers=headers, data=correction)
+        stale = self.client.post(path + "/cost/review", headers=headers, data={**correction, "amount": "31,00"})
+        self.assertIn(b"34,50", desired.data)
+
+        def revision_token(response):
+            self.assertEqual(200, response.status_code)
+            return BeautifulSoup(response.data, "html.parser").select_one('input[name="confirmation"]')["value"]
+
+        for _ in range(2):
+            self.assertEqual(303, self.client.post(path + "/cost/confirm", headers=headers,
+                                                   data={"confirmation": revision_token(desired)}).status_code)
+        self.assertEqual(409, self.client.post(path + "/cost/confirm", headers=headers,
+                                               data={"confirmation": revision_token(stale)}).status_code)
+        latest = BeautifulSoup(self.client.get(path).data, "html.parser")
+        self.assertIn("30,00", latest.select_one("#lot-costs-total").text)
+        history = latest.select_one("#lot-costs details li")
+        self.assertIn("34,50", history.text)
+        self.assertEqual(2, len(latest.select("#lot-costs details li")))
         objects.detach_document(lot, doc, "owner")
         removed = BeautifulSoup(self.client.get(path).data, "html.parser")
         self.assertIsNone(removed.select_one("#lot-costs-total"))

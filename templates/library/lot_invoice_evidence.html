@@ -40,7 +40,15 @@
     <ul class="mb-3">
       {% for row in costs %}
         {% if row.status == 'confirmed' %}
-          <li>{{ row.category }} · {{ euros(row.amount) }} · {{ row.document }} · von {{ row.actor }} am <time datetime="{{ row.at }}">{{ row.at[:10] }}</time></li>
+          <li>{{ row.category }} · {{ euros(row.amount) }} · {{ row.document }} · von {{ row.actor }} am <time datetime="{{ row.at }}">{{ row.at[:10] }}</time>
+            {% if row.history|length > 1 %}
+              <details><summary>Ursprünglicher Eintrag und Korrekturen</summary>
+                <ol>{% for entry in row.history %}
+                  <li>{{ 'Erster Eintrag' if loop.first else 'Korrektur' }}: {{ entry.category }} · {{ euros(entry.amount) }} · {{ entry.actor }} · {{ entry.at }}</li>
+                {% endfor %}</ol>
+              </details>
+            {% endif %}
+          </li>
         {% else %}
           <li>Eine Kostenquelle ist geändert oder nicht verfügbar. Sie wird nicht eingerechnet.</li>
         {% endif %}
@@ -50,10 +58,11 @@
     </ul>
     {% if review %}
       <p><strong>Vorschau, noch nicht zugeordnet:</strong> {{ review.category }} · {{ euros(review.amount) }} netto · {{ review.document }}</p>
+      {% if review.previous_amount %}<p>Bisher: {{ review.previous_category }} · {{ euros(review.previous_amount) }} netto. Der bisherige Eintrag bleibt in der Historie.</p>{% endif %}
       <form method="post" action="{{ url_for('library.lot_cost_confirm', lot_id=lot.object_id) }}">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="confirmation" value="{{ confirmation }}">
-        <button type="submit" class="btn btn-warning">Kostennachweis zuordnen</button>
+        <button type="submit" class="btn btn-warning">{{ "Korrektur bestätigen" if review.previous_amount else "Kostennachweis zuordnen" }}</button>
         <a href="{{ url_for('library.lot_financial_evidence', lot_id=lot.object_id, _anchor='lot-costs') }}">Abbrechen</a>
       </form>
     {% elif documents %}
@@ -72,7 +81,8 @@
         <label for="lot-cost-amount" class="form-label">Betrag vom Beleg: netto in EUR (manuell)</label>
         <input id="lot-cost-amount" name="amount" maxlength="13" inputmode="decimal" class="form-control mb-2" required>
         <p><label><input name="whole" type="checkbox" value="yes" required> Der ganze Belegbetrag betrifft nur dieses Los. Belege für mehrere Lose hier nicht zuordnen.</label></p>
-        <button type="submit" class="btn btn-outline-primary">Kostennachweis prüfen</button>
+        <button type="submit" class="btn btn-outline-primary">Neuen Kostennachweis prüfen</button>
+        {% if known_costs is not none %}<button type="submit" name="operation" value="correction" class="btn btn-outline-secondary">Bestehende Zuordnung korrigieren</button>{% endif %}
       </form>
     {% else %}
       <p>Verknüpfe den Beleg zuerst am vorhandenen <a href="{{ url_for('inventory.item_detail', object_id=lot.object_id) }}">Inventarobjekt</a>.</p>

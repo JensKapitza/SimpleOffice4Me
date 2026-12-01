@@ -68,6 +68,44 @@ class LotCostEvidence:
             atomic_json_write(self.path, records)
             return snapshot
 
+    def _checked_record(self, lot_id, document_id, digest, records):
+        source = self.source(lot_id, document_id)
+        record = records.get(document_id)
+        if not record or record["lot_id"] != lot_id or source["sha256"] != digest or record["digest"] != digest:
+            raise ValueError("Previously confirmed evidence unavailable")
+        return record
+
+    @staticmethod
+    def _effective(record):
+        return record.get("corrections", [])[-1] if record.get("corrections") else record
+
+    def correction_preview(self, lot_id, document_id, digest):
+        record = self._checked_record(lot_id, document_id, digest, self._read())
+        effective = self._effective(record)
+        return len(record.get("corrections", [])), effective["category"], effective["net_cents"]
+
+    def confirm_correction(self, lot_id, document_id, *, category, cents, actor, digest, revision, revision_id):
+        _uuid(revision_id)
+        if not actor or category not in COST_KINDS or type(cents) is not int or not 0 <= cents < 10**12:
+            raise ValueError("Invalid reviewed cost")
+        self.library.directory.mkdir(parents=True, exist_ok=True)
+        with exclusive_file_lock(self.library.lock_path):
+            records = self._read()
+            record = self._checked_record(lot_id, document_id, digest, records)
+            history = record.setdefault("corrections", [])
+            item = {"id": revision_id, "category": category, "net_cents": cents, "actor": actor}
+            for previous in history:
+                if previous["id"] == revision_id:
+                    if any(previous[key] != value for key, value in item.items()):
+                        raise ValueError("Conflicting revision")
+                    return
+            current = self._effective(record)
+            if revision != len(history) or (category, cents) == (current["category"], current["net_cents"]):
+                raise ValueError("Cost evidence revision changed or no correction")
+            item["at"] = datetime.now(timezone.utc).isoformat()
+            history.append(item)
+            atomic_json_write(self.path, records)
+
     def for_lot(self, lot_id):
         lot_id = _uuid(lot_id)
         for record in self._read().values():
@@ -81,7 +119,8 @@ class LotCostEvidence:
             if source["sha256"] != record["digest"]:
                 yield {"status": "unavailable"}
                 continue
-            yield {"status": "confirmed", "record": record, "source": source,
+            effective = self._effective(record)
+            yield {"status": "confirmed", "record": record, "effective": effective, "source": source,
                    "booking": Booking(booking_id=f"cost:{record['document_id']}",
-                                      component=COST_KINDS[record["category"]],
-                                      amount=Eur(record["net_cents"]))}
+                                      component=COST_KINDS[effective["category"]],
+                                      amount=Eur(effective["net_cents"]))}
