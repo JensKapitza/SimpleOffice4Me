@@ -55,9 +55,8 @@ class FixedHttpsTests(unittest.TestCase):
                 # /lost intentionally receives and closes before replying.
 
         server = HTTPServer(("127.0.0.1", 0), Receiver)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.options |= ssl.OP_NO_TLSv1 | ssl.OP_NO_TLSv1_1
         context.load_cert_chain(self.cert, self.key)
         server.socket = context.wrap_socket(server.socket, server_side=True)
         worker = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
@@ -104,6 +103,12 @@ class FixedHttpsTests(unittest.TestCase):
             @staticmethod
             def SSLContext(protocol):
                 context = ssl.SSLContext(protocol)
+                contexts.append(context)
+                return context
+
+            @staticmethod
+            def create_default_context():
+                context = ssl.create_default_context()
                 contexts.append(context)
                 return context
 
