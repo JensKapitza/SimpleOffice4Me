@@ -70,16 +70,27 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200):
                 else:
                     picks[field] = {key: item[key] for key in ("object_id", "name", "display_id")}
     found = None
+    timeline_names = {}
     if lot_id:
         try:
             lot_id = _identifier(lot_id)
-            found = LotMovementLog(_store()).describe(lot_id)
+            page = request.args.get("timeline", "")[:6] if request.method == "GET" else ""
+            timeline_page = int(page) if page.isascii() and page.isdecimal() else None
+            found = LotMovementLog(_store()).describe(lot_id, timeline_page=timeline_page)
+            if found["timeline"]:
+                objects_store = _objects()
+                for related in {row["lot_id"] for row in found["timeline"]["rows"]}:
+                    try:
+                        item = objects_store.object(related)
+                    except ValueError:
+                        continue
+                    timeline_names[related] = {"name": item["name"], "number": item["display_id"]}
         except ValueError:
             error = error or "Zu diesem Objekt sind keine Chargenvorgänge erfasst."
     response = make_response(render_template(
         "library/lot_movements.html", choices=objects, lot_id=lot_id, found=found, preview=preview,
         token=token, error=error, labels=SOURCE_LABELS, return_reasons=RETURN_REASONS,
-        query=query, matches=matches, more=more, picks=picks,
+        query=query, matches=matches, more=more, picks=picks, timeline_names=timeline_names,
     ), status)
     response.headers["Cache-Control"] = "private, no-store"
     return response

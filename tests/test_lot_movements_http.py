@@ -116,6 +116,41 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         self.assertIn("Regal A → Regal B", history)
         self.assertIn("Regal B → Nicht zugeordnet", history)
 
+    def test_inventory_timeline_links_child_activity_and_paginates_without_reading_other_lots(self):
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        pallet, scrap, box, unrelated = [objects.create({"name": name, "type": "item"}, "owner")["object_id"]
+                                        for name in ("Ursprung Palette", "Schrott", "Rest Kiste", "Unabhängiges Los")]
+        library = LibraryStore(app.config["DOCUMENT_ROOT"])
+        shelf = library.create_location("Regal Test", "owner")["location_id"]
+        for lot in (pallet, unrelated):
+            self.assertEqual(303, self.confirm(self.review(
+                {"operation": "receipt", "lot": lot, "ordered": "100", "delivered": "100"})).status_code)
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "split", "lot": pallet, "target_a": scrap, "weight_a": "60",
+             "target_b": box, "weight_b": ""})).status_code)
+        headers = self._csrf_headers(self.client, self.endpoint)
+        for i in range(20):
+            mode, target = ("einlagern", shelf) if i % 2 == 0 else ("entnehmen", "")
+            self.assertEqual(200, self.client.post("/library/scan", json={
+                "code": box, "mode": mode, "target": target}, headers=headers).status_code)
+        before = library._read()
+        normal = self.client.get(self.endpoint, query_string={"lot": pallet})
+        page = BeautifulSoup(normal.data, "html.parser")
+        self.assertIsNone(page.select_one("#lot-chain-timeline"))
+        url = page.find("a", string="Ereigniskette mit Teillosen ansehen")["href"].split("#", 1)[0]
+        page = BeautifulSoup(self.client.get(url).data, "html.parser").select_one("#lot-chain-timeline")
+        self.assertEqual(20, len(page.select("tbody tr")))
+        self.assertIn("Rest Kiste", page.text)
+        self.assertIn("Regal Test", page.text)
+        self.assertIn("owner", page.text)
+        self.assertNotIn("Unabhängiges Los", page.text)
+        older = page.find("a", string="Ältere Ereignisse")["href"].split("#", 1)[0]
+        second = BeautifulSoup(self.client.get(older).data, "html.parser").select_one("#lot-chain-timeline")
+        self.assertEqual(2, len(second.select("tbody tr")))
+        self.assertIn("Wareneingang", second.text)
+        self.assertIn("Teilung", second.text)
+        self.assertEqual(before, library._read())
+
     def test_receipt_reconciliation_separates_supplier_and_warehouse_variance(self):
         objects = ObjectStore(app.config["DOCUMENT_ROOT"])
         pallet, scrap, rest = [objects.create({"name": name, "type": "item"}, "owner")["object_id"]
@@ -186,6 +221,7 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         self._login(viewer, "viewer-lot")
         self.assertEqual(403, viewer.get(self.endpoint).status_code)
         self.assertEqual(403, viewer.get(self.endpoint, query_string={"q": "Inventur"}).status_code)
+        self.assertEqual(403, viewer.get(self.endpoint, query_string={"timeline": 1}).status_code)
         # Reuse an ordinary public logged-in page only to obtain a valid CSRF token.
         headers = self._csrf_headers(viewer, "/library")
         self.assertEqual(403, viewer.post(self.endpoint + "/review", data={"operation": "receipt"}, headers=headers).status_code)

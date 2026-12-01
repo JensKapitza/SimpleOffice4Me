@@ -110,6 +110,11 @@
           </ul>
         </details>
       {% endif %}
+      {% if not found.timeline %}
+        <p><a href="{{ url_for('library.lot_movements', lot=lot_id, timeline=1, _anchor='lot-chain-timeline') }}">Ereigniskette mit Teillosen ansehen</a></p>
+      {% else %}
+        {% include "library/_lot_chain_timeline.html" %}
+      {% endif %}
       {% if found.location_events %}
         <details class="mt-2" id="lot-location-history">
           <summary>Lagerbewegungen ({{ found.location_events|length }})</summary>

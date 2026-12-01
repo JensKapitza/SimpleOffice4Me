@@ -1,0 +1,29 @@
+<section id="lot-chain-timeline" class="border rounded p-3 mb-3" aria-labelledby="lot-timeline-title">
+  <h3 id="lot-timeline-title" class="h6">Ereigniskette mit Teillosen</h3>
+  <p>{{ found.timeline.count }} Ereignisse · neueste zuerst · Zeiten in UTC. Bei einem Teillos steht die ursprüngliche Teilung mit in der Kette.</p>
+  <div class="table-responsive">
+    <table class="table table-sm">
+      <caption class="visually-hidden">Zeitpunkt, Los, Vorgang und ausführende Person</caption>
+      <thead><tr><th scope="col">Zeitpunkt (UTC)</th><th scope="col">Los</th><th scope="col">Vorgang</th><th scope="col">Erfasst von</th></tr></thead>
+      <tbody>
+        {% for event in found.timeline.rows %}
+          {% set item = timeline_names.get(event.lot_id) %}
+          <tr data-event="{{ event.id }}">
+            <td><time datetime="{{ event.at }}">{{ event.at[:10] }} {{ event.at[11:19] }}</time></td>
+            <td>{% if item %}<a href="{{ url_for('library.lot_movements', lot=event.lot_id, timeline=1, _anchor='lot-chain-timeline') }}">{{ item.name }}</a> · {{ item.number }}{% else %}Nicht verfügbar <code>{{ event.lot_id }}</code>{% endif %}</td>
+            <td>{{ event.label }}
+              {% if event.mass %} · {{ kg(event.mass.grams) }} ({{ labels[event.mass.provenance] }}){% endif %}
+              {% if event.location %} · {{ location_name(event.location['from']) }} → {{ location_name(event.location.to) }}{% endif %}
+            </td>
+            <td>{{ event.actor }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <nav aria-label="Seiten der Ereigniskette" class="d-flex flex-wrap gap-2">
+    {% if found.timeline.page > 1 %}<a href="{{ url_for('library.lot_movements', lot=lot_id, timeline=found.timeline.page-1, _anchor='lot-chain-timeline') }}">Neuere Ereignisse</a>{% endif %}
+    <span>Seite {{ found.timeline.page }} von {{ found.timeline.last_page }}</span>
+    {% if found.timeline.page < found.timeline.last_page %}<a href="{{ url_for('library.lot_movements', lot=lot_id, timeline=found.timeline.page+1, _anchor='lot-chain-timeline') }}">Ältere Ereignisse</a>{% endif %}
+  </nav>
+</section>

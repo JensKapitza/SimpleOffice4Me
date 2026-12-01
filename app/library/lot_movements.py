@@ -18,6 +18,18 @@ from .lot_mass_balance import (
 )
 
 
+TIMELINE_KINDS = {
+    "receipt": "Wareneingang",
+    "split": "Teilung",
+    "measurement": "Nachwiegung",
+    "location-assignment": "Lagerbewegung",
+    "recycling-receipt": "Verwertungsnachweis",
+    "recycling-handoff": "Übergabe an Verwerter",
+    "recycling-return": "Rücknahme",
+    "handling": "Umpacken",
+}
+TIMELINE_PAGE_SIZE = 20
+
 RETURN_REASONS = {
     "rejected": "Abnahme verweigert",
     "returned_for_processing": "Zur Nachbearbeitung zurück",
@@ -363,7 +375,30 @@ class LotMovementLog:
             key=lambda row: (row["at"], row["event_id"]),
         ))
 
-    def describe(self, lot_id):
+    @staticmethod
+    def _timeline(ledger, family, creation, page):
+        scope = set(family)
+        rows = []
+        for event in ledger["events"].values():
+            kind = event.get("kind")
+            origin = event.get("source") if kind == "split" else event.get("lot_id")
+            if kind not in TIMELINE_KINDS or (origin not in scope and event["event_id"] != creation["event_id"]):
+                continue
+            rows.append((event["at"], event["event_id"], origin, kind, event))
+        rows.sort(key=lambda row: row[:2], reverse=True)
+        last_page = max(1, (len(rows) + TIMELINE_PAGE_SIZE - 1) // TIMELINE_PAGE_SIZE)
+        page = min(max(1, page), last_page)
+        start = (page - 1) * TIMELINE_PAGE_SIZE
+        visible = []
+        for at, event_id, origin, kind, event in rows[start:start + TIMELINE_PAGE_SIZE]:
+            item = {"at": at, "id": event_id, "lot_id": origin, "label": TIMELINE_KINDS[kind],
+                    "actor": event["actor"], "mass": event.get("mass")}
+            if kind == "location-assignment":
+                item["location"] = {"from": event.get("from"), "to": event.get("to")}
+            visible.append(item)
+        return {"rows": visible, "page": page, "last_page": last_page, "count": len(rows)}
+
+    def describe(self, lot_id, *, timeline_page=None):
         """One lot and its immutable creation evidence, without inventory fields."""
         lot_id = _lot_ref(lot_id)
         state = self.store._read()
@@ -388,6 +423,7 @@ class LotMovementLog:
             reconciliation["tolerance_percent"] = DEFAULT_TOLERANCE_BASIS_POINTS // 100
         return {
             "reconciliation": reconciliation,
+            "timeline": self._timeline(ledger, family, creation, timeline_page) if timeline_page else None,
             "handoff": ledger["events"].get(row.get("handoff_id")),
             "returns": [
                 {"record": ledger["events"][ref],
