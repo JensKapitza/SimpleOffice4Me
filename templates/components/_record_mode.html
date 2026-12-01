@@ -1,0 +1,15 @@
+{% macro record_mode(control_id, en, lazy=false) %}
+<form method="get" hidden data-record-default-form aria-label="{{ 'Default detail level' if en else 'Standard-Detailgrad' }}"
+      data-saved="{{ 'Saved for this view in this browser.' if en else 'Für diese Ansicht in diesem Browser gespeichert.' }}"
+      data-unsaved="{{ 'Applied but this browser cannot save the setting.' if en else 'Angewendet, aber in diesem Browser nicht speicherbar.' }}"
+      class="border rounded p-3 mb-3">
+  <label for="{{ control_id }}">{{ 'Default detail level' if en else 'Standard-Detailgrad' }}</label>
+  <select class="form-select w-auto d-inline-block" id="{{ control_id }}" name="detail">
+    <option value="simple">{{ 'Simple' if en else 'Einfach' }}</option>
+    <option value="detail">{{ 'Detailed' if en else 'Detailliert' }}</option>
+  </select>
+  <button type="submit" class="btn btn-outline-primary">{{ 'Save' if en else 'Speichern' }}</button>
+  {% if lazy %}<small class="form-text d-block">{{ 'Details open without loading their contents. Load only the rows you need.' if en else 'Details öffnen sich, ohne Inhalte abzurufen. Lade nur die benötigten Zeilen.' }}</small>{% endif %}
+  <span role="status"></span>
+</form>
+{% endmacro %}

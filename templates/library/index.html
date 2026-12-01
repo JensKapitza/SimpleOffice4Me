@@ -2,6 +2,7 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 {% from "components/_record_disclosure.html" import disclosure %}
+{% from "components/_record_mode.html" import record_mode %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <main id="main-content" class="container-xl py-3 py-md-4">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
@@ -159,8 +160,9 @@
   </section>
 
   <section class="row g-3" id="books">
-    <div class="col-lg-8"><div class="card shadow-sm h-100">
+    <div class="col-lg-8"><div class="card shadow-sm h-100" data-record-view="books.{{ g.user.username }}">
       <div class="card-header"><strong>Bücher &amp; Standorte</strong></div>
+      <div class="p-2">{{ record_mode('books-default-detail', g.language == 'en', lazy=true) }}</div>
       <form method="get" action="{{ url_for('library.index') }}">
         <div class="p-2 border-bottom">
           <div class="row g-2 align-items-end">
@@ -181,11 +183,12 @@
             <td><input class="form-check-input" type="checkbox" name="object_id" value="{{ book.object_id }}" aria-label="{{ book.name }} für Etikett oder Export auswählen"></td>
             <td><a href="{{ url_for('inventory.item_detail', object_id=book.object_id) }}">#{{ book.display_id }}</a></td>
             <td>
-              {% call disclosure(book.name, false) %}
+              {% call disclosure(book.name, lazy=true) %}
                 <section aria-label="Exemplare dieser Ausgabe" data-book-copy-inline
                     data-copies-url="{{ url_for('library.book_copies', object_id=book.object_id) }}"
                     data-detail-url="{{ url_for('inventory.item_detail', object_id='00000000-0000-0000-0000-000000000000') }}">
-                  <p data-copy-status role="status" aria-live="polite">Lädt die physischen Exemplare.</p>
+                  <p data-copy-status role="status" aria-live="polite"></p>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" data-record-load hidden>Exemplare laden</button>
                   <ul data-copy-list class="list-unstyled mb-1"></ul>
                   <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-retry hidden>Erneut laden</button>
                   <noscript><a href="{{ url_for('inventory.item_detail', object_id=book.object_id) }}">Exemplare am Inventareintrag ansehen</a></noscript>
@@ -703,6 +706,7 @@
   }));
 })();
 </script>
+<script defer src="{{ url_for('static', filename='js/record-table.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/library-inline-copies.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/library-location-choice.js') }}"></script>
 {% endblock %}

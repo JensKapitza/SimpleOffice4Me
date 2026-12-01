@@ -5,6 +5,7 @@ for (const panel of document.querySelectorAll("[data-book-copy-inline]")) {
     const status = panel.querySelector("[data-copy-status]");
     const list = panel.querySelector("[data-copy-list]");
     const retry = panel.querySelector("[data-copy-retry]");
+    const request = panel.querySelector("[data-record-load]");
     const emptyId = "00000000-0000-0000-0000-000000000000";
     const validId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
     const conditionNames = new Map([
@@ -44,6 +45,7 @@ for (const panel of document.querySelectorAll("[data-book-copy-inline]")) {
         if (loaded || pending || !disclosure.open) return;
         pending = true;
         retry.hidden = true;
+        request.hidden = true;
         status.textContent = "Exemplare werden geladen …";
         try {
             const response = await fetch(localUrl(panel.dataset.copiesUrl), {
@@ -67,6 +69,6 @@ for (const panel of document.querySelectorAll("[data-book-copy-inline]")) {
             pending = false;
         }
     }
-    disclosure.addEventListener("toggle", loadCopies);
+    bindRecordDetail(disclosure, request, loadCopies);
     retry.addEventListener("click", loadCopies);
 }

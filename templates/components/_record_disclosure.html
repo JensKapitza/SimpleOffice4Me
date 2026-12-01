@@ -1,5 +1,5 @@
-{% macro disclosure(label, record_level=true) %}
-<details class="text-wrap record-table-disclosure"{% if record_level %} data-record-level{% endif %}>
+{% macro disclosure(label, record_level=true, lazy=false) %}
+<details class="text-wrap record-table-disclosure"{% if record_level %} data-record-level{% endif %}{% if lazy %} data-record-lazy{% endif %}>
   <summary>{{ label }}</summary>
   <div class="fw-normal small py-2">{{ caller() }}</div>
 </details>

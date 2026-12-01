@@ -5,6 +5,7 @@ for (const panel of document.querySelectorAll("[data-personnel-days]")) {
     const status = panel.querySelector("[data-days-status]");
     const list = panel.querySelector("[data-days-list]");
     const retry = panel.querySelector("[data-days-retry]");
+    const request = panel.querySelector("[data-record-load]");
     let loading = false;
     let loaded = false;
 
@@ -45,6 +46,7 @@ for (const panel of document.querySelectorAll("[data-personnel-days]")) {
         if (!disclosure.open || loading || loaded) return;
         loading = true;
         retry.hidden = true;
+        request.hidden = true;
         status.textContent = "Tageswerte werden geladen …";
         try {
             const url = new URL(panel.dataset.url, window.location.href);
@@ -67,6 +69,6 @@ for (const panel of document.querySelectorAll("[data-personnel-days]")) {
         }
     }
 
-    disclosure.addEventListener("toggle", load);
+    bindRecordDetail(disclosure, request, load);
     retry.addEventListener("click", load);
 }

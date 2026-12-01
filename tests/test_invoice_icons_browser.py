@@ -153,6 +153,47 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_invoice_detail_default_does_not_fetch_until_selected_and_survives_reload(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        suffix = "/documents/business/invoices/invoice-icon-test/positions.json"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
+                context.add_cookies([{
+                    "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                    "value": self.cookie, "url": self.base_url,
+                }])
+                page = context.new_page()
+                requests = []
+                page.on("request", lambda req: requests.append(req.method) if req.url.endswith(suffix) else None)
+                page.goto(self.base_url + "/documents/business/invoices?status=open")
+                form = page.locator("[data-record-default-form]")
+                expect(form).to_be_visible()
+                panel = page.locator("[data-invoice-inline]")
+                row = panel.locator("xpath=ancestor::details[1]")
+                self.assertFalse(row.evaluate("(row) => row.open"))
+                form.locator("select").select_option("detail")
+                form.get_by_role("button", name="Speichern").click()
+                expect(panel.locator("[data-record-load]")).to_be_visible()
+                self.assertTrue(row.evaluate("(row) => row.open"))
+                self.assertEqual([], requests)
+                page.reload()
+                expect(form.locator("select")).to_have_value("detail")
+                expect(panel.locator("[data-record-load]")).to_be_visible()
+                self.assertEqual([], requests)
+                with page.expect_response(lambda response: response.url.endswith(suffix)) as pending:
+                    panel.locator("[data-record-load]").click()
+                self.assertEqual(200, pending.value.status)
+                expect(panel.locator("[data-position-status]")).to_contain_text("1")
+                self.assertEqual(["GET"], requests)
+                form.locator("select").select_option("simple")
+                form.get_by_role("button", name="Speichern").click()
+                expect(panel).not_to_be_visible()
+            finally:
+                browser.close()
+
     def test_invoice_actions_are_labeled_and_visible_on_mobile_in_dark_mode(self):
         from playwright.sync_api import sync_playwright
 

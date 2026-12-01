@@ -1,20 +1,10 @@
 {% from "components/_record_table.html" import table %}
 {% from "components/_record_disclosure.html" import disclosure %}
+{% from "components/_record_mode.html" import record_mode %}
 {% set en = g.language == 'en' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <section data-record-view="{{ 'software' if software_view else 'objects' }}.{{ g.user.username }}">
-<form method="get" hidden data-record-default-form aria-label="{{ 'Default detail level' if en else 'Standard-Detailgrad' }}"
-      data-saved="{{ 'Saved for this view in this browser.' if en else 'Für diese Ansicht in diesem Browser gespeichert.' }}"
-      data-unsaved="{{ 'Applied but this browser cannot save the setting.' if en else 'Angewendet, aber in diesem Browser nicht speicherbar.' }}"
-      class="border rounded p-3 mb-3">
-  <label for="object-table-default-detail">{{ 'Default detail level' if en else 'Standard-Detailgrad' }}</label>
-  <select class="form-select w-auto d-inline-block" id="object-table-default-detail" name="detail">
-    <option value="simple">{{ 'Simple' if en else 'Einfach' }}</option>
-    <option value="detail">{{ 'Detailed' if en else 'Detailliert' }}</option>
-  </select>
-  <button type="submit" class="btn btn-outline-primary">{{ 'Save' if en else 'Speichern' }}</button>
-  <span role="status"></span>
-</form>
+{{ record_mode('object-table-default-detail', en) }}
 <form aria-label="{{ 'Filter object table' if en else 'Objekttabelle filtern' }}" method="get" class="border rounded p-3 mb-3">
   <input type="hidden" name="view" value="table">
   {% if software_view %}<input type="hidden" name="asset" value="software">{% endif %}

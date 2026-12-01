@@ -5,6 +5,7 @@ for (const panel of document.querySelectorAll("[data-invoice-inline]")) {
     const status = panel.querySelector("[data-position-status]");
     const list = panel.querySelector("[data-position-list]");
     const retry = panel.querySelector("[data-position-retry]");
+    const request = panel.querySelector("[data-record-load]");
     let loading = false;
     let loaded = false;
 
@@ -39,6 +40,7 @@ for (const panel of document.querySelectorAll("[data-invoice-inline]")) {
         if (!disclosure.open || loading || loaded) return;
         loading = true;
         retry.hidden = true;
+        request.hidden = true;
         status.textContent = panel.dataset.loading;
         try {
             const url = new URL(panel.dataset.url, window.location.href);
@@ -62,6 +64,6 @@ for (const panel of document.querySelectorAll("[data-invoice-inline]")) {
         }
     }
 
-    disclosure.addEventListener("toggle", load);
+    bindRecordDetail(disclosure, request, load);
     retry.addEventListener("click", load);
 }

@@ -23,6 +23,7 @@
 {%- endmacro %}
 {% block body %}
 {% from "components/_record_disclosure.html" import disclosure %}
+{% from "components/_record_mode.html" import record_mode %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <main id="main-content" class="container-xl py-4">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-4">
@@ -68,16 +69,18 @@
     <div class="col-lg-6">{{ series_chart('Team nach Monaten', team_monthly) }}</div>
   </div>
 
-  <section class="card mb-4">
+  <section class="card mb-4" data-record-view="staff-time.{{ g.user.username }}">
     <div class="card-header"><strong>Teamstatistik</strong></div>
+    <div class="p-2">{{ record_mode('staff-time-default-detail', g.language == 'en', lazy=true) }}</div>
     <div class="table-responsive">
       <table class="table table-sm align-middle mb-0">
         <thead><tr><th scope="col">Mitarbeiter</th><th scope="col">Arbeit</th><th scope="col">Vertragssoll</th><th scope="col">Anwesenheitssoll</th><th scope="col">Zeitraumsaldo</th><th scope="col">Pause</th><th scope="col">Abwesenheit</th><th scope="col">Fehltage</th><th scope="col">Pause prüfen</th><th scope="col">Verspätet</th><th scope="col">Offen</th></tr></thead>
         <tbody>{% for row in team.rows %}<tr data-team-employee="{{ row.employee_id }}"><th scope="row">
-          {% call disclosure(row.name, false) %}
+          {% call disclosure(row.name, lazy=true) %}
             <div role="group" aria-label="Tage im gewählten Zeitraum" data-personnel-days
                 data-url="{{ url_for('personnel_time_analytics.employee_days', employee_id=row.employee_id, period='custom', start=start.isoformat(), end=end.isoformat()) }}">
-              <p role="status" aria-live="polite" data-days-status>Tageswerte anzeigen</p>
+              <p role="status" aria-live="polite" data-days-status></p>
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-record-load hidden>Tageswerte laden</button>
               <ul class="list-unstyled mb-2" data-days-list></ul>
               <button type="button" class="btn btn-sm btn-outline-secondary" data-days-retry hidden>Erneut laden</button>
               <a href="{{ url_for('personnel_time_analytics.index', employee_id=row.employee_id, period=period, anchor=end.isoformat(), start=start.isoformat(), end=end.isoformat()) }}">Mitarbeiterauswertung öffnen</a>
@@ -120,5 +123,6 @@
     </tbody></table></div>
   </section>
 </main>
+<script defer src="{{ url_for('static', filename='js/record-table.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/personnel-inline-days.js') }}"></script>
 {% endblock %}
