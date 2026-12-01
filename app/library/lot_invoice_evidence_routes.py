@@ -56,6 +56,7 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
                    for entry in [record, *record.get("corrections", [])]]
         cost_rows.append({"status": "confirmed", "amount": row["booking"].value(), "at": effective["at"],
                           "actor": effective["actor"], "category": COST_LABELS[effective["category"]],
+                          "bucket": effective["category"],
                           "history": history, "document": _document_label(row["source"])})
     if not review:
         for document_id in islice(lot.get("document_ids", ()), 80):
@@ -64,13 +65,22 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
             except ValueError:
                 continue
             documents.append((document_id, _document_label(source)))
-    cost_values = [row["amount"].cents for row in cost_rows if row["status"] == "confirmed"]
+    confirmed_costs = [row for row in cost_rows if row["status"] == "confirmed"]
+    by_kind = {}
+    for kind in COST_LABELS:
+        entries = [row["amount"].cents for row in confirmed_costs if row["bucket"] == kind]
+        by_kind[kind] = Eur(sum(entries)) if entries else None
+    known_costs = Eur(sum(row["amount"].cents for row in confirmed_costs)) if confirmed_costs else None
+    has_labor = any("booking" in x for x in labor)
+    has_invoices = any(x["status"] == "verified" for x in evidence)
+    covered_balance = known.known_subtotal - known_costs if has_labor and has_invoices and known_costs is not None else None
     response = make_response(render_template(
         "library/lot_invoice_evidence.html", lot=lot, evidence=evidence, known=known,
         labor_open=any(x["status"] != "confirmed" for x in labor),
-        has_labor=any("booking" in x for x in labor), has_invoices=any(x["status"] == "verified" for x in evidence),
+        has_labor=has_labor, has_invoices=has_invoices,
         costs=cost_rows, documents=documents, cost_labels=COST_LABELS,
-        known_costs=Eur(sum(cost_values)) if cost_values else None,
+        known_costs=known_costs, by_kind=by_kind, covered_balance=covered_balance,
+        cost_open=any(row["status"] != "confirmed" for row in cost_rows),
         review=review, confirmation=confirmation, error=error,
     ), status)
     response.headers["Cache-Control"] = "private, no-store"

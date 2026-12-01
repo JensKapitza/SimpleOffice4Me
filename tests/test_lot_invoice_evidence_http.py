@@ -58,6 +58,7 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         self.assertIn("30,00", html.select_one("#lot-labor").text)
         self.assertIn("Offen", html.select_one("#lot-margin").text)
         self.assertIn("90,00", html.select_one("#lot-known-subtotal").text)
+        self.assertIn("Nicht verfügbar", html.select_one("#lot-covered-balance").text)
         body = response.get_data(as_text=True)
         for label in ("SICHTBAR-120", "anderer Währung", "nicht geprüft", "nicht auf Position verteilt"):
             self.assertIn(label, body)
@@ -70,6 +71,22 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         self.assertIn("Kein Nachweis", missing.select_one("#lot-labor").text)
         self.assertIn("Nicht verfügbar", missing.select_one("#lot-known-subtotal").text)
         self.assertIn("Offen", missing.select_one("#lot-margin").text)
+        catalog = DocumentStore(root)
+        headers = self._csrf_headers(self.client, prefix + lot)
+        for label, amount, category in (("Einkauf", "34,50", "procurement"), ("Verwertung", "15,50", "processing")):
+            document = catalog.create_document_at(f"{label}.txt", label.encode(), "owner")["document_id"]
+            objects.attach_document(lot, document, "owner")
+            preview = self.client.post(prefix + lot + "/cost/review", headers=headers, data={
+                "category": category, "document": document, "amount": amount, "whole": "yes"})
+            self.assertEqual(200, preview.status_code)
+            token = BeautifulSoup(preview.data, "html.parser").select_one('input[name="confirmation"]')["value"]
+            self.assertEqual(303, self.client.post(prefix + lot + "/cost/confirm", headers=headers,
+                                                   data={"confirmation": token}).status_code)
+        saldo = BeautifulSoup(self.client.get(prefix + lot).data, "html.parser")
+        for selector, value in (("#lot-invoiced", "120,00"), ("#lot-labor", "30,00"),
+                                ("#lot-procurement", "34,50"), ("#lot-processing", "15,50"),
+                                ("#lot-covered-balance", "40,00"), ("#lot-margin", "Offen")):
+            self.assertIn(value, saldo.select_one(selector).text)
         self._register(self.client, "viewer-lot-report")
         viewer = app.test_client()
         self._login(viewer, "viewer-lot-report")

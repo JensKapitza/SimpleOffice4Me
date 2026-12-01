@@ -11,10 +11,20 @@
   <dl class="border rounded p-3">
     <dt>Belegter Netto-Rechnungsbetrag vor Korrekturen</dt><dd id="lot-invoiced">{{ euros(known.revenue) if has_invoices else "Kein Nachweis" }}</dd>
     <dt>Zuletzt bestätigter interner Zeitaufwand</dt><dd id="lot-labor">{{ euros(known.labor) if has_labor else "Kein Nachweis" }}</dd>
-    <dt>Teilrechnung: Netto-Rechnungsbetrag minus interner Zeitaufwand</dt>
+    <dt>Zwischenstand vor Sachkosten</dt>
     <dd id="lot-known-subtotal">{% if has_invoices and has_labor %}{{ euros(known.known_subtotal) }}{% else %}Nicht verfügbar: Rechnungs- oder Zeitnachweis fehlt.{% endif %}</dd>
-    <dt>Historische Marge</dt><dd id="lot-margin"><strong>Offen</strong>. Einkauf, Verwertung und Rechnungskorrekturen fehlen in der Teilrechnung. Sie gelten nicht als 0 €. Keine Aussage über den Zahlungseingang.</dd>
+    <dt>Davon ab: bestätigte Einkaufsbelege</dt>
+    <dd id="lot-procurement">{{ euros(by_kind.procurement) if by_kind.procurement is not none else "Kein Nachweis" }}</dd>
+    <dt>Davon ab: bestätigte Verwertungs- und Bearbeitungsbelege</dt>
+    <dd id="lot-processing">{{ euros(by_kind.processing) if by_kind.processing is not none else "Kein Nachweis" }}</dd>
+    <dt>Belegter Zwischensaldo nach bekannten Sachkosten</dt>
+    <dd id="lot-covered-balance">
+      {% if covered_balance is not none %}<strong>{{ euros(covered_balance) }}</strong>
+      {% else %}Nicht verfügbar: Rechnungs-, Zeit- oder Sachkostennachweis fehlt.{% endif %}
+    </dd>
+    <dt>Historische Marge</dt><dd id="lot-margin"><strong>Offen</strong>. Die Auswertung erfasst nur die verfügbaren Nachweise für genau dieses Los. Ausstehende Belege und Rechnungskorrekturen gelten nicht als 0 €. Kein Zahlungseingang.</dd>
   </dl>
+  {% if cost_open %}<p role="status" class="alert alert-warning">Mindestens ein Kostennachweis ist nicht verfügbar. Sein Betrag fehlt im Zwischensaldo.</p>{% endif %}
   {% if labor_open %}<p role="status" class="alert alert-warning">Mindestens eine Zeitquelle ist geändert oder nicht verfügbar. Geänderte Quellen zählen mit dem zuletzt bestätigten Stand; nicht verfügbare Quellen fehlen in der Teilrechnung.</p>{% endif %}
   <section aria-labelledby="lot-invoice-lines">
     <h2 class="h5" id="lot-invoice-lines">Rechnungspositionen und offene Nachweise</h2>
