@@ -15,6 +15,10 @@
       {% for key, label in [('status', ('Status' if en else 'Zustand')), ('location', ('Location' if en else 'Ort')), ('identifier', ('Identifier' if en else 'Kennung')), ('description', ('Description' if en else 'Beschreibung')), ('tags', 'Tags')] %}
       <label class="d-inline-block me-3 mb-2"><input type="checkbox" name="detail_field" value="{{ key }}" checked> {{ label }}</label>
       {% endfor %}
+      <label class="d-inline-block me-3 mb-2"><input type="checkbox" name="detail_field" value="custom-property" data-record-new-field checked> {{ 'Selected own property' if en else 'Gewählte eigene Eigenschaft' }}</label>
+      {% if not software_view %}
+      <label class="d-inline-block me-3 mb-2"><input type="checkbox" name="detail_field" value="copies" data-record-new-field checked> {{ 'Copies and photos' if en else 'Exemplare und Fotos' }}</label>
+      {% endif %}
     </fieldset>
     <div class="d-flex flex-wrap gap-2 mb-1">
       <button type="submit" class="btn btn-sm btn-outline-primary">{{ 'Save fields' if en else 'Felder speichern' }}</button>
@@ -91,7 +95,7 @@
       </details>
       {% endif %}
       {% if table_property.field and item.custom_property %}
-      <p class="mb-1">
+      <p class="mb-1" data-record-field="custom-property">
         {{ table_property.field }}: <strong>{{ item.custom_property }}</strong>
         <span class="badge rounded-pill border text-body" data-property-source="{{ item.table_property_source }}">
           {% if item.table_property_source == 'manual' %}{{ 'Manual override' if en else 'Manuell überschrieben' }}
@@ -100,6 +104,7 @@
       </p>
       {% endif %}
       {% if not software_view and not item.quantity %}
+      <div data-record-field="copies">
       {% call disclosure(('Copies and photos' if en else 'Exemplare und Fotos'), lazy=true) %}
         <div data-book-copy-inline data-copy-photos
              data-copies-url="{{ url_for('library.object_copies', object_id=item.object_id, view='inventory-table') }}"
@@ -111,6 +116,7 @@
           <noscript><a href="{{ url_for('inventory.item_detail', object_id=item.object_id) }}">{{ 'Show inventory photos' if en else 'Inventarfotos ansehen' }}</a></noscript>
         </div>
       {% endcall %}
+      </div>
       {% endif %}
       <a href="{{ url_for('documents.object_detail', object_id=item.object_id) }}">{{ 'Open and edit' if en else 'Öffnen und bearbeiten' }}</a>
   {% endcall %}

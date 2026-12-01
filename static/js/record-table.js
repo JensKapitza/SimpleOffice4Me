@@ -45,7 +45,8 @@ function configureRecordFields(table) {
     const form = panel.querySelector("[data-record-fields-form]");
     const inputs = Array.from(form.querySelectorAll('input[name="detail_field"]'));
     const status = form.querySelector("[role=status]");
-    const key = "simpleoffice.record-table.fields.v1." + table.dataset.recordView;
+    const key = "simpleoffice.record-table.fields.v2." + table.dataset.recordView;
+    const previousKey = "simpleoffice.record-table.fields.v1." + table.dataset.recordView;
     const defaults = inputs.filter(input => input.defaultChecked).map(input => input.value);
 
     function apply(fields) {
@@ -70,9 +71,14 @@ function configureRecordFields(table) {
     }
 
     try {
-        const stored = JSON.parse(localStorage.getItem(key));
+        const current = localStorage.getItem(key);
+        const stored = JSON.parse(current ?? localStorage.getItem(previousKey) ?? "null");
         if (Array.isArray(stored) && stored.every(value => inputs.some(input => input.value === value))) {
-            apply(stored);
+            const addedDefaults = current == null
+                ? inputs.filter(input => input.defaultChecked && input.dataset?.recordNewField !== undefined)
+                    .map(input => input.value)
+                : [];
+            apply([...stored, ...addedDefaults]);
         }
     } catch {
         // Invalid or unavailable preferences leave the rendered default intact.

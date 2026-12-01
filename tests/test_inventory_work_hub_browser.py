@@ -173,9 +173,10 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
         if sync_playwright is None:
             self.fail("Work inventory gate requires Playwright")
         objects = ObjectStore(app.config["DOCUMENT_ROOT"])
-        objects.create({"type": "PC", "name": "Office fixture", "location": "Shelf P", "identifier": "PC-001"}, "owner")
+        objects.create({"type": "PC", "name": "Office fixture", "location": "Shelf P", "identifier": "PC-001",
+                        "fields": {"Voltage": "12"}}, "owner")
         objects.create({"type": "Software", "name": "Editor fixture", "location": "Rack S", "identifier": "APP-01"}, "owner")
-        stock = "/documents/objects?view=table&q=Office"
+        stock = "/documents/objects?view=table&q=Office&property=Voltage"
         software = "/documents/objects?view=table&asset=software&q=Editor"
         with app_origin() as origin, sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -189,11 +190,19 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
                     page.locator("form").filter(has=user).locator('button[type="submit"]').click()
                 for key in ("objects.owner", "software.owner"):
                     page.evaluate("(key) => localStorage.setItem('simpleoffice.record-table.detail.v1.' + key, 'detail')", key)
+                copy_requests = []
+                page.on("request", lambda req: copy_requests.append(req.url) if
+                        "/copies?view=inventory-table" in req.url else None)
                 for path, retained, hidden in ((stock, "location", "identifier"), (software, "identifier", "location")):
                     page.goto(origin + path)
                     panel = page.locator("[data-record-fields-panel]")
                     panel.locator("summary").click()
                     panel.locator(f'input[value="{hidden}"]').uncheck()
+                    if path == stock:
+                        for name in ("copies", "custom-property"):
+                            panel.locator(f'input[value="{name}"]').uncheck()
+                    else:
+                        expect(panel.locator('input[value="copies"]')).to_have_count(0)
                     panel.locator('button[type="submit"]').click()
                     expect(page.locator(f'[data-record-field="{retained}"]')).to_be_visible()
                     expect(page.locator(f'[data-record-field="{hidden}"]')).to_be_hidden()
@@ -201,10 +210,18 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
                     expect(page.locator(f'[data-record-field="{retained}"]')).to_be_visible()
                     expect(page.locator(f'[data-record-field="{hidden}"]')).to_be_hidden()
                 page.goto(origin + stock)
+                for name in ("copies", "custom-property"):
+                    detail = page.locator(f'[data-record-field="{name}"]')
+                    expect(detail).to_have_count(1)
+                    expect(detail).to_be_hidden()
+                expect(page.get_by_role("columnheader", name="Voltage")).to_be_visible()
                 expect(page.locator('[data-record-field="identifier"]')).to_be_hidden()
                 page.locator("[data-record-fields-panel] summary").click()
                 page.locator("[data-record-fields-reset]").click()
                 expect(page.locator('[data-record-field="identifier"]')).to_be_visible()
+                for name in ("copies", "custom-property"):
+                    expect(page.locator(f'[data-record-field="{name}"]')).to_be_visible()
+                self.assertEqual([], copy_requests)
                 page.goto(origin + software)
                 expect(page.locator('[data-record-field="location"]')).to_be_hidden()
             finally:

@@ -98,10 +98,12 @@ test("preset opens remote detail shells without fetch; click or manual reopen lo
 test("expanded field preferences are isolated per view and account and can be reset", () => {
     const saved = new Map();
     function make(scope, storage = {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value)}) {
-        const name = ['location', 'identifier', 'description'];
-        const inputs = name.map(value => ({value, checked: true, defaultChecked: true}));
+        const old = ['location', 'identifier', 'description'];
+        const name = [...old, 'custom-property', ...(scope.startsWith('objects.') ? ['copies'] : [])];
+        const inputs = name.map(value => ({value, checked: true, defaultChecked: true,
+            dataset: old.includes(value) ? {} : {recordNewField: ""}}));
         const fields = name.map(recordField => ({hidden: false, dataset: {recordField}}));
-        const group = {hidden: false, querySelectorAll: () => fields.slice(1)};
+        const group = {hidden: false, querySelectorAll: () => fields.slice(1, 3)};
         const status = {textContent: ""};
         const reset = {addEventListener: (_, listener) => { reset.click = listener; }};
         const form = {
@@ -133,13 +135,18 @@ test("expanded field preferences are isolated per view and account and can be re
     assert.equal(hardware.group.hidden, true);
     assert.deepEqual(make("objects.jens").visible(), ["location"]);
     assert.deepEqual(make("software.jens").visible(), ["identifier", "description"]);
-    assert.deepEqual(make("objects.other").visible(), ["location", "identifier", "description"]);
+    assert.deepEqual(make("objects.other").visible(), ["location", "identifier", "description", "custom-property", "copies"]);
     assert.deepEqual(make("objects.bad", {getItem: () => '["unsupported"]'}).visible(),
-                     ["location", "identifier", "description"]);
+                     ["location", "identifier", "description", "custom-property", "copies"]);
     hardware.set([]);
     assert.deepEqual(make("objects.jens").visible(), []);
     hardware.reset.click();
-    assert.deepEqual(make("objects.jens").visible(), ["location", "identifier", "description"]);
+    assert.deepEqual(make("objects.jens").visible(), ["location", "identifier", "description", "custom-property", "copies"]);
+    saved.set("simpleoffice.record-table.fields.v1.objects.migrated", '["identifier"]');
+    assert.deepEqual(make("objects.migrated").visible(), ["identifier", "custom-property", "copies"]);
+    const migrated = make("objects.migrated");
+    migrated.set(["identifier", "custom-property"]);
+    assert.deepEqual(make("objects.migrated").visible(), ["identifier", "custom-property"]);
     const blocked = () => { throw new Error("blocked"); };
     const ephemeral = make("software.jens", {getItem: blocked, setItem: blocked});
     ephemeral.set(["identifier"]);
