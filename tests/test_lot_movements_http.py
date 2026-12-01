@@ -133,6 +133,8 @@ class LotMovementsHttpTests(PublicHttpTestCase):
             mode, target = ("einlagern", shelf) if i % 2 == 0 else ("entnehmen", "")
             self.assertEqual(200, self.client.post("/library/scan", json={
                 "code": box, "mode": mode, "target": target}, headers=headers).status_code)
+        self.assertEqual(200, self.client.post("/library/scan", json={
+            "code": scrap, "mode": "einlagern", "target": shelf}, headers=headers).status_code)
         before = library._read()
         normal = self.client.get(self.endpoint, query_string={"lot": pallet})
         page = BeautifulSoup(normal.data, "html.parser")
@@ -146,9 +148,25 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         self.assertNotIn("Unabhängiges Los", page.text)
         older = page.find("a", string="Ältere Ereignisse")["href"].split("#", 1)[0]
         second = BeautifulSoup(self.client.get(older).data, "html.parser").select_one("#lot-chain-timeline")
-        self.assertEqual(2, len(second.select("tbody tr")))
+        self.assertEqual(3, len(second.select("tbody tr")))
         self.assertIn("Wareneingang", second.text)
         self.assertIn("Teilung", second.text)
+
+        child_response = self.client.get(self.endpoint, query_string={"lot": box, "timeline": 1})
+        self.assertIn("no-store", child_response.headers["Cache-Control"])
+        child = BeautifulSoup(child_response.data, "html.parser").select_one("#lot-chain-timeline")
+        self.assertIn("Ursprung Palette", child.text)
+        self.assertIn("Schrott", child.text)
+        self.assertNotIn("Unabhängiges Los", child.text)
+        self.assertEqual([row["data-event"] for row in page.select("tbody tr")],
+                         [row["data-event"] for row in child.select("tbody tr")])
+        child_older = child.find("a", string="Ältere Ereignisse")["href"].split("#", 1)[0]
+        child_previous = BeautifulSoup(self.client.get(child_older).data, "html.parser").select_one("#lot-chain-timeline")
+        self.assertEqual([row["data-event"] for row in second.select("tbody tr")],
+                         [row["data-event"] for row in child_previous.select("tbody tr")])
+        self.assertIn("Wareneingang", child_previous.text)
+        ledger = LotMovementLog(library)
+        self.assertEqual(40_000, ledger.describe(box, timeline_page=1)["balance"]["on_hand"])
         self.assertEqual(before, library._read())
 
     def test_receipt_reconciliation_separates_supplier_and_warehouse_variance(self):

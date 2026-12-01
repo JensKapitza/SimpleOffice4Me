@@ -79,7 +79,9 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200):
             found = LotMovementLog(_store()).describe(lot_id, timeline_page=timeline_page)
             if found["timeline"]:
                 objects_store = _objects()
-                for related in {row["lot_id"] for row in found["timeline"]["rows"]}:
+                visible_lots = {row["lot_id"] for row in found["timeline"]["rows"]}
+                visible_lots.add(found["timeline"]["root_id"])
+                for related in visible_lots:
                     try:
                         item = objects_store.object(related)
                     except ValueError:

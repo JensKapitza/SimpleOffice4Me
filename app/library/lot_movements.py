@@ -376,7 +376,12 @@ class LotMovementLog:
         ))
 
     @staticmethod
-    def _timeline(ledger, family, creation, page):
+    def _timeline(ledger, selected, upstream, creation, page):
+        # A confirmed split creates previously unused lots, so a lot has one receipt root.
+        root = next((key for key in upstream
+                     if ledger["events"][ledger["lots"][key]["created_by_event"]]["kind"] == "receipt"),
+                    selected)
+        family = (root, *related_lots(ledger["edges"], root))
         scope = set(family)
         rows = []
         for event in ledger["events"].values():
@@ -396,7 +401,7 @@ class LotMovementLog:
             if kind == "location-assignment":
                 item["location"] = {"from": event.get("from"), "to": event.get("to")}
             visible.append(item)
-        return {"rows": visible, "page": page, "last_page": last_page, "count": len(rows)}
+        return {"rows": visible, "page": page, "last_page": last_page, "count": len(rows), "root_id": root}
 
     def describe(self, lot_id, *, timeline_page=None):
         """One lot and its immutable creation evidence, without inventory fields."""
@@ -416,6 +421,7 @@ class LotMovementLog:
         on_hand = [leaf["mass"] for leaf in leaves if not leaf.get("handoff_id")]
         transferred = [ledger["events"][leaf["handoff_id"]]["mass"] for leaf in leaves if leaf.get("handoff_id")]
         creation = ledger["events"][row["created_by_event"]]
+        upstream = related_lots(ledger["edges"], lot_id, upstream=True)
         reconciliation = None
         if creation["kind"] == "receipt":
             reconciliation = asdict(handling_variance(_make_mass(creation["mass"]),
@@ -423,7 +429,7 @@ class LotMovementLog:
             reconciliation["tolerance_percent"] = DEFAULT_TOLERANCE_BASIS_POINTS // 100
         return {
             "reconciliation": reconciliation,
-            "timeline": self._timeline(ledger, family, creation, timeline_page) if timeline_page else None,
+            "timeline": self._timeline(ledger, lot_id, upstream, creation, timeline_page) if timeline_page else None,
             "handoff": ledger["events"].get(row.get("handoff_id")),
             "returns": [
                 {"record": ledger["events"][ref],
@@ -439,7 +445,7 @@ class LotMovementLog:
             "assigned_location": _assignment_location(state, state.get("assignments", {}).get(lot_id)),
             "recycling_receipt": ledger["events"].get(row.get("recycling_receipt_id")),
             "location_events": [ledger["events"][ref] for ref in row.get("location_event_ids", [])],
-            "upstream": related_lots(ledger["edges"], lot_id, upstream=True),
+            "upstream": upstream,
             "downstream": related_lots(ledger["edges"], lot_id),
         }
 

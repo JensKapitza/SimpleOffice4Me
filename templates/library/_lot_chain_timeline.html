@@ -1,6 +1,12 @@
 <section id="lot-chain-timeline" class="border rounded p-3 mb-3" aria-labelledby="lot-timeline-title">
   <h3 id="lot-timeline-title" class="h6">Ereigniskette mit Teillosen</h3>
-  <p>{{ found.timeline.count }} Ereignisse · neueste zuerst · Zeiten in UTC. Bei einem Teillos steht die ursprüngliche Teilung mit in der Kette.</p>
+  {% set root = timeline_names.get(found.timeline.root_id) %}
+  <p>Die Kette beginnt beim Wareneingang und umfasst alle daraus entstandenen Teillose.
+    {% if root and found.timeline.root_id != lot_id %}
+      Ursprung: <a href="{{ url_for('library.lot_movements', lot=found.timeline.root_id, timeline=1, _anchor='lot-chain-timeline') }}">{{ root.name }}</a> · {{ root.number }}.
+    {% endif %}
+  </p>
+  <p>{{ found.timeline.count }} Ereignisse · neueste zuerst · Zeiten in UTC.</p>
   <div class="table-responsive">
     <table class="table table-sm">
       <caption class="visually-hidden">Zeitpunkt, Los, Vorgang und ausführende Person</caption>
