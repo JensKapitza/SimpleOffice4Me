@@ -30,6 +30,20 @@ class InventoryStationSetupTests(PublicHttpTestCase):
         self.assertFalse(guide.select("form, input, select, script"))
         self.assertIsNone(page.select_one('input[name="image_profile"]'))
 
+    def test_state_report_picker_has_no_upload_form(self):
+        from bs4 import BeautifulSoup
+        response = self.client.get(SETUP)
+        self.assertEqual(200, response.status_code)
+        page = BeautifulSoup(response.data, "html.parser")
+        section = page.select_one("[data-station-status]")
+        field = section.select_one("[data-status-file]")
+        self.assertEqual("file", field["type"])
+        self.assertNotIn("name", field.attrs)
+        self.assertIsNone(field.find_parent("form"))
+        self.assertEqual("polite", section.select_one("[data-status-message]")["aria-live"])
+        self.assertTrue(section.select_one("[data-status-details]").has_attr("hidden"))
+        self.assertIsNotNone(page.select_one('script[src$="/js/inventory_station_status.js"]'))
+
     def test_authenticated_export_matches_the_station_reader(self):
         intake = self.client.get("/inventory/capture/intake")
         self.assertEqual(200, intake.status_code)

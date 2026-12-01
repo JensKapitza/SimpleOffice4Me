@@ -116,6 +116,21 @@ Bindestriche und das ausgegebene Abschlusszeichen. Das Feld speichert oder
 sendet nichts. Es prüft keine tatsächliche QR-Fähigkeit ohne Scan und macht
 keine Aussage über Treiber oder Verbindung am konkreten Pi.
 
+### Startbericht im Browser lesen
+
+Wenn der Mini-Station-Startbericht bereits als Datei vorliegt, wähle unter
+**Mini-Station vorbereiten → Startbericht der Station prüfen** die
+`state.json` aus. Die Seite zeigt das gemeldete Board, das Image-Profil
+und ob die Einrichtungsdatei angenommen wurde. Ein nicht zum Image passendes Board wird entsprechend gekennzeichnet. Die Datei bleibt
+im Browser. Das ist keine Live-Verbindung, kein Beleg eines physischen
+Starts und keine Freigabe für eine Kopplung.
+
+Die Vorschau übernimmt keine Datei von der Station. Der lokale
+Bereitschaftsdienst legt den Bericht unter
+`/run/simpleoffice-scanstation/state.json` ab. Dort kann ihn ein
+lokaler Administrator zu Diagnosezwecken lesen. Nicht stattdessen den
+WLAN-/IP-Status, Zugangsdaten oder `plan.json` verwenden.
+
 ## WLAN und Ethernet beim ersten Start prüfen
 
 Die normale Bereitschaftsprüfung bleibt netzwerkisoliert und verbindet die

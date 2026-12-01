@@ -82,6 +82,32 @@ class InventoryStationSetupBrowserTests(PublicHttpTestCase):
                 scanner_input.fill("BOX-YZ-07")
                 probe.locator("[data-usb-test-compare]").click()
                 expect(scanner_status).to_have_text(probe.get_attribute("data-match"))
+                status_panel = page.locator("[data-station-status]")
+                status_file = status_panel.locator("[data-status-file]")
+                status_message = status_panel.locator("[data-status-message]")
+                state = {
+                    "state": "unpaired", "hardware": "Raspberry Pi Zero 2 W", "arch": "aarch64",
+                    "image_profile": "trixie-arm64", "image_model_match": "target",
+                    "network_join": "not_requested", "local_store": "not_initialized", "setup_plan": "not_provided",
+                }
+
+                def read_report(report):
+                    status_file.set_input_files({
+                        "name": "state.json", "mimeType": "application/json",
+                        "buffer": json.dumps(report).encode(),
+                    })
+
+                page.context.set_offline(True)
+                read_report(state)
+                expect(status_message).to_have_text(status_panel.get_attribute("data-target"))
+                expect(status_panel.locator("[data-status-board]")).to_have_text("Raspberry Pi Zero 2 W")
+                read_report({**state, "hardware": "Raspberry Pi Zero W", "image_model_match": "different"})
+                expect(status_message).to_have_text(status_panel.get_attribute("data-different"))
+                read_report({**state, "hardware": "Raspberry Pi Zero W", "extra": "never-display-this"})
+                expect(status_message).to_have_text(status_panel.get_attribute("data-invalid"))
+                expect(status_panel.locator("[data-status-details]")).to_be_hidden()
+                self.assertNotIn("never-display-this", status_panel.inner_text())
+                page.context.set_offline(False)
                 self.assertEqual([], scanner_posts)
                 form = page.locator('form[action="/inventory/capture/intake/station-setup"]')
                 expect(form).to_be_visible()

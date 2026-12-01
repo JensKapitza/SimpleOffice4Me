@@ -38,6 +38,27 @@
     <button type="submit" class="btn btn-primary align-self-start">{{ 'Download setup file' if en else 'Einrichtungsdatei herunterladen' }}</button>
   </form>
   <p>{{ 'This step does not write to the SD card, connect to Wi-Fi, or pair the station.' if en else 'Dieser Schritt beschreibt keine SD-Karte, verbindet kein WLAN und koppelt keine Station.' }}</p>
+  <section class="card card-body mb-3" data-station-status aria-labelledby="station-status-heading"
+           data-target="{{ 'The reported board matches the image target. This does not verify physical boot or pairing.' if en else 'Das gemeldete Board passt zum Image-Ziel. Das bestätigt weder einen echten Start noch die Kopplung.' }}"
+           data-different="{{ 'The reported board does not match this image. Check the image before continuing.' if en else 'Das gemeldete Board passt nicht zu diesem Image. Prüfe das Image, bevor du fortfährst.' }}"
+           data-match-unknown="{{ 'Board and image could not be matched.' if en else 'Board und Image konnten nicht abgeglichen werden.' }}"
+           data-invalid="{{ 'Unrecognized start report. Select a current state.json file, at most 4 KB.' if en else 'Startbericht nicht erkannt. Wähle eine aktuelle state.json mit höchstens 4 KB.' }}"
+           data-unknown="{{ 'Not confirmed' if en else 'Nicht bestätigt' }}"
+           data-plan-valid="{{ 'Read successfully' if en else 'Erfolgreich gelesen' }}"
+           data-plan-invalid="{{ 'Rejected' if en else 'Zurückgewiesen' }}"
+           data-plan-missing="{{ 'Not supplied' if en else 'Nicht vorhanden' }}">
+    <h2 class="h4" id="station-status-heading">{{ 'Check station start report' if en else 'Startbericht der Station prüfen' }}</h2>
+    <p id="station-status-help">{{ 'If you already have state.json from the station, you can read it here. It stays in this browser: nothing is uploaded, saved, or paired.' if en else 'Wenn du die state.json der Station bereits vorliegen hast, kannst du sie hier lesen. Sie bleibt im Browser. Nichts wird hochgeladen, gespeichert oder gekoppelt.' }}</p>
+    <label class="form-label" for="station-status-file">{{ 'Choose state.json' if en else 'state.json auswählen' }}</label>
+    <input id="station-status-file" class="form-control" type="file" accept=".json,application/json" aria-describedby="station-status-help" data-status-file>
+    <p class="small mt-2 mb-0" role="status" aria-live="polite" data-status-message></p>
+    <dl class="small mt-2 mb-0" data-status-details hidden>
+      <dt>{{ 'Reported board' if en else 'Gemeldetes Board' }}</dt><dd data-status-board></dd>
+      <dt>{{ 'Image profile' if en else 'Image-Profil' }}</dt><dd data-status-image></dd>
+      <dt>{{ 'Setup file' if en else 'Einrichtungsdatei' }}</dt><dd data-status-plan></dd>
+    </dl>
+    <noscript><p>{{ 'Reading a local report requires JavaScript.' if en else 'Zum lokalen Lesen ist JavaScript nötig.' }}</p></noscript>
+  </section>
   <section class="card card-body mt-4" data-usb-scanner-test aria-labelledby="scanner-test-heading"
            data-expected-ean="9780140328721" data-expected-box="BOX-YZ-07"
            data-match="{{ 'Exact match.' if en else 'Stimmt genau überein.' }}"
@@ -66,4 +87,5 @@
   </section>
 </main>
 <script defer src="{{ url_for('static', filename='js/inventory_station_scanner_test.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/inventory_station_status.js') }}"></script>
 {% endblock %}
