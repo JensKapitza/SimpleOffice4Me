@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import datetime, timezone
 
 from app import app
@@ -179,6 +180,33 @@ class AndroidManagedSnapshotTests(fixture.AndroidDeviceSourceTests):
         self.assertEqual(409, self._calendar_page(["default", "secondary"], 25, revision).status_code)
         store.put_event("default", "later.ics", {"uid": "late-fixture", "title": "Updated snapshot", "start": "2026-12-25"}, "owner")
         self.assertEqual(409, self._calendar_page(["default"], 25, revision).status_code)
+
+    def test_selected_same_name_calendars_have_exact_counts_across_pages(self):
+        store = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        for identity in ("work-1", "work-2", "empty"):
+            store.create("Work" if identity != "empty" else "Empty", "owner", calendar_id=identity)
+        store.create("Work", "another-user", calendar_id="private-work")
+        for identity, count in (("work-1", 26), ("work-2", 1), ("private-work", 1)):
+            for idx in range(count):
+                store.put_event(identity, f"entry-{idx}.ics", {
+                    "uid": f"same-{idx}", "title": f"Fixture {idx}", "start": "2027-01-03",
+                }, "another-user" if identity == "private-work" else "owner")
+        selected = ["work-1", "work-2", "empty"]
+        first = self._calendar_page(selected)
+        self.assertEqual(200, first.status_code)
+        self.assertEqual("private, no-store", first.headers["Cache-Control"])
+        first = first.get_json()
+        self.assertEqual(25, first["next_offset"])
+        last = self._calendar_page(selected, 25, first["revision"]).get_json()
+        self.assertIsNone(last["next_offset"])
+        rows = first["rows"] + last["rows"]
+        counts = Counter(row["calendar_id"] for row in rows)
+        self.assertEqual({"work-1": 26, "work-2": 1}, counts)
+        self.assertEqual({"Work"}, {r["calendar_name"] for r in rows})
+        self.assertEqual(27, len({(r["calendar_id"], r["id"]) for r in rows}))
+        self.assertEqual(422, self._calendar_page([*selected, "private-work"]).status_code)
+        self.assertEqual(409, self._calendar_page(selected[:2], 25, first["revision"]).status_code)
+
 
     def test_bulk_birthday_warning_matches_per_contact_hint(self):
         from app.contact_birthdays import birthday_warning_ids

@@ -18,7 +18,9 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
@@ -41,11 +43,11 @@ final class AndroidManagedSync {
     private Prepared pending;
 
     private record Request(String source, String csrf, String userAgent, String cookie,
-                           JSONArray calendarIds, List<String> calendarNames, long generation) {}
+                           JSONArray calendarIds, List<AndroidManagedCalendarSelection.Item> calendarSelection, long generation) {}
     private record Snapshot(String principal, String revision, List<JSONArray> pages) {}
     private record Prepared(Request request, String principal, String revision, long preparedAt,
                             int count, List<AndroidManagedContacts.Contact> contacts,
-                            List<List<AndroidManagedCalendarRows.Event>> calendar) {}
+                            List<List<AndroidManagedCalendarRows.Event>> calendar, String scope) {}
     private static final String CHANGED = "Die Daten oder Freigaben haben sich geändert. Bitte öffne eine neue Vorschau. "
             + "Diese Übertragung hat noch nichts auf Android geschrieben.";
 
@@ -82,7 +84,7 @@ final class AndroidManagedSync {
             String cookie = CookieManager.getInstance().getCookie(AndroidDeviceSourcePreview.PAGE);
             if (cookie == null || cookie.trim().isEmpty()) { message("Bitte erneut anmelden."); return; }
             Request request = new Request(source, csrf, userAgent, cookie, selected,
-                    AndroidManagedCalendarSelection.names(calendars), generation);
+                    calendars, generation);
             prepare(request);
         } catch (org.json.JSONException | IllegalArgumentException invalid) {
             message("Ungültige Kalender-Auswahl.");
@@ -117,6 +119,7 @@ final class AndroidManagedSync {
                 List<AndroidManagedContacts.Contact> contacts = Collections.emptyList();
                 List<List<AndroidManagedCalendarRows.Event>> calendars = Collections.emptyList();
                 int count;
+                String scope;
                 if ("contacts".equals(request.source)) {
                     JSONArray combined = new JSONArray();
                     for (JSONArray page : observed.pages) {
@@ -124,13 +127,19 @@ final class AndroidManagedSync {
                     }
                     contacts = AndroidManagedContacts.prepare(combined);
                     count = contacts.size();
+                    scope = count + " Kontakte";
                 } else {
                     calendars = AndroidManagedCalendarRows.prepare(observed.pages);
                     count = 0;
-                    for (var page : calendars) count += page.size();
+                    Map<String, Integer> counts = new HashMap<>();
+                    for (var page : calendars) {
+                        count += page.size();
+                        for (var event : page) counts.merge(event.calendarId(), 1, Integer::sum);
+                    }
+                    scope = AndroidManagedSyncPreview.calendarScope(request.calendarSelection, counts);
                 }
                 result = new Prepared(request, observed.principal, observed.revision, SystemClock.elapsedRealtime(),
-                                      count, contacts, calendars);
+                                      count, contacts, calendars, scope);
             } catch (SnapshotChanged changed) {
                 error = CHANGED;
             } catch (SnapshotTooLarge tooLarge) {
@@ -154,11 +163,8 @@ final class AndroidManagedSync {
 
     private void showPreview(Prepared preview) {
         message("Vorschau bereit. Prüfe die Auswahl im Dialog.");
-        String scope = "contacts".equals(preview.request.source)
-                ? preview.count + " Kontakte"
-                : AndroidManagedSyncPreview.calendarScope(preview.count, preview.request.calendarNames);
         confirmation = new AlertDialog.Builder(activity).setTitle("Android-Abgleich prüfen")
-                .setMessage(scope + "\n\nDiese Auswahl kann ins eigene SimpleOffice-Konto auf diesem Gerät übernommen werden. "
+                .setMessage(preview.scope + "\n\nDiese Auswahl kann ins eigene SimpleOffice-Konto auf diesem Gerät übernommen werden. "
                         + "Es wurde noch nichts geschrieben. Andere Konten bleiben unverändert.")
                 .setNegativeButton("Abbrechen", (dialog, button) -> previewCanceled())
                 .setPositiveButton("Übernehmen", (dialog, button) -> startOrAsk(preview)).create();

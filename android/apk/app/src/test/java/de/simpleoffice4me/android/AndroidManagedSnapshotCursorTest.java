@@ -3,6 +3,7 @@ package de.simpleoffice4me.android;
 import org.junit.Test;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.*;
 
@@ -51,11 +52,14 @@ public class AndroidManagedSnapshotCursorTest {
 
     @Test public void calendarPreviewNamesTheExactCapturedSelection() {
         var parsed = AndroidManagedCalendarSelection.validate(List.of(
-                new AndroidManagedCalendarSelection.Item("work-1", "Work"),
-                new AndroidManagedCalendarSelection.Item("simpleoffice:birthdays", "Birthdays")));
-        assertEquals(List.of("Work", "Birthdays"), AndroidManagedCalendarSelection.names(parsed));
-        assertEquals("12 Termine/Serienausnahmen in den Kalendern:\n• Work\n• Birthdays",
-                AndroidManagedSyncPreview.calendarScope(12, AndroidManagedCalendarSelection.names(parsed)));
+                new AndroidManagedCalendarSelection.Item("work-1", "Work (work-1)"),
+                new AndroidManagedCalendarSelection.Item("work-2", "Work (work-2)"),
+                new AndroidManagedCalendarSelection.Item("empty", "Empty")));
+        assertEquals("3 Termine/Serienausnahmen in den Kalendern:\n• Work (work-1): 2"
+                        + "\n• Work (work-2): 1\n• Empty: 0 (keine Übertragung)",
+                AndroidManagedSyncPreview.calendarScope(parsed, Map.of("work-1", 2, "work-2", 1)));
+        assertThrows(IllegalArgumentException.class, () -> AndroidManagedSyncPreview.calendarScope(
+                parsed, Map.of("work-1", 1, "unselected", 1)));
     }
 
     @Test public void calendarPreviewRejectsForgedIdsAndSanitizesLabels() {
