@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import os
+import re
 import threading
 import unittest
 
@@ -47,6 +48,12 @@ class InventoryStationSetupBrowserTests(PublicHttpTestCase):
                 page.locator('a[href="/inventory/capture/intake/station-setup"]').click()
                 scanner_posts = []
                 page.on("request", lambda req: scanner_posts.append(req.method) if req.method == "POST" else None)
+                guide = page.locator("details#station-image-help")
+                expect(guide.locator("dd").first).not_to_be_visible()
+                guide.locator("summary").press("Enter")
+                expect(guide.locator("dd").first).to_be_visible()
+                self.assertEqual(["trixie-arm64", "forky-arm64-preview"], guide.locator("code").all_text_contents())
+                expect(guide.locator("dd").last).to_contain_text(re.compile(r"No tested image|kein geprüftes Image"))
                 probe = page.locator("[data-usb-scanner-test]")
                 def verify_visible_label(kind):
                     figure = probe.locator(f'[data-usb-test-label="{kind}"]')

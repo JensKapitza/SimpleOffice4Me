@@ -12,6 +12,24 @@ SETUP = "/inventory/capture/intake/station-setup"
 
 
 class InventoryStationSetupTests(PublicHttpTestCase):
+    def test_image_selection_help_matches_build_profiles_without_modifying_plan_schema(self):
+        from bs4 import BeautifulSoup
+        response = self.client.get(SETUP)
+        self.assertEqual(200, response.status_code)
+        page = BeautifulSoup(response.data, "html.parser")
+        guide = page.select_one("details#station-image-help")
+        self.assertIsNotNone(guide.select_one("summary"))
+        items = guide.select("dt,dd")
+        self.assertEqual("Pi Zero 2 W / Pi 3 B / Pi 3 B+", items[0].get_text(strip=True))
+        self.assertEqual("trixie-arm64", items[1].code.text)
+        self.assertEqual("Pi 5", items[2].get_text(strip=True))
+        self.assertEqual("forky-arm64-preview", items[3].code.text)
+        self.assertIn("Pi 1", items[4].text)
+        self.assertIsNone(items[5].code)
+        self.assertRegex(items[5].text, r"No tested image|kein geprüftes Image")
+        self.assertFalse(guide.select("form, input, select, script"))
+        self.assertIsNone(page.select_one('input[name="image_profile"]'))
+
     def test_authenticated_export_matches_the_station_reader(self):
         intake = self.client.get("/inventory/capture/intake")
         self.assertEqual(200, intake.status_code)

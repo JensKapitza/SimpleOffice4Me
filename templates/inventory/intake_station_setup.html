@@ -6,6 +6,18 @@
   <p><a href="{{ url_for('inventory.mixed_intake') }}">{{ 'Back to capture' if en else 'Zurück zur Erfassung' }}</a></p>
   <h1 class="h2">{{ 'Prepare Mini-Station' if en else 'Mini-Station vorbereiten' }}</h1>
   <p>{{ 'Download the setup file for a native Debian Mini-Station. It contains only the station label and the requested scanner, not Wi-Fi details or pairing credentials.' if en else 'Lade die Einrichtungsdatei für eine Mini-Station mit nativem Debian herunter. Sie enthält nur die Stationskennung und den gewünschten Scanner, keine WLAN- oder Kopplungsdaten.' }}</p>
+  <details class="card card-body mb-3" id="station-image-help">
+    <summary class="fw-semibold">{{ 'Which image belongs to my Pi?' if en else 'Welches Image passt zu meinem Pi?' }}</summary>
+    <dl class="mt-2 mb-2">
+      <dt>Pi Zero 2 W / Pi 3 B / Pi 3 B+</dt>
+      <dd>{{ 'Debian 13 build candidate:' if en else 'Debian-13-Buildkandidat:' }} <code>trixie-arm64</code></dd>
+      <dt>Pi 5</dt>
+      <dd>{{ 'Debian 14 preview, not for production:' if en else 'Debian-14-Vorschau, nicht für den Produktiveinsatz:' }} <code>forky-arm64-preview</code></dd>
+      <dt>{{ 'Original Pi Zero / Zero W / Pi 1' if en else 'Ursprünglicher Pi Zero / Zero W / Pi 1' }}</dt>
+      <dd>{{ 'No tested image in this setup. Do not select either ARM64 build.' if en else 'Hier gibt es kein geprüftes Image. Wähle keinen der beiden ARM64-Builds.' }}</dd>
+    </dl>
+    <p class="small mb-0">{{ 'These are build targets, not verified boots on physical boards. The setup file is separate and does not change the image profile.' if en else 'Das sind Buildziele, keine bestätigten Starts auf echten Geräten. Die Einrichtungsdatei ist separat und ändert das Image-Profil nicht.' }}</p>
+  </details>
   {% if error %}
   <p class="alert alert-danger" role="alert">{{ 'Use a valid station ID and select one scanner option.' if en else 'Gib eine gültige Stationskennung ein und wähle genau eine Scanner-Option.' }}</p>
   {% endif %}
