@@ -14,7 +14,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from app.fritz_lamp_contract import list_bulbs, switch_bulb
-from app.fritz_lamp_tls import DispatchCancelled, GatewayError, GatewaySessionRejected, LampGateway
+from app.fritz_lamp_tls import (
+    DispatchCancelled, GatewayCertificateError, GatewayError, GatewayLoginDenied, GatewaySessionRejected, LampGateway,
+)
 from tests.test_fritz_lamp_contract import BULB, PATH, UID
 
 
@@ -185,12 +187,12 @@ class TestLampTLS(unittest.TestCase):
         self.dial.assert_called_once()
 
     def test_wrong_hostname_never_reaches_http(self):
-        with self.assertRaises(GatewayError):
+        with self.assertRaises(GatewayCertificateError):
             self.client("other.fixture").read_unit(PATH, session=SID, may_dispatch=lambda: True)
         self.assertEqual(self.server.requests, [])
 
     def test_untrusted_certificate_never_reaches_http(self):
-        with self.assertRaises(GatewayError):
+        with self.assertRaises(GatewayCertificateError):
             LampGateway("fritz.fixture", "192.168.13.5").read_unit(PATH, session=SID, may_dispatch=lambda: True)
         self.assertEqual(self.server.requests, [])
 
@@ -229,6 +231,13 @@ class TestLampTLS(unittest.TestCase):
         with self.assertRaises(GatewaySessionRejected):
             self.client().read_unit(PATH, session=SID, may_dispatch=lambda: True)
         self.assertEqual(self.server.requests, [("GET", PATH, None)])
+
+    def test_login_without_smart_home_write_is_rejected(self):
+        self.server.session_reply = self.server.session_reply.replace(b"<Access>2", b"<Access>1")
+        with self.assertRaises(GatewayLoginDenied):
+            self.client().open_session("tester", "1example!", may_dispatch=lambda: True)
+        self.assertEqual(["GET", "POST"], [row[0] for row in self.server.requests])
+        self.assertEqual(self.server.auth, [])
 
     def test_unexpected_login_document_stops_without_posting_credentials(self):
         self.server.challenge_reply = b"<OtherResponse/>"

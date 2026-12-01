@@ -32,6 +32,18 @@ class GatewayError(RuntimeError):
     """A redacted failure suitable for the workflow history."""
 
 
+class GatewayCertificateError(GatewayError):
+    """The configured HTTPS certificate or hostname could not be verified."""
+
+
+class GatewayLoginDenied(GatewayError):
+    """The gateway rejected login or did not return Smart Home write rights."""
+
+
+class GatewayLoginCooldown(GatewayError):
+    """A login is temporarily blocked; this attempt has not logged in."""
+
+
 class GatewaySessionRejected(GatewayError):
     """A cached session was denied; only a later distinct action may log in again."""
 
@@ -103,7 +115,7 @@ class LampGateway:
             raise ValueError("invalid gateway credentials")
         first = _session_xml(self._send("GET", _LOGIN, None, {"Accept": "application/xml"}, may_dispatch))
         if first.findtext("BlockTime") != "0":
-            raise GatewayError("gateway login temporarily unavailable")
+            raise GatewayLoginCooldown("gateway login temporarily unavailable")
         response = _response(first.findtext("Challenge", ""), password)
         payload = urlencode({"username": username, "response": response}).encode("ascii")
         headers = {"Accept": "application/xml", "Content-Type": "application/x-www-form-urlencoded"}
@@ -115,7 +127,7 @@ class LampGateway:
             for name, access in zip(rights[::2], rights[1::2])
         )
         if not _SID.fullmatch(sid) or sid == _ZERO or not home_write:
-            raise GatewayError("gateway login did not grant Smart Home write access")
+            raise GatewayLoginDenied("gateway login did not grant Smart Home write access")
         return sid
 
     @staticmethod
@@ -192,6 +204,8 @@ class LampGateway:
                 if len(data) > max_body:
                     raise GatewayError("gateway response does not match the expected size")
                 return data
+        except ssl.SSLCertVerificationError:
+            raise GatewayCertificateError("gateway TLS verification failed") from None
         except (OSError, http.client.HTTPException, ValueError):
             raise GatewayError("gateway connection or response failed") from None
         finally:

@@ -161,6 +161,58 @@ class LocalLampRouteTests(PublicHttpTestCase):
         self.assertEqual(JobStore(self.root).list(kind="automation.local_copy_lamp"), [])
 
 
+    def test_diagnostics_are_actionable_and_do_not_disclose_router_errors(self):
+        from app.fritz_lamp_tls import GatewayCertificateError, GatewayError, GatewayLoginDenied
+
+        self.assertEqual(303, self._post(**PROFILE).status_code)
+        profile = self._profile()
+        raw = "private socket details must never appear"
+        for error, expected in (
+            (GatewayCertificateError(raw), r"HTTPS.certificate could not be verified|HTTPS-Zertifikat konnte nicht geprüft werden"),
+            (GatewayLoginDenied(raw), r"Check the account and its Smart Home write permission|Prüfe das Konto und das Smart-Home-Schreibrecht"),
+            (GatewayError(raw), r"No usable gateway response|Keine verwendbare Antwort vom Gateway"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                gateway = Mock()
+                gateway.open_session.side_effect = error
+                with (patch("app.workflow_local_lamp.LampGateway", return_value=gateway),
+                      patch("app.workflow_local_lamp._SESSION", ("", "", 0.0))):
+                    self.assertEqual(303, self._post(operation="check", revision=profile.revision).status_code)
+                    page = self.client.get(INDEX)
+                    self.assertRegex(page.get_data(as_text=True), expected)
+                    self.assertIn("no-store", page.headers["Cache-Control"])
+                    self.assertNotIn(raw, page.get_data(as_text=True))
+                    self.assertEqual(303, self._post(operation="check", revision=profile.revision).status_code)
+                    self.assertRegex(self.client.get(INDEX).get_data(as_text=True),
+                                     r"temporarily blocked|vorübergehend gesperrt")
+                gateway.open_session.assert_called_once()
+                gateway.read_unit.assert_not_called()
+                gateway.write_state.assert_not_called()
+        self.assertEqual(profile.revision, self._profile().revision)
+        self.assertFalse(self._profile().enabled)
+        self.assertEqual(JobStore(self.root).list(kind="automation.local_copy_lamp"), [])
+
+    def test_missing_and_offline_lamp_are_not_a_success(self):
+        self.assertEqual(303, self._post(**{**PROFILE, "unit_uid": ""}).status_code)
+        profile = self._profile()
+        with patch("app.workflow_local_lamp.LampGateway") as gateway:
+            self.assertEqual(303, self._post(operation="check", revision=profile.revision).status_code)
+            self.assertRegex(self.client.get(INDEX).get_data(as_text=True), r"Select and save a lamp|Wähle eine Lampe und speichere sie")
+            gateway.assert_not_called()
+        self.assertEqual(303, self._post(**{**PROFILE, "revision": profile.revision}).status_code)
+        profile = self._profile()
+        gateway = Mock()
+        gateway.open_session.return_value = "abcd000000000001"
+        gateway.read_unit.return_value = {"UID": profile.unit_uid, "isConnected": False}
+        with (patch("app.workflow_local_lamp.LampGateway", return_value=gateway),
+              patch("app.workflow_local_lamp._SESSION", ("", "", 0.0))):
+            self.assertEqual(303, self._post(operation="check", revision=profile.revision).status_code)
+            self.assertRegex(self.client.get(INDEX).get_data(as_text=True),
+                             r"The selected lamp is offline|Die gewählte Lampe ist offline")
+        gateway.read_unit.assert_called_once()
+        gateway.write_state.assert_not_called()
+        self.assertFalse(self._profile().enabled)
+
     def test_chooser_is_private_read_only_and_saves_only_a_current_eligible_unit(self):
         self.assertEqual(self._post(**{**PROFILE, "unit_uid": ""}).status_code, 303)
         first = self._profile()

@@ -20,7 +20,10 @@ from .fritz_lamp_attempts import LampAttempts, dispatch_lamp
 from .fritz_lamp_config import LampSettings
 from .fritz_lamp_contract import check_bulb, list_bulbs
 from .fritz_lamp_job import KIND, eligibility, enqueue_copy_lamp
-from .fritz_lamp_tls import DispatchCancelled, GatewayError, GatewaySessionRejected, LampGateway
+from .fritz_lamp_tls import (
+    DispatchCancelled, GatewayCertificateError, GatewayError, GatewayLoginCooldown, GatewayLoginDenied,
+    GatewaySessionRejected, LampGateway,
+)
 from .security_controls import unprotect_value
 from .v3_activity import ActivityStore
 from .v3_capabilities import enabled
@@ -105,7 +108,7 @@ def _use_session(profile, gateway, gate):
         if revision == profile.revision and now < until:
             if sid:
                 return sid
-            raise GatewayError("gateway login cooldown")
+            raise GatewayLoginCooldown("gateway login cooldown")
         try:
             sid = gateway.open_session(profile.username, profile.password, may_dispatch=gate)
         except DispatchCancelled:
@@ -222,15 +225,26 @@ def _setup_transport(profile, gate):
 
 
 def check_connection(root, principal, account_id, revision):
-    """Explicit setup check: authenticate and read one selected bulb, never switch."""
+    """Return a short setup status; never switch or expose transport details."""
     try:
         profile, gate = _setup_access(root, principal, account_id, revision)
         if not profile.unit_uid:
-            return False
+            return "select_lamp"
         transport, sid = _setup_transport(profile, gate)
-        return check_bulb(profile.unit_uid, lambda path: transport.read_unit(path, session=sid, may_dispatch=gate)) and gate()
+        detected = check_bulb(profile.unit_uid, lambda path: transport.read_unit(path, session=sid, may_dispatch=gate))
+        if not gate():
+            return "settings_changed"
+        return "ready" if detected else "lamp_unavailable"
+    except DispatchCancelled:
+        return "settings_changed"
+    except GatewayCertificateError:
+        return "certificate"
+    except (GatewayLoginDenied, GatewaySessionRejected):
+        return "account"
+    except GatewayLoginCooldown:
+        return "cooldown"
     except (GatewayError, OSError, ValueError):
-        return False
+        return "connection"
 
 
 def discover_bulbs(root, principal, account_id, revision):

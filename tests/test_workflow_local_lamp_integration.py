@@ -129,7 +129,7 @@ class CopyLampBridgeTests(TestCase):
     def test_setup_check_reads_bulb_with_rule_paused_and_never_switches(self):
         current = replace(self.source.load.return_value, enabled=False)
         self.source.load.return_value = current
-        self.assertTrue(lamp.check_connection(self.root, "alice", 12, current.revision))
+        self.assertEqual("ready", lamp.check_connection(self.root, "alice", 12, current.revision))
         self.router.open_session.assert_called_once()
         self.router.read_unit.assert_called_once()
         self.router.write_state.assert_not_called()
@@ -137,8 +137,8 @@ class CopyLampBridgeTests(TestCase):
 
     def test_setup_check_denies_wrong_owner_and_stale_revision_without_contact(self):
         current = self.source.load.return_value
-        self.assertFalse(lamp.check_connection(self.root, "alice", 12, "other"))
-        self.assertFalse(lamp.check_connection(self.root, "bob", 13, current.revision))
+        self.assertEqual("settings_changed", lamp.check_connection(self.root, "alice", 12, "other"))
+        self.assertEqual("settings_changed", lamp.check_connection(self.root, "bob", 13, current.revision))
         self.router.open_session.assert_not_called()
         self.router.read_unit.assert_not_called()
 

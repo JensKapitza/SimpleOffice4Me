@@ -31,6 +31,28 @@ from .v3_copy_notices import (
 bp = Blueprint("v3_automation", __name__, url_prefix="/automation-v3")
 
 
+def _lamp_check_message(status):
+    notes = {
+        "ready": ("Connection and bulb detected. The bulb was not switched.",
+                  "Verbindung und Lampe erkannt. Die Lampe wurde nicht geschaltet."),
+        "select_lamp": ("Select and save a lamp before checking the connection.",
+                        "Wähle eine Lampe und speichere sie, bevor du die Verbindung prüfst."),
+        "settings_changed": ("Reload the page and check the saved lamp settings again.",
+                             "Lade die Seite neu und prüfe die gespeicherten Lampeneinstellungen erneut."),
+        "certificate": ("The HTTPS certificate could not be verified. Check the certificate name and trusted CA.",
+                        "Das HTTPS-Zertifikat konnte nicht geprüft werden. Prüfe Zertifikatsnamen und vertrauenswürdige CA."),
+        "account": ("Gateway access denied. Check the account and its Smart Home write permission.",
+                    "Das Gateway hat den Zugriff abgelehnt. Prüfe das Konto und das Smart-Home-Schreibrecht."),
+        "cooldown": ("Gateway login is temporarily blocked. Wait, then check again.",
+                     "Die Gateway-Anmeldung ist vorübergehend gesperrt. Warte kurz und prüfe erneut."),
+        "lamp_unavailable": ("The selected lamp is offline or does not support switching. Check the saved lamp.",
+                             "Die gewählte Lampe ist offline oder nicht schaltbar. Prüfe die gespeicherte Auswahl."),
+        "connection": ("No usable gateway response. Check its local IP address and Smart Home REST support.",
+                       "Keine verwendbare Antwort vom Gateway. Prüfe lokale IP-Adresse und Smart-Home-REST-Unterstützung."),
+    }
+    return notes.get(status, notes["connection"])[0 if g.language == "en" else 1]
+
+
 @bp.app_context_processor
 def _automation_navigation():
     user = getattr(g, "user", None)
@@ -359,13 +381,8 @@ def local_lamp_settings():
             flash("Lamp selected. The rule is still paused." if g.language == "en"
                   else "Lampe ausgewählt. Die Regel bleibt pausiert.")
         elif operation == "check":
-            ok = local_lamp.check_connection(root, g.user["username"], g.user["id"], expected)
-            if ok:
-                flash("Connection and bulb detected. The bulb was not switched." if g.language == "en"
-                      else "Verbindung und Lampe erkannt. Die Lampe wurde nicht geschaltet.")
-            else:
-                flash("Connection failed. Check the certificate, account and bulb ID." if g.language == "en"
-                      else "Verbindung fehlgeschlagen. Prüfe Zertifikat, Konto und Lampenkennung.")
+            status = local_lamp.check_connection(root, g.user["username"], g.user["id"], expected)
+            flash(_lamp_check_message(status))
         else:
             current.set_enabled(operation == "arm", expected_revision=expected)
     except PermissionError:
