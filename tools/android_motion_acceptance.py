@@ -176,8 +176,12 @@ def verify_save(page, lab, channel):
     with page.expect_response(lambda r: r.url == PAGE and r.request.method == "POST") as submitted:
         save.click()
     assert submitted.value.status == 303, "The explicit Save did not complete"
-    page.wait_for_url(f"{ORIGIN}/datalogger/channels/{channel}")
-    page.reload(wait_until="domcontentloaded")
+    # The save sets a flash in Flask's signed session; the ordinary redirect
+    # consumes it and may set the session cookie again. Complete that real
+    # navigation before starting another capture. A competing reload can
+    # otherwise advance the cookie while the native guard checks it.
+    page.wait_for_url(f"{ORIGIN}/datalogger/channels/{channel}", wait_until="load")
+    expect(page.get_by_text("Bewegungsmesswert gespeichert.", exact=True)).to_be_visible()
     verify_saved_sample(page, lab, channel, magnitude)
     return magnitude
 
