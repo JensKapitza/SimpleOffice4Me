@@ -111,6 +111,14 @@ ausgetauscht.
    mpremote connect PORT reset
    ```
 
+   Beim Start warten beide Rollen auf WLAN samt IP-Adresse. Nach 20 Sekunden
+   erscheint ein Hinweis am seriellen Gerät. Eine noch laufende Verbindung
+   erhält bis zu 60 Sekunden; danach startet ein neuer Versuch. Fehlgeschlagene
+   Versuche werden frühestens nach 20 Sekunden wiederholt. Sobald der Router
+   wieder bereit ist, ist dafür kein Neustart des Pico nötig. SSID und Passwort
+   werden nicht ausgegeben. Ein fest konfiguriertes Ethernet-`BIND_IP` wartet
+   nicht auf WLAN. Das betrifft den Start, nicht einen späteren IP-Wechsel.
+
 4. Vom SimpleOffice-Rechner aus `curl http://GATEWAY_IP:8080/status` prüfen.
    Unter **Datenlogger → Worker-Einstellungen** nur die Gateway-IP zusätzlich
    freigeben und den vorhandenen Datenlogger-Worker aktiv halten. Bei Docker

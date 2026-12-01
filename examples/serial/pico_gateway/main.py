@@ -16,13 +16,37 @@ def lan_ip():
         station_if = network.STA_IF
     wlan = network.WLAN(station_if)
     wlan.active(True)
-    wlan.connect(cfg.WIFI_SSID, cfg.WIFI_PASSWORD)
-    started = now_ms()
-    while not wlan.isconnected():
-        if elapsed_ms(started) >= 20000:
-            raise RuntimeError("No WLAN: check SSID/password and the 2.4 GHz network")
-        time.sleep(0.25)
-    return wlan.ifconfig()[0]
+    return wait_for_wlan(wlan, network.STAT_CONNECTING)
+
+
+def wait_for_wlan(wlan, connecting_status):
+    restart_stalled = False
+    while True:
+        started = now_ms()
+        try:
+            if restart_stalled:
+                wlan.disconnect()
+            wlan.connect(cfg.WIFI_SSID, cfg.WIFI_PASSWORD)
+        except OSError:
+            # Port errors can contain network details; report only the stage.
+            print("WLAN driver could not start a connection; retrying in 20 s")
+            time.sleep(20)
+            continue
+
+        while not wlan.isconnected() and elapsed_ms(started) < 20000:
+            time.sleep(0.25)
+        if wlan.isconnected():
+            return wlan.ifconfig()[0]
+
+        print("Still waiting for WLAN; check the 2.4 GHz network and configuration")
+        # A live attempt may be waiting for DHCP after association; let it finish.
+        while wlan.status() == connecting_status and elapsed_ms(started) < 60000:
+            if wlan.isconnected():
+                return wlan.ifconfig()[0]
+            time.sleep(0.25)
+        if wlan.isconnected():
+            return wlan.ifconfig()[0]
+        restart_stalled = wlan.status() == connecting_status
 
 
 def measuring_function():
