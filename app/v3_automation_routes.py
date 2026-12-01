@@ -131,6 +131,7 @@ def _notice_inbox(actor, *, strict=False):
 
 
 def _render_index(actor: str, *, preview=None, peer_preview=None, lamp_discovery=None):
+    root = current_app.config["DOCUMENT_ROOT"]
     store = _store()
     rules = store.list(actor)
     manual_check_rule_ids = (
@@ -145,7 +146,7 @@ def _render_index(actor: str, *, preview=None, peer_preview=None, lamp_discovery
         for source, event in (("browser", COPY_EVENT), ("job", JOB_EVENT_NAME))
     }
     try:
-        peer_receipts = peer_jobs.receipts(current_app.config["DOCUMENT_ROOT"], actor, store, rules)
+        peer_receipts = peer_jobs.receipts(root, actor, store, rules)
     except (OSError, sqlite3.Error, ValueError) as exc:
         current_app.logger.warning("Could not read copy delivery receipts: %s", type(exc).__name__)
         peer_receipts = None

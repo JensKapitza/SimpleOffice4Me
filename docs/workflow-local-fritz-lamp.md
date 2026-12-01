@@ -21,4 +21,3 @@ Die Frist begrenzt den Start der Aktion, nicht die Leuchtdauer. Ein automatische
 ## Verlauf nach Änderung einer Regel
 
 Jeder neue Versuch speichert, ob die freigegebene Regel ein- oder ausschalten wollte. Der Verlauf zeigt die ursprüngliche Auslösezeit und Frist mit gespeicherter Absenderzeitzone. Ältere Aufträge ohne Aufzeichnung werden nicht als Ein- oder Ausschalten geraten. Aufträge einer inzwischen geänderten Regel werden als blockiert gezeigt. „Vom Gateway angenommen“ bedeutet keine Bestätigung des physischen Zustands.
-
