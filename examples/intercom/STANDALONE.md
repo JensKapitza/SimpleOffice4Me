@@ -138,3 +138,26 @@ python3 examples/intercom/send_door_ring.py ring --config /pfad/zur/tuer.toml
 
 `init` nur einmal für eine neue Kopplung ausführen. Beim Wiederholen eines
 ausstehenden Rufs `retry` statt `ring` verwenden. Die App muss nicht laufen.
+
+### Etagenempfänger nach Neustart starten
+
+Die [systemd-Benutzereinheit](simpleoffice-intercom-floor.service) ist
+optional. Sie startet nur den bereits eingerichteten Etagenempfänger,
+nie den Türsender oder einen ausstehenden Ruf. Kein Root-Dienst.
+Lege die Python-Module des Prüfstands unter
+`~/.local/share/simpleoffice-intercom/`, die private Konfiguration unter
+`~/.config/simpleoffice-intercom/floor.toml` und die Einheit unter
+`~/.config/systemd/user/simpleoffice-intercom-floor.service` ab. Verwende
+absolute Zertifikats- und Zustandsverzeichnis-Pfade oder solche relativ zur
+Konfigurationsdatei. Prüfe den Start zunächst unter dem Stationskonto mit
+`systemctl --user daemon-reload` und erst dann
+`systemctl --user enable --now simpleoffice-intercom-floor.service`.
+
+Für Start ohne Desktop-Anmeldung muss der Benutzer-Dienstmanager bereits
+beim Boot starten. Auf einem dafür vorgesehenen Debian-Gerät kann der
+Betreiber das für genau das Stationskonto mit `loginctl enable-linger`
+freigeben. Die Einheit installiert keine Komponenten, erzeugt keine
+Zertifikate und ändert keine Audiorechte. Kontrolliere im Journal, dass
+„Station bereit.“ erscheint. Nach einem laufenden Prozess allein ist der
+Port noch nicht als bereit bestätigt. Der Start über systemd mit echtem
+Pi und USB-Audio wurde nicht getestet.

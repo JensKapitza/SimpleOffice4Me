@@ -4,10 +4,12 @@ from ipaddress import IPv4Address, IPv4Network
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import sqlite3
 import ssl
 import sys
+from threading import Event
 import time
 
 from alsa_chime import AlsaChime
@@ -107,8 +109,10 @@ def main():
             chime = StandaloneChime(RingLedger(state / "ring-ledger.sqlite3"), audio)
             try:
                 receiver = StationReceiver(scope, [(args.door_fingerprint, binding)], chime)
+                stopped = Event()
+                signal.signal(signal.SIGTERM, lambda *_: stopped.set())
                 print("Station bereit.", flush=True)
-                serve(listener, context, receiver, lambda: False)
+                serve(listener, context, receiver, stopped.is_set)
             finally:
                 chime.close()
     except KeyboardInterrupt:

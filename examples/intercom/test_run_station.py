@@ -76,7 +76,7 @@ class RunStationTest(unittest.TestCase):
                 self.assertEqual(0, send("ring").returncode)
             finally:
                 process.terminate()
-                process.wait(timeout=5)
+                self.assertEqual(0, process.wait(timeout=5))
 
     def test_real_process_accepts_and_deduplicates_an_authenticated_ring_after_restart(self):
         tmp = tempfile.TemporaryDirectory()
@@ -112,4 +112,4 @@ class RunStationTest(unittest.TestCase):
                         self.assertEqual(first, response)
                 finally:
                     process.terminate()
-                    process.wait(timeout=5)
+                    self.assertEqual(0, process.wait(timeout=5))
