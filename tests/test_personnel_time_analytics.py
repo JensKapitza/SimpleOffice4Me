@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import os
 import tempfile
@@ -54,8 +56,9 @@ class PersonnelTimeAnalyticsTest(unittest.TestCase):
         with app.app_context():
             return int(database.get_db().execute("SELECT id FROM employee WHERE contact_id=?", (contact["contact_id"],)).fetchone()[0])
 
-    def _insert_day(self, employee_id, start_hour=8, end_hour=16, *, end_minute=0, source_kind="local", source_peer=""):
-        shown = personnel._local_now().date()
+    def _insert_day(self, employee_id, start_hour=8, end_hour=16, *, end_minute=0, source_kind="local", source_peer="",
+                    shown=None):
+        shown = shown or personnel._local_now().date()
         zone = personnel._personnel_timezone()
         start = datetime.combine(shown, datetime.min.time(), zone).replace(hour=start_hour).astimezone(timezone.utc).isoformat(timespec="seconds")
         end = datetime.combine(shown, datetime.min.time(), zone).replace(hour=end_hour, minute=end_minute).astimezone(timezone.utc).isoformat(timespec="seconds")
@@ -150,6 +153,56 @@ class PersonnelTimeAnalyticsTest(unittest.TestCase):
         self.assertEqual(302, approved.status_code)
         viewer.post("/auth/login", data=credentials)
         self.assertEqual(403, viewer.get(path, query_string=filters).status_code)
+
+    def test_schedule_edit_recalculates_past_report_without_rebooking(self):
+        from bs4 import BeautifulSoup
+
+        source = personnel._local_now().date() - timedelta(days=4)
+        shown = self._insert_day(self.employee_id, shown=source)
+        settings = f"/personnel/employees/{self.employee_id}/settings"
+        analytics = "/personnel/time-admin/analytics"
+        filters = {"period": "custom", "start": shown.isoformat(), "end": shown.isoformat()}
+        weekday = str(shown.weekday())
+        self.assertEqual(302, self.client.post(settings, data={f"hours_{weekday}": "8"}).status_code)
+        with app.app_context():
+            staff = database.get_db()
+            schedule = json.loads(staff.execute("SELECT schedule_json FROM employee WHERE id=?",
+                                                (self.employee_id,)).fetchone()[0])
+            personnel._update_flex_day(self.employee_id, shown, schedule)
+            staff.commit()
+
+        def report(expected_target, expected_balance, target_csv, balance_csv, target_html, balance_html):
+            overview = self.client.get(analytics, query_string=filters)
+            self.assertEqual(200, overview.status_code)
+            html = BeautifulSoup(overview.data, "html.parser")
+            export = html.select_one('a[aria-describedby="personnel-schedule-basis"]')
+            self.assertIn("payroll.csv", export["href"])
+            self.assertIn(shown.isoformat(), export["href"])
+            self.assertTrue(html.select_one("#personnel-schedule-basis").get_text(strip=True))
+            row = html.select_one(f'[data-team-employee="{self.employee_id}"]')
+            values = [cell.get_text(strip=True) for cell in row.find_all("td", recursive=False)]
+            self.assertEqual(["8:00 h", target_html, target_html, balance_html], values[:4])
+            daily = self.client.get(f"{analytics}/employees/{self.employee_id}/days.json", query_string=filters)
+            self.assertEqual(200, daily.status_code)
+            [day] = daily.get_json()["days"]
+            self.assertEqual((480, expected_target, expected_balance, 0),
+                             tuple(day[key] for key in ("work", "target", "balance", "flex")))
+            exported = self.client.get(export["href"])
+            self.assertEqual(200, exported.status_code)
+            [line] = list(csv.DictReader(io.StringIO(exported.data.decode("utf-8-sig")), delimiter=";"))
+            self.assertEqual(("8,00", target_csv, balance_csv),
+                             tuple(line[k] for k in ("Ist_Stunden", "Anwesenheits_Soll_Stunden", "Saldo_Stunden")))
+
+        report(480, 0, "8,00", "0,00", "8:00 h", "0:00 h")
+        self.assertEqual(302, self.client.post(settings, data={f"hours_{weekday}": "6"}).status_code)
+        report(360, 120, "6,00", "2,00", "6:00 h", "+2:00 h")
+        with app.app_context():
+            staff = database.get_db()
+            self.assertEqual(2, staff.execute("SELECT COUNT(*) FROM employee_punch WHERE employee_id=?",
+                                              (self.employee_id,)).fetchone()[0])
+            row = staff.execute("SELECT planned_minutes,actual_minutes,balance_minutes FROM employee_flex_day "
+                                "WHERE employee_id=?", (self.employee_id,)).fetchone()
+            self.assertEqual((480, 480, 0), tuple(row))
 
     @unittest.skipUnless(os.getenv("SIMPLEOFFICE_PERSONNEL_BROWSER") == "1", "Chromium personnel gate")
     def test_team_day_fields_are_configurable_in_browser(self):
