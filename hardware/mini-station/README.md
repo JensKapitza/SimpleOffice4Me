@@ -60,7 +60,14 @@ herunter und prüft Prüfsumme und XZ-Datenstrom erneut.
 Der separate Legacy-Job verwendet einen per Digest festgelegten offiziellen
 [Debian-Trixie-Container für armel](https://github.com/docker-library/repo-info/blob/master/repos/debian/remote/trixie.md)
 nur als CI-Testumgebung. Die Paketphase prüft den signierten Debian-Index,
-prüft, ob `linux-image-rpi` für armel geführt wird, und installiert Python.
+lädt das armel-Kernelpaket aus der exakten Abhängigkeit von
+[`linux-image-rpi`](https://packages.debian.org/trixie/armel/linux-image-rpi)
+sowie [`raspi-firmware`](https://packages.debian.org/trixie/raspi-firmware)
+aus Debians Bereich `non-free-firmware`. Sie prüft Kerneldatei, die vier
+Device Trees für Pi 1 B (beide Revisionen), Zero und Zero W sowie die
+benötigten Firmware-Dateien. Paketversionen und SHA-256 stehen im
+Jobprotokoll. Die Bootdateien werden nur im temporären Testcontainer
+entpackt, weder installiert noch als öffentliche Artefakte hochgeladen.
 Danach führt QEMU den bestehenden Bereitschaftsdienst ohne Netzwerk und ohne
 root mit `-cpu arm1176` aus. Geprüft werden Soft-Float ARM EABI5 sowie die
 lokalen Ergebnisse für synthetische Pi-1-/Zero-/Zero-W-Modellnamen.

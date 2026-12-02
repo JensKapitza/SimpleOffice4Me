@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Package-only gate inside the disposable Debian armel build container.
+set -euo pipefail
+
+check_payload() {
+  local files="$1" abi="$2" board dtb compatible entry
+  local dtbs="$files/usr/lib/linux-image-$abi"
+  [[ -s "$files/boot/vmlinuz-$abi" ]]
+  for board in b b-rev2 zero zero-w; do
+    dtb="$dtbs/bcm2835-rpi-$board.dtb"
+    [[ -s "$dtb" ]]
+    compatible="$(fdtget -t s "$dtb" / compatible)"
+    [[ " $compatible " == *" brcm,bcm2835 "* ]]
+  done
+  for entry in bootcode.bin start.elf fixup.dat; do
+    [[ -s "$files/usr/lib/raspi-firmware/$entry" ]]
+  done
+}
+
+[[ $# -eq 0 && "$(dpkg --print-architecture)" == armel ]]
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+# Keep the download sandbox active even though the Docker build runs as root.
+chown _apt -- "$work"
+apt-get download linux-image-rpi
+meta=(linux-image-rpi_*.deb)
+[[ ${#meta[@]} -eq 1 && -f "${meta[0]}" && "$(dpkg-deb -f "${meta[0]}" Architecture)" == armel ]]
+dependency="$(dpkg-deb -f "${meta[0]}" Depends)"
+pattern='^linux-image-([0-9][0-9a-z.+~-]*-rpi) \(= ([0-9][0-9a-z.+:~\-]*)\)$'
+[[ "$dependency" =~ $pattern ]]
+abi="${BASH_REMATCH[1]}"
+version="${BASH_REMATCH[2]}"
+apt-get download "linux-image-$abi=$version" raspi-firmware
+kernel=(linux-image-"${abi}"_*.deb)
+firmware=(raspi-firmware_*.deb)
+[[ ${#kernel[@]} -eq 1 && -f "${kernel[0]}" ]]
+[[ ${#firmware[@]} -eq 1 && -f "${firmware[0]}" ]]
+[[ "$(dpkg-deb -f "${kernel[0]}" Architecture)" == armel ]]
+[[ "$(dpkg-deb -f "${kernel[0]}" Version)" == "$version" ]]
+[[ "$(dpkg-deb -f "${firmware[0]}" Architecture)" == all ]]
+mkdir payload
+dpkg-deb -x "${kernel[0]}" payload
+dpkg-deb -x "${firmware[0]}" payload
+check_payload payload "$abi"
+sha256sum -- "${meta[0]}" "${kernel[0]}" "${firmware[0]}"
+printf 'trixie_armel_boot_packages=pass; kernel=%s; firmware=%s; board_boot=no\n' \
+  "$version" "$(dpkg-deb -f "${firmware[0]}" Version)"
