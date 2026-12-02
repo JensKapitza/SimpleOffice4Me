@@ -155,6 +155,8 @@ echo "scanstation_arm_userspace=pass"
 sudo test -f "$work/root/var/lib/dpkg/status"
 sudo test ! -L "$work/root/var/lib/dpkg/status"
 sudo cat -- "$work/root/var/lib/dpkg/status" | python3 -I "$here/image_wifi_packages.py" > "$work/wifi-packages.json"
+printf 'scanstation_image_wifi_packages='
+cat -- "$work/wifi-packages.json"
 sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
 unmount_image_mount "$work/root"
 sudo losetup -d "$loop"
@@ -171,4 +173,5 @@ xz -T2 -4 --stdout -- "$work/board.img" > "$work/$image_name"
 )
 mkdir -- "$out"
 mv -- "$work/base.json" "$out/debian-base.json"
-mv -- "$work/upstream.txt" "$work/upstream.SHA512SUMS" "$work/SHA256SUMS" "$work/$image_name" "$out/"
+mv -- "$work/upstream.txt" "$work/upstream.SHA512SUMS" "$work/SHA256SUMS" \
+  "$work/wifi-packages.json" "$work/$image_name" "$out/"
