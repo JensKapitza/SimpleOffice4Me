@@ -24,7 +24,7 @@ class StagingTests(unittest.TestCase):
             output = root / "new-overlay"
             stage(SOURCE, output)
             payload = json.loads((output / "simpleoffice-scanstation.manifest.json").read_text())
-            self.assertEqual(4, len(payload["files_sha256"]))
+            self.assertEqual(5, len(payload["files_sha256"]))
             for name, digest in payload["files_sha256"].items():
                 self.assertEqual(digest, hashlib.sha256((output / name).read_bytes()).hexdigest())
             unit = output / "etc/systemd/system/multi-user.target.wants/simpleoffice-scanstation-health.service"

@@ -10,6 +10,7 @@ from station_health import IMAGE_TARGETS
 
 FILES = {
     "station_health.py": "usr/lib/simpleoffice-scanstation/station_health.py",
+    "wifi_capabilities.py": "usr/lib/simpleoffice-scanstation/wifi_capabilities.py",
     "simpleoffice-scanstation-health.service": "usr/lib/systemd/system/simpleoffice-scanstation-health.service",
     "simpleoffice-scanstation-network.service": "usr/lib/systemd/system/simpleoffice-scanstation-network.service",
     "simpleoffice-scanstation-network.timer": "usr/lib/systemd/system/simpleoffice-scanstation-network.timer",

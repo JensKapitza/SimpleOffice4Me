@@ -92,6 +92,8 @@ sudo install -D -m 0644 "$work/overlay/usr/share/simpleoffice-scanstation/image-
   "$work/root/usr/share/simpleoffice-scanstation/image-profile"
 sudo install -D -m 0644 "$work/overlay/usr/lib/simpleoffice-scanstation/station_health.py" \
   "$work/root/usr/lib/simpleoffice-scanstation/station_health.py"
+sudo install -D -m 0644 "$work/overlay/usr/lib/simpleoffice-scanstation/wifi_capabilities.py" \
+  "$work/root/usr/lib/simpleoffice-scanstation/wifi_capabilities.py"
 for unit in simpleoffice-scanstation-health.service simpleoffice-scanstation-network.service simpleoffice-scanstation-network.timer; do
   sudo install -D -m 0644 "$work/overlay/usr/lib/systemd/system/$unit" "$work/root/usr/lib/systemd/system/$unit"
 done

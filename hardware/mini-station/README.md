@@ -277,3 +277,21 @@ Test läuft ohne Root im Prozess und ohne Netzwerk. Das Build-Skript
 entfernt die Testdateien vor dem Packen; der Adapter startet dadurch
 noch nicht als Stationsdienst. Das ist ARM64-Userland auf dem Kernel
 des Build-Rechners, kein Debian-Kernelstart oder Neustart.
+
+### WLAN-Funktionen des konkreten Geräts prüfen
+
+Auf dem gestarteten Debian-Gerät, wenn das Debian-Paket `iw` vorhanden ist:
+
+```bash
+python3 -I /usr/lib/simpleoffice-scanstation/wifi_capabilities.py
+```
+
+Der Befehl liest nur die Fähigkeiten des WLAN-Treibers. Er verbindet kein
+Netz und gibt keine SSIDs, Adressen oder Funkgerätenamen aus. Pro Funkgerät
+meldet `ap_client_channels: 1`, dass der Treiber WLAN-Client und Hotspot
+gleichzeitig auf einem Kanal erlaubt. `null` bedeutet, dass diese Kombination
+nicht nachgewiesen ist, selbst wenn beide Modi einzeln auftauchen.
+`mesh_point_declared` ist die separate Treiberangabe zu 802.11s.
+Fehlt das Programm oder liefert es keine Funkgerätedaten, lautet die
+Diagnose `unavailable`. Eine angezeigte Fähigkeit ersetzt keinen Test
+von Kaskade, Kopplung, Wiederverbindung oder Videoübertragung.
