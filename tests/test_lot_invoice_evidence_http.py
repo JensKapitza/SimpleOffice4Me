@@ -102,6 +102,34 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         self.assertEqual(["190,00 €", "45,00 €"], [cell.text.strip() for cell in page.select("#compare-invoiced td")])
         self.assertEqual(["Offen", "Offen"], [cell.text.strip() for cell in page.select("#compare-evidence td")])
 
+    def test_compare_filters_only_visible_verified_recipients_without_changing_totals(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        lots = [ObjectStore(root).create({"name": "Palette", "type": "item"}, "owner")["object_id"]
+                for _ in range(2)]
+        contacts = ContactStore(root)
+        first = contacts.upsert({"display_name": "Visible first"}, "owner")["contact_id"]
+        second = contacts.upsert({"display_name": "Visible second"}, "owner")["contact_id"]
+        hidden = contacts.upsert({"display_name": "Private recipient"}, "other")["contact_id"]
+        self.invoice(root, first, "FILTER-A", lots[0], buyer="Käufer <A>", net="60.00")
+        self.invoice(root, second, "FILTER-B", lots[0], buyer="Käufer <A>", net="25.00")
+        self.invoice(root, hidden, "FILTER-C", lots[1], buyer="Private recipient", net="90.00")
+        endpoint = "/library/lots/evidence/compare"
+        csrf = self._csrf_headers(self.client, endpoint)
+        for query, ids in (("KÄUFER <A>", {first, second}), (first, {first}),
+                           (hidden, set()), ("Private recipient", set()), ("", {first, second})):
+            with self.subTest(query=query):
+                response = self.client.post(endpoint, headers=csrf, data={"lot": lots, "recipient": query})
+                self.assertEqual(200, response.status_code)
+                self.assertEqual("private, no-store", response.headers["Cache-Control"])
+                page = BeautifulSoup(response.data, "html.parser")
+                self.assertEqual(ids, {e.get_text(strip=True) for e in page.select("#compare-recipients code")})
+                self.assertEqual(not ids, bool(page.select_one("#compare-recipient-empty")))
+                self.assertEqual(["85,00 €", "Offen"],
+                                 [e.get_text(strip=True) for e in page.select("#compare-invoiced td")])
+                self.assertEqual("Private recipient" == query, "Private recipient" in response.get_data(as_text=True))
+                self.assertNotIn("90,00", response.get_data(as_text=True))
+                self.assertEqual(query, page.select_one("#lot-compare-recipient")["value"])
+
     def test_compare_search_keeps_prefilled_object_while_finding_another_outside_the_list(self):
         root = Path(app.config["DOCUMENT_ROOT"])
         objects = ObjectStore(root)

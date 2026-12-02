@@ -37,7 +37,10 @@ class Eur:
         return Eur(self.cents - other.cents)
 
 
-def invoice_comparison_by_recipient(columns: list[list[tuple[str, str, Eur]]]) -> list[tuple[str, str, list[Eur | None]]]:
+_RecipientRow = tuple[str, str, list[Eur | None]]
+
+
+def invoice_comparison_by_recipient(columns: list[list[tuple[str, str, Eur]]]) -> list[_RecipientRow]:
     """Group already verified positions by exact contact and frozen invoice name."""
     grouped = {}
     for column, positions in enumerate(columns):
@@ -51,6 +54,18 @@ def invoice_comparison_by_recipient(columns: list[list[tuple[str, str, Eur]]]) -
             grouped.items(), key=lambda row: (row[0][1].casefold(), row[0][0], row[0][1])
         )
     ]
+
+
+def filter_invoice_recipients(
+    rows: list[_RecipientRow], query: str, *, limit: int = 50,
+) -> tuple[list[_RecipientRow], bool]:
+    """Filter verified grouped rows before applying the display limit."""
+    needle = query.casefold()
+    matches = [
+        row for row in rows
+        if not needle or needle in row[1].casefold() or needle == row[0].casefold()
+    ]
+    return matches[:limit], len(matches) > limit
 
 
 class Component(Enum):

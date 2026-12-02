@@ -33,6 +33,11 @@
       </select>
     </div>
     {% endfor %}
+    <div class="col-12">
+      <label class="form-label" for="lot-compare-recipient">Rechnungsempfänger filtern (optional)</label>
+      <input id="lot-compare-recipient" class="form-control" name="recipient" maxlength="96" value="{{ recipient_filter }}" aria-describedby="lot-compare-recipient-help">
+      <p class="form-text" id="lot-compare-recipient-help">Rechnungsname oder vollständige Kontakt-ID. Filtert nur die Empfängerliste, nicht die Beträge je Objekt.</p>
+    </div>
     <div class="col-12"><button class="btn btn-primary" type="submit" name="action" value="compare">Vergleichen</button></div>
   </form>
   {% if reports %}
@@ -57,13 +62,14 @@
       </tbody>
     </table>
   </div>
-  {% if recipient_rows %}
-  <details class="card card-body mt-3">
+  {% if recipient_rows or recipient_filter %}
+  <details class="card card-body mt-3"{% if recipient_filter %} open{% endif %}>
     <summary class="fw-semibold">Netto fakturiert je Rechnungsempfänger</summary>
     <p class="mt-2">Nur geprüfte Rechnungspositionen vor Korrekturen. Der Name stammt aus der Rechnung. Gleiche Namen bei verschiedenen Kontakten oder unterschiedliche Rechnungsnamen bleiben getrennt. Das sind keine Zahlungen oder Margen.</p>
     {% if recipients_limited %}
-    <p>Hier erscheinen die ersten 50 Empfängerzeilen. Weitere Belege findest du in den Einzelnachweisen der Objekte.</p>
+    <p>Hier erscheinen die ersten 50 passenden Empfängerzeilen. Grenze nach Rechnungsname oder genauer Kontakt-ID ein.</p>
     {% endif %}
+    {% if recipient_rows %}
     <div class="table-responsive">
       <table class="table" id="compare-recipients">
         <caption>Fakturierte Netto-Beträge je Kontakt und Rechnungsname, ohne Summe über Objekte</caption>
@@ -78,6 +84,9 @@
         </tbody>
       </table>
     </div>
+    {% else %}
+    <p id="compare-recipient-empty" role="status">Für diesen Filter sind keine prüfbaren Rechnungspositionen vorhanden.</p>
+    {% endif %}
   </details>
   {% endif %}
   {% endif %}

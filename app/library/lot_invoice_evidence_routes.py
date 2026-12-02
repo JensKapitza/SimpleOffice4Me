@@ -10,7 +10,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from ..auth import login_required
 from ..business_document_generation import invoices
 from ..document_store import DocumentStore
-from ..lot_economics import Eur, invoice_comparison_by_recipient
+from ..lot_economics import Eur, filter_invoice_recipients, invoice_comparison_by_recipient
 from .lot_cost_evidence import LotCostEvidence, RECYCLER_PROCEEDS
 from .lot_economics_routes import _amount
 from .lot_invoice_evidence import lot_invoice_evidence
@@ -115,6 +115,7 @@ def lot_financial_compare():
     actions = request.form.getlist("action") if posted else []
     action = actions[0] if len(actions) == 1 else "compare"
     query = (request.form if posted else request.args).get("q", "")[:96].strip()
+    recipient_filter = request.form.get("recipient", "")[:96].strip() if posted else ""
     selected, selected_rows, reports = [], {}, []
     error = ""
     submitted = request.form.getlist("lot") if posted else request.args.getlist("first")
@@ -155,10 +156,12 @@ def lot_financial_compare():
          if line["status"] == "verified"]
         for report in reports
     ])
+    filtered_recipients, recipients_limited = filter_invoice_recipients(recipient_rows, recipient_filter)
     response = make_response(render_template(
         "library/lot_financial_compare.html", choices=choices.values(), reports=reports,
         query=query, selected=selected, error=error, limited=len(matches) > 60,
-        recipient_rows=recipient_rows[:50], recipients_limited=len(recipient_rows) > 50,
+        recipient_rows=filtered_recipients, recipients_limited=recipients_limited,
+        recipient_filter=recipient_filter,
     ), 400 if error else 200)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"

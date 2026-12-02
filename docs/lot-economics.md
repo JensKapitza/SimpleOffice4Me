@@ -67,3 +67,8 @@ oder geänderte Rechnungsnamen werden nicht vermischt. Eine leere Beleglage
 bleibt „Offen“; eine nachgewiesene Null darf dagegen mit 0,00 € erscheinen.
 Es wird über die Objekte hinweg nicht addiert. Das betrifft weder
 Verwerterabrechnungen noch Zahlungseingänge oder Gewinnmargen.
+
+Der optionale Empfängerfilter durchsucht den historischen Rechnungsnamen
+oder die vollständige Kontakt-ID. Er wirkt vor der Anzeigegrenze von 50
+Zeilen, nur auf sichtbare, geprüfte Empfänger und nicht auf die
+Netto-Rechnungsbeträge je Objekt. Ein leerer Filter stellt die Liste wieder her.

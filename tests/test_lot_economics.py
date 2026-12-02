@@ -17,6 +17,14 @@ def entry(booking_id, component, cents):
 
 
 class LotEconomicsTests(unittest.TestCase):
+    def test_recipient_filter_reaches_rows_outside_default_limit(self):
+        rows = [(f"fixture-{i:02}", f"Käufer {i:02}", [Eur(i), None]) for i in range(53)]
+        self.assertEqual(MODEL.filter_invoice_recipients(rows, ""), (rows[:50], True))
+        self.assertEqual(MODEL.filter_invoice_recipients(rows, "KÄUFER 52"), (rows[-1:], False))
+        self.assertEqual(MODEL.filter_invoice_recipients(rows, "FIXTURE-52"), (rows[-1:], False))
+        self.assertEqual(MODEL.filter_invoice_recipients(rows, "fixture-5"), ([], False))
+
+
     def test_invoice_recipient_comparison_preserves_distinct_ids_and_missing_columns(self):
         result = MODEL.invoice_comparison_by_recipient([
             [("a", "Common", Eur(12000)), ("a", "Common", Eur(1000)), ("b", "Common", Eur(6000))],
