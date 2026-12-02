@@ -1,6 +1,8 @@
-"""Deterministic cold-boot tests; no MicroPython board or WLAN is used."""
+"""Simulated firmware startup/recovery and actual loopback listener tests."""
 import importlib.util
 import sys
+import socket
+import threading
 import types
 import unittest
 from unittest.mock import Mock, patch
@@ -8,8 +10,12 @@ from unittest.mock import Mock, patch
 from examples.serial.pico_gateway import sensor_link
 
 
+class EndFirmwareTest(RuntimeError):
+    pass
+
+
 class PicoGatewayStartupTest(unittest.TestCase):
-    def boot(self, role="node", *, ready=45000, bind="", stalled=False, modern=True, abort=None, first_error=False):
+    def boot(self, role="node", *, ready=45000, bind="", stalled=False, modern=True, abort=None, first_error=False, reconnect=False):
         clock = 0
 
         def sleep(seconds):
@@ -25,8 +31,12 @@ class PicoGatewayStartupTest(unittest.TestCase):
             WIFI_SSID="example", WIFI_PASSWORD="",
         )
         wlan = Mock()
-        wlan.isconnected.side_effect = lambda: ready is not None and clock >= ready
-        wlan.ifconfig.return_value = ("192.168.10.3", "", "", "")
+        wlan.isconnected.side_effect = lambda: (
+            ready is not None and clock >= ready and not (reconnect and 5000 <= clock < 14000)
+        )
+        wlan.ifconfig.side_effect = lambda: (
+            "192.168.10.9" if reconnect and clock >= 18000 else "192.168.10.3", "", "", ""
+        )
         wlan.status.return_value = 1 if stalled else -1
         connects = []
         def connect(_ssid, _password):
@@ -49,11 +59,22 @@ class PicoGatewayStartupTest(unittest.TestCase):
         firmware = importlib.util.module_from_spec(spec)
         listener_calls = []
         diagnostic = Mock()
+        handlers = []
 
-        def listen(ip, port, allowed, handler):
+        def listen(ip, port, allowed, handler, same_binding=None):
+            nonlocal clock
             self.assertEqual((port, allowed), (config.PORT, config.ALLOW_FROM_IP))
             self.assertTrue(callable(handler))
             listener_calls.append((clock, ip))
+            if same_binding is not None:
+                self.assertTrue(same_binding())
+                handlers.append(handler)
+                if reconnect and len(listener_calls) < 3:
+                    clock = 5000 if len(listener_calls) == 1 else 18000
+                    self.assertFalse(same_binding())
+                    return
+                self.assertEqual(len({id(handler) for handler in handlers}), len(handlers))
+                raise EndFirmwareTest("end of startup test")
 
         with patch.dict(sys.modules, {"node_settings": config, "sensor_link": sensor_link, "network": network}):
             spec.loader.exec_module(firmware)
@@ -62,8 +83,8 @@ class PicoGatewayStartupTest(unittest.TestCase):
                   patch.object(firmware, "elapsed_ms", lambda started: clock - started),
                   patch.object(firmware, "serve", listen),
                   patch.object(firmware, "print", diagnostic, create=True)):
-                if abort:
-                    with self.assertRaises(InterruptedError):
+                if abort or not bind:
+                    with self.assertRaises(InterruptedError if abort else EndFirmwareTest):
                         firmware.main()
                 else:
                     firmware.main()
@@ -108,3 +129,46 @@ class PicoGatewayStartupTest(unittest.TestCase):
         self.assertEqual(calls, [(0, "192.168.10.6")])
         self.assertEqual(attempts, [])
         wlan.active.assert_not_called()
+
+    def test_both_roles_rebind_after_link_loss_and_changed_address(self):
+        for role in ("node", "gateway"):
+            with self.subTest(role=role):
+                calls, attempts, wlan, _ = self.boot(role, ready=1000, reconnect=True)
+                self.assertEqual(calls, [(1000, "192.168.10.3"), (14000, "192.168.10.3"), (20000, "192.168.10.9")])
+                self.assertEqual(attempts, [0, 7000])
+                wlan.active.assert_called_once_with(True)
+
+    def test_actual_tcp_listener_closes_after_link_loss_while_idle(self):
+        server = sensor_link.listen("127.0.0.1", 0)
+        address = server.getsockname()
+        link_down = threading.Event()
+        stopped = threading.Event()
+        errors = []
+
+        def run():
+            try:
+                sensor_link.serve(*address, "127.0.0.1",
+                                  sensor_link.sensor_handler("test", lambda: 23),
+                                  lambda: not link_down.is_set())
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                stopped.set()
+
+        with patch.object(sensor_link, "listen", return_value=server):
+            worker = threading.Thread(target=run, daemon=True)
+            worker.start()
+            try:
+                self.assertEqual(23, sensor_link.read_sensor(address, "test"))
+                self.assertFalse(stopped.is_set())
+                link_down.set()
+                self.assertTrue(stopped.wait(3))
+                self.assertEqual([], errors)
+                with socket.socket() as client:
+                    client.settimeout(0.5)
+                    with self.assertRaises(OSError):
+                        client.connect(address)
+            finally:
+                link_down.set()
+                worker.join(3)
+        sensor_link.listen(*address).close()
