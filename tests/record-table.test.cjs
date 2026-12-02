@@ -45,6 +45,15 @@ test("explicit choice survives reopen; individual row does not affect default", 
     assert.ok(realm("objects.fixture", storage).rows.every(row => !row.open));
 });
 
+test("staff contracts and time analysis remember different defaults", () => {
+    const saved = new Map();
+    const storage = {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value)};
+    realm("staff-contracts.fixture", storage).save("detail");
+    assert.ok(realm("staff-contracts.fixture", storage).rows.every(row => row.open));
+    assert.ok(realm("staff-time.fixture", storage).rows.every(row => !row.open));
+    assert.ok(realm("staff-contracts.other", storage).rows.every(row => !row.open));
+});
+
 test("privacy-mode storage failure does not prevent using either mode", () => {
     const blocked = () => {throw new Error("storage blocked");};
     const view = realm("objects.fixture", {getItem: blocked, setItem: blocked});

@@ -106,6 +106,54 @@ class PersonnelTest(unittest.TestCase):
         self.assertEqual(200, team.status_code); self.assertIn(b"Amy Beispiel", team.data)
         self.assertNotIn(b"Diagnose geheim", team.data); self.assertNotIn(b"<td>Krank", team.data)
 
+    def test_hr_contract_details_are_admin_only_and_follow_exact_employee(self):
+        store = ContactStore(Path(self.temp.name) / "docs")
+        for name, email in (("Plan A", "plan-a@example.test"), ("Plan B", "plan-b@example.test")):
+            contact = store.upsert({"display_name": name, "email": email}, "jens")
+            self.assertEqual(302, self.client.post("/personnel/employees", data={"contact_id": contact["contact_id"]}).status_code)
+        with app.app_context():
+            db = database.get_db()
+            db.execute("UPDATE user SET display_name=? WHERE email IN (?, ?)",
+                       ("Alex Beispiel", "plan-a@example.test", "plan-b@example.test"))
+            self.assertEqual(2, db.execute("SELECT COUNT(DISTINCT user_id) FROM employee").fetchone()[0])
+            db.commit()
+        self.client.post("/personnel/employees/1/settings", data={"start_0": "05:45", "hours_0": "7.5"})
+        self.client.post("/personnel/employees/2/settings", data={"start_1": "13:15", "hours_1": "2"})
+        response = self.client.get("/personnel/hr")
+        self.assertEqual(200, response.status_code)
+        text = response.get_data(as_text=True)
+        self.assertIn('data-record-view="staff-contracts.jens"', text)
+        self.assertNotIn('data-record-view="staff-time.jens"', text)
+        first = text.split('data-hr-contract="1"', 1)[1].split("</tr>", 1)[0]
+        second = text.split('data-hr-contract="2"', 1)[1].split("</tr>", 1)[0]
+        self.assertIn("Alex Beispiel", first)
+        self.assertIn("Alex Beispiel", second)
+        self.assertIn("05:45", first)
+        self.assertIn("13:15", second)
+        self.assertNotIn("13:15", first)
+        self.assertNotIn("05:45", second)
+        self.assertIn("Arbeitsfrei", first)
+        self.assertIn("edit_plan=2#employee-plan-2", second)
+        editor = self.client.get("/personnel?edit_plan=2").get_data(as_text=True)
+        self.assertIn('id="employee-plan-1"><summary', editor)
+        self.assertIn('id="employee-plan-2" open><summary', editor)
+
+        self.client.post("/auth/register", data={"username": "plan-approver", "password": "sicheres-passwort"})
+        self.client.post("/auth/login", data={"username": "plan-approver", "password": "sicheres-passwort"})
+        with app.app_context():
+            db = database.get_db()
+            user_id = db.execute("SELECT id FROM user WHERE username='plan-approver'").fetchone()[0]
+            db.execute("UPDATE employee SET user_id=?, can_approve=1 WHERE id=1", (user_id,))
+            db.commit()
+        response = self.client.get("/personnel/hr")
+        self.assertEqual(200, response.status_code)
+        self.assertIn(b"7.5 h", response.data)
+        self.assertNotIn(b"data-hr-plan-day", response.data)
+        self.assertNotIn(b"05:45", response.data)
+        self.assertNotIn(b"13:15", response.data)
+        self.assertNotIn(b"edit_plan", response.data)
+        self.assertEqual(403, self.client.post("/personnel/employees/2/settings", data={"hours_1": "1"}).status_code)
+
     def test_non_hr_user_cannot_open_hr_page(self):
         self.client.post("/auth/register", data={"username":"kollege","password":"sicheres-passwort"})
         self.client.post("/auth/login", data={"username":"kollege","password":"sicheres-passwort"})
