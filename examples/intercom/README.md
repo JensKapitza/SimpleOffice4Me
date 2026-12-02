@@ -10,6 +10,9 @@ cd examples/intercom
 python3 -m unittest discover -v
 ```
 
+Die Linux-CI führt dieselbe Suite im verpflichtenden PR-Regressionstest und
+in den Python-Tests auf Main aus.
+
 Die Tests erzeugen temporäre Zertifikate mit OpenSSL und binden ausschließlich
 synthetische lokale Testverbindungen. Sie prüfen Tasterfreigabe, Etagenbindung,
 Geräteschlüssel, Socket-Weiterleitung und Quittierung, lokale Klingeltöne als

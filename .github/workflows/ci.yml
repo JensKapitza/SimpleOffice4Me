@@ -54,6 +54,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_start_script.py' -v
           python -m unittest discover -s tests -p 'test_android_apk_build_matrix.py' -v
           python -m unittest tests.test_finance_fints_sync_http -v
+      - name: Verify standalone intercom without office, camera or audio hardware
+        run: python -m unittest discover -s examples/intercom -v
       - name: Validate policy and compilation
         run: |
           python tools/check_project_policy.py .
@@ -199,6 +201,9 @@ jobs:
         run: python -m compileall -q app tools
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+
+      - name: Verify standalone intercom without office, camera or audio hardware
+        run: python -m unittest discover -s examples/intercom -v
 
   litellm-operations:
     if: github.event_name != 'pull_request'
