@@ -152,6 +152,9 @@ sudo test "$(sudo stat -c '%a' "$work/root/tmp/simpleoffice-network.json")" = 60
 sudo rm -- "$work/root/tmp/simpleoffice-network.json"
 bash "$here/check_image_event_storage.sh" "$work/root"
 echo "scanstation_arm_userspace=pass"
+sudo test -f "$work/root/var/lib/dpkg/status"
+sudo test ! -L "$work/root/var/lib/dpkg/status"
+sudo cat -- "$work/root/var/lib/dpkg/status" | python3 -I "$here/image_wifi_packages.py" > "$work/wifi-packages.json"
 sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
 unmount_image_mount "$work/root"
 sudo losetup -d "$loop"
@@ -163,7 +166,7 @@ printf 'Debian Cloud base: %s.tar.xz\nBase SHA-512: %s\nOriginal metadata: debia
 xz -T2 -4 --stdout -- "$work/board.img" > "$work/$image_name"
 (
   cd "$work"
-  sha256sum -- "$image_name" > SHA256SUMS
+  sha256sum -- "$image_name" wifi-packages.json > SHA256SUMS
   xz --test -- "$image_name"
 )
 mkdir -- "$out"

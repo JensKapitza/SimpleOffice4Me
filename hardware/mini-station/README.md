@@ -295,3 +295,10 @@ nicht nachgewiesen ist, selbst wenn beide Modi einzeln auftauchen.
 Fehlt das Programm oder liefert es keine Funkgerätedaten, lautet die
 Diagnose `unavailable`. Eine angezeigte Fähigkeit ersetzt keinen Test
 von Kaskade, Kopplung, Wiederverbindung oder Videoübertragung.
+
+Die Build-Downloads führen zusätzlich `wifi-packages.json` mit. Dort stehen
+ausschließlich die installierten Paketversionen von `iw`,
+`firmware-brcm80211` und `raspi-firmware` im Abbild (`null` für nicht
+installiert). `sha256sum --check --strict SHA256SUMS` prüft auch diese Datei.
+Eine Paketversion sagt nicht, welche Funkfirmware auf einer bestimmten
+Platine geladen wird. Für die WLAN-Abnahme beides getrennt notieren.

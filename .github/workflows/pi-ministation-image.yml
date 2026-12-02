@@ -33,7 +33,7 @@ jobs:
           bash -n build_image.sh
           bash -n unmount_image.sh
           bash test_unmount_image.sh
-          python3 -m unittest -v test_stage test_debian_source test_debian_event_storage test_wifi_capabilities
+          python3 -m unittest -v test_stage test_debian_source test_debian_event_storage test_wifi_capabilities test_image_wifi_packages
           python3 portable_codec_fixture.py
       - name: Build image and exercise actual Debian ARM user space
         env:
@@ -92,6 +92,7 @@ jobs:
               test -s debian-base.json
               test -s upstream.SHA512SUMS
               test -s upstream.txt
+              test -s wifi-packages.json
               sha256sum --check --strict SHA256SUMS
               xz --test "simpleoffice-ministation-$profile.img.xz"
             )
