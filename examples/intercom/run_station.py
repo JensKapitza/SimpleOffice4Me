@@ -44,6 +44,7 @@ def open_listener(address, port):
 def server_context(ca, cert, key):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.verify_flags |= ssl.VERIFY_X509_STRICT
     context.verify_mode = ssl.CERT_REQUIRED
     context.load_verify_locations(cafile=ca)
     context.load_cert_chain(certfile=cert, keyfile=key)

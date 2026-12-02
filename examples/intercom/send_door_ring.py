@@ -47,6 +47,7 @@ def exchange(args, frame):
     endpoint = local_endpoint(args.host, args.port)
     context = ssl.create_default_context(cafile=args.ca)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.verify_flags |= ssl.VERIFY_X509_STRICT
     context.load_cert_chain(certfile=args.cert, keyfile=args.key)
     with socket.create_connection(endpoint, timeout=2) as raw:
         with context.wrap_socket(raw, server_hostname=args.server_name) as channel:
