@@ -1,17 +1,31 @@
-# Optionaler ONVIF-Einrichtungsweg
+# Optionaler ONVIF-Test in SimpleOffice4Me
 
-SimpleOffice4Me ist nur eine zusätzliche Einrichtungsoberfläche. Eine bereits
-eingerichtete Türstation muss unabhängig davon klingeln und gegensprechen können.
+Der passwortfreie Kameraplan lässt sich in **Lokale Extras** exportieren.
+Dieser Export kontaktiert kein Gerät. Die eigenständige Klingel funktioniert
+auch ohne diese App oder eine Kamera.
 
-Der erste lokale Entwurf bietet der Administration unter **Lokale Extras** ein
-Formular für Kameraname, private IPv4-Adresse, HTTPS-Port und Stationskennung.
-Der Download ist ein unverbindlicher, versionierter Plan. Er enthält keine
-Passwörter und startet keine Netzwerkanfrage. Er richtet die Kamera noch nicht
-ein und wird von keiner Station automatisch angewendet.
+Der zusätzliche Button **Kamera prüfen und Profile anzeigen** erscheint
+nur für Admins, wenn der Betreiber ein konkretes Gerät in der
+Serverumgebung freigegeben hat:
 
-Nächster Schritt: Die Station prüft und übernimmt den Plan nach Bestätigung.
-Zugangsdaten bleiben in der geschützten Gerätekonfiguration. Die App soll bei
-ausdrücklichem Auftrag die freigegebene Kamera prüfen und das ONVIF-Medienprofil
-auswählen lassen. Kameraausfall und Zugriffsbeschränkung dürfen den Klingelruf
-oder den separaten Audiokanal nicht beeinflussen. Bei mehreren Kameras wird die
-Zuordnung zur jeweiligen Station bzw. Etage explizit bestätigt.
+- `SIMPLEOFFICE_ONVIF_PROBE_IP`: private IPv4-Adresse der eigenen Kamera.
+- `SIMPLEOFFICE_ONVIF_PROBE_PORT`: tatsächlicher HTTPS-Port, Standard 443.
+- `SIMPLEOFFICE_ONVIF_PROBE_TLS_NAME`: optionaler DNS-Name aus dem
+  Gerätezertifikat. Der Name dient zur TLS-Identitätsprüfung und wird
+  nicht neu aufgelöst. Ohne Namen muss die IP im Zertifikat stehen.
+
+Die Kamera muss ein vom lokalen System als vertrauenswürdig anerkanntes
+Zertifikat mit passendem Namen und den Media-1-Dienst unter
+`/onvif/media_service` anbieten. Die App fragt nur nach Medienprofilen,
+nicht nach Bildern oder Aufnahmen. Browserangaben können das Ziel nicht
+ändern. Der Schalter ist standardmäßig aus, scannt keine Netze und sendet
+keine Zugangsdaten. Geräte, die für diesen Test Login verlangen, werden
+entsprechend angezeigt. Ein echter Medienabruf ist nicht Teil dieses
+Prüfstands.
+
+Der Export enthält Kameraname, private IPv4-Adresse, HTTPS-Port und
+Stationskennung. Auf der Station nur nach Vorschau und Bestätigung anwenden.
+Die Profilansicht wählt noch kein Profil aus. Zugangsdaten und die explizite
+Zuordnung mehrerer Kameras zu einer Etage sind separate Schritte. Kameraausfall
+oder fehlende Freigabe dürfen Klingeln und den separaten Audiokanal nicht
+beeinflussen.

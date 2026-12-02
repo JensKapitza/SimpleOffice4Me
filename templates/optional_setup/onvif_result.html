@@ -1,0 +1,23 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main id="main-content" class="container-xl py-4">
+  <a href="{{ url_for('optional_setup.index') }}#onvif">{{ 'Back to camera setup' if en else 'Zurück zur Kameraeinrichtung' }}</a>
+  <h1 class="h2 mt-3">{{ 'ONVIF camera test' if en else 'ONVIF-Kameratest' }}</h1>
+  {% if status == 'ok' %}
+    {% if profiles %}
+      <p>{{ 'The camera returned these media profiles. No image was requested.' if en else 'Die Kamera hat diese Medienprofile gemeldet. Es wurde kein Bild abgerufen.' }}</p>
+      <ul>{% for profile in profiles %}<li>{{ profile.name }}{% if profile.video_encoding %} ({{ profile.video_encoding }}){% endif %}</li>{% endfor %}</ul>
+    {% else %}
+      <p>{{ 'The camera did not report any media profiles.' if en else 'Die Kamera hat keine Medienprofile gemeldet.' }}</p>
+    {% endif %}
+  {% elif status == 'credentials' %}
+    <p>{{ 'The camera requires credentials. This test does not send passwords.' if en else 'Die Kamera verlangt Zugangsdaten. Dieser Test sendet keine Passwörter.' }}</p>
+  {% elif status == 'busy' %}
+    <p>{{ 'Another camera test is already running.' if en else 'Es läuft bereits ein Kameratest.' }}</p>
+  {% else %}
+    <p>{{ 'Camera test failed. Check the address, HTTPS port, certificate and Media 1 support.' if en else 'Kameratest fehlgeschlagen. Prüfe Adresse, HTTPS-Port, Zertifikat und Media-1-Unterstützung.' }}</p>
+  {% endif %}
+</main>
+{% endblock %}

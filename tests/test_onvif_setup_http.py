@@ -72,3 +72,48 @@ class OnvifSetupHttpTest(PublicHttpTestCase):
                 self.assertNotIn("Content-Disposition", response.headers)
                 self.assertNotIn(b"must-not-be-exported", response.data)
         self.assertEqual(415, self.client.post(DOWNLOAD, json=FIXTURE, headers=headers).status_code)
+
+    def test_operator_approved_target_can_be_checked_but_not_replaced(self):
+        import os
+
+        with patch.dict(os.environ, {
+            "SIMPLEOFFICE_ONVIF_PROBE_IP": "192.168.10.11",
+            "SIMPLEOFFICE_ONVIF_PROBE_PORT": "8090",
+            "SIMPLEOFFICE_ONVIF_PROBE_TLS_NAME": "camera.local",
+        }), patch("app.onvif_approved_target.get_profiles", return_value=[
+            {"token": "private-token", "name": "<Testkamera>", "video_encoding": "H264"},
+        ]) as probe:
+            page = BeautifulSoup(self.client.get(SETUP).data, "html.parser")
+            form = page.select_one('form[action="/setup/optional/onvif-probe"]')
+            self.assertIsNotNone(form)
+            self.assertIn("192.168.10.11:8090", form.get_text())
+            fields = {child["name"]: child["value"] for child in form.select("input")}
+            route = form["action"]
+            self.assertEqual(403, self.client.post(route, data={"approved_target": fields["approved_target"]}).status_code)
+            self.assertEqual(400, self.client.post(route, data={**fields, "camera_address": "192.168.10.12"}).status_code)
+            self.assertEqual(400, self.client.post(route, data={**fields, "approved_target": "192.168.10.12:8090:"}).status_code)
+            member = app.test_client()
+            self._register(self.client, "viewer")
+            self._login(member, "viewer")
+            self.assertNotIn(route.encode(), member.get(SETUP).data)
+            self.assertEqual(403, member.post(route, data={**fields, "_csrf_token":
+                                  self._csrf_headers(member, SETUP)["X-CSRF-Token"]}).status_code)
+            probe.assert_not_called()
+            response = self.client.post(route, data=fields)
+            self.assertEqual(200, response.status_code)
+            self.assertEqual("private, no-store", response.headers["Cache-Control"])
+            self.assertIn(b"&lt;Testkamera&gt; (H264)", response.data)
+            self.assertNotIn(b"private-token", response.data)
+            probe.assert_called_once_with("192.168.10.11", 8090, tls_name="camera.local")
+
+    def test_probe_if_not_explicitly_configured_stays_off(self):
+        import os
+
+        route = SETUP + "/onvif-probe"
+        with patch.dict(os.environ, {"SIMPLEOFFICE_ONVIF_PROBE_IP": ""}), \
+                patch("app.onvif_approved_target.get_profiles") as probe:
+            self.assertNotIn(route.encode(), self.client.get(SETUP).data)
+            fields = {"approved_target": "192.168.10.11:8090:",
+                      "_csrf_token": self._csrf_headers(self.client, SETUP)["X-CSRF-Token"]}
+            self.assertEqual(404, self.client.post(route, data=fields).status_code)
+            probe.assert_not_called()
