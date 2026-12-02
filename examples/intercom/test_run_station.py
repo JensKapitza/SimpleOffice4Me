@@ -20,6 +20,55 @@ class RunStationTest(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 open_listener(*args)
 
+    def test_real_sender_keeps_pending_until_paired_floor_is_back(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name)
+        fixtures = EndpointFixtures(home)
+        door_cert, door_key = fixtures.pairs["door"]
+        floor_cert, floor_key = fixtures.pairs["floor"]
+        floor_state = home / "floor-state"
+        floor_state.mkdir(mode=0o700)
+        with socket.socket() as reserve:
+            reserve.bind(("127.0.0.1", 0))
+            port = str(reserve.getsockname()[1])
+
+        def pin(cert):
+            return hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+
+        def send(action):
+            return subprocess.run((
+                sys.executable, str(Path(__file__).with_name("send_door_ring.py")), action,
+                "--port", port, "--ca", str(fixtures.ca), "--cert", str(door_cert), "--key", str(door_key),
+                "--state-dir", str(home), "--server-name", "floor", "--floor-fingerprint", pin(floor_cert),
+                "--input", "ring",
+            ), capture_output=True, text=True, timeout=10)
+
+        self.assertEqual(0, send("init").returncode)
+        self.assertEqual(1, send("init").returncode)
+        offline = send("ring")
+        self.assertEqual(1, offline.returncode)
+        self.assertIn("retry", offline.stderr)
+        self.assertEqual(1, send("ring").returncode)  # Cannot overwrite the pending event.
+        command = (
+            sys.executable, str(Path(__file__).with_name("run_station.py")),
+            "--port", port, "--ca", str(fixtures.ca), "--cert", str(floor_cert), "--key", str(floor_key),
+            "--state-dir", str(floor_state), "--installation", "house", "--floor", "floor", "--door", "door",
+            "--door-fingerprint", pin(door_cert), "--input", "ring", "--without-audio",
+        )
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+            try:
+                self.assertTrue(select.select([process.stdout], [], [], 5)[0], "station did not become ready")
+                self.assertEqual("Station bereit.", process.stdout.readline().decode().strip())
+                restored = send("retry")
+                self.assertEqual(0, restored.returncode, restored.stderr)
+                self.assertIn("Ruf bestätigt.", restored.stdout)
+                self.assertIn("Kein ausstehender Ruf.", send("retry").stdout)
+                self.assertEqual(0, send("ring").returncode)
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+
     def test_real_process_accepts_and_deduplicates_an_authenticated_ring_after_restart(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

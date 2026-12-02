@@ -1,0 +1,140 @@
+"""One standalone ring from a manually enrolled door, with a durable outbox."""
+from argparse import ArgumentParser
+import hashlib
+import hmac
+import os
+from pathlib import Path
+import re
+import socket
+import sqlite3
+import ssl
+import sys
+import time
+
+from device_event_codec import DeviceOutbox, MAX_FRAME, NEW_OUTBOX, encode_press
+from run_station import local_endpoint
+
+
+def fingerprint(pem):
+    info = pem.stat()
+    if not pem.is_file() or pem.is_symlink() or info.st_size > 32_768:
+        raise ValueError("invalid local public certificate")
+    with pem.open("r", encoding="ascii") as certificate:
+        data = certificate.read(32_769)
+    if len(data) > 32_768:
+        raise ValueError("invalid local public certificate")
+    return hashlib.sha256(ssl.PEM_cert_to_DER_cert(data)).hexdigest()
+
+
+def open_outbox(directory, command):
+    state = Path(directory).absolute()
+    if state.is_symlink() or not state.is_dir():
+        raise ValueError("use a private directory for this door")
+    info = state.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("use a private directory for this door")
+    db = state / "door-outbox.sqlite3"
+    if db.is_symlink():
+        raise ValueError("unexpected outbox link")
+    if command == "init":
+        # Explicit first enrollment only. Never reset a missing counter by sending.
+        fd = os.open(db, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+    return sqlite3.connect(db.as_uri() + "?mode=rw", uri=True, timeout=3)
+
+
+def exchange(args, frame):
+    endpoint = local_endpoint(args.host, args.port)
+    context = ssl.create_default_context(cafile=args.ca)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.load_cert_chain(certfile=args.cert, keyfile=args.key)
+    with socket.create_connection(endpoint, timeout=2) as raw:
+        with context.wrap_socket(raw, server_hostname=args.server_name) as channel:
+            peer = hashlib.sha256(channel.getpeercert(binary_form=True)).hexdigest()
+            if not hmac.compare_digest(peer, args.floor_fingerprint):
+                raise ValueError("unexpected floor certificate")
+            channel.sendall(frame)
+            deadline = time.monotonic() + 2
+            reply = bytearray()
+            while len(reply) < MAX_FRAME and not reply.endswith(b"\n"):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("no complete receipt")
+                channel.settimeout(remaining)
+                part = channel.recv(1)
+                if not part:
+                    break
+                reply.extend(part)
+            return bytes(reply)
+
+
+def prepare(args, conn):
+    conn.execute("BEGIN IMMEDIATE")
+    identity = (fingerprint(Path(args.cert)), args.floor_fingerprint, args.server_name, args.input)
+    if args.command == "init":
+        conn.execute("CREATE TABLE door (id INTEGER PRIMARY KEY, credential TEXT, floor TEXT, "
+                     "server TEXT, button TEXT, payload BLOB)")
+        conn.execute("INSERT INTO door VALUES (1, ?, ?, ?, ?, ?)", (*identity, NEW_OUTBOX))
+        return None
+    row = conn.execute("SELECT credential, floor, server, button, payload FROM door WHERE id=1").fetchone()
+    if not row or tuple(row[:4]) != identity:
+        raise ValueError("outbox pairing does not match")
+    if args.command == "ring":
+        def replace(value):
+            conn.execute("UPDATE door SET payload=? WHERE id=1", (value,))
+
+        return DeviceOutbox(lambda: row[4], replace).queue(args.input)
+    return DeviceOutbox(lambda: row[4], lambda _: None).pending()
+
+
+def acknowledge(conn, frame, reply):
+    conn.execute("BEGIN IMMEDIATE")
+    current = conn.execute("SELECT payload FROM door WHERE id=1").fetchone()[0]
+    if current != frame:
+        raise ValueError("pending ring changed")
+    def replace(value):
+        conn.execute("UPDATE door SET payload=? WHERE id=1", (value,))
+    return DeviceOutbox(lambda: current, replace).acknowledge(reply)
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("init", "ring", "retry"))
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, required=True)
+    for name in ("ca", "cert", "key", "state-dir", "server-name", "floor-fingerprint", "input"):
+        parser.add_argument("--" + name, required=True)
+    args = parser.parse_args()
+    conn = None
+    stage = "local"
+    try:
+        if not re.fullmatch(r"[a-f0-9]{64}", args.floor_fingerprint):
+            raise ValueError("invalid paired floor certificate fingerprint")
+        local_endpoint(args.host, args.port)
+        encode_press(1, args.input)
+        conn = open_outbox(args.state_dir, args.command)
+        with conn:
+            frame = prepare(args, conn)
+        if args.command == "init":
+            print("Tür-Ausgang eingerichtet; kein Ruf gesendet.")
+        elif frame is None:
+            print("Kein ausstehender Ruf.")
+        else:
+            stage = "pending"
+            reply = exchange(args, frame)
+            with conn:
+                acknowledge(conn, frame, reply)
+            print("Ruf bestätigt.")
+        return 0
+    except (OSError, sqlite3.Error, ValueError):
+        print(("Ruf nicht bestätigt. Nur denselben Ruf mit retry erneut zustellen."
+               if stage == "pending" else "Aktion nicht ausgeführt. Lokalen Ausgang und Kopplung prüfen."),
+              file=sys.stderr)
+        return 1
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -20,15 +20,20 @@ from standalone_chime import StandaloneChime
 _LOCAL = tuple(IPv4Network(value) for value in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
-def open_listener(address, port):
+def local_endpoint(address, port):
     ip = IPv4Address(address)
     if not any(ip in network and ip not in (network.network_address, network.broadcast_address) for network in _LOCAL):
         raise ValueError("use a specific loopback or private IPv4 address")
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("invalid listener port")
+    return str(ip), port
+
+
+def open_listener(address, port):
+    endpoint = local_endpoint(address, port)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        listener.bind((str(ip), port))
+        listener.bind(endpoint)
         listener.listen(4)
     except OSError:
         listener.close()

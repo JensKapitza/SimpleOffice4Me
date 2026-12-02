@@ -108,3 +108,14 @@ werden. Für den Klingelton `--without-audio` weglassen und `--pcm` sowie
 Audiohardware. Sie bestätigen einen Ruf und dieselbe Quittung nach Neustart.
 Das ist kein Autostart- oder Installationspaket und richtet weder WLAN noch
 die automatische Gerätekopplung ein.
+
+Auf der Türseite zeigt `send_door_ring.py --help` die passenden Optionen.
+Der Türprozess nutzt seine eigenen Zertifikatsdateien und den Namen und
+SHA-256-Fingerabdruck des gekoppelten Etagenzertifikats. Für dieselbe Tür
+und Taste ein separates privates Zustandsverzeichnis nutzen. Mit denselben
+Optionen einmal `init` ausführen; das richtet nur den lokalen Ausgang
+ein. `ring` speichert und sendet einen neuen Ruf. Bleibt die Quittung aus,
+sendet `retry` bei Bedarf ausdrücklich denselben offenen Ruf erneut.
+Ein neuer Ruf überschreibt den offenen nicht. Kein automatischer Versand
+bei Rückkehr des Netzes. Der Test startet beide echten Programme auf
+Loopback ohne SimpleOffice, Kamera oder Audiogerät.
