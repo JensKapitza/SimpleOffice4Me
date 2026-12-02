@@ -1,13 +1,13 @@
 # Test fixture only, not a station image or an artifact to flash.
 FROM debian@sha256:ccf17a434e754c788ed3ecfcb8f3343144283a31fd01d6a22985968b9fb21ca5
-COPY check_armel_boot_packages.sh /tmp/check_armel_boot_packages.sh
+COPY check_armel_boot_packages.sh armel_kernel_init.sh /tmp/
 RUN test "$(dpkg --print-architecture)" = armel \
     && grep -Fx 'Components: main' /etc/apt/sources.list.d/debian.sources \
     && sed -i 's/^Components: main$/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
     && apt-get update -o APT::Update::Error-Mode=any \
-    && apt-get install -y --no-install-recommends python3 device-tree-compiler \
+    && apt-get install -y --no-install-recommends python3 device-tree-compiler busybox-static cpio \
     && bash /tmp/check_armel_boot_packages.sh \
     && dpkg-query -W python3 \
     && rm -rf /var/lib/apt/lists/* \
-    && rm -f /tmp/check_armel_boot_packages.sh
+    && rm -f /tmp/check_armel_boot_packages.sh /tmp/armel_kernel_init.sh
 COPY station_health.py test_armel_userspace.py /opt/simpleoffice/

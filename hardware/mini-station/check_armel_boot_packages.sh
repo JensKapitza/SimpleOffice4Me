@@ -46,3 +46,16 @@ check_payload payload "$abi"
 sha256sum -- "${meta[0]}" "${kernel[0]}" "${firmware[0]}"
 printf 'trixie_armel_boot_packages=pass; kernel=%s; firmware=%s; board_boot=no\n' \
   "$version" "$(dpkg-deb -f "${firmware[0]}" Version)"
+
+# Stage only open-source kernel inputs for the next local smoke, not Pi firmware.
+mkdir -p /opt/simpleoffice-kernel
+install -m 0644 "payload/boot/vmlinuz-$abi" /opt/simpleoffice-kernel/zImage
+install -m 0644 "payload/usr/lib/linux-image-$abi/bcm2835-rpi-zero.dtb" /opt/simpleoffice-kernel/zero.dtb
+printf '%s\n' "$abi" > /opt/simpleoffice-kernel/abi
+mkdir -p initramfs/{bin,dev,sys}
+install -m 0755 /usr/bin/busybox initramfs/bin/busybox
+install -m 0755 /tmp/armel_kernel_init.sh initramfs/init
+(
+  cd initramfs
+  find . -print0 | LC_ALL=C sort -z | cpio --null -o -H newc --owner 0:0 --quiet | gzip -n
+) >/opt/simpleoffice-kernel/initramfs.cpio.gz

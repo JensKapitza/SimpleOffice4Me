@@ -10,7 +10,7 @@ noch Anmeldedaten, Kopplungscodes oder kundenspezifische Stationseinstellungen.
 | --- | --- | --- |
 | Zero 2 W, Pi 3 | Debian 13 (Trixie), ARM64, Raspberry-Pi-Cloud-Image | Board-Boot, WLAN, Kamera/USB, Ausstattung je Revision |
 | Pi 5 | Debian 14 (Forky), ARM64, ausdrückliche Test-Vorschau | Board-Boot, EEPROM, Hardware und Produktionseignung |
-| Pi 1 B, originaler Zero/Zero W | Debian 13 (Trixie), armel, separater ARM1176-Userspace-Test; kein SD-Abbild | Firmware, Kernel-Boot, Updates, Performance und reale Geräte |
+| Pi 1 B, originaler Zero/Zero W | Debian 13 (Trixie), armel, Userspace-Test und direkter QEMU-Kerneltest; kein SD-Abbild | Firmware, Kernel-Boot, Updates, Performance und reale Geräte |
 | Displays und USB-Hubs | optionale Hardwareprofile | spezifische SPI-/HDMI-/USB-Treiber und analoge Konverter; S-Video nicht mit Composite gleichsetzen |
 
 Der lokale Bootstatus nennt `image_profile` und `image_model_match`.
@@ -72,15 +72,20 @@ Danach führt QEMU den bestehenden Bereitschaftsdienst ohne Netzwerk und ohne
 root mit `-cpu arm1176` aus. Geprüft werden Soft-Float ARM EABI5 sowie die
 lokalen Ergebnisse für synthetische Pi-1-/Zero-/Zero-W-Modellnamen.
 Auf einem isolierten Docker-Rechner mit eingerichtetem ARM-binfmt und
-`qemu-arm-static`:
+`qemu-arm-static` und `qemu-system-arm`:
 
 ```bash
 bash hardware/mini-station/check_armel_userspace.sh
 ```
 
-Der Legacy-Job veröffentlicht **kein flashbares Abbild** und installiert
-oder startet keinen Pi-Kernel. Die beiden ARM64-Downloads bleiben unverändert
-und sind nicht für den Pi 1 oder ursprünglichen Zero vorgesehen.
+Der direkte Kerneltest startet den geprüften Debian-armel-Kernel mit
+dem Zero-Device-Tree auf QEMUs `raspi0`-Modell. Ein kleiner, separater
+RAM-Dateisystem-Test muss als Gast-PID 1 die erwartete Kernelversion,
+ARMv6 und das Zero-Modell bestätigen. Der Test hat keine SD-Karte, kein
+Netzwerk und keine Raspberry-Pi-Boot-Firmware. Er prüft weder den echten
+SD-Startpfad noch systemd, USB, WLAN oder Scanner. Der Legacy-Job
+veröffentlicht **kein flashbares Abbild**. Die beiden ARM64-Downloads
+sind nicht für den Pi 1 oder ursprünglichen Zero vorgesehen.
 
 ## Offene Produktintegration
 

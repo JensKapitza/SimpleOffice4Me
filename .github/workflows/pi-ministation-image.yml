@@ -63,13 +63,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Enable the packaged ARM user-space emulator
+      - name: Install ARM user-space and system emulators
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-user-static binfmt-support
+          sudo apt-get install -y --no-install-recommends qemu-user-static qemu-system-arm binfmt-support
           sudo update-binfmts --enable qemu-arm
           grep -Fx enabled /proc/sys/fs/binfmt_misc/qemu-arm
-      - name: Check legacy station health on Debian 13 ARM EABI
+      - name: Check Debian ARM1176 userspace and direct Zero kernel boot
         run: bash hardware/mini-station/check_armel_userspace.sh
   verify-artifact:
     name: Download and verify images
