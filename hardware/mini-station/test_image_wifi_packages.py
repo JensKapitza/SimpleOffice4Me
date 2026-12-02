@@ -1,5 +1,8 @@
+import json
+from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 from image_wifi_packages import inventory
@@ -16,8 +19,11 @@ class ImageWifiPackageTests(unittest.TestCase):
             "iw": "6.9-1", "firmware-brcm80211": None, "raspi-firmware": "1:2026+ds-1~example",
         }}
         self.assertEqual(expected, inventory(fixture))
-        result = subprocess.run([sys.executable, "-I", "image_wifi_packages.py"], input=fixture,
-                                text=True, capture_output=True, check=True, timeout=5)
+        script = Path(__file__).resolve().with_name("image_wifi_packages.py")
+        with TemporaryDirectory() as workdir:
+            result = subprocess.run([sys.executable, "-I", str(script)], input=fixture, cwd=workdir,
+                                    text=True, capture_output=True, check=True, timeout=5)
+        self.assertEqual(expected, json.loads(result.stdout))
         self.assertNotIn("private-fixture", result.stdout)
 
     def test_empty_invalid_or_duplicate_target_fails(self):
