@@ -161,3 +161,15 @@ Zertifikate und ändert keine Audiorechte. Kontrolliere im Journal, dass
 „Station bereit.“ erscheint. Nach einem laufenden Prozess allein ist der
 Port noch nicht als bereit bestätigt. Der Start über systemd mit echtem
 Pi und USB-Audio wurde nicht getestet.
+
+### Prüfstand als ZIP laden
+
+Im PR-Workflow **Standalone intercom test bundle** enthält das Artefakt
+`simpleoffice-intercom-test` genau die benötigten Laufzeitdateien und
+Vorlagen, dazu Lizenz und Prüfsumme. Es enthält keine Geräteidentitäten,
+Zertifikate, Schlüssel, Zustandsdaten oder aufgezeichneten Inhalte. Prüfe
+`sha256sum --check SHA256SUMS`, entpacke anschließend
+`simpleoffice-intercom.zip` und arbeite aus dem entpackten Ordner wie oben
+beschrieben. Python 3.11 oder neuer genügt für den Netzprüfstand; für
+hörbaren Ton ist ein eingerichteter ALSA-Ausgang nötig. Das ZIP ist kein
+SD-Image und verändert beim Entpacken weder Dienste noch Netzwerke.

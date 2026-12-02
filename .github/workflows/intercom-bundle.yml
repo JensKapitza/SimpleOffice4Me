@@ -1,0 +1,47 @@
+name: Standalone intercom test bundle
+
+on:
+  pull_request:
+    paths:
+      - 'examples/intercom/**'
+      - '.github/workflows/intercom-bundle.yml'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  build:
+    name: Build and verify portable station ZIP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Choose supported Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Check runtime archive and portable launches
+        run: python -m unittest discover -s examples/intercom -p test_station_bundle.py -v
+      - name: Build ZIP and verify its checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/intercom"
+          python examples/intercom/build_station_bundle.py "$RUNNER_TEMP/intercom/simpleoffice-intercom.zip" > "$RUNNER_TEMP/intercom/SHA256SUMS"
+          cd "$RUNNER_TEMP/intercom"
+          sha256sum --check SHA256SUMS
+      - name: Upload optional test bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simpleoffice-intercom-test
+          path: ${{ runner.temp }}/intercom/
+          if-no-files-found: error
+          retention-days: 7
