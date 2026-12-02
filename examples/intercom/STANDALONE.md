@@ -23,3 +23,9 @@
 - Lokaler Prüfstand: ohne Kamera mit synthetischer WAV-Datei; mit blockiertem
   Bildanbieter; Audioadapterfehler getrennt vom akzeptierten Ruf. Keine
   Verbindung zu einer echten Kamera und keine Änderungen am Netz.
+
+Die Empfangsquittung wartet nicht auf den Ton. Die lokale Ausgabe meldet
+separat ausstehend, abgespielt, nicht verfügbar oder belegt. Bei einem
+hängenden Adapter wird kein späterer Ton in eine Warteschlange gelegt.
+Für echte USB-Audio-Hardware stehen ein zeitbegrenzter Adapter und ein
+Kaltstarttest ohne Desktop-Sitzung noch aus.

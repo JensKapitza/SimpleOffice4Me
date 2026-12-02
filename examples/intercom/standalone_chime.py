@@ -1,5 +1,5 @@
 """Standalone receiver slice. No office application or camera is required."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from threading import Lock
 
@@ -7,7 +7,18 @@ from threading import Lock
 @dataclass(frozen=True)
 class ChimeResult:
     receipt: object
-    tone: str
+    tone_job: Future | None = None
+    tone_without_job: str = "unavailable"
+
+    @property
+    def tone(self):
+        if self.tone_job is None:
+            return self.tone_without_job
+        if not self.tone_job.done():
+            return "pending"
+        if self.tone_job.cancelled():
+            return "unavailable"
+        return self.tone_job.result()
 
 
 class StandaloneChime:
@@ -15,29 +26,40 @@ class StandaloneChime:
         self._ledger = ledger
         self._play_tone = play_tone
         self._request_picture = request_picture
-        self._worker = ThreadPoolExecutor(max_workers=1) if request_picture else None
+        self._audio_worker = ThreadPoolExecutor(max_workers=1)
+        self._camera_worker = ThreadPoolExecutor(max_workers=1) if request_picture else None
         self._lock = Lock()
-        self._picture = None
+        self._audio = self._picture = None
+        self._closed = False
+
+    def _tone_result(self):
+        try:
+            self._play_tone()
+        except (OSError, ValueError):
+            return "unavailable"
+        return "played-by-adapter"
 
     def receive(self, binding, authenticated_peer, counter, now):
-        """One short local sound request per new accepted ring; no remote audio input."""
+        """Return the durable receipt without waiting for sound or camera."""
         receipt = self._ledger.accept(binding, authenticated_peer, counter, now)
         if receipt is None:
             return None
         if not receipt.created:
-            return ChimeResult(receipt, "already-accepted")
-        try:
-            self._play_tone()
-        except (OSError, ValueError):
-            sound = "unavailable"
-        else:
-            sound = "played-by-adapter"
-        if self._worker is not None:
-            with self._lock:
-                if self._picture is None or self._picture.done():
-                    self._picture = self._worker.submit(self._request_picture, receipt.event)
-        return ChimeResult(receipt, sound)
+            return ChimeResult(receipt, tone_without_job="already-accepted")
+        with self._lock:
+            if self._closed:
+                return ChimeResult(receipt)
+            if self._camera_worker is not None and (self._picture is None or self._picture.done()):
+                self._picture = self._camera_worker.submit(self._request_picture, receipt.event)
+            if self._audio is not None and not self._audio.done():
+                # Do not accumulate stale audible rings behind a stuck adapter.
+                return ChimeResult(receipt, tone_without_job="busy")
+            self._audio = self._audio_worker.submit(self._tone_result)
+            return ChimeResult(receipt, tone_job=self._audio)
 
     def close(self):
-        if self._worker is not None:
-            self._worker.shutdown(wait=False, cancel_futures=True)
+        with self._lock:
+            self._closed = True
+            self._audio_worker.shutdown(wait=False, cancel_futures=True)
+            if self._camera_worker is not None:
+                self._camera_worker.shutdown(wait=False, cancel_futures=True)
