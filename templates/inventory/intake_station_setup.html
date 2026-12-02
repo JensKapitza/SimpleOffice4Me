@@ -59,6 +59,28 @@
     </dl>
     <noscript><p>{{ 'Reading a local report requires JavaScript.' if en else 'Zum lokalen Lesen ist JavaScript nötig.' }}</p></noscript>
   </section>
+  <details class="card card-body mb-3" data-station-network
+           data-observed="{{ 'Local network snapshot read. Reachability was not tested.' if en else 'Lokalen Netzwerkstatus gelesen. Erreichbarkeit wurde nicht geprüft.' }}"
+           data-unavailable="{{ 'Network status unavailable.' if en else 'Netzwerkstatus nicht verfügbar.' }}"
+           data-invalid="{{ 'Unrecognized network report. Select the redacted network.json, at most 4 KB.' if en else 'Netzwerkbericht nicht erkannt. Wähle die bereinigte network.json mit höchstens 4 KB.' }}"
+           data-up="{{ 'Link up' if en else 'Link aktiv' }}" data-down="{{ 'Down' if en else 'Getrennt' }}"
+           data-waiting="{{ 'Waiting' if en else 'Wartet' }}" data-absent="{{ 'Not detected' if en else 'Nicht erkannt' }}"
+           data-unknown="{{ 'Unknown' if en else 'Unbekannt' }}" data-present="{{ 'Present' if en else 'Vorhanden' }}"
+           data-missing="{{ 'Not observed' if en else 'Nicht festgestellt' }}">
+    <summary class="fw-semibold">{{ 'Check Wi-Fi and Ethernet status' if en else 'WLAN- und Ethernet-Status prüfen' }}</summary>
+    <p id="station-network-help" class="mt-2">{{ 'Select the station’s separate redacted network.json. Nothing leaves this browser. This tool neither connects to Wi-Fi nor pairs the station.' if en else 'Wähle die separate, bereinigte network.json der Station. Nichts verlässt diesen Browser. Das verbindet kein WLAN und koppelt keine Station.' }}</p>
+    <label class="form-label" for="station-network-file">{{ 'Choose network.json' if en else 'network.json auswählen' }}</label>
+    <input id="station-network-file" class="form-control" type="file" accept=".json,application/json" aria-describedby="station-network-help" data-network-file>
+    <p class="small mt-2 mb-0" role="status" data-network-message></p>
+    <table class="table table-sm mt-2 mb-0" data-network-details hidden>
+      <caption>{{ 'Local network observations' if en else 'Lokal beobachteter Netzwerkzustand' }}</caption>
+      <thead><tr><th scope="col">{{ 'Connection' if en else 'Verbindung' }}</th><th scope="col">Link</th><th scope="col">{{ 'IP address assigned' if en else 'IP-Adresse vorhanden' }}</th></tr></thead>
+      <tbody>{% for transport, name in [('wifi', 'Wi-Fi' if en else 'WLAN'), ('ethernet', 'Ethernet')] %}
+        <tr><th scope="row">{{ name }}</th><td data-transport="{{ transport }}" data-stage="link"></td><td data-transport="{{ transport }}" data-stage="ip"></td></tr>
+      {% endfor %}</tbody>
+    </table>
+    <noscript><p>{{ 'Reading a local report requires JavaScript.' if en else 'Zum lokalen Lesen ist JavaScript nötig.' }}</p></noscript>
+  </details>
   <section class="card card-body mt-4" data-usb-scanner-test aria-labelledby="scanner-test-heading"
            data-expected-ean="9780140328721" data-expected-box="BOX-YZ-07"
            data-match="{{ 'Exact match.' if en else 'Stimmt genau überein.' }}"

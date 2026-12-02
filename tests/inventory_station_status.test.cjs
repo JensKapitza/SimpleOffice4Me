@@ -1,6 +1,6 @@
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {project} = require("../static/js/inventory_station_status");
+const {project, projectNetwork} = require("../static/js/inventory_station_status");
 
 const base = {
   state: "unpaired", hardware: "Raspberry Pi Zero 2 W", arch: "aarch64",
@@ -30,4 +30,28 @@ test("contradictory, malformed or oversized reports do not become accepted state
   ]) assert.throws(() => view(data), /invalid report/);
   assert.throws(() => project(" ".repeat(4097)), /invalid report/);
   assert.throws(() => project("{"));
+});
+
+const network = {
+  network_probe: "observed", pairing: "not_implemented",
+  wifi: {link: "waiting", ip: "none_observed"}, ethernet: {link: "up", ip: "present"},
+};
+const readNetwork = value => projectNetwork(JSON.stringify(value));
+
+test("Wi-Fi and Ethernet preserve separate link and address states", () => {
+  assert.deepEqual(readNetwork(network), {observed: true, wifi: network.wifi, ethernet: network.ethernet});
+  const unknown = {link: "unknown", ip: "unknown"};
+  assert.deepEqual(readNetwork({...network, network_probe: "unavailable", wifi: unknown, ethernet: unknown}),
+    {observed: false, wifi: unknown, ethernet: unknown});
+});
+
+test("network viewer rejects non-redacted, wrong-format and contradictory snapshots", () => {
+  for (const data of [
+    base, {...network, ip: "192.0.2.1"}, {...network, pairing: "paired"},
+    {...network, wifi: {...network.wifi, ssid: "test"}},
+    {...network, wifi: {link: "not_detected", ip: "present"}},
+    {...network, network_probe: "unavailable"},
+    {...network, ethernet: null}, {...network, wifi: {link: "up", ip: "unknown"}}, null,
+  ]) assert.throws(() => readNetwork(data), /invalid report/);
+  assert.throws(() => projectNetwork(" ".repeat(4097)), /invalid report/);
 });

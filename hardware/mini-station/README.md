@@ -128,8 +128,8 @@ Starts und keine Freigabe für eine Kopplung.
 Die Vorschau übernimmt keine Datei von der Station. Der lokale
 Bereitschaftsdienst legt den Bericht unter
 `/run/simpleoffice-scanstation/state.json` ab. Dort kann ihn ein
-lokaler Administrator zu Diagnosezwecken lesen. Nicht stattdessen den
-WLAN-/IP-Status, Zugangsdaten oder `plan.json` verwenden.
+lokaler Administrator zu Diagnosezwecken lesen. In diesem Feld keine
+Netzwerkberichte, Zugangsdaten oder `plan.json` auswählen.
 
 ## WLAN und Ethernet beim ersten Start prüfen
 
@@ -138,8 +138,13 @@ Station nicht automatisch. Für die Abnahme kann der lokale Host folgende
 Statusausgabe **außerhalb** des isolierten Dienstes erzeugen:
 
 ```bash
-python3 -I /usr/lib/simpleoffice-scanstation/station_health.py --network-status
+python3 -I /usr/lib/simpleoffice-scanstation/station_health.py --network-status > network.json
 ```
+
+Die Datei lässt sich in **Mini-Station vorbereiten → WLAN- und Ethernet-Status prüfen**
+lokal im Browser anzeigen. Es findet kein Upload, Verbindungsversuch oder
+Anmeldetest statt. Der Zeitpunkt und die Zuordnung dieses Schnappschusses
+zur tatsächlichen Station sind durch die Anzeige nicht bestätigt.
 
 Der Befehl liest lokal den Kernelzustand über `ip` (Paket `iproute2`).
 Er ändert keine Einstellungen, kontaktiert keinen Server und gibt weder

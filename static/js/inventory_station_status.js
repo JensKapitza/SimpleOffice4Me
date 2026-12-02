@@ -30,27 +30,58 @@
     return {board: report.hardware, image: report.image_profile, match, plan: report.setup_plan};
   };
 
-  if (typeof module !== "undefined" && module.exports) module.exports = {project};
+  const exactKeys = (value, names) => value && typeof value === "object" && !Array.isArray(value)
+    && Object.keys(value).length === names.length && names.every(key => Object.hasOwn(value, key));
+  const projectNetwork = (raw) => {
+    if (typeof raw !== "string" || !raw.length || raw.length > 4096) throw new Error("invalid report");
+    const report = JSON.parse(raw);
+    if (!exactKeys(report, ["network_probe", "pairing", "wifi", "ethernet"])
+        || !["observed", "unavailable"].includes(report.network_probe)
+        || report.pairing !== "not_implemented") throw new Error("invalid report");
+    const observed = report.network_probe === "observed";
+    for (const transport of [report.wifi, report.ethernet]) {
+      if (!exactKeys(transport, ["link", "ip"])) throw new Error("invalid report");
+      if (observed ? (!["not_detected", "down", "waiting", "unknown", "up"].includes(transport.link)
+          || !["present", "none_observed"].includes(transport.ip)
+          || (transport.link === "not_detected" && transport.ip !== "none_observed"))
+        : (transport.link !== "unknown" || transport.ip !== "unknown")) throw new Error("invalid report");
+    }
+    return {observed, wifi: report.wifi, ethernet: report.ethernet};
+  };
+
+  function bindFile(input, clear, read, reject) {
+    let revision = 0;
+    input.addEventListener("change", async () => {
+      const current = ++revision;
+      const file = input.files?.[0];
+      clear();
+      if (!file) return;
+      try {
+        if (!file.size || file.size > 4096) throw new Error("invalid report");
+        const raw = await file.text();
+        if (current === revision) read(raw);
+      } catch {
+        if (current === revision) reject();
+      } finally {
+        if (current === revision) input.value = "";
+      }
+    });
+  }
+
+  if (typeof module !== "undefined" && module.exports) module.exports = {project, projectNetwork};
   if (typeof document === "undefined") return;
   const panel = document.querySelector("[data-station-status]");
-  if (!panel) return;
-  const input = panel.querySelector("[data-status-file]");
-  const message = panel.querySelector("[data-status-message]");
-  const details = panel.querySelector("[data-status-details]");
-  const board = details.querySelector("[data-status-board]");
-  const image = details.querySelector("[data-status-image]");
-  const plan = details.querySelector("[data-status-plan]");
-  let revision = 0;
-  input.addEventListener("change", async () => {
-    const current = ++revision;
-    const file = input.files?.[0];
-    details.hidden = true;
-    board.textContent = image.textContent = plan.textContent = message.textContent = "";
-    if (!file) return;
-    try {
-      if (!file.size || file.size > 4096) throw new Error("invalid report");
-      const summary = project(await file.text());
-      if (current !== revision) return;
+  if (panel) {
+    const message = panel.querySelector("[data-status-message]");
+    const details = panel.querySelector("[data-status-details]");
+    const board = details.querySelector("[data-status-board]");
+    const image = details.querySelector("[data-status-image]");
+    const plan = details.querySelector("[data-status-plan]");
+    bindFile(panel.querySelector("[data-status-file]"), () => {
+      details.hidden = true;
+      board.textContent = image.textContent = plan.textContent = message.textContent = "";
+    }, raw => {
+      const summary = project(raw);
       board.textContent = summary.board === "unverified" ? panel.dataset.unknown : summary.board;
       image.textContent = summary.image === "unknown" ? panel.dataset.unknown : summary.image;
       plan.textContent = {valid: panel.dataset.planValid, invalid: panel.dataset.planInvalid,
@@ -58,10 +89,30 @@
       details.hidden = false;
       message.textContent = {target: panel.dataset.target, different: panel.dataset.different,
         unknown: panel.dataset.matchUnknown}[summary.match];
-    } catch {
-      if (current === revision) message.textContent = panel.dataset.invalid;
-    } finally {
-      if (current === revision) input.value = "";
-    }
-  });
+    }, () => { message.textContent = panel.dataset.invalid; });
+  }
+
+  const network = document.querySelector("[data-station-network]");
+  if (network) {
+    const message = network.querySelector("[data-network-message]");
+    const table = network.querySelector("[data-network-details]");
+    const cells = Array.from(table.querySelectorAll("[data-transport][data-stage]"));
+    const {up, down, waiting, absent, unknown, present, missing} = network.dataset;
+    const link = {up, down, waiting, not_detected: absent, unknown};
+    const address = {present, none_observed: missing, unknown};
+    bindFile(network.querySelector("[data-network-file]"), () => {
+      table.hidden = true;
+      message.textContent = "";
+      for (const cell of cells) cell.textContent = "";
+    }, raw => {
+      const report = projectNetwork(raw);
+      message.textContent = report.observed ? network.dataset.observed : network.dataset.unavailable;
+      if (!report.observed) return;
+      for (const cell of cells) {
+        const status = report[cell.dataset.transport];
+        cell.textContent = cell.dataset.stage === "link" ? link[status.link] : address[status.ip];
+      }
+      table.hidden = false;
+    }, () => { message.textContent = network.dataset.invalid; });
+  }
 })();

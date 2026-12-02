@@ -107,6 +107,39 @@ class InventoryStationSetupBrowserTests(PublicHttpTestCase):
                 expect(status_message).to_have_text(status_panel.get_attribute("data-invalid"))
                 expect(status_panel.locator("[data-status-details]")).to_be_hidden()
                 self.assertNotIn("never-display-this", status_panel.inner_text())
+                network = page.locator("[data-station-network]")
+                network.locator("summary").click()
+                network_file = network.locator("[data-network-file]")
+                network_message = network.locator("[data-network-message]")
+                network_details = network.locator("[data-network-details]")
+                network_status = {
+                    "network_probe": "observed", "pairing": "not_implemented",
+                    "wifi": {"link": "waiting", "ip": "none_observed"},
+                    "ethernet": {"link": "up", "ip": "present"},
+                }
+
+                def read_network(report):
+                    network_file.set_input_files({
+                        "name": "network.json", "mimeType": "application/json",
+                        "buffer": json.dumps(report).encode(),
+                    })
+
+                read_network(network_status)
+                expect(network_message).to_have_text(network.get_attribute("data-observed"))
+                for transport, value in (("wifi", "waiting"), ("ethernet", "up")):
+                    expect(network.locator(f'[data-transport="{transport}"][data-stage="link"]')).to_have_text(
+                        network.get_attribute(f"data-{value}"))
+                for transport, value in (("wifi", "missing"), ("ethernet", "present")):
+                    expect(network.locator(f'[data-transport="{transport}"][data-stage="ip"]')).to_have_text(
+                        network.get_attribute(f"data-{value}"))
+                read_network({**network_status, "ssid": "never-display-this"})
+                expect(network_message).to_have_text(network.get_attribute("data-invalid"))
+                expect(network_details).to_be_hidden()
+                self.assertNotIn("never-display-this", network.inner_text())
+                unknown = {"link": "unknown", "ip": "unknown"}
+                read_network({**network_status, "network_probe": "unavailable", "wifi": unknown, "ethernet": unknown})
+                expect(network_message).to_have_text(network.get_attribute("data-unavailable"))
+                expect(network_details).to_be_hidden()
                 page.context.set_offline(False)
                 self.assertEqual([], scanner_posts)
                 form = page.locator('form[action="/inventory/capture/intake/station-setup"]')
