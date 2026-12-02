@@ -62,3 +62,18 @@ die Einstellung inzwischen geändert, auch wenn sie danach wieder zurückgesetzt
 wurde, ist eine neue Vorschau nötig. Der Plan enthält keine Zugangsdaten und
 weder Vorschau noch Freigabe kontaktieren eine Kamera. Die Bedienoberfläche an
 der Station und der Abruf von Kamerabildern sind noch nicht angeschlossen.
+
+Auf dem Debian-Prüfstand klappt die lokale Übernahme auch ohne App-Verbindung.
+Als Benutzer der Station einmal ein privates Verzeichnis anlegen und den
+heruntergeladenen Plan in der Vorschau prüfen:
+
+```sh
+mkdir -m 700 "$HOME/klingel-station"
+python3 examples/intercom/import_camera_plan.py haustuer "$HOME/klingel-station" onvif-camera-setup.json
+```
+
+Stimmt die Anzeige, denselben Befehl mit `--uebernehmen` starten und die
+angezeigte Stationskennung eintippen. Die Bestätigung über eine Pipe wird
+abgelehnt. `haustuer` muss der bereits vergebenen Kennung
+der Station und der Kennung im Plan entsprechen. Das Werkzeug ist noch keine
+Touch-Oberfläche und testet weder Bildquelle noch Zugangsdaten.
