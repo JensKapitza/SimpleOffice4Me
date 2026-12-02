@@ -1,7 +1,7 @@
 <section id="lot-chain-timeline" class="border rounded p-3 mb-3" aria-labelledby="lot-timeline-title">
   <h3 id="lot-timeline-title" class="h6">Ereigniskette mit Teillosen</h3>
   {% set root = timeline_names.get(found.timeline.root_id) %}
-  {% set event_filter = 'incidents' if found.timeline.incidents_only else none %}
+  {% set event_filter = 'unreviewed' if found.timeline.unreviewed_only else ('incidents' if found.timeline.incidents_only else none) %}
   <p>Die Kette beginnt beim Wareneingang und umfasst alle daraus entstandenen Teillose.
     {% if root and found.timeline.root_id != lot_id %}
       Ursprung: <a href="{{ url_for('library.lot_movements', lot=found.timeline.root_id, timeline=1, events=event_filter, _anchor='lot-chain-timeline') }}">{{ root.name }}</a> · {{ root.number }}.
@@ -11,13 +11,20 @@
     <a class="btn btn-sm {{ 'btn-primary' if not event_filter else 'btn-outline-primary' }}"
        {% if not event_filter %}aria-current="true"{% endif %}
        href="{{ url_for('library.lot_movements', lot=lot_id, timeline=1, _anchor='lot-chain-timeline') }}">Alle Ereignisse</a>
-    <a class="btn btn-sm {{ 'btn-primary' if event_filter else 'btn-outline-primary' }}"
-       {% if event_filter %}aria-current="true"{% endif %}
+    <a class="btn btn-sm {{ 'btn-primary' if event_filter == 'incidents' else 'btn-outline-primary' }}"
+       {% if event_filter == 'incidents' %}aria-current="true"{% endif %}
        href="{{ url_for('library.lot_movements', lot=lot_id, timeline=1, events='incidents', _anchor='lot-chain-timeline') }}">Nur Prüfhinweise</a>
+    <a class="btn btn-sm {{ 'btn-primary' if event_filter == 'unreviewed' else 'btn-outline-primary' }}"
+       {% if event_filter == 'unreviewed' %}aria-current="true"{% endif %}
+       href="{{ url_for('library.lot_movements', lot=lot_id, timeline=1, events='unreviewed', _anchor='lot-chain-timeline') }}">Noch ungeprüft</a>
   </nav>
-  <p>{{ found.timeline.count }} {{ 'Prüfhinweise' if event_filter else 'Ereignisse' }} · neueste zuerst · Zeiten in UTC.</p>
+  <p>{{ found.timeline.count }} {{ 'ungeprüfte Hinweise' if event_filter == 'unreviewed' else ('Prüfhinweise' if event_filter else 'Ereignisse') }} · neueste zuerst · Zeiten in UTC.</p>
   {% if event_filter and not found.timeline.rows %}
+    {% if event_filter == 'unreviewed' %}
+    <p>Für diese Lieferung sind keine ungeprüften Hinweise vorhanden.</p>
+    {% else %}
     <p>Für diese Lieferung sind keine Prüfhinweise erfasst.</p>
+    {% endif %}
   {% else %}
   <div class="table-responsive">
     <table class="table table-sm">

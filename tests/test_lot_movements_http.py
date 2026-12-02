@@ -363,6 +363,10 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         form = page.select_one(f'[data-event="{incident}"] form')
         self.assertEqual(box, form.select_one('[name="lot"]')["value"])
         self.assertEqual(incident, form.select_one('[name="incident"]')["value"])
+        unreviewed_link = page.find("a", string="Noch ungeprüft")["href"].split("#", 1)[0]
+        open_page = BeautifulSoup(self.client.get(unreviewed_link).data, "html.parser")
+        self.assertEqual("Noch ungeprüft", open_page.select_one('#lot-chain-timeline [aria-current="true"]').text.strip())
+        self.assertIsNotNone(open_page.select_one(f'[data-event="{incident}"]'))
         first = self.review(fields)
         stale = self.review({**fields, "outcome": "undetermined"})
         self.assertEqual(200, first.status_code)
@@ -386,6 +390,9 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         review_id = final["incident_review_heads"][incident]
         earlier = final["events"][review_id]["supersedes"]
         self.assertEqual({"confirmed", "not_confirmed"}, {final["events"][i]["outcome"] for i in (review_id, earlier)})
+        no_open = self.client.get(unreviewed_link)
+        self.assertIn("keine ungeprüften Hinweise", no_open.get_data(as_text=True))
+        self.assertIsNone(BeautifulSoup(no_open.data, "html.parser").select_one(f'[data-event="{incident}"]'))
         html = self.client.get(self.endpoint, query_string={"lot": pallet, "events": "incidents"}).get_data(as_text=True)
         status = BeautifulSoup(html, "html.parser").select_one(f'[data-event="{incident}"]')
         self.assertIn("Abweichung nicht bestätigt", status.text)

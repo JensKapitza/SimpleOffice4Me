@@ -78,9 +78,12 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200, incident
             lot_id = _identifier(lot_id)
             page = request.args.get("timeline", "")[:6] if request.method == "GET" else ""
             timeline_page = int(page) if page.isascii() and page.isdecimal() else None
-            incidents_only = request.method == "GET" and request.args.get("events") == "incidents"
+            event_view = request.args.get("events") if request.method == "GET" else None
+            incidents_only = event_view in {"incidents", "unreviewed"}
+
             found = LotMovementLog(_store()).describe(
-                lot_id, timeline_page=timeline_page or (1 if incidents_only else None), incidents_only=incidents_only)
+                lot_id, timeline_page=timeline_page or (1 if incidents_only else None), incidents_only=incidents_only,
+                unreviewed_only=event_view == "unreviewed")
             if found["timeline"]:
                 objects_store = _objects()
                 visible_lots = {row["lot_id"] for row in found["timeline"]["rows"]}

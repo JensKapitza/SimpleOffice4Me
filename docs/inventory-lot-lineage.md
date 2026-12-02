@@ -35,3 +35,9 @@ Vom aktiven Los aus einen vorhandenen verwaltbaren Kontakt und einen zuvor mit d
 ## Tatsächliche Übergabe und Chargenbestand
 
 Liegt ein Los auf einem Regal, zuerst mit dem vorhandenen Scanner entnehmen. Bis zur separat bestätigten Übergabe gilt es weiterhin als verfügbarer Chargenbestand. Dann mit verwaltbarem Empfänger bestätigen; eine erneute Lagerbewegung oder Gewichtsänderung seit der Vorschau sperrt sie. Diese Reihenfolge nutzt die bestehende Regalzuordnung und vermeidet eine zweite, inkonsistente Ortsspeicherung. Übergebene Lose bleiben in der Herkunft sichtbar, können aber nicht erneut eingelagert, gewogen oder geteilt werden. Der Beleg kann vorher oder danach ergänzt werden und zieht nichts erneut ab. Die Summe gilt für den Chargenbaum, nicht für das allgemeine Stückzahlfeld. Berechnete Anteile bleiben gekennzeichnet. Ist das vollständige Los tatsächlich zurück, kann ein Admin im Los nach Grundauswahl eine physische Rücknahme prüfen und getrennt bestätigen. Die frühere Übergabe bleibt mit Zeitpunkt, Gewicht und Akteur in der Historie. Erst danach ist normales Einlagern wieder möglich; es wird kein Standort automatisch gesetzt. Eine Rücknahme ist weder eine Stornierung einer fälschlich erfassten Übergabe noch eine Teilrückgabe oder neue Wiegung. Diese Fälle bleiben getrennt offen.
+
+In der Ereigniskette zeigt **Noch ungeprüft** alle Prüfhinweise der Lieferung,
+für die noch kein bestätigtes Prüfergebnis vorliegt. Eine bloße Vorschau
+entfernt keinen Hinweis. Auch ein Ergebnis „nicht bestimmbar“ zählt als
+dokumentierte Prüfung, nicht als behobener Schaden. Unter **Nur Prüfhinweise**
+bleiben diese Fälle sichtbar; **Alle Ereignisse** zeigt die frühere Historie.

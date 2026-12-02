@@ -65,6 +65,28 @@ class LotMovementTests(unittest.TestCase):
         self.assertEqual(("box", "scrap"), reopened.lineage("pallet"))
         self.assertEqual([{"location_id": "shelf-1"}], self.store._read()["locations"])
 
+    def test_unreviewed_timeline_filters_scoped_incidents_before_pagination(self):
+        self.receive()
+        self.ledger.confirm_receipt("other-receipt", "other", self.ordered, self.delivered, actor="warehouse", at=AT)
+        _, revision = self.ledger.preview_split("pallet", self.outputs, actor="warehouse", at=AT)
+        self.ledger.confirm_split("positive-split", "pallet", self.outputs,
+                                  actor="warehouse", at=AT, expected=revision)
+        for i in range(22):
+            self.ledger.confirm_incident(f"incident-{i:02}", "box", "damage", f"CASE-{i:02}", actor="warehouse", at=AT)
+        self.ledger.confirm_incident("external-incident", "other", "damage", "OTHER", actor="warehouse", at=AT)
+        self.ledger.confirm_incident_review("review-1", "box", "incident-21", "undetermined",
+                                            actor="reviewer", at=AT, expected=None)
+        before = self.store.path.read_bytes()
+        page = self.ledger.describe("scrap", timeline_page=1, unreviewed_only=True)["timeline"]
+        self.assertEqual((21, 2, "pallet"), (page["count"], page["last_page"], page["root_id"]))
+        self.assertEqual("incident-20", page["rows"][0]["id"])
+        second = self.ledger.describe("pallet", timeline_page=2, unreviewed_only=True)["timeline"]
+        self.assertEqual(["incident-00"], [row["id"] for row in second["rows"]])
+        all_incidents = self.ledger.describe("box", timeline_page=1, incidents_only=True)["timeline"]
+        self.assertEqual(22, all_incidents["count"])
+        self.assertEqual("incident-21", all_incidents["rows"][0]["id"])
+        self.assertEqual(before, self.store.path.read_bytes())
+
     def test_measurement_preserves_original_rest_and_shows_difference(self):
         self.receive()
         _, revision = self.ledger.preview_split("pallet", self.outputs, actor="warehouse", at=AT)
