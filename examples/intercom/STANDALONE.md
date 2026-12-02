@@ -77,3 +77,11 @@ angezeigte Stationskennung eintippen. Die Bestätigung über eine Pipe wird
 abgelehnt. `haustuer` muss der bereits vergebenen Kennung
 der Station und der Kennung im Plan entsprechen. Das Werkzeug ist noch keine
 Touch-Oberfläche und testet weder Bildquelle noch Zugangsdaten.
+
+Der Empfangsbaustein `StationReceiver` verarbeitet einen Ruf auf einer
+bestehenden beidseitig authentifizierten TLS-Verbindung. Bevor er den Ruf
+annimmt, prüft er das hinterlegte Gerätezertifikat und die lokale
+Tastenzuordnung zur eigenen Etage. Ein wiederholter Ruf erhält dieselbe
+Quittung ohne zweiten Ton. Listener, Peer-Suche und WLAN-Routing sind
+dadurch noch nicht eingerichtet. Die Tests erzeugen lokale Testzertifikate
+und verwenden verbundene lokale Sockets.
