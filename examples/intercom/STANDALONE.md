@@ -27,5 +27,26 @@
 Die Empfangsquittung wartet nicht auf den Ton. Die lokale Ausgabe meldet
 separat ausstehend, abgespielt, nicht verfügbar oder belegt. Bei einem
 hängenden Adapter wird kein späterer Ton in eine Warteschlange gelegt.
-Für echte USB-Audio-Hardware stehen ein zeitbegrenzter Adapter und ein
-Kaltstarttest ohne Desktop-Sitzung noch aus.
+## Lokalen USB-Lautsprecher prüfen
+
+Unter Debian stellt `alsa-utils` das Wiedergabeprogramm bereit. Mit
+`aplay -l` die Kartenkennung und Gerätenummer des gewünschten Ausgangs
+ermitteln. Dann diesen Test als Benutzer der Etagenstation ausführen,
+möglichst ohne angemeldete Desktop-Sitzung:
+
+```sh
+python3 examples/intercom/alsa_chime.py 'plughw:CARD=USB,DEV=0' /pfad/zur/klingel.wav
+```
+
+`USB` ist ein Beispiel und muss zur tatsächlichen ALSA-Karte passen. Erlaubt
+sind ausdrücklich benannte Hardwareausgänge (`hw:` oder `plughw:`), keine
+automatische Ersatzkarte. Der Adapter lädt eine lokale PCM-WAV-Datei mit
+maximal drei Sekunden (Mono/Stereo, 8/16 Bit, 8–48 kHz) in den Speicher.
+Der Python-Empfänger kann den Adapter als `play_tone` übergeben. Weder der
+Gerätename noch die Datei stammen aus einem Ruf oder Kameraplan. Ein fehlender
+oder blockierter Ausgang macht nur den Ton unverfügbar: Der Ruf bleibt
+quittiert. Der Wiedergabeprozess wird nach vier Sekunden abgebrochen, ohne
+dass spätere Töne nachlaufen.
+
+Die Tests führen ein synthetisches Ersatzprogramm aus. Ein hörbarer
+Kaltstarttest mit USB-Audio am Pi, Dienststart und Gegensprechen stehen aus.

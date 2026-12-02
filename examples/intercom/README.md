@@ -2,7 +2,8 @@
 
 Dieser Ordner ist ein unabhängiger Python-Prüfstand. Er braucht weder eine
 SimpleOffice4Me-Instanz noch eine Internetverbindung. Es gibt noch keinen
-Hardware-Installer, WLAN-Mesh-Dienst, Lautsprechertreiber oder Gegensprechkanal.
+Hardware-Installer, WLAN-Mesh-Dienst oder Gegensprechkanal. Ein optionaler
+ALSA-Adapter ist auf einen ausdrücklich gewählten lokalen Ausgang begrenzt.
 
 ```sh
 cd examples/intercom
