@@ -51,6 +51,8 @@ class StandaloneChime:
                 return ChimeResult(receipt)
             if self._camera_worker is not None and (self._picture is None or self._picture.done()):
                 self._picture = self._camera_worker.submit(self._request_picture, receipt.event)
+            if self._play_tone is None:
+                return ChimeResult(receipt)
             if self._audio is not None and not self._audio.done():
                 # Do not accumulate stale audible rings behind a stuck adapter.
                 return ChimeResult(receipt, tone_without_job="busy")

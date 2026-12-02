@@ -1,0 +1,115 @@
+"""Start one standalone floor receiver for a manually enrolled door."""
+from argparse import ArgumentParser
+from ipaddress import IPv4Address, IPv4Network
+import os
+from pathlib import Path
+import re
+import socket
+import sqlite3
+import ssl
+import sys
+import time
+
+from alsa_chime import AlsaChime
+from device_event_codec import encode_press
+from floor_access import ButtonBinding, Scope
+from ring_ledger import RingLedger
+from station_receiver import StationReceiver
+from standalone_chime import StandaloneChime
+
+_LOCAL = tuple(IPv4Network(value) for value in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def open_listener(address, port):
+    ip = IPv4Address(address)
+    if not any(ip in network and ip not in (network.network_address, network.broadcast_address) for network in _LOCAL):
+        raise ValueError("use a specific loopback or private IPv4 address")
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("invalid listener port")
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.bind((str(ip), port))
+        listener.listen(4)
+    except OSError:
+        listener.close()
+        raise
+    return listener
+
+
+def server_context(ca, cert, key):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.load_verify_locations(cafile=ca)
+    context.load_cert_chain(certfile=cert, keyfile=key)
+    return context
+
+
+def serve(listener, context, receiver, stopped):
+    """Serve sequentially with bounded handshake/frame deadlines and no open worker queue."""
+    listener.settimeout(0.25)
+    while not stopped():
+        try:
+            connection, _ = listener.accept()
+        except TimeoutError:
+            continue
+        with connection:
+            connection.settimeout(2)
+            try:
+                with context.wrap_socket(connection, server_side=True) as channel:
+                    receiver.exchange(channel, int(time.time()))
+            except sqlite3.Error:
+                print("Ruf konnte nicht dauerhaft gespeichert werden.", file=sys.stderr)
+            except OSError:
+                # Rejected or interrupted network connections never receive a positive acknowledgement.
+                continue
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--bind", default="127.0.0.1")
+    parser.add_argument("--port", type=int, required=True)
+    for name in ("ca", "cert", "key", "state-dir", "installation", "floor", "door",
+                 "door-fingerprint", "input"):
+        parser.add_argument("--" + name, required=True)
+    parser.add_argument("--pcm")
+    parser.add_argument("--wav")
+    parser.add_argument("--without-audio", action="store_true", help="network diagnostic only")
+    args = parser.parse_args()
+    if (args.without_audio and (args.pcm or args.wav)) or (not args.without_audio and not (args.pcm and args.wav)):
+        parser.error("choose --pcm and --wav, or explicitly select --without-audio")
+    state = Path(args.state_dir).absolute()
+    scope = Scope(args.installation, args.floor)
+    binding = ButtonBinding(args.door, scope, (), "", 1, local_input=args.input)
+    try:
+        if state.is_symlink() or not state.is_dir():
+            raise ValueError("use a private directory for this floor")
+        owner = state.stat()
+        if owner.st_uid != os.getuid() or owner.st_mode & 0o077:
+            raise ValueError("use a private directory for this floor")
+        if (state / "ring-ledger.sqlite3").is_symlink():
+            raise ValueError("unexpected ledger link")
+        if any(not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", value)
+               for value in (args.installation, args.floor, args.door)):
+            raise ValueError("invalid door configuration")
+        encode_press(1, args.input)  # Same input constraints as the wire codec.
+        context = server_context(args.ca, args.cert, args.key)
+        audio = None if args.without_audio else AlsaChime(args.pcm, args.wav)
+        with open_listener(args.bind, args.port) as listener:
+            chime = StandaloneChime(RingLedger(state / "ring-ledger.sqlite3"), audio)
+            try:
+                receiver = StationReceiver(scope, [(args.door_fingerprint, binding)], chime)
+                print("Station bereit.", flush=True)
+                serve(listener, context, receiver, lambda: False)
+            finally:
+                chime.close()
+    except KeyboardInterrupt:
+        return 0
+    except (OSError, ValueError, sqlite3.Error):
+        print("Station nicht gestartet oder beendet. Lokale Adresse, Zertifikate und Einstellungen prüfen.",
+              file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

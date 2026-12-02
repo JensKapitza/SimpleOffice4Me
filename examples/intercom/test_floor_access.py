@@ -22,6 +22,14 @@ class FloorAccessTest(unittest.TestCase):
         self.assertIsNone(create_ring(replace(self.bind_a, enabled=False), "door", "server-a", 100))
         self.assertEqual(self.ring_a.button.scope, self.a.scope)
 
+    def test_a_camera_less_ring_has_no_live_or_archive_grant(self):
+        binding = replace(self.bind_a, cameras=(), entrance="")
+        ring = create_ring(binding, "door", "server-a", 100)
+        self.assertIsNotNone(ring)
+        self.assertEqual((), live_view(self.a, ring, binding, 100))
+        self.assertFalse(archive_visible(self.a, ring, "", 100,
+                                         archive_granted_on_capture=True, archive_granted_now=True))
+
     def test_shared_camera_does_not_share_ring(self):
         self.assertEqual(("entrance", "hall"), live_view(self.a, self.ring_a, self.bind_a, 100))
         self.assertEqual(("side", "entrance"), live_view(self.b, self.ring_b, self.bind_b, 101))

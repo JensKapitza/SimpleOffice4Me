@@ -48,7 +48,7 @@ class Ring:
 def create_ring(binding: ButtonBinding, authenticated_device: str, server_event: str, now: int) -> Ring | None:
     if (not binding.enabled or binding.device != authenticated_device
             or not server_event or type(now) is not int or now < 0
-            or not binding.cameras or binding.entrance not in binding.cameras
+            or (binding.entrance not in binding.cameras if binding.cameras else bool(binding.entrance))
             or len(set(binding.cameras)) != len(binding.cameras)):
         return None
     # The caller must assign and deduplicate server_event atomically before
@@ -67,6 +67,8 @@ def live_view(
     if camera is not None:
         return (camera,) if camera in ring.button.cameras else ()
     ordered = ring.button.cameras
+    if not ordered:
+        return ()
     return (ring.button.entrance, *(item for item in ordered if item != ring.button.entrance))
 
 
@@ -79,6 +81,6 @@ def archive_visible(
     return (
         not viewer.configuration_admin and viewer.content_role and viewer.floor_key_confirmed and viewer.scope == ring.button.scope
         and archive_granted_on_capture and archive_granted_now
-        and camera == ring.button.entrance and type(now) is int
+        and camera in ring.button.cameras and camera == ring.button.entrance and type(now) is int
         and ring.received <= now < ring.received + PHOTO_SECONDS
     )

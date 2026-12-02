@@ -85,3 +85,26 @@ Tastenzuordnung zur eigenen Etage. Ein wiederholter Ruf erhält dieselbe
 Quittung ohne zweiten Ton. Listener, Peer-Suche und WLAN-Routing sind
 dadurch noch nicht eingerichtet. Die Tests erzeugen lokale Testzertifikate
 und verwenden verbundene lokale Sockets.
+
+### Klingelempfang als eigenständigen Prozess starten
+
+`run_station.py --help` zeigt alle Optionen. Für eine bereits manuell
+gekoppelte Tür benötigt der Start die Stations-Zertifikatsdateien, die
+lokale CA, den SHA-256-Fingerabdruck des Türzertifikats, die Tür- und
+Etagenkennung sowie ein privates Verzeichnis pro Etage. Ein Beispiel für
+einen lokalen Netztest ohne Lautsprecher:
+
+```sh
+python3 examples/intercom/run_station.py --port 4740 \
+  --ca ca.pem --cert etage.pem --key etage.key --door-fingerprint FINGERABDRUCK_IN_KLEINSCHRIFT \
+  --state-dir "$HOME/klingel-station" --installation haus --floor etage1 \
+  --door haustuer --input ring --without-audio
+```
+
+Der Dienst bindet standardmäßig nur an Loopback. Für die eigene Anlage
+kann eine einzelne private IPv4-Adresse explizit mit `--bind` angegeben
+werden. Für den Klingelton `--without-audio` weglassen und `--pcm` sowie
+`--wav` setzen. Die Tests starten den echten Prozess ohne Kamera und ohne
+Audiohardware. Sie bestätigen einen Ruf und dieselbe Quittung nach Neustart.
+Das ist kein Autostart- oder Installationspaket und richtet weder WLAN noch
+die automatische Gerätekopplung ein.
