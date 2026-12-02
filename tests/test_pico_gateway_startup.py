@@ -15,14 +15,14 @@ class EndFirmwareTest(RuntimeError):
 
 
 class PicoGatewayStartupTest(unittest.TestCase):
-    def boot(self, role="node", *, ready=45000, bind="", stalled=False, modern=True, abort=None, first_error=False, reconnect=False):
+    def boot(self, role="node", *, ready=45000, bind="", stalled=False, modern=True, abort=None, first_error=False, reconnect=False, observation=""):
         clock = 0
 
         def sleep(seconds):
             nonlocal clock
             clock += int(seconds * 1000)
             if abort and clock >= abort:
-                raise InterruptedError("end of test")
+                raise EndFirmwareTest("end of test")
 
         config = types.SimpleNamespace(
             ROLE=role, SENSOR="demo", DEMO_VALUE=20, NODE_ID="test_node",
@@ -31,12 +31,22 @@ class PicoGatewayStartupTest(unittest.TestCase):
             WIFI_SSID="example", WIFI_PASSWORD="",
         )
         wlan = Mock()
-        wlan.isconnected.side_effect = lambda: (
-            ready is not None and clock >= ready and not (reconnect and 5000 <= clock < 14000)
-        )
-        wlan.ifconfig.side_effect = lambda: (
-            "192.168.10.9" if reconnect and clock >= 18000 else "192.168.10.3", "", "", ""
-        )
+        def transient_failure(operation):
+            nonlocal observation
+            if observation == operation:
+                observation = ""
+                raise OSError("private driver detail")
+
+        def isconnected():
+            transient_failure("link")
+            return ready is not None and clock >= ready and not (reconnect and 5000 <= clock < 14000)
+
+        def ifconfig():
+            transient_failure("address")
+            return ("192.168.10.9" if reconnect and clock >= 18000 else "192.168.10.3", "", "", "")
+
+        wlan.isconnected.side_effect = isconnected
+        wlan.ifconfig.side_effect = ifconfig
         wlan.status.return_value = 1 if stalled else -1
         connects = []
         def connect(_ssid, _password):
@@ -84,7 +94,7 @@ class PicoGatewayStartupTest(unittest.TestCase):
                   patch.object(firmware, "serve", listen),
                   patch.object(firmware, "print", diagnostic, create=True)):
                 if abort or not bind:
-                    with self.assertRaises(InterruptedError if abort else EndFirmwareTest):
+                    with self.assertRaises(EndFirmwareTest):
                         firmware.main()
                 else:
                     firmware.main()
@@ -123,6 +133,16 @@ class PicoGatewayStartupTest(unittest.TestCase):
         self.assertEqual(calls, [(22000, "192.168.10.3")])
         self.assertEqual(attempts, [0, 20000])
         self.assertNotIn("private driver detail", str(diagnostic.mock_calls))
+
+    def test_transient_wlan_observation_errors_do_not_end_firmware(self):
+        for role in ("node", "gateway"):
+            for operation, when, attempts in (("link", 20000, []), ("address", 21000, [0])):
+                with self.subTest(role=role, operation=operation):
+                    calls, actual_attempts, _, diagnostic = self.boot(role, ready=1000, observation=operation)
+                    self.assertEqual(calls, [(when, "192.168.10.3")])
+                    self.assertEqual(actual_attempts, attempts)
+                    self.assertIn("WLAN status unavailable; retrying in 20 s", str(diagnostic.mock_calls))
+                    self.assertNotIn("private driver detail", str(diagnostic.mock_calls))
 
     def test_static_binding_skips_wlan_even_with_no_access_point(self):
         calls, attempts, wlan, _ = self.boot(ready=None, bind="192.168.10.6")

@@ -76,7 +76,13 @@ def handler_factory():
 
 def serve_wifi(new_handler, wlan, connecting_status):
     while True:
-        ip = wait_for_wlan(wlan, connecting_status)
+        try:
+            ip = wait_for_wlan(wlan, connecting_status)
+        except OSError:
+            # Status and DHCP-address reads can transiently fail too.
+            print("WLAN status unavailable; retrying in 20 s")
+            time.sleep(20)
+            continue
 
         def same_binding():
             return wlan.isconnected() and wlan.ifconfig()[0] == ip
