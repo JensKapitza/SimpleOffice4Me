@@ -119,6 +119,8 @@ class PersonnelTest(unittest.TestCase):
             db.commit()
         self.client.post("/personnel/employees/1/settings", data={"start_0": "05:45", "hours_0": "7.5"})
         self.client.post("/personnel/employees/2/settings", data={"start_1": "13:15", "hours_1": "2"})
+        with self.client.session_transaction() as state:
+            state["simpleoffice_language"] = "de"
         response = self.client.get("/personnel/hr")
         self.assertEqual(200, response.status_code)
         text = response.get_data(as_text=True)
@@ -133,6 +135,9 @@ class PersonnelTest(unittest.TestCase):
         self.assertNotIn("13:15", first)
         self.assertNotIn("05:45", second)
         self.assertIn("Arbeitsfrei", first)
+        with self.client.session_transaction() as state:
+            state["simpleoffice_language"] = "en"
+        self.assertIn(b"Day off", self.client.get("/personnel/hr").data)
         self.assertIn("edit_plan=2#employee-plan-2", second)
         editor = self.client.get("/personnel?edit_plan=2").get_data(as_text=True)
         self.assertIn('id="employee-plan-1"><summary', editor)
