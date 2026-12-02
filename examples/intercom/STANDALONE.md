@@ -50,3 +50,15 @@ dass spätere Töne nachlaufen.
 
 Die Tests führen ein synthetisches Ersatzprogramm aus. Ein hörbarer
 Kaltstarttest mit USB-Audio am Pi, Dienststart und Gegensprechen stehen aus.
+
+## Kameraplan an der Station übernehmen
+
+Der lokale `CameraConfigStore` nimmt den JSON-Export aus Lokale Extras
+([App-Entwurf](https://github.com/JensKapitza/SimpleOffice4Me/pull/1408)) entgegen.
+Die Station braucht dafür ein eigenes, privates Verzeichnis. Die Vorschau zeigt
+bisherige und vorgeschlagene Einstellungen. Erst nach ausdrücklicher lokaler
+Freigabe schreibt `confirm` die Kamera in eine separate Datenbank. Hat sich
+die Einstellung inzwischen geändert, auch wenn sie danach wieder zurückgesetzt
+wurde, ist eine neue Vorschau nötig. Der Plan enthält keine Zugangsdaten und
+weder Vorschau noch Freigabe kontaktieren eine Kamera. Die Bedienoberfläche an
+der Station und der Abruf von Kamerabildern sind noch nicht angeschlossen.
