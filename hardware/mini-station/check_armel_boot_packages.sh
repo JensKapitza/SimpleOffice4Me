@@ -51,6 +51,10 @@ printf 'trixie_armel_boot_packages=pass; kernel=%s; firmware=%s; board_boot=no\n
 mkdir -p /opt/simpleoffice-kernel
 install -m 0644 "payload/boot/vmlinuz-$abi" /opt/simpleoffice-kernel/zImage
 install -m 0644 "payload/usr/lib/linux-image-$abi/bcm2835-rpi-zero.dtb" /opt/simpleoffice-kernel/zero.dtb
+magic="$(od -An -tx1 -j36 -N4 /opt/simpleoffice-kernel/zImage | tr -d '[:space:]')"
+printf 'Pi Zero direct boot inputs: ARM zImage magic=%s, model=%s\n' \
+  "$magic" "$(fdtget -t s /opt/simpleoffice-kernel/zero.dtb / model)"
+[[ "$magic" == 18286f01 ]]
 printf '%s\n' "$abi" > /opt/simpleoffice-kernel/abi
 mkdir -p initramfs/{bin,dev,sys}
 install -m 0755 /usr/bin/busybox initramfs/bin/busybox
