@@ -173,7 +173,7 @@ def local_network_status(sys_net: Path = Path("/sys/class/net")) -> dict:
             "ethernet": {"link": "unknown", "ip": "unknown"}}
 
 
-def write_status(path: Path, status: dict[str, str]) -> None:
+def write_status(path: Path, status: dict) -> None:
     staging = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
@@ -194,11 +194,15 @@ def main(argv=None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--status", type=Path)
     mode.add_argument("--network-status", action="store_true", help="Read host network state without connecting")
+    mode.add_argument("--network-report", type=Path, help="Write redacted network state without connecting")
     parser.add_argument("--plan", default="/etc/simpleoffice-scanstation/plan.json", type=Path)
     parser.add_argument("--image-profile-path", default=IMAGE_PROFILE_PATH, type=Path)
     args = parser.parse_args(argv)
     if args.network_status:
         print(json.dumps(local_network_status(), ensure_ascii=True, sort_keys=True))
+        return 0
+    if args.network_report:
+        write_status(args.network_report, local_network_status())
         return 0
     status = boot_status(args.model_path)
     status.update(image_model_status(args.image_profile_path, status["hardware"]))

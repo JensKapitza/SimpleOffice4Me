@@ -92,13 +92,17 @@ sudo install -D -m 0644 "$work/overlay/usr/share/simpleoffice-scanstation/image-
   "$work/root/usr/share/simpleoffice-scanstation/image-profile"
 sudo install -D -m 0644 "$work/overlay/usr/lib/simpleoffice-scanstation/station_health.py" \
   "$work/root/usr/lib/simpleoffice-scanstation/station_health.py"
-sudo install -D -m 0644 "$work/overlay/usr/lib/systemd/system/simpleoffice-scanstation-health.service" \
-  "$work/root/usr/lib/systemd/system/simpleoffice-scanstation-health.service"
+for unit in simpleoffice-scanstation-health.service simpleoffice-scanstation-network.service simpleoffice-scanstation-network.timer; do
+  sudo install -D -m 0644 "$work/overlay/usr/lib/systemd/system/$unit" "$work/root/usr/lib/systemd/system/$unit"
+done
 sudo install -D -m 0644 "$work/overlay/simpleoffice-scanstation.manifest.json" \
   "$work/root/usr/share/simpleoffice-scanstation/overlay-manifest.json"
 sudo mkdir -p "$work/root/etc/systemd/system/multi-user.target.wants"
 sudo ln -s -- /usr/lib/systemd/system/simpleoffice-scanstation-health.service \
   "$work/root/etc/systemd/system/multi-user.target.wants/simpleoffice-scanstation-health.service"
+sudo mkdir -p "$work/root/etc/systemd/system/timers.target.wants"
+sudo ln -s -- /usr/lib/systemd/system/simpleoffice-scanstation-network.timer \
+  "$work/root/etc/systemd/system/timers.target.wants/simpleoffice-scanstation-network.timer"
 
 # Execute the actual ARM userland binary inside the image, not host Python.
 # Test the same default plan path and installation used by a configured build.
@@ -136,6 +140,14 @@ if [[ -n "$plan_source" ]]; then
   install_plan "$work/selected-plan.json"
   smoke valid
 fi
+# Report generation in an isolated network namespace: no host addresses,
+# association, external server or pairing is part of the image build.
+sudo timeout 30s unshare --net chroot "$work/root" /tmp/simpleoffice-qemu /usr/bin/python3 -I \
+  /usr/lib/simpleoffice-scanstation/station_health.py --network-report /tmp/simpleoffice-network.json
+sudo cat "$work/root/tmp/simpleoffice-network.json" | python3 -c \
+  'import json,sys;r=json.load(sys.stdin);assert set(r)=={"network_probe","pairing","wifi","ethernet"};assert r["pairing"]=="not_implemented";expected={"link":"not_detected","ip":"none_observed"} if r["network_probe"]=="observed" else {"link":"unknown","ip":"unknown"};assert r["network_probe"] in {"observed","unavailable"} and r["wifi"]==r["ethernet"]==expected'
+sudo test "$(sudo stat -c '%a' "$work/root/tmp/simpleoffice-network.json")" = 600
+sudo rm -- "$work/root/tmp/simpleoffice-network.json"
 echo "scanstation_arm_userspace=pass"
 sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
 unmount_image_mount "$work/root"

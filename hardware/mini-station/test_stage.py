@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from stage_overlay import stage
 from stage_plan import stage_plan
-from station_health import classify_network, first_boot_plan, local_network_status
+from station_health import classify_network, first_boot_plan, local_network_status, main
 
 
 SOURCE = Path(__file__).resolve().parent
@@ -24,7 +24,7 @@ class StagingTests(unittest.TestCase):
             output = root / "new-overlay"
             stage(SOURCE, output)
             payload = json.loads((output / "simpleoffice-scanstation.manifest.json").read_text())
-            self.assertEqual(2, len(payload["files_sha256"]))
+            self.assertEqual(4, len(payload["files_sha256"]))
             for name, digest in payload["files_sha256"].items():
                 self.assertEqual(digest, hashlib.sha256((output / name).read_bytes()).hexdigest())
             unit = output / "etc/systemd/system/multi-user.target.wants/simpleoffice-scanstation-health.service"
@@ -178,6 +178,35 @@ class StagingTests(unittest.TestCase):
             self.assertEqual(3, command.call_args.kwargs["timeout"])
         with patch("station_health.shutil.which", return_value=None):
             self.assertEqual("unavailable", local_network_status()["network_probe"])
+
+    def test_network_timer_is_separate_and_only_writes_a_protected_snapshot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            overlay = root / "overlay"
+            stage(SOURCE, overlay)
+            units = overlay / "usr/lib/systemd/system"
+            enabled = overlay / "etc/systemd/system/timers.target.wants/simpleoffice-scanstation-network.timer"
+            self.assertEqual("/usr/lib/systemd/system/simpleoffice-scanstation-network.timer", os.readlink(enabled))
+            self.assertIn("OnBootSec=70s", (units / "simpleoffice-scanstation-network.timer").read_text())
+            self.assertIn("PrivateNetwork=yes", (units / "simpleoffice-scanstation-health.service").read_text())
+            service = (units / "simpleoffice-scanstation-network.service").read_text()
+            for directive in ("DynamicUser=yes", "RestrictAddressFamilies=AF_UNIX AF_NETLINK",
+                              "CapabilityBoundingSet=", "--network-report"):
+                self.assertIn(directive, service)
+            self.assertNotIn("PrivateNetwork=yes", service)
+            report = root / "network.json"
+            expected = classify_network([], root)
+            with patch("station_health.local_network_status", return_value=expected) as probe:
+                self.assertEqual(0, main(["--network-report", str(report)]))
+                probe.assert_called_once_with()
+            self.assertEqual(expected, json.loads(report.read_text()))
+            self.assertEqual(0o600, stat.S_IMODE(report.stat().st_mode))
+            with patch("station_health.shutil.which", return_value=None):
+                self.assertEqual(0, main(["--network-report", str(report)]))
+            rewritten = json.loads(report.read_text())
+            self.assertEqual("unavailable", rewritten["network_probe"])
+            self.assertEqual("not_implemented", rewritten["pairing"])
+            self.assertEqual({overlay, report}, set(root.iterdir()))
 
     def test_existing_output_and_incomplete_payload_are_non_destructive(self):
         with tempfile.TemporaryDirectory() as temp:

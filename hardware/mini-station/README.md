@@ -134,8 +134,18 @@ Netzwerkberichte, Zugangsdaten oder `plan.json` auswählen.
 ## WLAN und Ethernet beim ersten Start prüfen
 
 Die normale Bereitschaftsprüfung bleibt netzwerkisoliert und verbindet die
-Station nicht automatisch. Für die Abnahme kann der lokale Host folgende
-Statusausgabe **außerhalb** des isolierten Dienstes erzeugen:
+Station nicht automatisch. Ein separater Einmal-Timer erstellt etwa 70 Sekunden
+nach dem Start einen privaten Schnappschuss unter
+`/run/simpleoffice-scanstation-network/network.json`. Er wartet nicht auf
+`network-online.target`. Die Datei liegt nur im laufenden System und kann
+durch einen lokalen Administrator kopiert oder mit
+`sudo systemctl restart simpleoffice-scanstation-network.service`
+nach einer Änderung erneut erzeugt werden. Der Dienst liest nur Kernelstatus,
+hat keine Netzwerk-Administrationsrechte und kann keine IP-Verbindung öffnen.
+Ein späterer Adresswechsel erscheint nicht automatisch im alten Bericht.
+
+Für die Abnahme kann der lokale Host auch außerhalb der beiden Dienste
+folgende Statusausgabe erzeugen:
 
 ```bash
 python3 -I /usr/lib/simpleoffice-scanstation/station_health.py --network-status > network.json

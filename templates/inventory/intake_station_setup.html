@@ -69,6 +69,7 @@
            data-missing="{{ 'Not observed' if en else 'Nicht festgestellt' }}">
     <summary class="fw-semibold">{{ 'Check Wi-Fi and Ethernet status' if en else 'WLAN- und Ethernet-Status prüfen' }}</summary>
     <p id="station-network-help" class="mt-2">{{ 'Select the station’s separate redacted network.json. Nothing leaves this browser. This tool neither connects to Wi-Fi nor pairs the station.' if en else 'Wähle die separate, bereinigte network.json der Station. Nichts verlässt diesen Browser. Das verbindet kein WLAN und koppelt keine Station.' }}</p>
+    <p class="small text-secondary">{{ 'New images save one report about 70 seconds after boot. An administrator can copy it from:' if en else 'Neue Abbilder speichern etwa 70 Sekunden nach dem Start einen Bericht. Ein Administrator kann ihn hier kopieren:' }} <code>/run/simpleoffice-scanstation-network/network.json</code></p>
     <label class="form-label" for="station-network-file">{{ 'Choose network.json' if en else 'network.json auswählen' }}</label>
     <input id="station-network-file" class="form-control" type="file" accept=".json,application/json" aria-describedby="station-network-help" data-network-file>
     <p class="small mt-2 mb-0" role="status" data-network-message></p>

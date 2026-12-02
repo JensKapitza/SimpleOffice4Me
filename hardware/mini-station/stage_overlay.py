@@ -11,6 +11,8 @@ from station_health import IMAGE_TARGETS
 FILES = {
     "station_health.py": "usr/lib/simpleoffice-scanstation/station_health.py",
     "simpleoffice-scanstation-health.service": "usr/lib/systemd/system/simpleoffice-scanstation-health.service",
+    "simpleoffice-scanstation-network.service": "usr/lib/systemd/system/simpleoffice-scanstation-network.service",
+    "simpleoffice-scanstation-network.timer": "usr/lib/systemd/system/simpleoffice-scanstation-network.timer",
 }
 
 
@@ -39,6 +41,9 @@ def stage(source: Path, output: Path, image_profile: str | None = None) -> None:
         enable = output / "etc/systemd/system/multi-user.target.wants/simpleoffice-scanstation-health.service"
         enable.parent.mkdir(parents=True)
         enable.symlink_to("/usr/lib/systemd/system/simpleoffice-scanstation-health.service")
+        timer = output / "etc/systemd/system/timers.target.wants/simpleoffice-scanstation-network.timer"
+        timer.parent.mkdir(parents=True)
+        timer.symlink_to("/usr/lib/systemd/system/simpleoffice-scanstation-network.timer")
         (output / "simpleoffice-scanstation.manifest.json").write_text(
             json.dumps({"schema": 1, "files_sha256": manifest}, sort_keys=True) + "\n",
             encoding="ascii",
