@@ -71,12 +71,18 @@ function configureRecordFields(table) {
     try {
         const current = localStorage.getItem(key);
         const stored = JSON.parse(current ?? localStorage.getItem(previousKey) ?? "null");
-        if (Array.isArray(stored) && stored.every(value => inputs.some(input => input.value === value))) {
-            const addedDefaults = current == null
-                ? inputs.filter(input => input.defaultChecked && input.dataset?.recordNewField !== undefined)
-                    .map(input => input.value)
-                : [];
-            apply([...stored, ...addedDefaults]);
+        if (Array.isArray(stored) && stored.every(value => typeof value === "string")) {
+            const available = new Set(inputs.map(input => input.value));
+            const chosen = stored.filter(value => available.has(value));
+            // An option may disappear after an update or a change in table scope.
+            // Keep surviving choices without rewriting the saved preference.
+            if (chosen.length || !stored.length) {
+                const addedDefaults = current == null
+                    ? inputs.filter(input => input.defaultChecked && input.dataset?.recordNewField !== undefined)
+                        .map(input => input.value)
+                    : [];
+                apply([...chosen, ...addedDefaults]);
+            }
         }
     } catch {
         // Invalid or unavailable preferences leave the rendered default intact.

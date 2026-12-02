@@ -149,6 +149,10 @@ test("expanded field preferences are isolated per view and account and can be re
     assert.deepEqual(make("objects.other").visible(), ["location", "identifier", "description", "custom-property", "copies"]);
     assert.deepEqual(make("objects.bad", {getItem: () => '["unsupported"]'}).visible(),
                      ["location", "identifier", "description", "custom-property", "copies"]);
+    saved.set("simpleoffice.record-table.fields.v2.objects.changed", '["removed-option","identifier"]');
+    assert.deepEqual(make("objects.changed").visible(), ["identifier"]);
+    saved.set("simpleoffice.record-table.fields.v2.objects.invalid", '[null,"identifier"]');
+    assert.deepEqual(make("objects.invalid").visible(), ["location", "identifier", "description", "custom-property", "copies"]);
     hardware.set([]);
     assert.deepEqual(make("objects.jens").visible(), []);
     hardware.reset.click();
