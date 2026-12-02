@@ -28,6 +28,10 @@ for (const table of document.querySelectorAll("[data-record-view]")) {
     }
     form.hidden = false;
     configureRecordFields(table);
+    form.querySelector("[data-record-apply]")?.addEventListener("click", () => {
+        apply(preference.value === "detail" ? "detail" : "simple");
+        status.textContent = form.dataset.applied;
+    });
     form.addEventListener("submit", (event) => {
         event.preventDefault();
         const value = preference.value === "detail" ? "detail" : "simple";

@@ -10,9 +10,11 @@ const script = fs.readFileSync("static/js/record-table.js", "utf8");
 function realm(scope, localStorage, rows = [{open: false}, {open: false}]) {
     const preference = {value: "simple"};
     const status = {textContent: ""};
+    const temporary = {addEventListener: (name, fn) => { temporary[name] = fn; }};
     const form = {
-        hidden: true, dataset: {saved: "saved", unsaved: "not stored"},
-        elements: {namedItem: () => preference}, querySelector: () => status,
+        hidden: true, dataset: {saved: "saved", unsaved: "not stored", applied: "temporary"},
+        elements: {namedItem: () => preference},
+        querySelector: selector => selector === "[data-record-apply]" ? temporary : status,
         addEventListener: (name, fn) => { form.submit = fn; },
     };
     const table = {dataset: {recordView: scope}, querySelector: (selector) => selector === "[data-record-default-form]" ? form : null,
@@ -20,6 +22,10 @@ function realm(scope, localStorage, rows = [{open: false}, {open: false}]) {
     const context = {localStorage, document: {querySelectorAll: () => [table]}};
     vm.runInNewContext(script, context);
     return {preference, status, rows, bindRecordDetail: context.bindRecordDetail,
+        apply(value) {
+            preference.value = value;
+            temporary.click();
+        },
         save(value) {
             this.preference.value = value;
             let prevented = false;
@@ -43,6 +49,26 @@ test("explicit choice survives reopen; individual row does not affect default", 
     assert.ok(realm("objects.other", storage).rows.every(row => !row.open));
     view.save("simple");
     assert.ok(realm("objects.fixture", storage).rows.every(row => !row.open));
+});
+
+test("temporary modes leave the stored default and lazy requests alone", () => {
+    const store = new Map();
+    const storage = {getItem: key => store.get(key), setItem: (key, value) => store.set(key, value)};
+    const row = {open: false, dataset: {recordLazy: ""}, addEventListener(name, callback) { this[name] = callback; }};
+    const view = realm("invoices.fixture", storage, [row]);
+    let requests = 0;
+    view.bindRecordDetail(row, {addEventListener() {}}, () => {requests += 1;});
+    view.apply("detail");
+    row.toggle();
+    assert.equal(requests, 0);
+    assert.equal(row.open, true);
+    assert.equal(view.status.textContent, "temporary");
+    assert.equal(store.size, 0);
+    assert.ok(realm("invoices.fixture", storage).rows.every(item => !item.open));
+    view.save("detail");
+    view.apply("simple");
+    assert.equal(row.open, false);
+    assert.ok(realm("invoices.fixture", storage).rows.every(item => item.open));
 });
 
 test("staff contracts and time analysis remember different defaults", () => {
