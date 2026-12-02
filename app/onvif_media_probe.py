@@ -10,7 +10,9 @@ import socket
 import ssl
 from threading import Timer
 from time import monotonic
-from xml.etree import ElementTree
+
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 
 SOAP = "http://www.w3.org/2003/05/soap-envelope"
 MEDIA = "http://www.onvif.org/ver10/media/wsdl"
@@ -30,10 +32,8 @@ def parse_profiles(data):
         raise ProbeError("camera response too large")
     try:
         raw = data.decode("utf-8-sig")
-        if "<!DOCTYPE" in raw or "<!ENTITY" in raw:
-            raise ProbeError("unsupported camera XML")
-        root = ElementTree.fromstring(raw)
-    except (UnicodeError, ElementTree.ParseError):
+        root = ElementTree.fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    except (UnicodeError, ElementTree.ParseError, DefusedXmlException):
         raise ProbeError("invalid camera XML") from None
     if root.tag != f"{{{SOAP}}}Envelope":
         raise ProbeError("missing SOAP envelope")
