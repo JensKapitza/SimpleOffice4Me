@@ -119,3 +119,22 @@ sendet `retry` bei Bedarf ausdrücklich denselben offenen Ruf erneut.
 Ein neuer Ruf überschreibt den offenen nicht. Kein automatischer Versand
 bei Rückkehr des Netzes. Der Test startet beide echten Programme auf
 Loopback ohne SimpleOffice, Kamera oder Audiogerät.
+
+### Einstellungen einmal ablegen
+
+Kopiere [die Vorlage für die Etage](floor.example.toml) und
+[die Vorlage für die Tür](door.example.toml) jeweils in ein eigenes
+privates Verzeichnis. Trage dort einmal die Werte der vorhandenen
+Kopplung ein. Speichere die Einstellung mit Dateirechten `0600`; das
+jeweilige `state`-Unterverzeichnis braucht `0700`. Relative Pfade in der
+Datei sind relativ zur Datei, nicht zum Startordner. Die Vorlagen enthalten
+keine privaten Schlüssel, sondern nur Dateinamen.
+
+```sh
+python3 examples/intercom/run_station.py --config /pfad/zur/etage.toml
+python3 examples/intercom/send_door_ring.py init --config /pfad/zur/tuer.toml
+python3 examples/intercom/send_door_ring.py ring --config /pfad/zur/tuer.toml
+```
+
+`init` nur einmal für eine neue Kopplung ausführen. Beim Wiederholen eines
+ausstehenden Rufs `retry` statt `ring` verwenden. Die App muss nicht laufen.

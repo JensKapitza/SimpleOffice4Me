@@ -1,5 +1,6 @@
 """Start the real standalone entry point with temporary TLS and no hardware."""
 import hashlib
+import json
 from pathlib import Path
 import select
 import socket
@@ -36,12 +37,25 @@ class RunStationTest(unittest.TestCase):
         def pin(cert):
             return hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
 
+        def config(name, fields):
+            path = home / name
+            path.write_text("\n".join(f"{key} = {json.dumps(value)}" for key, value in fields.items()), encoding="utf-8")
+            path.chmod(0o600)
+            return str(path)
+
+        door_settings = config("door.toml", {
+            "port": int(port), "ca": fixtures.ca.name, "cert": door_cert.name, "key": door_key.name,
+            "state-dir": ".", "server-name": "floor", "floor-fingerprint": pin(floor_cert), "input": "ring",
+        })
+        floor_settings = config("floor.toml", {
+            "port": int(port), "ca": fixtures.ca.name, "cert": floor_cert.name, "key": floor_key.name,
+            "state-dir": floor_state.name, "installation": "house", "floor": "floor", "door": "door",
+            "door-fingerprint": pin(door_cert), "input": "ring", "without-audio": True,
+        })
+
         def send(action):
             return subprocess.run((
-                sys.executable, str(Path(__file__).with_name("send_door_ring.py")), action,
-                "--port", port, "--ca", str(fixtures.ca), "--cert", str(door_cert), "--key", str(door_key),
-                "--state-dir", str(home), "--server-name", "floor", "--floor-fingerprint", pin(floor_cert),
-                "--input", "ring",
+                sys.executable, str(Path(__file__).with_name("send_door_ring.py")), action, "--config", door_settings,
             ), capture_output=True, text=True, timeout=10)
 
         self.assertEqual(0, send("init").returncode)
@@ -50,12 +64,7 @@ class RunStationTest(unittest.TestCase):
         self.assertEqual(1, offline.returncode)
         self.assertIn("retry", offline.stderr)
         self.assertEqual(1, send("ring").returncode)  # Cannot overwrite the pending event.
-        command = (
-            sys.executable, str(Path(__file__).with_name("run_station.py")),
-            "--port", port, "--ca", str(fixtures.ca), "--cert", str(floor_cert), "--key", str(floor_key),
-            "--state-dir", str(floor_state), "--installation", "house", "--floor", "floor", "--door", "door",
-            "--door-fingerprint", pin(door_cert), "--input", "ring", "--without-audio",
-        )
+        command = (sys.executable, str(Path(__file__).with_name("run_station.py")), "--config", floor_settings)
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
             try:
                 self.assertTrue(select.select([process.stdout], [], [], 5)[0], "station did not become ready")

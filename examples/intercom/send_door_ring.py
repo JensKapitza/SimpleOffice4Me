@@ -13,6 +13,7 @@ import time
 
 from device_event_codec import DeviceOutbox, MAX_FRAME, NEW_OUTBOX, encode_press
 from run_station import local_endpoint
+from station_config_file import config_args
 
 
 def fingerprint(pem):
@@ -99,13 +100,15 @@ def acknowledge(conn, frame, reply):
 
 
 def main():
-    parser = ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("init", "ring", "retry"))
+    parser = ArgumentParser(description=__doc__, allow_abbrev=False)
+    actions = ("init", "ring", "retry")
+    parser.add_argument("command", choices=actions)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
-    for name in ("ca", "cert", "key", "state-dir", "server-name", "floor-fingerprint", "input"):
+    required = ("ca", "cert", "key", "state-dir", "server-name", "floor-fingerprint", "input")
+    for name in required:
         parser.add_argument("--" + name, required=True)
-    args = parser.parse_args()
+    args = config_args(parser, {**dict.fromkeys((*required, "host"), str), "port": int}, actions=actions)
     conn = None
     stage = "local"
     try:

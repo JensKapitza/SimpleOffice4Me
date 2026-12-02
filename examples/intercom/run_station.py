@@ -14,6 +14,7 @@ from alsa_chime import AlsaChime
 from device_event_codec import encode_press
 from floor_access import ButtonBinding, Scope
 from ring_ledger import RingLedger
+from station_config_file import config_args
 from station_receiver import StationReceiver
 from standalone_chime import StandaloneChime
 
@@ -72,16 +73,17 @@ def serve(listener, context, receiver, stopped):
 
 
 def main():
-    parser = ArgumentParser(description=__doc__)
+    parser = ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
-    for name in ("ca", "cert", "key", "state-dir", "installation", "floor", "door",
-                 "door-fingerprint", "input"):
+    required = ("ca", "cert", "key", "state-dir", "installation", "floor", "door", "door-fingerprint", "input")
+    for name in required:
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--pcm")
     parser.add_argument("--wav")
     parser.add_argument("--without-audio", action="store_true", help="network diagnostic only")
-    args = parser.parse_args()
+    args = config_args(parser, {**dict.fromkeys((*required, "bind", "pcm", "wav"), str),
+                                "port": int, "without-audio": bool})
     if (args.without_audio and (args.pcm or args.wav)) or (not args.without_audio and not (args.pcm and args.wav)):
         parser.error("choose --pcm and --wav, or explicitly select --without-audio")
     state = Path(args.state_dir).absolute()

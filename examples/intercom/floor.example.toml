@@ -1,0 +1,16 @@
+# Copy to a private 0600 file and replace the example values.
+bind = "127.0.0.1"
+port = 4740
+ca = "ca.pem"
+cert = "etage.pem"
+key = "etage.key"
+state-dir = "state"
+installation = "haus"
+floor = "etage1"
+door = "haustuer"
+door-fingerprint = "replace-with-the-64-character-hex-fingerprint"
+input = "ring"
+without-audio = true
+# For audible rings set without-audio to false and uncomment:
+# pcm = "plughw:CARD=USB,DEV=0"
+# wav = "klingel.wav"

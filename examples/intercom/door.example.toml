@@ -1,0 +1,10 @@
+# Copy to a private 0600 file and replace the example values.
+host = "127.0.0.1"
+port = 4740
+ca = "ca.pem"
+cert = "haustuer.pem"
+key = "haustuer.key"
+state-dir = "state"
+server-name = "etage1"
+floor-fingerprint = "replace-with-the-64-character-hex-fingerprint"
+input = "ring"
