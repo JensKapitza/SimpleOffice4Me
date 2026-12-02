@@ -96,6 +96,13 @@ Er führt unter derselben nicht privilegierten UID eine JSON-Rundreise aus
 und bestätigt den Unix-Port. Der bestehende SimpleOffice-Startcheck bleibt
 auf CPython. Ein MicroPython-Geräteclient, Pico-/ESP32-Firmware, physische
 Geräte und ein universelles Installationspaket sind dadurch nicht getestet.
+Die neue gemeinsame Ereignisprüfung führt denselben kleinen,
+transportneutralen Taster-/Quittungs-Codec unter CPython und im
+MicroPython-Gast aus. Die Nutzdaten enthalten nur lokale Eingangskennung
+und Zähler, keine Zieletage, Adresse oder Uhrzeit. Eine Quittung gilt
+nur für den passenden ausstehenden Zähler. Das ist noch keine Kopplung,
+Zustellung oder Pico-/ESP32-Firmware.
+
  Der Test hat keine SD-Karte, kein
 Netzwerk und keine Raspberry-Pi-Boot-Firmware. Er prüft weder den echten
 SD-Startpfad noch systemd, USB, WLAN oder Scanner. Der Legacy-Job

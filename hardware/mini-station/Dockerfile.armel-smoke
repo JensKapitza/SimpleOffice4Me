@@ -1,7 +1,7 @@
 # Test fixture only, not a station image or an artifact to flash.
 FROM debian@sha256:ccf17a434e754c788ed3ecfcb8f3343144283a31fd01d6a22985968b9fb21ca5
 COPY check_armel_boot_packages.sh armel_kernel_init.sh /tmp/
-COPY station_health.py test_armel_userspace.py check_armel_station_guest.py /opt/simpleoffice/
+COPY station_health.py test_armel_userspace.py check_armel_station_guest.py device_event_codec.py portable_codec_fixture.py /opt/simpleoffice/
 RUN test "$(dpkg --print-architecture)" = armel \
     && grep -Fx 'Components: main' /etc/apt/sources.list.d/debian.sources \
     && sed -i 's/^Components: main$/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources \

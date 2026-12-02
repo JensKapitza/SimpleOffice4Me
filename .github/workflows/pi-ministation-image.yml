@@ -34,6 +34,7 @@ jobs:
           bash -n unmount_image.sh
           bash test_unmount_image.sh
           python3 -m unittest -v test_stage test_debian_source
+          python3 portable_codec_fixture.py
       - name: Build image and exercise actual Debian ARM user space
         env:
           PROFILE: ${{ matrix.profile }}

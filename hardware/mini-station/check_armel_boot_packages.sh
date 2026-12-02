@@ -79,7 +79,8 @@ ln -s usr/lib initramfs/lib
 install -m 0755 "$interpreter" initramfs/usr/bin/python3
 install -m 0755 /usr/bin/micropython initramfs/usr/bin/micropython
 cp -a "$stdlib" /usr/lib/arm-linux-gnueabi /usr/lib/ld-linux.so.3 initramfs/usr/lib/
-install -m 0644 /opt/simpleoffice/{station_health.py,check_armel_station_guest.py} initramfs/opt/simpleoffice/
+install -m 0644 /opt/simpleoffice/{station_health.py,check_armel_station_guest.py,device_event_codec.py,portable_codec_fixture.py} \
+  initramfs/opt/simpleoffice/
 printf '%s\n' '{"schema":1,"station_id":"ci-zero","scanner":"usb-hid"}' >initramfs/opt/simpleoffice/station-test.json
 chmod 0700 initramfs/run/station-test
 (

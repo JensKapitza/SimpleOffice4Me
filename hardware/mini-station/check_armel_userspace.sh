@@ -52,6 +52,7 @@ done
 found=false
 station=false
 micropython=false
+codec=false
 for log in pl011.log mini-uart.log; do
   if [[ ! -f "$work/$log" ]]; then continue; fi
   if grep -Fiq 'Kernel panic' "$work/$log"; then exit 1; fi
@@ -60,5 +61,7 @@ for log in pl011.log mini-uart.log; do
     < <(tr -d '\r' <"$work/$log"); then station=true; fi
   if grep -Fx 'simpleoffice_raspi0_micropython=pass; runtime=unix; uid=65534' \
     < <(tr -d '\r' <"$work/$log"); then micropython=true; fi
+  if grep -Fx 'simpleoffice_raspi0_device_codec=pass; runtime=micropython' \
+    < <(tr -d '\r' <"$work/$log"); then codec=true; fi
 done
-"$found" && "$station" && "$micropython"
+"$found" && "$station" && "$micropython" && "$codec"

@@ -38,6 +38,14 @@ def check_micropython():
     if result.stdout != b"micropython:linux\n":
         raise RuntimeError("expected Debian Linux MicroPython, not an alternate interpreter")
     print("simpleoffice_raspi0_micropython=pass; runtime=unix; uid=65534", flush=True)
+    fixture = subprocess.run(
+        ["/usr/bin/micropython", "/opt/simpleoffice/portable_codec_fixture.py"],
+        check=True, stdout=subprocess.PIPE, timeout=10,
+        cwd="/opt/simpleoffice", env={"PATH": "/usr/bin", "HOME": "/run/station-test", "LANG": "C"},
+    )
+    if fixture.stdout != b"simpleoffice_portable_device_codec=pass\n":
+        raise RuntimeError("portable event fixture did not pass under MicroPython")
+    print("simpleoffice_raspi0_device_codec=pass; runtime=micropython", flush=True)
 
 
 def main():
