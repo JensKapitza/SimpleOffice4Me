@@ -93,7 +93,17 @@ jobs:
               test -s upstream.SHA512SUMS
               test -s upstream.txt
               test -s wifi-packages.json
+              image="simpleoffice-ministation-$profile.img.xz"
+              mapfile -tn 3 checksums < SHA256SUMS
+              if ! [[ ${#checksums[@]} -eq 2 &&
+                      ${checksums[0]:0:64} =~ ^[0-9a-f]{64}$ &&
+                      ${checksums[0]:64} == "  $image" &&
+                      ${checksums[1]:0:64} =~ ^[0-9a-f]{64}$ &&
+                      ${checksums[1]:64} == "  wifi-packages.json" ]]; then
+                echo "Missing or unexpected image/package checksum entries" >&2
+                exit 1
+              fi
               sha256sum --check --strict SHA256SUMS
-              xz --test "simpleoffice-ministation-$profile.img.xz"
+              xz --test "$image"
             )
           done
