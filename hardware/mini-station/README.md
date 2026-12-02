@@ -85,7 +85,11 @@ Prüfen des Originalknotens in der getesteten QEMU-Version ein Kernel-Panic
 auftrat. Die Debian-Paketdateien und die ARM64-Abbilder bleiben unverändert.
 Ein kleiner, separater
 RAM-Dateisystem-Test muss als Gast-PID 1 die erwartete Kernelversion,
-ARMv6, das Zero-Modell und die Emulator-Kennzeichnung bestätigen. Der Test hat keine SD-Karte, kein
+ARMv6, das Zero-Modell und die Emulator-Kennzeichnung bestätigen. Der
+Gast führt außerdem mit Debians armel-Python den SimpleOffice-Startcheck
+als unprivilegierten Benutzer aus. Er prüft die private Statusdatei ohne
+und mit synthetischem Einrichtungsplan. Der Zustand bleibt ungekoppelt;
+ein gewählter USB-Scanner ist nur die Konfiguration, keine Hardwareerkennung. Der Test hat keine SD-Karte, kein
 Netzwerk und keine Raspberry-Pi-Boot-Firmware. Er prüft weder den echten
 SD-Startpfad noch systemd, USB, WLAN oder Scanner. Der Legacy-Job
 veröffentlicht **kein flashbares Abbild**. Die beiden ARM64-Downloads

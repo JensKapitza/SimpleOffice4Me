@@ -69,7 +69,20 @@ printf '%s\n' "$abi" > /opt/simpleoffice-kernel/abi
 mkdir -p initramfs/{bin,dev,sys}
 install -m 0755 /usr/bin/busybox initramfs/bin/busybox
 install -m 0755 /tmp/armel_kernel_init.sh initramfs/init
+# Test the shared station code on the booted kernel with native Debian Python.
+interpreter="$(readlink -f /usr/bin/python3)"
+stdlib="$(python3 -I -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+[[ "$interpreter" =~ ^/usr/bin/python3\.[0-9]+$ ]]
+[[ "$stdlib" == "/usr/lib/${interpreter##*/}" ]]
+mkdir -p initramfs/{usr/bin,usr/lib,opt/simpleoffice,run/station-test}
+ln -s usr/lib initramfs/lib
+install -m 0755 "$interpreter" initramfs/usr/bin/python3
+cp -a "$stdlib" /usr/lib/arm-linux-gnueabi /usr/lib/ld-linux.so.3 initramfs/usr/lib/
+install -m 0644 /opt/simpleoffice/{station_health.py,check_armel_station_guest.py} initramfs/opt/simpleoffice/
+printf '%s\n' '{"schema":1,"station_id":"ci-zero","scanner":"usb-hid"}' >initramfs/opt/simpleoffice/station-test.json
+chmod 0700 initramfs/run/station-test
 (
   cd initramfs
   find . -print0 | LC_ALL=C sort -z | cpio --null -o -H newc --owner 0:0 --quiet | gzip -n
 ) >/opt/simpleoffice-kernel/initramfs.cpio.gz
+[[ "$(stat -c %s /opt/simpleoffice-kernel/initramfs.cpio.gz)" -le $((32 * 1024 * 1024)) ]]

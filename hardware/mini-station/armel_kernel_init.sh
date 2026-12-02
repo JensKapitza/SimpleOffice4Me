@@ -12,6 +12,8 @@ arch="$(/bin/busybox uname -m)"
 release="$(/bin/busybox uname -r)"
 [ "$model" = 'Raspberry Pi Zero' ]
 [ "$arch" = armv6l ]
+/bin/busybox chown 65534:65534 /run/station-test
+/usr/bin/python3 -B /opt/simpleoffice/check_armel_station_guest.py
 printf 'simpleoffice_raspi0_pid1=pass; arch=%s; release=%s; model=%s; pm=qemu-disabled\n' "$arch" "$release" "$model"
 # The omitted block also controls hardware reset; the host stops QEMU.
 exec /bin/busybox sleep 3600
