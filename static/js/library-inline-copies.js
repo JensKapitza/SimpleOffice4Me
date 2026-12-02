@@ -71,7 +71,7 @@ for (const panel of document.querySelectorAll("[data-book-copy-inline]")) {
     }
 
     async function loadCopies() {
-        if (loaded || pending || !disclosure.open) return;
+        if (loaded || pending || !disclosure.open || panel.hidden) return;
         pending = true;
         retry.hidden = true;
         request.hidden = true;

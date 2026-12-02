@@ -153,3 +153,39 @@ test("expanded field preferences are isolated per view and account and can be re
     assert.deepEqual(ephemeral.visible(), ["identifier"]);
     assert.equal(ephemeral.status.textContent, "not stored");
 });
+
+test("a hidden copies panel does not fetch when the record is opened", async () => {
+    const disclosure = {open: true};
+    const request = {hidden: false};
+    const controls = {
+        "[data-copy-status]": {},
+        "[data-copy-list]": {},
+        "[data-copy-retry]": {addEventListener() {}},
+        "[data-record-load]": request,
+    };
+    const panel = {
+        hidden: true, closest: () => disclosure,
+        querySelector: key => controls[key], hasAttribute: () => false,
+        dataset: {copiesUrl: "/library/books/test/copies"},
+    };
+    let load;
+    const called = [];
+    const origin = "https://example.test";
+    vm.runInNewContext(fs.readFileSync("static/js/library-inline-copies.js", "utf8"), {
+        document: {querySelectorAll: () => [panel]},
+        bindRecordDetail: (_, button, handler) => { assert.equal(button, request); load = handler; },
+        window: {location: {origin, href: origin + "/library"}},
+        URL, fetch: url => {
+            called.push(url.href);
+            return {ok: true, json: () => ({ok: true, copies: [], count: 0})};
+        },
+    });
+    controls["[data-copy-list]"].replaceChildren = () => {};
+    await load();
+    assert.deepEqual(called, []);
+    assert.equal(request.hidden, false);
+    panel.hidden = false;
+    await load();
+    await load();
+    assert.deepEqual(called, [origin + panel.dataset.copiesUrl]);
+});

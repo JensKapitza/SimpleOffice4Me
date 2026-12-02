@@ -227,6 +227,53 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
             finally:
                 browser.close()
 
+    def test_library_can_keep_publication_details_without_loading_hidden_copies(self):
+        if sync_playwright is None:
+            self.fail("Work inventory gate requires Playwright")
+        source = ObjectStore(app.config["DOCUMENT_ROOT"]).create({
+            "name": "Book Layout Fixture", "type": "book", "identifier": "9780000000021",
+            "fields": {"publisher": "Fixture Press", "publication_year": "2021", "edition": "2"},
+        }, "owner")
+        copies_url = f"/library/books/{source['object_id']}/copies"
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 900}, service_workers="block")
+                page.goto(origin + "/auth/login")
+                user = page.locator('input[name="username"]')
+                user.fill("owner")
+                page.locator('input[name="password"]').fill("test-only-api-password")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator("form").filter(has=user).locator('button[type="submit"]').click()
+                requests = []
+                page.on("request", lambda req: requests.append(req.url) if req.url.endswith(copies_url) else None)
+                page.goto(origin + "/library?q=Book+Layout+Fixture#books")
+                preferences = page.locator("[data-record-fields-panel]")
+                preferences.locator("summary").click()
+                preferences.locator('input[value="copies"]').uncheck()
+                preferences.locator('input[value="edition"]').uncheck()
+                preferences.locator('button[type="submit"]').click()
+                page.reload()
+                panel = page.locator(f'[data-copies-url="{copies_url}"]')
+                row = panel.locator("xpath=ancestor::details[1]")
+                row.locator("summary").press("Enter")
+                expect(row.locator('[data-record-field="publisher"]')).to_contain_text("Fixture Press")
+                expect(row.locator('[data-record-field="year"]')).to_contain_text("2021")
+                expect(row.locator('[data-record-field="edition"]')).to_be_hidden()
+                expect(panel).to_be_hidden()
+                self.assertEqual([], requests)
+                preferences.locator("summary").click()
+                preferences.locator("[data-record-fields-reset]").click()
+                expect(row.locator('[data-record-field="edition"]')).to_be_visible()
+                expect(panel.locator("[data-record-load]")).to_be_visible()
+                self.assertEqual([], requests)
+                with page.expect_response(lambda res: res.url.endswith(copies_url)) as queried:
+                    panel.locator("[data-record-load]").click()
+                self.assertEqual(200, queried.value.status)
+                self.assertEqual([origin + copies_url], requests)
+            finally:
+                browser.close()
+
     def test_scanning_shared_location_requires_explicit_choice_then_clears_old_selection(self):
         if sync_playwright is None:
             self.fail("Work inventory gate requires Playwright")
