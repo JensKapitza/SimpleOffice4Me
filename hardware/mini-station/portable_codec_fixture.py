@@ -1,6 +1,6 @@
 """Run unchanged with CPython or a real MicroPython Unix/board interpreter."""
 from device_event_codec import (
-    MAX_COUNTER, NEW_OUTBOX, DeviceOutbox, decode_ack, decode_press, encode_ack, encode_press,
+    MAX_COUNTER, MAX_FRAME, NEW_OUTBOX, DeviceOutbox, decode_ack, decode_press, encode_ack, encode_press,
 )
 
 
@@ -88,7 +88,44 @@ def check_outbox():
     rejects(resumed.acknowledge, receipt)
 
 
+def check_file_reopen(path, phase):
+    """Use a synthetic file in a private guest directory; not a storage adapter."""
+    import os
+
+    def load():
+        with open(path, "rb") as handle:
+            return handle.read(MAX_FRAME + 1)
+
+    def replace_fixture(value):
+        staged = path + ".staged"
+        with open(staged, "wb") as handle:
+            assert handle.write(value) == len(value)
+        os.rename(staged, path)
+
+    outbox = DeviceOutbox(load, replace_fixture)
+    if phase == "write":
+        replace_fixture(NEW_OUTBOX)
+        assert outbox.queue("button-2") == b"SO1 1 button-2\n"
+    elif phase == "resume":
+        assert outbox.pending() == b"SO1 1 button-2\n"
+        event_id = "e07b001581a8f220c3d61a302dd34fb2"
+        rejects(outbox.acknowledge, encode_ack(2, event_id))
+        assert outbox.pending() == b"SO1 1 button-2\n"
+        assert outbox.acknowledge(encode_ack(1, event_id)) == event_id
+    elif phase == "next":
+        assert outbox.pending() is None
+        assert outbox.queue("button-4") == b"SO1 2 button-4\n"
+    else:
+        raise ValueError("unrecognized test phase")
+    print("simpleoffice_guest_file_phase=" + phase)
+
+
 if __name__ == "__main__":
-    check()
-    check_outbox()
-    print("simpleoffice_portable_device_codec=pass")
+    import sys
+
+    if len(sys.argv) == 4 and sys.argv[1] == "--guest-file-fixture":
+        check_file_reopen(sys.argv[2], sys.argv[3])
+    else:
+        check()
+        check_outbox()
+        print("simpleoffice_portable_device_codec=pass")

@@ -107,7 +107,9 @@ hat. Der Adapter muss sicheres atomisches Speichern und genau einen Schreiber
 pro Kopplung gewährleisten. Fehlender oder beschädigter Zustand startet den
 Zähler nicht neu. Ein älterer Sicherungsstand desselben Geräts ist kein
 zulässiger Neustart. Die Laufzeit-Fixture simuliert Schreibabbrüche; sie ersetzt
-keinen Stromausfalltest auf Flash. Kopplung, Transport und Pico-/ESP32-Firmware
+keinen Stromausfalltest auf Flash. Drei getrennte MicroPython-Prozesse testen
+im Gast zusätzlich Dateiersetzung, Wiederlesen und Quittung im RAM-Dateisystem.
+Das weist keine Haltbarkeit nach Stromverlust nach. Kopplung, Transport und Pico-/ESP32-Firmware
 sind noch nicht Teil dieses Tests.
 
  Der Test hat keine SD-Karte, kein

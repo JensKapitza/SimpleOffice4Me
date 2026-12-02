@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+from tempfile import TemporaryDirectory
 
 import station_health
 
@@ -48,6 +49,21 @@ def check_micropython():
     print("simpleoffice_raspi0_device_codec=pass; runtime=micropython", flush=True)
 
 
+def check_guest_file_reopen():
+    """Exercise real guest file I/O across separate processes, not a power cut."""
+    with TemporaryDirectory(dir="/run/station-test") as directory:
+        for phase in ("write", "resume", "next"):
+            result = subprocess.run(
+                ["/usr/bin/micropython", "/opt/simpleoffice/portable_codec_fixture.py",
+                 "--guest-file-fixture", directory + "/pending", phase],
+                check=True, stdout=subprocess.PIPE, timeout=10,
+                cwd="/opt/simpleoffice", env={"PATH": "/usr/bin", "HOME": "/run/station-test", "LANG": "C"},
+            )
+            if result.stdout != ("simpleoffice_guest_file_phase=" + phase + "\n").encode("ascii"):
+                raise RuntimeError("guest process did not complete its file check")
+    print("simpleoffice_raspi0_guest_file_reopen=pass; medium=ram", flush=True)
+
+
 def main():
     os.setgroups([])
     os.setgid(65534)
@@ -60,6 +76,7 @@ def main():
     station_health.main([*arguments, "--plan", "/opt/simpleoffice/station-test.json"])
     check_state(status, {"setup_plan": "valid", "station_id": "ci-zero", "scanner_requested": "usb-hid"})
     check_micropython()
+    check_guest_file_reopen()
     print("simpleoffice_raspi0_station_health=pass; uid=65534; network_join=not_requested", flush=True)
 
 

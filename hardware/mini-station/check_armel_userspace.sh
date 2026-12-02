@@ -53,6 +53,7 @@ found=false
 station=false
 micropython=false
 codec=false
+reopen=false
 for log in pl011.log mini-uart.log; do
   if [[ ! -f "$work/$log" ]]; then continue; fi
   if grep -Fiq 'Kernel panic' "$work/$log"; then exit 1; fi
@@ -63,5 +64,7 @@ for log in pl011.log mini-uart.log; do
     < <(tr -d '\r' <"$work/$log"); then micropython=true; fi
   if grep -Fx 'simpleoffice_raspi0_device_codec=pass; runtime=micropython' \
     < <(tr -d '\r' <"$work/$log"); then codec=true; fi
+  if grep -Fx 'simpleoffice_raspi0_guest_file_reopen=pass; medium=ram' \
+    < <(tr -d '\r' <"$work/$log"); then reopen=true; fi
 done
-"$found" && "$station" && "$micropython" && "$codec"
+"$found" && "$station" && "$micropython" && "$codec" && "$reopen"
