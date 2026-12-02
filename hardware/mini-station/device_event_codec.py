@@ -1,8 +1,8 @@
 """Portable, bounded event framing for a future paired device client.
 
-This module does not authenticate, route, sign, connect, store or trigger anything.
+No authentication, routing, network, disk implementation or dispatch lives here.
 Use only after an approved transport identifies the device; the client never
-chooses a destination. Counter values are persisted by the caller.
+chooses a destination. The outbox below relies on the caller's durable storage.
 """
 MAX_FRAME = 96
 MAX_COUNTER = 0x3FFFFFFF
@@ -62,3 +62,57 @@ def decode_ack(frame, pending_counter):
     if counter != _counter(pending_counter):
         raise ValueError("acknowledgement does not match pending event")
     return _identifier(event_id, _HEX_ALPHABET, 32, 32)
+
+
+# Only explicit first-time enrollment may write this to an empty store.
+NEW_OUTBOX = b"SO1-IDLE 1 -\n"
+_STOPPED = b"SO1-STOP\n"
+
+
+class DeviceOutbox:
+    """One pending event per enrolled identity, with no network or disk backend.
+
+    The caller serializes access, scopes the store to exactly one enrollment,
+    and supplies atomic durable replacement. A missing/corrupt store is not
+    a new enrollment. Only pass receipts from the authenticated counterpart.
+    """
+
+    def __init__(self, load, replace):
+        self._load = load
+        self._replace = replace
+
+    def _state(self):
+        value = self._load()
+        if type(value) is bytes and value == _STOPPED:
+            return None, None
+        if type(value) is bytes and value.startswith(b"SO1-IDLE "):
+            counter, separator = _parse(value, "SO1-IDLE")
+            if separator != "-":
+                raise ValueError("invalid outbox state")
+            return counter, None
+        counter, _ = decode_press(value)
+        return counter, value
+
+    def pending(self):
+        """Read the exact bytes to retry; an empty/exhausted outbox returns None."""
+        return self._state()[1]
+
+    def queue(self, input_id):
+        """Persist before handing the frame to the sender; never replace a pending event."""
+        counter, pending = self._state()
+        if counter is None or pending is not None:
+            raise ValueError("outbox not ready for a new event")
+        frame = encode_press(counter, input_id)
+        self._replace(frame)
+        return frame
+
+    def acknowledge(self, receipt):
+        """Clear only this event, reserving the next number without wraparound."""
+        counter, pending = self._state()
+        if pending is None:
+            raise ValueError("no event awaiting acknowledgement")
+        event_id = decode_ack(receipt, counter)
+        next_state = _STOPPED if counter == MAX_COUNTER else (
+            "SO1-IDLE %d -\n" % (counter + 1)).encode("ascii")
+        self._replace(next_state)
+        return event_id

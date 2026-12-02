@@ -1,5 +1,7 @@
 """Run unchanged with CPython or a real MicroPython Unix/board interpreter."""
-from device_event_codec import MAX_COUNTER, decode_ack, decode_press, encode_ack, encode_press
+from device_event_codec import (
+    MAX_COUNTER, NEW_OUTBOX, DeviceOutbox, decode_ack, decode_press, encode_ack, encode_press,
+)
 
 
 def rejects(function, *args):
@@ -31,6 +33,62 @@ def check():
     rejects(decode_ack, press, 17)
 
 
+def check_outbox():
+    state = [NEW_OUTBOX]
+    event_id = "e07b001581a8f220c3d61a302dd34fb2"
+
+    def load():
+        return state[0]
+
+    def replace(value):
+        state[0] = value
+
+    def fail_before_replace(_):
+        raise OSError("synthetic write failure")
+
+    def fail_after_replace(value):
+        replace(value)
+        raise OSError("synthetic uncertain write")
+
+    def interrupted(write, action, argument):
+        try:
+            getattr(DeviceOutbox(load, write), action)(argument)
+        except OSError:
+            return
+        raise AssertionError("an interrupted write must not appear successful")
+
+    interrupted(fail_before_replace, "queue", "button-2")
+    outbox = DeviceOutbox(load, replace)
+    assert outbox.pending() is None
+    interrupted(fail_after_replace, "queue", "button-2")
+    resumed = DeviceOutbox(load, replace)
+    original = resumed.pending()
+    assert original == b"SO1 1 button-2\n"
+    rejects(resumed.queue, "button-4")
+    rejects(resumed.acknowledge, encode_ack(2, event_id))
+    receipt = encode_ack(1, event_id)
+    interrupted(fail_before_replace, "acknowledge", receipt)
+    assert resumed.pending() == original
+    interrupted(fail_after_replace, "acknowledge", receipt)
+    assert DeviceOutbox(load, replace).pending() is None
+    assert resumed.queue("button-4") == b"SO1 2 button-4\n"
+    rejects(resumed.acknowledge, receipt)
+    assert resumed.pending() == b"SO1 2 button-4\n"
+
+    for bad_state in (None, b"", b"SO1-IDLE 0 -\n", b"SO1-IDLE 3 button-2\n"):
+        state[0] = bad_state
+        rejects(resumed.pending)
+        rejects(resumed.queue, "button-2")
+        assert state[0] == bad_state
+
+    state[0] = encode_press(MAX_COUNTER, "last")
+    assert resumed.acknowledge(encode_ack(MAX_COUNTER, event_id)) == event_id
+    assert resumed.pending() is None
+    rejects(resumed.queue, "button-2")
+    rejects(resumed.acknowledge, receipt)
+
+
 if __name__ == "__main__":
     check()
+    check_outbox()
     print("simpleoffice_portable_device_codec=pass")

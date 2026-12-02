@@ -100,8 +100,15 @@ Die neue gemeinsame Ereignisprüfung führt denselben kleinen,
 transportneutralen Taster-/Quittungs-Codec unter CPython und im
 MicroPython-Gast aus. Die Nutzdaten enthalten nur lokale Eingangskennung
 und Zähler, keine Zieletage, Adresse oder Uhrzeit. Eine Quittung gilt
-nur für den passenden ausstehenden Zähler. Das ist noch keine Kopplung,
-Zustellung oder Pico-/ESP32-Firmware.
+nur für den passenden ausstehenden Zähler. Ein gerätebezogener Puffer hält
+genau ein Ereignis bis zur Quittung fest. Nach einem Neustart kann der Client
+dieselben Bytes erneut lesen, wenn der Adapter sie zuvor dauerhaft gespeichert
+hat. Der Adapter muss sicheres atomisches Speichern und genau einen Schreiber
+pro Kopplung gewährleisten. Fehlender oder beschädigter Zustand startet den
+Zähler nicht neu. Ein älterer Sicherungsstand desselben Geräts ist kein
+zulässiger Neustart. Die Laufzeit-Fixture simuliert Schreibabbrüche; sie ersetzt
+keinen Stromausfalltest auf Flash. Kopplung, Transport und Pico-/ESP32-Firmware
+sind noch nicht Teil dieses Tests.
 
  Der Test hat keine SD-Karte, kein
 Netzwerk und keine Raspberry-Pi-Boot-Firmware. Er prüft weder den echten
