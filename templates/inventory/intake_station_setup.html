@@ -18,6 +18,29 @@
     </dl>
     <p class="small mb-0">{{ 'These are build targets, not verified boots on physical boards. The setup file is separate and does not change the image profile.' if en else 'Das sind Buildziele, keine bestätigten Starts auf echten Geräten. Die Einrichtungsdatei ist separat und ändert das Image-Profil nicht.' }}</p>
   </details>
+  <details class="card card-body mb-3" data-station-device-choice>
+    <summary class="fw-semibold">{{ 'Choose the exact device first' if en else 'Zuerst das genaue Gerät auswählen' }}</summary>
+    <p class="mt-2">{{ 'The same setup can guide you, but each board needs its own package. Choosing here does not flash, pair or download anything.' if en else 'Die Einrichtung kann dich durch alle Geräte führen, aber jedes Board braucht sein passendes Paket. Die Auswahl flasht, koppelt oder lädt nichts herunter.' }}</p>
+    <label class="form-label" for="station-device-board">{{ 'Board label' if en else 'Bezeichnung auf dem Board' }}</label>
+    <select id="station-device-board" class="form-select" data-board-choice>
+      <option value="">{{ 'Unknown / not selected' if en else 'Unbekannt / nicht gewählt' }}</option>
+      <option value="trixie">Pi Zero 2 W / Pi 3 B / B+</option>
+      <option value="forky">Pi 5</option>
+      <option value="legacy">Pi Zero / Zero W / Pi 1 B</option>
+      <option value="pico-rp2040">Pico / Pico W (RP2040)</option>
+      <option value="pico-rp2350">Pico 2 / Pico 2 W (RP2350)</option>
+      <option value="esp32">ESP32 / ESP32-C3 / ESP32-S3</option>
+    </select>
+    <p class="small mt-2 mb-0" role="status" data-board-result
+       data-choose-board="{{ 'Check the exact marking. Do not select a package by USB connector or name alone.' if en else 'Prüfe die genaue Aufschrift. Wähle kein Paket nur nach USB-Anschluss oder ähnlichem Namen.' }}"></p>
+    <template data-board-profile="trixie">{{ 'Debian 13 ARM64 SD image test build. Not physically boot-tested.' if en else 'Debian-13-ARM64-SD-Testabbild. Start auf echtem Gerät noch nicht geprüft.' }}</template>
+    <template data-board-profile="forky">{{ 'Debian 14 ARM64 SD image preview. Not for production use.' if en else 'Debian-14-ARM64-SD-Vorschau. Nicht für den Produktiveinsatz.' }}</template>
+    <template data-board-profile="legacy">{{ 'Debian 13 armel and MicroPython verified in an emulator. No SD image here; do not use either ARM64 build.' if en else 'Debian 13 armel und MicroPython im Emulator geprüft. Kein SD-Abbild hier; keines der beiden ARM64-Abbilder verwenden.' }}</template>
+    <template data-board-profile="pico-rp2040">{{ 'Needs a matching RP2040 UF2; distinguish Pico from Pico W. No SimpleOffice firmware package in this setup.' if en else 'Benötigt eine passende RP2040-UF2. Pico und Pico W unterscheiden. Kein SimpleOffice-Firmwarepaket in dieser Einrichtung.' }}</template>
+    <template data-board-profile="pico-rp2350">{{ 'Needs a matching RP2350 UF2; distinguish Pico 2 from Pico 2 W. Do not use an RP2040 package.' if en else 'Benötigt eine passende RP2350-UF2. Pico 2 und Pico 2 W unterscheiden. Kein RP2040-Paket verwenden.' }}</template>
+    <template data-board-profile="esp32">{{ 'Check the exact ESP32 chip and board first. These variants need different firmware; the setup provides no generic image.' if en else 'Prüfe zuerst den genauen ESP32-Chip und die Platine. Die Varianten brauchen unterschiedliche Firmware; hier gibt es kein allgemeines Abbild.' }}</template>
+    <noscript><p>{{ 'Board guidance requires JavaScript. Do not flash an unknown or mismatched board.' if en else 'Die Geräteauswahl braucht JavaScript. Flashe kein unbekanntes oder nicht passendes Board.' }}</p></noscript>
+  </details>
   {% if error %}
   <p class="alert alert-danger" role="alert">{{ 'Use a valid station ID and select one scanner option.' if en else 'Gib eine gültige Stationskennung ein und wähle genau eine Scanner-Option.' }}</p>
   {% endif %}
@@ -111,4 +134,5 @@
 </main>
 <script defer src="{{ url_for('static', filename='js/inventory_station_scanner_test.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/inventory_station_status.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/inventory_station_board_choice.js') }}"></script>
 {% endblock %}
