@@ -240,3 +240,28 @@ Hardware-Abnahme getrennt je Modellrevision und Image-Prüfsumme protokollieren:
 
 Die lokalen Tests prüfen modellierte Kernelantworten und Fehler des
 Diagnosebefehls. Kein Nachweis für WLAN-Anmeldung, DHCP oder Pi-Kaltstart.
+
+### Debian-Dateispeicher für ein ausstehendes Geräteereignis
+
+Der gemeinsame Geräte-Puffer hat einen separat getesteten Adapter für
+Debian mit CPython. Ein späterer Stationsclient muss ein eigenes Verzeichnis
+pro bestätigter Kopplung mit Modus 0700 anlegen und die Zugriffe auf denselben
+Puffer seriell ausführen. Die Datei enthält ausschließlich den kurzen
+Eingangsframe oder den nächsten Zähler, keine Zugangsdaten. Sie wird mit
+Modus 0600 geschrieben, vor dem atomaren Austausch synchronisiert und erst
+nach erfolgreicher Synchronisierung des Verzeichnisses freigegeben.
+Eine fehlende oder beschädigte Datei startet keine neue Kopplung. Bei einem
+Abbruch während der erstmaligen Einrichtung kann eine erneute ausdrückliche
+Einrichtung nötig sein; niemals still eine bereits verwendete Kennung
+zurücksetzen.
+
+```bash
+cd hardware/mini-station
+python3 -m unittest -v test_debian_event_storage
+```
+
+Der Test nutzt das lokale Dateisystem und getrennte Prozesse. Die
+Fehler beim Synchronisieren werden gezielt simuliert. Der Adapter ist noch
+nicht an den Debian-Bootdienst, einen Netzwerktransport oder eine
+Microcontroller-Firmware angeschlossen. Der Test ersetzt keine
+Stromausfallprüfung auf einer SD-Karte.

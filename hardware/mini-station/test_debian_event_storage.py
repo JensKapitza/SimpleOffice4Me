@@ -1,0 +1,119 @@
+"""Actual filesystem checks plus injected sync failures, never a power-cut claim."""
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from debian_event_storage import DebianEventStorage
+from device_event_codec import DeviceOutbox, encode_ack
+
+_ACK = encode_ack(1, "a" * 32)
+
+
+def _fail_after_first_directory_sync():
+    sync = os.fsync
+    directory_syncs = 0
+
+    def fail_commit(fd):
+        nonlocal directory_syncs
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            directory_syncs += 1
+            if directory_syncs > 1:
+                raise OSError("injected directory fsync failure")
+        sync(fd)
+
+    return fail_commit
+
+
+class DebianEventStorageTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.state = self.directory / "pending"
+        self.storage = DebianEventStorage(self.directory)
+        self.outbox = DeviceOutbox(self.storage.load, self.storage.replace)
+
+    def test_explicit_enrollment_and_separate_process_reads_identical_event(self):
+        with self.assertRaises(FileNotFoundError):
+            self.outbox.queue("button-a")
+        self.storage.initialize()
+        first = self.outbox.queue("button-a")
+        with self.assertRaises(FileExistsError):
+            self.storage.initialize()
+        program = (
+            "from debian_event_storage import DebianEventStorage\n"
+            "from device_event_codec import DeviceOutbox, encode_ack\n"
+            "import sys\n"
+            "storage = DebianEventStorage(sys.argv[1])\n"
+            "outbox = DeviceOutbox(storage.load, storage.replace)\n"
+            "sys.stdout.buffer.write(outbox.pending())\n"
+            "outbox.acknowledge(encode_ack(1, 'a' * 32))\n"
+        )
+        result = subprocess.run([sys.executable, "-c", program, str(self.directory)],
+                                cwd=Path(__file__).resolve().parent, stdout=subprocess.PIPE,
+                                check=True, timeout=10)
+        self.assertEqual(result.stdout, first)
+        self.assertIsNone(self.outbox.pending())
+        self.assertEqual(self.outbox.queue("button-b"), b"SO1 2 button-b\n")
+        self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o600)
+
+    def test_file_sync_failure_does_not_make_an_event_visible(self):
+        self.storage.initialize()
+        sync = os.fsync
+
+        def fail_file(fd):
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("injected file fsync failure")
+            sync(fd)
+
+        with patch("debian_event_storage.os.fsync", side_effect=fail_file):
+            with self.assertRaises(OSError):
+                self.outbox.queue("button-a")
+        self.assertIsNone(self.outbox.pending())
+        self.assertEqual(list(self.directory.iterdir()), [self.state])
+        self.assertEqual(self.outbox.queue("button-a"), b"SO1 1 button-a\n")
+
+    def test_directory_sync_failure_withholds_receipt_until_sync_recovers(self):
+        self.storage.initialize()
+        self.outbox.queue("button-a")
+        with patch("debian_event_storage.os.fsync", side_effect=_fail_after_first_directory_sync()):
+            with self.assertRaises(OSError):
+                self.outbox.acknowledge(_ACK)
+            with self.assertRaises(OSError):
+                self.outbox.pending()
+        self.assertIsNone(self.outbox.pending())
+        self.assertEqual(self.outbox.queue("button-b"), b"SO1 2 button-b\n")
+
+    def test_pending_frame_stays_unavailable_during_failed_directory_sync(self):
+        self.storage.initialize()
+        with patch("debian_event_storage.os.fsync", side_effect=_fail_after_first_directory_sync()):
+            with self.assertRaises(OSError):
+                self.outbox.queue("button-a")
+            with self.assertRaises(OSError):
+                self.outbox.pending()
+        self.assertEqual(self.outbox.pending(), b"SO1 1 button-a\n")
+        with self.assertRaises(ValueError):
+            self.outbox.queue("button-b")
+
+    def test_rejects_nonprivate_directory_and_nonregular_or_oversized_state(self):
+        self.directory.chmod(0o755)
+        with self.assertRaises(PermissionError):
+            self.storage.initialize()
+        self.directory.chmod(0o700)
+        os.mkfifo(self.state, 0o600)
+        with self.assertRaises(PermissionError):
+            self.outbox.pending()
+        self.state.unlink()
+        self.state.symlink_to("missing")
+        with self.assertRaises(OSError):
+            self.outbox.pending()
+        self.state.unlink()
+        self.storage.initialize()
+        self.state.write_bytes(b"a" * 97)
+        with self.assertRaises(ValueError):
+            self.outbox.pending()
