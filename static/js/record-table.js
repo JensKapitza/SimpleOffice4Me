@@ -1,5 +1,7 @@
 "use strict";
 
+const recordFieldSelections = new WeakMap();
+
 for (const table of document.querySelectorAll("[data-record-view]")) {
     const form = table.querySelector("[data-record-default-form]");
     const preference = form.elements.namedItem("detail");
@@ -51,13 +53,9 @@ function configureRecordFields(table) {
 
     function apply(fields) {
         const chosen = new Set(fields);
+        recordFieldSelections.set(table, chosen);
         for (const input of inputs) input.checked = chosen.has(input.value);
-        for (const field of table.querySelectorAll("[data-record-field]")) {
-            field.hidden = !chosen.has(field.dataset.recordField);
-        }
-        for (const group of table.querySelectorAll("[data-record-fields-group]")) {
-            group.hidden = Array.from(group.querySelectorAll("[data-record-field]")).every(field => field.hidden);
-        }
+        applyRecordFields(table, table);
     }
 
     function save(fields) {
@@ -89,6 +87,18 @@ function configureRecordFields(table) {
     });
     form.querySelector("[data-record-fields-reset]").addEventListener("click", () => save(defaults));
     panel.hidden = false;
+}
+
+// Lazy content joins the same saved selection without resetting the form.
+function applyRecordFields(table, content) {
+    const chosen = recordFieldSelections.get(table);
+    if (!chosen) return;
+    for (const field of content.querySelectorAll("[data-record-field]")) {
+        field.hidden = !chosen.has(field.dataset.recordField);
+    }
+    for (const group of content.querySelectorAll("[data-record-fields-group]")) {
+        group.hidden = Array.from(group.querySelectorAll("[data-record-field]")).every(field => field.hidden);
+    }
 }
 
 // The saved detail level may open many rows. Opening them as a preset never

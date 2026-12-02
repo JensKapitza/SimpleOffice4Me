@@ -194,6 +194,48 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_invoice_position_fields_apply_to_lazy_rows_and_survive_reload(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        suffix = "/documents/business/invoices/invoice-icon-test/positions.json"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
+                context.add_cookies([{
+                    "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                    "value": self.cookie, "url": self.base_url,
+                }])
+                page = context.new_page()
+                requests = []
+                page.on("request", lambda req: requests.append(req.method) if req.url.endswith(suffix) else None)
+                overview = self.base_url + "/documents/business/invoices?status=open"
+                page.goto(overview)
+                prefs = page.locator("[data-record-fields-panel]")
+                prefs.locator("summary").click()
+                prefs.locator('input[value="vat"]').uncheck()
+                prefs.locator('input[value="unitPrice"]').uncheck()
+                prefs.locator('button[type="submit"]').click()
+                page.reload()
+                prefs.locator("summary").click()
+                expect(prefs.locator('input[value="vat"]')).not_to_be_checked()
+                self.assertEqual([], requests)
+                panel = page.locator("[data-invoice-inline]")
+                with page.expect_response(lambda response: response.url.endswith(suffix)) as pending:
+                    panel.locator("xpath=ancestor::details[1]/summary").press("Enter")
+                self.assertEqual(200, pending.value.status)
+                panel.locator("[data-position-list] summary").press("Enter")
+                expect(panel.locator('[data-record-field="quantity"]')).to_be_visible()
+                expect(panel.locator('[data-record-field="vat"]')).to_be_hidden()
+                expect(panel.locator('[data-record-field="unitPrice"]')).to_be_hidden()
+                prefs.locator("[data-record-fields-reset]").click()
+                expect(panel.locator('[data-record-field="vat"]')).to_be_visible()
+                expect(panel.locator('[data-record-field="unitPrice"]')).to_be_visible()
+                self.assertEqual(["GET"], requests)
+                expect(page).to_have_url(overview)
+            finally:
+                browser.close()
+
     def test_invoice_actions_are_labeled_and_visible_on_mobile_in_dark_mode(self):
         from playwright.sync_api import sync_playwright
 

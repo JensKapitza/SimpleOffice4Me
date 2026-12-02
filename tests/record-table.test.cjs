@@ -115,11 +115,17 @@ test("expanded field preferences are isolated per view and account and can be re
         const panel = {hidden: true, querySelector: () => form};
         const context = {localStorage: storage, document: {querySelectorAll: () => []}};
         vm.runInNewContext(script, context);
-        context.configureRecordFields({
+        const table = {
             dataset: {recordView: scope}, querySelector: () => panel,
             querySelectorAll: selector => selector === "[data-record-field]" ? fields : [group],
-        });
+        };
+        context.configureRecordFields(table);
         return {panel, fields, group, status, reset,
+            later(fields) {
+                context.applyRecordFields(table, {
+                    querySelectorAll: selector => selector === "[data-record-field]" ? fields : [],
+                });
+            },
             set(values) {
                 for (const input of inputs) input.checked = values.includes(input.value);
                 form.submit({preventDefault() {}});
@@ -134,6 +140,11 @@ test("expanded field preferences are isolated per view and account and can be re
     software.set(["identifier", "description"]);
     assert.equal(hardware.group.hidden, true);
     assert.deepEqual(make("objects.jens").visible(), ["location"]);
+    const lateFields = ["location", "identifier"].map(recordField => ({hidden: false, dataset: {recordField}}));
+    make("objects.jens").later(lateFields);
+    assert.deepEqual(lateFields.map(field => field.hidden), [false, true]);
+    make("software.jens").later(lateFields);
+    assert.deepEqual(lateFields.map(field => field.hidden), [true, false]);
     assert.deepEqual(make("software.jens").visible(), ["identifier", "description"]);
     assert.deepEqual(make("objects.other").visible(), ["location", "identifier", "description", "custom-property", "copies"]);
     assert.deepEqual(make("objects.bad", {getItem: () => '["unsupported"]'}).visible(),

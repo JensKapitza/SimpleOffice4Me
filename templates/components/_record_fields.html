@@ -1,6 +1,6 @@
-{% macro record_fields(fields, en, added=()) %}
+{% macro record_fields(fields, en, added=(), heading=none) %}
 <details hidden data-record-fields-panel class="border rounded p-3 mb-3">
-  <summary>{{ 'Fields in the expanded row' if en else 'Felder in der aufgeklappten Zeile' }}</summary>
+  <summary>{{ heading or ('Fields in the expanded row' if en else 'Felder in der aufgeklappten Zeile') }}</summary>
   <form method="get" data-record-fields-form
         data-saved="{{ 'Saved for this view in this browser.' if en else 'Für diese Ansicht in diesem Browser gespeichert.' }}"
         data-unsaved="{{ 'Applied but this browser cannot save the setting.' if en else 'Angewendet, aber in diesem Browser nicht speicherbar.' }}">

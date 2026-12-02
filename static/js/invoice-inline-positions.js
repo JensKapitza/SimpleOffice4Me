@@ -2,6 +2,7 @@
 
 for (const panel of document.querySelectorAll("[data-invoice-inline]")) {
     const disclosure = panel.closest("details");
+    const view = panel.closest("[data-record-view]");
     const status = panel.querySelector("[data-position-status]");
     const list = panel.querySelector("[data-position-list]");
     const retry = panel.querySelector("[data-position-retry]");
@@ -16,20 +17,23 @@ for (const panel of document.querySelectorAll("[data-invoice-inline]")) {
         const text = document.createElement("dl");
         detail.className = "record-table-disclosure";
         summary.textContent = `${item.number}. ${item.description}`;
-        for (const [label, value, suffix] of [
-            [panel.dataset.quantity, [item.quantity, item.unit].filter(Boolean).join(" "), ""],
-            [panel.dataset.unitPrice, item.net_unit_price, currency],
-            [panel.dataset.discount, item.discount_percent, "%"],
-            [panel.dataset.vat, item.vat_rate, "%"],
-            [panel.dataset.net, item.net_total, currency],
-            [panel.dataset.gross, item.gross_total, currency],
+        for (const [name, value, suffix] of [
+            ["quantity", [item.quantity, item.unit].filter(Boolean).join(" "), ""],
+            ["unitPrice", item.net_unit_price, currency],
+            ["discount", item.discount_percent, "%"],
+            ["vat", item.vat_rate, "%"],
+            ["net", item.net_total, currency],
+            ["gross", item.gross_total, currency],
         ]) {
             if (!value) continue;
+            const field = document.createElement("div");
+            field.dataset.recordField = name;
             const key = document.createElement("dt");
-            key.textContent = label;
+            key.textContent = panel.dataset[name];
             const val = document.createElement("dd");
             val.textContent = [value, suffix].filter(Boolean).join(" ");
-            text.append(key, val);
+            field.append(key, val);
+            text.append(field);
         }
         detail.append(summary, text);
         node.append(detail);
@@ -52,7 +56,10 @@ for (const panel of document.querySelectorAll("[data-invoice-inline]")) {
             if (!response.ok) throw new Error("Invoice positions unavailable");
             const {positions, truncated, currency} = await response.json();
             if (!Array.isArray(positions) || positions.length > 100) throw new Error("Invalid positions");
-            list.replaceChildren(...positions.map(item => positionEntry(item, currency)));
+            const rows = document.createDocumentFragment();
+            rows.append(...positions.map(item => positionEntry(item, currency)));
+            applyRecordFields(view, rows);
+            list.replaceChildren(rows);
             status.textContent = positions.length ? `${panel.dataset.count} ${positions.length}` : panel.dataset.empty;
             if (truncated) status.textContent += " " + panel.dataset.truncated;
             loaded = true;
