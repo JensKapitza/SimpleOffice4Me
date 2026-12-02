@@ -117,3 +117,31 @@ class OnvifSetupHttpTest(PublicHttpTestCase):
                       "_csrf_token": self._csrf_headers(self.client, SETUP)["X-CSRF-Token"]}
             self.assertEqual(404, self.client.post(route, data=fields).status_code)
             probe.assert_not_called()
+
+    def test_operator_reports_camera_failure_without_leaking_details(self):
+        import os
+        from app.onvif_media_probe import ProbeError
+
+        with patch.dict(os.environ, {
+            "SIMPLEOFFICE_ONVIF_PROBE_IP": "192.168.10.11",
+            "SIMPLEOFFICE_ONVIF_PROBE_PORT": "443",
+            "SIMPLEOFFICE_ONVIF_PROBE_TLS_NAME": "",
+        }):
+            page = BeautifulSoup(self.client.get(SETUP).data, "html.parser")
+            form = page.select_one('form[action="/setup/optional/onvif-probe"]')
+            fields = {child["name"]: child["value"] for child in form.select("input")}
+            for reason, words in {
+                "certificate": ("Zertifikat", "certificate"),
+                "timeout": ("rechtzeitig", "in time"),
+                "connection": ("HTTPS-Port", "HTTPS port"),
+                "response": ("Profilliste", "profile list"),
+                "credentials": ("Zugangsdaten", "credentials"),
+            }.items():
+                with self.subTest(reason=reason), patch(
+                    "app.onvif_approved_target.get_profiles",
+                    side_effect=ProbeError("internal-diagnostic-never-render", reason=reason),
+                ):
+                    response = self.client.post(form["action"], data=fields)
+                    self.assertEqual(200, response.status_code)
+                    self.assertTrue(any(word.encode() in response.data for word in words))
+                    self.assertNotIn(b"internal-diagnostic-never-render", response.data)

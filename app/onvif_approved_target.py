@@ -44,8 +44,6 @@ def probe_camera(camera):
         profiles = get_profiles(camera.address, camera.port, tls_name=camera.tls_name)
         return "ok", profiles
     except ProbeError as error:
-        if str(error) == "camera credentials required":
-            return "credentials", ()
-        return "failed", ()
+        return error.reason, ()
     finally:
         _REQUEST_LOCK.release()

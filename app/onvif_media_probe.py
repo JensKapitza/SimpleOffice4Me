@@ -24,23 +24,25 @@ REQUEST = (f'<s:Envelope xmlns:s="{SOAP}" xmlns:m="{MEDIA}">'
 
 
 class ProbeError(ValueError):
-    pass
+    def __init__(self, message, *, reason="configuration"):
+        super().__init__(message)
+        self.reason = reason
 
 
 def parse_profiles(data):
     if len(data) > MAX_BODY:
-        raise ProbeError("camera response too large")
+        raise ProbeError("camera response too large", reason="response")
     try:
         raw = data.decode("utf-8-sig")
         root = ElementTree.fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
     except (UnicodeError, ElementTree.ParseError, DefusedXmlException):
-        raise ProbeError("invalid camera XML") from None
+        raise ProbeError("invalid camera XML", reason="response") from None
     if root.tag != f"{{{SOAP}}}Envelope":
-        raise ProbeError("missing SOAP envelope")
+        raise ProbeError("missing SOAP envelope", reason="response")
     body = root.find(f"{{{SOAP}}}Body")
     reply = None if body is None else body.find(f"{{{MEDIA}}}GetProfilesResponse")
     if reply is None:
-        raise ProbeError("camera did not return media profiles")
+        raise ProbeError("camera did not return media profiles", reason="response")
     profiles, seen = [], set()
     for entry in reply.findall(f"{{{MEDIA}}}Profiles"):
         token = entry.get("token", "")
@@ -50,7 +52,7 @@ def parse_profiles(data):
             1 <= len(token) <= 64 and token.isprintable()
             and 1 <= len(name) <= 128 and name.isprintable()
         ):
-            raise ProbeError("invalid camera profile")
+            raise ProbeError("invalid camera profile", reason="response")
         seen.add(token)
         profiles.append({"token": token, "name": name,
                          "video_encoding": encoding if encoding in ("H264", "JPEG", "MPEG4") else None})
@@ -124,21 +126,21 @@ def get_profiles(address, port, *, tls_name=None, context=None, _timeout=3):
             "Connection": "close",
         })
         with channel.getresponse() as response:
-            if response.status == 401:
-                raise ProbeError("camera credentials required")
+            if response.status in (401, 403):
+                raise ProbeError("camera credentials required", reason="credentials")
             if response.status != 200:
-                raise ProbeError("camera Media service did not respond successfully")
+                raise ProbeError("camera Media service did not respond successfully", reason="service")
             data = response.read(MAX_BODY + 1)
             channel.remaining()
             return parse_profiles(data)
     except ssl.SSLCertVerificationError:
-        raise ProbeError("camera certificate does not match the approved identity or trust") from None
+        raise ProbeError("camera certificate does not match the approved identity or trust", reason="certificate") from None
     except TimeoutError:
-        raise ProbeError("camera request timed out") from None
+        raise ProbeError("camera request timed out", reason="timeout") from None
     except (HTTPException, OSError) as exc:
         if monotonic() >= channel.deadline:
-            raise ProbeError("camera request timed out") from None
-        raise ProbeError("camera connection failed") from exc
+            raise ProbeError("camera request timed out", reason="timeout") from None
+        raise ProbeError("camera connection failed", reason="connection") from exc
     finally:
         if alarm:
             alarm.cancel()

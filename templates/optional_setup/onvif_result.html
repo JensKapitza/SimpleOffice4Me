@@ -14,6 +14,14 @@
     {% endif %}
   {% elif status == 'credentials' %}
     <p>{{ 'The camera requires credentials. This test does not send passwords.' if en else 'Die Kamera verlangt Zugangsdaten. Dieser Test sendet keine Passwörter.' }}</p>
+  {% elif status == 'certificate' %}
+    <p>{{ 'The certificate is not trusted or does not match. Check the configured certificate name and the server trust store.' if en else 'Das Zertifikat ist nicht vertrauenswürdig oder passt nicht. Prüfe den eingestellten Zertifikatsnamen und den Vertrauensspeicher des Servers.' }}</p>
+  {% elif status == 'timeout' %}
+    <p>{{ 'The camera did not respond in time. Check its network connection and try again.' if en else 'Die Kamera hat nicht rechtzeitig geantwortet. Prüfe ihre Netzwerkverbindung und versuche es erneut.' }}</p>
+  {% elif status == 'connection' %}
+    <p>{{ 'The camera could not be reached over HTTPS. Check its address and HTTPS port.' if en else 'Die Kamera war über HTTPS nicht erreichbar. Prüfe die Adresse und den HTTPS-Port.' }}</p>
+  {% elif status in ('service', 'response') %}
+    <p>{{ 'The camera did not return a valid Media 1 profile list. Check whether ONVIF Media 1 is enabled on the device.' if en else 'Die Kamera hat keine gültige Media-1-Profilliste zurückgegeben. Prüfe, ob ONVIF Media 1 am Gerät aktiviert ist.' }}</p>
   {% elif status == 'busy' %}
     <p>{{ 'Another camera test is already running.' if en else 'Es läuft bereits ein Kameratest.' }}</p>
   {% else %}

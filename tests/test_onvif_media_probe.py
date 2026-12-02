@@ -67,22 +67,26 @@ class OnvifMediaProbeTest(unittest.TestCase):
 
                 try:
                     with patch.object(socket, "create_connection", connect):
-                        with self.assertRaisesRegex(ProbeError, "camera certificate"):
+                        with self.assertRaisesRegex(ProbeError, "camera certificate") as cert_error:
                             get_profiles("192.168.1.10", 443, context=client_tls)
+                        self.assertEqual("certificate", cert_error.exception.reason)
                         self.assertEqual([], server.requests)
                         kwargs = {"context": client_tls, "tls_name": "camera.example.test"}
                         self.assertEqual([{"token": "low", "name": "Flur", "video_encoding": "H264"}],
                                          get_profiles("192.168.1.10", 443, **kwargs))
                         server.code = 302
-                        with self.assertRaises(ProbeError):
+                        with self.assertRaises(ProbeError) as redirect:
                             get_profiles("192.168.1.10", 443, **kwargs)
+                        self.assertEqual("service", redirect.exception.reason)
                         server.code = 401
-                        with self.assertRaisesRegex(ProbeError, "credentials required"):
+                        with self.assertRaisesRegex(ProbeError, "credentials required") as credentials:
                             get_profiles("192.168.1.10", 443, **kwargs)
+                        self.assertEqual("credentials", credentials.exception.reason)
                         server.code, server.drip = 200, True
                         started = monotonic()
-                        with self.assertRaisesRegex(ProbeError, "timed out"):
+                        with self.assertRaisesRegex(ProbeError, "timed out") as deadline:
                             get_profiles("192.168.1.10", 443, _timeout=0.25, **kwargs)
+                        self.assertEqual("timeout", deadline.exception.reason)
                         self.assertLess(monotonic() - started, 0.8)
                 finally:
                     server.shutdown()
