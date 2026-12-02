@@ -148,6 +148,7 @@ sudo cat "$work/root/tmp/simpleoffice-network.json" | python3 -c \
   'import json,sys;r=json.load(sys.stdin);assert set(r)=={"network_probe","pairing","wifi","ethernet"};assert r["pairing"]=="not_implemented";expected={"link":"not_detected","ip":"none_observed"} if r["network_probe"]=="observed" else {"link":"unknown","ip":"unknown"};assert r["network_probe"] in {"observed","unavailable"} and r["wifi"]==r["ethernet"]==expected'
 sudo test "$(sudo stat -c '%a' "$work/root/tmp/simpleoffice-network.json")" = 600
 sudo rm -- "$work/root/tmp/simpleoffice-network.json"
+bash "$here/check_image_event_storage.sh" "$work/root"
 echo "scanstation_arm_userspace=pass"
 sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
 unmount_image_mount "$work/root"

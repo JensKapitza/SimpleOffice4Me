@@ -269,3 +269,11 @@ Der Adapter ist noch
 nicht an den Debian-Bootdienst, einen Netzwerktransport oder eine
 Microcontroller-Firmware angeschlossen. Der Test ersetzt keine
 Stromausfallprüfung auf einer SD-Karte.
+
+Der Image-Build führt drei getrennte ARM64-Python-Prozesse auf der
+eingehängten ext4-Partition des temporären Abbilds aus: Schreiben,
+erneut lesen und quittieren, mit der nächsten Nummer fortfahren. Der
+Test läuft ohne Root im Prozess und ohne Netzwerk. Das Build-Skript
+entfernt die Testdateien vor dem Packen; der Adapter startet dadurch
+noch nicht als Stationsdienst. Das ist ARM64-Userland auf dem Kernel
+des Build-Rechners, kein Debian-Kernelstart oder Neustart.
