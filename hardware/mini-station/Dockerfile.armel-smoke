@@ -1,0 +1,9 @@
+# Test fixture only, not a station image or an artifact to flash.
+FROM debian@sha256:ccf17a434e754c788ed3ecfcb8f3343144283a31fd01d6a22985968b9fb21ca5
+RUN test "$(dpkg --print-architecture)" = armel \
+    && apt-get update -o APT::Update::Error-Mode=any \
+    && apt-cache show linux-image-rpi | grep -Fx 'Architecture: armel' \
+    && apt-get install -y --no-install-recommends python3 \
+    && dpkg-query -W python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY station_health.py test_armel_userspace.py /opt/simpleoffice/

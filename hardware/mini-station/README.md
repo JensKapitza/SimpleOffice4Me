@@ -10,7 +10,7 @@ noch Anmeldedaten, Kopplungscodes oder kundenspezifische Stationseinstellungen.
 | --- | --- | --- |
 | Zero 2 W, Pi 3 | Debian 13 (Trixie), ARM64, Raspberry-Pi-Cloud-Image | Board-Boot, WLAN, Kamera/USB, Ausstattung je Revision |
 | Pi 5 | Debian 14 (Forky), ARM64, ausdrückliche Test-Vorschau | Board-Boot, EEPROM, Hardware und Produktionseignung |
-| Pi 1 B, originaler Zero/Zero W | eigener Debian-armel-Legacy-Pfad, nicht in diesem Build | bootfähige Basis, Paketversorgung, Performance und reale Geräte |
+| Pi 1 B, originaler Zero/Zero W | Debian 13 (Trixie), armel, separater ARM1176-Userspace-Test; kein SD-Abbild | Firmware, Kernel-Boot, Updates, Performance und reale Geräte |
 | Displays und USB-Hubs | optionale Hardwareprofile | spezifische SPI-/HDMI-/USB-Treiber und analoge Konverter; S-Video nicht mit Composite gleichsetzen |
 
 Der lokale Bootstatus nennt `image_profile` und `image_model_match`.
@@ -56,6 +56,24 @@ Der ARM-User-Space-Smoke führt die im Debian-Image installierte
 Python-Programmdatei im Chroot unter QEMU aus. Das ist **kein Kernel- oder
 Board-Boot**. Ein separater Actions-Job lädt beide entstandenen Artefakte
 herunter und prüft Prüfsumme und XZ-Datenstrom erneut.
+
+Der separate Legacy-Job verwendet einen per Digest festgelegten offiziellen
+[Debian-Trixie-Container für armel](https://github.com/docker-library/repo-info/blob/master/repos/debian/remote/trixie.md)
+nur als CI-Testumgebung. Die Paketphase prüft den signierten Debian-Index,
+prüft, ob `linux-image-rpi` für armel geführt wird, und installiert Python.
+Danach führt QEMU den bestehenden Bereitschaftsdienst ohne Netzwerk und ohne
+root mit `-cpu arm1176` aus. Geprüft werden Soft-Float ARM EABI5 sowie die
+lokalen Ergebnisse für synthetische Pi-1-/Zero-/Zero-W-Modellnamen.
+Auf einem isolierten Docker-Rechner mit eingerichtetem ARM-binfmt und
+`qemu-arm-static`:
+
+```bash
+bash hardware/mini-station/check_armel_userspace.sh
+```
+
+Der Legacy-Job veröffentlicht **kein flashbares Abbild** und installiert
+oder startet keinen Pi-Kernel. Die beiden ARM64-Downloads bleiben unverändert
+und sind nicht für den Pi 1 oder ursprünglichen Zero vorgesehen.
 
 ## Offene Produktintegration
 
