@@ -12,7 +12,7 @@ cleanup() {
   local rc=$?
   if [[ -n "$container" ]]; then docker rm "$container" >/dev/null || rc=1; fi
   if "$built"; then docker image rm "$image" >/dev/null || rc=1; fi
-  rm -f -- "$work/"{abi,zImage,zero.dtb,initramfs.cpio.gz,qemu.log,pl011.log,mini-uart.log}
+  rm -f -- "$work/"{abi,zImage,qemu-zero.dtb,initramfs.cpio.gz,qemu.log,pl011.log,mini-uart.log}
   rmdir -- "$work"
   return "$rc"
 }
@@ -32,10 +32,10 @@ container="$(docker create --platform linux/arm/v5 --network none "$image")"
 docker cp "$container:/opt/simpleoffice-kernel/." "$work"
 abi="$(cat "$work/abi")"
 [[ "$abi" =~ ^[0-9][0-9a-z.+~-]*-rpi$ ]]
-marker="simpleoffice_raspi0_pid1=pass; arch=armv6l; release=$abi; model=Raspberry Pi Zero"
+marker="simpleoffice_raspi0_pid1=pass; arch=armv6l; release=$abi; model=Raspberry Pi Zero; pm=qemu-disabled"
 if timeout --kill-after=5s 90s qemu-system-arm -M raspi0 -display none -monitor none \
   -serial "file:$work/pl011.log" -serial "file:$work/mini-uart.log" -nic none -no-reboot \
-  -kernel "$work/zImage" -dtb "$work/zero.dtb" -initrd "$work/initramfs.cpio.gz" \
+  -kernel "$work/zImage" -dtb "$work/qemu-zero.dtb" -initrd "$work/initramfs.cpio.gz" \
   -append 'earlycon=pl011,mmio32,0x20201000,115200 console=ttyS0,115200 console=ttyAMA0,115200 rdinit=/init loglevel=8' \
   >"$work/qemu.log" 2>&1; then
   rc=0
@@ -46,8 +46,8 @@ for log in pl011.log mini-uart.log qemu.log; do
   printf '\n--- %s ---\n' "$log"
   if [[ -f "$work/$log" ]]; then tail -n 80 "$work/$log"; fi
 done
-# The guest reboot may not exit on this model. A full guest marker is required
-# even on timeout; reject QEMU errors and guest panics regardless of the marker.
+# The guest deliberately idles after the marker: reset is not part of this test.
+# Require the full guest marker and reject crashes or panics even on timeout.
 [[ "$rc" == 0 || "$rc" == 124 ]]
 found=false
 for log in pl011.log mini-uart.log; do

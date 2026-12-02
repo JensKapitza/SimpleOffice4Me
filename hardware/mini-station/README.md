@@ -79,9 +79,13 @@ bash hardware/mini-station/check_armel_userspace.sh
 ```
 
 Der direkte Kerneltest startet den geprüften Debian-armel-Kernel mit
-dem Zero-Device-Tree auf QEMUs `raspi0`-Modell. Ein kleiner, separater
+dem Zero-Device-Tree auf QEMUs `raspi0`-Modell. Nur die temporäre
+Emulator-Kopie deaktiviert den BCM2835-Power-/Watchdog-Knoten, weil beim
+Prüfen des Originalknotens in der getesteten QEMU-Version ein Kernel-Panic
+auftrat. Die Debian-Paketdateien und die ARM64-Abbilder bleiben unverändert.
+Ein kleiner, separater
 RAM-Dateisystem-Test muss als Gast-PID 1 die erwartete Kernelversion,
-ARMv6 und das Zero-Modell bestätigen. Der Test hat keine SD-Karte, kein
+ARMv6, das Zero-Modell und die Emulator-Kennzeichnung bestätigen. Der Test hat keine SD-Karte, kein
 Netzwerk und keine Raspberry-Pi-Boot-Firmware. Er prüft weder den echten
 SD-Startpfad noch systemd, USB, WLAN oder Scanner. Der Legacy-Job
 veröffentlicht **kein flashbares Abbild**. Die beiden ARM64-Downloads

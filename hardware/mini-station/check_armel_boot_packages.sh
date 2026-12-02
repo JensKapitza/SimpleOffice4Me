@@ -50,10 +50,20 @@ printf 'trixie_armel_boot_packages=pass; kernel=%s; firmware=%s; board_boot=no\n
 # Stage only open-source kernel inputs for the next local smoke, not Pi firmware.
 mkdir -p /opt/simpleoffice-kernel
 install -m 0644 "payload/boot/vmlinuz-$abi" /opt/simpleoffice-kernel/zImage
-install -m 0644 "payload/usr/lib/linux-image-$abi/bcm2835-rpi-zero.dtb" /opt/simpleoffice-kernel/zero.dtb
+# The Ubuntu QEMU raspi0 device model panics in bcm2835_power_probe with the
+# native DTB. Only the emulator copy disables this node. Keep the Debian
+# package payload and both ARM64 board images byte-for-byte unchanged.
+emulator_dtb=/opt/simpleoffice-kernel/qemu-zero.dtb
+install -m 0644 "payload/usr/lib/linux-image-$abi/bcm2835-rpi-zero.dtb" "$emulator_dtb"
+pm=/soc/watchdog@7e100000
+pm_compatible="$(fdtget -t s "$emulator_dtb" "$pm" compatible)"
+[[ " $pm_compatible " == *" brcm,bcm2835-pm "* ]]
+fdtput -t s "$emulator_dtb" "$pm" status disabled
+[[ "$(fdtget -t s "$emulator_dtb" "$pm" status)" == disabled ]]
+echo 'raspi0_test_only: disabled /soc/watchdog@7e100000; native hardware DTB unchanged'
 magic="$(od -An -tx1 -j36 -N4 /opt/simpleoffice-kernel/zImage | tr -d '[:space:]')"
 printf 'Pi Zero direct boot inputs: ARM zImage magic=%s, model=%s\n' \
-  "$magic" "$(fdtget -t s /opt/simpleoffice-kernel/zero.dtb / model)"
+  "$magic" "$(fdtget -t s "$emulator_dtb" / model)"
 [[ "$magic" == 18286f01 ]]
 printf '%s\n' "$abi" > /opt/simpleoffice-kernel/abi
 mkdir -p initramfs/{bin,dev,sys}

@@ -6,9 +6,12 @@ set -eu
 exec >/dev/console 2>&1
 /bin/busybox mount -t sysfs sysfs /sys
 model="$(/bin/busybox tr -d '\000' </sys/firmware/devicetree/base/model)"
+pm="$(/bin/busybox tr -d '\000' </sys/firmware/devicetree/base/soc/watchdog@7e100000/status)"
+[ "$pm" = disabled ]
 arch="$(/bin/busybox uname -m)"
 release="$(/bin/busybox uname -r)"
 [ "$model" = 'Raspberry Pi Zero' ]
 [ "$arch" = armv6l ]
-printf 'simpleoffice_raspi0_pid1=pass; arch=%s; release=%s; model=%s\n' "$arch" "$release" "$model"
-/bin/busybox reboot -f
+printf 'simpleoffice_raspi0_pid1=pass; arch=%s; release=%s; model=%s; pm=qemu-disabled\n' "$arch" "$release" "$model"
+# The omitted block also controls hardware reset; the host stops QEMU.
+exec /bin/busybox sleep 3600
