@@ -200,3 +200,14 @@ test("a hidden copies panel does not fetch when the record is opened", async () 
     await load();
     assert.deepEqual(called, [origin + panel.dataset.copiesUrl]);
 });
+
+test("dynamic record fields use labeled definition pairs with literal text", () => {
+    const make = tag => ({tag, dataset: {}, children: [], append(...items) {this.children.push(...items);}});
+    const ctx = {document: {querySelectorAll: () => [], createElement: make}};
+    vm.runInNewContext(script, ctx);
+    const list = make("dl");
+    ctx.appendRecordField(list, "contract", "Contract", "<5:00 h>");
+    const field = list.children[0];
+    assert.equal(field.dataset.recordField, "contract");
+    assert.deepEqual(field.children.map(node => [node.tag, node.textContent]), [["dt", "Contract"], ["dd", "<5:00 h>"]]);
+});

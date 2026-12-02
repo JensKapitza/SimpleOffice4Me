@@ -24,6 +24,7 @@
 {% block body %}
 {% from "components/_record_disclosure.html" import disclosure %}
 {% from "components/_record_mode.html" import record_mode %}
+{% from "components/_record_fields.html" import record_fields %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
 <main id="main-content" class="container-xl py-4">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-4">
@@ -71,13 +72,25 @@
 
   <section class="card mb-4" data-record-view="staff-time.{{ g.user.username }}">
     <div class="card-header"><strong>Teamstatistik</strong></div>
-    <div class="p-2">{{ record_mode('staff-time-default-detail', g.language == 'en', lazy=true) }}</div>
+    {% set en = g.language == 'en' %}
+    {% set day_fields = [('contract', 'Contracted hours' if en else 'Vertragssoll'),
+                          ('target', 'Attendance target' if en else 'Anwesenheitssoll'),
+                          ('balance', 'Daily balance' if en else 'Tagessaldo'),
+                          ('pause', 'Break / required' if en else 'Pause / erforderlich'),
+                          ('absence', 'Absence taken into account' if en else 'Abwesenheit berücksichtigt'),
+                          ('open', 'Open time-clock sequence' if en else 'Offene Stempelfolge'),
+                          ('flex', 'Posted to flex account' if en else 'Gebucht im Gleitzeitkonto')] %}
+    <div class="p-2">
+      {{ record_mode('staff-time-default-detail', en, lazy=true) }}
+      {{ record_fields(day_fields, en, heading=('Fields in daily time details' if en else 'Felder in den Tagesdetails')) }}
+    </div>
     <div class="table-responsive">
       <table class="table table-sm align-middle mb-0">
         <thead><tr><th scope="col">Mitarbeiter</th><th scope="col">Arbeit</th><th scope="col">Vertragssoll</th><th scope="col">Anwesenheitssoll</th><th scope="col">Zeitraumsaldo</th><th scope="col">Pause</th><th scope="col">Abwesenheit</th><th scope="col">Fehltage</th><th scope="col">Pause prüfen</th><th scope="col">Verspätet</th><th scope="col">Offen</th></tr></thead>
         <tbody>{% for row in team.rows %}<tr data-team-employee="{{ row.employee_id }}"><th scope="row">
           {% call disclosure(row.name, lazy=true) %}
             <div role="group" aria-label="Tage im gewählten Zeitraum" data-personnel-days
+                data-field-labels="{{ dict(day_fields)|tojson|forceescape }}"
                 data-url="{{ url_for('personnel_time_analytics.employee_days', employee_id=row.employee_id, period='custom', start=start.isoformat(), end=end.isoformat()) }}">
               <p role="status" aria-live="polite" data-days-status></p>
               <button type="button" class="btn btn-sm btn-outline-secondary" data-record-load hidden>Tageswerte laden</button>

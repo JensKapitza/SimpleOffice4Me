@@ -89,6 +89,17 @@ function configureRecordFields(table) {
     panel.hidden = false;
 }
 
+function appendRecordField(list, name, label, value) {
+    const field = document.createElement("div");
+    field.dataset.recordField = name;
+    const key = document.createElement("dt");
+    key.textContent = label;
+    const val = document.createElement("dd");
+    val.textContent = value;
+    field.append(key, val);
+    list.append(field);
+}
+
 // Lazy content joins the same saved selection without resetting the form.
 function applyRecordFields(table, content) {
     const chosen = recordFieldSelections.get(table);

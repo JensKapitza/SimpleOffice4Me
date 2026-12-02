@@ -26,14 +26,7 @@ for (const panel of document.querySelectorAll("[data-invoice-inline]")) {
             ["gross", item.gross_total, currency],
         ]) {
             if (!value) continue;
-            const field = document.createElement("div");
-            field.dataset.recordField = name;
-            const key = document.createElement("dt");
-            key.textContent = panel.dataset[name];
-            const val = document.createElement("dd");
-            val.textContent = [value, suffix].filter(Boolean).join(" ");
-            field.append(key, val);
-            text.append(field);
+            appendRecordField(text, name, panel.dataset[name], [value, suffix].filter(Boolean).join(" "));
         }
         detail.append(summary, text);
         node.append(detail);

@@ -1,5 +1,7 @@
 import json
+import os
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -148,6 +150,55 @@ class PersonnelTimeAnalyticsTest(unittest.TestCase):
         self.assertEqual(302, approved.status_code)
         viewer.post("/auth/login", data=credentials)
         self.assertEqual(403, viewer.get(path, query_string=filters).status_code)
+
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_PERSONNEL_BROWSER") == "1", "Chromium personnel gate")
+    def test_team_day_fields_are_configurable_in_browser(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        day = self._insert_day(self.employee_id).isoformat()
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                origin = f"http://127.0.0.1:{server.server_port}"
+                overview = f"{origin}/personnel/time-admin/analytics?period=custom&start={day}&end={day}"
+                with sync_playwright() as playwright, playwright.chromium.launch() as browser:
+                    context = browser.new_context(**playwright.devices["Pixel 7"], service_workers="block")
+                    context.add_cookies([{
+                        "name": cookie_name, "value": self.client.get_cookie(cookie_name).value, "url": origin,
+                    }])
+                    page = context.new_page()
+                    requests = []
+                    page.on("request", lambda req: requests.append(req.method) if "/days.json?" in req.url else None)
+                    page.goto(overview)
+                    prefs = page.locator("[data-record-fields-panel]")
+                    prefs.locator("summary").click()
+                    prefs.locator('input[value="contract"]').uncheck()
+                    prefs.locator('input[value="pause"]').uncheck()
+                    prefs.locator('button[type="submit"]').click()
+                    page.reload()
+                    self.assertEqual([], requests)
+                    panel = page.locator(f'[data-team-employee="{self.employee_id}"] [data-personnel-days]')
+                    row = panel.locator("xpath=ancestor::details[1]/summary")
+                    with page.expect_response(lambda response: "/days.json?" in response.url) as pending:
+                        row.press("Enter")
+                    self.assertEqual(200, pending.value.status)
+                    panel.locator("[data-days-list] summary").press("Enter")
+                    expect(panel.locator('[data-record-field="balance"]')).to_be_visible()
+                    expect(panel.locator('[data-record-field="contract"]')).to_be_hidden()
+                    expect(panel.locator('[data-record-field="pause"]')).to_be_hidden()
+                    prefs.locator("summary").click()
+                    expect(prefs.locator('input[value="pause"]')).not_to_be_checked()
+                    prefs.locator("[data-record-fields-reset]").click()
+                    expect(panel.locator('[data-record-field="contract"]')).to_be_visible()
+                    expect(panel.locator('[data-record-field="pause"]')).to_be_visible()
+                    self.assertEqual(["GET"], requests)
+                    expect(page).to_have_url(overview)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def test_auto_sync_settings_are_persisted(self):
         self._mapping()

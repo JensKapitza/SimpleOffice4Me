@@ -2,6 +2,8 @@
 
 for (const panel of document.querySelectorAll("[data-personnel-days]")) {
     const disclosure = panel.closest("details");
+    const view = panel.closest("[data-record-view]");
+    const fieldLabels = JSON.parse(panel.dataset.fieldLabels || "{}");
     const status = panel.querySelector("[data-days-status]");
     const list = panel.querySelector("[data-days-list]");
     const retry = panel.querySelector("[data-days-retry]");
@@ -22,20 +24,16 @@ for (const panel of document.querySelectorAll("[data-personnel-days]")) {
         const body = document.createElement("dl");
         detail.className = "record-table-disclosure";
         summary.textContent = `${day.date} · ${duration(day.work)} gearbeitet`;
-        for (const [label, value] of [
-            ["Vertragssoll", duration(day.contract)],
-            ["Anwesenheitssoll", duration(day.target)],
-            ["Tagessaldo", duration(day.balance, true)],
-            ["Pause / erforderlich", duration(day.break) + " / " + duration(day.required_break)],
-            ["Abwesenheit berücksichtigt", day.absence ? "Ja" : "Nein"],
-            ["Offene Stempelfolge", day.open ? "Ja" : "Nein"],
-            ["Gebucht im Gleitzeitkonto", Number.isInteger(day.flex) ? duration(day.flex, true) : "Noch nicht gebucht"],
+        for (const [name, value] of [
+            ["contract", duration(day.contract)],
+            ["target", duration(day.target)],
+            ["balance", duration(day.balance, true)],
+            ["pause", duration(day.break) + " / " + duration(day.required_break)],
+            ["absence", day.absence ? "Ja" : "Nein"],
+            ["open", day.open ? "Ja" : "Nein"],
+            ["flex", Number.isInteger(day.flex) ? duration(day.flex, true) : "Noch nicht gebucht"],
         ]) {
-            const key = document.createElement("dt");
-            key.textContent = label;
-            const val = document.createElement("dd");
-            val.textContent = value;
-            body.append(key, val);
+            appendRecordField(body, name, fieldLabels[name] || name, value);
         }
         detail.append(summary, body);
         item.append(detail);
@@ -58,7 +56,10 @@ for (const panel of document.querySelectorAll("[data-personnel-days]")) {
             if (!response.ok) throw new Error("Days unavailable");
             const {days, start, end} = await response.json();
             if (!Array.isArray(days) || days.length > 366) throw new Error("Invalid days");
-            list.replaceChildren(...days.map(dayEntry));
+            const rows = document.createDocumentFragment();
+            rows.append(...days.map(dayEntry));
+            applyRecordFields(view, rows);
+            list.replaceChildren(rows);
             status.textContent = `${days.length} Tage · ${start} bis ${end}`;
             loaded = true;
         } catch {
