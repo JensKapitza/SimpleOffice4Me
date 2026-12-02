@@ -38,8 +38,28 @@ class WifiCapabilityTest(unittest.TestCase):
     @patch("wifi_capabilities.subprocess.run")
     def test_probe_uses_only_readonly_iw_list_and_reports_timeout(self, run, _is_file):
         run.side_effect = subprocess.TimeoutExpired("iw", 4)
-        self.assertEqual({"wifi_capabilities": "unavailable", "radios": []}, probe())
+        self.assertEqual({"wifi_capabilities": "unavailable", "reason": "probe_timeout", "radios": []}, probe())
         self.assertEqual([Path("/usr/sbin/iw"), "list"], run.call_args.args[0])
+
+    @patch.object(Path, "is_file", return_value=False)
+    @patch("wifi_capabilities.subprocess.run")
+    def test_missing_iw_is_not_reported_as_missing_radio(self, run, _is_file):
+        self.assertEqual("iw_missing", probe()["reason"])
+        run.assert_not_called()
+
+    @patch.object(Path, "is_file", return_value=True)
+    @patch("wifi_capabilities.subprocess.run")
+    def test_no_radio_failed_and_oversized_results_are_distinct(self, run, _is_file):
+        for result, reason in (
+            (subprocess.CompletedProcess([], 0, stdout=b""), "no_radio_reported"),
+            (subprocess.CompletedProcess([], 0, stdout=b"x" * 262145), "output_too_large"),
+        ):
+            with self.subTest(reason=reason):
+                run.return_value = result
+                self.assertEqual({"wifi_capabilities": "unavailable", "reason": reason, "radios": []}, probe())
+        run.side_effect = subprocess.CalledProcessError(1, ["iw", "list"], stderr=b"private-device-path")
+        self.assertEqual({"wifi_capabilities": "unavailable", "reason": "probe_failed", "radios": []}, probe())
+
 
 
 if __name__ == "__main__":

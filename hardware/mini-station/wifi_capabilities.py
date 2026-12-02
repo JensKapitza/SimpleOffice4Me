@@ -49,18 +49,26 @@ def summarize(text):
     return {"wifi_capabilities": "observed" if result else "unavailable", "radios": result}
 
 
+def _unavailable(reason):
+    # Fixed machine-readable causes; never emit stderr or identifiers.
+    return {"wifi_capabilities": "unavailable", "reason": reason, "radios": []}
+
+
 def probe():
     iw = next((path for path in _IW if path.is_file()), None)
     if iw is None:
-        return summarize("")
+        return _unavailable("iw_missing")
     try:
         completed = subprocess.run([iw, "list"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                    check=True, timeout=4, env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin"})
+    except subprocess.TimeoutExpired:
+        return _unavailable("probe_timeout")
     except (OSError, subprocess.SubprocessError):
-        return summarize("")
+        return _unavailable("probe_failed")
     if len(completed.stdout) > _MAX_BYTES:
-        return summarize("")
-    return summarize(completed.stdout.decode("utf-8", errors="replace"))
+        return _unavailable("output_too_large")
+    report = summarize(completed.stdout.decode("utf-8", errors="replace"))
+    return report if report["radios"] else _unavailable("no_radio_reported")
 
 
 if __name__ == "__main__":

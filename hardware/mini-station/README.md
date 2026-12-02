@@ -292,8 +292,13 @@ meldet `ap_client_channels: 1`, dass der Treiber WLAN-Client und Hotspot
 gleichzeitig auf einem Kanal erlaubt. `null` bedeutet, dass diese Kombination
 nicht nachgewiesen ist, selbst wenn beide Modi einzeln auftauchen.
 `mesh_point_declared` ist die separate Treiberangabe zu 802.11s.
-Fehlt das Programm oder liefert es keine Funkgerätedaten, lautet die
-Diagnose `unavailable`. Eine angezeigte Fähigkeit ersetzt keinen Test
+Bei `unavailable` hilft das Feld `reason` beim Eingrenzen: `iw_missing`
+heißt, dass zuerst das Debian-Paket `iw` aus den konfigurierten Debian-Quellen
+benötigt wird. `no_radio_reported` bedeutet, dass `iw list` erfolgreich lief,
+aber kein Funkgerät meldete. `probe_failed` und `probe_timeout` sind
+Treiber-/Aufruffehler bzw. ein überschrittenes Zeitlimit, kein fehlendes
+Funkgerät. `output_too_large` kennzeichnet verworfene übergroße Ausgabe.
+Eine angezeigte Fähigkeit ersetzt keinen Test
 von Kaskade, Kopplung, Wiederverbindung oder Videoübertragung.
 
 Die Build-Downloads führen zusätzlich `wifi-packages.json` mit. Dort stehen
