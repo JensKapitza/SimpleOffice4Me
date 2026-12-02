@@ -5,12 +5,12 @@ trusted parent. This module does not provision devices, choose destinations,
 or provide SD-card power-loss guarantees beyond Linux's filesystem contract.
 """
 import os
-import secrets
 import stat
 
 from device_event_codec import MAX_FRAME, NEW_OUTBOX
 
 _STATE = "pending"
+_TEMPORARY = ".pending-write"
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
 
@@ -60,14 +60,25 @@ class DebianEventStorage:
     def _write(self, value, *, initialize):
         if type(value) is not bytes or not 1 <= len(value) <= MAX_FRAME:
             raise ValueError("invalid outbox file size")
-        temporary = ".pending-" + secrets.token_hex(16)
         directory = self._open_directory()
         created = False
         try:
             if not initialize:
                 os.close(self._open_state(directory))
+            else:
+                try:
+                    os.stat(_STATE, dir_fd=directory, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise FileExistsError("outbox already exists")
+            try:
+                # The serialized writer can discard a pre-replace crash remnant.
+                os.unlink(_TEMPORARY, dir_fd=directory)
+            except FileNotFoundError:
+                pass
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-            fd = os.open(temporary, flags, 0o600, dir_fd=directory)
+            fd = os.open(_TEMPORARY, flags, 0o600, dir_fd=directory)
             created = True
             with os.fdopen(fd, "wb") as stream:
                 os.fchmod(stream.fileno(), 0o600)
@@ -75,15 +86,15 @@ class DebianEventStorage:
                 stream.flush()
                 os.fsync(stream.fileno())
             if initialize:
-                os.link(temporary, _STATE, src_dir_fd=directory, dst_dir_fd=directory)
-                os.unlink(temporary, dir_fd=directory)
+                os.link(_TEMPORARY, _STATE, src_dir_fd=directory, dst_dir_fd=directory)
+                os.unlink(_TEMPORARY, dir_fd=directory)
             else:
-                os.replace(temporary, _STATE, src_dir_fd=directory, dst_dir_fd=directory)
+                os.replace(_TEMPORARY, _STATE, src_dir_fd=directory, dst_dir_fd=directory)
             created = False
             os.fsync(directory)
         finally:
             try:
                 if created:
-                    os.unlink(temporary, dir_fd=directory)
+                    os.unlink(_TEMPORARY, dir_fd=directory)
             finally:
                 os.close(directory)

@@ -261,7 +261,11 @@ python3 -m unittest -v test_debian_event_storage
 ```
 
 Der Test nutzt das lokale Dateisystem und getrennte Prozesse. Die
-Fehler beim Synchronisieren werden gezielt simuliert. Der Adapter ist noch
+Fehler beim Synchronisieren werden gezielt simuliert. Zwei weitere Fälle
+beenden den schreibenden Prozess tatsächlich per SIGKILL vor beziehungsweise
+nach dem atomaren Austausch. Wiederholte Abbrüche lassen nicht mehr als
+eine temporäre Datei zurück. Der Linux-Kernel wird dabei nicht neu gestartet.
+Der Adapter ist noch
 nicht an den Debian-Bootdienst, einen Netzwerktransport oder eine
 Microcontroller-Firmware angeschlossen. Der Test ersetzt keine
 Stromausfallprüfung auf einer SD-Karte.

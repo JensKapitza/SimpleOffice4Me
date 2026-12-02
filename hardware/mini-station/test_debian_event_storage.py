@@ -1,6 +1,7 @@
 """Actual filesystem checks plus injected sync failures, never a power-cut claim."""
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import sys
@@ -99,6 +100,55 @@ class DebianEventStorageTests(unittest.TestCase):
         self.assertEqual(self.outbox.pending(), b"SO1 1 button-a\n")
         with self.assertRaises(ValueError):
             self.outbox.queue("button-b")
+
+    def _kill_writer_around_replace(self, phase):
+        program = """
+import os
+import signal
+import sys
+import debian_event_storage
+from debian_event_storage import DebianEventStorage
+from device_event_codec import DeviceOutbox, encode_ack
+
+storage = DebianEventStorage(sys.argv[1])
+outbox = DeviceOutbox(storage.load, storage.replace)
+original = os.replace
+
+def replace(*args, **kwargs):
+    if sys.argv[2] == "after":
+        original(*args, **kwargs)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+debian_event_storage.os.replace = replace
+outbox.acknowledge(encode_ack(1, "a" * 32))
+"""
+        result = subprocess.run([sys.executable, "-c", program, str(self.directory), phase],
+                                cwd=Path(__file__).resolve().parent, timeout=10)
+        self.assertEqual(result.returncode, -signal.SIGKILL)
+
+    def test_abrupt_writer_exit_before_replace_retains_exact_event(self):
+        self.storage.initialize()
+        first = self.outbox.queue("button-a")
+        for _attempt in range(3):
+            self._kill_writer_around_replace("before")
+            self.assertEqual(len(list(self.directory.iterdir())), 2)
+        reopened = DebianEventStorage(self.directory)
+        outbox = DeviceOutbox(reopened.load, reopened.replace)
+        self.assertEqual(outbox.pending(), first)
+        self.assertEqual(outbox.acknowledge(_ACK), "a" * 32)
+        self.assertEqual(list(self.directory.iterdir()), [self.state])
+        self.assertEqual(outbox.queue("button-b"), b"SO1 2 button-b\n")
+
+    def test_abrupt_writer_exit_after_replace_keeps_next_counter(self):
+        self.storage.initialize()
+        self.outbox.queue("button-a")
+        self._kill_writer_around_replace("after")
+        reopened = DebianEventStorage(self.directory)
+        outbox = DeviceOutbox(reopened.load, reopened.replace)
+        self.assertIsNone(outbox.pending())
+        with self.assertRaises(ValueError):
+            outbox.acknowledge(_ACK)
+        self.assertEqual(outbox.queue("button-b"), b"SO1 2 button-b\n")
 
     def test_rejects_nonprivate_directory_and_nonregular_or_oversized_state(self):
         self.directory.chmod(0o755)
