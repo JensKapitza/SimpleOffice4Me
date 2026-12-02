@@ -51,11 +51,14 @@ done
 [[ "$rc" == 0 || "$rc" == 124 ]]
 found=false
 station=false
+micropython=false
 for log in pl011.log mini-uart.log; do
   if [[ ! -f "$work/$log" ]]; then continue; fi
   if grep -Fiq 'Kernel panic' "$work/$log"; then exit 1; fi
   if grep -Fx "$marker" < <(tr -d '\r' <"$work/$log"); then found=true; fi
   if grep -Fx 'simpleoffice_raspi0_station_health=pass; uid=65534; network_join=not_requested' \
     < <(tr -d '\r' <"$work/$log"); then station=true; fi
+  if grep -Fx 'simpleoffice_raspi0_micropython=pass; runtime=unix; uid=65534' \
+    < <(tr -d '\r' <"$work/$log"); then micropython=true; fi
 done
-"$found" && "$station"
+"$found" && "$station" && "$micropython"

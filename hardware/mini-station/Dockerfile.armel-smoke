@@ -6,8 +6,8 @@ RUN test "$(dpkg --print-architecture)" = armel \
     && grep -Fx 'Components: main' /etc/apt/sources.list.d/debian.sources \
     && sed -i 's/^Components: main$/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
     && apt-get update -o APT::Update::Error-Mode=any \
-    && apt-get install -y --no-install-recommends python3 device-tree-compiler busybox-static cpio \
+    && apt-get install -y --no-install-recommends python3 device-tree-compiler busybox-static cpio micropython \
     && bash /tmp/check_armel_boot_packages.sh \
-    && dpkg-query -W python3 \
+    && dpkg-query -W python3 micropython \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /tmp/check_armel_boot_packages.sh /tmp/armel_kernel_init.sh

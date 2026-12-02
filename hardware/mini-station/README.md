@@ -89,7 +89,14 @@ ARMv6, das Zero-Modell und die Emulator-Kennzeichnung bestätigen. Der
 Gast führt außerdem mit Debians armel-Python den SimpleOffice-Startcheck
 als unprivilegierten Benutzer aus. Er prüft die private Statusdatei ohne
 und mit synthetischem Einrichtungsplan. Der Zustand bleibt ungekoppelt;
-ein gewählter USB-Scanner ist nur die Konfiguration, keine Hardwareerkennung. Der Test hat keine SD-Karte, kein
+ein gewählter USB-Scanner ist nur die Konfiguration, keine Hardwareerkennung.
+Separat prüft der Gast das signiert bezogene Debian-armel-Paket
+[`micropython`](https://packages.debian.org/trixie/micropython).
+Er führt unter derselben nicht privilegierten UID eine JSON-Rundreise aus
+und bestätigt den Unix-Port. Der bestehende SimpleOffice-Startcheck bleibt
+auf CPython. Ein MicroPython-Geräteclient, Pico-/ESP32-Firmware, physische
+Geräte und ein universelles Installationspaket sind dadurch nicht getestet.
+ Der Test hat keine SD-Karte, kein
 Netzwerk und keine Raspberry-Pi-Boot-Firmware. Er prüft weder den echten
 SD-Startpfad noch systemd, USB, WLAN oder Scanner. Der Legacy-Job
 veröffentlicht **kein flashbares Abbild**. Die beiden ARM64-Downloads
