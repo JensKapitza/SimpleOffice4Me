@@ -1,0 +1,24 @@
+<section id="onvif" aria-labelledby="onvif-title" class="card p-3 mb-3">
+  <h2 id="onvif-title" class="h4">{{ 'ONVIF camera setup' if en else 'ONVIF-Kamera einrichten' }}</h2>
+  <p>{{ 'Export a camera setup plan for an independent station. No camera is contacted and no password is exported.' if en else 'Exportiere einen Kamera-Einrichtungsplan für eine eigenständige Station. Es wird keine Kamera kontaktiert und kein Passwort exportiert.' }}</p>
+  <form method="post" action="{{ url_for('optional_setup.onvif_plan') }}" class="row g-2">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="col-md-3">
+      <label for="onvif-name" class="form-label">{{ 'Camera name' if en else 'Kameraname' }}</label>
+      <input id="onvif-name" class="form-control" name="camera_name" maxlength="64" required>
+    </div>
+    <div class="col-md-3">
+      <label for="onvif-address" class="form-label">{{ 'Local IPv4 address' if en else 'Lokale IPv4-Adresse' }}</label>
+      <input id="onvif-address" class="form-control" name="camera_address" maxlength="15" placeholder="192.168.1.10" required>
+    </div>
+    <div class="col-md-2">
+      <label for="onvif-port" class="form-label">HTTPS-Port</label>
+      <input id="onvif-port" class="form-control" name="camera_port" type="number" min="1" max="65535" value="443" required>
+    </div>
+    <div class="col-md-4">
+      <label for="onvif-station" class="form-label">{{ 'Station ID' if en else 'Stationskennung' }}</label>
+      <input id="onvif-station" class="form-control" name="station_id" maxlength="48" pattern="[a-z0-9\-]+" placeholder="haustuer" required>
+    </div>
+    <div class="col-12"><button class="btn btn-outline-primary" type="submit">{{ 'Download camera setup plan' if en else 'Kamera-Einrichtungsplan herunterladen' }}</button></div>
+  </form>
+</section>

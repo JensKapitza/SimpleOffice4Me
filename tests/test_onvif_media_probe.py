@@ -1,0 +1,96 @@
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import runpy
+import socket
+import ssl
+import subprocess
+import tempfile
+from threading import Thread
+from time import monotonic, sleep
+import unittest
+from unittest.mock import patch
+
+probe = runpy.run_path(str(Path(__file__).resolve().parents[1] / "app" / "onvif_media_probe.py"))
+ProbeError, get_profiles, parse_profiles = (probe[name] for name in ("ProbeError", "get_profiles", "parse_profiles"))
+REPLY = (f'<s:Envelope xmlns:s="{probe["SOAP"]}" xmlns:m="{probe["MEDIA"]}" xmlns:t="{probe["SCHEMA"]}">'
+         '<s:Body><m:GetProfilesResponse><m:Profiles token="low"><t:Name>Flur</t:Name>'
+         '<t:VideoEncoderConfiguration><t:Encoding>H264</t:Encoding></t:VideoEncoderConfiguration>'
+         '</m:Profiles></m:GetProfilesResponse></s:Body></s:Envelope>').encode()
+
+
+class CameraHandler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        self.server.requests.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+        self.send_response(self.server.code)
+        self.send_header("Location", "https://127.0.0.1:1/other-unit")
+        self.send_header("Content-Length", str(len(REPLY)))
+        self.end_headers()
+        if getattr(self.server, "drip", False):
+            for offset in range(0, len(REPLY), 16):
+                try:
+                    self.wfile.write(REPLY[offset:offset + 16])
+                    self.wfile.flush()
+                except OSError:
+                    break
+                sleep(0.06)
+        else:
+            self.wfile.write(REPLY)
+
+
+class OnvifMediaProbeTest(unittest.TestCase):
+    def test_exact_onvif_exchange_over_real_local_tls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cert, key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
+            subprocess.run(["openssl", "req", "-new", "-x509", "-newkey", "ec",
+                            "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+                            "-subj", "/CN=camera.example.test", "-addext", "subjectAltName=DNS:camera.example.test",
+                            "-out", str(cert), "-keyout", str(key)], check=True, capture_output=True)
+            server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server_tls.load_cert_chain(cert, key)
+            client_tls = ssl.create_default_context(cafile=str(cert))
+            with HTTPServer(("127.0.0.1", 0), CameraHandler) as server:
+                server.socket = server_tls.wrap_socket(server.socket, server_side=True)
+                server.requests, server.code = [], 200
+                worker = Thread(target=server.serve_forever)
+                worker.start()
+
+                direct_connect = socket.create_connection
+
+                def connect(target, *args, **kwargs):
+                    self.assertEqual(("192.168.1.10", 443), target)
+                    return direct_connect(("127.0.0.1", server.server_port), *args, **kwargs)
+
+                try:
+                    with patch.object(socket, "create_connection", connect):
+                        with self.assertRaisesRegex(ProbeError, "camera certificate"):
+                            get_profiles("192.168.1.10", 443, context=client_tls)
+                        self.assertEqual([], server.requests)
+                        kwargs = {"context": client_tls, "tls_name": "camera.example.test"}
+                        self.assertEqual([{"token": "low", "name": "Flur", "video_encoding": "H264"}],
+                                         get_profiles("192.168.1.10", 443, **kwargs))
+                        server.code = 302
+                        with self.assertRaises(ProbeError):
+                            get_profiles("192.168.1.10", 443, **kwargs)
+                        server.code = 401
+                        with self.assertRaisesRegex(ProbeError, "credentials required"):
+                            get_profiles("192.168.1.10", 443, **kwargs)
+                        server.code, server.drip = 200, True
+                        started = monotonic()
+                        with self.assertRaisesRegex(ProbeError, "timed out"):
+                            get_profiles("192.168.1.10", 443, _timeout=0.25, **kwargs)
+                        self.assertLess(monotonic() - started, 0.8)
+                finally:
+                    server.shutdown()
+                    worker.join(timeout=3)
+                self.assertEqual([("/onvif/media_service", probe["REQUEST"])] * 4, server.requests)
+
+    def test_rejects_non_media_and_out_of_contract_targets(self):
+        for raw in (b"<html />", b"<!DOCTYPE x><x/>", b"x" * (probe["MAX_BODY"] + 1)):
+            with self.assertRaises(ProbeError):
+                parse_profiles(raw)
+        for address in ("127.0.0.1", "8.8.8.8", "169.254.169.254"):
+            with self.assertRaises(ProbeError):
+                get_profiles(address, 443)
