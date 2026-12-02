@@ -49,8 +49,10 @@ class OnvifMediaProbeTest(unittest.TestCase):
                             "-subj", "/CN=camera.example.test", "-addext", "subjectAltName=DNS:camera.example.test",
                             "-out", str(cert), "-keyout", str(key)], check=True, capture_output=True)
             server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server_tls.minimum_version = ssl.TLSVersion.TLSv1_3
             server_tls.load_cert_chain(cert, key)
             client_tls = ssl.create_default_context(cafile=str(cert))
+            client_tls.minimum_version = ssl.TLSVersion.TLSv1_3
             with HTTPServer(("127.0.0.1", 0), CameraHandler) as server:
                 server.socket = server_tls.wrap_socket(server.socket, server_side=True)
                 server.requests, server.code = [], 200

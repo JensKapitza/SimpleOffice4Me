@@ -105,9 +105,12 @@ def get_profiles(address, port, *, tls_name=None, context=None, _timeout=3):
     address = IPv4Address(address)
     if not any(address in network for network in LOCAL) or type(port) is not int or not 1 <= port <= 65535:
         raise ProbeError("camera target outside approved configuration format")
-    context = ssl.create_default_context() if context is None else context
-    if not context.check_hostname or context.verify_mode != ssl.CERT_REQUIRED:
-        raise ProbeError("camera certificate verification is required")
+    if context is None:
+        context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if (not context.check_hostname or context.verify_mode != ssl.CERT_REQUIRED
+            or context.minimum_version < ssl.TLSVersion.TLSv1_2):
+        raise ProbeError("camera TLS 1.2 and certificate verification are required")
     channel = CameraConnection(str(address), port, tls_name=_tls_name(tls_name),
                                context=context, timeout=_timeout)
     alarm = None
