@@ -36,7 +36,7 @@
       <a class="btn btn-outline-secondary" href="{{ url_for('personnel.index') }}">Personalplanung</a>
     </div>
   </div>
-  <p class="alert alert-info py-2" id="personnel-schedule-basis">
+  <p class="border rounded bg-body-tertiary px-3 py-2" id="personnel-schedule-basis">
     {{ 'The display and CSV recalculate target hours and balance using the current weekly plan, including for past dates. This does not change recorded punches or posted flex time.' if g.language == 'en' else 'Ansicht und CSV berechnen Sollstunden und Saldo auch für vergangene Tage mit dem aktuellen Wochenplan. Stempelungen und bereits gebuchte Gleitzeit ändern sich dadurch nicht.' }}
   </p>
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
