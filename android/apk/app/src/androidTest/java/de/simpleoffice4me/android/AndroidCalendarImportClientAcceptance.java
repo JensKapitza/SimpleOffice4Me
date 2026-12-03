@@ -20,6 +20,7 @@ final class AndroidCalendarImportClientAcceptance {
         comparisonBindsRowsAndLabelsBothValues();
         contactEditApprovalAndReceiptBindExplicitFields();
         calendarEditApprovalPreservesDateAndScope();
+        birthdayExportReviewRejectsEmptyOrInvalidDate();
     }
     private static final String ENROLLMENT = "a".repeat(64);
     private static final String TOKEN = "1234567890." + "b".repeat(64);
@@ -163,6 +164,20 @@ final class AndroidCalendarImportClientAcceptance {
         AndroidDeviceComparison.appendCalendarApproval(text, ROW, approval.fields(), false);
         assertEquals("\nEnde: 2026-03-30\nBeginn: 2026-03-29", text.toString());
         assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseEdit(response, expected, true));
+    }
+
+    private static void birthdayExportReviewRejectsEmptyOrInvalidDate() throws Exception {
+        var offered = new JSONObject().put("review", TOKEN).put("birthday", "--02-29");
+        var review = AndroidDeviceImportClient.parseBirthdayApproval(offered);
+        assertEquals(TOKEN, review.token());
+        assertEquals("--02-29", review.birthday());
+        assertEquals(AndroidContactImportProvider.scope(null, null, null), AndroidLocalBirthdayWriter.LOCAL_SCOPE);
+        for (String invalid : List.of("", "--02-30", "1900-02-29", "--8-09", "2027-01-01\n")) {
+            offered.put("birthday", invalid);
+            assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseBirthdayApproval(offered));
+        }
+        offered.put("birthday", "2000-02-29").put("review", "invalid");
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseBirthdayApproval(offered));
     }
 
     private interface Checked {

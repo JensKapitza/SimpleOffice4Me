@@ -1,5 +1,6 @@
 package de.simpleoffice4me.android;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
@@ -43,7 +44,7 @@ final class AndroidDeviceImportFlow {
     private volatile CancellationSignal pending;
 
     record Session(AndroidDeviceSourcePreview.Source source, String cookie, String csrf, String userAgent,
-                   boolean en, BooleanSupplier current, Runnable release) {}
+                   boolean en, BooleanSupplier current, Runnable release, Runnable requestContactWrite) {}
     private record Journey(Session session) {}
     private record Options(List<AndroidCalendarImportProvider.Source> sources, List<AndroidDeviceImportClient.Target> targets) {}
     private record Selection(AndroidCalendarImportProvider.Source source, AndroidDeviceImportClient.Target target,
@@ -57,6 +58,13 @@ final class AndroidDeviceImportFlow {
 
     private record DeviceEdit<T>(T row, String enrollment, AndroidDeviceImportClient.Batch batch,
                                  AndroidDeviceImportClient.EditApproval approval) {}
+
+    private record BirthdayEdit(AndroidContactImportRecord.Row row, String enrollment,
+                                AndroidDeviceImportClient.Batch batch, AndroidDeviceImportClient.BirthdayApproval approval) {}
+
+    private static final class AndroidWriteUnconfirmed extends IOException {
+        AndroidWriteUnconfirmed(Exception cause) { super("Android write has no verified receipt", cause); }
+    }
 
     private record Reviewed(AndroidDeviceImportClient.Review importReview,
                             Map<String, AndroidDeviceComparison.Row> comparison) {}
@@ -150,14 +158,113 @@ final class AndroidDeviceImportFlow {
                     (ignored, which) -> contactPreview(journey, new ContactSelection(selection.source, page.after())));
         }
         List<AndroidContactImportRecord.Row> eligible = new ArrayList<>();
+        List<AndroidContactImportRecord.Row> onAndroid = new ArrayList<>();
         if (result.reviewed != null) {
-            for (var row : page.rows())
-                if (AndroidDeviceComparison.canUpdate(result.reviewed.comparison.get(row.id()), true)) eligible.add(row);
+            for (var row : page.rows()) {
+                var comparison = result.reviewed.comparison.get(row.id());
+                if (AndroidDeviceComparison.canUpdate(comparison, true)) eligible.add(row);
+                if (canExportBirthday(selection, row, comparison)) onAndroid.add(row);
+            }
         }
-        if (!eligible.isEmpty()) preview.setNeutralButton(
+        if (!eligible.isEmpty() || !onAndroid.isEmpty()) preview.setNeutralButton(
                 msg(journey, "Review updates", "Änderungen prüfen"),
-                (ignored, which) -> chooseContactUpdate(journey, selection, result, eligible));
+                (ignored, which) -> chooseContactDirection(journey, selection, result, eligible, onAndroid));
         show(journey, preview);
+    }
+
+    private static boolean canExportBirthday(ContactSelection selection, AndroidContactImportRecord.Row row,
+                                             AndroidDeviceComparison.Row comparison) {
+        return AndroidLocalBirthdayWriter.LOCAL_SCOPE.equals(selection.source.scope()) && !row.birthday().isEmpty()
+                && comparison != null && "export".equals(comparison.state())
+                && Collections.singletonList("birthday").equals(comparison.toAndroid());
+    }
+
+    private void chooseContactDirection(Journey journey, ContactSelection selection, ContactConfirmation page,
+                                        List<AndroidContactImportRecord.Row> forOffice,
+                                        List<AndroidContactImportRecord.Row> forAndroid) {
+        if (forAndroid.isEmpty()) {
+            chooseContactUpdate(journey, selection, page, forOffice);
+        } else if (forOffice.isEmpty()) {
+            chooseBirthday(journey, selection, page, forAndroid);
+        } else {
+            choose(journey, msg(journey, "Choose sync direction", "Richtung auswählen"),
+                    new String[]{msg(journey, "Android → SimpleOffice", "Android → SimpleOffice"),
+                            msg(journey, "SimpleOffice → Android", "SimpleOffice → Android")}, index -> {
+                if (index == 0) chooseContactUpdate(journey, selection, page, forOffice);
+                else chooseBirthday(journey, selection, page, forAndroid);
+            });
+        }
+    }
+
+    private void chooseBirthday(Journey journey, ContactSelection selection, ContactConfirmation page,
+                                List<AndroidContactImportRecord.Row> rows) {
+        String[] names = new String[rows.size()];
+        for (int i = 0; i < names.length; i++) names[i] = contactLabel(journey, rows.get(i));
+        choose(journey, msg(journey, "Select a local device contact", "Lokalen Gerätekontakt auswählen"),
+                names, index -> {
+            var row = rows.get(index);
+            Session s = journey.session;
+            load(journey, false, signal -> {
+                var batch = contactEditBatch(journey, signal, selection, row, page.enrollment);
+                var approval = AndroidDeviceImportClient.reviewBirthday(batch, s.cookie, s.csrf, s.userAgent);
+                checkWorker(journey, signal);
+                if (row.birthday().equals(approval.birthday())) throw new AndroidDeviceImportClient.Rejected(409);
+                return new BirthdayEdit(row, page.enrollment, batch, approval);
+            }, edit -> showBirthdayEdit(journey, selection, edit));
+        });
+    }
+
+    private void showBirthdayEdit(Journey journey, ContactSelection selection, BirthdayEdit edit) {
+        boolean granted = activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        String text = contactLabel(journey, edit.row) + "\n\n"
+                + msg(journey, "Birthday on Android: ", "Geburtstag auf Android: ") + edit.row.birthday() + "\n"
+                + msg(journey, "Birthday in SimpleOffice: ", "Geburtstag in SimpleOffice: ") + edit.approval.birthday() + "\n\n"
+                + msg(journey, "Only this existing local birthday will change.", "Nur dieser bestehende lokale Geburtstag wird geändert.")
+                + (granted ? "" : "\n" + msg(journey, "Allow write access and then select the contact again.",
+                        "Erlaube den Schreibzugriff und wähle den Kontakt danach erneut aus."));
+        show(journey, builder(journey).setTitle(msg(journey, "Update birthday on Android", "Geburtstag auf Android ändern"))
+                .setMessage(text).setPositiveButton(granted ? msg(journey, "Apply to Android", "Auf Android übernehmen")
+                                : msg(journey, "Allow write access", "Schreibzugriff erlauben"),
+                        (ignored, which) -> {
+                    if (!current(journey)) return;
+                    if (granted) commitBirthday(journey, selection, edit);
+                    else journey.session.requestContactWrite.run();
+                }));
+    }
+
+    private boolean birthdayWriteCurrent(Journey journey, CancellationSignal signal) {
+        return active == journey && pending == signal && !signal.isCanceled()
+                && activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+                && activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED
+                && journey.session.cookie.equals(CookieManager.getInstance().getCookie(AndroidDeviceSourcePreview.PAGE));
+    }
+
+    private void commitBirthday(Journey journey, ContactSelection selection, BirthdayEdit edit) {
+        Session s = journey.session;
+        load(journey, true, signal -> {
+            var batch = contactEditBatch(journey, signal, selection, edit.row, edit.enrollment);
+            if (!batch.equals(edit.batch) || !birthdayWriteCurrent(journey, signal))
+                throw new AndroidDeviceImportClient.Rejected(409);
+            AndroidDeviceImportClient.authorizeBirthday(batch, edit.approval, s.cookie, s.csrf, s.userAgent);
+            if (!contactEditBatch(journey, signal, selection, edit.row, edit.enrollment).equals(batch)
+                    || !birthdayWriteCurrent(journey, signal)) throw new AndroidDeviceImportClient.Rejected(409);
+            try {
+                AndroidLocalBirthdayWriter.replace(activity.getContentResolver(), selection.source.scope(), edit.row.id(),
+                        edit.row.birthday(), edit.approval.birthday(), signal, () -> birthdayWriteCurrent(journey, signal));
+                var exact = new AndroidContactImportRecord.Row(edit.row.id(), edit.row.name(), edit.row.firstName(),
+                        edit.row.lastName(), edit.row.phones(), edit.row.emails(), edit.approval.birthday());
+                var observed = contactEditBatch(journey, signal, selection, exact, edit.enrollment);
+                if (!birthdayWriteCurrent(journey, signal)) throw new SecurityException("Android approval changed");
+                AndroidDeviceImportClient.acknowledgeBirthday(batch, edit.approval, observed, s.cookie, s.csrf, s.userAgent);
+            } catch (Exception uncertain) {
+                throw new AndroidWriteUnconfirmed(uncertain);
+            }
+            return true;
+        }, accepted -> show(journey, builder(journey).setTitle(msg(journey, "Birthday updated", "Geburtstag aktualisiert"))
+                .setMessage(msg(journey, "The birthday now matches on Android and in SimpleOffice.",
+                        "Auf Android und in SimpleOffice steht jetzt derselbe Geburtstag."))
+                .setPositiveButton(msg(journey, "Show contacts again", "Kontakte erneut anzeigen"),
+                        (ignored, which) -> contactPreview(journey, selection))));
     }
 
     private void chooseContactUpdate(Journey journey, ContactSelection selection, ContactConfirmation page,
@@ -458,8 +565,8 @@ final class AndroidDeviceImportFlow {
         CancellationSignal signal = new CancellationSignal();
         pending = signal;
         show(journey, builder(journey).setTitle(title(journey)).setMessage(
-                commit ? msg(journey, "Checking the data again. A submitted import may finish if you leave.",
-                        "Die Daten werden erneut geprüft. Ein bereits gesendeter Import kann beim Verlassen noch fertig werden.")
+                commit ? msg(journey, "Checking again. An already submitted change may finish if you leave.",
+                        "Die Daten werden erneut geprüft. Eine bereits gestartete Änderung kann beim Verlassen fertig werden.")
                         : msg(journey, "Loading data …", "Daten werden geladen …")));
         main.postDelayed(() -> {
             if (pending == signal && current(journey)) finish(journey, errorText(journey, commit, null));
@@ -487,6 +594,9 @@ final class AndroidDeviceImportFlow {
     }
 
     private String errorText(Journey journey, boolean commit, Exception failure) {
+        if (failure instanceof AndroidWriteUnconfirmed) return msg(journey,
+                "Android may have saved the birthday. Check a fresh comparison before retrying.",
+                "Android hat den Geburtstag möglicherweise gespeichert. Öffne vor einem neuen Versuch den Vergleich erneut.");
         if (failure instanceof AndroidDeviceImportClient.Rejected rejected) {
             if (rejected.status == 409) return msg(journey, "This preview is no longer valid. Open a new one.",
                     "Diese Vorschau ist nicht mehr gültig. Öffne eine neue.");
@@ -496,8 +606,8 @@ final class AndroidDeviceImportFlow {
         if (!commit && (failure instanceof SecurityException
                 || failure instanceof AndroidDeviceImportClient.Rejected r && r.status == 403))
             return msg(journey, "Device access is no longer available.", "Der Gerätezugriff ist nicht mehr verfügbar.");
-        return commit ? msg(journey, "Import not confirmed. Check the destination before trying again.",
-                "Import nicht bestätigt. Prüfe das Ziel, bevor du es erneut versuchst.")
+        return commit ? msg(journey, "Change not confirmed. Check the destination before trying again.",
+                "Änderung nicht bestätigt. Prüfe das Ziel, bevor du es erneut versuchst.")
                 : msg(journey, "Could not load the import preview.", "Die Importvorschau konnte nicht geladen werden.");
     }
 

@@ -84,6 +84,8 @@ final class AndroidDeviceSourcePreview {
     private Request active;
     private Request permissionPending;
     private Request resumeAfterPermission;
+    private Request writePermissionPending;
+    private Request resumeAfterWritePermission;
     private AlertDialog dialog;
     private CancellationSignal query;
     private boolean resumed;
@@ -105,7 +107,8 @@ final class AndroidDeviceSourcePreview {
     }
 
     void open(Source source, String csrf, String userAgent, boolean en, boolean importing) {
-        if (!isActivePage() || active != null || permissionPending != null || dialog != null) return;
+        if (!isActivePage() || active != null || permissionPending != null || writePermissionPending != null
+                || dialog != null) return;
         String cookie = CookieManager.getInstance().getCookie(PAGE);
         if (cookie == null || cookie.isEmpty()) {
             show(source, message(en, "Sign in again to view device sources.",
@@ -140,7 +143,35 @@ final class AndroidDeviceSourcePreview {
     private void openImport(Request request) {
         importFlow.open(new AndroidDeviceImportFlow.Session(request.source, request.cookie, request.csrf,
                 request.userAgent, request.en, () -> isCurrent(request) && granted(request.source),
-                () -> { if (active == request) active = null; }));
+                () -> { if (active == request) active = null; }, () -> requestContactWrite(request)));
+    }
+
+    private void requestContactWrite(Request request) {
+        if (request.source != Source.CONTACTS || !isCurrent(request) || writePermissionPending != null) return;
+        writePermissionPending = request;
+        importFlow.closeFlow();
+        try {
+            activity.requestPermissions(new String[]{Manifest.permission.WRITE_CONTACTS}, PERMISSION_REQUEST);
+        } catch (IllegalStateException | SecurityException unavailable) {
+            writePermissionPending = null;
+            finish(request, message(request.en, "Android write permission is unavailable.",
+                    "Android-Schreibzugriff ist nicht verfügbar."), true);
+        }
+    }
+
+    private void consumeWritePermission() {
+        Request request = resumeAfterWritePermission;
+        resumeAfterWritePermission = null;
+        if (request == null || !isActivePage()
+                || !request.cookie.equals(CookieManager.getInstance().getCookie(PAGE))) return;
+        if (activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            finish(request, message(request.en, "Android write access was not granted.",
+                    "Android-Schreibzugriff wurde nicht erteilt."), true);
+            return;
+        }
+        // Never retain an approved change across the OS permission dialog.
+        // Re-authorize and let the user select and confirm it from a fresh preview.
+        authorizeAndRead(request, false);
     }
 
     private static boolean authorized(Request request) {
@@ -199,6 +230,12 @@ final class AndroidDeviceSourcePreview {
     }
 
     void onPermissionResult() {
+        if (writePermissionPending != null) {
+            resumeAfterWritePermission = writePermissionPending;
+            writePermissionPending = null;
+            if (resumed) consumeWritePermission();
+            return;
+        }
         Request request = permissionPending;
         permissionPending = null;
         if (request == null || closed) return;
@@ -394,6 +431,8 @@ final class AndroidDeviceSourcePreview {
     void onPageChanged() {
         permissionPending = null;
         resumeAfterPermission = null;
+        writePermissionPending = null;
+        resumeAfterWritePermission = null;
         clearView();
     }
 
@@ -405,6 +444,7 @@ final class AndroidDeviceSourcePreview {
     void onResume() {
         resumed = true;
         consumePermissionResult();
+        consumeWritePermission();
     }
 
     private void clearView() {

@@ -47,6 +47,7 @@ final class AndroidDeviceImportClient {
     record Review(String token, String target, int fresh, int linked) {}
     record Receipt(int created, int unchanged) {}
     record EditApproval(String token, List<String> fields, boolean contacts) {}
+    record BirthdayApproval(String token, String birthday) {}
     record Batch(String json, int count, Kind kind) {}
 
     static final class Rejected extends IOException {
@@ -173,6 +174,59 @@ final class AndroidDeviceImportClient {
         if (count(value, "updated", 1) != 1
                 || !review.fields().equals(AndroidDeviceComparison.updateFields(value.getJSONArray("fields"), review.contacts())))
             throw new JSONException("Invalid Android edit receipt");
+    }
+
+    static BirthdayApproval reviewBirthday(Batch batch, String cookie, String csrf, String userAgent)
+            throws IOException, JSONException {
+        requireLocalBirthday(batch);
+        return parseBirthdayApproval(post("contact-birthday-export/review", batch.json(), cookie, csrf, userAgent));
+    }
+
+    static BirthdayApproval parseBirthdayApproval(JSONObject json) throws JSONException {
+        Object token = json.get("review");
+        if (!(token instanceof String approval) || !validToken(approval))
+            throw new JSONException("Invalid Android birthday approval");
+        return new BirthdayApproval(approval, parseBirthday(json));
+    }
+
+    static String parseBirthday(JSONObject json) throws JSONException {
+        Object value = json.get("birthday");
+        if (!(value instanceof String text) || text.isEmpty()) throw new JSONException("Invalid Android birthday value");
+        try {
+            return AndroidManagedContactsBirthdays.validate(text);
+        } catch (IllegalArgumentException invalid) {
+            throw new JSONException("Invalid Android birthday value");
+        }
+    }
+
+    static void authorizeBirthday(Batch batch, BirthdayApproval approval, String cookie, String csrf, String userAgent)
+            throws IOException, JSONException {
+        var request = birthdayRequest(batch, approval);
+        var answer = post("contact-birthday-export/authorize", request.toString(), cookie, csrf, userAgent);
+        if (!approval.birthday().equals(parseBirthday(answer))) throw new JSONException("Birthday review changed");
+    }
+
+    static void acknowledgeBirthday(Batch original, BirthdayApproval approval, Batch observed,
+                                    String cookie, String csrf, String userAgent) throws IOException, JSONException {
+        requireLocalBirthday(observed);
+        var request = birthdayRequest(original, approval);
+        var observedRow = new JSONObject(observed.json()).getJSONArray("rows").getJSONObject(0);
+        request.put("observed", observedRow);
+        var answer = post("contact-birthday-export/acknowledge", request.toString(), cookie, csrf, userAgent);
+        if (count(answer, "acknowledged", 1) != 1) throw new JSONException("Birthday update was not acknowledged");
+    }
+
+    private static JSONObject birthdayRequest(Batch batch, BirthdayApproval approval) throws JSONException {
+        requireLocalBirthday(batch);
+        if (approval == null || !validToken(approval.token())) throw new IllegalArgumentException("Invalid approval");
+        return new JSONObject().put("review", approval.token()).put("batch", new JSONObject(batch.json()));
+    }
+
+    private static void requireLocalBirthday(Batch batch) throws JSONException {
+        requireSingleRecord(batch);
+        if (batch.kind() != Kind.CONTACTS || !AndroidLocalBirthdayWriter.LOCAL_SCOPE.equals(
+                new JSONObject(batch.json()).getString("android_scope")))
+            throw new IllegalArgumentException("Not a local Android contact");
     }
 
     private static void requireSingleRecord(Batch batch) {
