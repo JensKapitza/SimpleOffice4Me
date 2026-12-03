@@ -106,10 +106,16 @@ class LotMovementTests(unittest.TestCase):
         self.assertEqual([f"desk-{i:02}" for i in range(26, 1, -1)], [r["event_id"] for r in first])
         self.ledger.confirm_incident("desk-28", "pallet", "damage", "CASE-SHARED", actor="warehouse", at=AT)
         self.ledger.confirm_incident("other-case", "pallet", "damage", "CASE-OTHER", actor="warehouse", at=AT)
+        self.ledger.confirm_incident_review("original-check", "pallet", "desk-00", "confirmed",
+                                            actor="reviewer", at=AT, expected=None)
+        self.ledger.confirm_incident_review("revised-check", "pallet", "desk-00", "undetermined",
+                                            actor="reviewer", at=AT, expected="original-check")
         before = self.store.path.read_bytes()
         tail, more = self.ledger.find_incidents(after=first[-1]["event_id"])
         self.assertFalse(more)
         self.assertEqual(["desk-01", "desk-00"], [r["event_id"] for r in tail])
+        self.assertEqual([None, "Nicht feststellbar"], [r["review_outcome"] for r in tail])
+        self.assertNotIn("reviewer", str(tail))
         for invalid in ("receipt-1", "unknown", "../unknown"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 self.ledger.find_incidents(after=invalid)

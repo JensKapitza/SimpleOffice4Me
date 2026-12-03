@@ -52,4 +52,8 @@ Gibt es mehr als 25 Hinweise zum selben Aktenzeichen, öffnet **Ältere
 Treffer zum selben Aktenzeichen** die nächste Ergebnisseite. Neu hinzukommende,
 neuere Hinweise verschieben den bereits erreichten Punkt nicht. Die Anwendung
 ermittelt dasselbe Aktenzeichen aus der internen letzten Ereigniskennung.
+
+Jeder Treffer zeigt sofort **Noch ungeprüft** oder das zuletzt bestätigte
+Prüfergebnis. Die Suchliste zeigt keine Prüferidentität; frühere Prüfergebnisse
+stehen weiterhin im Verlauf. Die Suche verändert weder Bewertung noch Bestand.
 Es erscheint weder in der Adresse noch in der Ergebnisform.

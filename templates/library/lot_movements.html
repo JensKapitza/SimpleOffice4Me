@@ -69,6 +69,7 @@
             {% for row in incident_search.rows %}
             <li class="list-group-item px-0">
               {{ row.reason }} · {{ row.at }}
+              <span class="badge text-bg-light">{{ row.review_outcome or 'Noch ungeprüft' }}</span>
               <a href="{{ url_for('library.lot_movements', lot=row.lot_id, incident=row.event_id, _anchor='lot-event-' ~ row.event_id) }}">#{{ row.number }} {{ row.name }}: Diesen Prüfhinweis öffnen</a>
             </li>
             {% endfor %}

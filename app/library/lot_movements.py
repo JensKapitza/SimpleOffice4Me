@@ -413,10 +413,15 @@ class LotMovementLog:
             and (before is None or order(event) < before)
         )
         newest = nlargest(26, matches, key=order)
-        return [{
-            "lot_id": event["lot_id"], "event_id": event["event_id"], "at": event["at"],
-            "reason": INCIDENT_REASONS.get(event["reason"], "Prüfhinweis"),
-        } for event in newest[:25]], len(newest) > 25
+        rows = []
+        for event in newest[:25]:
+            _, review = _incident_and_review(ledger, event["lot_id"], event["event_id"])
+            rows.append({
+                "lot_id": event["lot_id"], "event_id": event["event_id"], "at": event["at"],
+                "reason": INCIDENT_REASONS.get(event["reason"], "Prüfhinweis"),
+                "review_outcome": INCIDENT_OUTCOMES[review["outcome"]] if review else None,
+            })
+        return rows, len(newest) > 25
 
     def incident_for_review(self, lot_id, incident_id):
         return _incident_and_review(_ledger(self.store._read()), _lot_ref(lot_id), _lot_ref(incident_id))

@@ -85,6 +85,10 @@ class LotMovementsHttpTests(PublicHttpTestCase):
             ledger.confirm_incident(f"report-{i:02}", lot, "damage", "HIDDEN-CASE-27",
                                     actor="owner", at=instant)
         ledger.confirm_incident("report-other", lot, "damage", "HIDDEN-CASE-270", actor="owner", at=instant)
+        ledger.confirm_incident_review("first-review", lot, "report-00", "confirmed",
+                                      actor="private-reviewer", at=instant, expected=None)
+        ledger.confirm_incident_review("revised-review", lot, "report-00", "not_confirmed",
+                                      actor="private-reviewer", at=instant, expected="first-review")
         before = store._read()
         target = self.endpoint + "/incidents/find"
         headers = self._csrf_headers(self.client, self.endpoint)
@@ -105,6 +109,9 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         results = BeautifulSoup(second.data, "html.parser")
         links = results.select('ul[aria-label="Gefundene Prüfhinweise"] a')
         self.assertEqual(["report-01", "report-00"], [a["href"].rsplit("#lot-event-", 1)[1] for a in links])
+        badges = results.select('ul[aria-label="Gefundene Prüfhinweise"] .badge')
+        self.assertEqual(["Noch ungeprüft", "Abweichung nicht bestätigt"], [b.get_text(strip=True) for b in badges])
+        self.assertNotIn(b"private-reviewer", second.data)
         self.assertIsNone(results.select_one('input[name="after"]'))
         self.assertEqual(200, self.client.get(links[-1]["href"].split("#", 1)[0]).status_code)
         self.assertEqual(400, self.client.post(target, headers=headers,
