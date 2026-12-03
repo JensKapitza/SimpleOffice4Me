@@ -187,3 +187,8 @@ Empfänger ausschließlich auf der lokalen Loopback-Adresse und prüft
 Ruf, Quittung, Wiederholung und Neustart. Danach werden Testprozesse und
 temporäre Dateien entfernt. Der Test aktiviert keinen Dienst, verwendet
 keinen Lautsprecher und koppelt keine echten Geräte.
+
+Mit `python3 examples/intercom/send_door_ring.py status --config /pfad/zur/tuer.toml`
+siehst du, ob noch ein Ruf auf Bestätigung wartet. Der Status liest nur den
+lokalen Ausgang. Er sendet nichts, auch wenn die Etage inzwischen wieder
+online ist, und legt keinen neuen Ausgang an.

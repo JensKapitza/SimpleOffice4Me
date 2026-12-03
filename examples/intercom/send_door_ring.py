@@ -41,7 +41,8 @@ def open_outbox(directory, command):
         # Explicit first enrollment only. Never reset a missing counter by sending.
         fd = os.open(db, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
-    return sqlite3.connect(db.as_uri() + "?mode=rw", uri=True, timeout=3)
+    mode = "ro" if command == "status" else "rw"
+    return sqlite3.connect(db.as_uri() + "?mode=" + mode, uri=True, timeout=3)
 
 
 def exchange(args, frame):
@@ -71,7 +72,8 @@ def exchange(args, frame):
 
 
 def prepare(args, conn):
-    conn.execute("BEGIN IMMEDIATE")
+    if args.command != "status":
+        conn.execute("BEGIN IMMEDIATE")
     identity = (fingerprint(Path(args.cert)), args.floor_fingerprint, args.server_name, args.input)
     if args.command == "init":
         conn.execute("CREATE TABLE door (id INTEGER PRIMARY KEY, credential TEXT, floor TEXT, "
@@ -86,7 +88,10 @@ def prepare(args, conn):
             conn.execute("UPDATE door SET payload=? WHERE id=1", (value,))
 
         return DeviceOutbox(lambda: row[4], replace).queue(args.input)
-    return DeviceOutbox(lambda: row[4], lambda _: None).pending()
+    outbox = DeviceOutbox(lambda: row[4], lambda _: None)
+    if args.command == "status":
+        return outbox.status()
+    return outbox.pending()
 
 
 def acknowledge(conn, frame, reply):
@@ -101,7 +106,7 @@ def acknowledge(conn, frame, reply):
 
 def main():
     parser = ArgumentParser(description=__doc__, allow_abbrev=False)
-    actions = ("init", "ring", "retry")
+    actions = ("init", "ring", "retry", "status")
     parser.add_argument("command", choices=actions)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
@@ -121,6 +126,12 @@ def main():
             frame = prepare(args, conn)
         if args.command == "init":
             print("Tür-Ausgang eingerichtet; kein Ruf gesendet.")
+        elif args.command == "status":
+            print({
+                "pending": "Ruf wartet auf Bestätigung. Nichts gesendet.",
+                "ready": "Bereit. Kein ausstehender Ruf.",
+                "exhausted": "Rufzähler ausgeschöpft. Neu koppeln.",
+            }[frame])
         elif frame is None:
             print("Kein ausstehender Ruf.")
         else:

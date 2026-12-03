@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import select
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -58,21 +59,32 @@ class RunStationTest(unittest.TestCase):
                 sys.executable, str(Path(__file__).with_name("send_door_ring.py")), action, "--config", door_settings,
             ), capture_output=True, text=True, timeout=10)
 
+        self.assertEqual(1, send("status").returncode)
+        status_file = home / "door-outbox.sqlite3"
+        self.assertFalse(status_file.exists())
         self.assertEqual(0, send("init").returncode)
+        self.assertIn("Bereit.", send("status").stdout)
         self.assertEqual(1, send("init").returncode)
         offline = send("ring")
         self.assertEqual(1, offline.returncode)
         self.assertIn("retry", offline.stderr)
+        pending_bytes = status_file.read_bytes()
+        self.assertIn("Ruf wartet", send("status").stdout)
+        self.assertEqual(pending_bytes, status_file.read_bytes())
         self.assertEqual(1, send("ring").returncode)  # Cannot overwrite the pending event.
         command = (sys.executable, str(Path(__file__).with_name("run_station.py")), "--config", floor_settings)
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
             try:
                 self.assertTrue(select.select([process.stdout], [], [], 5)[0], "station did not become ready")
                 self.assertEqual("Station bereit.", process.stdout.readline().decode().strip())
+                self.assertIn("Ruf wartet", send("status").stdout)
+                with sqlite3.connect(floor_state / "ring-ledger.sqlite3") as ledger:
+                    self.assertEqual(0, ledger.execute("SELECT COUNT(*) FROM device_receipts").fetchone()[0])
                 restored = send("retry")
                 self.assertEqual(0, restored.returncode, restored.stderr)
                 self.assertIn("Ruf bestätigt.", restored.stdout)
                 self.assertIn("Kein ausstehender Ruf.", send("retry").stdout)
+                self.assertIn("Bereit.", send("status").stdout)
                 self.assertEqual(0, send("ring").returncode)
             finally:
                 process.terminate()

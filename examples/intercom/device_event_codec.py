@@ -97,6 +97,13 @@ class DeviceOutbox:
         """Read the exact bytes to retry; an empty/exhausted outbox returns None."""
         return self._state()[1]
 
+    def status(self):
+        """Read only: distinguish an open event from ready or exhausted storage."""
+        counter, pending = self._state()
+        if counter is None:
+            return "exhausted"
+        return "pending" if pending is not None else "ready"
+
     def queue(self, input_id):
         """Persist before handing the frame to the sender; never replace a pending event."""
         counter, pending = self._state()
