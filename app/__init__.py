@@ -207,6 +207,7 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
             request.endpoint in {
                 "federation_peer_admin.qr_svg",
                 "federation_peer_admin.lan_qr_svg",
+                "datalogger.authorize_android_motion",  # Read-only native preflight must not roll the WebView cookie.
             }
             and not session.modified
         ):

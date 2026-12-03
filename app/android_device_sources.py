@@ -5,7 +5,10 @@ from flask import Blueprint, abort, current_app, g, jsonify, make_response, rend
 from .access_control import has_feature
 from .auth import login_required
 from .calendar_collections import CalendarCollections
-from .android_managed_snapshot import BIRTHDAYS, SnapshotChanged, calendar_page, calendar_rows, contact_page, contact_rows, principal_id
+from .android_managed_snapshot import (
+    BIRTHDAYS, BIRTHDAYS_LABEL, MAX_CALENDAR_SELECTION, SnapshotChanged, calendar_page, calendar_rows,
+    calendar_picker_choices, contact_page, contact_rows, principal_id,
+)
 from .google_drive_admin import ANDROID_USER_AGENT_TOKEN
 
 bp = Blueprint("android_device_sources", __name__, url_prefix="/android/device-sources")
@@ -45,8 +48,11 @@ def index():
     if "calendar" in allowed:
         choices = CalendarCollections(current_app.config["DOCUMENT_ROOT"]).calendars(str(g.user["username"]))
         if "contacts" in allowed:
-            choices.append({"calendar_id": BIRTHDAYS, "name": "SimpleOffice Geburtstage"})
-    response = make_response(render_template("android/device_sources.html", sources=allowed, calendars=choices))
+            choices.append({"calendar_id": BIRTHDAYS, "name": BIRTHDAYS_LABEL})
+    response = make_response(render_template(
+        "android/device_sources.html", sources=allowed, calendars=calendar_picker_choices(choices),
+        max_calendars=MAX_CALENDAR_SELECTION,
+    ))
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -85,7 +91,7 @@ def managed_snapshot(source):
     if not paged and set(data) != {"calendar_ids"}:
         abort(400)
     selected = data["calendar_ids"]
-    if len(selected) > 8 or any(type(i) is not str or len(i) > 63 for i in selected) or (source == "contacts" and selected):
+    if len(selected) > MAX_CALENDAR_SELECTION or any(type(i) is not str or len(i) > 63 for i in selected) or (source == "contacts" and selected):
         abort(400)
     root = current_app.config["DOCUMENT_ROOT"]
     actor = str(g.user["username"])

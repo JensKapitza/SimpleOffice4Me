@@ -1,9 +1,11 @@
 """Minimal, bounded projections for the foreground APK's own Android providers."""
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import hmac
 import json
 import re
+from unicodedata import category, normalize
 from zoneinfo import ZoneInfo
 
 from flask import current_app
@@ -16,7 +18,9 @@ CONTACT_PAGE_SIZE = 25
 MAX_CONTACT_ROWS = 1000
 CALENDAR_PAGE_SIZE = 25
 MAX_CALENDAR_ROWS = 1000
+MAX_CALENDAR_SELECTION = 8
 BIRTHDAYS = "simpleoffice:birthdays"
+BIRTHDAYS_LABEL = "Geburtstage"
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _CONTACT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~-]{0,127}")
 _EVENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@+~-]{0,159}")
@@ -119,7 +123,7 @@ def event_rows(calendar, event):
                "cancelled": item.get("status") == "cancelled"}
 
 
-def _birthday_rows(root, actor, limit):
+def _birthday_rows(root, actor, limit, label):
     projected = contact_rows(root, actor, limit=limit, birthdays_only=True)
     warnings = birthday_warning_ids([{"contact_id": row["id"], "fields": row} for row in projected])
     for row in projected:
@@ -128,23 +132,45 @@ def _birthday_rows(root, actor, limit):
         base = "2000-" + birthday[-5:]
         warning = row["id"] in warnings
         title = ("! Geburtstag prüfen: " if warning else "Geburtstag: ") + row["name"]
-        yield from event_rows({"calendar_id": BIRTHDAYS, "name": "Geburtstage", "timezone": "UTC"},
+        yield from event_rows({"calendar_id": BIRTHDAYS, "name": label, "timezone": "UTC"},
                              {"event_id": sha256(("birthday|" + row["id"]).encode()).hexdigest(),
                               "title": title, "start": base,
                               "recurrence": {"rrule": "FREQ=YEARLY"}})
 
 
+def calendar_picker_choices(choices):
+    # Keep a unique name unchanged. Prefix duplicate names with the already
+    # visible identifier so it survives the Android dialog's label truncation.
+    named = [(item, " ".join(normalize("NFKC", item["name"]).split()).casefold()) for item in choices]
+    occurrences = Counter(key for _, key in named)
+    return [
+        {**item, "picker_label": f'{item["calendar_id"]} · {item["name"]}' if occurrences[key] > 1 else item["name"]}
+        for item, key in named
+    ]
+
+
 def calendar_rows(root, actor, selected, birthdays_allowed, *, limit=MAX_ROWS):
-    if (not 1 <= len(selected) <= 8 or any(i != BIRTHDAYS and not _ID.fullmatch(i) for i in selected)
+    if (not 1 <= len(selected) <= MAX_CALENDAR_SELECTION or any(i != BIRTHDAYS and not _ID.fullmatch(i) for i in selected)
             or len(set(selected)) != len(selected) or (BIRTHDAYS in selected and not birthdays_allowed)):
         raise ValueError("invalid calendar selection")
     store = CalendarCollections(root)
+    visible = store.calendars(actor)
+    if birthdays_allowed:
+        visible.append({"calendar_id": BIRTHDAYS, "name": BIRTHDAYS_LABEL})
+    labels = {}
+    for item in calendar_picker_choices(visible):
+        # The Android JSON validator uses UTF-16 units. Trim without cutting
+        # a surrogate pair, keeping the complete leading source ID.
+        plain = "".join(" " if category(ch) in {"Cc", "Cf", "Cs"} else ch for ch in item["picker_label"])
+        label = " ".join(plain.split()) or item["calendar_id"]
+        prefix = label.encode("utf-16-le")[:320]
+        labels.setdefault(item["calendar_id"], prefix.decode("utf-16-le", errors="ignore"))
     rows = []
     for calendar_id in selected:
         if calendar_id == BIRTHDAYS:
-            rows.extend(_birthday_rows(root, actor, limit))
+            rows.extend(_birthday_rows(root, actor, limit, labels[calendar_id]))
         else:
-            calendar = store.get(calendar_id, actor)
+            calendar = {**store.get(calendar_id, actor), "name": labels[calendar_id]}
             for event in store.resource_events(calendar_id, actor):
                 rows.extend(event_rows(calendar, event))
                 if len(rows) > limit:
