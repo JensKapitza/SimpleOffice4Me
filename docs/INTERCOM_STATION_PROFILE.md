@@ -46,7 +46,10 @@ Die private TOML-Datei muss dem Stationskonto gehören und darf für
 andere nicht lesbar sein. Sie bestimmt die gebundene Adresse, den Port
 und die bereits gekoppelte Gegenstelle für den Rufempfang. Die
 Weboberfläche bleibt auf Loopback und zeigt weder Konfiguration noch
-Rufdaten. Der Empfänger beendet sich mit dem Profil. Den separaten
+Rufdaten. Nach „Status neu laden“ unterscheidet sie eine reine Vorschau,
+einen noch startenden oder auf die Adresse wartenden Empfänger und einen
+bereiten Empfänger. „Bereit“ bestätigt den Empfangsdienst, nicht Kamera
+oder Ton. Der Empfänger beendet sich mit dem Profil. Den separaten
 Empfängerdienst nicht gleichzeitig am selben Port starten. Ein
 vorkonfiguriertes Debian-Image und ein physischer Test von WLAN und Ton
 stehen noch aus.

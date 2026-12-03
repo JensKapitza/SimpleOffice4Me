@@ -10,6 +10,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import time
 import unittest
 from unittest.mock import patch
@@ -140,8 +141,15 @@ class LocalReceiverTest(unittest.TestCase):
                 self.fail("unprotected configuration must not start")
             self.assertEqual([], list(rooms.iterdir()))
             config.chmod(0o600)
-            with intercom_profile.local_receiver(intercom_profile.receiver_command(config)):
+            ready = Event()
+            with intercom_profile.local_receiver(intercom_profile.receiver_command(config), capture_status=True) as worker:
                 request_ring(self, endpoint, address, port)
+                buffer = bytearray()
+                deadline = time.monotonic() + 2
+                while not ready.is_set() and time.monotonic() < deadline:
+                    intercom_profile.watch_readiness(worker.stdout, ready, buffer)
+                    time.sleep(0.01)
+                self.assertTrue(ready.is_set(), "real receiver did not report readiness")
             with self.assertRaises(ConnectionRefusedError):
                 socket.create_connection((address, port), timeout=1)
 
@@ -153,6 +161,7 @@ class LocalReceiverTest(unittest.TestCase):
             _, config, rooms = floor_fixture(Path(work), *busy.getsockname())
             script = """
 import sys
+from threading import Event
 import time
 from tools import intercom_profile as profile
 class WaitingConsole:
@@ -238,6 +247,37 @@ class SystemStationUnitTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
 
 
+@unittest.skipUnless(sys.platform == "linux", "Linux receiver only")
+class ReceiverReadinessTest(unittest.TestCase):
+    def test_partial_child_status_and_no_false_readiness_after_noise(self):
+        for first, expected in ((b"Station ", True), (b"Wrong prefix", False)):
+            with self.subTest(first=first):
+                reader, writer = os.pipe()
+                with os.fdopen(reader, "rb") as stream, os.fdopen(writer, "wb", buffering=0) as source:
+                    state, buffer = Event(), bytearray()
+                    self.assertIs(stream, intercom_profile.watch_readiness(stream, state, buffer))
+                    with patch("builtins.print"):
+                        source.write(first)
+                        intercom_profile.watch_readiness(stream, state, buffer)
+                        self.assertFalse(state.is_set())
+                        source.write(b"bereit.\n" if expected else b"Station bereit.\n")
+                        intercom_profile.watch_readiness(stream, state, buffer)
+                        self.assertEqual(expected, state.is_set())
+
+    def test_configured_console_distinguishes_waiting_from_ready(self):
+        ready = Event()
+        app = intercom_profile.create_app(8765, ready.is_set)
+        with app.test_client() as client:
+            response = client.get("/", base_url="http://127.0.0.1:8765")
+            self.assertIn(b"wartet auf die lokale Adresse", response.data)
+            self.assertNotIn(b"Rufempf\xc3\xa4nger bereit.", response.data)
+            ready.set()
+            response = client.get("/", base_url="http://127.0.0.1:8765")
+            self.assertIn(b"Rufempf\xc3\xa4nger bereit.", response.data)
+            self.assertNotIn(b"wartet auf die lokale Adresse", response.data)
+            self.assertEqual("no-store", response.headers["Cache-Control"])
+
+
 class LoopbackProfileTest(unittest.TestCase):
     def test_http_profile_never_imports_office_and_has_no_office_endpoints(self):
         with socket.socket() as reserve:
@@ -270,6 +310,7 @@ class LoopbackProfileTest(unittest.TestCase):
                     self.fail("station preview did not open its loopback port")
                 self.assertEqual((200, "no-store"), (status, cache))
                 self.assertIn(b"<h1>Klingelstation</h1>", body)
+                self.assertIn(b"Vorschau ohne Rufempf\xc3\xa4nger.", body)
                 for path in ("/documents", "/library", "/federation", "/admin", "/work", "/finance", "/caldav"):
                     with self.subTest(path=path):
                         self.assertEqual(404, get(path)[0])
@@ -324,10 +365,18 @@ launcher.main()
                     with self.subTest("HTTP while the receiver is available"):
                         connection = HTTPConnection(address, http_port, timeout=3)
                         try:
-                            connection.request("GET", "/")
-                            reply = connection.getresponse()
-                            self.assertEqual((200, "no-store"), (reply.status, reply.getheader("Cache-Control")))
-                            self.assertIn(b"<h1>Klingelstation</h1>", reply.read())
+                            deadline = time.monotonic() + 3
+                            while time.monotonic() < deadline:
+                                connection.request("GET", "/")
+                                reply = connection.getresponse()
+                                self.assertEqual((200, "no-store"), (reply.status, reply.getheader("Cache-Control")))
+                                body = reply.read()
+                                if b"Rufempf\xc3\xa4nger bereit." in body:
+                                    break
+                                time.sleep(0.05)
+                            else:
+                                self.fail("console did not receive the availability signal from the TLS receiver")
+                            self.assertIn(b"<h1>Klingelstation</h1>", body)
                             connection.request("GET", "/finance")
                             self.assertEqual(404, connection.getresponse().status)
                         finally:
