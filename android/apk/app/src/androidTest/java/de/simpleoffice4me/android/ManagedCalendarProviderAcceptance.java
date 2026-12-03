@@ -86,6 +86,7 @@ final class ManagedCalendarProviderAcceptance {
         }
         verifyBirthdaySourceIdentity(context, resolver, account, local);
         verifyDistinctCalendarLabels(context, resolver, account, local);
+        verifyPendingDeviceEditsAndDeletions(context, resolver, account, local);
         verifyImportRead(resolver, local);
     }
 
@@ -176,6 +177,63 @@ final class ManagedCalendarProviderAcceptance {
         checkStarts(instances(resolver, firstId, "2027-03-21T00:00:00Z", "2027-03-22T00:00:00Z"), LOCAL_START);
         checkStarts(instances(resolver, secondId, "2027-03-21T00:00:00Z", "2027-03-22T00:00:00Z"), LOCAL_START);
         verifyLocalFixture(resolver, local, "after same-name calendar export");
+    }
+
+    private static void verifyPendingDeviceEditsAndDeletions(Context context, ContentResolver resolver,
+            Account account, LocalFixture local) throws Exception {
+        String calendar = "provider-test-pending";
+        JSONObject first = row("edit", calendar, "Old office title", LOCAL_START, LOCAL_END);
+        var original = AndroidManagedCalendarRows.prepare(List.of(new JSONArray().put(first))).get(0);
+        require(AndroidManagedCalendar.sync(context, original) == 1, "Managed event not seeded");
+        long id = calendarId(resolver, account, calendar);
+        long event = birthdayEventId(resolver, account, id, calendar, "edit");
+        Uri sync = Events.CONTENT_URI.buildUpon()
+                .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+                .appendQueryParameter(Calendars.ACCOUNT_NAME, account.name)
+                .appendQueryParameter(Calendars.ACCOUNT_TYPE, account.type).build();
+        var changed = new ContentValues();
+        changed.put(Events.TITLE, "Android local edit");
+        changed.put(Events.DIRTY, 1);
+        require(resolver.update(sync, changed, Events._ID + "=?", new String[]{Long.toString(event)}) == 1,
+                "Could not seed managed Android edit");
+        JSONObject extra = row("independent", calendar, "Should not be inserted", LOCAL_START, LOCAL_END);
+        var rejected = AndroidManagedCalendarRows.prepare(List.of(new JSONArray().put(extra).put(first))).get(0);
+        expectPendingCalendarChange(context, rejected);
+        requirePendingProviderEvent(resolver, sync, event, 0);
+        expectSingleEventInCalendar(resolver, sync, id);
+        changed.put(Events.DELETED, 1);
+        require(resolver.update(sync, changed, Events._ID + "=?", new String[]{Long.toString(event)}) == 1,
+                "Could not seed managed Android tombstone");
+        expectPendingCalendarChange(context, rejected);
+        requirePendingProviderEvent(resolver, sync, event, 1);
+        expectSingleEventInCalendar(resolver, sync, id);
+        verifyLocalFixture(resolver, local, "after pending managed changes");
+    }
+
+    private static void expectPendingCalendarChange(Context context, List<AndroidManagedCalendarRows.Event> page)
+            throws Exception {
+        try {
+            AndroidManagedCalendar.sync(context, page);
+            throw new AssertionError("Export accepted a provider-side calendar change");
+        } catch (AndroidManagedCalendar.PendingDeviceChanges expected) {
+            // Expected: the entire page remains untouched.
+        }
+    }
+
+    private static void requirePendingProviderEvent(ContentResolver resolver, Uri uri, long id, int deleted) {
+        try (Cursor rows = resolver.query(uri, new String[]{Events.TITLE, Events.DIRTY, Events.DELETED},
+                Events._ID + "=?", new String[]{Long.toString(id)}, null)) {
+            require(rows != null && rows.moveToFirst() && "Android local edit".equals(rows.getString(0))
+                    && rows.getInt(1) == 1 && rows.getInt(2) == deleted && !rows.moveToNext(),
+                    "Export overwrote or resurrected a provider-side event");
+        }
+    }
+
+    private static void expectSingleEventInCalendar(ContentResolver resolver, Uri uri, long id) {
+        try (Cursor rows = resolver.query(uri, new String[]{Events._ID},
+                Events.CALENDAR_ID + "=?", new String[]{Long.toString(id)}, null)) {
+            require(rows != null && rows.getCount() == 1, "A rejected export partially inserted its page");
+        }
     }
 
     private static void checkCalendarLabel(ContentResolver resolver, long id, String expected) {
