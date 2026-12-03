@@ -133,6 +133,7 @@ public class MainActivity extends Activity {
                 }
             });
     private ValueCallback<Uri[]> fileChooserCallback;
+    private AndroidPhotoCapture photoCapture;
     private volatile String pendingLocalFolderId = "";
     private volatile String pendingLocalFolderResult = "";
     private volatile boolean localFolderSelectionPending;
@@ -262,6 +263,7 @@ public class MainActivity extends Activity {
         motionPage = new AndroidMotionPage(this, () -> motionResumed && bundledBackendReady
                 && !mainFrameLoadFailed && localPageVisible);
         webView.addJavascriptInterface(new NativeBridge(), "SimpleOfficeAndroid");
+        photoCapture = new AndroidPhotoCapture(this, message -> showStatus(message, false));
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
@@ -285,6 +287,11 @@ public class MainActivity extends Activity {
                 if (fileChooserCallback != null) {
                     fileChooserCallback.onReceiveValue(null);
                     fileChooserCallback = null;
+                }
+                if (AndroidPhotoCapture.requested(params.isCaptureEnabled(),
+                        params.getMode() == FileChooserParams.MODE_OPEN, params.getAcceptTypes())) {
+                    photoCapture.open(callback);
+                    return true;
                 }
                 if (intentRouter.hasPendingSharedFiles() && isDocumentsIndexUrl(view.getUrl())) {
                     Uri[] shared = intentRouter.consumeSharedFiles();
@@ -338,6 +345,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                photoCapture.cancel();
                 motionPage.clear();
                 if (smsShareDialog != null) smsShareDialog.dismiss();
                 intakeBarcode.onLoadStarted();
@@ -813,6 +821,10 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == AndroidPhotoCapture.PERMISSION_REQUEST) {
+            photoCapture.onPermissionResult(localPageVisible && webView != null && isLocalUrl(webView.getUrl()));
+            return;
+        }
         if (requestCode == AndroidSmsImportController.PERMISSION_REQUEST) {
             smsImport.onPermissionResult();
             return;
@@ -980,6 +992,10 @@ public class MainActivity extends Activity {
             Intent service = ScreenCaptureService.startIntent(this, resultCode, data);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service);
             else startService(service);
+            return;
+        }
+        if (requestCode == AndroidPhotoCapture.CAPTURE_REQUEST) {
+            photoCapture.onActivityResult(resultCode, localPageVisible && webView != null && isLocalUrl(webView.getUrl()));
             return;
         }
         if (requestCode == FILE_CHOOSER_REQUEST) {
@@ -2248,6 +2264,7 @@ public class MainActivity extends Activity {
             fileChooserCallback.onReceiveValue(null);
             fileChooserCallback = null;
         }
+        if (photoCapture != null) photoCapture.cancel();
         if (managedSync != null) { managedSync.close(); managedSync = null; }
         if (deviceSourcePreview != null) {
             deviceSourcePreview.close();

@@ -54,9 +54,12 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             result.putString("simpleoffice_contacts_birthday_clear", "pass");
             ManagedCalendarProviderAcceptance.verify(getTargetContext(), getUiAutomation());
             result.putString("simpleoffice_calendar_provider", "pass");
+            AndroidPhotoCaptureAcceptance.verify(getTargetContext());
+            result.putString("simpleoffice_photo_provider", "pass");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
-            String stage = result.containsKey("simpleoffice_contacts_provider") ? "calendar" : "contacts";
+            String stage = result.containsKey("simpleoffice_calendar_provider") ? "photo"
+                    : result.containsKey("simpleoffice_contacts_provider") ? "calendar" : "contacts";
             result.putAll(report("Android " + stage + " provider acceptance failed: " + describe(failure)));
             finish(Activity.RESULT_CANCELED, result);
         } finally {

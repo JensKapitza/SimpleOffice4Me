@@ -22,6 +22,8 @@ Legacy ARM32 is not offered because no verified Pillow 13 wheel is available for
 
 The APK is also an Android share target for single and multiple files. Shared `content://` files are passed to the existing SimpleOffice document upload form and still require the normal user confirmation before import.
 
+In the inventory photo workflow, **Foto aufnehmen** starts the Android still-camera app and returns the captured image to the current form. **Fotos auswählen** still opens the document picker. The camera gets only a temporary grant for the single output in the app's cache; a canceled capture is not sent to the form. When camera access is declined or no camera opens, the app explains that the separate image picker is still available.
+
 Downloads from the local authenticated WebView use Android's Storage Access Framework, so the user chooses the destination without a broad storage permission. Saved documents can then be opened with another Android app.
 
 A fixed `simpleoffice4me://open/...` deep-link namespace supports navigation to selected SimpleOffice screens. The mapping is an allowlist rather than an arbitrary internal URL launcher.
