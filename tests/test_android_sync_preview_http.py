@@ -340,6 +340,74 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         self.assertEqual(403, self._contact_edit(fresh, token).status_code)
         self.assertEqual(before, store.contacts_path.read_bytes())
 
+    def _birthday_export(self, step, document, *, headers=None):
+        return self.mobile.post(PAGE + "contact-birthday-export/" + step, base_url=ORIGIN, json=document,
+                                headers=self.headers if headers is None else headers)
+
+    def test_device_local_birthday_export_requires_readback_before_advancing_common_state(self):
+        from app.android_sync_contact_export import LOCAL_CONTACT_SCOPE
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        first = contact("17")
+        body = {**payload([first]), "android_scope": LOCAL_CONTACT_SCOPE}
+        self.assertEqual(200, self.commit_contacts(body, self.review("contacts", body).json["review"]).status_code)
+        item, = store.contacts("owner")
+        key = item["contact_id"]
+        old_baseline = item["source"]["baseline_v1"]
+        store.patch_fields(key, {"birthday": "--08-09"}, "owner")
+        expected_present = {**first, "birthday": "--08-09"}
+        before = store.contacts_path.read_bytes()
+        denied = self._birthday_export("review", body, headers=APK)
+        self.assertEqual(403, denied.status_code)
+        foreign = self._birthday_export("review", {**body, "android_scope": "external-account"})
+        self.assertEqual(403, foreign.status_code)
+        preview = self._birthday_export("review", body)
+        self.assertEqual(200, preview.status_code)
+        self.assertEqual("private, no-store", preview.headers["Cache-Control"])
+        self.assertFalse(preview.headers.getlist("Set-Cookie"))
+        self.assertEqual("--08-09", preview.json["birthday"])
+        self.assertNotIn(first["phones"][0], preview.get_data(as_text=True))
+        auth = {"batch": body, "review": preview.json["review"]}
+        self.assertEqual({"birthday": "--08-09"}, self._birthday_export("authorize", auth).json)
+        self.assertEqual(409, self.commit_contacts(body, auth["review"]).status_code)
+        self.assertEqual(409, self._birthday_export("acknowledge", {**auth, "observed": first}).status_code)
+        self.assertEqual(409, self._birthday_export("acknowledge",
+                                      {**auth, "observed": {**expected_present, "name": "Unexpected change"}}).status_code)
+        self.assertEqual(before, store.contacts_path.read_bytes())
+        self.assertEqual({"acknowledged": 1}, self._birthday_export("acknowledge",
+                                                                {**auth, "observed": expected_present}).json)
+        current = store.get(key, "owner")
+        self.assertEqual("--08-09", current["fields"]["birthday"])
+        self.assertNotEqual(old_baseline["birthday"], current["source"]["baseline_v1"]["birthday"])
+        self.assertEqual(old_baseline["name"], current["source"]["baseline_v1"]["name"])
+        next_device = {**body, "rows": [{**first, "birthday": "--08-10"}]}
+        self.assertEqual("import", self._compare("contacts", next_device).json["rows"][0]["state"])
+        before = store.contacts_path.read_bytes()
+        self.assertEqual(409, self._birthday_export("acknowledge", {**auth, "observed": expected_present}).status_code)
+        self.assertEqual(before, store.contacts_path.read_bytes())
+
+    def test_birthday_export_rejects_stale_target_and_no_implicit_add_clear_or_conflict(self):
+        from app.android_sync_contact_export import LOCAL_CONTACT_SCOPE
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        first = contact("17")
+        body = {**payload([first]), "android_scope": LOCAL_CONTACT_SCOPE}
+        self.assertEqual(200, self.commit_contacts(body, self.review("contacts", body).json["review"]).status_code)
+        item, = store.contacts("owner")
+        key = item["contact_id"]
+        store.patch_fields(key, {"birthday": ""}, "owner")
+        self.assertEqual(409, self._birthday_export("review", body).status_code)
+        store.patch_fields(key, {"birthday": "2000-09-10"}, "owner")
+        preview = self._birthday_export("review", body)
+        self.assertEqual(200, preview.status_code)
+        auth = {"batch": body, "review": preview.json["review"]}
+        stale = {**body, "rows": [{**first, "birthday": "--08-12"}]}
+        self.assertEqual(409, self._birthday_export("review", stale).status_code)
+        store.patch_fields(key, {"nickname": "New SimpleOffice field"}, "owner")
+        before = store.contacts_path.read_bytes()
+        self.assertEqual(409, self._birthday_export("authorize", auth).status_code)
+        self.assertEqual(409, self._birthday_export("acknowledge",
+                              {**auth, "observed": {**first, "birthday": "2000-09-10"}}).status_code)
+        self.assertEqual(before, store.contacts_path.read_bytes())
+
     def test_calendar_compare_detects_simpleoffice_edit_and_defers_ambiguous_time(self):
         from app.document_store import atomic_json_write
         collections = CalendarCollections(app.config["DOCUMENT_ROOT"])

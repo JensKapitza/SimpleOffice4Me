@@ -15,6 +15,9 @@ from .android_managed_snapshot import (
 from .google_drive_admin import ANDROID_USER_AGENT_TOKEN
 from .android_sync_calendar_import import apply_new_calendar_events
 from .android_sync_calendar_update import apply_calendar_update, review_calendar_update
+from .android_sync_contact_export import (
+    acknowledge_contact_export, authorize_contact_export, review_contact_export,
+)
 from .android_sync_contact_import import apply_new_contacts
 from .android_sync_contact_update import apply_contact_update, review_contact_update
 from .android_sync_preview import compare_linked
@@ -263,7 +266,7 @@ def import_commit(source):
 _UPDATE_SOURCE = {"contact": "contacts", "calendar": "calendar"}
 
 
-def _device_update_request(source, *, commit):
+def _device_update_request(source, *, commit, observed=False):
     if not _local_apk_request() or source not in _UPDATE_SOURCE:
         abort(404)
     source = _UPDATE_SOURCE[source]
@@ -276,16 +279,18 @@ def _device_update_request(source, *, commit):
         abort(400)
     try:
         submitted = request.get_json(silent=True)
-        if commit and (type(submitted) is not dict or set(submitted) != {"review", "batch"}):
+        keys = {"review", "batch", "observed"} if observed else {"review", "batch"}
+        if commit and (type(submitted) is not dict or set(submitted) != keys):
             abort(400)
         batch = prepare_batch(source, submitted["batch"] if commit else submitted)
         if len(batch.rows) != 1:
             abort(422)
+        receipt = prepare_batch(source, {**submitted["batch"], "rows": [submitted["observed"]]}).rows[0] if observed else None
     except (ValueError, TypeError, RecursionError):
         abort(422)
     key, session = _review_session()
-    return (current_app.config["DOCUMENT_ROOT"], str(g.user["username"]), principal_id(g.user),
-            session, key, batch), submitted["review"] if commit else None
+    args = (current_app.config["DOCUMENT_ROOT"], str(g.user["username"]), principal_id(g.user), session, key, batch)
+    return args, submitted["review"] if commit else None, receipt
 
 
 def _device_update_response(**value):
@@ -298,7 +303,7 @@ def _device_update_response(**value):
 @bp.post("/<source>-update-review")
 @login_required
 def device_update_review(source):
-    args, _ = _device_update_request(source, commit=False)
+    args, _, _ = _device_update_request(source, commit=False)
     review = review_contact_update if source == "contact" else review_calendar_update
     try:
         token, fields = review(*args)
@@ -312,7 +317,7 @@ def device_update_review(source):
 @bp.post("/<source>-update-commit")
 @login_required
 def device_update_commit(source):
-    args, token = _device_update_request(source, commit=True)
+    args, token, _ = _device_update_request(source, commit=True)
     apply = apply_contact_update if source == "contact" else apply_calendar_update
     try:
         fields = apply(*args, token)
@@ -323,3 +328,25 @@ def device_update_commit(source):
     except OSError:
         abort(503)
     return _device_update_response(updated=1, fields=fields)
+
+
+@bp.post("/contact-birthday-export/<step>")
+@login_required
+def device_contact_birthday_export(step):
+    if step not in ("review", "authorize", "acknowledge"):
+        abort(404)
+    args, token, receipt = _device_update_request("contact", commit=step != "review", observed=step == "acknowledge")
+    try:
+        if step == "review":
+            token, birthday = review_contact_export(*args)
+            return _device_update_response(review=token, birthday=birthday)
+        if step == "authorize":
+            return _device_update_response(birthday=authorize_contact_export(*args, token))
+        acknowledge_contact_export(*args, token, receipt)
+    except PermissionError:
+        abort(403)
+    except (KeyError, ValueError):
+        abort(409)
+    except OSError:
+        abort(503)
+    return _device_update_response(acknowledged=1)

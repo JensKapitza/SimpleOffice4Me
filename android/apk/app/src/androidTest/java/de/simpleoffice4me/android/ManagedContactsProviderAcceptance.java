@@ -59,6 +59,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             result.putString("simpleoffice_contacts_bulk_resume", "pass");
             result.putString("simpleoffice_contacts_birthday_clear", "pass");
             verifyContactImport(getTargetContext().getContentResolver(), unrelatedId);
+            verifyLocalBirthdayWrite(getTargetContext().getContentResolver(), unrelatedId);
             result.putString("simpleoffice_contacts_import_provider", "pass");
             ManagedCalendarProviderAcceptance.verify(getTargetContext(), getUiAutomation());
             result.putString("simpleoffice_calendar_provider", "pass");
@@ -239,6 +240,37 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
                     "Export reset pending contact change");
         }
         require(LOCAL_NAME.equals(displayName(resolver, localId)), "Pending contact check modified unrelated account");
+    }
+
+    private static void verifyLocalBirthdayWrite(ContentResolver resolver, long localId) throws Exception {
+        String scope = AndroidLocalBirthdayWriter.LOCAL_SCOPE;
+        String rawId = Long.toString(localId);
+        String oldDate = "1980-03-16";
+        String newDate = "--08-09";
+        try {
+            AndroidLocalBirthdayWriter.replace(resolver, AndroidContactImportProvider.scope("fixture", "foreign", null),
+                    rawId, oldDate, newDate, new CancellationSignal(), () -> true);
+            throw new AssertionError("Android accepted a foreign contact scope");
+        } catch (IllegalArgumentException expected) {
+            require(oldDate.equals(providerBirthday(resolver, localId)), "Foreign proposal mutated local data");
+        }
+        try {
+            AndroidLocalBirthdayWriter.replace(resolver, scope, rawId, oldDate, newDate,
+                    new CancellationSignal(), () -> false);
+            throw new AssertionError("Android accepted a revoked approval");
+        } catch (SecurityException expected) {
+            require(oldDate.equals(providerBirthday(resolver, localId)), "Revoked approval mutated local data");
+        }
+        AndroidLocalBirthdayWriter.replace(resolver, scope, rawId, oldDate, newDate, new CancellationSignal(), () -> true);
+        require(newDate.equals(providerBirthday(resolver, localId)), "Android provider did not retain a yearless birthday");
+        try {
+            AndroidLocalBirthdayWriter.replace(resolver, scope, rawId, oldDate, "--03-10",
+                    new CancellationSignal(), () -> true);
+            throw new AssertionError("Android accepted a stale birthday approval");
+        } catch (IllegalStateException expected) {
+            require(newDate.equals(providerBirthday(resolver, localId)), "Stale approval overwrote the new birthday");
+        }
+        require(LOCAL_NAME.equals(displayName(resolver, localId)), "Birthday update changed the contact name");
     }
 
     private static String providerBirthday(ContentResolver resolver, long rawId) {
