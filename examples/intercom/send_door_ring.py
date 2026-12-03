@@ -14,7 +14,7 @@ import sys
 from threading import Event
 import time
 
-from device_event_codec import DeviceOutbox, MAX_FRAME, NEW_OUTBOX, encode_press
+from device_event_codec import DeviceOutbox, MAX_FRAME, NEW_OUTBOX, decode_press, encode_press, encode_reconcile
 from door_gpio import validate_line, watch
 from run_station import local_endpoint
 from station_config_file import config_args
@@ -62,16 +62,27 @@ def client_context(args):
     return context
 
 
-def exchange(args, frame):
+def time_budget(deadline):
+    if deadline is None:
+        return 2
+    delay = deadline - time.monotonic()
+    if delay <= 0:
+        raise TimeoutError("local press expired")
+    return min(delay, 2)
+
+
+def exchange(args, frame, deadline=None):
     endpoint = local_endpoint(args.host, args.port)
     context = client_context(args)
-    with socket.create_connection(endpoint, timeout=2) as raw:
+    with socket.create_connection(endpoint, timeout=time_budget(deadline)) as raw:
+        raw.settimeout(time_budget(deadline))
         with context.wrap_socket(raw, server_hostname=args.server_name) as channel:
             peer = hashlib.sha256(channel.getpeercert(binary_form=True)).hexdigest()
             if not hmac.compare_digest(peer, args.floor_fingerprint):
                 raise ValueError("unexpected floor certificate")
+            channel.settimeout(time_budget(deadline))
             channel.sendall(frame)
-            deadline = time.monotonic() + 2
+            deadline = time.monotonic() + time_budget(deadline)
             reply = bytearray()
             while len(reply) < MAX_FRAME and not reply.endswith(b"\n"):
                 remaining = deadline - time.monotonic()
@@ -86,7 +97,7 @@ def exchange(args, frame):
 
 
 def prepare(args, conn):
-    if args.command != "status":
+    if args.command in ("init", "ring") and not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")
     identity = (fingerprint(Path(args.cert)), args.floor_fingerprint, args.server_name, args.input)
     if args.command == "init":
@@ -108,21 +119,40 @@ def prepare(args, conn):
     return outbox.pending()
 
 
-def acknowledge(conn, frame, reply):
+def acknowledge(conn, frame, reply, *, reconcile=False):
     conn.execute("BEGIN IMMEDIATE")
     current = conn.execute("SELECT payload FROM door WHERE id=1").fetchone()[0]
     if current != frame:
         raise ValueError("pending ring changed")
     def replace(value):
         conn.execute("UPDATE door SET payload=? WHERE id=1", (value,))
-    return DeviceOutbox(lambda: current, replace).acknowledge(reply)
+    outbox = DeviceOutbox(lambda: current, replace)
+    return outbox.reconcile(reply) if reconcile else outbox.acknowledge(reply)
 
 
-def operate(args, db):
+def reconcile_pending(args, conn, deadline):
+    pending = prepare(Namespace(**{**vars(args), "command": "retry"}), conn)
+    if pending is not None:
+        counter, input_id = decode_press(pending)
+        if input_id != args.input:
+            raise ValueError("pending input does not match the pairing")
+        reply = exchange(args, encode_reconcile(counter, input_id), deadline)
+        with conn:
+            acknowledge(conn, pending, reply, reconcile=True)
+
+
+def operate(args, db, *, physical=False):
     stage = "local"
+    deadline = time.monotonic() + 4 if physical else None
     try:
         with closing(open_outbox(db, args.command)) as conn:
+            if physical:
+                stage = "reconcile"
+                reconcile_pending(args, conn, deadline)
             with conn:
+                if physical:
+                    conn.execute("BEGIN IMMEDIATE")
+                    time_budget(deadline)
                 frame = prepare(args, conn)
             if args.command == "init":
                 print("Tür-Ausgang eingerichtet; kein Ruf gesendet.", flush=True)
@@ -136,15 +166,18 @@ def operate(args, db):
                 print("Kein ausstehender Ruf.", flush=True)
             else:
                 stage = "pending"
-                reply = exchange(args, frame)
+                reply = exchange(args, frame, deadline)
                 with conn:
                     acknowledge(conn, frame, reply)
                 print("Ruf bestätigt.", flush=True)
         return 0
     except (OSError, sqlite3.Error, ValueError):
-        print(("Ruf nicht bestätigt. Nur denselben Ruf mit retry erneut zustellen."
-               if stage == "pending" else "Aktion nicht ausgeführt. Lokalen Ausgang und Kopplung prüfen."),
-              file=sys.stderr)
+        message = "Aktion nicht ausgeführt. Lokalen Ausgang und Kopplung prüfen."
+        if physical and stage in ("reconcile", "pending"):
+            message = "Ruf nicht bestätigt. Beim nächsten Tastendruck wird der alte Stand leise geprüft."
+        elif stage == "pending":
+            message = "Ruf nicht bestätigt. Nur denselben Ruf mit retry erneut zustellen."
+        print(message, file=sys.stderr)
         return 1
 
 
@@ -156,12 +189,12 @@ def watch_enrolled(args, db):
         print("Rufzähler ausgeschöpft. Neu koppeln.", file=sys.stderr)
         return 1
     if state == "pending":
-        print("Offenen Ruf separat mit retry klären.", file=sys.stderr)
+        print("Offener Ruf wird erst beim nächsten Tastendruck leise geprüft.", file=sys.stderr)
     ring_args = Namespace(**{**vars(args), "command": "ring"})
     stopped = Event()
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     try:
-        watch(args.gpio_chip, args.gpio_line, lambda: operate(ring_args, db), stopped)
+        watch(args.gpio_chip, args.gpio_line, lambda: operate(ring_args, db, physical=True), stopped)
     except KeyboardInterrupt:
         pass
     return 0

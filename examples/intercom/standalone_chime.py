@@ -59,6 +59,10 @@ class StandaloneChime:
             self._audio = self._audio_worker.submit(self._tone_result)
             return ChimeResult(receipt, tone_job=self._audio)
 
+    def reconcile(self, binding, authenticated_peer, counter):
+        """Settle a previous counter without scheduling audio or media."""
+        return self._ledger.reconcile_after_disconnect(binding, authenticated_peer, counter)
+
     def close(self):
         with self._lock:
             self._closed = True

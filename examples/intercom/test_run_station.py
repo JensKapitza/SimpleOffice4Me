@@ -9,10 +9,11 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch, Mock
 
-from device_event_codec import decode_ack, encode_press
+from device_event_codec import DeviceOutbox, decode_ack, encode_press
 from door_gpio import poll, validate_line, watch
 from run_station import open_listener
 from loopback_test_credentials import EndpointFixtures
@@ -81,6 +82,18 @@ class DoorGpioTest(unittest.TestCase):
         self.assertEqual(opened, [(("/dev/gpiochip0",), {"consumer": "simpleoffice-intercom-door",
                           "config": {17: gpiod.LineSettings.return_value}}), "released"])
         ring.assert_called_once_with()
+
+    def test_silent_resolution_requires_matching_reply_kind_and_counter(self):
+        old = encode_press(4, "ring")
+        replace = Mock()
+        outbox = DeviceOutbox(lambda: old, replace)
+        for reply in (b"SO1-SYNCED 5 missed\n", b"SO1-SYNCED 4 unknown\n", b"SO1-SYNCED 4 accepted",
+                      b"SO1-ACK 4 0123456789abcdef0123456789abcdef\n"):
+            with self.subTest(reply=reply), self.assertRaises(ValueError):
+                outbox.reconcile(reply)
+        replace.assert_not_called()
+        self.assertEqual("missed", outbox.reconcile(b"SO1-SYNCED 4 missed\n"))
+        replace.assert_called_once_with(b"SO1-IDLE 5 -\n")
 
     def test_reject_invalid_chip_and_offset(self):
         validate_line("/dev/gpiochip0", 17)
@@ -213,6 +226,101 @@ class RunStationTest(unittest.TestCase):
                 self.assertIn("Ruf bestätigt.", watched.stdout)
                 with sqlite3.connect(floor_state / "ring-ledger.sqlite3") as ledger:
                     self.assertEqual(3, ledger.execute("SELECT counter FROM device_receipts").fetchone()[0])
+            finally:
+                process.terminate()
+                self.assertEqual(0, process.wait(timeout=5))
+
+    def test_fresh_gpio_press_after_outage_or_lost_reply_never_plays_old_press(self):
+        for lose_reply in (False, True):
+            with self.subTest(already_accepted=lose_reply), tempfile.TemporaryDirectory() as work:
+                self.check_gpio_recovery(Path(work), lose_reply)
+
+    def check_gpio_recovery(self, home, lose_reply):
+        fixtures = EndpointFixtures(home)
+        door_cert, door_key = fixtures.pairs["door"]
+        floor_cert, floor_key = fixtures.pairs["floor"]
+        room = home / "floor"
+        room.mkdir(mode=0o700)
+        tone_file = home / "tone-count"
+        with socket.socket() as reserve:
+            reserve.bind(("127.0.0.1", 0))
+            port = str(reserve.getsockname()[1])
+
+        def pin(cert):
+            return hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+
+        directory = Path(__file__).parent
+        door_args = (
+            "--port", port, "--ca", str(fixtures.ca), "--cert", str(door_cert), "--key", str(door_key),
+            "--state-dir", str(home), "--server-name", "floor", "--floor-fingerprint", pin(floor_cert),
+            "--input", "ring", "--gpio-chip", "/dev/gpiochip0", "--gpio-line", "17",
+        )
+        floor_args = (
+            "--port", port, "--ca", str(fixtures.ca), "--cert", str(floor_cert), "--key", str(floor_key),
+            "--state-dir", str(room), "--installation", "house", "--floor", "floor", "--door", "door",
+            "--door-fingerprint", pin(door_cert), "--input", "ring", "--without-audio",
+        )
+        init = subprocess.run([sys.executable, str(directory / "send_door_ring.py"), "init", *door_args],
+                              check=True, capture_output=True, timeout=5)
+        self.assertIn(b"kein Ruf gesendet", init.stdout)
+        # Only the electrical input is substituted. Each invocation represents a
+        # watch process with an ordinary released-then-pressed input.
+        def press():
+            return subprocess.run([sys.executable, "-c",
+                                   "import sys; import send_door_ring as door; "
+                                   "door.watch=lambda chip,line,ring,stop:ring(); sys.exit(door.main())",
+                                   "watch", *door_args], cwd=directory, capture_output=True, text=True, timeout=8)
+
+        if not lose_reply:
+            offline = press()
+            self.assertIn("Ruf nicht bestätigt.", offline.stderr)
+            self.assertFalse(tone_file.exists())
+        floor_script = """
+import sys
+from pathlib import Path
+import run_station as floor
+import station_receiver
+path = Path(sys.argv.pop(1))
+lose_reply = sys.argv.pop(1) == "1"
+def tone():
+    with path.open("ab") as out:
+        out.write(b"1")
+chime = floor.StandaloneChime
+floor.StandaloneChime = lambda ledger, audio: chime(ledger, tone)
+encode = station_receiver.encode_ack
+def maybe_drop(counter, event):
+    if lose_reply and counter == 1:
+        raise OSError("test discards first acknowledgement")
+    return encode(counter, event)
+station_receiver.encode_ack = maybe_drop
+sys.exit(floor.main())
+"""
+        def await_tones(n):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if tone_file.exists() and len(tone_file.read_bytes()) >= n:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(b"1" * n, tone_file.read_bytes() if tone_file.exists() else b"")
+
+        with subprocess.Popen([sys.executable, "-c", floor_script, str(tone_file), str(int(lose_reply)),
+                               *floor_args], cwd=directory, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as process:
+            try:
+                self.assertTrue(select.select([process.stdout], [], [], 5)[0])
+                self.assertEqual("Station bereit.", process.stdout.readline().decode().strip())
+                if lose_reply:
+                    self.assertIn("Ruf nicht bestätigt.", press().stderr)
+                    await_tones(1)
+                else:
+                    self.assertFalse(tone_file.exists())
+                second = press()
+                self.assertIn("Ruf bestätigt.", second.stdout, second.stderr)
+                await_tones(2 if lose_reply else 1)
+                with sqlite3.connect(room / "ring-ledger.sqlite3") as ledger:
+                    self.assertEqual(2, ledger.execute("SELECT counter FROM device_receipts").fetchone()[0])
+                    retired = ledger.execute("SELECT counter FROM retired_counters").fetchone()
+                    self.assertEqual(None if lose_reply else (1,), retired)
             finally:
                 process.terminate()
                 self.assertEqual(0, process.wait(timeout=5))

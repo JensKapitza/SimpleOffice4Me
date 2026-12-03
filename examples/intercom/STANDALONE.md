@@ -178,10 +178,18 @@ Der bereits eingerichtete Ausgang wird wiederverwendet. Ein beim Start
 gehaltener Taster löst nichts aus; nach stabilem Loslassen und erneutem
 Drücken wird ein Ruf gesendet. Kontaktprellen und Halten senden nicht
 mehrfach. Ein während der Übertragung verpasster Druck wird nicht nachgeholt.
-Bei ausgebliebener Bestätigung bleibt derselbe Ruf offen. Er wird nie von
-`watch` wiederholt oder durch einen neuen überschrieben; nach Prüfung
-ausdrücklich `retry` verwenden. Der GPIO-Treiber wurde ohne physisches Board
-simuliert; Anschluss, Zugriffsrechte und Pegel am Gerät bleiben zu prüfen.
+Bei ausgebliebener Bestätigung bleibt der Ruf zunächst offen. Erst der nächste
+Tastendruck klärt den alten Ruf still mit der gekoppelten Etage: War er schon
+gebucht, wird er nicht wiederholt; kam er nie an, wird seine Nummer verworfen.
+Dann klingelt nur der neue Druck. Kehrt die Verbindung ohne Tastendruck
+zurück, passiert nichts. Nach vier Sekunden startet der Türsender keinen
+verspäteten Versand für den neuen Tastendruck. Klappt der Abgleich nicht,
+bleibt der alte Ruf offen und es klingelt nichts. Dafür müssen beide
+Stationen aus diesem Paket stammen. `retry` bleibt ein manueller Befehl für
+den separaten Terminal-Test und kann einen noch nicht angekommenen Ruf
+ausliefern; im laufenden GPIO-Betrieb ist er nicht nötig. Der GPIO-Treiber
+wurde ohne physisches Board simuliert; Anschluss, Zugriffsrechte und Pegel
+am Gerät bleiben zu prüfen.
 
 ### Etagenempfänger nach Neustart starten
 

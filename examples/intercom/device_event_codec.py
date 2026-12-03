@@ -64,6 +64,23 @@ def decode_ack(frame, pending_counter):
     return _identifier(event_id, _HEX_ALPHABET, 32, 32)
 
 
+def encode_reconcile(counter, input_id):
+    return ("SO1-SYNC %d %s\n" % (_counter(counter),
+                                   _identifier(input_id, _INPUT_ALPHABET, 1, 24))).encode("ascii")
+
+
+def decode_station_request(frame):
+    if frame.startswith(b"SO1-SYNC "):
+        counter, input_id = _parse(frame, "SO1-SYNC")
+        return counter, _identifier(input_id, _INPUT_ALPHABET, 1, 24), True
+    counter, input_id = decode_press(frame)
+    return counter, input_id, False
+
+
+def encode_reconciled(counter, accepted):
+    return ("SO1-SYNCED %d %s\n" % (_counter(counter), "accepted" if accepted else "missed")).encode("ascii")
+
+
 # Only explicit first-time enrollment may write this to an empty store.
 NEW_OUTBOX = b"SO1-IDLE 1 -\n"
 _STOPPED = b"SO1-STOP\n"
@@ -119,7 +136,19 @@ class DeviceOutbox:
         if pending is None:
             raise ValueError("no event awaiting acknowledgement")
         event_id = decode_ack(receipt, counter)
+        self._advance(counter)
+        return event_id
+
+    def reconcile(self, reply):
+        """Close a pending slot silently, only after an authenticated matching reply."""
+        counter, pending = self._state()
+        acknowledged, outcome = _parse(reply, "SO1-SYNCED")
+        if pending is None or acknowledged != counter or outcome not in ("accepted", "missed"):
+            raise ValueError("reconciliation does not match pending event")
+        self._advance(counter)
+        return outcome
+
+    def _advance(self, counter):
         next_state = _STOPPED if counter == MAX_COUNTER else (
             "SO1-IDLE %d -\n" % (counter + 1)).encode("ascii")
         self._replace(next_state)
-        return event_id

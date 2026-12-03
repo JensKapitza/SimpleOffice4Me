@@ -4,7 +4,7 @@ import re
 import ssl
 import time
 
-from device_event_codec import MAX_FRAME, decode_press, encode_ack
+from device_event_codec import MAX_FRAME, decode_station_request, encode_ack, encode_reconciled
 
 
 def valid_fingerprint(fingerprint):
@@ -56,17 +56,22 @@ class StationReceiver:
                 if not part:
                     return None
                 frame.extend(part)
-            counter, local_input = decode_press(bytes(frame))
+            counter, local_input, reconcile = decode_station_request(bytes(frame))
             binding = bindings.get(local_input)
             if binding is None:
                 return None
-            result = self._chime.receive(binding, binding.device, counter, now)
-            if result is None:
+            if reconcile:
+                result = self._chime.reconcile(binding, binding.device, counter)
+                reply = None if result is None else encode_reconciled(counter, result.receipt is not None)
+            else:
+                result = self._chime.receive(binding, binding.device, counter, now)
+                reply = None if result is None else encode_ack(counter, result.receipt.event)
+            if reply is None:
                 return None
             remaining = deadline - time.monotonic()
             if remaining > 0:
                 channel.settimeout(remaining)
-                channel.sendall(encode_ack(counter, result.receipt.event))
+                channel.sendall(reply)
             return result
         except (OSError, ValueError):
             return None
