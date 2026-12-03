@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from tools import intercom_profile, launcher
 
@@ -133,6 +134,48 @@ class LocalReceiverTest(unittest.TestCase):
             config.chmod(0o600)
             with intercom_profile.local_receiver(intercom_profile.receiver_command(config)):
                 request_ring(self, endpoint, address, port)
+            with self.assertRaises(ConnectionRefusedError):
+                socket.create_connection((address, port), timeout=1)
+
+
+    @unittest.skipUnless(os.environ.get("SO4ME_INTERCOM_TEST_WHEEL"), "no built wheel supplied")
+    def test_installed_wheel_starts_receiver_outside_checkout_without_test_files(self):
+        wheel = Path(os.environ["SO4ME_INTERCOM_TEST_WHEEL"]).resolve()
+        expected = {
+            "alsa_chime.py", "device_event_codec.py", "floor_access.py", "ring_ledger.py",
+            "run_station.py", "standalone_chime.py", "station_config_file.py", "station_receiver.py",
+        }
+        prefix = "tools/_intercom_runtime/"
+        with ZipFile(wheel) as archive:
+            runtime_files = {name.removeprefix(prefix) for name in archive.namelist() if name.startswith(prefix)}
+            self.assertEqual(expected, runtime_files)
+            for name in runtime_files:
+                self.assertEqual((ROOT / "examples" / "intercom" / name).read_bytes(), archive.read(prefix + name))
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            target = root / "installed"
+            subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "--no-index",
+                            "--target", str(target), str(wheel)], cwd=root, check=True, capture_output=True, timeout=30)
+            address, port = free_endpoint()
+            endpoint, config, _ = floor_fixture(root, address, port)
+            script = """
+import sys
+from pathlib import Path
+from tools import intercom_profile as profile
+command = profile.receiver_command(sys.argv[1])
+expected = Path(sys.argv[2]) / "tools" / "_intercom_runtime" / "run_station.py"
+assert Path(command[2]) == expected
+with profile.local_receiver(command):
+    assert input() == "stop"
+"""
+            env = {**os.environ, "PYTHONPATH": str(target), "PYTHONNOUSERSITE": "1"}
+            with subprocess.Popen([sys.executable, "-c", script, str(config), str(target)], cwd=root, env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as runner:
+                try:
+                    request_ring(self, endpoint, address, port)
+                finally:
+                    _, errors = runner.communicate(b"stop\n", timeout=12)
+                self.assertEqual(0, runner.returncode, errors.decode())
             with self.assertRaises(ConnectionRefusedError):
                 socket.create_connection((address, port), timeout=1)
 

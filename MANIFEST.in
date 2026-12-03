@@ -1,0 +1,9 @@
+# Receiver sources used by build_py when building a wheel from this sdist.
+include examples/intercom/alsa_chime.py
+include examples/intercom/device_event_codec.py
+include examples/intercom/floor_access.py
+include examples/intercom/ring_ledger.py
+include examples/intercom/run_station.py
+include examples/intercom/standalone_chime.py
+include examples/intercom/station_config_file.py
+include examples/intercom/station_receiver.py

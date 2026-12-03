@@ -10,6 +10,7 @@ from pathlib import Path
 import runpy
 
 from setuptools import setup
+from setuptools.command.build_py import build_py
 
 # Also enforce the policy in isolated PEP 517 and legacy editable builds.
 runpy.run_path(str(Path(__file__).with_name("simpleoffice_runtime_support.py")))["require_supported_runtime"]()
@@ -30,7 +31,28 @@ RUNTIME_DEPENDENCIES = [
 ]
 
 
+_FLOOR_RECEIVER_SOURCES = (
+    "alsa_chime.py", "device_event_codec.py", "floor_access.py", "ring_ledger.py",
+    "run_station.py", "standalone_chime.py", "station_config_file.py", "station_receiver.py",
+)
+
+
+class BuildPy(build_py):
+    """Ship only receiver code, keeping the standalone examples as the single source."""
+
+    def run(self):
+        super().run()
+        if getattr(self, "editable_mode", False):
+            return  # The source launcher reads the repository copy.
+        source = Path(__file__).resolve().parent / "examples" / "intercom"
+        destination = Path(self.build_lib) / "tools" / "_intercom_runtime"
+        self.mkpath(str(destination))
+        for filename in _FLOOR_RECEIVER_SOURCES:
+            self.copy_file(str(source / filename), str(destination / filename))
+
+
 setup(
+    cmdclass={"build_py": BuildPy},
     name="simpleoffice4me",
     version="3.0.0",
     description="Self-hosted, file-based document management",

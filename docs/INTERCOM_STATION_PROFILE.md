@@ -1,8 +1,8 @@
 # SimpleOffice4Me-Serverprofil „Klingelstation“
 
 **Stand: lokale Startvorschau mit optionalem Etagenempfänger.** Mesh,
-Gegensprechen, Synchronisierung, Installationspakete und Geräteabnahme
-sind noch offen.
+Gegensprechen, Synchronisierung, ein vorkonfiguriertes Pi-Image und
+Geräteabnahme sind noch offen.
 
 ## Ein Produkt, zwei Betriebsarten
 
@@ -34,7 +34,8 @@ Der Vollserver bleibt beim Start ohne Profiloption unverändert.
 
 Unter Linux kann ein eigenes unprivilegiertes Stationskonto den
 vorhandenen [Etagenempfänger](../examples/intercom/STANDALONE.md)
-zusammen mit der Vorschau starten. Aus dem vollständigen Projektverzeichnis:
+zusammen mit der Vorschau starten. Der Empfänger ist im Python-Wheel
+enthalten; ein vollständiges Projektverzeichnis ist nicht nötig:
 
 ```sh
 python3 -m tools.launcher start --server-profile intercom \
@@ -46,9 +47,9 @@ andere nicht lesbar sein. Sie bestimmt die gebundene Adresse, den Port
 und die bereits gekoppelte Gegenstelle für den Rufempfang. Die
 Weboberfläche bleibt auf Loopback und zeigt weder Konfiguration noch
 Rufdaten. Der Empfänger beendet sich mit dem Profil. Den separaten
-Empfängerdienst nicht gleichzeitig am selben Port starten. Die
-Startoption ist im vollständigen Projektverzeichnis testbar; ein
-Debian-Image oder Wheel mit eingebautem Empfänger wurde nicht gebaut.
+Empfängerdienst nicht gleichzeitig am selben Port starten. Ein
+vorkonfiguriertes Debian-Image, ein automatischer Systemstart und ein
+physischer Test von WLAN und Ton stehen noch aus.
 
 ## Lokal zuerst
 

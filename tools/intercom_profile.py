@@ -59,7 +59,10 @@ def create_app(port):
 def receiver_command(config):
     if sys.platform != "linux" or os.getuid() == 0:
         raise ValueError("Für den Klingelempfänger ein unprivilegiertes Linux-Konto verwenden.")
-    runner = Path(__file__).resolve().parents[1] / "examples" / "intercom" / "run_station.py"
+    here = Path(__file__).resolve().parent
+    runner = here / "_intercom_runtime" / "run_station.py"
+    if not runner.is_file():
+        runner = here.parent / "examples" / "intercom" / "run_station.py"
     if not runner.is_file():
         raise ValueError("Der Klingelempfänger fehlt in dieser Installation.")
     return [sys.executable, "-E", str(runner), "--config", str(Path(config).absolute())]

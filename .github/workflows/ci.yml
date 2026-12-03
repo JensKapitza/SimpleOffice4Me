@@ -58,6 +58,13 @@ jobs:
         run: python -m unittest discover -s examples/intercom -v
       - name: Verify the isolated station startup profile
         run: python -m unittest -v tests.test_intercom_server_profile
+      - name: Verify the installed wheel contains only the station receiver runtime
+        run: |
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/intercom-wheel" .
+          wheel="$(find "$RUNNER_TEMP/intercom-wheel" -maxdepth 1 -name 'simpleoffice4me-*.whl' -print -quit)"
+          test -f "$wheel"
+          SO4ME_INTERCOM_TEST_WHEEL="$wheel" \
+            python -m unittest -v tests.test_intercom_server_profile.LocalReceiverTest.test_installed_wheel_starts_receiver_outside_checkout_without_test_files
       - name: Validate policy and compilation
         run: |
           python tools/check_project_policy.py .
