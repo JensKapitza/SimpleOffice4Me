@@ -73,10 +73,11 @@ on:
       - main
       - hackathon/contextflow-mvp
 
-# Superseded PR revisions should not occupy Android build runners.
+# Supersede older revisions of the same PR or main push, not manual builds.
+# Event-specific groups also keep a manual run on main from joining the push queue.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 permissions:
   contents: read
