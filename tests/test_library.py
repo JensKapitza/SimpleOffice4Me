@@ -87,6 +87,11 @@ class BrotherPrinterTest(unittest.TestCase):
         self.assertIn("QL-820NWB", MODELS)
         self.assertIn("QL-1110NWB", MODELS)
         self.assertIn("QL-1115NWB", MODELS)
+        for new, existing in (("QL-810WC", "QL-810W"), ("QL-820NWBC", "QL-820NWB"), ("PT-P950NW", "PT-P900W")):
+            self.assertIn(new, MODELS)
+            self.assertEqual(MODELS[new].bytes_per_row, MODELS[existing].bytes_per_row)
+            self.assertEqual(MODELS[new].two_color, MODELS[existing].two_color)
+            self.assertEqual(MODELS[new].invalidate_bytes, MODELS[existing].invalidate_bytes)
         self.assertIn("62red", LABELS)
         self.assertIn("102x51", LABELS)
 
