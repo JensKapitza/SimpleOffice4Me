@@ -1,0 +1,12 @@
+# Isolated test of Debian's WLAN client packages; not an SD image.
+FROM debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+RUN test "$(dpkg --print-architecture)" = arm64 \
+    && grep -Fx 'VERSION_CODENAME=trixie' /etc/os-release \
+    && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
+    && chmod 0755 /usr/sbin/policy-rc.d \
+    && apt-get update -o APT::Update::Error-Mode=any \
+    && apt-get install -y --no-install-recommends iw wpasupplicant \
+    && rm -rf /var/lib/apt/lists/*
+COPY check_wifi_client_packages.sh /usr/local/lib/mini-station/check_wifi_client_packages.sh
+USER 10001:10001
+CMD ["sh", "/usr/local/lib/mini-station/check_wifi_client_packages.sh"]

@@ -312,3 +312,16 @@ Der Bericht liest nur Paketmetadaten, installiert nichts und weist
 keinen aktiven Dienst nach. Für einen WPA2/WPA3-Test am Pi weiter das
 Board, den gestarteten Kernel und die tatsächlich geladene Funkfirmware
 getrennt erfassen.
+
+
+### Getrennter ARM64-Test der WLAN-Client-Pakete
+
+Der GitHub-Job `Verify Debian WLAN client packages on ARM64` installiert
+`iw` und `wpasupplicant` ausschließlich in einer wegwerfbaren, auf Debian
+13 basierenden Testumgebung. Die Installation nutzt signierte Debian-
+Paketlisten und startet keine Dienste. Der anschließende Lauf prüft
+beide Programme und ihre Versionen unprivilegiert ohne externes Netz
+oder Funkgerät. Das prüft nur das Paketangebot und die Ausführbarkeit
+auf ARM64. Die beiden SD-Abbilder bleiben unverändert; zur WLAN-
+Einrichtung oder Mesh-Abnahme müssen die Komponenten separat in ein
+Image integriert und auf dem Pi getestet werden.

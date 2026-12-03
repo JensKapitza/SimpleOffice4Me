@@ -72,6 +72,24 @@ jobs:
           grep -Fx enabled /proc/sys/fs/binfmt_misc/qemu-arm
       - name: Check Debian ARM1176 userspace and direct Zero kernel boot
         run: bash hardware/mini-station/check_armel_userspace.sh
+  wifi-client-userspace:
+    name: Verify Debian WLAN client packages on ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install only iw and wpa_supplicant into a disposable Debian container
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          git archive --format=tar HEAD:hardware/mini-station | docker build --platform linux/arm64 \
+            -f Dockerfile.wifi-client-smoke -t simpleoffice-wifi-client-smoke -
+      - name: Check both binaries without a radio or external network
+        run: docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges simpleoffice-wifi-client-smoke
+
   verify-artifact:
     name: Download and verify images
     needs: image
