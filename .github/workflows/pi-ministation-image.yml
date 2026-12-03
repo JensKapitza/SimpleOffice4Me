@@ -145,7 +145,7 @@ jobs:
 
   verify-artifact:
     name: Download and verify images
-    needs: image
+    needs: [image, wifi-client-image]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -153,28 +153,34 @@ jobs:
         with:
           pattern: mini-station-*
           path: images
-      - name: Verify both downloaded artifacts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trixie-ministation-wifi-client-test
+          path: images/wifi-client
+      - name: Verify the two standard downloads and the optional WLAN download
         shell: bash
         run: |
           set -euo pipefail
+          verify_image() (
+            cd "$1"
+            image="$2"
+            test -s debian-base.json
+            test -s upstream.SHA512SUMS
+            test -s upstream.txt
+            test -s wifi-packages.json
+            mapfile -tn 3 checksums < SHA256SUMS
+            if ! [[ ${#checksums[@]} -eq 2 &&
+                    ${checksums[0]:0:64} =~ ^[0-9a-f]{64}$ &&
+                    ${checksums[0]:64} == "  $image" &&
+                    ${checksums[1]:0:64} =~ ^[0-9a-f]{64}$ &&
+                    ${checksums[1]:64} == "  wifi-packages.json" ]]; then
+              echo "Missing or unexpected image/package checksum entries" >&2
+              exit 1
+            fi
+            sha256sum --check --strict SHA256SUMS
+            xz --test "$image"
+          )
           for profile in trixie-arm64 forky-arm64-preview; do
-            (
-              cd "images/mini-station-$profile"
-              test -s debian-base.json
-              test -s upstream.SHA512SUMS
-              test -s upstream.txt
-              test -s wifi-packages.json
-              image="simpleoffice-ministation-$profile.img.xz"
-              mapfile -tn 3 checksums < SHA256SUMS
-              if ! [[ ${#checksums[@]} -eq 2 &&
-                      ${checksums[0]:0:64} =~ ^[0-9a-f]{64}$ &&
-                      ${checksums[0]:64} == "  $image" &&
-                      ${checksums[1]:0:64} =~ ^[0-9a-f]{64}$ &&
-                      ${checksums[1]:64} == "  wifi-packages.json" ]]; then
-                echo "Missing or unexpected image/package checksum entries" >&2
-                exit 1
-              fi
-              sha256sum --check --strict SHA256SUMS
-              xz --test "$image"
-            )
+            verify_image "images/mini-station-$profile" "simpleoffice-ministation-$profile.img.xz"
           done
+          verify_image "images/wifi-client" "simpleoffice-ministation-trixie-arm64-wifi-client.img.xz"
