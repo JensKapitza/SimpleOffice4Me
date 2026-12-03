@@ -25,6 +25,28 @@ MAX_INLINE_PIXELS = 16_000_000
 MAX_SPEECH_SOURCE_BYTES = 16 * 1024 * 1024
 
 
+def inline_photo_eligible(document, stored):
+    """Use only current, bounded image metadata to decide whether to render inline."""
+    suffix = Path(str(document.get("last_path", ""))).suffix.casefold()
+    expected = INLINE_RASTER_FORMATS.get(suffix)
+    analysis = document.get("image_analysis")
+    if not expected or stored is None or not isinstance(analysis, dict) or not transferable(document):
+        return False
+    digest = str(document.get("sha256") or "")
+    width, height = analysis.get("width"), analysis.get("height")
+    return (
+        bool(re.fullmatch(r"[a-f0-9]{64}", digest))
+        and stored.version == digest
+        and analysis.get("source_sha256") == digest
+        and str(analysis.get("format", "")).upper() == expected[0]
+        and isinstance(stored.size, int) and not isinstance(stored.size, bool)
+        and 0 < stored.size <= MAX_INLINE_BYTES
+        and isinstance(width, int) and not isinstance(width, bool) and width > 0
+        and isinstance(height, int) and not isinstance(height, bool) and height > 0
+        and width * height <= MAX_INLINE_PIXELS
+    )
+
+
 def _photo(document_id):
     if not has_feature(g.user, "documents"):
         raise ReadAloudError("document_unavailable", 403)

@@ -11,7 +11,7 @@ from .contact_company_data import company_data_metadata_from_form, company_searc
 from .mail_document_access import private_mail_document
 from .form_store import StockAdjustmentCommittedError
 from .document_search_return import document_search_return
-from .photo_preview_speech import INLINE_RASTER_FORMATS, ocr_excerpt
+from .photo_preview_speech import inline_photo_eligible, ocr_excerpt
 from .document_copy_events import capture_copy_completed
 from .v2.contracts import LogicalObjectId, StorageLocation
 from .v2.storage_runtime import (
@@ -60,8 +60,8 @@ def detail(document_id: str):
     preview = preview_context["preview"]
     visible_document = {**document, "ocr_text": preview["text"] if preview["kind"] == "image" else ""}
     photo_version, photo_sections = ocr_excerpt(document, visible_document["ocr_text"])
-    show_photo_inline = (Path(str(document.get("last_path", ""))).suffix.casefold() in INLINE_RASTER_FORMATS
-                         and transferable(document))
+    stored = _storage(str(g.user["username"])).stat(LogicalObjectId(document_id))
+    show_photo_inline = inline_photo_eligible(document, stored.value if stored.ok else None)
     response = make_response(render_template(
         "documents/detail.html",
         document=visible_document,
