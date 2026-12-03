@@ -65,6 +65,29 @@ Rufe oder Medien nicht lesbar. Einrichtungsfreigabe und laufender
 Netzpfad sind getrennt. Ob das vorhandene Pi-WLAN tatsächlich geeignet
 ist, ist am konkreten Board und Debian-Image zu prüfen.
 
+## Abnahme auf dem Pi: erst WLAN, dann Mesh
+
+Verwende einen eigenen Test-AP, synthetische Stationsidentitäten und
+einen separaten Debian-Pi. Keine vorhandene Routerkonfiguration ändern.
+Das installierte Abbild und die Boardrevision notieren. Für die spätere
+Fehlersuche Kernel (`uname -r`), installierte Netzwerk- und
+Firmwarepakete sowie die tatsächlich geladene WLAN-Firmware festhalten.
+Keine WLAN-Schlüssel, Zugangsdaten oder privaten Protokolle veröffentlichen.
+
+| Fall | Vorgehen und erwartetes Ergebnis |
+| --- | --- |
+| WLAN-Client ohne Login | Ohne Desktop-Anmeldung und ohne gleichzeitigen Hotspot je einmal mit WPA2 und WPA2/WPA3-Übergangsmodus starten. WLAN-Anmeldung, IP-Zuteilung und echte authentifizierte Rufquittung getrennt prüfen. |
+| Ausfall, gleiche Adresse | Für den ersten Versuch der Etage im Testnetz eine stabile private Adresse geben. Diese erst 75 Sekunden nach Start verfügbar machen. Der Sender darf alte Rufe nicht nachträglich abspielen. Der nächste frische Druck muss genau einen lokalen Ton auslösen. |
+| Wegwechsel, neue Adresse | Dieselbe Etage im Testnetz mit einer anderen Adresse starten. Die alte Konfiguration darf weder einen Ruf an einen Fremden zustellen noch automatisch ein neues Ziel übernehmen. Anschließend die Zieladresse im Prüfstand ausdrücklich ändern; Zertifikatsname, Fingerabdruck und Zustand bleiben dieselben. Automatische Adressnachführung ist noch nicht implementiert. |
+| Mesh, danach getrennt | Erst nach erfolgreichen Client-Tests den direkten Funkpfad absichtlich entfernen und mit vorhandener Etagenstation als Weiterleitungsweg prüfen. Ausfall und Wechsel des Pfads getrennt messen; keine neue Kopplungsfreigabe durch Weiterleitung. |
+
+Client-Kompatibilität nicht aus Hotspot-Funktion ableiten. Die
+[Pi-Fehlermeldung zum WPA2/WPA3-Übergangsmodus](https://github.com/raspberrypi/linux/issues/7634)
+betrifft einen Raspberry-Pi-OS-Paketstand, nicht automatisch das native
+Debian-Abbild. Der heutige Empfänger wartet nur auf die konfigurierte
+Adresse. Die TLS-Identität hängt nicht an dieser Adresse. Die obigen
+Fälle sind Abnahmekriterien, keine bereits verifizierten Geräteergebnisse.
+
 ## Optionale Föderation und Kamera
 
 Die Station meldet nur ausdrücklich implementierte Klingelfähigkeiten
