@@ -1,0 +1,78 @@
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const script = readFileSync(join(__dirname, '../static/js/android_live_audio.js'), 'utf8');
+
+function fixture() {
+  const elements = {};
+  const docEvents = {};
+  const winEvents = {};
+  const calls = [];
+  let tick;
+  let state = {platform: 'android', local_ipv4: '192.168.10.2'};
+  const element = key => elements[key] ??= {value: '', textContent: '', focus() { this.focused = true; }};
+  const native = {
+    status: () => state,
+    startSender: (targets, bitrate) => { calls.push(['send', JSON.stringify(targets), bitrate]); return 'permission'; },
+    startReceiver: port => { calls.push(['receive', port]); return 'ok'; },
+    testTone: () => { calls.push(['tone']); return 'ok'; },
+  };
+  element('capture-backend').options = [{value: 'android'}];
+  const window = {
+    SimpleOfficeNativeAudio: native,
+    addEventListener: (key, fn) => { winEvents[key] = fn; },
+    setInterval: fn => { tick = fn; },
+  };
+  window.top = window;
+  vm.runInNewContext(script, {window, document: {
+    getElementById: element, addEventListener: (key, fn) => { docEvents[key] = fn; },
+  }});
+  return {element, calls, state: value => { state = value; }, tick: () => tick(),
+    signal: message => winEvents['simpleoffice:native-audio-status']({detail: {message}}),
+    click(id, trusted = true) {
+      docEvents.click({isTrusted: trusted, target: {closest: () => ({id})}, preventDefault() {}, stopImmediatePropagation() {}});
+    }};
+}
+
+test('empty destination is explained before requesting the microphone', () => {
+  const f = fixture();
+  f.click('sender-start');
+  assert.match(f.element('stream-status').textContent, /Empfängeradresse/);
+  assert.equal(f.element('stream-targets').focused, true);
+  assert.deepEqual(f.calls, []);
+  f.element('stream-targets').value = '192.168.10.2:5004';
+  f.click('sender-start', false);
+  assert.deepEqual(f.calls, []);
+  f.click('sender-start');
+  assert.equal(f.calls[0][0], 'send');
+  f.tick();
+  assert.match(f.element('stream-status').textContent, /Mikrofonzugriff erlauben/);
+  f.signal('Mikrofonzugriff nicht erlaubt.');
+  assert.match(f.element('stream-status').textContent, /nicht erlaubt/);
+});
+
+test('receiver shows assigned address and distinguishes bound from packets arriving', () => {
+  const f = fixture();
+  f.click('receiver-start');
+  assert.deepEqual(f.calls, [['receive', 5004]]);
+  f.state({platform: 'android', local_ipv4: '192.168.10.2',
+    receiver: {running: true, ready: true, port: 5004, receiving: false}});
+  f.tick();
+  assert.match(f.element('android-receiver-address').textContent, /192\.168\.10\.2:5004/);
+  assert.match(f.element('stream-status').textContent, /wartet auf Audio/);
+  f.state({platform: 'android', receiver: {running: true, ready: true, port: 5004, receiving: true}});
+  f.tick();
+  assert.match(f.element('stream-status').textContent, /RTP-Audio kommt an/);
+  f.state({platform: 'android', last_error: 'Der RTP-Port ist nicht verfügbar.'});
+  f.tick();
+  assert.match(f.element('stream-status').textContent, /RTP-Port ist nicht verfügbar/);
+});
+
+test('local test tone does not start a stream or request a microphone', () => {
+  const f = fixture();
+  f.click('android-audio-test');
+  assert.deepEqual(f.calls, [['tone']]);
+  assert.match(f.element('stream-status').textContent, /Testton angefordert/);
+});

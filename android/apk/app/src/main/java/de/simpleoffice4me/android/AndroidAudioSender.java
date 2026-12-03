@@ -51,6 +51,7 @@ final class AndroidAudioSender {
     private volatile DatagramSocket socket;
     private volatile Thread thread;
     private volatile String error = "";
+    private volatile boolean ready;
 
     AndroidAudioSender(List<Target> targets, int bitrateKbps) {
         this.targets = new ArrayList<>(targets);
@@ -61,6 +62,8 @@ final class AndroidAudioSender {
         return running.get();
     }
 
+    boolean isReady() { return ready && running.get(); }
+
     String error() {
         return error;
     }
@@ -68,6 +71,7 @@ final class AndroidAudioSender {
     void start() {
         if (!running.compareAndSet(false, true)) return;
         error = "";
+        ready = false;
         thread = new Thread(this::run, "simpleoffice-android-audio-send");
         thread.start();
     }
@@ -84,19 +88,32 @@ final class AndroidAudioSender {
         AudioRecord recorder = null;
         MediaCodec encoder = null;
         DatagramSocket datagramSocket = null;
+        String stage = "Das Empfängerziel konnte nicht aufgelöst werden.";
         try {
+            List<ResolvedTarget> resolvedTargets = resolveTargets(targets);
+            if (!running.get()) return;
+            stage = "Das Android-Mikrofon konnte nicht geöffnet werden. Prüfe Mikrofonzugriff und andere aktive Apps.";
             recorder = createRecorder();
+            stage = "Der Android-Opus-Encoder konnte nicht starten.";
             encoder = createEncoder();
+            stage = "Die UDP-Verbindung konnte nicht vorbereitet werden.";
             datagramSocket = new DatagramSocket();
             socket = datagramSocket;
-            List<ResolvedTarget> resolvedTargets = resolveTargets(targets);
+            if (!running.get()) return;
+            stage = "Das Android-Mikrofon liefert keine Aufnahme. Prüfe Mikrofonzugriff und andere aktive Apps.";
             recorder.startRecording();
+            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                throw new IllegalStateException("audio-record-not-recording");
+            }
+            ready = true;
+            stage = "Der Live-Stream wurde unterbrochen. Prüfe Mikrofon, WLAN und Empfänger.";
             stream(recorder, encoder, datagramSocket, resolvedTargets);
         } catch (SecurityException exception) {
-            error = "Mikrofonberechtigung fehlt.";
+            if (running.get()) error = "Mikrofonberechtigung fehlt oder wurde entzogen.";
         } catch (Exception exception) {
-            if (running.get()) error = "Android-Audiosender konnte nicht gestartet werden.";
+            if (running.get()) error = stage;
         } finally {
+            ready = false;
             running.set(false);
             if (recorder != null) {
                 try { recorder.stop(); } catch (IllegalStateException ignored) { }
@@ -132,9 +149,14 @@ final class AndroidAudioSender {
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrateKbps * 1000);
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, STEREO_FRAME_BYTES);
         MediaCodec encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS);
-        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-        encoder.start();
-        return encoder;
+        try {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            encoder.start();
+            return encoder;
+        } catch (RuntimeException error) {
+            encoder.release();
+            throw error;
+        }
     }
 
     private void stream(
@@ -152,6 +174,7 @@ final class AndroidAudioSender {
 
         while (running.get() && !Thread.currentThread().isInterrupted()) {
             int read = recorder.read(mono, 0, mono.length, AudioRecord.READ_BLOCKING);
+            if (read < 0 && running.get()) throw new IllegalStateException("audio-record-read");
             if (read <= 0) continue;
             read -= read % 2;
             samplesSubmitted = queuePcm(encoder, mono, read, samplesSubmitted);

@@ -190,3 +190,21 @@ Die PWA bleibt unverändert: Ihr Service Worker speichert weiterhin keine Kontak
 Personal-, Kalender- oder Dokumentdaten. Weitere fachliche Offline-Typen dürfen erst
 angebunden werden, wenn ihr eigener serverseitiger Versions-, Rechte- und
 Konfliktpfad ebenso vollständig implementiert ist.
+
+
+### Live-Audio und DHCP sind getrennte Dienste
+
+Die Mini-Services-Übersicht startet in der eingebetteten Android-App keinen
+DHCP-Server. Eine IP-Adresse erhält das Handy vom Router, beziehungsweise
+das verbundene Gerät vom Android-Hotspot. Wer DHCP bewusst mit SimpleOffice
+betreiben will, öffnet die Server-Instanz auf dem dafür vorgesehenen PC oder Pi.
+Kein zweiter DHCP-Server im selben vorhandenen Netz.
+
+**Mini Services → Live Audio-Streamer:** Zuerst auf dem Zielgerät
+**Empfänger starten** wählen. Android zeigt die eigene Adresse und den Port
+an. Diese Adresse am sendenden Gerät eintragen, dann **Sender starten** und
+bei Bedarf Mikrofonzugriff erlauben. Der native Pfad benötigt kein
+Server-FFmpeg. Der lokale Testton prüft nur die Audioausgabe, ohne Mikrofon
+oder Datenübertragung. „Empfänger wartet“ bestätigt keinen Stream;
+„RTP-Audio kommt an“ bestätigt Pakete, nicht die Hörbarkeit. RTP ist
+unverschlüsselt; nur für ein vertrauenswürdiges lokales Netz.

@@ -36,6 +36,8 @@ final class AndroidAudioReceiver {
     private volatile DatagramSocket socket;
     private volatile Thread thread;
     private volatile String error = "";
+    private volatile boolean ready;
+    private volatile long lastPacketAt;
 
     AndroidAudioReceiver(int port) {
         this.port = port;
@@ -49,6 +51,13 @@ final class AndroidAudioReceiver {
         return running.get();
     }
 
+    boolean isReady() { return ready && running.get(); }
+
+    boolean isReceiving() {
+        long packet = lastPacketAt;
+        return isReady() && packet > 0 && android.os.SystemClock.elapsedRealtime() - packet < 2500;
+    }
+
     String error() {
         return error;
     }
@@ -56,6 +65,8 @@ final class AndroidAudioReceiver {
     void start() {
         if (!running.compareAndSet(false, true)) return;
         error = "";
+        ready = false;
+        lastPacketAt = 0;
         thread = new Thread(this::run, "simpleoffice-android-audio-receive");
         thread.start();
     }
@@ -72,16 +83,24 @@ final class AndroidAudioReceiver {
         MediaCodec decoder = null;
         AudioTrack track = null;
         DatagramSocket datagramSocket = null;
+        String stage = "Der Android-Opus-Decoder konnte nicht starten.";
         try {
             decoder = createDecoder();
+            stage = "Die Android-Audioausgabe konnte nicht geöffnet werden.";
             track = createTrack();
+            if (!running.get()) return;
+            stage = "Der RTP-Port ist nicht verfügbar. Stoppe einen vorhandenen Empfänger oder wähle einen anderen Port.";
             datagramSocket = new DatagramSocket(port);
             datagramSocket.setSoTimeout(200);
             socket = datagramSocket;
+            if (!running.get()) return;
+            ready = true;
+            stage = "Der Audioempfang wurde unterbrochen. Prüfe den Sender und die Android-Audioausgabe.";
             receive(decoder, track, datagramSocket);
         } catch (Exception exception) {
-            if (running.get()) error = "Android-Audioempfang konnte nicht gestartet werden.";
+            if (running.get()) error = stage;
         } finally {
+            ready = false;
             running.set(false);
             if (datagramSocket != null) datagramSocket.close();
             stopCodec(decoder);
@@ -101,9 +120,14 @@ final class AndroidAudioReceiver {
         format.setByteBuffer("csd-1", nativeLong(0));
         format.setByteBuffer("csd-2", nativeLong(80_000_000L));
         MediaCodec decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS);
-        decoder.configure(format, null, null, 0);
-        decoder.start();
-        return decoder;
+        try {
+            decoder.configure(format, null, null, 0);
+            decoder.start();
+            return decoder;
+        } catch (RuntimeException error) {
+            decoder.release();
+            throw error;
+        }
     }
 
     private static AudioTrack createTrack() {
@@ -136,6 +160,7 @@ final class AndroidAudioReceiver {
                 datagramSocket.receive(datagram);
                 RtpPayload payload = parseRtp(datagram.getData(), datagram.getOffset(), datagram.getLength());
                 if (payload != null) {
+                    lastPacketAt = android.os.SystemClock.elapsedRealtime();
                     if (firstTimestamp < 0) firstTimestamp = payload.timestamp;
                     long delta = (payload.timestamp - firstTimestamp) & 0xffffffffL;
                     queueDecoder(decoder, payload.data, delta * 1_000_000L / SAMPLE_RATE);
