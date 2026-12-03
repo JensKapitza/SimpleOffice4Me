@@ -1,10 +1,59 @@
 from pathlib import Path
+import errno
+import os
+import select
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 import unittest
 
 from prepare_wifi_client import dhcp_network, render, write_new
+
+
+def run_wpa2_terminal(script, target, responses):
+    # The child has a tty for getpass but no access to the caller's terminal.
+    import pty
+
+    primary, terminal = pty.openpty()
+    transcript = bytearray()
+    deadline = monotonic() + 8
+    try:
+        with subprocess.Popen([sys.executable, "-I", str(script), str(target)],
+                              stdin=terminal, stdout=terminal, stderr=terminal,
+                              start_new_session=True) as process:
+            os.close(terminal)
+            terminal = None
+            try:
+                for prompt, answer in (*responses, (None, None)):
+                    start = len(transcript)
+                    while prompt is None or prompt not in transcript[start:]:
+                        budget = deadline - monotonic()
+                        if budget <= 0 or not select.select([primary], [], [], budget)[0]:
+                            raise AssertionError("WPA2 fixture did not finish its terminal dialogue")
+                        try:
+                            chunk = os.read(primary, 1024)
+                        except OSError as error:
+                            # Linux PTY master reads raise EIO after its slave closes.
+                            if error.errno != errno.EIO:
+                                raise
+                            chunk = b""
+                        if not chunk:
+                            if prompt is not None:
+                                raise AssertionError("WPA2 fixture closed before its expected prompt")
+                            return process.wait(timeout=1), bytes(transcript)
+                        transcript.extend(chunk)
+                        if len(transcript) > 8192:
+                            raise AssertionError("WPA2 fixture exceeded its output budget")
+                    os.write(primary, answer + b"\n")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    finally:
+        if terminal is not None:
+            os.close(terminal)
+        os.close(primary)
+
 
 
 class WifiClientPreparationTest(unittest.TestCase):
@@ -65,3 +114,27 @@ class WifiClientPreparationTest(unittest.TestCase):
             self.assertEqual(2, result.returncode)
             self.assertFalse(target.exists())
             self.assertNotIn("password", result.stderr)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux pseudo-terminal needed")
+    def test_terminal_prompts_never_echo_keys_and_mismatch_writes_nothing(self):
+        script = Path(__file__).with_name("prepare_wifi_client.py").resolve()
+        key, other = b"synthetic-passphrase", b"different-synthetic"
+        for confirm, expected in ((key, 0), (other, 2)):
+            with self.subTest(exit=expected), TemporaryDirectory() as work:
+                target = Path(work) / "test.conf"
+                status, transcript = run_wpa2_terminal(script, target, (
+                    (b"Name des Test-WLANs:", b"synthetic-ssid"),
+                    (b"WPA2-Passphrase (versteckt):", key),
+                    (b"Passphrase wiederholen:", confirm),
+                ))
+                self.assertEqual(expected, status)
+                self.assertFalse(key in transcript or other in transcript, "terminal echoed passphrase")
+                if expected == 0:
+                    contents = render("synthetic-ssid", key.decode("ascii"))
+                    self.assertEqual(contents, target.read_text())
+                    self.assertFalse(contents.split("psk=")[1].splitlines()[0].encode() in transcript,
+                                     "terminal echoed derived key")
+                    self.assertEqual(0o600, target.stat().st_mode & 0o777)
+                    self.assertEqual({target}, set(Path(work).iterdir()))
+                else:
+                    self.assertEqual([], list(Path(work).iterdir()))
