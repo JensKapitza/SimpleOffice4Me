@@ -124,6 +124,60 @@ class ReaderReadAloudTests(unittest.TestCase):
         self.assertTrue(self.temp_dirs)
         self.assertTrue(all(not path.exists() for path in self.temp_dirs))
 
+    def _photo_ocr_fixture(self):
+        image = io.BytesIO()
+        Image.new("RGB", (20, 12), "white").save(image, format="PNG")
+        row = self.document("phone-ocr-fixture.png", image.getvalue())
+        row = self.store.get_document(row["document_id"])
+        row.update(ocr_text="Nur erkannter Text aus dem Testfoto.",
+                   image_analysis={"source_sha256": row["sha256"], "ocr_status": "completed", "exif": {}},
+                   preview={"status": "pending"})
+        self.store._save_document(row)
+        return row, f"/documents/{row['document_id']}"
+
+    def test_photo_detail_shows_verified_image_and_reads_saved_ocr_offline(self):
+        row, url = self._photo_ocr_fixture()
+        html = BeautifulSoup(self.client.get(url).data, "html.parser")
+        raster = self.client.get(html.select_one("img[src$='/photo-preview']")["src"])
+        self.assertEqual(200, raster.status_code)
+        self.assertEqual("image/png", raster.content_type)
+        self.assertEqual("private, no-store", raster.headers["Cache-Control"])
+        self.assertTrue(raster.data.startswith(b"\x89PNG"))
+        speech = html.select_one("[data-reader-read-aloud]")["data-speech-url"]
+        version = html.select_one("[data-speech-section-picker]")["data-document-version"]
+        payload = {"page": 1, "document_version": version}
+        headers = {"X-CSRF-Token": self.csrf}
+
+        def device(text, language, path, voice, rate, pitch):
+            self.render_wave(text, "android", path.parent, model=None).rename(path)
+            return True
+
+        SettingsStore(self.root).save({"media": {"android_private_speech": True}}, "admin")
+        with patch.dict(app.config, ANDROID_PRIVATE_SPEECH=device):
+            self.assertEqual(403, self.client.post(speech, json=payload).status_code)
+            self.assertEqual(400, self.client.post(speech, json={**payload, "text": "external"}, headers=headers).status_code)
+            self.assert_private_audio(self.client.post(speech, json=payload, headers=headers))
+            self.assertEqual([row["ocr_text"]], self.spoken)
+            row = self.store.get_document(row["document_id"])
+            row["ocr_text"] = "Neu erkannt, dieselben Pixel."
+            self.store._save_document(row)
+            self.assertEqual(409, self.client.post(speech, json=payload, headers=headers).status_code)
+            self.assertEqual(1, len(self.spoken))
+            self.login("limited")
+            self.assertEqual(403, self.client.post(speech, json=payload, headers=headers).status_code)
+            self.assertEqual(403, self.client.get(f"{url}/photo-preview").status_code)
+
+    def test_photo_ocr_does_not_read_changed_original_without_rescan(self):
+        row, url = self._photo_ocr_fixture()
+        html = BeautifulSoup(self.client.get(url).data, "html.parser")
+        speech = html.select_one("[data-reader-read-aloud]")["data-speech-url"]
+        version = html.select_one("[data-speech-section-picker]")["data-document-version"]
+        (self.root / row["last_path"]).write_bytes(b"replaced without indexing")
+        with patch(self.speech_patch, side_effect=AssertionError("Unverified OCR cannot be spoken")):
+            response = self.client.post(speech, json={"page": 1, "document_version": version},
+                                        headers={"X-CSRF-Token": self.csrf})
+        self.assertIn(response.status_code, (404, 409))
+
     def test_android_device_speech_explicit_opt_in_and_private_response(self):
         doc = self.document("offline.txt", b"Private local example.")
         options = "/setup/optional/android-speech"

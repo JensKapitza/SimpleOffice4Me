@@ -367,6 +367,12 @@
       displayedPage = nextPage;
       release();
     });
+    if (reader.hasAttribute?.('data-speech-section-picker')) {
+      position?.addEventListener('change', () => {
+        displayedPage = pageNumber();
+        release();
+      });
+    }
     reader.addEventListener('reader:page-changed', event => {
       const nextPage = event.detail?.page ?? pageNumber();
       if (displayedPage === nextPage) return;

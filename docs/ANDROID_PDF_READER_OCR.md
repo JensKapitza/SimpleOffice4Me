@@ -60,3 +60,27 @@ aktivieren, WLAN ausschalten und zunächst den Gerätelautsprecher verwenden.
 4. Falls der WebView **Fortsetzen** anzeigt, damit die vorbereitete Ausgabe
    starten. **Bis zu fünf Seiten vorlesen** muss an der ersten reinen Scanseite
    anhalten, statt eine spätere Seite zu überspringen oder still abzubrechen.
+
+
+## 2026-12-01 · PR #1390 PDF-Fallback / PDF fallback
+
+| Bereich / Scope | Änderung / Change | Prüfung / Validation |
+| --- | --- | --- |
+| Reader-PDF-Text | **DE:** Der pypdf-Fallback parst fremde PDF-Bytes jetzt in einem eigenen Python-Prozess. Der Elternprozess erzwingt sechs Sekunden Laufzeit und 256 KiB Ausgabe; POSIX-Kinder begrenzen zusätzlich CPU und Adressraum, sofern die Runtime diese Limits bereitstellt. **EN:** The pypdf fallback now parses untrusted PDF bytes in a separate Python process. The parent enforces a six-second wall timeout and 256 KiB output cap; POSIX children also cap CPU and address space where the runtime exposes those limits. | **DE:** Zwei echte Unterprozess-Tests bestanden: Text aus einer synthetischen PDF extrahiert und einen absichtlich hängenden Prozess beendet. Kein Android-Gerätetest; Windows-/Android-spezifische Speicherlimits bleiben unbestätigt. **EN:** Two real subprocess tests passed: extracted text from a synthetic PDF and terminated an intentionally stalled process. No Android device run; Windows/Android-specific memory limits remain unverified. |
+
+
+## Foto und gespeicherten OCR-Text direkt im Dokument ansehen und vorlesen
+
+Bei einer kleinen geprüften JPG-/PNG-Datei zeigt die Detailseite das Bild auch
+dann, wenn noch kein Vorschaubild vorliegt. Darunter kann man den bereits
+erkannten Text direkt mit der bestehenden privaten Vorlesefunktion abspielen.
+Bei langen Vorschauen lassen sich die Abschnitte einzeln vorlesen. Die APK
+verwendet die lokal gewählte Android-Stimme (falls so eingerichtet); Desktop
+oder Server können die bereits konfigurierte Piper-Engine nutzen. Dieser
+Schritt installiert weder Piper noch eine Stimme. Für PDFs führt die
+Dokumentvorschau direkt zum PDF-Reader; Scan-OCR bleibt dort seitenweise.
+
+Der Text stammt aus der Freigabe und der exakten aktuellen Datei. Der Browser
+sendet nur Abschnitt und Versionsnachweis, keinen frei eingegebenen Text.
+Die Datei und der gespeicherte OCR-Text werden beim Vorlesen erneut geprüft.
+Es werden weder Originaldokument noch gespeicherter OCR-Text verändert.
