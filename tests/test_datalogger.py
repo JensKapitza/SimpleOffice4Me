@@ -362,6 +362,35 @@ class DataLoggerWebTest(unittest.TestCase):
         self.assertEqual(303, self.reader.post(url, data={**body, "_csrf_token": token}).status_code)
         self.assertEqual(0, store.samples(motion)[0]["value"])
 
+    def test_motion_reauthorization_accepts_same_session_refresh_but_not_a_new_login(self):
+        app.config["TEST_CSRF_PROTECTION"] = True
+        url = "/datalogger/android-motion"
+        preflight = url + "/authorize"
+        cookie_key = app.config["SESSION_COOKIE_NAME"]
+
+        def token(client, path):
+            return BeautifulSoup(client.get(path).data, "html.parser").select_one("input[name=_csrf_token]")["value"]
+
+        before = token(self.reader, url)
+        earlier_cookie = self.reader.get_cookie(cookie_key).value
+        with self.reader.session_transaction() as refreshed:
+            refreshed.permanent = True
+            refreshed["simpleoffice_language"] = "de"
+        self.assertNotEqual(earlier_cookie, self.reader.get_cookie(cookie_key).value)
+        checked = self.reader.post(preflight, headers={"X-CSRF-Token": before})
+        self.assertEqual(204, checked.status_code)
+        self.assertFalse(checked.headers.getlist("Set-Cookie"))
+
+        replacement = app.test_client()
+        login_token = token(replacement, "/auth/login")
+        logged_in = replacement.post("/auth/login", data={"username": "owner", "password": "owner-password",
+                                                          "_csrf_token": login_token})
+        self.assertEqual(302, logged_in.status_code)
+        # Native reauthorization sends the new cookie but deliberately keeps
+        # the previous page's token. A fresh login cannot use that old token.
+        self.assertNotEqual(before, token(replacement, url))
+        self.assertEqual(403, replacement.post(preflight, headers={"X-CSRF-Token": before}).status_code)
+
     def test_unshared_channel_is_not_disclosed(self):
         response = self.owner.post("/datalogger/channels", data={"name": "Privat"})
         channel = response.headers["Location"].rsplit("/", 1)[-1]
