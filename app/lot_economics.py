@@ -85,6 +85,13 @@ def filter_invoice_recipients(
     return matches[:limit], len(matches) > limit
 
 
+def evidence_state(amount: Eur | None, *, needs_review: bool) -> str:
+    """A changed link is not the same as absent evidence or recorded zero."""
+    if needs_review:
+        return "review"
+    return "missing" if amount is None else "confirmed"
+
+
 def recycler_evidence_subtotal(proceeds: Eur | None, costs: Eur | None, labor: Eur | None) -> Eur | None:
     """Separate evidence subtotal, not margin, payment or a sum with sales."""
     if proceeds is None or costs is None or labor is None:

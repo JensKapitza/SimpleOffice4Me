@@ -263,6 +263,7 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         self.assertIn("120,00", missing.select_one("#lot-invoiced").text)
         self.assertIn("Kein Nachweis", missing.select_one("#lot-labor").text)
         self.assertIn("Nicht verfügbar", missing.select_one("#lot-known-subtotal").text)
+        self.assertIn("Zeitnachweis fehlt", missing.select_one("#lot-recycler-balance").get_text(strip=True))
         self.assertIn("Offen", missing.select_one("#lot-margin").text)
         catalog = DocumentStore(root)
         headers = self._csrf_headers(self.client, prefix + lot)
@@ -303,7 +304,8 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         comparison = "/library/lots/evidence/compare"
         compared = BeautifulSoup(self.client.post(comparison, headers=self._csrf_headers(self.client, comparison),
                                                  data={"lot": [lot, other_lot]}).data, "html.parser")
-        self.assertEqual(["5,00 €", "Offen"], [cell.text.strip() for cell in compared.select("#compare-recycler-balance td")])
+        self.assertEqual(["5,00 €", "Offen"], [cell.text.strip() for cell in compared.select("#compare-recycler-balance td > span")])
+        self.assertIn("Erlösnachweis fehlt", compared.select_one("#compare-recycler-balance small").text)
         self.assertIn("50,00", changed.select_one("#lot-costs-total").text)
         self.assertIn("40,00", changed.select_one("#lot-covered-balance").text)
         self.assertIn("120,00", changed.select_one("#lot-invoiced").text)
@@ -323,7 +325,8 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         objects.detach_document(lot, recycler, "owner")
         detached = BeautifulSoup(self.client.get(report_path).data, "html.parser")
         self.assertIsNone(detached.select_one("#lot-recycler-proceeds"))
-        self.assertIn("Nicht verfügbar", detached.select_one("#lot-recycler-balance").get_text(strip=True))
+        self.assertIn("Erlösnachweis prüfen", detached.select_one("#lot-recycler-balance").get_text(strip=True))
+        self.assertNotIn("Erlösnachweis fehlt", detached.select_one("#lot-recycler-balance").get_text(strip=True))
         self.assertIsNone(detached.select_one("#lot-costs-incomplete"))
         missing_proceeds = detached.select_one("#lot-recycler-evidence").text
         self.assertIn("nicht verfügbar", missing_proceeds)

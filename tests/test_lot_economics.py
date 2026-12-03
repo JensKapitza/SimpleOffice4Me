@@ -57,6 +57,13 @@ class LotEconomicsTests(unittest.TestCase):
         self.assertIsNone(net(Eur(8500), None, Eur(3000)))
         self.assertIsNone(net(Eur(8500), Eur(5000), None))
 
+    def test_recycler_evidence_states_do_not_confuse_missing_or_review_with_zero(self):
+        state = MODEL.evidence_state
+        self.assertEqual("missing", state(None, needs_review=False))
+        self.assertEqual("review", state(None, needs_review=True))
+        self.assertEqual("review", state(Eur(123), needs_review=True))
+        self.assertEqual("confirmed", state(Eur(0), needs_review=False))
+
     def test_confirmed_net_credits_and_snapshot_labor_are_separate(self):
         report = MODEL.historical_margin(
             [

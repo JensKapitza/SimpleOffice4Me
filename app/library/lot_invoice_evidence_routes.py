@@ -11,7 +11,7 @@ from ..auth import login_required
 from ..business_document_generation import invoices
 from ..document_store import DocumentStore
 from ..lot_economics import (
-    Eur, combine_recipient_aliases, filter_invoice_recipients, invoice_comparison_by_recipient,
+    Eur, combine_recipient_aliases, evidence_state, filter_invoice_recipients, invoice_comparison_by_recipient,
     recycler_evidence_subtotal,
 )
 from .lot_cost_evidence import LotCostEvidence, RECYCLER_PROCEEDS
@@ -83,15 +83,24 @@ def _financial_values(lot_id, actor, invoice_rows=None):
     labor_open = any(row["status"] != "confirmed" for row in labor)
     cost_open = any(row["status"] != "confirmed" for row in cost_rows)
     proceeds_open = any(row["status"] != "confirmed" for row in proceeds_rows)
-    recycler_balance = recycler_evidence_subtotal(
-        proceeds_total if not proceeds_open else None, known_costs if not cost_open else None,
-        known.labor if has_labor and not labor_open else None,
+    evidence_inputs = (
+        ("Erlösnachweis", proceeds_total, proceeds_open),
+        ("Kostennachweis", known_costs, cost_open),
+        ("Zeitnachweis", known.labor if has_labor else None, labor_open),
     )
+    states = [(label, evidence_state(amount, needs_review=changed)) for label, amount, changed in evidence_inputs]
+    recycler_gaps = [
+        f"{label} fehlt" if state == "missing" else f"{label} prüfen"
+        for label, state in states if state != "confirmed"
+    ]
+    recycler_balance = recycler_evidence_subtotal(
+        proceeds_total, known_costs, known.labor,
+    ) if not recycler_gaps else None
     return dict(
         lot=lot, evidence=evidence, known=known, labor_open=labor_open,
         has_labor=has_labor, has_invoices=has_invoices, costs=cost_rows, proceeds=proceeds_rows,
         proceeds_total=proceeds_total, known_costs=known_costs, by_kind=by_kind,
-        covered_balance=covered_balance, cost_open=cost_open, recycler_balance=recycler_balance,
+        covered_balance=covered_balance, cost_open=cost_open, recycler_balance=recycler_balance, recycler_gaps=recycler_gaps,
     )
 
 
