@@ -64,7 +64,9 @@ jobs:
           wheel="$(find "$RUNNER_TEMP/intercom-wheel" -maxdepth 1 -name 'simpleoffice4me-*.whl' -print -quit)"
           test -f "$wheel"
           SO4ME_INTERCOM_TEST_WHEEL="$wheel" \
-            python -m unittest -v tests.test_intercom_server_profile.LocalReceiverTest.test_installed_wheel_starts_receiver_outside_checkout_without_test_files
+            python -m unittest -v \
+              tests.test_intercom_server_profile.LocalReceiverTest.test_installed_wheel_starts_receiver_outside_checkout_without_test_files \
+              tests.test_intercom_server_profile.LoopbackProfileTest.test_installed_launcher_serves_http_and_tls_outside_checkout
       - name: Validate policy and compilation
         run: |
           python tools/check_project_policy.py .

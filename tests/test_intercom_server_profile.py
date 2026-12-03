@@ -119,6 +119,13 @@ def request_ring(test, endpoint, address, port):
             test.assertRegex(stream.readline(96), rb"^SO1-ACK 1 [0-9a-f]{32}\n$")
 
 
+def install_local_test_wheel(root, wheel):
+    target = root / "installed"
+    subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "--no-index",
+                    "--target", str(target), str(wheel)], cwd=root, check=True, capture_output=True, timeout=30)
+    return target
+
+
 LINUX_RECEIVER = sys.platform == "linux" and os.getuid() != 0
 
 
@@ -176,9 +183,7 @@ with profile.local_receiver(profile.receiver_command(sys.argv[1])) as worker:
                 self.assertEqual((ROOT / "examples" / "intercom" / name).read_bytes(), archive.read(prefix + name))
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            target = root / "installed"
-            subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "--no-index",
-                            "--target", str(target), str(wheel)], cwd=root, check=True, capture_output=True, timeout=30)
+            target = install_local_test_wheel(root, wheel)
             address, port = free_endpoint()
             endpoint, config, _ = floor_fixture(root, address, port)
             script = """
@@ -278,6 +283,26 @@ class LoopbackProfileTest(unittest.TestCase):
 
     @unittest.skipUnless(LINUX_RECEIVER, "unprivileged Linux only")
     def test_one_launcher_serves_http_and_tls_until_sigterm(self):
+        self.check_combined_launcher(ROOT)
+
+    @unittest.skipUnless(LINUX_RECEIVER and os.environ.get("SO4ME_INTERCOM_TEST_WHEEL"),
+                         "built wheel on unprivileged Linux required")
+    def test_installed_launcher_serves_http_and_tls_outside_checkout(self):
+        wheel = Path(os.environ["SO4ME_INTERCOM_TEST_WHEEL"]).resolve()
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            self.check_combined_launcher(root, install_local_test_wheel(root, wheel))
+
+    def check_combined_launcher(self, cwd, installed=None):
+        script = NO_OFFICE
+        env = None
+        if installed is not None:
+            script = NO_OFFICE.replace("launcher.main()", """
+from pathlib import Path
+assert Path(launcher.__file__).resolve().is_relative_to(Path(sys.argv.pop(1)))
+launcher.main()
+""")
+            env = {**os.environ, "PYTHONPATH": str(installed), "PYTHONNOUSERSITE": "1"}
         # Get distinct, ephemeral ports while both reservations are held.
         with tempfile.TemporaryDirectory() as work, socket.socket() as http, socket.socket() as floor:
             http.bind(("127.0.0.1", 0))
@@ -287,9 +312,13 @@ class LoopbackProfileTest(unittest.TestCase):
             endpoint, config, _ = floor_fixture(Path(work), address, floor_port)
             http.close()
             floor.close()
-            command = [sys.executable, "-c", NO_OFFICE, "start", "--server-profile", "intercom",
-                       "--station-port", str(http_port), "--station-config", str(config)]
-            with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+            command = [sys.executable, "-c", script]
+            if installed is not None:
+                command.append(str(installed))
+            command += ["start", "--server-profile", "intercom", "--station-port", str(http_port),
+                        "--station-config", str(config)]
+            with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE) as process:
                 try:
                     request_ring(self, endpoint, address, floor_port)
                     with self.subTest("HTTP while the receiver is available"):

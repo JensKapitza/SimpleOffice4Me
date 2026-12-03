@@ -91,6 +91,11 @@ konfigurierten IP lässt den Empfänger warten. Beendet sich der Empfänger
 unerwartet, stoppt auch das Klingelprofil mit einem Fehlerstatus. So kann
 Systemd seine begrenzten Neustartversuche anwenden. Das Service-Layout wurde
 statisch geprüft, nicht auf einem Pi installiert oder beim Boot getestet.
+Die Netztests laufen ohne Audio. Für die Geräteabnahme den hörbaren Ton
+unter genau diesem Dienstkonto ohne Desktop-Anmeldung prüfen. Ein
+funktionierender USB-Ausgang ist als erstes Testgerät geeignet; den
+Raumlautsprecher anschließend separat prüfen. Ein Ton aus einem anderen
+Benutzerkonto oder eine Rufquittung beweist diesen Audioweg nicht.
 
 ## Lokal zuerst
 
