@@ -72,6 +72,53 @@ class ProfileSelectionTest(unittest.TestCase):
                 intercom_profile.station_port(value)
 
 
+def delayed_receiver_fixture(case):
+    """Simulate only the temporary missing interface; leave TLS and socket IO real."""
+    witness, release, wrapper = (case / name for name in ("address-waiting", "address-ready", "receiver-fixture.py"))
+    wrapper.write_text("""
+import errno
+from pathlib import Path
+import sys
+
+runner = Path(sys.argv.pop(1))
+waiting = Path(sys.argv.pop(1))
+release = Path(sys.argv.pop(1))
+sys.path.insert(0, str(runner.parent))
+import run_station
+
+normal_listener = run_station.open_listener
+
+def wait_for_address(address, port):
+    if not release.is_file():
+        waiting.touch()
+        raise OSError(errno.EADDRNOTAVAIL, "simulated address not available")
+    return normal_listener(address, port)
+
+run_station.open_listener = wait_for_address
+sys.exit(run_station.main())
+""")
+    return wrapper, witness, release
+
+
+def expect_console_status(test, address, port, process, expected, *, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and process.poll() is None:
+        connection = HTTPConnection(address, port, timeout=1)
+        try:
+            connection.request("GET", "/")
+            reply = connection.getresponse()
+            body = reply.read()
+            test.assertEqual((200, "no-store"), (reply.status, reply.getheader("Cache-Control")))
+            if expected in body:
+                return
+        except ConnectionRefusedError:
+            pass
+        finally:
+            connection.close()
+        time.sleep(0.05)
+    test.fail("station console did not show the expected receiver status")
+
+
 def free_endpoint():
     with socket.socket() as reserve:
         reserve.bind(("127.0.0.1", 0))
@@ -381,6 +428,61 @@ launcher.main()
                             self.assertEqual(404, connection.getresponse().status)
                         finally:
                             connection.close()
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                    try:
+                        _, errors = process.communicate(timeout=12)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.communicate(timeout=3)
+                        raise
+                self.assertEqual(0, process.returncode, errors.decode())
+            for port in (http_port, floor_port):
+                with self.subTest(port=port), self.assertRaises(ConnectionRefusedError):
+                    socket.create_connection((address, port), timeout=1)
+
+
+    @unittest.skipUnless(LINUX_RECEIVER, "unprivileged Linux only")
+    def test_one_launcher_waits_for_configured_address_then_accepts_fresh_ring(self):
+        startup = NO_OFFICE.replace("launcher.main()", """
+from tools import intercom_profile
+fixture = sys.argv[1:4]
+del sys.argv[1:4]
+original = intercom_profile.receiver_command
+def defer(config):
+    python, flag, runner, *args = original(config)
+    wrapper, waiting, release = fixture
+    return [python, flag, wrapper, runner, waiting, release, *args]
+intercom_profile.receiver_command = defer
+launcher.main()
+""")
+        with tempfile.TemporaryDirectory() as work, socket.socket() as http, socket.socket() as floor:
+            root = Path(work)
+            wrapper, waiting, release = delayed_receiver_fixture(root)
+            http.bind(("127.0.0.1", 0))
+            floor.bind(("127.0.0.1", 0))
+            address, http_port = http.getsockname()
+            _, floor_port = floor.getsockname()
+            endpoint, config, rooms = floor_fixture(root, address, floor_port)
+            http.close()
+            floor.close()
+            command = [sys.executable, "-c", startup, str(wrapper), str(waiting), str(release),
+                       "start", "--server-profile", "intercom", "--station-port", str(http_port),
+                       "--station-config", str(config)]
+            with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+                try:
+                    deadline = time.monotonic() + 8
+                    while not waiting.is_file() and time.monotonic() < deadline and process.poll() is None:
+                        time.sleep(0.05)
+                    self.assertTrue(waiting.is_file(), "fixture did not reach EADDRNOTAVAIL")
+                    expect_console_status(self, address, http_port, process, b"wartet auf die lokale Adresse")
+                    with self.assertRaises(ConnectionRefusedError):
+                        socket.create_connection((address, floor_port), timeout=1)
+                    self.assertEqual([], list(rooms.iterdir()))
+                    release.touch()
+                    expect_console_status(self, address, http_port, process, "Rufempfänger bereit.".encode())
+                    request_ring(self, endpoint, address, floor_port)
                 finally:
                     if process.poll() is None:
                         process.terminate()
