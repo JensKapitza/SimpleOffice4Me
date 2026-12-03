@@ -1,0 +1,69 @@
+# SimpleOffice4Me-Serverprofil „Klingelstation“
+
+**Stand: Entwurf.** Der vorhandene Klingel-Prüfstand in
+[examples/intercom](../examples/intercom/STANDALONE.md) ist kein
+installiertes Serverprofil. Mesh, Gegensprechen, Synchronisierung und
+Geräteabnahme sind noch offen.
+
+## Ein Produkt, zwei Betriebsarten
+
+- **Vollserver:** bisheriger Start und unveränderter Funktionsumfang.
+- **Klingelstation:** gleiches Projekt, dieselbe Distribution und gemeinsame
+  UI-Bausteine. Der Pi kann allein betrieben oder als eingeschränkter Peer
+  mit einem Vollserver verbunden werden. Auf dem Display startet die
+  einfache Klingeloberfläche statt des Office-Dashboards.
+
+Die Auswahl erfolgt lokal vor dem Serverstart, nicht durch einen
+Browserparameter, einen Peer oder ein eingehendes Klingelereignis. Die
+Klingelstation lädt Rechnungen, Banking, Mail, Dateiablage und andere
+nicht benötigte Funktionen nicht. Eine versteckte Navigation genügt nicht:
+Diese Module bekommen weder Routen noch Hintergrundarbeit, und ihre
+Office-Daten werden nicht geladen. Der Klingelbetrieb erhält ein eigenes
+lokales Zustandsverzeichnis; Profilwechsel importiert keine Daten.
+
+## Lokal zuerst
+
+Die direkte Zustellung und der lokale Ton bleiben auch ohne Internet,
+Föderationspartner oder laufende Office-Weboberfläche nutzbar, sofern
+zwischen den gekoppelten Stationen ein lokaler Netzpfad besteht. Dafür
+bleibt der bereits getestete Tür-/Etagen-Kern erhalten. Nach
+Wiederverbindung erzeugt ein alter Ruf keinen neuen Ton.
+
+Das optionale Mesh ist Transport. Eine bereits vorhandene Etagenstation
+kann weiterleiten, aber Weiterleitung erteilt keine Rollen und macht
+Rufe oder Medien nicht lesbar. Einrichtungsfreigabe und laufender
+Netzpfad sind getrennt. Ob das vorhandene Pi-WLAN tatsächlich geeignet
+ist, ist am konkreten Board und Debian-Image zu prüfen.
+
+## Optionale Föderation und Kamera
+
+Die Station meldet nur ausdrücklich implementierte Klingelfähigkeiten
+über die vorhandene Föderationsidentität, keine Office-Fähigkeiten.
+Erst Kopplung und ausdrückliche Freigabe erlauben klar definierte
+Klingelereignisse oder freigegebene Einstellungen. Veraltete Signale
+dürfen beim Aufholen niemals Aktionen auslösen. Keine automatische
+Weiterleitung durch bloße Mitgliedschaft im Funknetz. Etagenprotokolle,
+Fotos, Geräteschlüssel, WLAN-Zugangsdaten und Kamerazugangsdaten sind
+kein Teil des Grundabgleichs. Die Admin-Konfiguration erhält keinen
+Leseschlüssel einer Etage. ONVIF-Kameras bleiben optional.
+
+## Erste Abnahme im selben Projekt
+
+1. Einen kleinen Startpfad für das Klingelprofil **vor** der
+   Modulregistrierung bereitstellen. Das aktuelle `app/__init__.py`
+   registriert die Office-Blueprints direkt. Deshalb darf der Startpfad
+   nicht erst den vollständigen Flask-Server importieren und dann nur
+   Links oder einzelne URLs ausblenden.
+2. Gemeinsame, dafür isoliert ladbare App-Bausteine für Anmeldung,
+   lokale Konfiguration und die einfache Startansicht einsetzen.
+   Anmeldung und Rollenprüfung beibehalten. Direktzugriff auf
+   Rechnungen und mehrere weitere Office-Endpunkte muss scheitern.
+   Vollserver separat unverändert prüfen.
+3. Den vorhandenen Klingelpfad mit zwei lokalen Prozessen testen.
+   Vollserver und Internet sind aus. Ein Netzausfall lässt den alten Ruf
+   nicht nachträglich klingeln. Standalone-Start ohne ONVIF oder
+   eingerichtete Föderation ist Pflicht.
+4. Erst danach zwei ausdrücklich gekoppelte Instanzen auf eine eng
+   begrenzte Klingel-Ereignisfreigabe prüfen, inklusive Widerruf, Ablauf,
+   Wiederholung und getrennter Etagen. Mesh-Hardwaretest separat mit
+   vorhandenen Etagenstationen, nicht als Ersatz für die App-Tests.
