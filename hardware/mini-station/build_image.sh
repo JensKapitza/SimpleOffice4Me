@@ -100,6 +100,12 @@ if [[ $wifi_client == 1 ]]; then
   bash "$here/add_image_wifi_client.sh" "$work/root"
   sudo install -D -m 0644 "$here/prepare_wifi_client.py" \
     "$work/root/usr/lib/simpleoffice-scanstation/prepare_wifi_client.py"
+  # Validate the installed CLI in the actual native image, with no network.
+  sudo timeout 20s unshare --net chroot "$work/root" /usr/bin/python3 -I \
+    /usr/lib/simpleoffice-scanstation/prepare_wifi_client.py /tmp/simpleoffice-test.network --dhcp-interface wlan0
+  sudo grep -Fx 'UseGateway=no' "$work/root/tmp/simpleoffice-test.network"
+  sudo grep -Fx 'Name=wlan0' "$work/root/tmp/simpleoffice-test.network"
+  sudo rm -- "$work/root/tmp/simpleoffice-test.network"
 fi
 
 python3 "$here/stage_overlay.py" "$work/overlay" --image-profile "$profile"

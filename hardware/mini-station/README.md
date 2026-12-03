@@ -355,3 +355,18 @@ python3 -I /usr/lib/simpleoffice-scanstation/prepare_wifi_client.py "$HOME/wlan-
 Der Befehl erzeugt nur die Datei. Er aktiviert keinen Dienst, ändert
 keine Netzkonfiguration und verbindet den Pi nicht. WPA3-only und
 eine automatische Einrichtung über das Web sind noch nicht angebunden.
+
+Für einen isolierten Test-AP kann derselbe Assistent separat eine
+systemd-networkd-Datei für genau eine WLAN-Schnittstelle erzeugen:
+
+```sh
+python3 -I /usr/lib/simpleoffice-scanstation/prepare_wifi_client.py "$HOME/wlan-test.network" --dhcp-interface wlan0
+```
+
+Die Datei fordert nur eine IPv4-Adresse an. Über DHCP gelieferte
+Standardroute, statische Routen, DNS und NTP werden nicht übernommen.
+Auch sie wird nur vorbereitet, nicht aktiviert. Auf einer separaten
+Teststation muss der Administrator das passende WLAN-Interface prüfen
+und beide Dateien ausdrücklich installieren bzw. aktivieren. Vor
+Aktivierung vorhandene Netzwerkprofile beachten; die Standard-Images
+und andere Schnittstellen werden nicht geändert.

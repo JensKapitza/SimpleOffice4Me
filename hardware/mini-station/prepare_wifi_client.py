@@ -4,6 +4,7 @@ from getpass import GetPassWarning, getpass
 import hashlib
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import warnings
@@ -18,6 +19,18 @@ def render(ssid, passphrase):
     # WPA2-Personal derives a 256-bit PSK with PBKDF2-HMAC-SHA1 (4096 rounds).
     psk = hashlib.pbkdf2_hmac("sha1", passphrase.encode("ascii"), name, 4096, dklen=32).hex()
     return f"network={{\n    ssid={name.hex()}\n    proto=RSN\n    key_mgmt=WPA-PSK\n    psk={psk}\n}}\n"
+
+
+def dhcp_network(interface):
+    """Match one exact WLAN interface and don't accept a default route or DNS."""
+    if not re.fullmatch(r"wl[a-zA-Z0-9_]{1,13}", interface):
+        raise ValueError("Einen konkreten WLAN-Interfacenamen wie wlan0 wählen.")
+    return (
+        f"[Match]\nName={interface}\nType=wlan\n\n"
+        "[Network]\nDHCP=ipv4\nIPv6AcceptRA=no\n\n"
+        "[DHCPv4]\nUseDNS=no\nUseRoutes=no\nUseGateway=no\nUseNTP=no\n"
+        "UseHostname=no\nSendHostname=no\n"
+    )
 
 
 def write_new(path, contents):
@@ -37,7 +50,15 @@ def write_new(path, contents):
 def main():
     parser = ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("output", type=Path, help="noch nicht vorhandene private Datei")
+    parser.add_argument("--dhcp-interface", metavar="WLAN", help="nur separate lokale DHCP-Konfiguration vorbereiten")
     args = parser.parse_args()
+    if args.dhcp_interface is not None:
+        try:
+            write_new(args.output, dhcp_network(args.dhcp_interface))
+        except (ValueError, OSError):
+            parser.exit(2, "DHCP-Datei nicht erstellt. WLAN-Interfacename und neues Dateiziel prüfen.\n")
+        print("Lokale DHCP-Datei vorbereitet. Keine Verbindung gestartet.")
+        return
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         parser.exit(2, "WLAN-Profil nur an einem lokalen Terminal vorbereiten.\n")
     try:

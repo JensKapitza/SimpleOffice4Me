@@ -4,7 +4,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from prepare_wifi_client import render, write_new
+from prepare_wifi_client import dhcp_network, render, write_new
 
 
 class WifiClientPreparationTest(unittest.TestCase):
@@ -35,6 +35,26 @@ class WifiClientPreparationTest(unittest.TestCase):
                     write_new(path, "replacement")
             self.assertEqual(payload, profile.read_text())
             self.assertEqual({profile, link}, set(folder.iterdir()))
+
+    def test_dhcp_file_matches_one_wlan_and_ignores_gateway_and_dns(self):
+        for value in ("eth0", "wl*", "wl0 wl1", "wl0\nUseRoutes=yes", "wl" + "x" * 14):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                dhcp_network(value)
+        script = Path(__file__).with_name("prepare_wifi_client.py").resolve()
+        with TemporaryDirectory() as work:
+            target = Path(work) / "test.network"
+            command = [sys.executable, "-I", str(script), str(target), "--dhcp-interface", "wlan0"]
+            first = subprocess.run(command, input="", capture_output=True, text=True, timeout=5)
+            self.assertEqual(0, first.returncode, first.stderr)
+            contents = target.read_text()
+            self.assertEqual(dhcp_network("wlan0"), contents)
+            self.assertIn("[Match]\nName=wlan0\nType=wlan", contents)
+            for setting in ("DHCP=ipv4", "IPv6AcceptRA=no", "UseDNS=no", "UseRoutes=no", "UseGateway=no"):
+                self.assertIn(setting + "\n", contents)
+            self.assertEqual({target}, set(Path(work).iterdir()))
+            second = subprocess.run(command, input="", capture_output=True, text=True, timeout=5)
+            self.assertEqual(2, second.returncode)
+            self.assertEqual(contents, target.read_text())
 
     def test_cli_will_not_read_credentials_from_a_pipe(self):
         script = Path(__file__).with_name("prepare_wifi_client.py").resolve()
