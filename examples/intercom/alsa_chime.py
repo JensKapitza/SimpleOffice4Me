@@ -39,10 +39,12 @@ def _load_tone(path):
 
 
 class AlsaChime:
-    def __init__(self, pcm, path):
+    def __init__(self, pcm, path, *, report=None):
         if not isinstance(pcm, str) or _PCM.fullmatch(pcm) is None:
             raise ValueError("Choose an explicit hardware ALSA PCM")
         channels, sample_format, rate, self._samples = _load_tone(path)
+        self._report = report
+        self._unavailable = False
         # No shell, PATH search, peer-provided parameters or implicit device fallback.
         self._command = (
             _APLAY, "--quiet", "--nonblock", f"--device={pcm}", "--file-type=raw",
@@ -56,7 +58,15 @@ class AlsaChime:
                 stderr=subprocess.DEVNULL, check=True, timeout=_MAX_SECONDS + 1,
             )
         except (OSError, subprocess.SubprocessError):
+            if not self._unavailable:
+                self._unavailable = True
+                if self._report is not None:
+                    self._report(False)
             raise OSError("Configured ALSA output is not available") from None
+        if self._unavailable:
+            self._unavailable = False
+            if self._report is not None:
+                self._report(True)
 
 
 def main():

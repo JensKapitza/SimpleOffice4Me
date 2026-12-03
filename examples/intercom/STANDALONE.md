@@ -48,6 +48,11 @@ oder blockierter Ausgang macht nur den Ton unverfügbar: Der Ruf bleibt
 quittiert. Der Wiedergabeprozess wird nach vier Sekunden abgebrochen, ohne
 dass spätere Töne nachlaufen.
 
+Beim ersten fehlgeschlagenen Abspielen meldet der Etagenprozess
+„Klingelton: lokale Ausgabe nicht verfügbar. ALSA-Gerät prüfen.“ auf stderr
+(bei systemd im Journal). Wiederholte Fehler erzeugen keine weiteren Meldungen,
+bis ein neuer Ton vom Adapter erfolgreich abgespielt wurde. Der Ruf bleibt
+quittiert. Die Meldungen enthalten keine Gerätekennungen, Pfade oder Rufdaten.
 Die Tests führen ein synthetisches Ersatzprogramm aus. Ein hörbarer
 Kaltstarttest mit USB-Audio am Pi, Dienststart und Gegensprechen stehen aus.
 

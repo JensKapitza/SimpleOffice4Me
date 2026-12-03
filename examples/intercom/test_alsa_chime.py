@@ -73,6 +73,24 @@ class AlsaChimeTest(unittest.TestCase):
                 self.assertTrue(result.receipt.created)
                 self.assertEqual("unavailable", result.tone_job.result(timeout=2))
 
+    def test_audio_report_changes_state_without_affecting_receipts(self):
+        reports = []
+        adapter = AlsaChime("plughw:CARD=USB,DEV=0", self.wav, report=reports.append)
+        receiver = StandaloneChime(RingLedger(self.root / "diagnostics.db"), adapter)
+        self.addCleanup(receiver.close)
+        binding = ButtonBinding("door", Scope("house", "floor"), ("front",), "front", 1)
+        states = ("unavailable", "unavailable", "played-by-adapter", "played-by-adapter", "unavailable")
+        for counter, state in enumerate(states, 1):
+            if counter == 3:
+                self.executable("import sys; sys.stdin.buffer.read()")
+            if counter == 5:
+                self.player.unlink()
+            result = receiver.receive(binding, "door", counter, counter)
+            self.assertTrue(result.receipt.created)
+            self.assertEqual(state, result.tone_job.result(timeout=2))
+            self.assertEqual("already-accepted", receiver.receive(binding, "door", counter, counter).tone)
+        self.assertEqual([False, True, False], reports)
+
     def test_invalid_device_and_local_file_are_rejected(self):
         for pcm in ("default", "--help", "hw:USB,0 extra", "hw:2,0\n"):
             with self.subTest(pcm=pcm), self.assertRaises(ValueError):

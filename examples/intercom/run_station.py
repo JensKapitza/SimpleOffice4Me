@@ -74,6 +74,14 @@ def serve(listener, context, receiver, stopped):
                 continue
 
 
+def report_audio(available):
+    message = (
+        "Klingelton: lokale Ausgabe wieder verfügbar."
+        if available else "Klingelton: lokale Ausgabe nicht verfügbar. ALSA-Gerät prüfen."
+    )
+    print(message, file=sys.stderr, flush=True)
+
+
 def main():
     parser = ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--bind", default="127.0.0.1")
@@ -104,7 +112,7 @@ def main():
             raise ValueError("invalid door configuration")
         encode_press(1, args.input)  # Same input constraints as the wire codec.
         context = server_context(args.ca, args.cert, args.key)
-        audio = None if args.without_audio else AlsaChime(args.pcm, args.wav)
+        audio = None if args.without_audio else AlsaChime(args.pcm, args.wav, report=report_audio)
         with open_listener(args.bind, args.port) as listener:
             chime = StandaloneChime(RingLedger(state / "ring-ledger.sqlite3"), audio)
             try:
