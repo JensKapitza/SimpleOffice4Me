@@ -63,6 +63,24 @@ class InventoryWorkHubTests(PublicHttpTestCase):
         self.assertIn(f'href="{OBJECTS}/{item["object_id"]}"', html)
         self.assertEqual(302, app.test_client().get(OBJECTS, query_string=params).status_code)
 
+    def test_inventory_row_stock_distinguishes_recorded_zero_from_a_single_item(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        store.create({"name": "Leerer Schraubenkasten", "type": "consumable", "quantity": "0", "unit": "Stück"}, "owner")
+        store.create({"name": "Kupfervorrat", "type": "consumable", "quantity": "2.5", "unit": "kg"}, "owner")
+        store.create({"name": "Einzelnes Gerät", "type": "Gerät"}, "owner")
+        store.create({"name": "Softwareplan", "type": "Software", "quantity": "4", "unit": "Seats"}, "owner")
+        markup = self.client.get(OBJECTS, query_string={"view": "table"}).get_data(as_text=True)
+        for name, quantity in (("Leerer Schraubenkasten", "0 Stück"), ("Kupfervorrat", "2.5 kg")):
+            row = markup.split(f"<summary>{name}</summary>", 1)[1].split("</tr>", 1)[0]
+            self.assertIn('data-record-field="bulk-stock"', row)
+            self.assertIn(f"<strong>{quantity}</strong>", row)
+            self.assertNotIn("data-copies-url", row)
+        single = markup.split("<summary>Einzelnes Gerät</summary>", 1)[1].split("</tr>", 1)[0]
+        self.assertNotIn('data-record-field="bulk-stock"', single)
+        self.assertIn("data-copies-url", single)
+        software = self.client.get(OBJECTS, query_string={"view": "table", "asset": "software"}).get_data(as_text=True)
+        self.assertNotIn("bulk-stock", software)
+
     def test_location_filter_uses_the_entire_path_without_matching_a_shared_prefix(self):
         store = ObjectStore(app.config["DOCUMENT_ROOT"])
         shared = ("Werkstatt " + "A" * 52 + " / Regal " + "B" * 51 + " / Kiste")

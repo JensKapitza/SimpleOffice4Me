@@ -11,7 +11,10 @@
   ('identifier', 'Identifier' if en else 'Kennung'), ('description', 'Description' if en else 'Beschreibung'),
   ('tags', 'Tags'), ('custom-property', 'Selected own property' if en else 'Gewählte eigene Eigenschaft')
 ] %}
-{% if not software_view %}{% set fields = fields + [('copies', 'Copies and photos' if en else 'Exemplare und Fotos')] %}{% endif %}
+{% if not software_view %}{% set fields = fields + [
+  ('bulk-stock', 'Recorded stock' if en else 'Gebuchter Bestand'),
+  ('copies', 'Copies and photos' if en else 'Exemplare und Fotos')
+] %}{% endif %}
 {{ record_fields(fields, en, added=('custom-property', 'copies')) }}
 <form aria-label="{{ 'Filter object table' if en else 'Objekttabelle filtern' }}" method="get" class="border rounded p-3 mb-3">
   <input type="hidden" name="view" value="table">
@@ -87,6 +90,12 @@
           {% if item.table_property_source == 'manual' %}{{ 'Manual override' if en else 'Manuell überschrieben' }}
           {% else %}{{ 'Stored value' if en else 'Gespeicherter Wert' }}{% endif %}
         </span>
+      </p>
+      {% endif %}
+      {% if not software_view and item.quantity %}
+      <p class="mb-1" data-record-field="bulk-stock">
+        {{ 'Recorded stock' if en else 'Gebuchter Bestand' }}:
+        <strong>{{ item.quantity }}{% if item.unit %} {{ item.unit }}{% endif %}</strong>
       </p>
       {% endif %}
       {% if not software_view and not item.quantity %}
