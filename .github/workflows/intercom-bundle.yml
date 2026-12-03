@@ -4,6 +4,13 @@ on:
   pull_request:
     paths:
       - 'examples/intercom/**'
+      - 'packaging/Dockerfile.intercom-arm-smoke'
+      - 'tools/intercom_profile.py'
+      - 'tools/launcher.py'
+      - 'tests/test_intercom_server_profile.py'
+      - 'setup.py'
+      - 'pyproject.toml'
+      - 'MANIFEST.in'
       - '.github/workflows/intercom-bundle.yml'
       - 'LICENSE'
   workflow_dispatch:
@@ -45,3 +52,27 @@ jobs:
           path: ${{ runner.temp }}/intercom/
           if-no-files-found: error
           retention-days: 7
+
+  debian-arm64:
+    name: Installed station profile on Debian 13 ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build disposable Debian ARM64 test environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          docker pull --platform linux/arm64 docker.io/library/debian:13-slim
+          docker image inspect docker.io/library/debian:13-slim --format '{{json .RepoDigests}}'
+          git archive --format=tar HEAD | docker build --platform linux/arm64 \
+            -f packaging/Dockerfile.intercom-arm-smoke -t simpleoffice-intercom-arm-smoke -
+      - name: Start the installed profile with local HTTP and mTLS only
+        shell: bash
+        run: |
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            simpleoffice-intercom-arm-smoke

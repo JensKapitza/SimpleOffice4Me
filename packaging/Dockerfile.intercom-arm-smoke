@@ -1,0 +1,16 @@
+# Disposable test environment, not a station image or an artifact to flash.
+FROM debian:13-slim
+RUN test "$(dpkg --print-architecture)" = arm64 \
+    && grep -Fx 'VERSION_CODENAME=trixie' /etc/os-release \
+    && apt-get update -o APT::Update::Error-Mode=any \
+    && apt-get install -y --no-install-recommends ca-certificates openssl python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/intercom-test-venv \
+    && /opt/intercom-test-venv/bin/python -c 'import sys; assert sys.version_info[:2] == (3, 13); print(sys.version)'
+WORKDIR /opt/intercom-source
+COPY . .
+RUN /opt/intercom-test-venv/bin/python -m pip wheel --no-deps --wheel-dir /opt/intercom-wheel . \
+    && /opt/intercom-test-venv/bin/python -m pip install /opt/intercom-wheel/simpleoffice4me-*.whl
+ENV PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
+USER 10001:10001
+CMD ["sh", "-ec", "set -- /opt/intercom-wheel/simpleoffice4me-*.whl; test \"$#\" -eq 1; test -f \"$1\"; SO4ME_INTERCOM_TEST_WHEEL=\"$1\" exec /opt/intercom-test-venv/bin/python -m unittest -v tests.test_intercom_server_profile.LoopbackProfileTest.test_installed_launcher_serves_http_and_tls_outside_checkout"]
