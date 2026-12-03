@@ -302,8 +302,13 @@ Eine angezeigte Fähigkeit ersetzt keinen Test
 von Kaskade, Kopplung, Wiederverbindung oder Videoübertragung.
 
 Die Build-Downloads führen zusätzlich `wifi-packages.json` mit. Dort stehen
-ausschließlich die installierten Paketversionen von `iw`,
-`firmware-brcm80211` und `raspi-firmware` im Abbild (`null` für nicht
-installiert). `sha256sum --check --strict SHA256SUMS` prüft auch diese Datei.
-Eine Paketversion sagt nicht, welche Funkfirmware auf einer bestimmten
-Platine geladen wird. Für die WLAN-Abnahme beides getrennt notieren.
+die installierten Versionen von `iw`, `firmware-brcm80211`,
+`raspi-firmware`, `network-manager`, `wpasupplicant`, `iwd` und `hostapd`
+im Debian-Abbild (`null` für nicht installiert). So lässt sich schon vor
+dem Flashen unterscheiden, welche Client- und Hotspot-Komponenten
+enthalten sind. Vorherige Berichte enthielten nur Werkzeug und Firmware.
+`sha256sum --check --strict SHA256SUMS` prüft auch diese Datei.
+Der Bericht liest nur Paketmetadaten, installiert nichts und weist
+keinen aktiven Dienst nach. Für einen WPA2/WPA3-Test am Pi weiter das
+Board, den gestarteten Kernel und die tatsächlich geladene Funkfirmware
+getrennt erfassen.

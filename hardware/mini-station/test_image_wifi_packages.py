@@ -14,9 +14,13 @@ class ImageWifiPackageTests(unittest.TestCase):
                    "Description: private-fixture\n\n"
                    "Package: iw\nStatus: hold ok installed\nVersion: 6.9-1\n\n"
                    "Package: firmware-brcm80211\nStatus: deinstall ok config-files\nVersion: 123\n\n"
-                   "Package: raspi-firmware\nStatus: install ok installed\nVersion: 1:2026+ds-1~example\n")
+                   "Package: raspi-firmware\nStatus: install ok installed\nVersion: 1:2026+ds-1~example\n\n"
+                   "Package: network-manager\nStatus: install ok installed\nVersion: 1.52.1-1\n\n"
+                   "Package: wpasupplicant\nStatus: install ok installed\nVersion: 2:2.10-24\n\n"
+                   "Package: iwd\nStatus: deinstall ok config-files\nVersion: 3.8-1\n")
         expected = {"schema": 1, "source": "image-dpkg-status", "packages": {
             "iw": "6.9-1", "firmware-brcm80211": None, "raspi-firmware": "1:2026+ds-1~example",
+            "hostapd": None, "iwd": None, "network-manager": "1.52.1-1", "wpasupplicant": "2:2.10-24",
         }}
         self.assertEqual(expected, inventory(fixture))
         script = Path(__file__).resolve().with_name("image_wifi_packages.py")

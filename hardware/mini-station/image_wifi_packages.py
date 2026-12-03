@@ -3,7 +3,9 @@ import json
 import re
 import sys
 
-PACKAGES = ("firmware-brcm80211", "iw", "raspi-firmware")
+PACKAGES = (
+    "firmware-brcm80211", "hostapd", "iw", "iwd", "network-manager", "raspi-firmware", "wpasupplicant",
+)
 _MAX = 8 * 1024 * 1024
 _VERSION = re.compile(r"[0-9A-Za-z.+:~\-]{1,160}")
 
