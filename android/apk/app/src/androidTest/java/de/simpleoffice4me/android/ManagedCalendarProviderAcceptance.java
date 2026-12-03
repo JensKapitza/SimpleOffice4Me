@@ -9,6 +9,8 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.CancellationSignal;
+import android.os.OperationCanceledException;
 import android.os.SystemClock;
 import android.provider.CalendarContract;
 import android.provider.CalendarContract.Calendars;
@@ -84,6 +86,71 @@ final class ManagedCalendarProviderAcceptance {
         }
         verifyBirthdaySourceIdentity(context, resolver, account, local);
         verifyDistinctCalendarLabels(context, resolver, account, local);
+        verifyImportRead(resolver, local);
+    }
+
+    private static void verifyImportRead(ContentResolver resolver, LocalFixture local) {
+        AndroidCalendarImportProvider importer = new AndroidCalendarImportProvider(resolver);
+        CancellationSignal signal = new CancellationSignal();
+        List<AndroidCalendarImportProvider.Source> visible = importer.sources(signal);
+        require(visible.size() == 1 && visible.get(0).id() == local.calendarId(),
+                "The Android import source picker exposed a managed calendar or missed the local calendar");
+        var selected = visible.get(0);
+        verifyLocalFixture(resolver, local, "before import reads");
+        long allDay = importFixture(resolver, local.calendarId(), "DST all day", "2027-03-28T00:00:00Z",
+                "2027-03-29T00:00:00Z", true, false);
+        importFixture(resolver, local.calendarId(), "Do not flatten", "2027-03-28T12:00:00Z", null, false, true);
+        for (int i = 0; i < 25; i++) {
+            importFixture(resolver, local.calendarId(), LOCAL_TITLE, "2027-03-29T12:30:00Z",
+                    "2027-03-29T13:30:00Z", false, false);
+        }
+        long start = ms("2027-03-20T00:00:00Z"), end = ms("2027-03-30T00:00:00Z");
+        var first = importer.read(selected, 0, start, end, signal);
+        require(first.rows().size() == 25 && first.more() && first.skipped() == 1,
+                "Import first page or series exclusion is wrong");
+        var timed = first.rows().get(0);
+        require(timed.id().equals(Long.toString(local.eventId())) && timed.start().equals(LOCAL_START)
+                && timed.end().equals(LOCAL_END) && !timed.allDay(), "Timed event changed during import projection");
+        var wholeDay = first.rows().get(1);
+        require(wholeDay.id().equals(Long.toString(allDay)) && wholeDay.allDay()
+                && wholeDay.start().equals("2027-03-28") && wholeDay.end().equals("2027-03-29"),
+                "Import did not retain the UTC exclusive all-day boundary across DST");
+        var remaining = importer.read(selected, first.after(), start, end, signal);
+        require(remaining.rows().size() == 2 && !remaining.more() && remaining.skipped() == 0,
+                "Import pagination lost or duplicated rows");
+        require(!remaining.rows().get(0).id().equals(remaining.rows().get(1).id())
+                        && remaining.rows().get(1).title().equals(timed.title()),
+                "Equal device event titles lost provider identity");
+        require(first.equals(importer.read(selected, 0, start, end, signal)),
+                "Import preview changed source rows or identities");
+        signal.cancel();
+        try {
+            importer.read(selected, 0, start, end, signal);
+            throw new AssertionError("Cancelled Android provider read continued");
+        } catch (OperationCanceledException expected) {
+            // Expected: no Android provider rows leave the cancelled read.
+        }
+        verifyLocalFixture(resolver, local, "after import reads");
+    }
+
+    private static long importFixture(ContentResolver resolver, long id, String title, String start,
+                                      String end, boolean allDay, boolean recurring) {
+        ContentValues row = new ContentValues();
+        row.put(Events.CALENDAR_ID, id);
+        row.put(Events.TITLE, title);
+        row.put(Events.DTSTART, ms(start));
+        row.put(Events.EVENT_TIMEZONE, allDay ? "UTC" : ZONE);
+        row.put(Events.ALL_DAY, allDay ? 1 : 0);
+        row.put(Events.STATUS, Events.STATUS_CONFIRMED);
+        if (recurring) {
+            row.put(Events.RRULE, "FREQ=WEEKLY;COUNT=2");
+            row.put(Events.DURATION, "PT3600S");
+        } else {
+            row.put(Events.DTEND, ms(end));
+        }
+        Uri inserted = resolver.insert(Events.CONTENT_URI, row);
+        require(inserted != null && ContentUris.parseId(inserted) > 0, "Could not seed the calendar import fixture");
+        return ContentUris.parseId(inserted);
     }
 
     private static void verifyDistinctCalendarLabels(Context context, ContentResolver resolver,
