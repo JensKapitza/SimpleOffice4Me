@@ -56,7 +56,12 @@ def physical_copy_presence():
                 except ValueError:
                     titles[object_id] = object_id
             row["title"] = titles[object_id]
+        location_ids = {row["expected_location_id"] for row in pending}
+        location_ids.update(row["location_id"] for row in history)
+        if result and result["status"] == "wrong_box":
+            location_ids.add(result["expected_location_id"])
+        paths = {key: library.location_path(key, locations=locations) for key in location_ids}
         reply = make_response(render_template("library/presence.html", result=result, pending=pending,
-                                             history=history, locations=locations))
+                                             history=history, location_paths=paths))
     reply.headers["Cache-Control"] = "no-store"
     return reply, code

@@ -1,5 +1,7 @@
 """Two physical copies share an ISBN, not a return reminder."""
 
+from bs4 import BeautifulSoup
+
 from app import app
 from app.library.store import LibraryStore
 from app.object_store import ObjectStore
@@ -82,6 +84,33 @@ class LibraryPresenceHttpTests(PublicHttpTestCase):
         self.assertEqual("already_returned", observe("return", "NEW-ALIAS", movement).json["result"]["status"])
         self.assertEqual([], library.pending_presence())
         self.assertEqual(1, sum(row["kind"] == "physical_copy_returned" for row in library._read()["events"]))
+
+    def test_wrong_box_and_reminder_show_the_full_path_for_identical_box_names(self):
+        root = app.config["DOCUMENT_ROOT"]
+        library = LibraryStore(root)
+        rooms = [library.create_location(name, "owner")["location_id"] for name in ("Keller", "Dachboden")]
+        boxes = [library.create_location("Kiste 3", "owner", parent_id=room, code=code)
+                 for room, code in zip(rooms, ("LEFT-BOX", "RIGHT-BOX"), strict=True)]
+        copy = ObjectStore(root).create({"name": "Buch", "type": "book", "identifier": ISBN}, "owner")
+        library.assign(copy["object_id"], boxes[0]["location_id"], "owner")
+        common = {"object_id": copy["object_id"], "box_code": "LEFT-BOX"}
+        headers = self._csrf_headers(self.client, PRESENCE)
+        taken = self.client.post(PRESENCE, headers=headers, json={**common, "action": "take"})
+        movement_id = taken.json["result"]["movement_id"]
+        before = library._read()
+        wrong = self.client.post(PRESENCE, headers=headers, data={
+            **common, "action": "return", "movement_id": movement_id, "box_code": "RIGHT-BOX"})
+        self.assertEqual(409, wrong.status_code)
+        page = BeautifulSoup(wrong.data, "html.parser")
+        self.assertEqual("Keller / Kiste 3", page.select_one('[role="alert"] strong').get_text(strip=True))
+        self.assertIn("Keller / Kiste 3", page.select_one('input[name="movement_id"]').find_parent("form").text)
+        self.assertIn("Keller / Kiste 3", page.select_one("ol.list-group").text)
+        self.assertNotIn("Dachboden / Kiste 3", page.get_text())
+        self.assertEqual(before, library._read())
+        correct = self.client.post(PRESENCE, headers=headers, data={
+            **common, "action": "return", "movement_id": movement_id})
+        self.assertEqual(200, correct.status_code)
+        self.assertEqual([], library.pending_presence())
 
     def test_requires_admin_and_csrf(self):
         self.assertEqual(302, app.test_client().get(PRESENCE).status_code)
