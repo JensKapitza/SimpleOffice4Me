@@ -10,7 +10,10 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from ..auth import login_required
 from ..business_document_generation import invoices
 from ..document_store import DocumentStore
-from ..lot_economics import Eur, combine_recipient_aliases, filter_invoice_recipients, invoice_comparison_by_recipient
+from ..lot_economics import (
+    Eur, combine_recipient_aliases, filter_invoice_recipients, invoice_comparison_by_recipient,
+    recycler_evidence_subtotal,
+)
 from .lot_cost_evidence import LotCostEvidence, RECYCLER_PROCEEDS
 from .lot_economics_routes import _amount
 from .lot_invoice_evidence import lot_invoice_evidence
@@ -77,11 +80,18 @@ def _financial_values(lot_id, actor, invoice_rows=None):
     has_labor = any("booking" in x for x in labor)
     has_invoices = any(x["status"] == "verified" for x in evidence)
     covered_balance = known.known_subtotal - known_costs if has_labor and has_invoices and known_costs is not None else None
+    labor_open = any(row["status"] != "confirmed" for row in labor)
+    cost_open = any(row["status"] != "confirmed" for row in cost_rows)
+    proceeds_open = any(row["status"] != "confirmed" for row in proceeds_rows)
+    recycler_balance = recycler_evidence_subtotal(
+        proceeds_total if not proceeds_open else None, known_costs if not cost_open else None,
+        known.labor if has_labor and not labor_open else None,
+    )
     return dict(
-        lot=lot, evidence=evidence, known=known, labor_open=any(x["status"] != "confirmed" for x in labor),
+        lot=lot, evidence=evidence, known=known, labor_open=labor_open,
         has_labor=has_labor, has_invoices=has_invoices, costs=cost_rows, proceeds=proceeds_rows,
         proceeds_total=proceeds_total, known_costs=known_costs, by_kind=by_kind,
-        covered_balance=covered_balance, cost_open=any(row["status"] != "confirmed" for row in cost_rows),
+        covered_balance=covered_balance, cost_open=cost_open, recycler_balance=recycler_balance,
     )
 
 

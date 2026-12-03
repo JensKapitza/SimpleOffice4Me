@@ -84,6 +84,9 @@
     <h3 class="h6">Erlöse laut Verwerterabrechnung</h3>
     <p>Kein Zahlungseingang. Bis zum Abgleich mit Rechnungspositionen werden diese Erlöse nicht zum Zwischensaldo addiert.</p>
     {% if proceeds_total is not none %}<p><strong>Summe der verfügbaren Erlösbelege: <span id="lot-recycler-proceeds">{{ euros(proceeds_total) }}</span></strong></p>{% endif %}
+    <p id="lot-recycler-balance"><strong>Belegsaldo Verwertung, separat:</strong>
+      {% if recycler_balance is not none %}{{ euros(recycler_balance) }}{% else %}Nicht verfügbar: Erlös-, Kosten- oder Zeitnachweis fehlt oder muss geprüft werden.{% endif %}</p>
+    <p>Verwertererlös abzüglich belegter externer Kosten und interner Zeit. Ohne Rechnungsumsatz, keine Marge und kein Zahlungseingang.</p>
     <div id="lot-recycler-evidence">{{ evidence_rows(proceeds, 'Noch keine Erlösbelege zugeordnet.') }}</div>
     {% if review %}
       <p><strong>Vorschau, noch nicht zugeordnet:</strong> {{ review.category }} · {{ euros(review.amount) }} netto · {{ review.document }}</p>

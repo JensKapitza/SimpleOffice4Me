@@ -57,6 +57,7 @@
         <tr id="compare-evidence"><th scope="row">Belegter Zwischensaldo</th>{% for report in reports %}<td>{{ euros(report.covered_balance) }}</td>{% endfor %}</tr>
         <tr id="compare-costs"><th scope="row">Bestätigte externe Kosten</th>{% for report in reports %}<td>{{ euros(report.known_costs) }}</td>{% endfor %}</tr>
         <tr id="compare-proceeds"><th scope="row">Verwertererlös separat</th>{% for report in reports %}<td>{{ euros(report.proceeds_total) }}</td>{% endfor %}</tr>
+        <tr id="compare-recycler-balance"><th scope="row">Belegsaldo Verwertung (ohne Rechnungsumsatz)</th>{% for report in reports %}<td>{{ euros(report.recycler_balance) }}</td>{% endfor %}</tr>
         <tr id="compare-evidence-open"><th scope="row">Offene oder geänderte Nachweise</th>{% for report in reports %}
           <td>{% if report.covered_balance is none or report.cost_open or report.labor_open
             or report.proceeds|rejectattr('status', 'equalto', 'confirmed')|list

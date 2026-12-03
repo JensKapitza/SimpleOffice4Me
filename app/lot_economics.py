@@ -85,6 +85,13 @@ def filter_invoice_recipients(
     return matches[:limit], len(matches) > limit
 
 
+def recycler_evidence_subtotal(proceeds: Eur | None, costs: Eur | None, labor: Eur | None) -> Eur | None:
+    """Separate evidence subtotal, not margin, payment or a sum with sales."""
+    if proceeds is None or costs is None or labor is None:
+        return None
+    return proceeds - costs - labor
+
+
 class Component(Enum):
     REVENUE = "revenue"
     CREDIT = "credit"

@@ -48,6 +48,15 @@ class LotEconomicsTests(unittest.TestCase):
         ], combined)
         self.assertEqual((combined[1:], False), MODEL.filter_invoice_recipients(combined, "earlier"))
 
+    def test_recycler_subtotal_is_separate_and_requires_all_three_evidence_amounts(self):
+        net = MODEL.recycler_evidence_subtotal
+        self.assertEqual(net(Eur(8500), Eur(5000), Eur(3000)), Eur(500))
+        self.assertEqual(net(Eur(8000), Eur(5000), Eur(3000)), Eur(0))
+        self.assertEqual(net(Eur(7900), Eur(5000), Eur(3000)), Eur(-100))
+        self.assertIsNone(net(None, Eur(5000), Eur(3000)))
+        self.assertIsNone(net(Eur(8500), None, Eur(3000)))
+        self.assertIsNone(net(Eur(8500), Eur(5000), None))
+
     def test_confirmed_net_credits_and_snapshot_labor_are_separate(self):
         report = MODEL.historical_margin(
             [

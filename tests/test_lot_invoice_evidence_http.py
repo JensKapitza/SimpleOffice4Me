@@ -299,6 +299,11 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         approve(fields)
         changed = BeautifulSoup(self.client.get(report_path).data, "html.parser")
         self.assertIn("85,00", changed.select_one("#lot-recycler-proceeds").text)
+        self.assertIn("5,00 €", changed.select_one("#lot-recycler-balance").get_text(strip=True))
+        comparison = "/library/lots/evidence/compare"
+        compared = BeautifulSoup(self.client.post(comparison, headers=self._csrf_headers(self.client, comparison),
+                                                 data={"lot": [lot, other_lot]}).data, "html.parser")
+        self.assertEqual(["5,00 €", "Offen"], [cell.text.strip() for cell in compared.select("#compare-recycler-balance td")])
         self.assertIn("50,00", changed.select_one("#lot-costs-total").text)
         self.assertIn("40,00", changed.select_one("#lot-covered-balance").text)
         self.assertIn("120,00", changed.select_one("#lot-invoiced").text)
@@ -313,10 +318,12 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         approve({**fields, "operation": "correction", "amount": "80,00"})
         corrected = BeautifulSoup(self.client.get(report_path).data, "html.parser")
         self.assertIn("80,00", corrected.select_one("#lot-recycler-proceeds").text)
+        self.assertIn("0,00 €", corrected.select_one("#lot-recycler-balance").get_text(strip=True))
         self.assertIn("85,00", corrected.select_one("#lot-costs details li").text)
         objects.detach_document(lot, recycler, "owner")
         detached = BeautifulSoup(self.client.get(report_path).data, "html.parser")
         self.assertIsNone(detached.select_one("#lot-recycler-proceeds"))
+        self.assertIn("Nicht verfügbar", detached.select_one("#lot-recycler-balance").get_text(strip=True))
         self.assertIsNone(detached.select_one("#lot-costs-incomplete"))
         missing_proceeds = detached.select_one("#lot-recycler-evidence").text
         self.assertIn("nicht verfügbar", missing_proceeds)
