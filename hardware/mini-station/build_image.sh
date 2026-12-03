@@ -120,6 +120,11 @@ for unit in simpleoffice-scanstation-health.service simpleoffice-scanstation-net
 done
 sudo install -D -m 0644 "$work/overlay/simpleoffice-scanstation.manifest.json" \
   "$work/root/usr/share/simpleoffice-scanstation/overlay-manifest.json"
+# Ship the visual theme as an inactive option: no initramfs, kernel or default-theme edits.
+theme=usr/share/plymouth/themes/simpleoffice-forky
+for file in forky-boot.png simpleoffice-forky.plymouth simpleoffice-forky.script; do
+  sudo install -D -m 0644 "$work/overlay/$theme/$file" "$work/root/$theme/$file"
+done
 sudo mkdir -p "$work/root/etc/systemd/system/multi-user.target.wants"
 sudo ln -s -- /usr/lib/systemd/system/simpleoffice-scanstation-health.service \
   "$work/root/etc/systemd/system/multi-user.target.wants/simpleoffice-scanstation-health.service"

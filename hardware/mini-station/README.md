@@ -370,3 +370,26 @@ Teststation muss der Administrator das passende WLAN-Interface prüfen
 und beide Dateien ausdrücklich installieren bzw. aktivieren. Vor
 Aktivierung vorhandene Netzwerkprofile beachten; die Standard-Images
 und andere Schnittstellen werden nicht geändert.
+
+### Optionales Forky-Startbild
+
+Die Pi-Abbilder liefern unter
+`/usr/share/plymouth/themes/simpleoffice-forky/` ein eigenes Plymouth-Theme:
+eine fotorealistische rot verchromte Gabel mit eingearbeiteter Debian-Spirale
+auf dunklem Stein. Das Einzelbild hat 800 × 600 Pixel ohne Text oder Reste
+einer Collage. Bei einem anderen Bildformat bleiben die Proportionen erhalten.
+Das ist ein statisches Motiv; Rotation und Tellerübergang sind nicht Teil
+dieser Fassung.
+
+Das Theme wird **nur mitgeliefert**, nicht als Standard aktiviert. Der
+Image-Build verändert dafür keine Kernelparameter, kein Initramfs, keinen
+Bootloader und keine Login-Einstellung. Auf einem Testgerät mit installiertem
+Plymouth und dessen Skripttreiber kann der Betreiber die aktuelle Auswahl
+mit `plymouth-set-default-theme` notieren und das Theme mit
+`sudo plymouth-set-default-theme -R simpleoffice-forky` ausdrücklich wählen.
+Der Startpfad muss dort bereits Plymouth-Splash unterstützen. Zur Rückkehr
+wieder das zuvor notierte Theme wählen; die Textkonsole bleibt der
+Diagnosepfad. Vor produktivem Einsatz Rendern, Bildschirmwechsel und etwaige
+Startabfragen am konkreten Gerät testen. Kein offizielles Debian-Theme.
+
+Siehe [Debians Dokumentation zur Theme-Auswahl und zum Initramfs](https://manpages.debian.org/trixie/plymouth/plymouth-set-default-theme.1.en.html).

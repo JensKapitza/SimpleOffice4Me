@@ -15,6 +15,8 @@ FILES = {
     "simpleoffice-scanstation-network.service": "usr/lib/systemd/system/simpleoffice-scanstation-network.service",
     "simpleoffice-scanstation-network.timer": "usr/lib/systemd/system/simpleoffice-scanstation-network.timer",
 }
+BOOT_THEME_DIR = "usr/share/plymouth/themes/simpleoffice-forky"
+BOOT_THEME_FILES = ("forky-boot.png", "simpleoffice-forky.plymouth", "simpleoffice-forky.script")
 
 
 def stage(source: Path, output: Path, image_profile: str | None = None) -> None:
@@ -26,7 +28,11 @@ def stage(source: Path, output: Path, image_profile: str | None = None) -> None:
     output.mkdir(mode=0o700)
     try:
         manifest = {}
-        for filename, target in sorted(FILES.items()):
+        files = dict(FILES)
+        if image_profile is not None:
+            files.update({f"boot-theme/simpleoffice-forky/{name}": f"{BOOT_THEME_DIR}/{name}"
+                          for name in BOOT_THEME_FILES})
+        for filename, target in sorted(files.items()):
             dest = output / target
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / filename, dest)

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,25 @@ class StagingTests(unittest.TestCase):
                 subprocess.run(command, check=True)
                 self.assertEqual("unknown", json.loads(status.read_text())["image_profile"])
                 self.assertNotIn("invalid-profile-secret", status.read_text())
+
+    def test_forky_theme_assets_are_optional_and_checksum_covered(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "overlay"
+            stage(SOURCE, output, "trixie-arm64")
+            theme = output / "usr/share/plymouth/themes/simpleoffice-forky"
+            name = "forky-boot.png"
+            png = (theme / name).read_bytes()
+            self.assertEqual(b"\x89PNG\r\n\x1a\n", png[:8])
+            self.assertEqual((800, 600), struct.unpack(">II", png[16:24]))
+            files = json.loads((output / "simpleoffice-scanstation.manifest.json").read_text())["files_sha256"]
+            for asset in theme.iterdir():
+                self.assertEqual(hashlib.sha256(asset.read_bytes()).hexdigest(),
+                                 files[str(asset.relative_to(output))])
+            script = (theme / "simpleoffice-forky.script").read_text()
+            self.assertIn('Image("forky-boot.png")', script)
+            self.assertIn("SetDisplayPasswordFunction(show_password)", script)
+            self.assertFalse((output / "etc/plymouth/plymouthd.conf").exists())
+            self.assertFalse((output / "boot").exists())
 
     def test_plan_can_be_read_on_first_boot_and_reread_after_restart(self):
         with tempfile.TemporaryDirectory() as temp:
