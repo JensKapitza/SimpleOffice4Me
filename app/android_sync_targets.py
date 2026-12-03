@@ -120,10 +120,7 @@ def contact_import_state(store, actor, principal, batch):
     return schema, payload, linked, revision
 
 
-def inspect_target(root, actor, principal, batch):
-    if batch.source == "contacts":
-        _, _, linked, revision = contact_import_state(ContactStore(root), actor, principal, batch)
-        return "Persönliches Adressbuch", len(linked), revision
+def calendar_import_state(root, actor, principal, batch):
     collections = CalendarCollections(root)
     strict_rows(collections.path, "calendars")
     calendar = collections.get(batch.office_scope, actor, write=True)
@@ -147,4 +144,12 @@ def inspect_target(root, actor, principal, batch):
         if key in linked:
             raise ValueError("Ambiguous existing Android link")
         linked[key] = row
-    return label, len(linked), hashlib.sha256(canonical([target, linked])).hexdigest()
+    return label, linked, hashlib.sha256(canonical([target, linked])).hexdigest()
+
+
+def inspect_target(root, actor, principal, batch):
+    if batch.source == "contacts":
+        _, _, linked, revision = contact_import_state(ContactStore(root), actor, principal, batch)
+        return "Persönliches Adressbuch", len(linked), revision
+    label, linked, revision = calendar_import_state(root, actor, principal, batch)
+    return label, len(linked), revision

@@ -17,6 +17,7 @@ final class AndroidCalendarImportClientAcceptance {
         targetChoicesUseStableIdsAndRejectDuplicates();
         approvalAndReceiptMustCountTheSameRecords();
         contactPayloadPreservesSeparateValues();
+        comparisonBindsRowsAndLabelsBothValues();
     }
     private static final String ENROLLMENT = "a".repeat(64);
     private static final String TOKEN = "1234567890." + "b".repeat(64);
@@ -93,6 +94,39 @@ final class AndroidCalendarImportClientAcceptance {
         assertEquals("--02-29", entry.getString("birthday"));
         assertThrows(IllegalArgumentException.class,
                 () -> AndroidDeviceImportClient.contactRows(ENROLLMENT, "contacts-" + "c".repeat(64), List.of(row, row)));
+    }
+
+    private static void comparisonBindsRowsAndLabelsBothValues() throws Exception {
+        String batch = "{\"rows\":[{\"id\":\"11\"},{\"id\":\"12\"}]}";
+        var conflict = new JSONObject().put("field", "birthday").put("android", "--02-29").put("office", "");
+        var directions = new JSONObject().put("id", "12").put("state", "merge")
+                .put("to_office", new JSONArray().put("phones")).put("to_android", new JSONArray().put("name"))
+                .put("conflicts", new JSONArray());
+        var review = new JSONObject().put("id", "11").put("state", "review")
+                .put("to_office", new JSONArray()).put("to_android", new JSONArray())
+                .put("conflicts", new JSONArray().put(conflict));
+        var payload = new JSONObject().put("rows", new JSONArray().put(directions).put(review));
+        var parsed = AndroidDeviceComparison.parse(payload, batch, true);
+        StringBuilder text = new StringBuilder();
+        AndroidDeviceComparison.append(text, parsed.get("11"), false);
+        assertEquals("\n  ! Unterschiedliche Werte\n  Geburtstag:\n    Android: --02-29\n    SimpleOffice: (leer)",
+                text.toString());
+        text.setLength(0);
+        AndroidDeviceComparison.append(text, parsed.get("12"), false);
+        assertEquals("\n  In Android geändert: Telefonnummern\n  In SimpleOffice geändert: Anzeigename", text.toString());
+        assertThrows(JSONException.class, () -> AndroidDeviceComparison.parse(payload, batch, false));
+        review.put("id", "12");
+        assertThrows(JSONException.class, () -> AndroidDeviceComparison.parse(payload, batch, true));
+        review.put("id", "99");
+        assertThrows(JSONException.class, () -> AndroidDeviceComparison.parse(payload, batch, true));
+        review.put("id", "11");
+        conflict.put("office", 13);
+        assertThrows(JSONException.class, () -> AndroidDeviceComparison.parse(payload, batch, true));
+        conflict.put("office", "\u202e1984-05-01");
+        assertEquals(" 1984-05-01", AndroidDeviceComparison.parse(payload, batch, true)
+                .get("11").conflicts().get(0).office());
+        review.put("to_android", new JSONArray().put("emails"));
+        assertThrows(JSONException.class, () -> AndroidDeviceComparison.parse(payload, batch, true));
     }
 
     private interface Checked {

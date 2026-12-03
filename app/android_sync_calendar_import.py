@@ -2,6 +2,7 @@
 import time
 import uuid
 
+from .android_sync_baseline import import_origin
 from .android_sync_review import confirm_review
 from .android_sync_targets import PROVIDER, inspect_target, source_key, strict_store
 from .calendar_collections import ANDROID_DAV_PENDING, CalendarCollections
@@ -39,7 +40,7 @@ def apply_new_calendar_events(root, actor, principal, session_digest, secret, ba
                                candidate["start"], candidate["end"], "", actor, "private", "", [],
                                metadata={"location": candidate["location"]})
             row.update(owner=actor, calendar_id=batch.office_scope, timezone=candidate["timezone"],
-                       source={"provider": PROVIDER, "source_id": identity}, status="active")
+                       source=import_origin(secret, principal, batch.source, identity, candidate), status="active")
             created.append(row)
         if created:
             data["events"].extend(created)

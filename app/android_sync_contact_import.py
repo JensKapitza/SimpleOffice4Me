@@ -1,8 +1,9 @@
 """Non-destructive first import of reviewed Android contact rows."""
 import time
 
+from .android_sync_baseline import import_origin
 from .android_sync_review import confirm_review
-from .android_sync_targets import PROVIDER, contact_import_state, source_key
+from .android_sync_targets import contact_import_state, source_key
 from .contact_store import ContactStore
 from .document_store import atomic_json_write
 from .file_lock import exclusive_file_lock
@@ -41,7 +42,8 @@ def apply_new_contacts(root, actor, principal, session_digest, secret, batch, to
             if identity in linked:
                 continue
             fields = store._validated_fields(_fields(candidate), schema=schema)
-            created.append(store._materialize_contact(fields, actor, source={"provider": PROVIDER, "source_id": identity}))
+            origin = import_origin(secret, principal, batch.source, identity, candidate)
+            created.append(store._materialize_contact(fields, actor, source=origin))
         if created:
             payload["contacts"].extend(created)
             atomic_json_write(store.contacts_path, payload)

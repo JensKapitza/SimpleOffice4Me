@@ -137,23 +137,36 @@ class CalendarCollections:
         items = [e for e in self.events.events() if (e.get("calendar_id") or "default") == calendar_id and (e.get("owner") == calendar.get("owner") or calendar_id != "default")]
         return items if include_deleted else [e for e in items if e.get("status") != "deleted"]
 
+    @staticmethod
+    def _events_in_collection(data, calendar_id, owner):
+        return [event for event in data.get("events", [])
+                if (event.get("calendar_id") or "default") == calendar_id
+                and (calendar_id != "default" or event.get("owner") == owner)]
+
+    @staticmethod
+    def _resource_name(event):
+        return event.get("caldav_resource") or f'{event["event_id"]}.ics'
+
     def put_event(self, calendar_id: str, resource: str, values: dict[str, Any], actor: str, expected_etag: str | None = None, create_only: bool = False) -> tuple[dict[str, Any], bool]:
-        calendar = self.get(calendar_id, actor, write=True)
         if not re.fullmatch(r"[A-Za-z0-9._-]{1,160}\.ics", resource):
             raise ValueError("invalid calendar resource name")
         with exclusive_file_lock(self.lock):
+            calendar = self.get(calendar_id, actor, write=True)
             data = self.events._read()
-            existing = next((e for e in data.get("events", []) if e.get("caldav_resource") == resource and (e.get("calendar_id") or "default") == calendar_id), None)
+            candidates = self._events_in_collection(data, calendar_id, calendar["owner"])
+            existing = next((e for e in candidates if self._resource_name(e) == resource), None)
             if create_only and existing is not None:
                 raise CalendarConflict(existing)
             if expected_etag is not None and (existing is None or self.etag(existing) != expected_etag):
                 raise CalendarConflict(existing)
             uid = values["uid"]
-            duplicate = next((e for e in data.get("events", []) if e is not existing and e.get("source_uid") == uid and (e.get("calendar_id") or "default") == calendar_id and e.get("status") != "deleted"), None)
+            duplicate = next((e for e in candidates if e is not existing
+                              and (e.get("source_uid") or e["event_id"] + "@simpleoffice.local") == uid
+                              and e.get("status") != "deleted"), None)
             if duplicate:
                 raise ValueError("UID already exists in this calendar collection")
             event = self.events._event(existing.get("event_id", "") if existing else "", values["title"], values.get("description") or "CalDAV-Termin", values["start"], values.get("end", ""), "", actor, existing.get("visibility", "private") if existing else "private", existing.get("public_notice", "") if existing else "", values.get("tags", []), existing, values)
-            event.update({"owner": calendar["owner"], "calendar_id": calendar_id, "caldav_resource": resource, "source_uid": uid, "source": "caldav", "status": values.get("status", "active"), "sequence": int(values.get("sequence", 0)), "organizer": values.get("organizer", {}), "participants": values.get("participants", []), "timezone": values.get("timezone", ""), "recurrence": values.get("recurrence", {}), "recurrence_overrides": values.get("recurrence_overrides", []), "alarms": values.get("alarms", []), "raw_ics": values.get("raw_ics", "")})
+            event.update({"owner": calendar["owner"], "calendar_id": calendar_id, "caldav_resource": resource, "source_uid": uid, "source": (existing or {}).get("source") or "caldav", "status": values.get("status", "active"), "sequence": int(values.get("sequence", 0)), "organizer": values.get("organizer", {}), "participants": values.get("participants", []), "timezone": values.get("timezone", ""), "recurrence": values.get("recurrence", {}), "recurrence_overrides": values.get("recurrence_overrides", []), "alarms": values.get("alarms", []), "raw_ics": values.get("raw_ics", "")})
             data["events"] = [e for e in data.get("events", []) if e.get("event_id") != event["event_id"]] + [event]
             atomic_json_write(self.events.path, data)
             self._bump(calendar_id, calendar["owner"], resource, False)
@@ -161,9 +174,12 @@ class CalendarCollections:
         return event, existing is None
 
     def delete_event(self, calendar_id: str, resource: str, actor: str, expected_etag: str | None = None) -> dict[str, Any]:
-        self.get(calendar_id, actor, write=True)
         with exclusive_file_lock(self.lock):
-            data = self.events._read(); event = next((e for e in data.get("events", []) if e.get("caldav_resource") == resource and (e.get("calendar_id") or "default") == calendar_id and e.get("status") != "deleted"), None)
+            calendar = self.get(calendar_id, actor, write=True)
+            data = self.events._read()
+            candidates = self._events_in_collection(data, calendar_id, calendar["owner"])
+            event = next((e for e in candidates if self._resource_name(e) == resource
+                          and e.get("status") != "deleted"), None)
             if event is None:
                 raise ValueError("calendar resource not found")
             if expected_etag is not None and self.etag(event) != expected_etag:
@@ -172,7 +188,6 @@ class CalendarCollections:
             previous_status = event.get("status", "active")
             event.update({"status": "deleted", "status_changed_at": changed_at, "status_changed_by": actor, "updated_at": changed_at, "updated_by": actor, "sequence": int(event.get("sequence", 0)) + 1})
             event.setdefault("status_history", []).append({"from": previous_status, "to": "deleted", "by": actor, "at": changed_at, "moved_to": ""})
-            calendar = self.get(calendar_id, actor, write=True)
             atomic_json_write(self.events.path, data); self._bump(calendar_id, calendar["owner"], resource, True)
         self.history.record("calendar_event_caldav_deleted", actor, "calendar", event["event_id"], event)
         return event

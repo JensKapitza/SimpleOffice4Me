@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.json.JSONArray;
@@ -22,17 +23,21 @@ final class AndroidDeviceImportClient {
     private static final int MAX_RESPONSE_BYTES = 4096;
     private static final int MAX_TARGETS = 100;
     private static final int MAX_TARGET_RESPONSE_BYTES = 192_000;
+    private static final int MAX_COMPARE_RESPONSE_BYTES = 2_000_000;
     private static final String TARGETS_PATH = "import-targets/calendar";
     private enum Kind {
-        CALENDAR("import-review/calendar", "import-commit/calendar"),
-        CONTACTS("import-review/contacts", "import-commit/contacts");
+        CALENDAR("import-review/calendar", "import-commit/calendar", "compare/calendar"),
+        CONTACTS("import-review/contacts", "import-commit/contacts", "compare/contacts");
 
         final String reviewPath;
         final String commitPath;
 
-        Kind(String reviewPath, String commitPath) {
+        final String comparePath;
+
+        Kind(String reviewPath, String commitPath, String comparePath) {
             this.reviewPath = reviewPath;
             this.commitPath = commitPath;
+            this.comparePath = comparePath;
         }
     }
 
@@ -130,6 +135,12 @@ final class AndroidDeviceImportClient {
         return parseReview(post(batch.kind().reviewPath, batch.json(), cookie, csrf, userAgent), batch.count());
     }
 
+    static Map<String, AndroidDeviceComparison.Row> compare(Batch batch, String cookie, String csrf, String userAgent)
+            throws IOException, JSONException {
+        return AndroidDeviceComparison.parse(post(batch.kind().comparePath, batch.json(), cookie, csrf, userAgent),
+                batch.json(), batch.kind() == Kind.CONTACTS);
+    }
+
     static Receipt commit(Batch unchanged, Review review, String cookie, String csrf, String userAgent)
             throws IOException, JSONException {
         if (review == null || !validToken(review.token()) || review.fresh() <= 0
@@ -199,7 +210,8 @@ final class AndroidDeviceImportClient {
             if (contentType == null || !contentType.split(";", 2)[0].trim().equalsIgnoreCase("application/json"))
                 throw new IOException("Unexpected device import response type");
             try (var read = connection.getInputStream(); var output = new ByteArrayOutputStream()) {
-                int maxResponse = TARGETS_PATH.equals(path) ? MAX_TARGET_RESPONSE_BYTES : MAX_RESPONSE_BYTES;
+                int maxResponse = TARGETS_PATH.equals(path) ? MAX_TARGET_RESPONSE_BYTES
+                        : path.startsWith("compare/") ? MAX_COMPARE_RESPONSE_BYTES : MAX_RESPONSE_BYTES;
                 byte[] buffer = new byte[512];
                 for (int n; (n = read.read(buffer)) != -1; ) {
                     if (output.size() + n > maxResponse) throw new IOException("Device import response is too large");

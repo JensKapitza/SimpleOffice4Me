@@ -226,6 +226,61 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         self.assertEqual(409, self.commit_contacts(varied, approval).status_code)
         self.assertEqual(before, store.contacts_path.read_bytes())
 
+    def _compare(self, source, body, *, headers=None):
+        return self.mobile.post(PAGE + "compare/" + source, base_url=ORIGIN, json=body,
+                                headers=self.headers if headers is None else headers)
+
+    def test_contact_compare_only_reports_changes_for_exact_link_without_writing(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        first = {**contact(), "emails": ["one@example.test", "two@example.test"]}
+        body = payload([first])
+        self.assertEqual(200, self.commit_contacts(body, self.review("contacts", body).json["review"]).status_code)
+        item, = store.contacts("owner")
+        baseline = item["source"]["baseline_v1"]
+        self.assertEqual("in-sync", self._compare("contacts", body).json["rows"][0]["state"])
+        store.patch_fields(item["contact_id"], {"birthday": "--04-03"}, "owner")
+        before = store.contacts_path.read_bytes()
+        proposed = payload([{**first, "phones": ["555-9000"]}])
+        preview = self._compare("contacts", proposed)
+        self.assertEqual(200, preview.status_code)
+        self.assertEqual("private, no-store", preview.headers["Cache-Control"])
+        self.assertFalse(preview.headers.getlist("Set-Cookie"))
+        self.assertEqual({"id": first["id"], "state": "merge", "conflicts": [],
+                          "to_android": ["birthday"], "to_office": ["phones"]}, preview.json["rows"][0])
+        self.assertNotIn("555-9000", preview.get_data(as_text=True))
+        self.assertNotIn(baseline["birthday"], preview.get_data(as_text=True))
+        conflict = self._compare("contacts", payload([{**first, "birthday": "--05-03"}]))
+        self.assertEqual({"id": first["id"], "state": "review", "to_android": [], "to_office": [],
+                          "conflicts": [{"field": "birthday", "android": "--05-03", "office": "--04-03"}]},
+                         conflict.json["rows"][0])
+        other = self._compare("contacts", {**body, "enrollment": "d" * 64})
+        self.assertEqual([{"id": first["id"], "state": "unlinked"}], other.json["rows"])
+        self.assertEqual(403, self._compare("contacts", proposed, headers=APK).status_code)
+        self.assertEqual(before, store.contacts_path.read_bytes())
+
+    def test_calendar_compare_detects_simpleoffice_edit_and_defers_ambiguous_time(self):
+        from app.document_store import atomic_json_write
+        collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        collections.create("Handy-Kalender", "owner", calendar_id="own-phone")
+        timed = event(title="Timed", start="2026-10-24T09:00:00Z", end="2026-10-24T10:00:00Z",
+                      timezone="Europe/Berlin", all_day=False)
+        body = payload([timed], office="own-phone")
+        approval = self.review("calendar", body).json["review"]
+        self.assertEqual(200, self.commit_calendar(body, approval).status_code)
+        self.assertEqual("in-sync", self._compare("calendar", body).json["rows"][0]["state"])
+        raw = collections.events._read()
+        raw["events"][0]["title"] = "Edited in SimpleOffice"
+        atomic_json_write(collections.events.path, raw)
+        row, = self._compare("calendar", body).json["rows"]
+        self.assertEqual("export", row["state"])
+        self.assertEqual(["title"], row["to_android"])
+        raw["events"][0].update(start="2026-10-25T02:30:00", end="2026-10-25T03:30:00")
+        atomic_json_write(collections.events.path, raw)
+        before = collections.events.path.read_bytes()
+        row, = self._compare("calendar", body).json["rows"]
+        self.assertEqual({"id": timed["id"], "state": "unavailable"}, row)
+        self.assertEqual(before, collections.events.path.read_bytes())
+
     def test_calendar_commit_creates_once_preserves_dates_and_does_not_overwrite(self):
         collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
         store = collections.events
@@ -297,6 +352,28 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         self.assertEqual({"created": 0, "unchanged": 2}, self.commit_calendar(body, repeat.json["review"]).json)
         self.assertEqual(([], after), report(after))
         self.assertEqual(2, len(collections.events.events("owner", "own-phone")))
+
+    def test_caldav_edit_keeps_the_same_android_link_and_review_baseline(self):
+        collections, path, _, client, auth = self._dav_import_fixture()
+        body = payload([event()], office="own-phone")
+        approval = self.review("calendar", body).json["review"]
+        self.assertEqual(200, self.commit_calendar(body, approval).status_code)
+        before, = collections.events.events("owner", "own-phone")
+        resource = f'{path}{before["event_id"]}.ics'
+        read = client.get(resource, headers=auth)
+        self.assertEqual(200, read.status_code)
+        encoded = read.data.replace(b"SUMMARY:Synthetic", b"SUMMARY:Edited in DAV")
+        self.assertNotEqual(read.data, encoded)
+        update = client.put(resource, headers={**auth, "If-Match": read.headers["ETag"]},
+                            data=encoded, content_type="text/calendar")
+        self.assertEqual(204, update.status_code)
+        after, = collections.events.events("owner", "own-phone")
+        self.assertEqual(before["event_id"], after["event_id"])
+        self.assertEqual("Edited in DAV", after["title"])
+        self.assertEqual(before["source"], after["source"])
+        self.assertEqual(6, len(after["source"]["baseline_v1"]))
+        self.assertNotIn("Synthetic", str(after["source"]))
+        self.assertEqual(1, self.review("calendar", body).json["linked"])
 
     def test_caldav_recovers_a_partial_disk_write_without_duplicate_journal_revisions(self):
         from unittest.mock import patch

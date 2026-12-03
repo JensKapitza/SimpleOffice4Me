@@ -13,9 +13,11 @@ import android.webkit.CookieManager;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TimeZone;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -46,11 +48,14 @@ final class AndroidDeviceImportFlow {
     private record Selection(AndroidCalendarImportProvider.Source source, AndroidDeviceImportClient.Target target,
                              long start, long end, long after) {}
     private record Confirmation(AndroidCalendarImportProvider.Page page, AndroidDeviceImportClient.Batch batch,
-                                AndroidDeviceImportClient.Review review, String enrollment) {}
+                                Reviewed reviewed, String enrollment) {}
     private record ContactSelection(AndroidContactImportProvider.Source source, long after) {}
     private record ContactConfirmation(AndroidContactImportProvider.Page page, AndroidDeviceImportClient.Batch batch,
-                                       AndroidDeviceImportClient.Review review, String enrollment) {}
+                                       Reviewed reviewed, String enrollment) {}
 
+
+    private record Reviewed(AndroidDeviceImportClient.Review importReview,
+                            Map<String, AndroidDeviceComparison.Row> comparison) {}
 
     private interface Load<T> {
         T run(CancellationSignal signal) throws Exception;
@@ -106,18 +111,18 @@ final class AndroidDeviceImportFlow {
             String enrollment = enrollment(s.source);
             var batch = AndroidDeviceImportClient.contacts(enrollment, selection.source, page);
             checkWorker(journey, signal);
-            var review = AndroidDeviceImportClient.review(batch, s.cookie, s.csrf, s.userAgent);
-            return new ContactConfirmation(page, batch, review, enrollment);
+            return new ContactConfirmation(page, batch, review(journey, signal, batch), enrollment);
         }, result -> showContactPreview(journey, selection, result));
     }
 
     private void showContactPreview(Journey journey, ContactSelection selection, ContactConfirmation result) {
         var page = result.page;
-        var review = result.review;
+        var review = result.reviewed == null ? null : result.reviewed.importReview;
         var text = new StringBuilder(selection.source.label()).append("\n→ ")
                 .append(msg(journey, "Your SimpleOffice address book", "Dein SimpleOffice-Adressbuch"))
                 .append("\n\n").append(msg(journey, "Only new contacts are copied. Linked contacts and Android data stay unchanged.",
                         "Nur neue Kontakte werden übernommen. Verknüpfte Kontakte und Android-Daten bleiben unverändert."))
+                .append("\n").append(msg(journey, "Differences below are for review only.", "Unterschiede werden nur angezeigt."))
                 .append("\n").append(msg(journey, "Skipped: ", "Übersprungen: ")).append(page.skipped())
                 .append(" · ").append(msg(journey, "Conflicting birthdays: ", "Widersprüchliche Geburtstage: "))
                 .append(page.birthdayConflicts());
@@ -128,6 +133,7 @@ final class AndroidDeviceImportFlow {
                 String name = row.name().isEmpty() ? (row.firstName() + " " + row.lastName()).trim() : row.name();
                 text.append("\n").append(AndroidDeviceSourcePreview.safeText(name, msg(journey, "Contact", "Kontakt")))
                         .append(" · #").append(row.id());
+                AndroidDeviceComparison.append(text, result.reviewed.comparison.get(row.id()), journey.session.en);
             }
         }
         if (page.more()) text.append("\n\n").append(msg(journey, "More contacts remain.", "Es gibt weitere Kontakte."));
@@ -152,7 +158,7 @@ final class AndroidDeviceImportFlow {
             var unchanged = AndroidDeviceImportClient.contacts(approved.enrollment, selection.source, fresh);
             if (!unchanged.equals(approved.batch)) return null;
             checkWorker(journey, signal);
-            return AndroidDeviceImportClient.commit(unchanged, approved.review, s.cookie, s.csrf, s.userAgent);
+            return AndroidDeviceImportClient.commit(unchanged, approved.reviewed.importReview, s.cookie, s.csrf, s.userAgent);
         }, receipt -> {
             if (receipt == null) {
                 finish(journey, msg(journey, "The Android contacts changed. Open a new preview.",
@@ -209,8 +215,7 @@ final class AndroidDeviceImportFlow {
             String enrollment = enrollment(s.source);
             var batch = AndroidDeviceImportClient.batch(enrollment, selection.source, selection.target.id(), page);
             checkWorker(journey, signal);
-            var review = AndroidDeviceImportClient.review(batch, s.cookie, s.csrf, s.userAgent);
-            return new Confirmation(page, batch, review, enrollment);
+            return new Confirmation(page, batch, review(journey, signal, batch), enrollment);
         }, confirmation -> showPreview(journey, selection, confirmation));
     }
 
@@ -221,12 +226,14 @@ final class AndroidDeviceImportFlow {
 
     private void showPreview(Journey journey, Selection selection, Confirmation result) {
         var page = result.page;
-        var review = result.review;
+        var review = result.reviewed == null ? null : result.reviewed.importReview;
         StringBuilder text = new StringBuilder(selection.source.label()).append("\n→ ")
                 .append(selection.target.label()).append("\n")
                 .append(day(selection.start)).append(" – ").append(day(selection.end - DAY_MS)).append(" UTC\n\n")
                 .append(msg(journey, "Only new events are copied. Linked events and Android data stay unchanged.",
                         "Nur neue Termine werden kopiert. Bereits verknüpfte Termine und Android-Daten bleiben unverändert."))
+                .append("\n")
+                .append(msg(journey, "Differences below are for review only.", "Unterschiede werden nur angezeigt."))
                 .append("\n")
                 .append(msg(journey, "No invitations, notes or reminders are copied.",
                         "Einladungen, Notizen und Erinnerungen werden nicht kopiert."))
@@ -238,7 +245,8 @@ final class AndroidDeviceImportFlow {
                     .append(" · ").append(msg(journey, "Already linked: ", "Bereits verknüpft: ")).append(review.linked());
             for (var row : page.rows()) {
                 text.append("\n").append(row.start()).append(" · ")
-                        .append(AndroidDeviceSourcePreview.safeText(row.title(), "Termin"));
+                        .append(AndroidDeviceSourcePreview.safeText(row.title(), "Termin")).append(" · #").append(row.id());
+                AndroidDeviceComparison.append(text, result.reviewed.comparison.get(row.id()), journey.session.en);
             }
         }
         if (page.more()) text.append("\n\n").append(msg(journey, "More rows remain in this range.",
@@ -264,7 +272,7 @@ final class AndroidDeviceImportFlow {
                     selection.target.id(), fresh);
             if (!unchanged.equals(approved.batch)) return null;
             checkWorker(journey, signal);
-            return AndroidDeviceImportClient.commit(unchanged, approved.review, s.cookie, s.csrf, s.userAgent);
+            return AndroidDeviceImportClient.commit(unchanged, approved.reviewed.importReview, s.cookie, s.csrf, s.userAgent);
         }, receipt -> {
             if (receipt == null) {
                 finish(journey, msg(journey, "The Android data changed. Open a new preview.",
@@ -281,6 +289,20 @@ final class AndroidDeviceImportFlow {
 
     private void next(Journey journey, Selection from, long after) {
         preview(journey, new Selection(from.source, from.target, from.start, from.end, after));
+    }
+
+    private Reviewed review(Journey journey, CancellationSignal signal, AndroidDeviceImportClient.Batch batch)
+            throws Exception {
+        Session s = journey.session;
+        checkWorker(journey, signal);
+        var review = AndroidDeviceImportClient.review(batch, s.cookie, s.csrf, s.userAgent);
+        if (review.linked() == 0) return new Reviewed(review, Collections.emptyMap());
+        checkWorker(journey, signal);
+        var comparison = AndroidDeviceImportClient.compare(batch, s.cookie, s.csrf, s.userAgent);
+        long linked = comparison.values().stream().filter(row -> !"unlinked".equals(row.state())).count();
+        if (linked != review.linked()) throw new AndroidDeviceImportClient.Rejected(409);
+        checkWorker(journey, signal);
+        return new Reviewed(review, comparison);
     }
 
     private void checkWorker(Journey journey, CancellationSignal signal) {

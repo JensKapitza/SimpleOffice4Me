@@ -15,6 +15,7 @@ from .android_managed_snapshot import (
 from .google_drive_admin import ANDROID_USER_AGENT_TOKEN
 from .android_sync_calendar_import import apply_new_calendar_events
 from .android_sync_contact_import import apply_new_contacts
+from .android_sync_preview import compare_linked
 from .android_sync_review import MAX_PAYLOAD_BYTES, issue_review, prepare_batch
 from .android_sync_targets import inspect_target, owned_calendar_import_targets
 from .security_controls import csrf_token
@@ -177,6 +178,36 @@ def import_review(source):
     key, session = _review_session()
     token = issue_review(key, batch, actor=principal, session=session, target_revision=revision, now=int(time.time()))
     response = jsonify(review=token, target=label, linked=linked, new=len(batch.rows) - linked)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@bp.post("/compare/<source>")
+@login_required
+def compare_import(source):
+    """Native two-way comparison preview, without consent tokens or writes."""
+    if not _local_apk_request() or source not in SOURCES:
+        abort(404)
+    if not has_feature(g.user, source):
+        abort(403)
+    length = request.content_length
+    if request.headers.get("Transfer-Encoding") or (length or 0) > MAX_PAYLOAD_BYTES:
+        abort(413)
+    if not request.is_json or not length:
+        abort(400)
+    try:
+        batch = prepare_batch(source, request.get_json(silent=True))
+    except (ValueError, TypeError, RecursionError):
+        abort(422)
+    key, _ = _review_session()
+    try:
+        rows = compare_linked(current_app.config["DOCUMENT_ROOT"], str(g.user["username"]), principal_id(g.user), key, batch)
+    except PermissionError:
+        abort(403)
+    except (KeyError, ValueError):
+        abort(409)
+    response = jsonify(rows=rows)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
