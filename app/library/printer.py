@@ -48,6 +48,8 @@ MODELS: dict[str, Model] = {
     "QL-800": Model("QL-800", two_color=True, invalidate_bytes=400),
     "QL-810W": Model("QL-810W", two_color=True, invalidate_bytes=400),
     "QL-820NWB": Model("QL-820NWB", two_color=True, invalidate_bytes=400),
+    "QL-810WC": Model("QL-810WC", two_color=True, invalidate_bytes=400),
+    "QL-820NWBC": Model("QL-820NWBC", two_color=True, invalidate_bytes=400),
     "QL-1050": Model("QL-1050", bytes_per_row=162, offset_r=44),
     "QL-1060N": Model("QL-1060N", bytes_per_row=162, offset_r=44),
     "QL-1100": Model("QL-1100", bytes_per_row=162, offset_r=44),
@@ -55,6 +57,7 @@ MODELS: dict[str, Model] = {
     "QL-1115NWB": Model("QL-1115NWB", bytes_per_row=162, offset_r=44),
     "PT-P750W": Model("PT-P750W", bytes_per_row=16),
     "PT-P900W": Model("PT-P900W", bytes_per_row=70),
+    "PT-P950NW": Model("PT-P950NW", bytes_per_row=70),
 }
 
 
