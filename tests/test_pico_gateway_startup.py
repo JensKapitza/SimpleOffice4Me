@@ -15,7 +15,7 @@ class EndFirmwareTest(RuntimeError):
 
 
 class PicoGatewayStartupTest(unittest.TestCase):
-    def boot(self, role="node", *, ready=45000, bind="", stalled=False, modern=True, abort=None, first_error=False, reconnect=False, observation=""):
+    def boot(self, role="node", *, ready=45000, bind="", stalled=False, modern=True, abort=None, first_error=False, reconnect=False, observation="", lease_ready=0, incomplete_ip="0.0.0.0"):
         clock = 0
 
         def sleep(seconds):
@@ -43,6 +43,8 @@ class PicoGatewayStartupTest(unittest.TestCase):
 
         def ifconfig():
             transient_failure("address")
+            if clock < lease_ready:
+                return (incomplete_ip, "", "", "")
             return ("192.168.10.9" if reconnect and clock >= 18000 else "192.168.10.3", "", "", "")
 
         wlan.isconnected.side_effect = isconnected
@@ -127,6 +129,17 @@ class PicoGatewayStartupTest(unittest.TestCase):
         self.assertEqual(calls, [(65000, "192.168.10.3")])
         self.assertEqual(attempts, [0, 60000])
         wlan.disconnect.assert_called_once_with()
+
+    def test_associated_without_usable_dhcp_waits_without_starting_listener(self):
+        for role, invalid in (("node", "0.0.0.0"), ("gateway", "169.254.1.2"), ("gateway", "203.0.113.1")):
+            with self.subTest(role=role, invalid=invalid):
+                calls, attempts, wlan, diagnostic = self.boot(
+                    role, ready=0, lease_ready=22000, incomplete_ip=invalid,
+                )
+                self.assertEqual([(22000, "192.168.10.3")], calls)
+                self.assertEqual([], attempts)
+                wlan.disconnect.assert_not_called()
+                self.assertNotIn(invalid, str(diagnostic.mock_calls))
 
     def test_driver_error_retries_without_printing_driver_details(self):
         calls, attempts, _, diagnostic = self.boot(ready=22000, first_error=True)
