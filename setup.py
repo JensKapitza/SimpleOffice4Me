@@ -9,11 +9,11 @@ never installs an ``UNKNOWN`` distribution or skips runtime dependencies.
 from pathlib import Path
 import runpy
 
+# Reject unsupported runtimes before loading packaging commands.
+runpy.run_path(str(Path(__file__).with_name("simpleoffice_runtime_support.py")))["require_supported_runtime"]()
+
 from setuptools import setup
 from setuptools.command.build_py import build_py
-
-# Also enforce the policy in isolated PEP 517 and legacy editable builds.
-runpy.run_path(str(Path(__file__).with_name("simpleoffice_runtime_support.py")))["require_supported_runtime"]()
 
 
 RUNTIME_DEPENDENCIES = [
