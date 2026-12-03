@@ -1,11 +1,13 @@
 """Loopback-only console and optional local floor receiver."""
 
+from _thread import interrupt_main
 from contextlib import contextmanager
 import os
 from pathlib import Path
 import signal
 import subprocess
 import sys
+from threading import Event, Thread
 
 from simpleoffice_runtime_support import require_supported_runtime
 
@@ -79,7 +81,7 @@ def local_receiver(command):
         raise ValueError("Lokale Stationskonfiguration ungültig.")
     worker = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
-        yield
+        yield worker
     finally:
         if worker.poll() is None:
             worker.terminate()
@@ -88,6 +90,37 @@ def local_receiver(command):
             except subprocess.TimeoutExpired:
                 worker.kill()
                 worker.wait()
+
+
+def run_with_receiver(server, worker):
+    """Stop the HTTP loop if the explicitly configured receiver exits."""
+    if worker is None:
+        server.run()
+        return
+    done = Event()
+    failed = Event()
+
+    def watch():
+        while not done.wait(0.25):
+            if worker.poll() is not None:
+                failed.set()
+                interrupt_main()
+                return
+
+    watcher = Thread(target=watch, name="intercom-receiver-watch", daemon=True)
+    watcher.start()
+    try:
+        try:
+            server.run()
+        finally:
+            done.set()
+            watcher.join()
+    except KeyboardInterrupt:
+        pass  # Failure is accounted separately from a requested stop below.
+    if failed.is_set() or worker.poll() is not None:
+        print("Klingelempfänger wurde beendet; Klingelprofil gestoppt. Empfangsport und Journal prüfen.",
+              file=sys.stderr, flush=True)
+        raise SystemExit(1)
 
 
 def _stop_profile(_signum, _frame):
@@ -105,9 +138,9 @@ def serve_station_profile(port, config=None):
                            clear_untrusted_proxy_headers=True)
     previous = signal.signal(signal.SIGTERM, _stop_profile)
     try:
-        with local_receiver(command):
+        with local_receiver(command) as worker:
             print(f"SimpleOffice4Me: Klingelstation unter http://{HOST}:{port} (lokale Vorschau).", flush=True)
-            server.run()
+            run_with_receiver(server, worker)
     except KeyboardInterrupt:
         return
     except subprocess.TimeoutExpired as exc:

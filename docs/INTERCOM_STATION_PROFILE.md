@@ -75,7 +75,9 @@ aktivieren. Nicht gleichzeitig die separate Empfänger-Unit starten.
 Der Status „aktiv“ allein reicht nicht: Im Journal muss „Station bereit.“
 stehen, anschließend einen frischen Klingeldruck prüfen. Fehlende
 Konfiguration stoppt das Profil; verspätete Zuteilung der bereits
-konfigurierten IP lässt den Empfänger warten. Das Service-Layout wurde
+konfigurierten IP lässt den Empfänger warten. Beendet sich der Empfänger
+unerwartet, stoppt auch das Klingelprofil mit einem Fehlerstatus. So kann
+Systemd seine begrenzten Neustartversuche anwenden. Das Service-Layout wurde
 statisch geprüft, nicht auf einem Pi installiert oder beim Boot getestet.
 
 ## Lokal zuerst

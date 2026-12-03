@@ -139,6 +139,28 @@ class LocalReceiverTest(unittest.TestCase):
                 socket.create_connection((address, port), timeout=1)
 
 
+    def test_receiver_port_collision_stops_profile_supervision(self):
+        with tempfile.TemporaryDirectory() as work, socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen(1)
+            _, config, rooms = floor_fixture(Path(work), *busy.getsockname())
+            script = """
+import sys
+import time
+from tools import intercom_profile as profile
+class WaitingConsole:
+    def run(self):
+        while True:
+            time.sleep(0.05)
+with profile.local_receiver(profile.receiver_command(sys.argv[1])) as worker:
+    profile.run_with_receiver(WaitingConsole(), worker)
+"""
+            result = subprocess.run([sys.executable, "-c", script, str(config)], cwd=ROOT, capture_output=True,
+                                    text=True, timeout=5)
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertIn("Klingelempfänger wurde beendet", result.stderr)
+            self.assertEqual([], list(rooms.iterdir()))
+
     @unittest.skipUnless(os.environ.get("SO4ME_INTERCOM_TEST_WHEEL"), "no built wheel supplied")
     def test_installed_wheel_starts_receiver_outside_checkout_without_test_files(self):
         wheel = Path(os.environ["SO4ME_INTERCOM_TEST_WHEEL"]).resolve()
@@ -294,3 +316,20 @@ class LoopbackProfileTest(unittest.TestCase):
             for port in (http_port, floor_port):
                 with self.subTest(port=port), self.assertRaises(ConnectionRefusedError):
                     socket.create_connection((address, port), timeout=1)
+
+
+    @unittest.skipUnless(LINUX_RECEIVER, "unprivileged Linux only")
+    def test_one_launcher_shuts_http_if_the_configured_receiver_cannot_bind(self):
+        with tempfile.TemporaryDirectory() as work, socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen(1)
+            _, config, rooms = floor_fixture(Path(work), *busy.getsockname())
+            address, http_port = free_endpoint()
+            command = [sys.executable, "-c", NO_OFFICE, "start", "--server-profile", "intercom",
+                       "--station-port", str(http_port), "--station-config", str(config)]
+            stopped = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=8)
+            self.assertEqual(1, stopped.returncode, stopped.stderr)
+            self.assertIn("Klingelempfänger wurde beendet", stopped.stderr)
+            self.assertEqual([], list(rooms.iterdir()))
+            with self.assertRaises(ConnectionRefusedError):
+                socket.create_connection((address, http_port), timeout=1)
