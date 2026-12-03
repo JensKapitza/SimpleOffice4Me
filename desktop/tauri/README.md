@@ -73,16 +73,14 @@ release artifact is separately built and checked for 16 KiB alignment, not
 claimed to have been tested on physical ARM64 hardware.
 Artifacts are test builds, not signed production releases.
 
-RustSec audit on 2026-10-12: no vulnerability-class advisories in the 407
-locked packages. Two informational advisories remain in the Linux GTK 3
-transitive dependencies: `proc-macro-error` 1.0.4 is unmaintained
-(RUSTSEC-2024-0370); `glib` 0.18.5 has unsound string-array iteration
-(RUSTSEC-2024-0429, fixed in the incompatible 0.20 series). The affected
-`VariantStrIter`/`array_iter_str` interface is not used by this client or its
-resolved consumers, according to source inspection. This limits the present
-exposure but is not a guarantee about future upstream usage. No advisories
-are suppressed. Upstream maintenance is tracked in [issue #675](https://github.com/JensKapitza/SimpleOffice4Me/issues/675). A compatible GTK/Tauri upstream fix remains necessary; a
-forced major-version substitution would break the current GTK bindings.
+The 2026-12-03 Rust dependency refresh upgrades the locked Tauri runtime to
+2.13.0 and WebKitGTK bindings to 3.1.0. Its GTK 0.19 stack resolves `glib`
+0.22.11, above the 0.20.0 fixed version for RUSTSEC-2024-0429, and removes
+the unmaintained `proc-macro-error` 1.0.4. The affected
+`VariantStrIter`/`array_iter_str` interface was not used by this client or its
+previous resolved consumers; the lockfile no longer includes an affected
+`glib` version. Linux, macOS, Windows, and Android CI must validate the new
+runtime graph before merge. The change is tracked in [issue #1225](https://github.com/JensKapitza/SimpleOffice4Me/issues/1225).
 
 ## Scope and operating limits
 
