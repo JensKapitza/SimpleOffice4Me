@@ -43,8 +43,18 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         result = BeautifulSoup(reply.data, "html.parser")
         links = result.select('ul[aria-label="Gefundene Prüfhinweise"] a')
         self.assertEqual(2, len(links))
-        self.assertEqual({f"{self.endpoint}?lot={lot}&events=incidents#lot-chain-timeline" for lot in (first, second)},
-                         {link["href"] for link in links})
+        incidents = {row["lot_id"]: row["event_id"] for row in before["lot_provenance"]["events"].values()
+                     if row["kind"] == "incident"}
+        expected = {f"{self.endpoint}?lot={lot}&incident={incidents[lot]}#lot-event-{incidents[lot]}"
+                    for lot in (first, second)}
+        self.assertEqual(expected, {link["href"] for link in links})
+        for link in links:
+            url, row_id = link["href"].rsplit("#", 1)
+            opened = self.client.get(url)
+            self.assertEqual(200, opened.status_code)
+            row = BeautifulSoup(opened.data, "html.parser").find(id=row_id)
+            self.assertIn("Gesuchter Prüfhinweis", row.get_text())
+            self.assertNotIn("RMA-29", url)
         for invalid in ("", "A" * 49, "Kunde Name", "<x>"):
             invalid_reply = self.client.post(target, headers=headers, data={"case_reference": invalid})
             self.assertEqual(400, invalid_reply.status_code)
@@ -58,6 +68,8 @@ class LotMovementsHttpTests(PublicHttpTestCase):
                              data={"case_reference": "RMA-29"})
         self.assertEqual(403, denied.status_code)
         self.assertNotIn("Kiste A", denied.get_data(as_text=True))
+        self.assertEqual(403, viewer.get(links[0]["href"].split("#", 1)[0]).status_code)
+        self.assertEqual(before, store._read())
 
     def test_invoice_identical_ram_lines_link_to_distinct_original_pallets_without_booking(self):
         from pathlib import Path
