@@ -172,14 +172,14 @@ class InventoryWorkHubTests(PublicHttpTestCase):
     def test_table_quality_filter_distinguishes_missing_invalid_and_zero_during_search(self):
         store = ObjectStore(app.config["DOCUMENT_ROOT"])
         store.create({"name": "Sensor Empty probe", "type": "Sensor"}, "owner")
-        store.create({"name": "Sensor Zero probe", "type": "Sensor", "fields": {"Limit": "0"}}, "owner")
+        store.create({"name": "Sensor Zero probe", "type": "Sensor", "fields": {"limit": "0"}}, "owner")
         bad = store.create({"name": "Sensor Bad probe", "type": "Sensor",
-                            "fields": {"Limit": "not a number"}}, "owner")
+                            "fields": {"limit": "not a number"}}, "owner")
         corrected = store.create({"name": "Sensor Fixed probe", "type": "Sensor",
-                                  "fields": {"Limit": "not a number"}}, "owner")
-        store.set_override(corrected["object_id"], "Limit", "0", "owner")
+                                  "fields": {"limit": "not a number"}}, "owner")
+        store.set_override(corrected["object_id"], "limit", "0", "owner")
         store.create({"name": "Office", "type": "Software", "fields": {"Licence expiry": "2027-01-01"}}, "owner")
-        base = {"view": "table", "type": "Sensor", "property": "Limit", "property_kind": "number"}
+        base = {"view": "table", "type": "Sensor", "property": "limit", "property_kind": "number"}
 
         def page(**values):
             return self.client.get(OBJECTS, query_string={**base, **values}).get_data(as_text=True)
@@ -196,7 +196,7 @@ class InventoryWorkHubTests(PublicHttpTestCase):
         self.assertIn("<summary>Sensor Fixed probe", page(property_match="0"))
         self.assertIn('role="status" class="text-danger"', page(property_kind="text", property_state="invalid"))
         self.assertNotIn("Licence expiry", page())
-        self.assertEqual("not a number", store.object(bad["object_id"])["fields"]["Limit"])
+        self.assertEqual("not a number", store.object(bad["object_id"])["fields"]["limit"])
 
     def test_exact_type_aliases_do_not_match_descriptive_hardware(self):
         for value in ("Software", " Software-Lizenz ", "  software   licence ", "Lizenz"):
