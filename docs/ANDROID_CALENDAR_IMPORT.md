@@ -16,5 +16,6 @@ Beim Verlassen der Seite wird eine offene Vorschau verworfen. Ein bereits gesend
 ## Prüfung
 
 - `python -m unittest tests.test_android_sync_preview_http tests.test_android_managed_snapshot`
-- Android-Java-Tests: `AndroidCalendarImportClientTest`, `AndroidCalendarImportProviderTest`, `AndroidCalendarImportRecordTest` und `AndroidDeviceSourcePreviewTest`.
+- Android-Java-Tests: `AndroidCalendarImportProviderTest`, `AndroidCalendarImportRecordTest` und `AndroidDeviceSourcePreviewTest`.
+- `AndroidCalendarImportClientAcceptance` verwendet im Wegwerfemulator die echte Android-JSON-Implementierung, nicht die Stub-Klassen des Gradle-Unit-Tests.
 - Die echte Android-Kalenderquelle und der native Dialog sind noch im Wegwerfemulator zu prüfen.

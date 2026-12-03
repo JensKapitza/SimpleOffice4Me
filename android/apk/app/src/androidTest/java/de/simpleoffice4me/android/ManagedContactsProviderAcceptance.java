@@ -55,6 +55,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             ManagedCalendarProviderAcceptance.verify(getTargetContext(), getUiAutomation());
             result.putString("simpleoffice_calendar_provider", "pass");
             result.putString("simpleoffice_calendar_import_provider", "pass");
+            AndroidCalendarImportClientAcceptance.verify();
+            result.putString("simpleoffice_calendar_import_protocol", "pass");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
             String stage = result.containsKey("simpleoffice_contacts_provider") ? "calendar" : "contacts";

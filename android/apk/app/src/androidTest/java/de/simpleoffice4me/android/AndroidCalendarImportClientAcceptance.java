@@ -1,17 +1,22 @@
 package de.simpleoffice4me.android;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertThrows;
-
 import java.util.List;
+import java.util.Objects;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-import org.junit.Test;
 
-public final class AndroidCalendarImportClientTest {
+/** Exercise Android's real bundled org.json, not the mockable JVM SDK jar. */
+final class AndroidCalendarImportClientAcceptance {
+    private AndroidCalendarImportClientAcceptance() {}
+
+    static void verify() throws Exception {
+        sendsOnlySelectedScopeAndLosslessFields();
+        rejectsDuplicateRowsAndInvalidDestinations();
+        targetChoicesUseStableIdsAndRejectDuplicates();
+        approvalAndReceiptMustCountTheSameRecords();
+    }
     private static final String ENROLLMENT = "a".repeat(64);
     private static final String TOKEN = "1234567890." + "b".repeat(64);
     private static final AndroidCalendarImportProvider.Source SOURCE =
@@ -19,8 +24,7 @@ public final class AndroidCalendarImportClientTest {
     private static final AndroidCalendarImportRecord.Row ROW = new AndroidCalendarImportRecord.Row(
             "9", "Termin \"Test\" & ü", "2026-03-29", "2026-03-30", true, "UTC", "");
 
-    @Test
-    public void sendsOnlySelectedScopeAndLosslessFields() throws Exception {
+    private static void sendsOnlySelectedScopeAndLosslessFields() throws Exception {
         var page = new AndroidCalendarImportProvider.Page(List.of(ROW), 2, 9, true);
         var batch = AndroidCalendarImportClient.batch(ENROLLMENT, SOURCE, "default", page);
         assertEquals(1, batch.count());
@@ -37,8 +41,7 @@ public final class AndroidCalendarImportClientTest {
         assertEquals(true, row.getBoolean("all_day"));
     }
 
-    @Test
-    public void rejectsDuplicateRowsAndInvalidDestinations() {
+    private static void rejectsDuplicateRowsAndInvalidDestinations() throws Exception {
         var duplicate = new AndroidCalendarImportProvider.Page(List.of(ROW, ROW), 0, 9, false);
         assertThrows(IllegalArgumentException.class,
                 () -> AndroidCalendarImportClient.batch(ENROLLMENT, SOURCE, "default", duplicate));
@@ -47,8 +50,7 @@ public final class AndroidCalendarImportClientTest {
                 () -> AndroidCalendarImportClient.batch(ENROLLMENT, SOURCE, "../calendar", page));
     }
 
-    @Test
-    public void targetChoicesUseStableIdsAndRejectDuplicates() throws Exception {
+    private static void targetChoicesUseStableIdsAndRejectDuplicates() throws Exception {
         var first = new JSONObject().put("id", "calendar-a").put("label", "Kalender A");
         var second = new JSONObject().put("id", "calendar-b").put("label", "Kalender B");
         var rows = new JSONArray().put(first).put(second);
@@ -60,8 +62,7 @@ public final class AndroidCalendarImportClientTest {
         assertThrows(JSONException.class, () -> AndroidCalendarImportClient.parseTargets(body));
     }
 
-    @Test
-    public void approvalAndReceiptMustCountTheSameRecords() throws Exception {
+    private static void approvalAndReceiptMustCountTheSameRecords() throws Exception {
         JSONObject response = new JSONObject().put("review", TOKEN).put("target", "Mein Kalender")
                 .put("new", 1).put("linked", 1);
         var review = AndroidCalendarImportClient.parseReview(response, 2);
@@ -75,5 +76,27 @@ public final class AndroidCalendarImportClientTest {
         assertThrows(JSONException.class, () -> AndroidCalendarImportClient.parseReview(response, 2));
         response.put("new", 1).put("review", "invalid");
         assertThrows(JSONException.class, () -> AndroidCalendarImportClient.parseReview(response, 2));
+    }
+
+    private interface Checked {
+        void run() throws Exception;
+    }
+
+    private static void assertEquals(Object expected, Object actual) {
+        if (!Objects.equals(expected, actual)) throw new AssertionError("Unexpected calendar protocol value");
+    }
+
+    private static void assertFalse(boolean condition) {
+        if (condition) throw new AssertionError("Calendar payload included private source label");
+    }
+
+    private static void assertThrows(Class<? extends Exception> expected, Checked action) throws Exception {
+        try {
+            action.run();
+        } catch (Exception failure) {
+            if (expected.isInstance(failure)) return;
+            throw failure;
+        }
+        throw new AssertionError("Calendar protocol accepted an invalid value");
     }
 }
