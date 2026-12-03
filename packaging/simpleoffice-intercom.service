@@ -1,0 +1,27 @@
+[Unit]
+Description=SimpleOffice4Me local intercom station
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=simpleoffice-intercom
+Group=simpleoffice-intercom
+WorkingDirectory=/var/lib/simpleoffice-intercom
+StateDirectory=simpleoffice-intercom
+StateDirectoryMode=0700
+ExecStart=/opt/simpleoffice-intercom/venv/bin/python -I -m tools.launcher start --server-profile intercom --station-config /etc/simpleoffice-intercom/floor.toml
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=10s
+TimeoutStopSec=15s
+KillMode=mixed
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

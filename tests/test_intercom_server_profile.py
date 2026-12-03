@@ -3,6 +3,7 @@ from http.client import HTTPConnection
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import socket
 import ssl
@@ -178,6 +179,36 @@ with profile.local_receiver(command):
                 self.assertEqual(0, runner.returncode, errors.decode())
             with self.assertRaises(ConnectionRefusedError):
                 socket.create_connection((address, port), timeout=1)
+
+
+class SystemStationUnitTest(unittest.TestCase):
+    def test_intercom_unit_is_login_independent_and_has_isolated_writes(self):
+        unit = (ROOT / "packaging" / "simpleoffice-intercom.service").read_text()
+        expected = "/opt/simpleoffice-intercom/venv/bin/python -I -m tools.launcher start --server-profile intercom"
+        self.assertIn(f"ExecStart={expected} --station-config /etc/simpleoffice-intercom/floor.toml\n", unit)
+        for setting in (
+            "User=simpleoffice-intercom", "Group=simpleoffice-intercom", "WantedBy=multi-user.target",
+            "StateDirectory=simpleoffice-intercom", "StateDirectoryMode=0700", "UMask=0077",
+            "ProtectSystem=strict", "ProtectHome=yes", "NoNewPrivileges=yes", "KillMode=mixed",
+        ):
+            self.assertIn(setting + "\n", unit)
+        self.assertNotIn("ReadWritePaths", unit)
+        self.assertNotIn("SupplementaryGroups", unit)
+        self.assertNotIn("network-online.target", unit)
+
+    @unittest.skipUnless(shutil.which("systemd-analyze"), "systemd verifier unavailable")
+    def test_systemd_verifies_intercom_unit_without_installing_it(self):
+        unit = ROOT / "packaging" / "simpleoffice-intercom.service"
+        with tempfile.TemporaryDirectory() as work:
+            preview = Path(work) / unit.name
+            # Only replace the production interpreter path for static verification.
+            preview.write_text(unit.read_text().replace("/opt/simpleoffice-intercom/venv/bin/python", "/usr/bin/python3"))
+            # A sandbox without /run/systemd can still check syntax in user scope.
+            scope = [] if Path("/run/systemd").is_dir() else ["--user"]
+            result = subprocess.run(["systemd-analyze", *scope, "verify", str(preview)],
+                                    env={**os.environ, "XDG_RUNTIME_DIR": work},
+                                    capture_output=True, text=True, timeout=10)
+        self.assertEqual(0, result.returncode, result.stderr)
 
 
 class LoopbackProfileTest(unittest.TestCase):

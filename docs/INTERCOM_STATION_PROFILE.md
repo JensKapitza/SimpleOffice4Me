@@ -48,8 +48,35 @@ und die bereits gekoppelte Gegenstelle für den Rufempfang. Die
 Weboberfläche bleibt auf Loopback und zeigt weder Konfiguration noch
 Rufdaten. Der Empfänger beendet sich mit dem Profil. Den separaten
 Empfängerdienst nicht gleichzeitig am selben Port starten. Ein
-vorkonfiguriertes Debian-Image, ein automatischer Systemstart und ein
-physischer Test von WLAN und Ton stehen noch aus.
+vorkonfiguriertes Debian-Image und ein physischer Test von WLAN und Ton
+stehen noch aus.
+
+### Optionaler Start beim Debian-Systemboot
+
+Die [Systemd-Einheit](../packaging/simpleoffice-intercom.service) ist
+eine Vorlage für eine dedizierte Etagenstation. Sie braucht keinen
+Desktop-Login und startet nur das Klingelprofil. Eine Installation des
+normalen Office-Servers aktiviert diese Einheit nicht.
+
+Für eine bewusst eingerichtete Teststation zuerst das unprivilegierte
+Systemkonto und die Gruppe `simpleoffice-intercom` anlegen. Das geprüfte
+Wheel und seine Laufzeitabhängigkeiten gehören in eine vom Administrator
+verwaltete Umgebung unter `/opt/simpleoffice-intercom/venv`. Die private
+Konfiguration liegt unter `/etc/simpleoffice-intercom/floor.toml`, gehört
+dem Stationskonto (Modus `0600`) und setzt `state-dir` auf
+`/var/lib/simpleoffice-intercom`. Zertifikate, Schlüssel und Klangdatei
+liegen außerhalb von Benutzer-Home-Verzeichnissen; Zugriff nur für das
+Stationskonto. Die Unit vergibt keine zusätzlichen Audiorechte.
+
+Der Administrator kann die geprüfte Einheit nach der Einrichtung nach
+`/etc/systemd/system/` übernehmen und mit
+`systemctl enable --now simpleoffice-intercom.service` ausdrücklich
+aktivieren. Nicht gleichzeitig die separate Empfänger-Unit starten.
+Der Status „aktiv“ allein reicht nicht: Im Journal muss „Station bereit.“
+stehen, anschließend einen frischen Klingeldruck prüfen. Fehlende
+Konfiguration stoppt das Profil; verspätete Zuteilung der bereits
+konfigurierten IP lässt den Empfänger warten. Das Service-Layout wurde
+statisch geprüft, nicht auf einem Pi installiert oder beim Boot getestet.
 
 ## Lokal zuerst
 
