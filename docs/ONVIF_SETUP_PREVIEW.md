@@ -24,7 +24,11 @@ entsprechend angezeigt. Ein echter Medienabruf ist nicht Teil dieses
 Prüfstands.
 
 Der Export enthält Kameraname, private IPv4-Adresse, HTTPS-Port und
-Stationskennung. Auf der Station nur nach Vorschau und Bestätigung anwenden.
+Stationskennung. Wenn eine Testkamera eingerichtet ist, sind ihre Adresse
+und ihr HTTPS-Port im Exportformular vorbelegt. Du kannst beide Werte für den
+Plan ändern; das ändert nicht das fest freigegebene Ziel des Kameratests.
+Der Zertifikatsname bleibt außerhalb des Exports. Auf der Station den Plan
+nur nach Vorschau und Bestätigung anwenden.
 Die Profilansicht wählt noch kein Profil aus. Zugangsdaten und die explizite
 Zuordnung mehrerer Kameras zu einer Etage sind separate Schritte. Kameraausfall
 oder fehlende Freigabe dürfen Klingeln und den separaten Audiokanal nicht

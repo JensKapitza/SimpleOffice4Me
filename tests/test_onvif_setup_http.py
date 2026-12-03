@@ -87,6 +87,16 @@ class OnvifSetupHttpTest(PublicHttpTestCase):
             form = page.select_one('form[action="/setup/optional/onvif-probe"]')
             self.assertIsNotNone(form)
             self.assertIn("192.168.10.11:8090", form.get_text())
+            plan_form = page.select_one(f'form[action="{DOWNLOAD}"]')
+            self.assertEqual("192.168.10.11", plan_form.select_one("#onvif-address")["value"])
+            self.assertEqual("8090", plan_form.select_one("#onvif-port")["value"])
+            self.assertNotIn("camera.local", str(plan_form))
+            csrf = plan_form.select_one('input[name="_csrf_token"]')["value"]
+            alternate = self.client.post(DOWNLOAD, data={
+                **FIXTURE, "camera_address": "192.168.10.12", "_csrf_token": csrf,
+            })
+            self.assertEqual(200, alternate.status_code)
+            self.assertEqual("192.168.10.12", alternate.get_json()["camera"]["address"])
             fields = {child["name"]: child["value"] for child in form.select("input")}
             route = form["action"]
             self.assertEqual(403, self.client.post(route, data={"approved_target": fields["approved_target"]}).status_code)
@@ -112,7 +122,11 @@ class OnvifSetupHttpTest(PublicHttpTestCase):
         route = SETUP + "/onvif-probe"
         with patch.dict(os.environ, {"SIMPLEOFFICE_ONVIF_PROBE_IP": ""}), \
                 patch("app.onvif_approved_target.get_profiles") as probe:
-            self.assertNotIn(route.encode(), self.client.get(SETUP).data)
+            page = self.client.get(SETUP)
+            self.assertNotIn(route.encode(), page.data)
+            plan_form = BeautifulSoup(page.data, "html.parser").select_one(f'form[action="{DOWNLOAD}"]')
+            self.assertNotIn("value", plan_form.select_one("#onvif-address").attrs)
+            self.assertEqual("443", plan_form.select_one("#onvif-port")["value"])
             fields = {"approved_target": "192.168.10.11:8090:",
                       "_csrf_token": self._csrf_headers(self.client, SETUP)["X-CSRF-Token"]}
             self.assertEqual(404, self.client.post(route, data=fields).status_code)
