@@ -182,6 +182,25 @@ test("host invite shows a QR code that disappears when the room closes", async (
   assert.equal(h.get("qr").getAttribute("src"), null);
 });
 
+test("host can start the ordered room mode and players see its status", async () => {
+  const h = harness();
+  h.respond(h.snapshot({ station: 1, role: "host", token: "host-token", join_code: "ABCDEFGH" }));
+  h.get("host").dispatch("click");
+  await drain();
+  h.get("mode").value = "ordered";
+  const playing = h.snapshot({
+    station: 1, role: "host", phase: "playing", mode: "ordered", turn: 1,
+    sequence: [1, 2, 1, 2, 2, 1], target: { station: 1, ticket: 1, window: 0 },
+  });
+  h.respond(playing);
+  h.respond(playing);
+  h.get("start").dispatch("click");
+  await drain();
+  assert.deepEqual(h.calls.findLast((call) => call.body.action === "start").body,
+    { action: "start", mode: "ordered" });
+  assert.equal(h.get("notice").textContent, "Sequence round");
+});
+
 test("shared room code from the URL is prefilled, invalid codes are ignored", async () => {
   const good = harness("fictive-station-token", "?code=abcdefgh");
   assert.equal(good.get("code").value, "ABCDEFGH");

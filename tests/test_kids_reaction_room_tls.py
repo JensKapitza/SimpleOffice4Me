@@ -133,5 +133,21 @@ class ReactionRoomTLSIntegrationTests(PublicHttpTestCase):
         status, shared = host.room("state", token=a["token"])
         self.assertEqual(200, status)
         self.assertEqual([1, 2], [row["id"] for row in shared["scores"][0]["rows"]])
+        status, ordered = host.room("start", token=a["token"], mode="ordered")
+        expected = [1, 2, 1, 2, 2, 1]
+        self.assertEqual(200, status)
+        self.assertEqual(expected, ordered["sequence"])
+        for station_id in expected:
+            browser, enrolled = (host, a) if station_id == 1 else (phone, b)
+            status, current = browser.room("state", token=enrolled["token"])
+            self.assertEqual(200, status)
+            self.assertEqual(station_id, current["target"]["station"])
+            ticket = current["target"]["ticket"]
+            self.assertEqual(200, browser.room("ack", token=enrolled["token"], ticket=ticket)[0])
+            status, ordered = browser.room("press", token=enrolled["token"], ticket=ticket, ms=0)
+            self.assertEqual(200, status)
+        status, shared_order = phone.room("state", token=b["token"])
+        self.assertEqual(200, status)
+        self.assertEqual(expected, [row["id"] for row in shared_order["scores"][0]["rows"]])
         self.assertEqual(200, host.room("stop", token=a["token"])[0])
         self.assertEqual(410, phone.room("state", token=b["token"])[0])

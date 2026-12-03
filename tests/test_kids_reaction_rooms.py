@@ -131,6 +131,7 @@ class ReactionRoomTests(PublicHttpTestCase):
     def test_authenticated_lobby_csrf_origin_https_and_request_limits(self):
         with self.client.get(PAGE, base_url=ORIGIN) as page:
             self.assertIn(b"data-room-host", page.data)
+            self.assertIn(b'value="ordered"', page.data)
             self.assertIn("no-referrer", page.headers["Referrer-Policy"])
         with self.client.get(PAGE, base_url="http://192.168.5.10") as page:
             self.assertNotIn(b"data-room-host", page.data)
@@ -181,6 +182,40 @@ class ReactionRoomTests(PublicHttpTestCase):
         self.send(self.phone, "state", token=b["token"])
         self.now += 2
         self.send(self.client, "state", token=a["token"], status=410)
+
+    def test_ordered_mode_repeats_a_shared_pattern_for_two_stations(self):
+        a, b = self.enroll()
+        state = self.send(self.client, "start", token=a["token"], mode="ordered")
+        expected = [1, 2, 1, 2, 2, 1]
+        self.assertEqual(expected, state["sequence"])
+        for station in expected:
+            actor, credentials = (self.client, a) if station == 1 else (self.phone, b)
+            target = self.send(actor, "state", token=credentials["token"])["target"]
+            self.assertEqual(station, target["station"])
+            self.assertEqual(0, target["window"])
+            self.send(actor, "ack", token=credentials["token"], ticket=target["ticket"])
+            self.now += 0.2
+            state = self.send(actor, "press", token=credentials["token"], ticket=target["ticket"], ms=180)
+        self.assertEqual("complete", state["phase"])
+        self.assertEqual(expected, [row["id"] for row in state["scores"][0]["rows"]])
+        self.assertEqual(6, state["scores"][0]["hits"])
+
+    def test_ordered_mode_maps_three_station_pattern_to_current_lineup(self):
+        a, b = self.enroll()
+        c = self.send(self.visitor, "join", status=201, code=a["join_code"])
+        state = self.send(self.client, "start", token=a["token"], mode="ordered")
+        expected = [1, 2, 3, 2, 1, 3]
+        self.assertEqual(expected, state["sequence"])
+        members = {1: (self.client, a), 2: (self.phone, b), 3: (self.visitor, c)}
+        for station in expected:
+            actor, credentials = members[station]
+            target = self.send(actor, "state", token=credentials["token"])["target"]
+            self.assertEqual(station, target["station"])
+            self.send(actor, "ack", token=credentials["token"], ticket=target["ticket"])
+            self.now += 0.2
+            state = self.send(actor, "press", token=credentials["token"], ticket=target["ticket"], ms=180)
+        self.assertEqual("complete", state["phase"])
+        self.assertEqual(expected, [row["id"] for row in state["scores"][0]["rows"]])
 
     def test_room_qr_renders_svg_join_link_for_wellformed_codes_only(self):
         a, _ = self.enroll()

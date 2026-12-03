@@ -94,7 +94,7 @@ def _action():
         if not isinstance(code, str) or len(code) > 16 or not CODE.fullmatch(code.strip().upper()):
             raise RoomError("bad_request", 400)
         data["code"] = code.strip().upper()
-    elif action == "start" and data["mode"] not in ("duel", "practice"):
+    elif action == "start" and data["mode"] not in ("duel", "practice", "ordered"):
         raise RoomError("bad_request", 400)
     if action in {"ack", "press"} and (type(data["ticket"]) is not int or not 1 <= data["ticket"] <= MAX_TICKETS):
         raise RoomError("bad_request", 400)
