@@ -47,6 +47,7 @@ class PicoGatewayStartupTest(unittest.TestCase):
                 return (incomplete_ip, "", "", "")
             return ("192.168.10.9" if reconnect and clock >= 18000 else "192.168.10.3", "", "", "")
 
+        wlan.active.side_effect = lambda _enabled: transient_failure("enable")
         wlan.isconnected.side_effect = isconnected
         wlan.ifconfig.side_effect = ifconfig
         wlan.status.return_value = 1 if stalled else -1
@@ -60,6 +61,7 @@ class PicoGatewayStartupTest(unittest.TestCase):
 
         def station(iface):
             self.assertEqual(iface, 3)
+            transient_failure("open")
             return wlan
 
         network = types.SimpleNamespace(WLAN=station, STA_IF=3, STAT_CONNECTING=1)
@@ -155,6 +157,17 @@ class PicoGatewayStartupTest(unittest.TestCase):
                     self.assertEqual(calls, [(when, "192.168.10.3")])
                     self.assertEqual(actual_attempts, attempts)
                     self.assertIn("WLAN status unavailable; retrying in 20 s", str(diagnostic.mock_calls))
+                    self.assertNotIn("private driver detail", str(diagnostic.mock_calls))
+
+    def test_transient_wlan_setup_errors_are_retried_before_listening(self):
+        for role in ("node", "gateway"):
+            for operation in ("open", "enable"):
+                with self.subTest(role=role, operation=operation):
+                    calls, attempts, wlan, diagnostic = self.boot(role, ready=22000, observation=operation)
+                    self.assertEqual([(22000, "192.168.10.3")], calls)
+                    self.assertEqual([20000], attempts)
+                    self.assertEqual(2 if operation == "enable" else 1, wlan.active.call_count)
+                    self.assertIn("WLAN adapter unavailable; retrying in 20 s", str(diagnostic.mock_calls))
                     self.assertNotIn("private driver detail", str(diagnostic.mock_calls))
 
     def test_static_binding_skips_wlan_even_with_no_access_point(self):

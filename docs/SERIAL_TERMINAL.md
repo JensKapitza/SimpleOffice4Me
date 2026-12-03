@@ -112,7 +112,9 @@ ausgetauscht.
    ```
 
    Beim Start warten beide Rollen auf WLAN samt IP-Adresse. Nach 20 Sekunden
-   erscheint ein Hinweis am seriellen Gerät. Eine noch laufende Verbindung
+   erscheint ein Hinweis am seriellen Gerät. Kann der WLAN-Adapter anfangs
+   nicht geöffnet oder aktiviert werden, versucht die Firmware das nach
+   20 Sekunden erneut. Eine noch laufende Verbindung
    erhält bis zu 60 Sekunden; danach startet ein neuer Versuch. Fehlgeschlagene
    Versuche werden frühestens nach 20 Sekunden wiederholt. Sobald der Router
    wieder bereit ist, ist dafür kein Neustart des Pico nötig. SSID und Passwort

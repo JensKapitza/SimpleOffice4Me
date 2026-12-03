@@ -120,7 +120,14 @@ def main():
         print("Sensor", cfg.ROLE, cfg.BIND_IP, cfg.PORT)
         serve(cfg.BIND_IP, cfg.PORT, cfg.ALLOW_FROM_IP, new_handler())
         return
-    wlan, connecting_status = wlan_station()
+    while True:
+        try:
+            wlan, connecting_status = wlan_station()
+        except OSError:
+            print("WLAN adapter unavailable; retrying in 20 s")
+            time.sleep(20)
+        else:
+            break
     serve_wifi(new_handler, wlan, connecting_status)
 
 
