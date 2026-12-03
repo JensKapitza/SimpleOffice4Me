@@ -102,6 +102,30 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
         self.assertEqual(["190,00 €", "45,00 €"], [cell.text.strip() for cell in page.select("#compare-invoiced td")])
         self.assertEqual(["Offen", "Offen"], [cell.text.strip() for cell in page.select("#compare-evidence td")])
 
+    def test_compare_can_combine_historical_names_by_contact_without_cross_lot_total(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        lots = [ObjectStore(root).create({"name": "Palette", "type": "item"}, "owner")["object_id"]
+                for _ in range(2)]
+        contacts = ContactStore(root)
+        first = contacts.upsert({"display_name": "Current first"}, "owner")["contact_id"]
+        other = contacts.upsert({"display_name": "Current second"}, "owner")["contact_id"]
+        self.invoice(root, first, "GROUP-1", lots[0], buyer="Kunde", net="120.00")
+        self.invoice(root, first, "GROUP-2", lots[0], buyer="Alter Name", net="10.00")
+        self.invoice(root, first, "GROUP-3", lots[1], buyer="Kunde", net="45.00")
+        self.invoice(root, other, "GROUP-4", lots[0], buyer="Kunde", net="60.00")
+        endpoint = "/library/lots/evidence/compare"
+        response = self.client.post(endpoint, headers=self._csrf_headers(self.client, endpoint),
+                                    data={"lot": lots, "group_contacts": "yes", "recipient": "alter name"})
+        self.assertEqual(200, response.status_code)
+        page = BeautifulSoup(response.data, "html.parser")
+        self.assertIsNotNone(page.select_one("#lot-compare-group-contacts[checked]"))
+        [row] = page.select("#compare-recipients tbody tr")
+        self.assertEqual(first, row.select_one("code").get_text(strip=True))
+        self.assertIn("Alter Name / Kunde", row.get_text(" ", strip=True))
+        self.assertEqual(["130,00 €", "45,00 €"], [cell.text.strip() for cell in row.select("td")])
+        self.assertEqual(["190,00 €", "45,00 €"], [cell.text.strip() for cell in page.select("#compare-invoiced td")])
+        self.assertNotIn(other, response.get_data(as_text=True))
+
     def test_compare_filters_only_visible_verified_recipients_without_changing_totals(self):
         root = Path(app.config["DOCUMENT_ROOT"])
         lots = [ObjectStore(root).create({"name": "Palette", "type": "item"}, "owner")["object_id"]

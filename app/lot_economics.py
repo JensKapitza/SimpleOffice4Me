@@ -56,6 +56,23 @@ def invoice_comparison_by_recipient(columns: list[list[tuple[str, str, Eur]]]) -
     ]
 
 
+def combine_recipient_aliases(rows: list[_RecipientRow]) -> list[_RecipientRow]:
+    """Combine historic names by immutable contact ID, never by display name."""
+    grouped = {}
+    for contact_id, buyer_name, amounts in rows:
+        names, subtotal = grouped.setdefault(contact_id, (set(), [None] * len(amounts)))
+        if buyer_name:
+            names.add(buyer_name)
+        for column, amount in enumerate(amounts):
+            if amount is not None:
+                subtotal[column] = amount if subtotal[column] is None else subtotal[column] + amount
+    combined = [
+        (contact_id, " / ".join(sorted(names, key=lambda x: (x.casefold(), x))), amounts)
+        for contact_id, (names, amounts) in grouped.items()
+    ]
+    return sorted(combined, key=lambda row: (row[1].casefold(), row[0]))
+
+
 def filter_invoice_recipients(
     rows: list[_RecipientRow], query: str, *, limit: int = 50,
 ) -> tuple[list[_RecipientRow], bool]:

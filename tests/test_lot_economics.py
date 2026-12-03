@@ -36,6 +36,18 @@ class LotEconomicsTests(unittest.TestCase):
             ("a", "Historical", [None, Eur(0)]),
         ], result)
 
+    def test_optional_combination_uses_contact_id_and_preserves_known_zero(self):
+        rows = MODEL.invoice_comparison_by_recipient([
+            [("a", "Common", Eur(130)), ("a", "Earlier", Eur(12)), ("b", "Common", Eur(600))],
+            [("a", "Earlier", Eur(0))],
+        ])
+        combined = MODEL.combine_recipient_aliases(rows)
+        self.assertEqual([
+            ("b", "Common", [Eur(600), None]),
+            ("a", "Common / Earlier", [Eur(142), Eur(0)]),
+        ], combined)
+        self.assertEqual((combined[1:], False), MODEL.filter_invoice_recipients(combined, "earlier"))
+
     def test_confirmed_net_credits_and_snapshot_labor_are_separate(self):
         report = MODEL.historical_margin(
             [
