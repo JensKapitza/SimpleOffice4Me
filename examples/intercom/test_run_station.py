@@ -81,6 +81,25 @@ class RunStationTest(unittest.TestCase):
         self.assertEqual(1, send("status").returncode)
         status_file = home / "door-outbox.sqlite3"
         self.assertFalse(status_file.exists())
+        with socket.socket() as endpoint:
+            endpoint.bind(("127.0.0.1", int(port)))
+            endpoint.listen(1)
+            endpoint.setblocking(False)
+            checked = send("check-config")
+            self.assertEqual(0, checked.returncode, checked.stderr)
+            self.assertIn("nichts gesendet", checked.stdout)
+            self.assertFalse(status_file.exists())
+            with self.assertRaises(BlockingIOError):
+                endpoint.accept()
+        door_profile = Path(door_settings)
+        original_door = door_profile.read_text(encoding="utf-8")
+        for old, new in ((door_key.name, floor_key.name), (fixtures.ca.name, "missing-ca.pem")):
+            with self.subTest(invalid=new):
+                door_profile.write_text(original_door.replace(old, new), encoding="utf-8")
+                self.assertEqual(1, send("check-config").returncode)
+                self.assertEqual(1, send("init").returncode)
+                self.assertFalse(status_file.exists())
+        door_profile.write_text(original_door, encoding="utf-8")
         self.assertEqual(0, send("init").returncode)
         self.assertIn("Bereit.", send("status").stdout)
         self.assertEqual(1, send("init").returncode)
@@ -89,6 +108,7 @@ class RunStationTest(unittest.TestCase):
         self.assertIn("retry", offline.stderr)
         pending_bytes = status_file.read_bytes()
         self.assertIn("Ruf wartet", send("status").stdout)
+        self.assertEqual(0, send("check-config").returncode)
         self.assertEqual(pending_bytes, status_file.read_bytes())
         self.assertEqual(1, send("ring").returncode)  # Cannot overwrite the pending event.
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
