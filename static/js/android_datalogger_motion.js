@@ -1,83 +1,241 @@
-/* User-initiated local preview only. Saving remains a normal explicit form. */
+/* Explicit single measurements and foreground recording into an existing channel. */
 (() => {
   'use strict';
   const root = document.querySelector('[data-android-motion]');
   if (!root || window.top !== window) return;
-  const csrf = root.querySelector('[data-motion-csrf]').value;
-  const status = root.querySelector('[data-motion-status]');
+  const find = selector => root.querySelector(selector);
+  const csrf = find('[data-motion-csrf]').value;
+  const status = find('[data-motion-status]');
   const buttons = Array.from(root.querySelectorAll('[data-motion-kind]'));
-  const form = root.querySelector('[data-motion-save]');
-  const channel = form?.elements.namedItem('channel_id');
-  const save = form?.querySelector('button[type="submit"]');
+  const form = find('[data-motion-save]');
+  const channel = form.elements.namedItem('channel_id');
+  const save = form.querySelector('button[type="submit"]');
   const definitions = new Map(buttons.map(b => [b.dataset.motionKind, {
-    unit: b.dataset.unit, minimum: Number(b.dataset.minimum), maximum: Number(b.dataset.maximum),
+    unit: b.dataset.unit, name: b.textContent.trim().replace(/\s*\([^)]*\)$/, ''),
+    minimum: Number(b.dataset.minimum), maximum: Number(b.dataset.maximum),
   }]));
   const labels = Array.from(root.querySelectorAll('[data-motion-availability]'));
-  const reconnect = root.querySelector('[data-motion-reconnect]');
-  const responseDeadlineMs = 9000;
-  let binding, pending, preview, responseTimer;
+  const reconnect = find('[data-motion-reconnect]');
+  const newChannel = find('[data-motion-new-channel]');
+  const create = find('[data-motion-create]');
+  const name = find('#motion-new-channel-name');
+  const unitHint = find('[data-motion-create-unit]');
+  const recording = find('[data-motion-series]');
+  const runButton = find('[data-motion-run]');
+  const stopButton = find('[data-motion-stop]');
+  const interval = find('[data-motion-interval]');
+  const seriesStatus = find('[data-motion-series-status]');
+  const openChannel = find('[data-motion-open-channel]');
   const defaultText = status.textContent;
   const show = text => { status.textContent = text; };
+  const formatted = (value, unit) => new Intl.NumberFormat('de-DE', {maximumFractionDigits: 4}).format(value) + ' ' + unit;
+  const isChannelId = value => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+  let binding, pending, selected, preview, responseTimer, series, createInFlight, writeInFlight;
+
   function resetValue() {
     preview = undefined;
-    if (!form) return;
     form.elements.namedItem('kind').value = '';
     form.elements.namedItem('value').value = '';
-    channel.disabled = true;
-    channel.value = '';
-    save.disabled = true;
   }
-  function buttonsReady() {
-    for (const b of buttons) b.disabled = !binding?.available.has(b.dataset.motionKind) || Boolean(pending);
+
+  function matchingChannel() {
+    return isChannelId(channel.value) && channel.selectedOptions[0]?.dataset.unit === definitions.get(selected)?.unit;
+  }
+
+  function updateControls() {
+    const busy = Boolean(pending || series || createInFlight || writeInFlight);
+    for (const b of buttons) {
+      b.disabled = !binding?.available.has(b.dataset.motionKind) || busy;
+      b.setAttribute('aria-pressed', String(b.dataset.motionKind === selected));
+    }
     for (const label of labels) label.textContent = !binding ? '' :
       (binding.available.has(label.dataset.motionAvailability) ? 'Verfügbar' : 'Nicht verfügbar');
+    const chosen = Boolean(binding && selected);
+    channel.disabled = !chosen || busy;
+    save.disabled = !chosen || busy || !preview || !matchingChannel();
+    newChannel.hidden = !chosen;
+    name.disabled = create.disabled = !chosen || busy;
+    recording.hidden = !chosen;
+    interval.disabled = !chosen || busy;
+    runButton.disabled = !chosen || busy || !matchingChannel();
+    stopButton.disabled = !series;
+    openChannel.hidden = !matchingChannel() || Boolean(series || pending);
+    if (!openChannel.hidden) openChannel.href = root.dataset.channelUrl.replace('__CHANNEL__', channel.value);
   }
+
   function finishPending() {
     window.clearTimeout(responseTimer);
     responseTimer = undefined;
     pending = undefined;
   }
+
+  function stopSeries(message, {abortWrite = false} = {}) {
+    const stopped = series;
+    if (!stopped) return;
+    series = undefined;
+    window.clearTimeout(stopped.timer);
+    if (abortWrite) stopped.write?.abort();
+    seriesStatus.textContent = message;
+    updateControls();
+  }
+
   function clear() {
+    stopSeries('Dauermessung wurde beim Verlassen der Ansicht gestoppt.', {abortWrite: true});
     binding = undefined;
+    selected = undefined;
+    createInFlight?.abort();
+    createInFlight = undefined;
+    writeInFlight?.abort();
+    writeInFlight = undefined;
     finishPending();
     reconnect.hidden = true;
+    channel.value = '';
     resetValue();
-    buttonsReady();
+    updateControls();
     show(defaultText);
   }
-  function updateSave() {
-    if (save) save.disabled = !preview || channel.selectedOptions[0]?.dataset.unit !== definitions.get(preview)?.unit;
+
+  function choose(kind) {
+    if (selected === kind) return;
+    selected = kind;
+    channel.value = '';
+    name.value = '';
+    const def = definitions.get(kind);
+    name.placeholder = def.name;
+    unitHint.textContent = 'Einheit: ' + def.unit;
+    seriesStatus.textContent = '';
+    for (const o of channel.options) if (o.value) o.disabled = o.dataset.unit !== def.unit;
   }
-  for (const b of buttons) b.addEventListener('click', e => {
-    if (!e.isTrusted || document.hidden || !binding || pending || b.disabled) return;
-    resetValue();
-    pending = b.dataset.motionKind;
-    buttonsReady();
-    show('Einzelmessung wird gelesen …');
+
+  function requestReading(kind, run) {
+    if (!binding?.available.has(kind) || document.hidden || pending) return;
+    const request = {kind, run};
+    pending = request;
+    updateControls();
+    show(run ? 'Dauermessung: Messwert wird gelesen …' : 'Einzelmessung wird gelesen …');
     responseTimer = window.setTimeout(() => {
-      // Burn the old page binding. Late replies cannot be mistaken for a new
-      // reading; explicit reload obtains a fresh binding from the APK.
+      if (pending !== request) return;
       clear();
       reconnect.hidden = false;
       show('Keine Antwort von Android. Lade die Messseite neu.');
-    }, responseDeadlineMs);
+    }, 9000);
     try {
-      if (window.SimpleOfficeAndroid.requestMotion(binding.token, binding.nonce, pending, csrf) === 'pending') return;
-    } catch (_unavailable) {}
+      if (window.SimpleOfficeAndroid.requestMotion(binding.token, binding.nonce, kind, csrf) === 'pending') return;
+    } catch (_unavailable) {
+      // The WebView callback is optional outside the APK.
+    }
+    if (pending !== request) return;
     finishPending();
-    buttonsReady();
+    stopSeries('Gestoppt: Messung konnte nicht gestartet werden.');
+    updateControls();
     show('Messung konnte nicht gestartet werden.');
+  }
+
+  for (const b of buttons) b.addEventListener('click', event => {
+    if (!event.isTrusted || document.hidden || !binding || b.disabled) return;
+    resetValue();
+    choose(b.dataset.motionKind);
+    requestReading(selected);
   });
-  channel?.addEventListener('change', updateSave);
-  form?.addEventListener('submit', e => {
-    if (!e.isTrusted || !binding || document.hidden || save.disabled) {
-      e.preventDefault();
+
+  async function submitFields(url, fields, controller) {
+    const timer = window.setTimeout(() => controller.abort(), 9000);
+    try {
+      return await fetch(url, {
+        method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal,
+        headers: {'Accept': 'application/json'},
+        body: new URLSearchParams({...fields, _csrf_token: csrf}),
+      });
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  create.addEventListener('click', async event => {
+    if (!event.isTrusted || create.disabled || document.hidden) return;
+    const owner = binding;
+    const kind = selected;
+    const controller = new AbortController();
+    createInFlight = controller;
+    updateControls();
+    try {
+      const response = await submitFields(root.dataset.createChannelUrl, {kind, name: name.value}, controller);
+      if (response.status !== 201) throw new Error('channel unavailable');
+      const added = await response.json();
+      if (binding !== owner || selected !== kind || document.hidden) return;
+      if (!isChannelId(added.channel_id) || added.unit !== definitions.get(kind).unit || typeof added.name !== 'string')
+        throw new Error('invalid channel');
+      const option = new Option(added.name + ' (' + added.unit + ')', added.channel_id);
+      option.dataset.unit = added.unit;
+      channel.add(option);
+      channel.value = added.channel_id;
+      name.value = '';
+      seriesStatus.textContent = 'Messkanal angelegt und ausgewählt. Der Messwert ist noch nicht gespeichert.';
+    } catch (_failed) {
+      if (binding === owner) seriesStatus.textContent = 'Anlegen nicht bestätigt. Prüfe den Datenlogger, bevor du es wiederholst.';
+    } finally {
+      if (createInFlight === controller) createInFlight = undefined;
+      updateControls();
+    }
+  });
+
+  function tick(run) {
+    if (series !== run || !binding || document.hidden) return;
+    run.started = performance.now();
+    requestReading(run.kind, run);
+  }
+
+  async function record(run, value) {
+    if (series !== run || !binding || document.hidden) return;
+    const controller = new AbortController();
+    run.write = writeInFlight = controller;
+    try {
+      const response = await submitFields(form.action, {
+        channel_id: run.channel, kind: run.kind, value: String(value),
+      }, run.write);
+      if (response.status !== 204) throw new Error('sample rejected');
+      run.count += 1;
+    } catch (_failed) {
+      if (series === run) stopSeries('Gestoppt: Speichern nicht bestätigt. Prüfe den Messverlauf.');
+      return;
+    } finally {
+      run.write = undefined;
+      if (writeInFlight === controller) writeInFlight = undefined;
+      updateControls();
+    }
+    if (series !== run) return;
+    seriesStatus.textContent = 'Dauermessung läuft. Gespeichert: ' + run.count + '.';
+    show(formatted(value, definitions.get(run.kind).unit) + ' · Gespeichert.');
+    run.timer = window.setTimeout(() => tick(run), Math.max(0, run.ms - (performance.now() - run.started)));
+  }
+
+  runButton.addEventListener('click', event => {
+    if (!event.isTrusted || runButton.disabled || document.hidden || !matchingChannel()) return;
+    const intervalSeconds = Number(interval.value);
+    if (![5, 15, 60].includes(intervalSeconds)) return;
+    resetValue();
+    series = {kind: selected, channel: channel.value, ms: intervalSeconds * 1000, count: 0};
+    seriesStatus.textContent = 'Dauermessung läuft. Gespeichert: 0.';
+    tick(series);
+  });
+
+  stopButton.addEventListener('click', event => {
+    if (!event.isTrusted || !series) return;
+    const suffix = series.write ? ' Eine bereits gesendete Messung kann noch gespeichert werden.' : '';
+    stopSeries('Dauermessung gestoppt. Bestätigt gespeichert: ' + series.count + '.' + suffix);
+  });
+
+  channel.addEventListener('change', updateControls);
+  form.addEventListener('submit', event => {
+    if (!event.isTrusted || !binding || document.hidden || save.disabled) {
+      event.preventDefault();
       return;
     }
     save.disabled = true;
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
   window.addEventListener('pagehide', clear);
+
   window.SimpleOfficeAndroidMotion = Object.freeze({
     bind(token, nonce, acceleration, angularSpeed, sensorKeys) {
       if (document.hidden) return;
@@ -85,30 +243,30 @@
       const fallback = [acceleration && 'acceleration', angularSpeed && 'angular_speed'];
       const available = new Set((Array.isArray(sensorKeys) ? sensorKeys : fallback).filter(k => definitions.has(k)));
       binding = {token, nonce, available};
-      buttonsReady();
+      updateControls();
       show(available.size ? available.size + ' Sensoren auf diesem Gerät verfügbar.'
         : 'Keiner der unterstützten Sensoren ist auf diesem Gerät verfügbar.');
     },
     clear,
     result(nonce, kind, outcome, value) {
-      if (!binding || binding.nonce !== nonce || kind !== pending || document.hidden) return;
+      if (!binding || binding.nonce !== nonce || kind !== pending?.kind || document.hidden) return;
+      const run = pending.run;
       finishPending();
-      buttonsReady();
+      updateControls();
+      if (run && series !== run) return;
       const def = definitions.get(kind);
       if (outcome !== 'captured' || !def || !Number.isFinite(value) || value < def.minimum || value > def.maximum) {
+        stopSeries('Gestoppt: Kein frischer Messwert.');
         show(outcome === 'blocked' ? 'Sitzung oder Berechtigung ist nicht mehr gültig.'
           : 'Kein frischer Messwert. Starte bei Bedarf eine neue Einzelmessung.');
         return;
       }
-      show(new Intl.NumberFormat('de-DE', {maximumFractionDigits: 4}).format(value) + ' ' + def.unit
-          + ' · Noch nicht gespeichert.');
-      if (form) {
-        preview = kind;
-        form.elements.namedItem('kind').value = kind;
-        form.elements.namedItem('value').value = String(value);
-        for (const o of channel.options) if (o.value) o.disabled = o.dataset.unit !== def.unit;
-        channel.disabled = false;
-      }
+      if (run) { void record(run, value); return; }
+      show(formatted(value, def.unit) + ' · Noch nicht gespeichert.');
+      preview = kind;
+      form.elements.namedItem('kind').value = kind;
+      form.elements.namedItem('value').value = String(value);
+      updateControls();
     }
   });
 })();

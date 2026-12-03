@@ -355,6 +355,30 @@ class DataLoggerWebTest(unittest.TestCase):
         self.assertEqual(-4.5, saved["value"])
         self.assertEqual({"observation": "ambient_temperature"}, saved["metadata"])
 
+    def test_android_sensor_quick_channel_derives_unit_and_preserves_explicit_save(self):
+        store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
+        url = "/datalogger/android-motion"
+        app.config["TEST_CSRF_PROTECTION"] = True
+        token = BeautifulSoup(self.owner.get(url).data, "html.parser").select_one("[data-motion-csrf]")["value"]
+        request = {"kind": "light", "name": "", "_csrf_token": token}
+        self.assertEqual(403, self.owner.post(url + "/channel", data={"kind": "light"}).status_code)
+        self.assertEqual(403, self.owner.post(url + "/channel", data=request,
+                                             headers={"X-Forwarded-For": "192.0.2.9"}).status_code)
+        self.assertEqual(400, self.owner.post(url + "/channel", data={**request, "unit": "hPa"}).status_code)
+        self.assertEqual(422, self.owner.post(url + "/channel", data={**request, "kind": "unknown"}).status_code)
+        self.assertEqual([], store.channels_for("owner"))
+        created = self.owner.post(url + "/channel", data=request)
+        self.assertEqual(201, created.status_code)
+        self.assertEqual("lx", created.json["unit"])
+        self.assertEqual("Umgebungslicht", created.json["name"])
+        channel = created.json["channel_id"]
+        data = {"channel_id": channel, "kind": "light", "value": "12.5", "_csrf_token": token}
+        self.assertEqual([], store.samples(channel))
+        self.assertEqual([], store.channels_for("reader"))
+        streamed = self.owner.post(url, data=data, headers={"Accept": "application/json"})
+        self.assertEqual(204, streamed.status_code)
+        self.assertEqual([12.5], [sample["value"] for sample in store.samples(channel)])
+
     def test_android_motion_save_uses_existing_csrf_and_current_unit(self):
         store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
         motion = store.create_channel("Drehung", "owner", unit="rad/s", editors=["reader"])

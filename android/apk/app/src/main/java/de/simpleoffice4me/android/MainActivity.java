@@ -1133,7 +1133,7 @@ public class MainActivity extends Activity {
         public String requestMotion(String bridgeToken, String nonce, String kind, String csrf) {
             if (!bridgeAllowed(bridgeToken) || !AndroidMotionPage.URL.equals(currentWebViewUrl)
                     || nonce == null || nonce.length() != 36
-                    || !("acceleration".equals(kind) || "angular_speed".equals(kind))
+                    || kind == null || kind.length() > 24 || AndroidMotionSample.Kind.byKey(kind) == null
                     || !AndroidDeviceSourcePreview.isCsrf(csrf)) return "blocked";
             mainHandler.post(() -> {
                 if (bridgeAllowed(bridgeToken) && motionPage != null) motionPage.requested(nonce, kind, csrf);

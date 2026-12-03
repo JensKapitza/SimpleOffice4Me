@@ -4,8 +4,8 @@
 <main id="main-content" class="container py-4">
   <a href="{{ url_for('datalogger.index') }}">Zurück zum Datenlogger</a>
   <h1 class="mt-2">Android-Sensoren messen</h1>
-  <p>Eine Einzelmessung sehen und bei Bedarf in einem passenden Kanal speichern. Der Kanal nutzt die Speicherzeit. Es werden weder Standort noch Bewegungsverlauf erfasst.</p>
-  <div data-android-motion aria-labelledby="motion-sensors">
+  <p>Zeige einzelne Messwerte an oder speichere eine Messreihe in einem Kanal. Der Datenlogger nutzt die Speicherzeit. Es wird kein Standort erfasst.</p>
+  <div data-android-motion data-create-channel-url="{{ url_for('datalogger.create_android_motion_channel') }}" data-channel-url="{{ url_for('datalogger.channel', channel_id='__CHANNEL__') }}" aria-labelledby="motion-sensors">
     <h2 id="motion-sensors" class="h5">Sensoren</h2>
     <p class="small text-secondary">Android zeigt, welche der unterstützten Sensoren dieses Gerät bereitstellt.</p>
     <input type="hidden" data-motion-csrf value="{{ csrf_token() }}">
@@ -21,7 +21,6 @@
       </div>
       {% endfor %}
     </div>
-    {% if channels %}
     <form method="post" data-motion-save action="{{ url_for('datalogger.android_motion') }}">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="kind">
@@ -33,9 +32,27 @@
       </select>
       <button class="btn btn-primary" type="submit" disabled>Messwert speichern</button>
     </form>
-    {% else %}
-    <p>Zum Speichern brauchst du einen bearbeitbaren Kanal mit derselben Einheit wie der Sensor.</p>
-    {% endif %}
+    <div class="mt-3" data-motion-new-channel hidden>
+      <label class="form-label" for="motion-new-channel-name">Name für neuen Messkanal (optional)</label>
+      <div class="input-group">
+        <input class="form-control" id="motion-new-channel-name" maxlength="160" autocomplete="off">
+        <button class="btn btn-outline-primary" type="button" data-motion-create>Messkanal anlegen</button>
+      </div>
+      <p class="form-text mb-0" data-motion-create-unit></p>
+    </div>
+    <div class="mt-3" data-motion-series hidden>
+      <label for="motion-interval" class="form-label">Messintervall</label>
+      <select class="form-select form-select-sm mb-2" id="motion-interval" data-motion-interval>
+        <option value="5">Etwa alle 5 Sekunden</option>
+        <option value="15">Etwa alle 15 Sekunden</option>
+        <option value="60">Etwa jede Minute</option>
+      </select>
+      <button type="button" class="btn btn-outline-primary" data-motion-run disabled>Dauermessung starten</button>
+      <button type="button" class="btn btn-outline-secondary" data-motion-stop disabled>Stoppen</button>
+      <a class="btn btn-link" data-motion-open-channel hidden>Messverlauf öffnen</a>
+      <p class="form-text mb-0">Speichert automatisch in den gewählten Kanal, solange diese Ansicht geöffnet und sichtbar bleibt.</p>
+      <p class="small mb-0" data-motion-series-status role="status" aria-live="polite"></p>
+    </div>
   </div>
 </main>
 <script src="{{ url_for('static', filename='js/android_datalogger_motion.js') }}" defer></script>

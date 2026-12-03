@@ -1,0 +1,143 @@
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+const source = readFileSync(join(__dirname, '../static/js/android_datalogger_motion.js'), 'utf8');
+const id = 'a2228a0f-022f-4fa2-9690-c7d807b5e366';
+
+function node(extra = {}) {
+  const handlers = {};
+  return {
+    textContent: '', value: '', dataset: {}, disabled: false, hidden: false,
+    setAttribute() {},
+    addEventListener(event, callback) { handlers[event] = callback; },
+    fire(event, extra) { return handlers[event]?.({isTrusted: true, ...extra}); },
+    ...extra,
+  };
+}
+
+function fixture() {
+  const nodes = new Map();
+  const element = key => {
+    if (!nodes.has(key)) nodes.set(key, node());
+    return nodes.get(key);
+  };
+  const button = node({
+    textContent: 'Umgebungslicht (lx)',
+    dataset: {motionKind: 'light', unit: 'lx', minimum: '0', maximum: '1000000'},
+  });
+  const form = element('[data-motion-save]');
+  const fields = {kind: node(), value: node(), channel_id: node()};
+  const channel = fields.channel_id;
+  channel.options = [];
+  channel.add = option => channel.options.push(option);
+  Object.defineProperty(channel, 'selectedOptions', {get: () => channel.options.filter(row => row.value === channel.value)});
+  form.elements = {namedItem: key => fields[key]};
+  form.action = '/datalogger/android-motion';
+  form.querySelector = element;
+  element('[data-motion-interval]').value = '5';
+  const root = node({
+    dataset: {createChannelUrl: form.action + '/channel', channelUrl: '/datalogger/channels/__CHANNEL__'},
+    querySelector: element,
+    querySelectorAll: selector => selector === '[data-motion-kind]' ? [button] : [],
+  });
+  const document = node({querySelector: () => root});
+  let timerId = 0;
+  let now = 0;
+  const timers = new Map();
+  const sent = [];
+  const requests = [];
+  let immediate = true;
+  let saveStatus = 204;
+  const window = node({
+    setTimeout(callback, ms) { const key = ++timerId; timers.set(key, [callback, now + ms]); return key; },
+    clearTimeout(key) { timers.delete(key); },
+    SimpleOfficeAndroid: {requestMotion(_token, nonce, kind) {
+      requests.push(kind);
+      if (immediate) window.SimpleOfficeAndroidMotion.result(nonce, kind, 'captured', 13.5);
+      return 'pending';
+    }},
+  });
+  window.top = window;
+  vm.runInNewContext(source, {
+    document, window, AbortController, URLSearchParams, performance: {now: () => now},
+    Option: function(textContent, value) { Object.assign(this, node({textContent, value})); },
+    fetch: async (url, options) => {
+      sent.push({url, fields: Object.fromEntries(options.body)});
+      return url.endsWith('/channel')
+        ? {status: 201, json: async () => ({channel_id: id, name: 'Umgebungslicht', unit: 'lx'})}
+        : {status: saveStatus};
+    },
+  });
+  window.SimpleOfficeAndroidMotion.bind('token', 'nonce', false, false, ['light']);
+  const drain = () => new Promise(resolve => setImmediate(resolve));
+  return {element, channel, fields, button, requests, sent, window, document, drain,
+    async advance(ms) {
+      now += ms;
+      for (const [key, [callback, when]] of [...timers]) {
+        if (when <= now && timers.delete(key)) callback();
+      }
+      await drain();
+    },
+    delayReading() { immediate = false; },
+    failWrites() { saveStatus = 403; },
+  };
+}
+
+test('quick create preserves the preview, selects canonical unit and does not save the measurement', async () => {
+  const f = fixture();
+  f.button.fire('click', {isTrusted: false});
+  assert.equal(f.requests.length, 0);
+  f.button.fire('click');
+  assert.equal(f.fields.value.value, '13.5');
+  await f.element('[data-motion-create]').fire('click');
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.sent[0].fields.kind, 'light');
+  assert.equal(f.sent[0].fields.unit, undefined);
+  assert.equal(f.sent[0].fields.value, undefined);
+  assert.equal(f.channel.value, id);
+  assert.equal(f.fields.value.value, '13.5');
+  assert.equal(f.element('button[type="submit"]').disabled, false);
+});
+
+test('recording writes one fresh value per interval and ignores pending results after stop', async () => {
+  const f = fixture();
+  f.button.fire('click');
+  await f.element('[data-motion-create]').fire('click');
+  f.element('[data-motion-run]').fire('click');
+  await f.drain();
+  assert.equal(f.sent.length, 2);
+  assert.equal(f.sent[1].fields.channel_id, id);
+  assert.equal(f.sent[1].fields.value, '13.5');
+  await f.advance(5000);
+  assert.equal(f.sent.length, 3);
+  assert.match(f.element('[data-motion-series-status]').textContent, /Gespeichert: 2/);
+  f.delayReading();
+  await f.advance(5000);
+  f.element('[data-motion-stop]').fire('click');
+  f.window.SimpleOfficeAndroidMotion.result('nonce', 'light', 'captured', 99);
+  await f.advance(60_000);
+  assert.equal(f.sent.length, 3);
+  assert.match(f.element('[data-motion-series-status]').textContent, /gestoppt/);
+});
+
+test('permission failure stops series without retry; leaving page blocks stale samples', async () => {
+  const f = fixture();
+  f.button.fire('click');
+  await f.element('[data-motion-create]').fire('click');
+  f.failWrites();
+  f.element('[data-motion-run]').fire('click');
+  await f.drain();
+  await f.advance(60_000);
+  assert.equal(f.sent.length, 2);
+  assert.match(f.element('[data-motion-series-status]').textContent, /nicht bestätigt/);
+  f.delayReading();
+  f.element('[data-motion-run]').fire('click');
+  f.document.hidden = true;
+  f.document.fire('visibilitychange');
+  f.window.SimpleOfficeAndroidMotion.result('nonce', 'light', 'captured', 99);
+  await f.advance(60_000);
+  assert.equal(f.sent.length, 2);
+});

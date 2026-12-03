@@ -142,9 +142,12 @@ def android_motion():
             abort(403)
         except (TypeError, ValueError, OverflowError):
             abort(422, "Der Messwert oder die Kanaleinheit passt nicht.")
-        flash("Bewegungsmesswert gespeichert." if kind in {"acceleration", "angular_speed"}
-              else "Sensormesswert gespeichert.")
-        response = redirect(url_for("datalogger.channel", channel_id=channel_id), code=303)
+        if request.headers.get("Accept") == "application/json":
+            response = make_response("", 204)
+        else:
+            flash("Bewegungsmesswert gespeichert." if kind in {"acceleration", "angular_speed"}
+                  else "Sensormesswert gespeichert.")
+            response = redirect(url_for("datalogger.channel", channel_id=channel_id), code=303)
     else:
         units = {unit for _, unit, _, _ in MOTION_OBSERVATIONS.values()}
         channels = [channel for channel in store.channels_for(actor, admin)
@@ -155,6 +158,33 @@ def android_motion():
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+@bp.post("/android-motion/channel")
+@login_required
+def create_android_motion_channel():
+    """Create a private channel in the sensor's canonical unit without leaving the measurement."""
+    if not direct_loopback_request():
+        abort(403)
+    if request.mimetype != "application/x-www-form-urlencoded" or not request.content_length:
+        abort(400)
+    if request.content_length > 1024:
+        abort(413)
+    names = {"kind", "name", "_csrf_token"}
+    if set(request.form) - names or any(len(request.form.getlist(key)) != 1 for key in request.form):
+        abort(400)
+    kind = request.form.get("kind", "")
+    if kind not in MOTION_OBSERVATIONS:
+        abort(422)
+    label, unit, _, _ = MOTION_OBSERVATIONS[kind]
+    name = request.form.get("name", "").strip() or label
+    if len(name) > 160 or any(ord(char) < 32 or ord(char) == 127 for char in name):
+        abort(422)
+    channel = _store().create_channel(name, g.user["username"], unit=unit)
+    response = jsonify(channel_id=channel, name=name, unit=unit)
+    response.status_code = 201
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 

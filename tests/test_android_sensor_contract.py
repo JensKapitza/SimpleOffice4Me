@@ -23,3 +23,8 @@ class AndroidSensorContractTests(unittest.TestCase):
         capture = (JAVA / "AndroidMotionCapture.java").read_text()
         self.assertEqual({row[0] for row in declarations}, set(re.findall(r"case ([A-Z_]+) -> Sensor.TYPE_", capture)))
         self.assertEqual(10, len(expected))
+        activity = (JAVA / "MainActivity.java").read_text()
+        bridge = activity.split("public String requestMotion(", 1)[1].split("@JavascriptInterface", 1)[0]
+        self.assertIn("AndroidMotionSample.Kind.byKey(kind) == null", bridge)
+        self.assertIn("AndroidMotionPage.URL.equals(currentWebViewUrl)", bridge)
+        self.assertIn("AndroidDeviceSourcePreview.isCsrf(csrf)", bridge)
