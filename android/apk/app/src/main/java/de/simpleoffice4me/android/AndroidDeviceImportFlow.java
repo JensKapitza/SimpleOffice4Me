@@ -1,6 +1,5 @@
 package de.simpleoffice4me.android;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
@@ -27,12 +26,12 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /** Native-only flow; Android values, user selections and approval tokens never enter the WebView. */
-final class AndroidCalendarImportFlow {
+final class AndroidDeviceImportFlow {
     private static final long DAY_MS = 86_400_000L;
-    private static final String ENROLLMENT = "calendar_import_enrollment";
     private final Activity activity;
     private final SharedPreferences preferences;
     private final AndroidCalendarImportProvider provider;
+    private final AndroidContactImportProvider contacts;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(1));
@@ -40,34 +39,132 @@ final class AndroidCalendarImportFlow {
     private AlertDialog dialog;
     private volatile CancellationSignal pending;
 
-    record Session(String cookie, String csrf, String userAgent, boolean en, BooleanSupplier current, Runnable release) {}
+    record Session(AndroidDeviceSourcePreview.Source source, String cookie, String csrf, String userAgent,
+                   boolean en, BooleanSupplier current, Runnable release) {}
     private record Journey(Session session) {}
-    private record Options(List<AndroidCalendarImportProvider.Source> sources, List<AndroidCalendarImportClient.Target> targets) {}
-    private record Selection(AndroidCalendarImportProvider.Source source, AndroidCalendarImportClient.Target target,
+    private record Options(List<AndroidCalendarImportProvider.Source> sources, List<AndroidDeviceImportClient.Target> targets) {}
+    private record Selection(AndroidCalendarImportProvider.Source source, AndroidDeviceImportClient.Target target,
                              long start, long end, long after) {}
-    private record Confirmation(AndroidCalendarImportProvider.Page page, AndroidCalendarImportClient.Batch batch,
-                                AndroidCalendarImportClient.Review review, String enrollment) {}
+    private record Confirmation(AndroidCalendarImportProvider.Page page, AndroidDeviceImportClient.Batch batch,
+                                AndroidDeviceImportClient.Review review, String enrollment) {}
+    private record ContactSelection(AndroidContactImportProvider.Source source, long after) {}
+    private record ContactConfirmation(AndroidContactImportProvider.Page page, AndroidDeviceImportClient.Batch batch,
+                                       AndroidDeviceImportClient.Review review, String enrollment) {}
+
 
     private interface Load<T> {
         T run(CancellationSignal signal) throws Exception;
     }
 
-    AndroidCalendarImportFlow(Activity activity, SharedPreferences preferences) {
+    AndroidDeviceImportFlow(Activity activity, SharedPreferences preferences) {
         this.activity = activity;
         this.preferences = preferences;
         provider = new AndroidCalendarImportProvider(activity.getContentResolver());
+        contacts = new AndroidContactImportProvider(activity.getContentResolver());
     }
 
     void open(Session session) {
         closeFlow();
         Journey journey = new Journey(session);
         active = journey;
+        if (session.source == AndroidDeviceSourcePreview.Source.CONTACTS) {
+            load(journey, false, signal -> {
+                checkWorker(journey, signal);
+                return contacts.sources(signal);
+            }, sources -> contactPicker(journey, sources));
+            return;
+        }
         load(journey, false, signal -> {
             checkWorker(journey, signal);
-            var targets = AndroidCalendarImportClient.targets(session.cookie, session.csrf, session.userAgent);
+            var targets = AndroidDeviceImportClient.targets(session.cookie, session.csrf, session.userAgent);
             checkWorker(journey, signal);
             return new Options(provider.sources(signal), targets);
         }, options -> sourcePicker(journey, options));
+    }
+
+    private void contactPicker(Journey journey, List<AndroidContactImportProvider.Source> sources) {
+        if (sources.isEmpty()) {
+            finish(journey, msg(journey, "No Android contact account can be imported.",
+                    "Kein Android-Kontaktkonto kann importiert werden."));
+            return;
+        }
+        String[] labels = new String[sources.size()];
+        for (int i = 0; i < labels.length; i++) {
+            var source = sources.get(i);
+            labels[i] = source.label() + " · #" + source.scope().substring("contacts-".length(), "contacts-".length() + 6);
+        }
+        choose(journey, msg(journey, "Choose an Android contact account", "Android-Kontaktkonto auswählen"),
+                labels, index -> contactPreview(journey, new ContactSelection(sources.get(index), 0)));
+    }
+
+    private void contactPreview(Journey journey, ContactSelection selection) {
+        Session s = journey.session;
+        load(journey, false, signal -> {
+            checkWorker(journey, signal);
+            var page = contacts.read(selection.source, selection.after, signal);
+            if (page.rows().isEmpty()) return new ContactConfirmation(page, null, null, "");
+            String enrollment = enrollment(s.source);
+            var batch = AndroidDeviceImportClient.contacts(enrollment, selection.source, page);
+            checkWorker(journey, signal);
+            var review = AndroidDeviceImportClient.review(batch, s.cookie, s.csrf, s.userAgent);
+            return new ContactConfirmation(page, batch, review, enrollment);
+        }, result -> showContactPreview(journey, selection, result));
+    }
+
+    private void showContactPreview(Journey journey, ContactSelection selection, ContactConfirmation result) {
+        var page = result.page;
+        var review = result.review;
+        var text = new StringBuilder(selection.source.label()).append("\n→ ")
+                .append(msg(journey, "Your SimpleOffice address book", "Dein SimpleOffice-Adressbuch"))
+                .append("\n\n").append(msg(journey, "Only new contacts are copied. Linked contacts and Android data stay unchanged.",
+                        "Nur neue Kontakte werden übernommen. Verknüpfte Kontakte und Android-Daten bleiben unverändert."))
+                .append("\n").append(msg(journey, "Skipped: ", "Übersprungen: ")).append(page.skipped())
+                .append(" · ").append(msg(journey, "Conflicting birthdays: ", "Widersprüchliche Geburtstage: "))
+                .append(page.birthdayConflicts());
+        if (review != null) {
+            text.append("\n").append(msg(journey, "New: ", "Neu: ")).append(review.fresh())
+                    .append(" · ").append(msg(journey, "Already linked: ", "Bereits verknüpft: ")).append(review.linked());
+            for (var row : page.rows()) {
+                String name = row.name().isEmpty() ? (row.firstName() + " " + row.lastName()).trim() : row.name();
+                text.append("\n").append(AndroidDeviceSourcePreview.safeText(name, msg(journey, "Contact", "Kontakt")))
+                        .append(" · #").append(row.id());
+            }
+        }
+        if (page.more()) text.append("\n\n").append(msg(journey, "More contacts remain.", "Es gibt weitere Kontakte."));
+        var preview = builder(journey).setTitle(msg(journey, "Review contact import", "Kontaktimport prüfen"))
+                .setMessage(text.toString());
+        if (review != null && review.fresh() > 0) {
+            preview.setPositiveButton(msg(journey, "Import new contacts", "Neue Kontakte übernehmen"),
+                    (ignored, which) -> commitContacts(journey, selection, result));
+        } else if (page.more()) {
+            preview.setPositiveButton(msg(journey, "Next page", "Nächste Seite"),
+                    (ignored, which) -> contactPreview(journey, new ContactSelection(selection.source, page.after())));
+        }
+        show(journey, preview);
+    }
+
+    private void commitContacts(Journey journey, ContactSelection selection, ContactConfirmation approved) {
+        Session s = journey.session;
+        load(journey, true, signal -> {
+            checkWorker(journey, signal);
+            var fresh = contacts.read(selection.source, selection.after, signal);
+            if (!fresh.equals(approved.page)) return null;
+            var unchanged = AndroidDeviceImportClient.contacts(approved.enrollment, selection.source, fresh);
+            if (!unchanged.equals(approved.batch)) return null;
+            checkWorker(journey, signal);
+            return AndroidDeviceImportClient.commit(unchanged, approved.review, s.cookie, s.csrf, s.userAgent);
+        }, receipt -> {
+            if (receipt == null) {
+                finish(journey, msg(journey, "The Android contacts changed. Open a new preview.",
+                        "Die Android-Kontakte haben sich geändert. Öffne eine neue Vorschau."));
+                return;
+            }
+            var completed = builder(journey).setTitle(msg(journey, "Contact import complete", "Kontaktimport abgeschlossen"))
+                    .setMessage(msg(journey, "Created: ", "Übernommen: ") + receipt.created());
+            if (approved.page.more()) completed.setPositiveButton(msg(journey, "Next page", "Nächste Seite"),
+                    (ignored, which) -> contactPreview(journey, new ContactSelection(selection.source, approved.page.after())));
+            show(journey, completed);
+        });
     }
 
     private void sourcePicker(Journey journey, Options options) {
@@ -92,7 +189,7 @@ final class AndroidCalendarImportFlow {
     }
 
     private void rangePicker(Journey journey, AndroidCalendarImportProvider.Source source,
-                             AndroidCalendarImportClient.Target target) {
+                             AndroidDeviceImportClient.Target target) {
         long today = System.currentTimeMillis() / DAY_MS * DAY_MS;
         choose(journey, msg(journey, "Event starts within (UTC)", "Termin beginnt im Zeitraum (UTC)"),
                 new String[]{msg(journey, "Next 30 days", "Nächste 30 Tage"),
@@ -109,10 +206,10 @@ final class AndroidCalendarImportFlow {
         load(journey, false, signal -> {
             var page = readPage(journey, selection, signal);
             if (page.rows().isEmpty()) return new Confirmation(page, null, null, "");
-            String enrollment = enrollment();
-            var batch = AndroidCalendarImportClient.batch(enrollment, selection.source, selection.target.id(), page);
+            String enrollment = enrollment(s.source);
+            var batch = AndroidDeviceImportClient.batch(enrollment, selection.source, selection.target.id(), page);
             checkWorker(journey, signal);
-            var review = AndroidCalendarImportClient.review(batch, s.cookie, s.csrf, s.userAgent);
+            var review = AndroidDeviceImportClient.review(batch, s.cookie, s.csrf, s.userAgent);
             return new Confirmation(page, batch, review, enrollment);
         }, confirmation -> showPreview(journey, selection, confirmation));
     }
@@ -163,11 +260,11 @@ final class AndroidCalendarImportFlow {
         load(journey, true, signal -> {
             var fresh = readPage(journey, selection, signal);
             if (!fresh.equals(approved.page)) return null;
-            var unchanged = AndroidCalendarImportClient.batch(approved.enrollment, selection.source,
+            var unchanged = AndroidDeviceImportClient.batch(approved.enrollment, selection.source,
                     selection.target.id(), fresh);
             if (!unchanged.equals(approved.batch)) return null;
             checkWorker(journey, signal);
-            return AndroidCalendarImportClient.commit(unchanged, approved.review, s.cookie, s.csrf, s.userAgent);
+            return AndroidDeviceImportClient.commit(unchanged, approved.review, s.cookie, s.csrf, s.userAgent);
         }, receipt -> {
             if (receipt == null) {
                 finish(journey, msg(journey, "The Android data changed. Open a new preview.",
@@ -188,7 +285,7 @@ final class AndroidCalendarImportFlow {
 
     private void checkWorker(Journey journey, CancellationSignal signal) {
         requirePending(journey, signal);
-        if (activity.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED
+        if (activity.checkSelfPermission(journey.session.source.permission) != PackageManager.PERMISSION_GRANTED
                 || !journey.session.cookie.equals(CookieManager.getInstance().getCookie(AndroidDeviceSourcePreview.PAGE)))
             throw new SecurityException("Calendar authorization changed");
         requirePending(journey, signal);
@@ -203,10 +300,10 @@ final class AndroidCalendarImportFlow {
         if (!current(journey)) return;
         CancellationSignal signal = new CancellationSignal();
         pending = signal;
-        show(journey, builder(journey).setTitle(msg(journey, "Calendar import", "Kalenderimport")).setMessage(
+        show(journey, builder(journey).setTitle(title(journey)).setMessage(
                 commit ? msg(journey, "Checking the data again. A submitted import may finish if you leave.",
                         "Die Daten werden erneut geprüft. Ein bereits gesendeter Import kann beim Verlassen noch fertig werden.")
-                        : msg(journey, "Loading calendar data …", "Kalenderdaten werden geladen …")));
+                        : msg(journey, "Loading data …", "Daten werden geladen …")));
         main.postDelayed(() -> {
             if (pending == signal && current(journey)) finish(journey, errorText(journey, commit, null));
         }, 12_000);
@@ -233,18 +330,18 @@ final class AndroidCalendarImportFlow {
     }
 
     private String errorText(Journey journey, boolean commit, Exception failure) {
-        if (failure instanceof AndroidCalendarImportClient.Rejected rejected) {
+        if (failure instanceof AndroidDeviceImportClient.Rejected rejected) {
             if (rejected.status == 409) return msg(journey, "This preview is no longer valid. Open a new one.",
                     "Diese Vorschau ist nicht mehr gültig. Öffne eine neue.");
             if (rejected.status == 413) return msg(journey, "This selection is too large to import.",
                     "Diese Auswahl ist zu groß für den Import.");
         }
         if (!commit && (failure instanceof SecurityException
-                || failure instanceof AndroidCalendarImportClient.Rejected r && r.status == 403))
-            return msg(journey, "Calendar access is no longer available.", "Der Kalenderzugriff ist nicht mehr verfügbar.");
-        return commit ? msg(journey, "Import not confirmed. Check the target calendar before trying again.",
-                "Import nicht bestätigt. Prüfe den Zielkalender, bevor du es erneut versuchst.")
-                : msg(journey, "Could not load a calendar preview.", "Die Kalendervorschau konnte nicht geladen werden.");
+                || failure instanceof AndroidDeviceImportClient.Rejected r && r.status == 403))
+            return msg(journey, "Device access is no longer available.", "Der Gerätezugriff ist nicht mehr verfügbar.");
+        return commit ? msg(journey, "Import not confirmed. Check the destination before trying again.",
+                "Import nicht bestätigt. Prüfe das Ziel, bevor du es erneut versuchst.")
+                : msg(journey, "Could not load the import preview.", "Die Importvorschau konnte nicht geladen werden.");
     }
 
     private boolean current(Journey journey) {
@@ -267,7 +364,7 @@ final class AndroidCalendarImportFlow {
 
     private void finish(Journey journey, String text) {
         cancelPending();
-        show(journey, builder(journey).setTitle(msg(journey, "Calendar import", "Kalenderimport")).setMessage(text));
+        show(journey, builder(journey).setTitle(title(journey)).setMessage(text));
     }
 
     private void show(Journey journey, AlertDialog.Builder builder) {
@@ -290,8 +387,14 @@ final class AndroidCalendarImportFlow {
         return journey.session.en ? english : german;
     }
 
-    private synchronized String enrollment() throws IOException {
-        String known = preferences.getString(ENROLLMENT, null);
+    private static String title(Journey journey) {
+        return journey.session.source == AndroidDeviceSourcePreview.Source.CONTACTS
+                ? msg(journey, "Contact import", "Kontaktimport") : msg(journey, "Calendar import", "Kalenderimport");
+    }
+
+    private synchronized String enrollment(AndroidDeviceSourcePreview.Source source) throws IOException {
+        String key = source.key + "_import_enrollment";
+        String known = preferences.getString(key, null);
         if (known != null) {
             if (!known.matches("[a-f0-9]{64}")) throw new IOException("Invalid calendar enrollment");
             return known;
@@ -304,7 +407,7 @@ final class AndroidCalendarImportFlow {
             id.append(Character.forDigit(value & 0xF, 16));
         }
         String created = id.toString();
-        if (!preferences.edit().putString(ENROLLMENT, created).commit())
+        if (!preferences.edit().putString(key, created).commit())
             throw new IOException("Could not save calendar enrollment");
         return created;
     }

@@ -14,6 +14,11 @@
       {% else %}{{ 'Kalender ansehen' if source == 'calendar' else 'Kontakte ansehen' }}{% endif %}
     </button>
   {% endfor %}
+  {% if 'contacts' in sources %}
+    <button type="button" class="btn btn-outline-primary" data-device-source="contacts-import" disabled>
+      {{ 'Import from Android contacts' if g.language == 'en' else 'Aus Android-Kontakten importieren' }}
+    </button>
+  {% endif %}
   {% if 'calendar' in sources %}
     <button type="button" class="btn btn-outline-primary" data-device-source="calendar-import" disabled>
       {{ 'Import from Android calendar' if g.language == 'en' else 'Aus Android-Kalender importieren' }}
@@ -28,7 +33,7 @@
   {% if sources %}
   <section class="card my-3 p-3" aria-labelledby="managed-sync-title">
     <h2 class="h5" id="managed-sync-title">{{ 'Copy to Android' if g.language == 'en' else 'Mit Android abgleichen' }}</h2>
-    <p>{{ 'SimpleOffice copies selected data into its own account on this device. No second app is needed. To copy new Android appointments back, use the separate import above. Imported events are not copied back to Android, avoiding duplicates. Existing appointments are not synchronized in both directions.' if g.language == 'en' else 'SimpleOffice übernimmt ausgewählte Daten ins eigene Konto auf diesem Gerät. Keine Zusatz-App erforderlich. Für neue Termine aus Android nutze den separaten Import oben. Importierte Termine werden nicht erneut nach Android kopiert. Bestehende Termine werden noch nicht in beide Richtungen abgeglichen.' }}</p>
+    <p>{{ 'SimpleOffice copies selected data into its own account on this device. No second app is needed. To copy new Android contacts or appointments, use the separate imports above. Imported entries are not copied back to Android, avoiding duplicates. Changes to existing entries are not synchronized in both directions.' if g.language == 'en' else 'SimpleOffice übernimmt ausgewählte Daten ins eigene Konto auf diesem Gerät. Keine Zusatz-App erforderlich. Für neue Kontakte oder Termine aus Android nutze die separaten Importe oben. Importierte Einträge werden nicht erneut nach Android kopiert. Bestehende Einträge werden noch nicht in beide Richtungen abgeglichen.' }}</p>
     <p class="mb-2 small" data-managed-sync-status role="status" aria-live="polite" aria-atomic="true">{{ 'No transfer started.' if g.language == 'en' else 'Noch kein Abgleich gestartet.' }}</p>
     {% if 'contacts' in sources %}
     <button type="button" class="btn btn-outline-primary" data-managed-source="contacts" disabled>{{ 'Preview contacts for sync' if g.language == 'en' else 'Kontaktabgleich prüfen' }}</button>

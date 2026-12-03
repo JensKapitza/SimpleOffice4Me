@@ -14,6 +14,7 @@ from .android_managed_snapshot import (
 )
 from .google_drive_admin import ANDROID_USER_AGENT_TOKEN
 from .android_sync_calendar_import import apply_new_calendar_events
+from .android_sync_contact_import import apply_new_contacts
 from .android_sync_review import MAX_PAYLOAD_BYTES, issue_review, prepare_batch
 from .android_sync_targets import inspect_target, owned_calendar_import_targets
 from .security_controls import csrf_token
@@ -187,13 +188,13 @@ def _review_session():
             hashlib.sha256(csrf_token().encode()).hexdigest())
 
 
-@bp.post("/import-commit/calendar")
+@bp.post("/import-commit/<source>")
 @login_required
-def import_calendar_commit():
+def import_commit(source):
     """Commit a confirmed new-only batch; never consumes an implicit preview."""
-    if not _local_apk_request():
+    if not _local_apk_request() or source not in SOURCES:
         abort(404)
-    if not has_feature(g.user, "calendar"):
+    if not has_feature(g.user, source):
         abort(403)
     length = request.content_length
     if request.headers.get("Transfer-Encoding") or (length or 0) > MAX_PAYLOAD_BYTES:
@@ -204,12 +205,13 @@ def import_calendar_commit():
         submitted = request.get_json(silent=True)
         if type(submitted) is not dict or set(submitted) != {"review", "batch"}:
             abort(400)
-        batch = prepare_batch("calendar", submitted["batch"])
+        batch = prepare_batch(source, submitted["batch"])
     except (ValueError, TypeError, RecursionError):
         abort(422)
     key, session = _review_session()
     try:
-        created = apply_new_calendar_events(
+        apply = apply_new_contacts if source == "contacts" else apply_new_calendar_events
+        created = apply(
             current_app.config["DOCUMENT_ROOT"], str(g.user["username"]), principal_id(g.user),
             session, key, batch, submitted["review"],
         )

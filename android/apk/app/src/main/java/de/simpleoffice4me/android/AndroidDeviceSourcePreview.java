@@ -71,7 +71,7 @@ final class AndroidDeviceSourcePreview {
     }
 
     private record Request(Source source, String csrf, String userAgent, String cookie, boolean en,
-                           boolean calendarImport) {}
+                           boolean importing) {}
     private record Preview(List<String> lines, boolean limited) {}
 
     private final Activity activity;
@@ -80,7 +80,7 @@ final class AndroidDeviceSourcePreview {
     private final ExecutorService worker =
             new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1));
     private final SharedPreferences permissions;
-    private final AndroidCalendarImportFlow importFlow;
+    private final AndroidDeviceImportFlow importFlow;
     private Request active;
     private Request permissionPending;
     private Request resumeAfterPermission;
@@ -93,7 +93,7 @@ final class AndroidDeviceSourcePreview {
         this.activity = activity;
         this.currentPage = currentPage;
         permissions = activity.getSharedPreferences("device-source-permissions", Context.MODE_PRIVATE);
-        importFlow = new AndroidCalendarImportFlow(activity, permissions);
+        importFlow = new AndroidDeviceImportFlow(activity, permissions);
     }
 
     static boolean isPage(String url) {
@@ -104,16 +104,15 @@ final class AndroidDeviceSourcePreview {
         return value != null && value.matches("[A-Za-z0-9_-]{32,256}");
     }
 
-    void open(Source source, String csrf, String userAgent, boolean en, boolean calendarImport) {
-        if (!isActivePage() || active != null || permissionPending != null || dialog != null
-                || (calendarImport && source != Source.CALENDAR)) return;
+    void open(Source source, String csrf, String userAgent, boolean en, boolean importing) {
+        if (!isActivePage() || active != null || permissionPending != null || dialog != null) return;
         String cookie = CookieManager.getInstance().getCookie(PAGE);
         if (cookie == null || cookie.isEmpty()) {
             show(source, message(en, "Sign in again to view device sources.",
                     "Melde dich erneut an, um Gerätequellen anzusehen."), en, false, null);
             return;
         }
-        authorizeAndRead(new Request(source, csrf, userAgent, cookie, en, calendarImport), true);
+        authorizeAndRead(new Request(source, csrf, userAgent, cookie, en, importing), true);
     }
 
     private void authorizeAndRead(Request request, boolean allowPermissionPrompt) {
@@ -127,7 +126,7 @@ final class AndroidDeviceSourcePreview {
                             "Sitzung oder Funktionsberechtigung ist nicht mehr gültig."), false);
                 } else if (granted(request.source)) {
                     permissions.edit().putBoolean(request.source.key + "_granted", true).apply();
-                    if (request.calendarImport) openCalendarImport(request);
+                    if (request.importing) openImport(request);
                     else load(request);
                 } else if (allowPermissionPrompt) {
                     ask(request);
@@ -138,8 +137,8 @@ final class AndroidDeviceSourcePreview {
         });
     }
 
-    private void openCalendarImport(Request request) {
-        importFlow.open(new AndroidCalendarImportFlow.Session(request.cookie, request.csrf,
+    private void openImport(Request request) {
+        importFlow.open(new AndroidDeviceImportFlow.Session(request.source, request.cookie, request.csrf,
                 request.userAgent, request.en, () -> isCurrent(request) && granted(request.source),
                 () -> { if (active == request) active = null; }));
     }
@@ -178,9 +177,9 @@ final class AndroidDeviceSourcePreview {
                 ? message(request.en, "Android access was revoked.", "Der Android-Zugriff wurde widerrufen.")
                 : askedBefore
                 ? message(request.en, "Android access has not been granted.", "Der Android-Zugriff wurde nicht erteilt.")
-                : request.calendarImport
-                ? message(request.en, "Allow calendar reading. Nothing is copied until you confirm the import.",
-                        "Erlaube lesenden Kalenderzugriff. Erst nach deiner Bestätigung werden Termine übernommen.")
+                : request.importing
+                ? message(request.en, "Allow access to read this source. Nothing is copied until you confirm the import.",
+                        "Erlaube lesenden Zugriff. Erst nach deiner Bestätigung werden Einträge übernommen.")
                 : message(request.en, "Allow read-only access to view this source. Nothing is uploaded.",
                         "Erlaube lesenden Zugriff, um diese Quelle anzusehen. Es wird nichts hochgeladen.");
         show(request.source, prompt, request.en, askedBefore, canPrompt ? () -> askSystem(request) : null);

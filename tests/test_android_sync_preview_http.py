@@ -151,8 +151,10 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
     def test_import_button_only_appears_in_local_app_for_calendar_access(self):
         page = self.mobile.get(PAGE, base_url=ORIGIN, headers=APK)
         self.assertIn(b'data-device-source="calendar-import" disabled', page.data)
+        self.assertIn(b'data-device-source="contacts-import" disabled', page.data)
         browser = self.mobile.get(PAGE, base_url=ORIGIN)
         self.assertNotIn(b'data-device-source="calendar-import"', browser.data)
+        self.assertNotIn(b'data-device-source="contacts-import"', browser.data)
         with app.app_context():
             db = get_db()
             db.execute("UPDATE user SET is_admin=0 WHERE id=?", (self._account_id(),))
@@ -161,6 +163,68 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
             db.commit()
         denied = self.mobile.get(PAGE, base_url=ORIGIN, headers=APK)
         self.assertNotIn(b'data-device-source="calendar-import"', denied.data)
+        self.assertIn(b'data-device-source="contacts-import" disabled', denied.data)
+
+    def commit_contacts(self, body, token, *, headers=None):
+        return self.mobile.post(PAGE + "import-commit/contacts", base_url=ORIGIN,
+                                headers=self.headers if headers is None else headers,
+                                json={"batch": body, "review": token})
+
+    def test_contact_import_keeps_phone_email_birthday_and_ignores_matching_names(self):
+        from app.android_managed_snapshot import contact_rows
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        original = store.upsert({"display_name": "Same Name", "phone": "555-4321"}, "owner")
+        row = {**contact(), "emails": ["one@example.test", "two@example.test"]}
+        body = payload([row, contact("source:2")])
+        token = self.review("contacts", body).json["review"]
+        before = store.contacts_path.read_bytes()
+        self.assertEqual(403, self.commit_contacts(body, token, headers=APK).status_code)
+        self.assertEqual(before, store.contacts_path.read_bytes())
+        confirmed = self.commit_contacts(body, token)
+        self.assertEqual({"created": 2, "unchanged": 0}, confirmed.json)
+        self.assertNotIn("555-2345", confirmed.get_data(as_text=True))
+        items = store.contacts("owner")
+        self.assertEqual(3, len(items))
+        self.assertEqual("555-4321", store.get(original["contact_id"], "owner")["fields"]["phone"])
+        imported = next(x for x in items if x["fields"].get("email") == "one@example.test")
+        self.assertFalse(ContactStore._can_read(imported, "foreign"))
+        card = store.vcard(imported["contact_id"], "owner")
+        for entry in ("TEL:555-1234", "TEL:555-2345", "EMAIL:one@example.test",
+                      "EMAIL:two@example.test", "BDAY:--02-29"):
+            self.assertIn(entry, card)
+        self.assertEqual([original["contact_id"]], [record["id"] for record in
+                         contact_rows(app.config["DOCUMENT_ROOT"], "owner")])
+        stored = store.contacts_path.read_bytes()
+        self.assertEqual(409, self.commit_contacts(body, token).status_code)
+        fresh = self.review("contacts", body)
+        self.assertEqual({"created": 0, "unchanged": 2}, self.commit_contacts(body, fresh.json["review"]).json)
+        self.assertEqual(stored, store.contacts_path.read_bytes())
+
+    def test_contact_import_will_not_recreate_a_deleted_link(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        batch = payload([contact()])
+        first = self.review("contacts", batch)
+        self.assertEqual(200, self.commit_contacts(batch, first.json["review"]).status_code)
+        row, = store.contacts("owner")
+        store.delete(row["contact_id"], "owner")
+        archive = store.deleted_contacts_path.read_bytes()
+        preview = self.review("contacts", batch)
+        self.assertEqual((0, 1), (preview.json["new"], preview.json["linked"]))
+        self.assertEqual({"created": 0, "unchanged": 1}, self.commit_contacts(batch, preview.json["review"]).json)
+        self.assertEqual(archive, store.deleted_contacts_path.read_bytes())
+        self.assertEqual([], store.contacts("owner"))
+
+    def test_contact_schema_change_aborts_the_whole_review(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        batch = payload([contact(), contact("source:2")])
+        before_schema_change = self.review("contacts", batch).json["review"]
+        store.save_schema(["email", "display_name"], {}, "owner")
+        before = store.contacts_path.read_bytes()
+        self.assertEqual(409, self.commit_contacts(batch, before_schema_change).status_code)
+        varied = payload([{**contact(), "emails": ["required@example.test"]}, contact("source:2")])
+        approval = self.review("contacts", varied).json["review"]
+        self.assertEqual(409, self.commit_contacts(varied, approval).status_code)
+        self.assertEqual(before, store.contacts_path.read_bytes())
 
     def test_calendar_commit_creates_once_preserves_dates_and_does_not_overwrite(self):
         collections = CalendarCollections(app.config["DOCUMENT_ROOT"])

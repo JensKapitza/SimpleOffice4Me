@@ -232,8 +232,9 @@ class ContactStore(ContactRecovery):
                 raise ValueError(f"required contact fields missing: {', '.join(missing)}")
             return self._upsert_locked(fields, actor, contact_id, payload=payload)
 
-    def _validated_fields(self, values: dict[str, str]) -> dict[str, str]:
-        schema = self.schema()
+    def _validated_fields(self, values: dict[str, str], *, schema: dict[str, Any] | None = None) -> dict[str, str]:
+        if schema is None:
+            schema = self.schema()
         fields = self._normalize(values, schema)
         if not fields.get("display_name"):
             fields["display_name"] = " ".join(part for part in (fields.get("first_name", ""), fields.get("last_name", "")) if part).strip()
@@ -252,6 +253,29 @@ class ContactStore(ContactRecovery):
         principal = self._principal(actor)
         if existing and not self._can_manage(existing, principal):
             raise ValueError("contact is not shared with this user")
+        contact = self._materialize_contact(fields, actor, contact_id, source, existing, metadata)
+        changed_at = contact["updated_at"]
+        payload["contacts"] = [item for item in payload["contacts"] if item.get("contact_id") != contact["contact_id"]] + [contact]
+        synced: list[dict[str, Any]] = []
+        canonical_company = self.company_name(contact)
+        if canonical_company:
+            for linked in payload["contacts"]:
+                linked_fields = linked.get("fields", {})
+                if linked.get("contact_id") == contact["contact_id"] or linked_fields.get("company_contact_id") != contact["contact_id"] or linked_fields.get("company") == canonical_company:
+                    continue
+                old_company = str(linked_fields.get("company", "")); linked_fields["company"] = canonical_company
+                linked.setdefault("changes", []).append({"field": "company", "old": old_company, "new": canonical_company, "at": changed_at, "actor": actor})
+                linked["changes"] = linked["changes"][-200:]; linked["updated_at"] = changed_at; linked["updated_by"] = actor; synced.append(dict(linked))
+        atomic_json_write(self.contacts_path, payload)
+        self.history.record("contact_updated" if existing else "contact_created", actor, "contacts", contact["contact_id"], contact)
+        emit_activity_best_effort(self.root, "contact.updated" if existing else "contact.created", actor, entity_type="contact", entity_id=contact["contact_id"], source="contact_store")
+        for linked in synced:
+            self.history.record("contact_company_synced", actor, "contacts", linked["contact_id"], linked)
+        return contact
+
+    def _materialize_contact(self, fields, actor, contact_id="", source=None, existing=None, metadata=None):
+        """Construct a store-compatible record without writing it."""
+        principal = self._principal(actor)
         changed_at = utc_now()
         changes = list(existing.get("changes", [])) if existing else []
         old_fields = existing.get("fields", {}) if existing else {}
@@ -302,22 +326,6 @@ class ContactStore(ContactRecovery):
             "source": source or existing.get("source", {}) if existing else (source or {}),
         }
         if external_data_sources: contact["external_data_sources"] = external_data_sources[-50:]
-        payload["contacts"] = [item for item in payload["contacts"] if item.get("contact_id") != contact["contact_id"]] + [contact]
-        synced: list[dict[str, Any]] = []
-        canonical_company = self.company_name(contact)
-        if canonical_company:
-            for linked in payload["contacts"]:
-                linked_fields = linked.get("fields", {})
-                if linked.get("contact_id") == contact["contact_id"] or linked_fields.get("company_contact_id") != contact["contact_id"] or linked_fields.get("company") == canonical_company:
-                    continue
-                old_company = str(linked_fields.get("company", "")); linked_fields["company"] = canonical_company
-                linked.setdefault("changes", []).append({"field": "company", "old": old_company, "new": canonical_company, "at": changed_at, "actor": actor})
-                linked["changes"] = linked["changes"][-200:]; linked["updated_at"] = changed_at; linked["updated_by"] = actor; synced.append(dict(linked))
-        atomic_json_write(self.contacts_path, payload)
-        self.history.record("contact_updated" if existing else "contact_created", actor, "contacts", contact["contact_id"], contact)
-        emit_activity_best_effort(self.root, "contact.updated" if existing else "contact.created", actor, entity_type="contact", entity_id=contact["contact_id"], source="contact_store")
-        for linked in synced:
-            self.history.record("contact_company_synced", actor, "contacts", linked["contact_id"], linked)
         return contact
 
     @staticmethod

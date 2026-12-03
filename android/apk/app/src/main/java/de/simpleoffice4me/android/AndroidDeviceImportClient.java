@@ -17,30 +17,40 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Fixed loopback review/commit protocol. Call only on an authorized foreground worker. */
-final class AndroidCalendarImportClient {
+final class AndroidDeviceImportClient {
     private static final int MAX_REQUEST_BYTES = 48_000;
     private static final int MAX_RESPONSE_BYTES = 4096;
     private static final int MAX_TARGETS = 100;
     private static final int MAX_TARGET_RESPONSE_BYTES = 192_000;
     private static final String TARGETS_PATH = "import-targets/calendar";
-    private static final String REVIEW_PATH = "import-review/calendar";
-    private static final String COMMIT_PATH = "import-commit/calendar";
+    private enum Kind {
+        CALENDAR("import-review/calendar", "import-commit/calendar"),
+        CONTACTS("import-review/contacts", "import-commit/contacts");
+
+        final String reviewPath;
+        final String commitPath;
+
+        Kind(String reviewPath, String commitPath) {
+            this.reviewPath = reviewPath;
+            this.commitPath = commitPath;
+        }
+    }
 
     record Target(String id, String label) {}
     record Review(String token, String target, int fresh, int linked) {}
     record Receipt(int created, int unchanged) {}
-    record Batch(String json, int count) {}
+    record Batch(String json, int count, Kind kind) {}
 
     static final class Rejected extends IOException {
         final int status;
 
         Rejected(int status) {
-            super("Calendar import was refused");
+            super("Device import was refused");
             this.status = status;
         }
     }
 
-    private AndroidCalendarImportClient() {}
+    private AndroidDeviceImportClient() {}
 
     static Batch batch(String enrollment, AndroidCalendarImportProvider.Source source, String destination,
                        AndroidCalendarImportProvider.Page page) throws JSONException, IOException {
@@ -57,12 +67,43 @@ final class AndroidCalendarImportClient {
                     .put("end", row.end()).put("all_day", row.allDay()).put("timezone", row.timezone())
                     .put("location", row.location()));
         }
-        String body = new JSONObject().put("enrollment", enrollment).put("android_scope", source.scope())
-                .put("office_scope", destination).put("rows", rows).toString();
+        return encode(enrollment, source.scope(), destination, rows, Kind.CALENDAR);
+    }
+
+    static Batch contacts(String enrollment, AndroidContactImportProvider.Source source,
+                          AndroidContactImportProvider.Page page) throws JSONException, IOException {
+        if (enrollment == null || !enrollment.matches("[0-9a-f]{64}") || source == null || page == null
+                || page.rows().isEmpty() || page.rows().size() > AndroidContactImportProvider.PAGE_SIZE)
+            throw new IllegalArgumentException("Invalid Android contact import selection");
+        return contactRows(enrollment, source.scope(), page.rows());
+    }
+
+    static Batch contactRows(String enrollment, String scope, List<AndroidContactImportRecord.Row> records)
+            throws JSONException, IOException {
+        if (enrollment == null || !enrollment.matches("[0-9a-f]{64}")
+                || scope == null || !scope.matches("contacts-[0-9a-f]{64}") || records.isEmpty()
+                || records.size() > AndroidContactImportProvider.PAGE_SIZE)
+            throw new IllegalArgumentException("Invalid Android contact import selection");
+        JSONArray rows = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        for (AndroidContactImportRecord.Row row : records) {
+            if (!seen.add(row.id())) throw new IllegalArgumentException("Duplicate Android contact");
+            rows.put(new JSONObject().put("id", row.id()).put("name", row.name())
+                    .put("first_name", row.firstName()).put("last_name", row.lastName())
+                    .put("phones", new JSONArray(row.phones())).put("emails", new JSONArray(row.emails()))
+                    .put("birthday", row.birthday()));
+        }
+        return encode(enrollment, scope, "personal", rows, Kind.CONTACTS);
+    }
+
+    private static Batch encode(String enrollment, String scope, String target, JSONArray rows, Kind kind)
+            throws JSONException, IOException {
+        String body = new JSONObject().put("enrollment", enrollment).put("android_scope", scope)
+                .put("office_scope", target).put("rows", rows).toString();
         // Keep space for the commit wrapper and the token so previewed data can be confirmed.
         if (body.getBytes(StandardCharsets.UTF_8).length > MAX_REQUEST_BYTES - 128)
-            throw new IOException("Calendar import exceeds the request limit");
-        return new Batch(body, rows.length());
+            throw new IOException("Device import exceeds the request limit");
+        return new Batch(body, rows.length(), kind);
     }
 
     static List<Target> targets(String cookie, String csrf, String userAgent) throws IOException, JSONException {
@@ -86,17 +127,17 @@ final class AndroidCalendarImportClient {
     }
 
     static Review review(Batch batch, String cookie, String csrf, String userAgent) throws IOException, JSONException {
-        return parseReview(post(REVIEW_PATH, batch.json(), cookie, csrf, userAgent), batch.count());
+        return parseReview(post(batch.kind().reviewPath, batch.json(), cookie, csrf, userAgent), batch.count());
     }
 
     static Receipt commit(Batch unchanged, Review review, String cookie, String csrf, String userAgent)
             throws IOException, JSONException {
         if (review == null || !validToken(review.token()) || review.fresh() <= 0
                 || review.fresh() + review.linked() != unchanged.count())
-            throw new IllegalArgumentException("No valid calendar import approval");
+            throw new IllegalArgumentException("No valid device import approval");
         String payload = new JSONObject().put("review", review.token()).put("batch", new JSONObject(unchanged.json()))
                 .toString();
-        return parseReceipt(post(COMMIT_PATH, payload, cookie, csrf, userAgent), review, unchanged.count());
+        return parseReceipt(post(unchanged.kind().commitPath, payload, cookie, csrf, userAgent), review, unchanged.count());
     }
 
     static Review parseReview(JSONObject value, int expected) throws JSONException {
@@ -133,7 +174,7 @@ final class AndroidCalendarImportClient {
         if (cookie == null || cookie.isEmpty() || !AndroidDeviceSourcePreview.isCsrf(csrf)
                 || userAgent == null || userAgent.isEmpty()) throw new IllegalArgumentException("Missing local session");
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
-        if (body.length > MAX_REQUEST_BYTES) throw new IOException("Calendar import request is too large");
+        if (body.length > MAX_REQUEST_BYTES) throw new IOException("Device import request is too large");
         HttpURLConnection connection = (HttpURLConnection) new URL(AndroidDeviceSourcePreview.PAGE + path)
                 .openConnection(Proxy.NO_PROXY);
         try {
@@ -156,12 +197,12 @@ final class AndroidCalendarImportClient {
             if (status != 200) throw new Rejected(status);
             String contentType = connection.getContentType();
             if (contentType == null || !contentType.split(";", 2)[0].trim().equalsIgnoreCase("application/json"))
-                throw new IOException("Unexpected calendar response type");
+                throw new IOException("Unexpected device import response type");
             try (var read = connection.getInputStream(); var output = new ByteArrayOutputStream()) {
                 int maxResponse = TARGETS_PATH.equals(path) ? MAX_TARGET_RESPONSE_BYTES : MAX_RESPONSE_BYTES;
                 byte[] buffer = new byte[512];
                 for (int n; (n = read.read(buffer)) != -1; ) {
-                    if (output.size() + n > maxResponse) throw new IOException("Calendar response is too large");
+                    if (output.size() + n > maxResponse) throw new IOException("Device import response is too large");
                     output.write(buffer, 0, n);
                 }
                 return new JSONObject(new String(output.toByteArray(), StandardCharsets.UTF_8));

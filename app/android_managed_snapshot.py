@@ -41,6 +41,9 @@ def contact_rows(root, actor, *, limit=MAX_ROWS, birthdays_only=False):
         return []
     result = []
     for item in store.contacts(actor):
+        source = item.get("source")
+        if not birthdays_only and isinstance(source, dict) and source.get("provider") == ANDROID_IMPORT_PROVIDER:
+            continue
         values = item["fields"]
         birthday = normal_birthday(values.get("birthday", "")) if "birthday" in allowed else ""
         if birthdays_only and not birthday:

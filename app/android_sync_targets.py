@@ -6,25 +6,32 @@ from unicodedata import category
 from .android_sync_review import ANDROID_IMPORT_PROVIDER, canonical
 from .android_managed_snapshot import calendar_picker_choices
 from .calendar_collections import CALENDAR_ID, CalendarCollections
-from .contact_store import ContactStore
+from .contact_store import DEFAULT_SCHEMA, ContactStore
 
 PROVIDER = ANDROID_IMPORT_PROVIDER
 MAX_STORE_BYTES = 32 * 1024 * 1024
 
 
-def strict_store(path, field):
+def strict_mapping(path, default):
     try:
         with path.open("rb") as stream:
             raw = stream.read(MAX_STORE_BYTES + 1)
     except FileNotFoundError:
-        return {field: []}
+        return default
     except OSError as exc:
         raise ValueError("Destination could not be read") from exc
     if len(raw) > MAX_STORE_BYTES:
         raise ValueError("Destination exceeds the local review limit")
     data = json.loads(raw)
-    if not isinstance(data, dict) or type(data.get(field)) is not list:
+    if not isinstance(data, dict):
         raise ValueError("Invalid destination store")
+    return data
+
+
+def strict_store(path, field):
+    data = strict_mapping(path, {field: []})
+    if type(data.get(field)) is not list:
+        raise ValueError("Invalid destination rows")
     rows = data[field]
     if not all(isinstance(row, dict) for row in rows):
         raise ValueError("Invalid destination row")
@@ -69,22 +76,63 @@ def source_key(batch, principal, record_id):
     ])).hexdigest()
 
 
+def _owns_contact(row, actor):
+    return (row.get("owner") or ContactStore._principal(str(row.get("created_by", "")))) == actor
+
+
+def contact_import_schema(store):
+    data = strict_mapping(store.schema_path, DEFAULT_SCHEMA)
+    aliases = data.get("aliases", {})
+    required = data.get("required", DEFAULT_SCHEMA["required"])
+    if (type(aliases) is not dict or not all(type(values) is list and all(type(value) is str for value in values)
+                                            for values in aliases.values())
+            or type(required) is not list or not all(type(value) is str for value in required)):
+        raise ValueError("Invalid contact field settings")
+    return {"aliases": {**DEFAULT_SCHEMA["aliases"], **aliases}, "required": required}
+
+
+def contact_import_state(store, actor, principal, batch):
+    schema = contact_import_schema(store)
+    payload = strict_store(store.contacts_path, "contacts")
+    archived = strict_rows(store.deleted_contacts_path, "contacts")
+    wanted = {source_key(batch, principal, row["id"]) for row in batch.rows}
+    linked = {}
+
+    def add(row, state):
+        source = row.get("source")
+        if not _owns_contact(row, actor) or not isinstance(source, dict) or source.get("provider") != PROVIDER:
+            return
+        key = source.get("source_id")
+        if not isinstance(key, str) or key not in wanted:
+            return
+        if key in linked:
+            raise ValueError("Ambiguous existing Android link")
+        linked[key] = (state, row)
+
+    for row in payload["contacts"]:
+        add(row, "active")
+    for item in archived:
+        row = item.get("contact")
+        if not isinstance(row, dict):
+            raise ValueError("Invalid deleted-contact record")
+        add(row, "archived")
+    revision = hashlib.sha256(canonical([("personal", actor), schema, linked])).hexdigest()
+    return schema, payload, linked, revision
+
+
 def inspect_target(root, actor, principal, batch):
     if batch.source == "contacts":
-        store = ContactStore(root)
-        owned = [row for row in strict_rows(store.contacts_path, "contacts")
-                 if (row.get("owner") or row.get("created_by")) == actor]
-        target, label = ("personal", actor), "Persönliches Adressbuch"
-    else:
-        collections = CalendarCollections(root)
-        strict_rows(collections.path, "calendars")
-        calendar = collections.get(batch.office_scope, actor, write=True)
-        if calendar.get("owner") != actor:
-            raise PermissionError("Not an owned destination")
-        owned = [row for row in strict_rows(collections.events.path, "events") if row.get("owner") == actor]
-        target = (batch.office_scope, actor, calendar.get("updated_at", ""),
-                  calendar.get("name", ""), calendar.get("timezone", ""), calendar.get("access", {}))
-        label = calendar.get("name") or "Persönlich"
+        _, _, linked, revision = contact_import_state(ContactStore(root), actor, principal, batch)
+        return "Persönliches Adressbuch", len(linked), revision
+    collections = CalendarCollections(root)
+    strict_rows(collections.path, "calendars")
+    calendar = collections.get(batch.office_scope, actor, write=True)
+    if calendar.get("owner") != actor:
+        raise PermissionError("Not an owned destination")
+    owned = [row for row in strict_rows(collections.events.path, "events") if row.get("owner") == actor]
+    target = (batch.office_scope, actor, calendar.get("updated_at", ""),
+              calendar.get("name", ""), calendar.get("timezone", ""), calendar.get("access", {}))
+    label = calendar.get("name") or "Persönlich"
     wanted = {source_key(batch, principal, row["id"]) for row in batch.rows}
     linked = {}
     for row in owned:
@@ -94,7 +142,7 @@ def inspect_target(root, actor, principal, batch):
         key = source.get("source_id")
         if not isinstance(key, str) or key not in wanted:
             continue
-        if batch.source == "calendar" and (row.get("calendar_id") or "default") != batch.office_scope:
+        if (row.get("calendar_id") or "default") != batch.office_scope:
             raise ValueError("This Android source is already linked to another calendar")
         if key in linked:
             raise ValueError("Ambiguous existing Android link")
