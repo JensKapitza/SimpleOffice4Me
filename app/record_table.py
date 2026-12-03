@@ -1,5 +1,6 @@
 """Read-only sorting and filtering for server-rendered expandable record tables."""
 
+from .inventory_asset_types import is_software_type
 from .object_table_properties import FIELD_COLUMN, apply_property, property_context
 
 
@@ -30,7 +31,18 @@ def select_records(records, args, columns, *, default_sort, filters=()):
     return filtered, selected, options, sort, descending
 
 
-def object_table_context(records, args, *, english):
+def catalog_table(store, query, args, *, english):
+    """Reuse the authorized catalog read; discover known fields before name search."""
+    software = args.get("asset") == "software"
+    table = args.get("view") == "table"
+    catalog = store.objects("" if table else query)
+    if software:
+        catalog = [item for item in catalog if is_software_type(item.get("type"))]
+    found = store.search_objects(catalog, query) if table else catalog
+    return found, software, object_table_context(found, args, english=english, field_scope=catalog)
+
+
+def object_table_context(records, args, *, english, field_scope=None):
     """Adapt the object catalog without introducing a parallel data store."""
     if args.get("view") != "table":
         return {"objects": records, "table_view": False}
@@ -42,7 +54,7 @@ def object_table_context(records, args, *, english):
         records, args, columns, default_sort="name", filters=("type", "status", "location")
     )
     visible = set(args.getlist("column")) if args.get("columns_set") == "1" else {"type", "status", "location"}
-    custom = property_context(records, args, selected_type=selected["type"])
+    custom = property_context(records if field_scope is None else field_scope, args, selected_type=selected["type"])
     custom_sort = bool(custom["field"] and args.get("sort") == FIELD_COLUMN)
     rows = apply_property(rows, custom, sort=custom_sort, descending=descending)
     visible_columns = [column for column in columns if column[0] == "name" or column[0] in visible]

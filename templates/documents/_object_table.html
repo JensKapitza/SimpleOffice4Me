@@ -54,11 +54,20 @@
           <option value="date"{% if table_property.kind == 'date' %} selected{% endif %}>{{ 'Date (YYYY-MM-DD)' if en else 'Datum (JJJJ-MM-TT)' }}</option>
         </select>
       </label>
+      <label>{{ 'Value status' if en else 'Wertstatus' }}
+        <select class="form-select" name="property_state">
+          <option value="value"{% if table_property.state == 'value' %} selected{% endif %}>{{ 'All / exact value' if en else 'Alle / genauer Wert' }}</option>
+          <option value="missing"{% if table_property.state == 'missing' %} selected{% endif %}>{{ 'Missing' if en else 'Fehlt' }}</option>
+          <option value="invalid"{% if table_property.state == 'invalid' %} selected{% endif %}>{{ 'Invalid number or date' if en else 'Zahl oder Datum ungültig' }}</option>
+        </select>
+      </label>
       <label>{{ 'Exact value (optional)' if en else 'Genauer Wert (optional)' }}
         <input class="form-control" name="property_match" value="{{ table_property.target }}" maxlength="{{ table_property.match_limit }}" autocomplete="off">
       </label>
     </div>
     <p class="small text-secondary mt-2">{{ 'Uses current object values including manual changes. Filter limit: 200 characters. Do not use confidential values; filters appear in the address.' if en else 'Verwendet aktuelle Objektwerte einschließlich manueller Korrekturen. Filterlimit: 200 Zeichen. Keine vertraulichen Werte filtern; sie stehen in der Adresse.' }}</p>
+    <p class="small text-secondary">{{ 'The exact value is used only with All / exact value.' if en else 'Der genaue Wert gilt nur bei „Alle / genauer Wert“.' }}</p>
+    {% if table_property.state == 'invalid' and table_property.kind == 'text' %}<p role="status" class="text-danger">{{ 'Choose Number or Date to find invalid values.' if en else 'Wähle Zahl oder Datum, um ungültige Werte zu finden.' }}</p>{% endif %}
     {% if table_property.invalid %}<p role="status" class="text-danger">{% if table_property.too_long %}{{ 'The filter value is too long.' if en else 'Der Filterwert ist zu lang.' }}{% else %}{{ 'The value does not match the selected format.' if en else 'Der Wert passt nicht zum gewählten Format.' }}{% endif %}</p>{% endif %}
   </details>
   {% endif %}

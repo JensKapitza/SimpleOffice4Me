@@ -5,8 +5,7 @@ import tempfile
 from flask import current_app
 
 from . import access_hand_staging
-from .inventory_asset_types import is_software_type
-from .record_table import object_table_context
+from .record_table import catalog_table
 from .documents_core import *  # noqa: F401,F403
 from .preview_service import AUDIO_SUFFIXES, IMAGE_SUFFIXES, VIDEO_SUFFIXES, media_mimetype
 from .v2.contracts import LogicalObjectId
@@ -367,13 +366,10 @@ def objects():
     query = request.args.get("q", "").strip()
     from .object_duplicates import suggest_object_duplicates
 
-    software_view = request.args.get("asset") == "software"
-    found = _objects().objects(query)
-    if software_view:
-        found = [item for item in found if is_software_type(item.get("type"))]
+    found, software_view, table_context = catalog_table(_objects(), query, request.args, english=g.language == "en")
     return render_template(
         "documents/objects.html", query=query, software_view=software_view, duplicate_suggestions=suggest_object_duplicates(found),
-        **object_table_context(found, request.args, english=g.language == "en"))
+        **table_context)
 
 
 @bp.route("/objects/<object_id>", methods=("GET", "POST"))

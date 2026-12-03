@@ -52,8 +52,6 @@ class ObjectStore:
     def objects(self, query: str = "") -> list[dict[str, Any]]:
         self._ensure_sequences()
         self.directory.mkdir(parents=True, exist_ok=True)
-        needle = query.strip().casefold()
-        numeric_needle = self._sequence_reference(query)
         objects = [
             self._normalized_item(item)
             for path in self.directory.glob("*.json")
@@ -64,13 +62,20 @@ class ObjectStore:
             item["display_id"] = self.format_sequence(item.get("sequence_id", 0), width)
             item["original_display_id"] = str(int(item.get("sequence_id", 0) or 0))
             item["invoice_effective"] = self.invoice_effective(item)
-        if needle:
-            objects = [
-                item for item in objects
-                if (numeric_needle is not None and int(item.get("sequence_id", 0) or 0) == numeric_needle)
-                or needle in json.dumps(item, ensure_ascii=False).casefold()
-            ]
-        return sorted(objects, key=lambda item: (int(item.get("sequence_id", 0)), item.get("name", "").casefold()))
+        selected = self.search_objects(objects, query)
+        return sorted(selected, key=lambda item: (int(item.get("sequence_id", 0)), item.get("name", "").casefold()))
+
+    @classmethod
+    def search_objects(cls, rows: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+        needle = query.strip().casefold()
+        if not needle:
+            return rows
+        numeric_needle = cls._sequence_reference(query)
+        return [
+            item for item in rows
+            if (numeric_needle is not None and int(item.get("sequence_id", 0) or 0) == numeric_needle)
+            or needle in json.dumps(item, ensure_ascii=False).casefold()
+        ]
 
     def matching_custom_field(
         self, field: str, matches: Callable[[str], bool], *, limit: int,

@@ -9,6 +9,7 @@ FIELD_LIMIT = 80
 PROPERTY_MATCH_LIMIT = 200
 FIELD_COLUMN = "custom_property"
 FORMATS = ("text", "number", "date")
+STATES = ("value", "missing", "invalid")
 NUMBER = re.compile(r"[+-]?[0-9]{1,24}(?:[.,][0-9]{1,12})?\Z")
 ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 
@@ -51,13 +52,16 @@ def property_context(rows, args, *, selected_type=""):
     kind = args.get("property_kind", "text")
     if kind not in FORMATS:
         kind = "text"
-    raw_target = args.get("property_match", "").strip() if field else ""
+    state = args.get("property_state", "value")
+    if not field or state not in STATES:
+        state = "value"
+    raw_target = args.get("property_match", "").strip() if field and state == "value" else ""
     too_long = len(raw_target) > PROPERTY_MATCH_LIMIT
     target = raw_target[:PROPERTY_MATCH_LIMIT]
     key = None if too_long else property_value(target, kind)
     return {
         "options": sorted(names, key=lambda name: (name.casefold(), name)),
-        "field": field, "kind": kind, "target": target, "target_key": key,
+        "field": field, "kind": kind, "target": target, "target_key": key, "state": state,
         "invalid": bool(field and target and key is None), "too_long": too_long,
         "match_limit": PROPERTY_MATCH_LIMIT,
     }
@@ -67,12 +71,17 @@ def apply_property(rows, config, *, sort, descending):
     field, kind, target, match = (config[key] for key in ("field", "kind", "target", "target_key"))
     if not field:
         return rows
-    if config["invalid"]:
+    state = config["state"]
+    if config["invalid"] or (state == "invalid" and kind == "text"):
         return []
     valid, other, display = [], [], []
     for row in rows:
         original = _field_text(row, field)
         key = property_value(original, kind)
+        if state == "missing" and original:
+            continue
+        if state == "invalid" and (not original or key is not None):
+            continue
         if target and key != match:
             continue
         visible = original if len(original) <= PROPERTY_MATCH_LIMIT else original[:PROPERTY_MATCH_LIMIT] + "…"

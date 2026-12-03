@@ -169,6 +169,35 @@ class InventoryWorkHubTests(PublicHttpTestCase):
         self.assertIn('role="status" class="text-danger"', html(property="code", property_kind="text", property_match="x" * 201))
         self.assertEqual("10", store.object(first["object_id"])["fields"]["range"])
 
+    def test_table_quality_filter_distinguishes_missing_invalid_and_zero_during_search(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        store.create({"name": "Sensor Empty probe", "type": "Sensor"}, "owner")
+        store.create({"name": "Sensor Zero probe", "type": "Sensor", "fields": {"Limit": "0"}}, "owner")
+        bad = store.create({"name": "Sensor Bad probe", "type": "Sensor",
+                            "fields": {"Limit": "not a number"}}, "owner")
+        corrected = store.create({"name": "Sensor Fixed probe", "type": "Sensor",
+                                  "fields": {"Limit": "not a number"}}, "owner")
+        store.set_override(corrected["object_id"], "Limit", "0", "owner")
+        store.create({"name": "Office", "type": "Software", "fields": {"Licence expiry": "2027-01-01"}}, "owner")
+        base = {"view": "table", "type": "Sensor", "property": "Limit", "property_kind": "number"}
+
+        def page(**values):
+            return self.client.get(OBJECTS, query_string={**base, **values}).get_data(as_text=True)
+
+        missing = page(q="Empty probe", property_state="missing", property_match="0")
+        self.assertIn("<summary>Sensor Empty probe", missing)
+        self.assertIn('<option value="missing" selected>', missing)
+        self.assertIn('name="property_state" value="missing"', missing)
+        self.assertNotIn("<summary>Sensor Zero probe", page(property_state="missing"))
+        invalid = page(property_state="invalid")
+        self.assertIn("<summary>Sensor Bad probe", invalid)
+        for excluded in ("Empty", "Zero", "Fixed"):
+            self.assertNotIn(f"<summary>Sensor {excluded} probe", invalid)
+        self.assertIn("<summary>Sensor Fixed probe", page(property_match="0"))
+        self.assertIn('role="status" class="text-danger"', page(property_kind="text", property_state="invalid"))
+        self.assertNotIn("Licence expiry", page())
+        self.assertEqual("not a number", store.object(bad["object_id"])["fields"]["Limit"])
+
     def test_exact_type_aliases_do_not_match_descriptive_hardware(self):
         for value in ("Software", " Software-Lizenz ", "  software   licence ", "Lizenz"):
             self.assertTrue(is_software_type(value))
