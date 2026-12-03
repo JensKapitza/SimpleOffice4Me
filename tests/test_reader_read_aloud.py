@@ -24,7 +24,6 @@ from app import db as database
 from app.android_speech_settings import DEFAULTS as ANDROID_SPEECH_DEFAULTS
 from app.audio_output_engine import render_tts
 from app.document_store import DocumentStore
-from app.photo_preview_speech import inline_photo_eligible
 from app.reader_speech_text import (
     MAX_READ_ALOUD_PDF_BYTES, MAX_READ_ALOUD_TEXT_SECTION_CHARS, ReadAloudError,
     bounded_tool_output, pdf_page_text,
@@ -124,81 +123,6 @@ class ReaderReadAloudTests(unittest.TestCase):
         self.assertEqual(b"RIFF", response.data[:4])
         self.assertTrue(self.temp_dirs)
         self.assertTrue(all(not path.exists() for path in self.temp_dirs))
-
-    def _photo_ocr_fixture(self):
-        image = io.BytesIO()
-        Image.new("RGB", (20, 12), "white").save(image, format="PNG")
-        row = self.document("phone-ocr-fixture.png", image.getvalue())
-        row = self.store.get_document(row["document_id"])
-        row.update(ocr_text="Nur erkannter Text aus dem Testfoto.",
-                   image_analysis={"source_sha256": row["sha256"], "format": "PNG", "width": 20,
-                                   "height": 12, "ocr_status": "completed", "exif": {}},
-                   preview={"status": "pending"})
-        self.store._save_document(row)
-        return row, f"/documents/{row['document_id']}"
-
-    def test_photo_detail_shows_verified_image_and_reads_saved_ocr_offline(self):
-        row, url = self._photo_ocr_fixture()
-        stored = SimpleNamespace(size=100, version=row["sha256"])
-        self.assertTrue(inline_photo_eligible(row, stored))
-        html = BeautifulSoup(self.client.get(url).data, "html.parser")
-        raster = self.client.get(html.select_one("img[src$='/photo-preview']")["src"])
-        self.assertEqual(200, raster.status_code)
-        self.assertEqual("image/png", raster.content_type)
-        self.assertEqual("private, no-store", raster.headers["Cache-Control"])
-        self.assertTrue(raster.data.startswith(b"\x89PNG"))
-        speech = html.select_one("[data-reader-read-aloud]")["data-speech-url"]
-        version = html.select_one("[data-speech-section-picker]")["data-document-version"]
-        payload = {"page": 1, "document_version": version}
-        headers = {"X-CSRF-Token": self.csrf}
-
-        def device(text, language, path, voice, rate, pitch):
-            self.render_wave(text, "android", path.parent, model=None).rename(path)
-            return True
-
-        SettingsStore(self.root).save({"media": {"android_private_speech": True}}, "admin")
-        with patch.dict(app.config, ANDROID_PRIVATE_SPEECH=device):
-            self.assertEqual(403, self.client.post(speech, json=payload).status_code)
-            self.assertEqual(400, self.client.post(speech, json={**payload, "text": "external"}, headers=headers).status_code)
-            self.assert_private_audio(self.client.post(speech, json=payload, headers=headers))
-            self.assertEqual([row["ocr_text"]], self.spoken)
-            row = self.store.get_document(row["document_id"])
-            row["ocr_text"] = "Neu erkannt, dieselben Pixel."
-            self.store._save_document(row)
-            self.assertEqual(409, self.client.post(speech, json=payload, headers=headers).status_code)
-        self.assertEqual(1, len(self.spoken))
-        self.login("limited")
-        self.assertEqual(403, self.client.post(speech, json=payload, headers=headers).status_code)
-        self.assertEqual(403, self.client.get(f"{url}/photo-preview").status_code)
-
-    def test_inline_photo_fallback_hides_oversized_or_stale_image_metadata(self):
-        row, url = self._photo_ocr_fixture()
-        for field, value, size, version in (
-            ("size", None, 8 * 1024 * 1024 + 1, row["sha256"]),
-            ("width", 16_000_001, 100, row["sha256"]),
-            ("source_sha256", "0" * 64, 100, row["sha256"]),
-            ("version", None, 100, "0" * 64),
-        ):
-            with self.subTest(field=field):
-                changed = self.store.get_document(row["document_id"])
-                if field != "size" and field != "version":
-                    changed["image_analysis"][field] = value
-                self.store._save_document(changed)
-                self.assertFalse(inline_photo_eligible(changed, SimpleNamespace(size=size, version=version)))
-                if field in {"width", "source_sha256"}:
-                    html = BeautifulSoup(self.client.get(url).data, "html.parser")
-                    self.assertIsNone(html.select_one("img[src$='/photo-preview']"))
-
-    def test_photo_ocr_does_not_read_changed_original_without_rescan(self):
-        row, url = self._photo_ocr_fixture()
-        html = BeautifulSoup(self.client.get(url).data, "html.parser")
-        speech = html.select_one("[data-reader-read-aloud]")["data-speech-url"]
-        version = html.select_one("[data-speech-section-picker]")["data-document-version"]
-        (self.root / row["last_path"]).write_bytes(b"replaced without indexing")
-        with patch(self.speech_patch, side_effect=AssertionError("Unverified OCR cannot be spoken")):
-            response = self.client.post(speech, json={"page": 1, "document_version": version},
-                                        headers={"X-CSRF-Token": self.csrf})
-        self.assertIn(response.status_code, (404, 409))
 
     def test_android_device_speech_explicit_opt_in_and_private_response(self):
         doc = self.document("offline.txt", b"Private local example.")

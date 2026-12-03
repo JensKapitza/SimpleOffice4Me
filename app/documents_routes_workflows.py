@@ -11,7 +11,7 @@ from .contact_company_data import company_data_metadata_from_form, company_searc
 from .mail_document_access import private_mail_document
 from .form_store import StockAdjustmentCommittedError
 from .document_search_return import document_search_return
-from .photo_preview_speech import inline_photo_eligible, ocr_excerpt
+from .photo_preview_speech import detail_context
 from .document_copy_events import capture_copy_completed
 from .v2.contracts import LogicalObjectId, StorageLocation
 from .v2.storage_runtime import (
@@ -59,16 +59,11 @@ def detail(document_id: str):
     # excerpt as the main preview rather than unverified raw metadata.
     preview = preview_context["preview"]
     visible_document = {**document, "ocr_text": preview["text"] if preview["kind"] == "image" else ""}
-    photo_version, photo_sections = ocr_excerpt(document, visible_document["ocr_text"])
-    stored = _storage(str(g.user["username"])).stat(LogicalObjectId(document_id))
-    show_photo_inline = inline_photo_eligible(document, stored.value if stored.ok else None)
     response = make_response(render_template(
         "documents/detail.html",
         document=visible_document,
         image_ocr_on_device=android_image_ocr_configured(),
-        photo_speech_version=photo_version,
-        photo_speech_sections=photo_sections,
-        show_photo_inline=show_photo_inline,
+        **detail_context(document, visible_document["ocr_text"], g.user["username"]),
         smart_folders=smart_views.activated_folders(),
         document_smart_folders=smart_views.assigned_to(document_id),
         import_origin_path=smart_views.import_origin_view_path(document),

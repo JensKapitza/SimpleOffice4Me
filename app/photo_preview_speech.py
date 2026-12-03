@@ -80,6 +80,18 @@ def ocr_excerpt(document, text):
     return version, len(sections)
 
 
+def detail_context(document, text, actor):
+    """Prepare version-bound OCR controls and the bounded inline-photo flag."""
+    version, sections = ocr_excerpt(document, text)
+    storage = storage_for(current_app.config["DOCUMENT_ROOT"], str(actor))
+    stored = storage.stat(LogicalObjectId(document["document_id"]))
+    return {
+        "photo_speech_version": version,
+        "photo_speech_sections": sections,
+        "show_photo_inline": inline_photo_eligible(document, stored.value if stored.ok else None),
+    }
+
+
 @bp.post("/<document_id>/read-aloud/photo-ocr")
 @login_required
 def photo_ocr_read_aloud(document_id):
