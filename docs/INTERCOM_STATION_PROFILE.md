@@ -1,6 +1,6 @@
 # SimpleOffice4Me-Serverprofil „Klingelstation“
 
-**Stand: Entwurf.** Der vorhandene Klingel-Prüfstand in
+**Stand: lokale Startvorschau.** Der vorhandene Klingel-Prüfstand in
 [examples/intercom](../examples/intercom/STANDALONE.md) ist kein
 installiertes Serverprofil. Mesh, Gegensprechen, Synchronisierung und
 Geräteabnahme sind noch offen.
@@ -20,6 +20,19 @@ nicht benötigte Funktionen nicht. Eine versteckte Navigation genügt nicht:
 Diese Module bekommen weder Routen noch Hintergrundarbeit, und ihre
 Office-Daten werden nicht geladen. Der Klingelbetrieb erhält ein eigenes
 lokales Zustandsverzeichnis; Profilwechsel importiert keine Daten.
+
+## Startvorschau testen
+
+```sh
+python3 -m tools.launcher start --server-profile intercom --station-port 8080
+```
+
+Danach auf demselben Rechner `http://127.0.0.1:8080` öffnen. Diese
+Vorschau enthält keine Einstellungen oder privaten Daten und kann
+keinen Ruf auslösen. Sie startet auf Loopback, ohne Office-Daten,
+Office-Anmeldung, Office-Routen oder Hintergrunddienste zu öffnen.
+Der Vollserver bleibt beim Start ohne Profiloption unverändert. Die
+Vorschau und der Klingel-Prüfstand sind noch nicht verbunden.
 
 ## Lokal zuerst
 

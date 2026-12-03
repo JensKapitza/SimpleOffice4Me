@@ -56,6 +56,8 @@ jobs:
           python -m unittest tests.test_finance_fints_sync_http -v
       - name: Verify standalone intercom without office, camera or audio hardware
         run: python -m unittest discover -s examples/intercom -v
+      - name: Verify the isolated station startup profile
+        run: python -m unittest -v tests.test_intercom_server_profile
       - name: Validate policy and compilation
         run: |
           python tools/check_project_policy.py .
