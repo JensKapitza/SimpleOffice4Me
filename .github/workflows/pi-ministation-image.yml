@@ -140,7 +140,7 @@ jobs:
           set -euo pipefail
           container=simpleoffice-forky-render-check
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          timeout -k 5s 45s docker run --tty --name "$container" --network none --cap-drop ALL \
+          timeout -k 5s 45s docker run --name "$container" --network none --cap-drop ALL \
             --security-opt no-new-privileges simpleoffice-forky-render-smoke
 
   verify-artifact:
