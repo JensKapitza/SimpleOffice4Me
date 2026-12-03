@@ -49,6 +49,15 @@ class LibraryPresenceBrowserTests(PublicHttpTestCase):
             try:
                 page = browser.new_page(service_workers="block")
                 self._open_presence(page, origin)
+                # Exercise the actual responsive layout at a common phone width,
+                # then continue the same return flow at that viewport.
+                page.set_viewport_size({"width": 390, "height": 844})
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 390,
+                    "library presence page must not overflow horizontally on mobile",
+                )
+                expect(page.locator("#copy-take")).to_be_visible()
+                expect(page.locator('button[name="action"][value="take"]')).to_be_visible()
                 post_requests = []
                 page.on("request", lambda req: post_requests.append(req.url)
                         if req.method == "POST" and req.url.endswith(PRESENCE) else None)
