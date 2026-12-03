@@ -158,6 +158,31 @@ Dateien, bevor es den Ausgang anlegt. `init` nur einmal für eine neue
 Kopplung ausführen. Beim Wiederholen eines
 ausstehenden Rufs `retry` statt `ring` verwenden. Die App muss nicht laufen.
 
+### Optionaler Klingeltaster am Tür-Pi
+
+Debian Trixie stellt die optionalen [libgpiod-2-Python-Bindungen](https://packages.debian.org/trixie/python/python3-libgpiod)
+als Paket `python3-libgpiod` bereit. Verwende dann Debians System-Python.
+Trage in der privaten Tür-TOML `gpio-chip` und `gpio-line` ein.
+Die GPIO-Leitung anhand des Boards und `gpioinfo` prüfen: Der Offset
+ist keine physische Stecker-Pinnummer und die Chipnummer ist modellabhängig.
+Der Dienstbenutzer braucht begrenzten Zugriff auf den ausgewählten Chip.
+Nur ein potentialfreier Taster am 3,3-V-GPIO und Masse; niemals eine vorhandene
+versorgte Klingelleitung, Fremdspannung oder Netzspannung damit verbinden.
+Der Taster wird als Eingang mit internem Pull-up gelesen, ohne Ausgänge zu treiben.
+
+```sh
+/usr/bin/python3 examples/intercom/send_door_ring.py watch --config /pfad/zur/tuer.toml
+```
+
+Der bereits eingerichtete Ausgang wird wiederverwendet. Ein beim Start
+gehaltener Taster löst nichts aus; nach stabilem Loslassen und erneutem
+Drücken wird ein Ruf gesendet. Kontaktprellen und Halten senden nicht
+mehrfach. Ein während der Übertragung verpasster Druck wird nicht nachgeholt.
+Bei ausgebliebener Bestätigung bleibt derselbe Ruf offen. Er wird nie von
+`watch` wiederholt oder durch einen neuen überschrieben; nach Prüfung
+ausdrücklich `retry` verwenden. Der GPIO-Treiber wurde ohne physisches Board
+simuliert; Anschluss, Zugriffsrechte und Pegel am Gerät bleiben zu prüfen.
+
 ### Etagenempfänger nach Neustart starten
 
 Die [systemd-Benutzereinheit](simpleoffice-intercom-floor.service) ist

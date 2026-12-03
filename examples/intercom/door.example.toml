@@ -8,3 +8,6 @@ state-dir = "state"
 server-name = "etage1"
 floor-fingerprint = "replace-with-the-64-character-hex-fingerprint"
 input = "ring"
+# Optional for "watch"; use your board's chip and GPIO line offset, not a header pin number.
+# gpio-chip = "/dev/gpiochip0"
+# gpio-line = 17

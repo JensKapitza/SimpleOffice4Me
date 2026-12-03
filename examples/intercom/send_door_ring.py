@@ -1,17 +1,21 @@
 """One standalone ring from a manually enrolled door, with a durable outbox."""
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
+from contextlib import closing
 import hashlib
 import hmac
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import sqlite3
 import ssl
 import sys
+from threading import Event
 import time
 
 from device_event_codec import DeviceOutbox, MAX_FRAME, NEW_OUTBOX, encode_press
+from door_gpio import validate_line, watch
 from run_station import local_endpoint
 from station_config_file import config_args
 
@@ -114,58 +118,90 @@ def acknowledge(conn, frame, reply):
     return DeviceOutbox(lambda: current, replace).acknowledge(reply)
 
 
-def main():
-    parser = ArgumentParser(description=__doc__, allow_abbrev=False)
-    actions = ("check-config", "init", "ring", "retry", "status")
-    parser.add_argument("command", choices=actions)
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, required=True)
-    required = ("ca", "cert", "key", "state-dir", "server-name", "floor-fingerprint", "input")
-    for name in required:
-        parser.add_argument("--" + name, required=True)
-    args = config_args(parser, {**dict.fromkeys((*required, "host"), str), "port": int}, actions=actions)
-    conn = None
+def operate(args, db):
     stage = "local"
     try:
-        if not re.fullmatch(r"[a-f0-9]{64}", args.floor_fingerprint):
-            raise ValueError("invalid paired floor certificate fingerprint")
-        local_endpoint(args.host, args.port)
-        encode_press(1, args.input)
-        db = outbox_path(args.state_dir)
-        if args.command in ("check-config", "init"):
-            fingerprint(Path(args.cert))
-            client_context(args)
-        if args.command == "check-config":
-            print("Lokale Dateien und Einstellungen lesbar. Keine Verbindung geprüft, nichts gesendet.")
-            return 0
-        conn = open_outbox(db, args.command)
-        with conn:
-            frame = prepare(args, conn)
-        if args.command == "init":
-            print("Tür-Ausgang eingerichtet; kein Ruf gesendet.")
-        elif args.command == "status":
-            print({
-                "pending": "Ruf wartet auf Bestätigung. Nichts gesendet.",
-                "ready": "Bereit. Kein ausstehender Ruf.",
-                "exhausted": "Rufzähler ausgeschöpft. Neu koppeln.",
-            }[frame])
-        elif frame is None:
-            print("Kein ausstehender Ruf.")
-        else:
-            stage = "pending"
-            reply = exchange(args, frame)
+        with closing(open_outbox(db, args.command)) as conn:
             with conn:
-                acknowledge(conn, frame, reply)
-            print("Ruf bestätigt.")
+                frame = prepare(args, conn)
+            if args.command == "init":
+                print("Tür-Ausgang eingerichtet; kein Ruf gesendet.", flush=True)
+            elif args.command == "status":
+                print({
+                    "pending": "Ruf wartet auf Bestätigung. Nichts gesendet.",
+                    "ready": "Bereit. Kein ausstehender Ruf.",
+                    "exhausted": "Rufzähler ausgeschöpft. Neu koppeln.",
+                }[frame], flush=True)
+            elif frame is None:
+                print("Kein ausstehender Ruf.", flush=True)
+            else:
+                stage = "pending"
+                reply = exchange(args, frame)
+                with conn:
+                    acknowledge(conn, frame, reply)
+                print("Ruf bestätigt.", flush=True)
         return 0
     except (OSError, sqlite3.Error, ValueError):
         print(("Ruf nicht bestätigt. Nur denselben Ruf mit retry erneut zustellen."
                if stage == "pending" else "Aktion nicht ausgeführt. Lokalen Ausgang und Kopplung prüfen."),
               file=sys.stderr)
         return 1
-    finally:
-        if conn is not None:
-            conn.close()
+
+
+def watch_enrolled(args, db):
+    status_args = Namespace(**{**vars(args), "command": "status"})
+    with closing(open_outbox(db, "status")) as conn:
+        state = prepare(status_args, conn)
+    if state == "exhausted":
+        print("Rufzähler ausgeschöpft. Neu koppeln.", file=sys.stderr)
+        return 1
+    if state == "pending":
+        print("Offenen Ruf separat mit retry klären.", file=sys.stderr)
+    ring_args = Namespace(**{**vars(args), "command": "ring"})
+    stopped = Event()
+    signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+    try:
+        watch(args.gpio_chip, args.gpio_line, lambda: operate(ring_args, db), stopped)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def main():
+    parser = ArgumentParser(description=__doc__, allow_abbrev=False)
+    actions = ("check-config", "init", "ring", "retry", "status", "watch")
+    parser.add_argument("command", choices=actions)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--gpio-chip")
+    parser.add_argument("--gpio-line", type=int)
+    required = ("ca", "cert", "key", "state-dir", "server-name", "floor-fingerprint", "input")
+    for name in required:
+        parser.add_argument("--" + name, required=True)
+    args = config_args(parser, {**dict.fromkeys((*required, "host", "gpio-chip"), str),
+                                "port": int, "gpio-line": int}, actions=actions)
+    try:
+        if not re.fullmatch(r"[a-f0-9]{64}", args.floor_fingerprint):
+            raise ValueError("invalid paired floor certificate fingerprint")
+        local_endpoint(args.host, args.port)
+        encode_press(1, args.input)
+        db = outbox_path(args.state_dir)
+        if args.command == "watch" or args.gpio_chip is not None or args.gpio_line is not None:
+            validate_line(args.gpio_chip, args.gpio_line)
+        if args.command in ("check-config", "init", "watch"):
+            fingerprint(Path(args.cert))
+            client_context(args)
+        if args.command == "check-config":
+            print("Lokale Dateien und Einstellungen lesbar. Keine Verbindung geprüft, nichts gesendet.")
+            return 0
+        if args.command == "watch":
+            return watch_enrolled(args, db)
+        return operate(args, db)
+    except (OSError, sqlite3.Error, ValueError):
+        message = ("GPIO nicht gestartet oder beendet. libgpiod 2, GPIO-Zugriff und Kopplung prüfen."
+                   if args.command == "watch" else "Aktion nicht ausgeführt. Lokalen Ausgang und Kopplung prüfen.")
+        print(message, file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

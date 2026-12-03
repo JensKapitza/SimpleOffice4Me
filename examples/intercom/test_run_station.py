@@ -10,10 +10,84 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch, Mock
 
 from device_event_codec import decode_ack, encode_press
+from door_gpio import poll, validate_line, watch
 from run_station import open_listener
 from loopback_test_credentials import EndpointFixtures
+
+
+class SampleClock:
+    def __init__(self, milliseconds):
+        self.ms = milliseconds
+        self.index = 0
+
+    def now(self):
+        return self.ms[self.index] / 1000
+
+    def is_set(self):
+        return self.index == len(self.ms)
+
+    def wait(self, _):
+        self.index += 1
+
+
+class DoorGpioTest(unittest.TestCase):
+    def assert_rings(self, samples, expected):
+        clock = SampleClock([ms for ms, _ in samples])
+        rings = []
+        poll(lambda: samples[clock.index][1], lambda: rings.append(clock.ms[clock.index]), clock, clock.now)
+        self.assertEqual(expected, rings)
+
+    def test_press_at_boot_bounce_repeat_and_stable_release(self):
+        self.assert_rings([
+            (0, True), (50, True), (90, True), (100, False), (125, False), (150, False),
+            (160, True), (170, False), (175, True), (201, True), (220, True),
+            (250, True), (280, False), (300, True), (340, True), (360, False),
+            (390, False), (405, False), (420, True), (450, True), (465, True),
+        ], [220, 465])
+
+    def test_polling_pause_disarms_even_when_pressed_since_last_sample(self):
+        self.assert_rings([
+            (0, False), (50, False), (60, True), (200, True), (250, True),
+            (260, False), (310, False), (320, True), (370, True),
+        ], [370])
+
+    def test_optional_driver_uses_exclusive_active_low_input_and_releases_it(self):
+        from contextlib import contextmanager
+
+        gpiod, line, inputs = Mock(), Mock(), Mock()
+        opened = []
+
+        @contextmanager
+        def request(*args, **kwargs):
+            opened.append((args, kwargs))
+            try:
+                yield inputs
+            finally:
+                opened.append("released")
+
+        gpiod.request_lines = request
+        clock = SampleClock([0, 50, 60, 110, 150])
+        inputs.get_value.side_effect = lambda _: line.Value.ACTIVE if clock.index >= 2 else line.Value.INACTIVE
+        ring = Mock()
+        with patch("door_gpio.import_module", side_effect=[gpiod, line]), patch(
+            "door_gpio.poll", side_effect=lambda read, send, stop: poll(read, send, stop, clock.now),
+        ), patch("builtins.print"):
+            watch("/dev/gpiochip0", 17, ring, clock)
+        gpiod.LineSettings.assert_called_once_with(direction=line.Direction.INPUT, bias=line.Bias.PULL_UP,
+                                                   active_low=True)
+        self.assertEqual(opened, [(("/dev/gpiochip0",), {"consumer": "simpleoffice-intercom-door",
+                          "config": {17: gpiod.LineSettings.return_value}}), "released"])
+        ring.assert_called_once_with()
+
+    def test_reject_invalid_chip_and_offset(self):
+        validate_line("/dev/gpiochip0", 17)
+        for args in ((None, 17), ("/dev/null", 17), ("/dev/gpiochip0/other", 17),
+                     ("/dev/gpiochip0", -1), ("/dev/gpiochip0", True)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                validate_line(*args)
 
 
 class RunStationTest(unittest.TestCase):
@@ -124,6 +198,21 @@ class RunStationTest(unittest.TestCase):
                 self.assertIn("Kein ausstehender Ruf.", send("retry").stdout)
                 self.assertIn("Bereit.", send("status").stdout)
                 self.assertEqual(0, send("ring").returncode)
+                # Replace only the board input. The public watch command, pairing,
+                # outbox, authenticated exchange and floor are the real ones.
+                with Path(door_settings).open("a", encoding="utf-8") as profile_file:
+                    profile_file.write('\ngpio-chip = "/dev/gpiochip0"\ngpio-line = 17\n')
+                watched = subprocess.run(
+                    [sys.executable, "-c",
+                     "import sys; import send_door_ring as sender; "
+                     "sender.watch = lambda chip, offset, ring, stop: ring(); "
+                     "sys.exit(sender.main())", "watch", "--config", door_settings],
+                    cwd=Path(__file__).parent, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(0, watched.returncode, watched.stderr)
+                self.assertIn("Ruf bestätigt.", watched.stdout)
+                with sqlite3.connect(floor_state / "ring-ledger.sqlite3") as ledger:
+                    self.assertEqual(3, ledger.execute("SELECT counter FROM device_receipts").fetchone()[0])
             finally:
                 process.terminate()
                 self.assertEqual(0, process.wait(timeout=5))
