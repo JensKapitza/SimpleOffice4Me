@@ -99,6 +99,11 @@
           {% if item.table_property_source == 'manual' %}{{ 'Manual override' if en else 'Manuell überschrieben' }}
           {% else %}{{ 'Stored value' if en else 'Gespeicherter Wert' }}{% endif %}
         </span>
+        {% if item.table_property_original %}
+          <span class="d-inline-block ms-2" data-property-original>
+            {{ 'Originally stored' if en else 'Ursprünglich gespeichert' }}: <span>{{ item.table_property_original }}</span>
+          </span>
+        {% endif %}
       </p>
       {% endif %}
       {% if not software_view and item.quantity %}

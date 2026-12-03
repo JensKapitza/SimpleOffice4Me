@@ -19,6 +19,21 @@ def _field_text(row, name):
     return value.strip() if isinstance(value, str) else ""
 
 
+def _preview(text):
+    return text if len(text) <= PROPERTY_MATCH_LIMIT else text[:PROPERTY_MATCH_LIMIT] + "…"
+
+
+def _display_property(row, field, effective):
+    override = (row.get("overrides") or {}).get(field)
+    manual = isinstance(override, dict) and bool(str(override.get("value", "") or "").strip())
+    stored = (row.get("fields") or {}).get(field) if manual else None
+    original = stored.strip() if isinstance(stored, str) else ""
+    return {
+        **row, FIELD_COLUMN: _preview(effective), "table_property_source": "manual" if manual else "stored",
+        "table_property_original": _preview(original) if original and original != effective else "",
+    }
+
+
 def property_value(text, kind):
     """Compare by type, preserving the original written representation for display."""
     if not text:
@@ -76,18 +91,15 @@ def apply_property(rows, config, *, sort, descending):
         return []
     valid, other, display = [], [], []
     for row in rows:
-        original = _field_text(row, field)
-        key = property_value(original, kind)
-        if state == "missing" and original:
+        effective = _field_text(row, field)
+        key = property_value(effective, kind)
+        if state == "missing" and effective:
             continue
-        if state == "invalid" and (not original or key is not None):
+        if state == "invalid" and (not effective or key is not None):
             continue
         if target and key != match:
             continue
-        visible = original if len(original) <= PROPERTY_MATCH_LIMIT else original[:PROPERTY_MATCH_LIMIT] + "…"
-        override = row.get("overrides", {}).get(field)
-        manual = isinstance(override, dict) and bool(str(override.get("value", "") or "").strip())
-        display_row = {**row, FIELD_COLUMN: visible, "table_property_source": "manual" if manual else "stored"}
+        display_row = _display_property(row, field, effective)
         display.append(display_row)
         if key is None:
             other.append(display_row)

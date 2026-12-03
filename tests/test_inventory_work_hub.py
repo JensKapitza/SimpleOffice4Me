@@ -117,6 +117,12 @@ class InventoryWorkHubTests(PublicHttpTestCase):
             self.assertIn(f'data-property-source="{source}"', markup)
             self.assertIn(f'<strong>{value}</strong>', markup)
             self.assertNotIn("<strong>100</strong>", markup)
+            self.assertNotIn("<td>100</td>", markup)
+            if source == "manual":
+                self.assertIn("data-property-original", markup)
+                self.assertIn("<span>100</span>", markup)
+            else:
+                self.assertNotIn("data-property-original", markup)
             self.assertNotIn("Not requested", markup)
             self.assertNotIn(f'data-property-source="{"stored" if source == "manual" else "manual"}"', markup)
         store.clear_override(first["object_id"], "range", "owner")
@@ -124,6 +130,27 @@ class InventoryWorkHubTests(PublicHttpTestCase):
                                    "property_kind": "number", "property_match": "100"}).get_data(as_text=True)
         self.assertIn('data-property-source="stored"', restored)
         self.assertNotIn('data-property-source="manual"', restored)
+        self.assertNotIn("data-property-original", restored)
+
+    def test_title_variants_in_selected_property_find_the_same_object(self):
+        store = ObjectStore(app.config["DOCUMENT_ROOT"])
+        book = store.create({"name": "Buch S-15", "type": "Buch",
+                             "fields": {"title": "Originalatlas", "irrelevant": "Nicht angeforderter Wert"}}, "owner")
+        store.set_override(book["object_id"], "title", "Handschriftatlas", "owner")
+        other = store.create({"name": "Anderes Buch", "type": "Buch",
+                              "fields": {"title": "Anderer Titel"}}, "owner")
+        base = {"view": "table", "type": "Buch", "property": "title"}
+        for q in ("Originalatlas", "Handschriftatlas"):
+            with self.subTest(q=q):
+                html = self.client.get(OBJECTS, query_string={**base, "q": q}).get_data(as_text=True)
+                self.assertIn(f'href="{OBJECTS}/{book["object_id"]}"', html)
+                self.assertNotIn(f'href="{OBJECTS}/{other["object_id"]}"', html)
+                self.assertIn("<strong>Handschriftatlas</strong>", html)
+                self.assertIn("<span>Originalatlas</span>", html)
+                self.assertNotIn("Nicht angeforderter Wert", html)
+        filter_page = self.client.get(OBJECTS, query_string={**base, "property_match": "Originalatlas"})
+        self.assertNotIn("<summary>Buch S-15", filter_page.get_data(as_text=True))
+        self.assertEqual("Originalatlas", store.object(book["object_id"])["fields"]["title"])
 
     def test_table_property_is_opt_in_and_can_sort_or_filter_as_number(self):
         store = ObjectStore(app.config["DOCUMENT_ROOT"])
