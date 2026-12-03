@@ -45,8 +45,11 @@
       if (manualNotice) return;
       if (state.last_error) { show(state.last_error, 'danger'); return; }
       const sender = tx?.ready ? 'Mikrofon wird übertragen' : tx?.running ? 'Sender startet …' : 'Sender aus';
-      const receiver = rx?.receiving ? 'RTP-Audio kommt an' : rx?.ready ? 'Empfänger wartet auf Audio'
-        : rx?.running ? 'Empfänger startet …' : 'Empfänger aus';
+      const route = rx?.output_route ? ' (' + rx.output_route + ')' : ' (Ausgabegerät nicht erkannt)';
+      const receiver = rx?.output ? 'Audiodaten an Android-Ausgabe übergeben' + route
+        : rx?.decoding ? 'Audio dekodiert. Ausgabe noch nicht bestätigt.'
+          : rx?.receiving ? 'RTP-Pakete kommen an. Noch kein dekodiertes Audio.'
+            : rx?.ready ? 'Empfänger wartet auf Audio' : rx?.running ? 'Empfänger startet …' : 'Empfänger aus';
       show(sender + ' · ' + receiver);
     }
 

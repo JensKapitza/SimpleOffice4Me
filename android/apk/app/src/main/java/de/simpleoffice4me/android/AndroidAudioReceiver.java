@@ -1,10 +1,12 @@
 package de.simpleoffice4me.android;
 
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
+import android.os.SystemClock;
 
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -38,6 +40,10 @@ final class AndroidAudioReceiver {
     private volatile String error = "";
     private volatile boolean ready;
     private volatile long lastPacketAt;
+    private volatile long lastDecodedAt;
+    private volatile long lastOutputAt;
+    private volatile String outputRoute = "";
+    private long routeCheckedAt; // Owned by the receive worker while running.
 
     AndroidAudioReceiver(int port) {
         this.port = port;
@@ -53,9 +59,16 @@ final class AndroidAudioReceiver {
 
     boolean isReady() { return ready && running.get(); }
 
-    boolean isReceiving() {
-        long packet = lastPacketAt;
-        return isReady() && packet > 0 && android.os.SystemClock.elapsedRealtime() - packet < 2500;
+    boolean isReceiving() { return recent(lastPacketAt); }
+
+    boolean isDecoding() { return recent(lastDecodedAt); }
+
+    boolean hasOutput() { return recent(lastOutputAt); }
+
+    String outputRoute() { return outputRoute; }
+
+    private boolean recent(long at) {
+        return isReady() && at > 0 && SystemClock.elapsedRealtime() - at < 2500;
     }
 
     String error() {
@@ -67,6 +80,10 @@ final class AndroidAudioReceiver {
         error = "";
         ready = false;
         lastPacketAt = 0;
+        lastDecodedAt = 0;
+        lastOutputAt = 0;
+        outputRoute = "";
+        routeCheckedAt = 0;
         thread = new Thread(this::run, "simpleoffice-android-audio-receive");
         thread.start();
     }
@@ -97,6 +114,8 @@ final class AndroidAudioReceiver {
             ready = true;
             stage = "Der Audioempfang wurde unterbrochen. Prüfe den Sender und die Android-Audioausgabe.";
             receive(decoder, track, datagramSocket);
+        } catch (OutputFailure detached) {
+            if (running.get()) error = "Die Android-Audioausgabe nimmt keine Audiodaten an. Prüfe das Ausgabegerät.";
         } catch (Exception exception) {
             if (running.get()) error = stage;
         } finally {
@@ -160,7 +179,7 @@ final class AndroidAudioReceiver {
                 datagramSocket.receive(datagram);
                 RtpPayload payload = parseRtp(datagram.getData(), datagram.getOffset(), datagram.getLength());
                 if (payload != null) {
-                    lastPacketAt = android.os.SystemClock.elapsedRealtime();
+                    lastPacketAt = SystemClock.elapsedRealtime();
                     if (firstTimestamp < 0) firstTimestamp = payload.timestamp;
                     long delta = (payload.timestamp - firstTimestamp) & 0xffffffffL;
                     queueDecoder(decoder, payload.data, delta * 1_000_000L / SAMPLE_RATE);
@@ -184,19 +203,58 @@ final class AndroidAudioReceiver {
         decoder.queueInputBuffer(inputIndex, 0, payload.length, ptsUs, 0);
     }
 
-    private static void drainDecoder(MediaCodec decoder, AudioTrack track, MediaCodec.BufferInfo info) {
+    private void drainDecoder(MediaCodec decoder, AudioTrack track, MediaCodec.BufferInfo info) {
         int outputIndex;
-        while ((outputIndex = decoder.dequeueOutputBuffer(info, 0)) >= 0) {
-            ByteBuffer output = decoder.getOutputBuffer(outputIndex);
-            if (output != null && info.size > 0) {
+        while (running.get() && (outputIndex = decoder.dequeueOutputBuffer(info, 0)) >= 0) {
+            try {
+                ByteBuffer output = decoder.getOutputBuffer(outputIndex);
+                if (output == null || info.size <= 0 || (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) continue;
                 byte[] pcm = new byte[info.size];
                 output.position(info.offset);
                 output.limit(info.offset + info.size);
                 output.get(pcm);
-                track.write(pcm, 0, pcm.length, AudioTrack.WRITE_BLOCKING);
+                lastDecodedAt = SystemClock.elapsedRealtime();
+                if (writePcm(track, pcm)) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (routeCheckedAt == 0 || now - routeCheckedAt >= 1000) {
+                        outputRoute = routeLabel(track.getRoutedDevice());
+                        routeCheckedAt = now;
+                    }
+                    lastOutputAt = now;
+                }
+            } finally {
+                decoder.releaseOutputBuffer(outputIndex, false);
             }
-            decoder.releaseOutputBuffer(outputIndex, false);
         }
+    }
+
+    private boolean writePcm(AudioTrack track, byte[] pcm) {
+        try {
+            return AndroidAudioPcmOutput.writeFully(pcm,
+                    (bytes, offset, size) -> track.write(bytes, offset, size, AudioTrack.WRITE_BLOCKING),
+                    running::get);
+        } catch (IllegalStateException | IllegalArgumentException failed) {
+            throw new OutputFailure(failed);
+        }
+    }
+
+    private static String routeLabel(AudioDeviceInfo device) {
+        if (device == null) return "";
+        return switch (device.getType()) {
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "Lautsprecher";
+            case AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Hörmuschel";
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Kopfhörer (Kabel)";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                    AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> "Bluetooth";
+            case AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
+                    AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB-Audio";
+            case AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI";
+            default -> "Android-Audiogerät";
+        };
+    }
+
+    private static final class OutputFailure extends RuntimeException {
+        OutputFailure(RuntimeException cause) { super(cause); }
     }
 
     private static RtpPayload parseRtp(byte[] packet, int offset, int length) {

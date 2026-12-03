@@ -64,7 +64,14 @@ test('receiver shows assigned address and distinguishes bound from packets arriv
   assert.match(f.element('stream-status').textContent, /wartet auf Audio/);
   f.state({platform: 'android', receiver: {running: true, ready: true, port: 5004, receiving: true}});
   f.tick();
-  assert.match(f.element('stream-status').textContent, /RTP-Audio kommt an/);
+  assert.match(f.element('stream-status').textContent, /RTP-Pakete.*Noch kein dekodiertes Audio/);
+  f.state({platform: 'android', receiver: {running: true, ready: true, receiving: true, decoding: true}});
+  f.tick();
+  assert.match(f.element('stream-status').textContent, /Audio dekodiert.*Ausgabe noch nicht bestätigt/);
+  f.state({platform: 'android', receiver: {running: true, ready: true, receiving: true, decoding: true,
+    output: true, output_route: 'Bluetooth'}});
+  f.tick();
+  assert.match(f.element('stream-status').textContent, /Audiodaten an Android-Ausgabe übergeben \(Bluetooth\)/);
   f.state({platform: 'android', last_error: 'Der RTP-Port ist nicht verfügbar.'});
   f.tick();
   assert.match(f.element('stream-status').textContent, /RTP-Port ist nicht verfügbar/);
