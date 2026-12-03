@@ -211,6 +211,7 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
                 "android_device_sources.import_review",  # Read-only import preview.
                 "android_device_sources.calendar_import_targets",
                 "android_device_sources.compare_import",
+                "android_device_sources.contact_update_review",
             }
             and not session.modified
         ):

@@ -127,21 +127,21 @@ def prepare_batch(source, payload):
     return ReviewBatch(source, enrollment, native, office, encoded)
 
 
-def _stamp(key, batch, actor, session, target_revision, expires):
+def _stamp(key, batch, actor, session, target_revision, expires, purpose):
     context = canonical([
-        "android-foreground-review-v1", _identifier(actor), _identifier(session, _HEX),
+        _identifier(purpose), _identifier(actor), _identifier(session, _HEX),
         batch.source, batch.enrollment, batch.android_scope, batch.office_scope,
         hashlib.sha256(batch.encoded_rows).hexdigest(), _identifier(target_revision, _HEX), expires,
     ])
     return hmac.digest(key, context, "sha256").hex()
 
 
-def issue_review(key, batch, *, actor, session, target_revision, now):
+def issue_review(key, batch, *, actor, session, target_revision, now, purpose="android-foreground-review-v1"):
     expires = now + APPROVAL_SECONDS
-    return f"{expires}.{_stamp(key, batch, actor, session, target_revision, expires)}"
+    return f"{expires}.{_stamp(key, batch, actor, session, target_revision, expires, purpose)}"
 
 
-def confirm_review(key, batch, token, *, actor, session, target_revision, now):
+def confirm_review(key, batch, token, *, actor, session, target_revision, now, purpose="android-foreground-review-v1"):
     if type(token) is not str or len(token) > 80:
         raise StaleReview("Invalid review token")
     raw_time, _, digest = token.partition(".")
@@ -150,5 +150,5 @@ def confirm_review(key, batch, token, *, actor, session, target_revision, now):
     expires = int(raw_time)
     if not now < expires <= now + APPROVAL_SECONDS:
         raise StaleReview("Expired review token")
-    if not hmac.compare_digest(digest, _stamp(key, batch, actor, session, target_revision, expires)):
+    if not hmac.compare_digest(digest, _stamp(key, batch, actor, session, target_revision, expires, purpose)):
         raise StaleReview("Android batch or destination changed")

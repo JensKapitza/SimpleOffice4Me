@@ -17,6 +17,7 @@ import org.json.JSONObject;
 final class AndroidDeviceComparison {
     private static final Set<String> CONTACT_FIELDS = fields("name", "first_name", "last_name",
             "phones", "emails", "birthday");
+    private static final Set<String> CONTACT_UPDATE_FIELDS = fields("name", "first_name", "last_name", "birthday");
     private static final Set<String> CALENDAR_FIELDS = fields("title", "start", "end", "all_day", "timezone", "location");
 
     record Conflict(String field, String android, String office) {}
@@ -98,6 +99,10 @@ final class AndroidDeviceComparison {
 
     private static String plain(Object raw) throws JSONException {
         if (!(raw instanceof String text) || text.length() > 640) throw bad();
+        return clean(text);
+    }
+
+    private static String clean(String text) {
         StringBuilder plain = new StringBuilder(text.length());
         text.codePoints().forEach(cp -> plain.appendCodePoint(Character.isISOControl(cp)
                 || Character.getType(cp) == Character.FORMAT || Character.getType(cp) == Character.LINE_SEPARATOR
@@ -139,6 +144,32 @@ final class AndroidDeviceComparison {
         if (value.isBlank()) return en ? "(empty)" : "(leer)";
         if (!"all_day".equals(field)) return value;
         return en ? ("true".equals(value) ? "Yes" : "No") : ("true".equals(value) ? "Ja" : "Nein");
+    }
+
+    static boolean canUpdateContact(Row row) {
+        return row != null && "import".equals(row.state) && !row.toOffice.isEmpty()
+                && CONTACT_UPDATE_FIELDS.containsAll(row.toOffice);
+    }
+
+    static List<String> updateFields(JSONArray values) throws JSONException {
+        List<String> fields = directions(values, CONTACT_UPDATE_FIELDS, new HashSet<>());
+        if (fields.isEmpty()) throw bad();
+        return fields;
+    }
+
+    static void appendContactApproval(StringBuilder text, AndroidContactImportRecord.Row row, List<String> fields,
+                                      boolean en) {
+        for (String field : fields) {
+            String value = switch (field) {
+                case "name" -> row.name().isEmpty() ? (row.firstName() + " " + row.lastName()).trim() : row.name();
+                case "first_name" -> row.firstName();
+                case "last_name" -> row.lastName();
+                case "birthday" -> row.birthday();
+                default -> throw new IllegalArgumentException("Invalid Android contact update field");
+            };
+            text.append("\n").append(label(field, en)).append(": ").append(
+                    display(field, clean(value), en));
+        }
     }
 
     private static String label(String field, boolean en) {

@@ -18,6 +18,7 @@ final class AndroidCalendarImportClientAcceptance {
         approvalAndReceiptMustCountTheSameRecords();
         contactPayloadPreservesSeparateValues();
         comparisonBindsRowsAndLabelsBothValues();
+        contactEditApprovalAndReceiptBindExplicitFields();
     }
     private static final String ENROLLMENT = "a".repeat(64);
     private static final String TOKEN = "1234567890." + "b".repeat(64);
@@ -127,6 +128,27 @@ final class AndroidCalendarImportClientAcceptance {
                 .get("11").conflicts().get(0).office());
         review.put("to_android", new JSONArray().put("emails"));
         assertThrows(JSONException.class, () -> AndroidDeviceComparison.parse(payload, batch, true));
+    }
+
+    private static void contactEditApprovalAndReceiptBindExplicitFields() throws Exception {
+        List<String> expected = List.of("birthday", "name");
+        JSONArray fields = new JSONArray().put("birthday").put("name");
+        JSONObject response = new JSONObject().put("review", TOKEN).put("fields", fields);
+        var approval = AndroidDeviceImportClient.parseContactUpdate(response, expected);
+        assertEquals(expected, approval.fields());
+        JSONObject receipt = new JSONObject().put("updated", 1).put("fields", fields);
+        AndroidDeviceImportClient.verifyContactUpdateReceipt(receipt, approval);
+        var fixture = new AndroidContactImportRecord.Row("11", "Testname", "", "", List.of(), List.of(), "");
+        StringBuilder text = new StringBuilder();
+        AndroidDeviceComparison.appendContactApproval(text, fixture, approval.fields(), false);
+        assertEquals("\nGeburtstag: (leer)\nAnzeigename: Testname", text.toString());
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseContactUpdate(response, List.of("name")));
+        receipt.put("updated", "1");
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.verifyContactUpdateReceipt(receipt, approval));
+        response.put("fields", new JSONArray().put("phones"));
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseContactUpdate(response, List.of("phones")));
+        response.put("fields", new JSONArray().put("name").put("name"));
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseContactUpdate(response, List.of("name", "name")));
     }
 
     private interface Checked {

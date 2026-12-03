@@ -13,6 +13,7 @@ import android.webkit.CookieManager;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
@@ -53,6 +54,9 @@ final class AndroidDeviceImportFlow {
     private record ContactConfirmation(AndroidContactImportProvider.Page page, AndroidDeviceImportClient.Batch batch,
                                        Reviewed reviewed, String enrollment) {}
 
+
+    private record ContactEdit(AndroidContactImportRecord.Row row, String enrollment,
+                               AndroidDeviceImportClient.Batch batch, AndroidDeviceImportClient.ContactUpdate approval) {}
 
     private record Reviewed(AndroidDeviceImportClient.Review importReview,
                             Map<String, AndroidDeviceComparison.Row> comparison) {}
@@ -120,9 +124,10 @@ final class AndroidDeviceImportFlow {
         var review = result.reviewed == null ? null : result.reviewed.importReview;
         var text = new StringBuilder(selection.source.label()).append("\n→ ")
                 .append(msg(journey, "Your SimpleOffice address book", "Dein SimpleOffice-Adressbuch"))
-                .append("\n\n").append(msg(journey, "Only new contacts are copied. Linked contacts and Android data stay unchanged.",
-                        "Nur neue Kontakte werden übernommen. Verknüpfte Kontakte und Android-Daten bleiben unverändert."))
-                .append("\n").append(msg(journey, "Differences below are for review only.", "Unterschiede werden nur angezeigt."))
+                .append("\n\n").append(msg(journey, "Import creates new contacts only. Android data stays unchanged.",
+                        "Nur neue Kontakte werden beim Import angelegt. Android-Daten bleiben unverändert."))
+                .append("\n").append(msg(journey, "Changes to name or birthday can be confirmed separately. Conflicts are not applied.",
+                        "Änderungen an Namen oder Geburtstag kannst du separat bestätigen. Konflikte werden nicht übernommen."))
                 .append("\n").append(msg(journey, "Skipped: ", "Übersprungen: ")).append(page.skipped())
                 .append(" · ").append(msg(journey, "Conflicting birthdays: ", "Widersprüchliche Geburtstage: "))
                 .append(page.birthdayConflicts());
@@ -130,9 +135,7 @@ final class AndroidDeviceImportFlow {
             text.append("\n").append(msg(journey, "New: ", "Neu: ")).append(review.fresh())
                     .append(" · ").append(msg(journey, "Already linked: ", "Bereits verknüpft: ")).append(review.linked());
             for (var row : page.rows()) {
-                String name = row.name().isEmpty() ? (row.firstName() + " " + row.lastName()).trim() : row.name();
-                text.append("\n").append(AndroidDeviceSourcePreview.safeText(name, msg(journey, "Contact", "Kontakt")))
-                        .append(" · #").append(row.id());
+                text.append("\n").append(contactLabel(journey, row));
                 AndroidDeviceComparison.append(text, result.reviewed.comparison.get(row.id()), journey.session.en);
             }
         }
@@ -146,7 +149,71 @@ final class AndroidDeviceImportFlow {
             preview.setPositiveButton(msg(journey, "Next page", "Nächste Seite"),
                     (ignored, which) -> contactPreview(journey, new ContactSelection(selection.source, page.after())));
         }
+        List<AndroidContactImportRecord.Row> eligible = new ArrayList<>();
+        if (result.reviewed != null) {
+            for (var row : page.rows())
+                if (AndroidDeviceComparison.canUpdateContact(result.reviewed.comparison.get(row.id()))) eligible.add(row);
+        }
+        if (!eligible.isEmpty()) preview.setNeutralButton(
+                msg(journey, "Review updates", "Änderungen prüfen"),
+                (ignored, which) -> chooseContactUpdate(journey, selection, result, eligible));
         show(journey, preview);
+    }
+
+    private void chooseContactUpdate(Journey journey, ContactSelection selection, ContactConfirmation page,
+                                     List<AndroidContactImportRecord.Row> eligible) {
+        String[] names = new String[eligible.size()];
+        for (int i = 0; i < names.length; i++) names[i] = contactLabel(journey, eligible.get(i));
+        choose(journey, msg(journey, "Choose one linked contact", "Einen verknüpften Kontakt auswählen"),
+                names, index -> {
+            var row = eligible.get(index);
+            var expected = page.reviewed.comparison.get(row.id()).toOffice();
+            Session s = journey.session;
+            load(journey, false, signal -> {
+                var batch = contactEditBatch(journey, signal, selection, row, page.enrollment);
+                var approval = AndroidDeviceImportClient.reviewContactUpdate(batch, expected, s.cookie, s.csrf, s.userAgent);
+                checkWorker(journey, signal);
+                return new ContactEdit(row, page.enrollment, batch, approval);
+            }, edit -> showContactEdit(journey, selection, edit));
+        });
+    }
+
+    private AndroidDeviceImportClient.Batch contactEditBatch(Journey journey, CancellationSignal signal,
+                ContactSelection selection, AndroidContactImportRecord.Row previous, String enrollment) throws Exception {
+        checkWorker(journey, signal);
+        var page = contacts.read(selection.source, selection.after, signal);
+        if (!page.rows().contains(previous)) throw new AndroidDeviceImportClient.Rejected(409);
+        checkWorker(journey, signal);
+        return AndroidDeviceImportClient.contactRows(enrollment, selection.source.scope(), Collections.singletonList(previous));
+    }
+
+    private void showContactEdit(Journey journey, ContactSelection selection, ContactEdit edit) {
+        StringBuilder text = new StringBuilder(contactLabel(journey, edit.row)).append("\n\n").append(msg(journey,
+                "Only the listed fields in your linked SimpleOffice contact will change. Android data stays unchanged.",
+                "Nur die angezeigten Felder im verknüpften SimpleOffice-Kontakt ändern sich. Android-Daten bleiben unverändert."));
+        AndroidDeviceComparison.appendContactApproval(text, edit.row, edit.approval.fields(), journey.session.en);
+        show(journey, builder(journey).setTitle(msg(journey, "Confirm Android changes", "Android-Änderungen bestätigen"))
+                .setMessage(text.toString()).setPositiveButton(msg(journey, "Apply to SimpleOffice", "In SimpleOffice übernehmen"),
+                        (ignored, which) -> commitContactEdit(journey, selection, edit)));
+    }
+
+    private void commitContactEdit(Journey journey, ContactSelection selection, ContactEdit edit) {
+        Session s = journey.session;
+        load(journey, true, signal -> {
+            var current = contactEditBatch(journey, signal, selection, edit.row, edit.enrollment);
+            if (!current.equals(edit.batch)) throw new AndroidDeviceImportClient.Rejected(409);
+            AndroidDeviceImportClient.commitContactUpdate(current, edit.approval, s.cookie, s.csrf, s.userAgent);
+            return true;
+        }, accepted -> show(journey, builder(journey).setTitle(msg(journey, "Contact updated", "Kontakt aktualisiert"))
+                .setMessage(msg(journey, "The selected changes are saved in SimpleOffice.",
+                        "Die ausgewählten Änderungen wurden in SimpleOffice gespeichert."))
+                .setPositiveButton(msg(journey, "Show contacts again", "Kontakte erneut anzeigen"),
+                        (ignored, which) -> contactPreview(journey, selection))));
+    }
+
+    private String contactLabel(Journey journey, AndroidContactImportRecord.Row row) {
+        String name = row.name().isEmpty() ? (row.firstName() + " " + row.lastName()).trim() : row.name();
+        return AndroidDeviceSourcePreview.safeText(name, msg(journey, "Contact", "Kontakt")) + " · #" + row.id();
     }
 
     private void commitContacts(Journey journey, ContactSelection selection, ContactConfirmation approved) {

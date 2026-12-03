@@ -258,6 +258,88 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         self.assertEqual(403, self._compare("contacts", proposed, headers=APK).status_code)
         self.assertEqual(before, store.contacts_path.read_bytes())
 
+    def _contact_edit(self, body, token=None, *, headers=None, origin=ORIGIN):
+        route = "contact-update-review" if token is None else "contact-update-commit"
+        return self.mobile.post(PAGE + route, base_url=origin, headers=self.headers if headers is None else headers,
+                                json=body if token is None else {"batch": body, "review": token})
+
+    def test_confirmed_android_contact_edit_keeps_identity_and_other_fields(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        first = {**contact(), "emails": ["one@example.test", "two@example.test"]}
+        body = payload([first])
+        self.assertEqual(200, self.commit_contacts(body, self.review("contacts", body).json["review"]).status_code)
+        item, = store.contacts("owner")
+        key = item["contact_id"]
+        store.patch_fields(key, {"company": "Unrelated company", "nickname": "Local nickname"}, "owner")
+        prior = store.get(key, "owner")
+        changed = payload([{**first, "name": "New synthetic name", "birthday": ""}])
+        before = store.contacts_path.read_bytes()
+        vcard_prior = store.vcard(key, "owner")
+        review = self._contact_edit(changed)
+        self.assertEqual(200, review.status_code)
+        self.assertEqual(["birthday", "name"], review.json["fields"])
+        self.assertFalse(review.headers.getlist("Set-Cookie"))
+        self.assertEqual("private, no-store", review.headers["Cache-Control"])
+        self.assertNotIn("New synthetic name", review.get_data(as_text=True))
+        self.assertEqual(before, store.contacts_path.read_bytes())
+        wrong_purpose = self.review("contacts", changed).json["review"]
+        self.assertEqual(409, self._contact_edit(changed, wrong_purpose).status_code)
+        self.assertEqual(409, self.commit_contacts(changed, review.json["review"]).status_code)
+        self.assertEqual(403, self._contact_edit(changed, review.json["review"], headers=APK).status_code)
+        self.assertEqual(before, store.contacts_path.read_bytes())
+        result = self._contact_edit(changed, review.json["review"])
+        self.assertEqual({"updated": 1, "fields": ["birthday", "name"]}, result.json)
+        item, = store.contacts("owner")
+        self.assertEqual(key, item["contact_id"])
+        self.assertEqual({k: v for k, v in prior["fields"].items() if k != "birthday"}
+                         | {"display_name": "New synthetic name"}, item["fields"])
+        self.assertEqual(prior["source"]["source_id"], item["source"]["source_id"])
+        self.assertNotEqual(prior["source"]["baseline_v1"]["birthday"], item["source"]["baseline_v1"]["birthday"])
+        self.assertIn("BDAY:--02-29", vcard_prior)
+        self.assertNotIn("BDAY:", store.vcard(key, "owner"))
+        self.assertIn("TEL:555-2345", store.vcard(key, "owner"))
+        self.assertEqual("in-sync", self._compare("contacts", changed).json["rows"][0]["state"])
+        persisted = store.contacts_path.read_bytes()
+        self.assertEqual(409, self._contact_edit(changed, review.json["review"]).status_code)
+        self.assertEqual(persisted, store.contacts_path.read_bytes())
+
+    def test_contact_edit_checks_rights_exact_batch_and_target_again(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        body = payload([contact()])
+        self.assertEqual(200, self.commit_contacts(body, self.review("contacts", body).json["review"]).status_code)
+        item, = store.contacts("owner")
+        key = item["contact_id"]
+        proposed = payload([{**contact(), "birthday": "--08-09"}])
+        review = self._contact_edit(proposed)
+        self.assertEqual(200, review.status_code)
+        token = review.json["review"]
+        self.assertEqual(404, self._contact_edit(proposed, token, origin="http://127.0.0.1:9000").status_code)
+        self.assertEqual(409, self._contact_edit({**proposed, "enrollment": "d" * 64}, token).status_code)
+        self.assertEqual(409, self._contact_edit(payload([{**contact(), "birthday": "--08-10"}]), token).status_code)
+        self.assertEqual(409, self._contact_edit(payload([{**contact(), "phones": ["555-1230"]}])).status_code)
+        self.assertEqual(422, self._contact_edit(payload([contact(), contact("source:2")])).status_code)
+        store.patch_fields(key, {"nickname": "Edited during review"}, "owner")
+        before = store.contacts_path.read_bytes()
+        self.assertEqual(409, self._contact_edit(proposed, token).status_code)
+        self.assertEqual(before, store.contacts_path.read_bytes())
+        token = self._contact_edit(proposed).json["review"]
+        store.patch_fields(key, {"birthday": "--10-11"}, "owner")
+        before = store.contacts_path.read_bytes()
+        self.assertEqual(409, self._contact_edit(proposed, token).status_code)
+        self.assertEqual(409, self._contact_edit(proposed).status_code)
+        self.assertEqual(before, store.contacts_path.read_bytes())
+
+        fresh = payload([{**contact(), "birthday": "--10-11", "name": "Changed on Android"}])
+        token = self._contact_edit(fresh).json["review"]
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET is_admin=0 WHERE id=?", (self._account_id(),))
+            db.execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, 'test')",
+                       (self._account_id(),))
+            db.commit()
+        self.assertEqual(403, self._contact_edit(fresh, token).status_code)
+        self.assertEqual(before, store.contacts_path.read_bytes())
+
     def test_calendar_compare_detects_simpleoffice_edit_and_defers_ambiguous_time(self):
         from app.document_store import atomic_json_write
         collections = CalendarCollections(app.config["DOCUMENT_ROOT"])

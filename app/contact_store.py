@@ -134,11 +134,12 @@ class ContactStore(ContactRecovery):
             "required": sorted(set(item.strip() for item in required if item.strip())),
             "aliases": cleaned_aliases,
         }
-        atomic_json_write(self.schema_path, schema)
-        self.history.record(
-            "contact_schema_updated", actor, "contacts", "schema",
-            {**schema, "vcard_export_fields": self._vcard_export_fields_from_aliases(cleaned_aliases)},
-        )
+        with exclusive_file_lock(self.control / ".contacts-write.lock"):
+            atomic_json_write(self.schema_path, schema)
+            self.history.record(
+                "contact_schema_updated", actor, "contacts", "schema",
+                {**schema, "vcard_export_fields": self._vcard_export_fields_from_aliases(cleaned_aliases)},
+            )
         return self.schema()
 
     def contacts(self, actor: str = "") -> list[dict[str, Any]]:

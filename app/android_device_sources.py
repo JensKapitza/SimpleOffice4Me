@@ -15,6 +15,7 @@ from .android_managed_snapshot import (
 from .google_drive_admin import ANDROID_USER_AGENT_TOKEN
 from .android_sync_calendar_import import apply_new_calendar_events
 from .android_sync_contact_import import apply_new_contacts
+from .android_sync_contact_update import apply_contact_update, review_contact_update
 from .android_sync_preview import compare_linked
 from .android_sync_review import MAX_PAYLOAD_BYTES, issue_review, prepare_batch
 from .android_sync_targets import inspect_target, owned_calendar_import_targets
@@ -256,3 +257,62 @@ def import_commit(source):
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
+
+
+def _contact_update_request(*, commit):
+    if not _local_apk_request():
+        abort(404)
+    if not has_feature(g.user, "contacts"):
+        abort(403)
+    length = request.content_length
+    if request.headers.get("Transfer-Encoding") or (length or 0) > MAX_PAYLOAD_BYTES:
+        abort(413)
+    if not request.is_json or not length:
+        abort(400)
+    try:
+        submitted = request.get_json(silent=True)
+        if commit and (type(submitted) is not dict or set(submitted) != {"review", "batch"}):
+            abort(400)
+        batch = prepare_batch("contacts", submitted["batch"] if commit else submitted)
+        if len(batch.rows) != 1:
+            abort(422)
+    except (ValueError, TypeError, RecursionError):
+        abort(422)
+    key, session = _review_session()
+    return (current_app.config["DOCUMENT_ROOT"], str(g.user["username"]), principal_id(g.user),
+            session, key, batch), submitted["review"] if commit else None
+
+
+def _contact_update_response(**value):
+    response = jsonify(**value)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@bp.post("/contact-update-review")
+@login_required
+def contact_update_review():
+    args, _ = _contact_update_request(commit=False)
+    try:
+        token, fields = review_contact_update(*args)
+    except PermissionError:
+        abort(403)
+    except (KeyError, ValueError):
+        abort(409)
+    return _contact_update_response(review=token, fields=fields)
+
+
+@bp.post("/contact-update-commit")
+@login_required
+def contact_update_commit():
+    args, token = _contact_update_request(commit=True)
+    try:
+        fields = apply_contact_update(*args, token)
+    except PermissionError:
+        abort(403)
+    except (KeyError, ValueError):
+        abort(409)
+    except OSError:
+        abort(503)
+    return _contact_update_response(updated=1, fields=fields)
