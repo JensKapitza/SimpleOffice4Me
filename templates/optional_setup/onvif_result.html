@@ -14,8 +14,10 @@
     {% endif %}
   {% elif status == 'credentials' %}
     <p>{{ 'The camera requires credentials. This test does not send passwords.' if en else 'Die Kamera verlangt Zugangsdaten. Dieser Test sendet keine Passwörter.' }}</p>
+  {% elif status == 'trust-config' %}
+    <p>{{ 'The configured camera CA file could not be loaded. Check the operator-provided PEM certificates. No connection was opened.' if en else 'Die konfigurierte Kamera-CA-Datei konnte nicht geladen werden. Prüfe die vom Betreiber bereitgestellten PEM-Zertifikate. Es wurde keine Verbindung geöffnet.' }}</p>
   {% elif status == 'certificate' %}
-    <p>{{ 'The certificate is not trusted or does not match. Check the configured certificate name and the server trust store.' if en else 'Das Zertifikat ist nicht vertrauenswürdig oder passt nicht. Prüfe den eingestellten Zertifikatsnamen und den Vertrauensspeicher des Servers.' }}</p>
+    <p>{{ 'The certificate is not trusted or does not match. Check the configured certificate name and the camera or system trust settings.' if en else 'Das Zertifikat ist nicht vertrauenswürdig oder passt nicht. Prüfe den eingestellten Zertifikatsnamen und die Vertrauenseinstellung für Kamera oder System.' }}</p>
   {% elif status == 'timeout' %}
     <p>{{ 'The camera did not respond in time. Check its network connection and try again.' if en else 'Die Kamera hat nicht rechtzeitig geantwortet. Prüfe ihre Netzwerkverbindung und versuche es erneut.' }}</p>
   {% elif status == 'connection' %}

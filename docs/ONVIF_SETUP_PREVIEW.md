@@ -13,9 +13,15 @@ Serverumgebung freigegeben hat:
 - `SIMPLEOFFICE_ONVIF_PROBE_TLS_NAME`: optionaler DNS-Name aus dem
   Gerätezertifikat. Der Name dient zur TLS-Identitätsprüfung und wird
   nicht neu aufgelöst. Ohne Namen muss die IP im Zertifikat stehen.
+- `SIMPLEOFFICE_ONVIF_PROBE_CA_FILE`: optionaler absoluter Pfad zu einer vom
+  Betreiber bereitgestellten lokalen PEM-Datei (nur öffentliche Zertifikate,
+  höchstens 64 KiB, kein privater Schlüssel, kein Symlink). Die Datei muss für
+  den App-Dienst lesbar und vor fremden Änderungen geschützt sein. Nur dieser
+  Kameratest verwendet die darin benannte private CA; die System-CA-Liste
+  wird dabei nicht zusätzlich verwendet. Keine Datei per Browser hochladen.
 
-Die Kamera muss ein vom lokalen System als vertrauenswürdig anerkanntes
-Zertifikat mit passendem Namen und den Media-1-Dienst unter
+Die Kamera muss ein vom System oder der ausdrücklich konfigurierten CA
+bestätigtes Zertifikat mit passendem Namen und den Media-1-Dienst unter
 `/onvif/media_service` anbieten. Die App fragt nur nach Medienprofilen,
 nicht nach Bildern oder Aufnahmen. Browserangaben können das Ziel nicht
 ändern. Der Schalter ist standardmäßig aus, scannt keine Netze und sendet
@@ -27,7 +33,7 @@ Der Export enthält Kameraname, private IPv4-Adresse, HTTPS-Port und
 Stationskennung. Wenn eine Testkamera eingerichtet ist, sind ihre Adresse
 und ihr HTTPS-Port im Exportformular vorbelegt. Du kannst beide Werte für den
 Plan ändern; das ändert nicht das fest freigegebene Ziel des Kameratests.
-Der Zertifikatsname bleibt außerhalb des Exports. Auf der Station den Plan
+Zertifikatsname und CA-Datei bleiben außerhalb des Exports. Auf der Station den Plan
 nur nach Vorschau und Bestätigung anwenden.
 Die Profilansicht wählt noch kein Profil aus. Zugangsdaten und die explizite
 Zuordnung mehrerer Kameras zu einer Etage sind separate Schritte. Kameraausfall

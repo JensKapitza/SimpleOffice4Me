@@ -132,6 +132,26 @@ class OnvifSetupHttpTest(PublicHttpTestCase):
             self.assertEqual(404, self.client.post(route, data=fields).status_code)
             probe.assert_not_called()
 
+    def test_private_ca_configuration_is_not_exported_and_invalid_file_does_not_connect(self):
+        import os
+
+        with patch.dict(os.environ, {
+            "SIMPLEOFFICE_ONVIF_PROBE_IP": "192.168.10.11",
+            "SIMPLEOFFICE_ONVIF_PROBE_CA_FILE": "private-operator-only-marker.pem",
+        }), patch("app.onvif_approved_target.get_profiles") as probe:
+            page = BeautifulSoup(self.client.get(SETUP).data, "html.parser")
+            form = page.select_one('form[action="/setup/optional/onvif-probe"]')
+            fields = {child["name"]: child["value"] for child in form.select("input")}
+            response = self.client.post(form["action"], data=fields)
+            self.assertEqual(200, response.status_code)
+            self.assertTrue(any(term in response.data for term in (b"Kamera-CA-Datei", b"camera CA file")))
+            export = self.client.post(DOWNLOAD, data={**FIXTURE, "_csrf_token": fields["_csrf_token"]})
+            self.assertEqual(200, export.status_code)
+            self.assertEqual({"camera", "schema", "station_id", "type"}, set(export.get_json()))
+            for body in (str(page).encode(), response.data, export.data):
+                self.assertNotIn(b"private-operator-only-marker.pem", body)
+            probe.assert_not_called()
+
     def test_operator_reports_camera_failure_without_leaking_details(self):
         import os
         from app.onvif_media_probe import ProbeError

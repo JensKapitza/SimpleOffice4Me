@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import patch
 
 probe = runpy.run_path(str(Path(__file__).resolve().parents[1] / "app" / "onvif_media_probe.py"))
+trust = runpy.run_path(str(Path(__file__).resolve().parents[1] / "app" / "onvif_probe_trust.py"))
+camera_context = trust["camera_context"]
 ProbeError, get_profiles, parse_profiles = (probe[name] for name in ("ProbeError", "get_profiles", "parse_profiles"))
 REPLY = (f'<s:Envelope xmlns:s="{probe["SOAP"]}" xmlns:m="{probe["MEDIA"]}" xmlns:t="{probe["SCHEMA"]}">'
          '<s:Body><m:GetProfilesResponse><m:Profiles token="low"><t:Name>Flur</t:Name>'
@@ -51,8 +53,19 @@ class OnvifMediaProbeTest(unittest.TestCase):
             server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             server_tls.minimum_version = ssl.TLSVersion.TLSv1_3
             server_tls.load_cert_chain(cert, key)
-            client_tls = ssl.create_default_context(cafile=str(cert))
-            client_tls.minimum_version = ssl.TLSVersion.TLSv1_3
+            client_tls = camera_context(cert)
+            self.assertTrue(client_tls.check_hostname)
+            self.assertEqual(ssl.CERT_REQUIRED, client_tls.verify_mode)
+            self.assertEqual(ssl.TLSVersion.TLSv1_2, client_tls.minimum_version)
+            preloaded = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).cert_store_stats()["x509"]
+            self.assertEqual(preloaded + 1, client_tls.cert_store_stats()["x509"])
+            with patch.object(socket, "create_connection") as network:
+                with self.assertRaises((ValueError, OSError)):
+                    camera_context(key)
+                for bad in (Path("relative.pem"), Path(tmp), Path(tmp) / "missing.pem"):
+                    with self.subTest(path=bad), self.assertRaises((ValueError, OSError)):
+                        camera_context(bad)
+                network.assert_not_called()
             with HTTPServer(("127.0.0.1", 0), CameraHandler) as server:
                 server.socket = server_tls.wrap_socket(server.socket, server_side=True)
                 server.requests, server.code = [], 200
@@ -70,6 +83,9 @@ class OnvifMediaProbeTest(unittest.TestCase):
                         with self.assertRaisesRegex(ProbeError, "camera certificate") as cert_error:
                             get_profiles("192.168.1.10", 443, context=client_tls)
                         self.assertEqual("certificate", cert_error.exception.reason)
+                        with self.assertRaises(ProbeError) as untrusted:
+                            get_profiles("192.168.1.10", 443, tls_name="camera.example.test")
+                        self.assertEqual("certificate", untrusted.exception.reason)
                         self.assertEqual([], server.requests)
                         kwargs = {"context": client_tls, "tls_name": "camera.example.test"}
                         self.assertEqual([{"token": "low", "name": "Flur", "video_encoding": "H264"}],
