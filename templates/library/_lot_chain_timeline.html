@@ -33,10 +33,10 @@
       <tbody>
         {% for event in found.timeline.rows %}
           {% set item = timeline_names.get(event.lot_id) %}
-          <tr data-event="{{ event.id }}">
+          <tr id="lot-event-{{ event.id }}" data-event="{{ event.id }}"{% if found.timeline.focus == event.id %} class="table-info" tabindex="-1"{% endif %}>
             <td><time datetime="{{ event.at }}">{{ event.at[:10] }} {{ event.at[11:19] }}</time></td>
             <td>{% if item %}<a href="{{ url_for('library.lot_movements', lot=event.lot_id, timeline=1, events=event_filter, _anchor='lot-chain-timeline') }}">{{ item.name }}</a> · {{ item.number }}{% else %}Nicht verfügbar <code>{{ event.lot_id }}</code>{% endif %}</td>
-            <td>{{ event.label }}
+            <td>{% if found.timeline.focus == event.id %}<strong class="d-block">Gesuchter Prüfhinweis</strong>{% endif %}{{ event.label }}
               {% if event.incident %}
                 · {{ event.incident.reason }}{% if event.incident.reference %} · {{ event.incident.reference }}{% endif %}
                 {% if event.incident.current %}

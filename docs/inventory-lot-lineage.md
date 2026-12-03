@@ -41,3 +41,9 @@ für die noch kein bestätigtes Prüfergebnis vorliegt. Eine bloße Vorschau
 entfernt keinen Hinweis. Auch ein Ergebnis „nicht bestimmbar“ zählt als
 dokumentierte Prüfung, nicht als behobener Schaden. Unter **Nur Prüfhinweise**
 bleiben diese Fälle sichtbar; **Alle Ereignisse** zeigt die frühere Historie.
+
+
+Ein Treffer bei der Suche nach internem Aktenzeichen öffnet den exakten
+Prüfhinweis im betreffenden Los. Das gilt auch, wenn der Hinweis erst auf
+einer späteren Seite steht. Die Adresse enthält nur interne Kennungen,
+nicht das Aktenzeichen. Die Aktion liest, sie bucht nichts.

@@ -422,7 +422,8 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         for i in range(21):
             log.confirm_incident(str(uuid4()), box, "missing_item", f"CASE-{i:02}", actor="owner",
                                  at=now - timedelta(days=1, minutes=21-i))
-        log.confirm_incident(str(uuid4()), other, "damage", "CASE-FREMD", actor="owner", at=now)
+        foreign = str(uuid4())
+        log.confirm_incident(foreign, other, "damage", "CASE-FREMD", actor="owner", at=now)
         before = library._read()
         overview = BeautifulSoup(self.client.get(self.endpoint, query_string={"lot": box}).data, "html.parser")
         link = overview.find("a", string="Prüfhinweise dieser Lieferung ansehen")["href"].split("#", 1)[0]
@@ -440,6 +441,22 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         second = BeautifulSoup(self.client.get(older).data, "html.parser").select_one("#lot-chain-timeline")
         self.assertEqual(1, len(second.select("tbody tr")))
         self.assertIn("CASE-00", second.text)
+        case_response = self.client.post(self.endpoint + "/incidents/find", data={"case_reference": "CASE-00"},
+                                         headers=self._csrf_headers(self.client, self.endpoint))
+        self.assertEqual(200, case_response.status_code)
+        match = BeautifulSoup(case_response.data, "html.parser").select_one('[aria-label="Gefundene Prüfhinweise"] a')
+        direct, anchor = match["href"].rsplit("#", 1)
+        self.assertNotIn("CASE-00", direct)
+        opened = self.client.get(direct)
+        self.assertEqual(200, opened.status_code)
+        self.assertIn("no-store", opened.headers["Cache-Control"])
+        self.assertEqual("no-referrer", opened.headers["Referrer-Policy"])
+        chosen = BeautifulSoup(opened.data, "html.parser").find(id=anchor)
+        self.assertIn("Gesuchter Prüfhinweis", chosen.text)
+        self.assertIn("CASE-00", chosen.text)
+        self.assertEqual(404, self.client.get(self.endpoint, query_string={"lot": box, "incident": foreign}).status_code)
+        self.assertEqual(302, app.test_client().get(direct).status_code)
+
         self.assertIn("events=incidents", filtered.find("a", string="Prüflos")["href"])
         all_link = second.find("a", string="Alle Ereignisse")["href"].split("#", 1)[0]
         all_events = BeautifulSoup(self.client.get(all_link).data, "html.parser").select_one("#lot-chain-timeline")

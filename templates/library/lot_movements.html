@@ -70,7 +70,7 @@
             {% for row in incident_search.rows %}
             <li class="list-group-item px-0">
               {{ row.reason }} · {{ row.at }}
-              <a href="{{ url_for('library.lot_movements', lot=row.lot_id, events='incidents', _anchor='lot-chain-timeline') }}">#{{ row.number }} {{ row.name }}: Prüfhinweise öffnen</a>
+              <a href="{{ url_for('library.lot_movements', lot=row.lot_id, incident=row.event_id, _anchor='lot-event-' ~ row.event_id) }}">#{{ row.number }} {{ row.name }}: Diesen Prüfhinweis öffnen</a>
             </li>
             {% endfor %}
           </ul>

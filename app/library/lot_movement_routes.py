@@ -56,7 +56,7 @@ def _inventory_matches(query):
     return [entry[1] for entry in results[:25]], len(results) > 25
 
 
-def _screen(*, lot_id="", preview=None, token="", error="", status=200, incident_search=None):
+def _screen(*, lot_id="", preview=None, token="", error="", status=200, incident_search=None, focus=None):
     query = request.args.get("q", "")[:96].strip() if request.method == "GET" else ""
     matches, more = _inventory_matches(query)
     objects = matches if query else list(islice(_objects().iter_objects(), 120))
@@ -83,7 +83,7 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200, incident
 
             found = LotMovementLog(_store()).describe(
                 lot_id, timeline_page=timeline_page or (1 if incidents_only else None), incidents_only=incidents_only,
-                unreviewed_only=event_view == "unreviewed")
+                unreviewed_only=event_view == "unreviewed", focus=focus)
             if found["timeline"]:
                 objects_store = _objects()
                 visible_lots = {row["lot_id"] for row in found["timeline"]["rows"]}
@@ -95,6 +95,8 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200, incident
                         continue
                     timeline_names[related] = {"name": item["name"], "number": item["display_id"]}
         except ValueError:
+            if focus is not None:
+                abort(404)
             error = error or "Zu diesem Objekt sind keine Chargenvorgänge erfasst."
     response = make_response(render_template(
         "library/lot_movements.html", choices=objects, lot_id=lot_id, found=found, preview=preview,
@@ -103,7 +105,7 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200, incident
         incident_reasons=INCIDENT_REASONS, incident_outcomes=INCIDENT_OUTCOMES, incident_search=incident_search,
     ), status)
     response.headers["Cache-Control"] = "private, no-store"
-    if incident_search is not None:
+    if incident_search is not None or focus is not None:
         response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
@@ -116,7 +118,12 @@ def _reading(raw, provenance, reference):
 @login_required
 def lot_movements():
     _admin()
-    return _screen(lot_id=request.args.get("lot", "")[:96])
+    lot_id = request.args.get("lot", "")
+    focus = request.args.get("incident")
+    if focus is not None and (not 1 <= len(lot_id) <= 96 or not 1 <= len(focus) <= 96
+                              or any(len(request.args.getlist(key)) != 1 for key in ("lot", "incident"))):
+        abort(404)
+    return _screen(lot_id=lot_id[:96], focus=focus)
 
 
 @bp.post("/lots/incidents/find")

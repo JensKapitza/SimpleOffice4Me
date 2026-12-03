@@ -82,6 +82,15 @@ class LotMovementTests(unittest.TestCase):
         self.assertEqual("incident-20", page["rows"][0]["id"])
         second = self.ledger.describe("pallet", timeline_page=2, unreviewed_only=True)["timeline"]
         self.assertEqual(["incident-00"], [row["id"] for row in second["rows"]])
+        cases, more = self.ledger.find_incidents("CASE-00")
+        self.assertFalse(more)
+        self.assertEqual("incident-00", cases[0]["event_id"])
+        focused = self.ledger.describe("box", focus=cases[0]["event_id"])["timeline"]
+        self.assertEqual((2, "incident-00"), (focused["page"], focused["focus"]))
+        self.assertEqual("incident-00", focused["rows"][-1]["id"])
+        for lot in ("scrap", "other"):
+            with self.subTest(lot=lot), self.assertRaises(ValueError):
+                self.ledger.describe(lot, focus="incident-00")
         all_incidents = self.ledger.describe("box", timeline_page=1, incidents_only=True)["timeline"]
         self.assertEqual(22, all_incidents["count"])
         self.assertEqual("incident-21", all_incidents["rows"][0]["id"])
