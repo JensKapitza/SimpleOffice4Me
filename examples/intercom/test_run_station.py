@@ -12,7 +12,7 @@ import unittest
 
 from device_event_codec import decode_ack, encode_press
 from run_station import open_listener
-from test_peer_tls_delivery import EndpointFixtures
+from loopback_test_credentials import EndpointFixtures
 
 
 class RunStationTest(unittest.TestCase):
@@ -113,3 +113,7 @@ class RunStationTest(unittest.TestCase):
                 finally:
                     process.terminate()
                     self.assertEqual(0, process.wait(timeout=5))
+
+
+if __name__ == "__main__":
+    unittest.main()

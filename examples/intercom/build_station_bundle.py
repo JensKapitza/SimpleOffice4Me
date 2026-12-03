@@ -8,9 +8,9 @@ from zipfile import ZIP_STORED, ZipFile, ZipInfo
 RUNTIME = (
     "STANDALONE.md", "alsa_chime.py", "camera_config_store.py", "camera_plan.py",
     "device_event_codec.py", "door.example.toml", "floor.example.toml", "floor_access.py",
-    "import_camera_plan.py", "ring_ledger.py", "run_station.py", "send_door_ring.py",
+    "import_camera_plan.py", "loopback_test_credentials.py", "ring_ledger.py", "run_station.py", "send_door_ring.py",
     "simpleoffice-intercom-floor.service", "standalone_chime.py", "station_config_file.py",
-    "station_receiver.py",
+    "station_receiver.py", "test_run_station.py",
 )
 PREFIX = "examples/intercom/"
 HERE = Path(__file__).resolve().parent

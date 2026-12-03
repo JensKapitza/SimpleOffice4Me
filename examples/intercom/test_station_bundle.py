@@ -30,3 +30,10 @@ class StationBundleTest(unittest.TestCase):
                     )
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertIn("usage:", result.stdout)
+            # This subprocess proves unpacked itself can exercise the real pair.
+            report = subprocess.run(
+                [sys.executable, "-E", str(launched / "test_run_station.py"), "-v"],
+                cwd=root, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(0, report.returncode, report.stderr)
+            self.assertIn("test_real_sender_keeps_pending_until_paired_floor_is_back", report.stderr)

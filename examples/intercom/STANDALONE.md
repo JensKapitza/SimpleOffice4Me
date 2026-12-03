@@ -165,11 +165,25 @@ Pi und USB-Audio wurde nicht getestet.
 ### Prüfstand als ZIP laden
 
 Im PR-Workflow **Standalone intercom test bundle** enthält das Artefakt
-`simpleoffice-intercom-test` genau die benötigten Laufzeitdateien und
-Vorlagen, dazu Lizenz und Prüfsumme. Es enthält keine Geräteidentitäten,
+`simpleoffice-intercom-test` genau die benötigten Laufzeitdateien,
+Vorlagen und den Selbsttest, dazu Lizenz und Prüfsumme. Es enthält keine Geräteidentitäten,
 Zertifikate, Schlüssel, Zustandsdaten oder aufgezeichneten Inhalte. Prüfe
 `sha256sum --check SHA256SUMS`, entpacke anschließend
 `simpleoffice-intercom.zip` und arbeite aus dem entpackten Ordner wie oben
 beschrieben. Python 3.11 oder neuer genügt für den Netzprüfstand; für
 hörbaren Ton ist ein eingerichteter ALSA-Ausgang nötig. Das ZIP ist kein
 SD-Image und verändert beim Entpacken weder Dienste noch Netzwerke.
+
+Aus dem entpackten Test-ZIP kannst du **ohne eigene Schlüssel, Kamera oder
+Kopplung** einen lokalen Selbsttest starten:
+
+```sh
+python3 examples/intercom/test_run_station.py -v
+```
+
+Der Befehl braucht Python und das Debian-Paket `openssl`. Er erstellt
+kurzlebige Testzertifikate im temporären Verzeichnis, startet Sender und
+Empfänger ausschließlich auf der lokalen Loopback-Adresse und prüft
+Ruf, Quittung, Wiederholung und Neustart. Danach werden Testprozesse und
+temporäre Dateien entfernt. Der Test aktiviert keinen Dienst, verwendet
+keinen Lautsprecher und koppelt keine echten Geräte.
