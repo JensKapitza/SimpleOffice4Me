@@ -1,4 +1,5 @@
 """Start the real standalone entry point with temporary TLS and no hardware."""
+import errno
 import hashlib
 import json
 from pathlib import Path
@@ -9,13 +10,14 @@ import ssl
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import time
 import unittest
 from unittest.mock import patch, Mock
 
 from device_event_codec import DeviceOutbox, decode_ack, encode_press
 from door_gpio import poll, validate_line, watch
-from run_station import open_listener
+from run_station import open_listener, wait_for_listener
 from loopback_test_credentials import EndpointFixtures
 
 
@@ -108,6 +110,21 @@ class RunStationTest(unittest.TestCase):
         for args in (("0.0.0.0", 4000), ("203.0.113.1", 4000), ("127.0.0.1", -1)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 open_listener(*args)
+
+    def test_address_wait_stops_and_does_not_retry_other_errors(self):
+        stop = Event()
+        with patch("run_station.open_listener", side_effect=OSError(errno.EADDRNOTAVAIL, "waiting")) as bind, patch(
+            "run_station.print", create=True,
+        ), patch.object(stop, "wait", side_effect=lambda _: stop.set()) as wait:
+            self.assertIsNone(wait_for_listener("192.168.1.2", 4000, stop))
+        bind.assert_called_once_with("192.168.1.2", 4000)
+        wait.assert_called_once_with(5)
+        for error in (errno.EADDRINUSE, errno.EACCES):
+            with self.subTest(error=error), patch("run_station.open_listener", side_effect=OSError(error, "fatal")) as bind:
+                with self.assertRaises(OSError) as caught:
+                    wait_for_listener("192.168.1.2", 4000, Event())
+                self.assertEqual(error, caught.exception.errno)
+                bind.assert_called_once_with("192.168.1.2", 4000)
 
     def test_real_sender_keeps_pending_until_paired_floor_is_back(self):
         temp = tempfile.TemporaryDirectory()
@@ -276,12 +293,32 @@ class RunStationTest(unittest.TestCase):
             self.assertIn("Ruf nicht bestätigt.", offline.stderr)
             self.assertFalse(tone_file.exists())
         floor_script = """
+import errno
 import sys
 from pathlib import Path
 import run_station as floor
 import station_receiver
 path = Path(sys.argv.pop(1))
 lose_reply = sys.argv.pop(1) == "1"
+if not lose_reply:
+    elapsed = 0
+    open_listener = floor.open_listener
+    class BootClock(floor.Event):
+        def wait(self, seconds):
+            global elapsed
+            assert seconds == 5
+            elapsed += seconds
+            assert elapsed <= 75
+            return self.is_set()
+    def delayed_address(address, port):
+        assert address == "127.0.0.1"
+        assert not path.exists()
+        assert not (path.parent / "floor" / "ring-ledger.sqlite3").exists()
+        if elapsed < 75:
+            raise OSError(errno.EADDRNOTAVAIL, "simulated network startup")
+        return open_listener(address, port)
+    floor.Event = BootClock
+    floor.open_listener = delayed_address
 def tone():
     with path.open("ab") as out:
         out.write(b"1")

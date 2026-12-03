@@ -1,5 +1,6 @@
 """Start one standalone floor receiver for a manually enrolled door."""
 from argparse import ArgumentParser
+from errno import EADDRNOTAVAIL
 from ipaddress import IPv4Address, IPv4Network
 import os
 from pathlib import Path
@@ -42,6 +43,22 @@ def open_listener(address, port):
         listener.close()
         raise
     return listener
+
+
+def wait_for_listener(address, port, stopped):
+    """Wait for the configured address only, without changing the bind scope."""
+    announced = False
+    while not stopped.is_set():
+        try:
+            return open_listener(address, port)
+        except OSError as error:
+            if error.errno != EADDRNOTAVAIL:
+                raise
+            if not announced:
+                print("Station wartet auf die konfigurierte lokale IP-Adresse.", file=sys.stderr, flush=True)
+                announced = True
+            stopped.wait(5)
+    return None
 
 
 def server_context(ca, cert, key):
@@ -120,12 +137,17 @@ def main():
         if args.check_config:
             print("Lokale Dateien und Einstellungen lesbar. Netzwerk und Ton nicht geprüft.")
             return 0
-        with open_listener(args.bind, args.port) as listener:
+        stopped = Event()
+        signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+        listener = wait_for_listener(args.bind, args.port, stopped)
+        if listener is None:
+            return 0
+        with listener:
+            if stopped.is_set():
+                return 0
             chime = StandaloneChime(RingLedger(state / "ring-ledger.sqlite3"), audio)
             try:
                 receiver = StationReceiver(scope, [(args.door_fingerprint, binding)], chime)
-                stopped = Event()
-                signal.signal(signal.SIGTERM, lambda *_: stopped.set())
                 print("Station bereit.", flush=True)
                 serve(listener, context, receiver, stopped.is_set)
             finally:

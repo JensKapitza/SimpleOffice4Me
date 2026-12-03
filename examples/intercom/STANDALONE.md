@@ -211,8 +211,19 @@ Betreiber das für genau das Stationskonto mit `loginctl enable-linger`
 freigeben. Die Einheit installiert keine Komponenten, erzeugt keine
 Zertifikate und ändert keine Audiorechte. Kontrolliere im Journal, dass
 „Station bereit.“ erscheint. Nach einem laufenden Prozess allein ist der
-Port noch nicht als bereit bestätigt. Der Start über systemd mit echtem
-Pi und USB-Audio wurde nicht getestet.
+Port noch nicht als bereit bestätigt. Fehlt beim Boot nur die konfigurierte
+IP-Adresse, bleibt der Empfänger aktiv und versucht exakt diese Adresse
+alle fünf Sekunden erneut. Er öffnet keinen Ersatz-Port und bindet nicht
+an alle Schnittstellen. Bei einem belegten Port oder ungültiger
+Konfiguration meldet er weiterhin einen Fehler. Beim Warten werden keine
+Rufe gespeichert oder abgespielt.
+
+Geräteabnahme: Debian ohne Anmeldung und ohne Office-Hauptserver starten,
+die konfigurierte Adresse erst nach 75 Sekunden bereitstellen und danach
+prüfen, dass ein frischer Tastendruck genau einen lokalen Ton auslöst.
+Ohne frischen Druck muss der Empfänger stumm bleiben. Der Ablauf mit
+verspäteter Adresse und synthetischem Ton wurde im Prozessprüfstand
+ausgeführt; ein echter Pi-Start mit WLAN und USB-Audio ist nicht geprüft.
 
 ### Prüfstand als ZIP laden
 
