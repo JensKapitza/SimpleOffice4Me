@@ -115,6 +115,7 @@ class ImportantWinsRegressionTests(unittest.TestCase):
     def test_android_has_native_audio_streaming(self):
         manifest = self.read("android/apk/app/src/main/AndroidManifest.xml")
         activity = self.read("android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java")
+        audio_ui = self.read("static/js/android_live_audio.js")
         sender = self.read("android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidAudioSender.java")
         receiver = self.read("android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidAudioReceiver.java")
         coordinator = self.read("android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidAudioStreamer.java")
@@ -122,8 +123,8 @@ class ImportantWinsRegressionTests(unittest.TestCase):
         self.assertIn('android.hardware.microphone', manifest)
         self.assertIn('startAudioSender(String token', activity)
         self.assertIn('startAudioReceiver(String token', activity)
-        self.assertIn('Android Systemmikrofon', activity)
-        self.assertIn('Android Systemausgabe', activity)
+        self.assertIn('Android Systemmikrofon', audio_ui)
+        self.assertIn('Android Systemausgabe', audio_ui)
         self.assertIn('MediaRecorder.AudioSource.MIC', sender)
         self.assertIn('MediaFormat.MIMETYPE_AUDIO_OPUS', sender)
         self.assertIn('RTP_PAYLOAD_TYPE = 111', sender)

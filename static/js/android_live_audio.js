@@ -58,9 +58,9 @@
       backend.disabled = true;
     }
     const source = get('capture-source');
-    if (source) { source.value = 'Android-Systemmikrofon'; source.readOnly = true; }
+    if (source) { source.value = 'Android Systemmikrofon'; source.readOnly = true; }
     const speaker = get('speaker-device');
-    if (speaker) { speaker.value = 'Android-Systemausgabe'; speaker.readOnly = true; }
+    if (speaker) { speaker.value = 'Android Systemausgabe'; speaker.readOnly = true; }
     for (const id of ['sender-start', 'sender-stop', 'receiver-start', 'receiver-stop', 'android-audio-test']) {
       const button = get(id);
       if (button) button.disabled = false;
