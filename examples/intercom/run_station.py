@@ -17,7 +17,7 @@ from device_event_codec import encode_press
 from floor_access import ButtonBinding, Scope
 from ring_ledger import RingLedger
 from station_config_file import config_args
-from station_receiver import StationReceiver
+from station_receiver import StationReceiver, valid_fingerprint
 from standalone_chime import StandaloneChime
 
 _LOCAL = tuple(IPv4Network(value) for value in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -92,8 +92,9 @@ def main():
     parser.add_argument("--pcm")
     parser.add_argument("--wav")
     parser.add_argument("--without-audio", action="store_true", help="network diagnostic only")
+    parser.add_argument("--check-config", action="store_true", help="check local files without starting the station")
     args = config_args(parser, {**dict.fromkeys((*required, "bind", "pcm", "wav"), str),
-                                "port": int, "without-audio": bool})
+                                "port": int, "without-audio": bool}, flags=("--check-config",))
     if (args.without_audio and (args.pcm or args.wav)) or (not args.without_audio and not (args.pcm and args.wav)):
         parser.error("choose --pcm and --wav, or explicitly select --without-audio")
     state = Path(args.state_dir).absolute()
@@ -110,9 +111,15 @@ def main():
         if any(not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", value)
                for value in (args.installation, args.floor, args.door)):
             raise ValueError("invalid door configuration")
+        if not valid_fingerprint(args.door_fingerprint):
+            raise ValueError("invalid station pairing")
+        local_endpoint(args.bind, args.port)
         encode_press(1, args.input)  # Same input constraints as the wire codec.
         context = server_context(args.ca, args.cert, args.key)
         audio = None if args.without_audio else AlsaChime(args.pcm, args.wav, report=report_audio)
+        if args.check_config:
+            print("Lokale Dateien und Einstellungen lesbar. Netzwerk und Ton nicht geprüft.")
+            return 0
         with open_listener(args.bind, args.port) as listener:
             chime = StandaloneChime(RingLedger(state / "ring-ledger.sqlite3"), audio)
             try:

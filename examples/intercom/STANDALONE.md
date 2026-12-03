@@ -136,10 +136,17 @@ Datei sind relativ zur Datei, nicht zum Startordner. Die Vorlagen enthalten
 keine privaten Schlüssel, sondern nur Dateinamen.
 
 ```sh
+python3 examples/intercom/run_station.py --config /pfad/zur/etage.toml --check-config
 python3 examples/intercom/run_station.py --config /pfad/zur/etage.toml
 python3 examples/intercom/send_door_ring.py init --config /pfad/zur/tuer.toml
 python3 examples/intercom/send_door_ring.py ring --config /pfad/zur/tuer.toml
 ```
+
+`--check-config` ist der erste Schritt für die Etage. Er prüft die lokale
+Konfiguration, Zertifikatsdateien und gegebenenfalls das WAV-Format. Er
+öffnet keinen Port, spielt keinen Ton und legt keine Rufdatenbank an.
+Er bestätigt weder die Verfügbarkeit des Ports oder des Lautsprechers
+noch die Verbindung zur Tür.
 
 `init` nur einmal für eine neue Kopplung ausführen. Beim Wiederholen eines
 ausstehenden Rufs `retry` statt `ring` verwenden. Die App muss nicht laufen.

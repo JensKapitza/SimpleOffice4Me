@@ -23,17 +23,21 @@ def _read_config(path):
     return tomllib.loads(data.decode("utf-8"))
 
 
-def config_args(parser, fields, *, actions=(), argv=None):
+def config_args(parser, fields, *, actions=(), flags=(), argv=None):
     """Expand only known fields into the same validated CLI options."""
     if argv is None:
         argv = sys.argv[1:]
-    parser.add_argument("--config", metavar="DATEI", help="private TOML; do not combine with other options")
+    parser.add_argument("--config", metavar="DATEI", help="private TOML; do not combine with individual settings")
     selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     selector.add_argument("--config", action="append")
     selected, rest = selector.parse_known_args(argv)
     if selected.config is None:
         return parser.parse_args(argv)
-    if (actions and (len(rest) != 1 or rest[0] not in actions)) or (not actions and rest):
+    positional = [arg for arg in rest if arg not in flags]
+    repeated_flags = any(rest.count(flag) > 1 for flag in flags)
+    if repeated_flags or (actions and (len(positional) != 1 or positional[0] not in actions)) or (
+        not actions and positional
+    ):
         parser.error("--config cannot be combined with individual settings")
     if len(selected.config) != 1:
         parser.error("choose exactly one configuration file")

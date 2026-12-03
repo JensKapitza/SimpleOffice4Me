@@ -54,6 +54,25 @@ class RunStationTest(unittest.TestCase):
             "door-fingerprint": pin(door_cert), "input": "ring", "without-audio": True,
         })
 
+        command = (sys.executable, str(Path(__file__).with_name("run_station.py")), "--config", floor_settings)
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", int(port)))
+            busy.listen(1)
+            checked = subprocess.run((*command, "--check-config"), capture_output=True, text=True, timeout=5)
+        self.assertEqual(0, checked.returncode, checked.stderr)
+        self.assertIn("Netzwerk und Ton nicht geprüft.", checked.stdout)
+        self.assertEqual([], list(floor_state.iterdir()))
+
+        profile = Path(floor_settings)
+        original = profile.read_text(encoding="utf-8")
+        for old, new in ((pin(door_cert), "wrong-pin"), (floor_key.name, door_key.name)):
+            with self.subTest(invalid=new):
+                profile.write_text(original.replace(old, new), encoding="utf-8")
+                checked = subprocess.run((*command, "--check-config"), capture_output=True, text=True, timeout=5)
+                self.assertEqual(1, checked.returncode)
+                self.assertEqual([], list(floor_state.iterdir()))
+        profile.write_text(original, encoding="utf-8")
+
         def send(action):
             return subprocess.run((
                 sys.executable, str(Path(__file__).with_name("send_door_ring.py")), action, "--config", door_settings,
@@ -72,7 +91,6 @@ class RunStationTest(unittest.TestCase):
         self.assertIn("Ruf wartet", send("status").stdout)
         self.assertEqual(pending_bytes, status_file.read_bytes())
         self.assertEqual(1, send("ring").returncode)  # Cannot overwrite the pending event.
-        command = (sys.executable, str(Path(__file__).with_name("run_station.py")), "--config", floor_settings)
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
             try:
                 self.assertTrue(select.select([process.stdout], [], [], 5)[0], "station did not become ready")

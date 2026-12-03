@@ -7,14 +7,17 @@ import time
 from device_event_codec import MAX_FRAME, decode_press, encode_ack
 
 
+def valid_fingerprint(fingerprint):
+    return isinstance(fingerprint, str) and re.fullmatch(r"[a-f0-9]{64}", fingerprint) is not None
+
+
 class StationReceiver:
     def __init__(self, scope, pairings, chime):
         # The local enrollment store decides device certificates and destinations.
         self._peers = {}
         devices = {}
         for fingerprint, binding in pairings:
-            if (not isinstance(fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", fingerprint)
-                    or binding.scope != scope):
+            if not valid_fingerprint(fingerprint) or binding.scope != scope:
                 raise ValueError("invalid station pairing")
             if devices.setdefault(binding.device, fingerprint) != fingerprint:
                 raise ValueError("one device cannot have multiple active fingerprints")
