@@ -1,5 +1,7 @@
 """Work navigation and software use the existing shared object catalog."""
 
+from unittest.mock import patch
+
 from app import app
 from app.inventory_asset_types import is_software_type
 from app.object_store import ObjectStore
@@ -103,7 +105,8 @@ class InventoryWorkHubTests(PublicHttpTestCase):
         store = ObjectStore(app.config["DOCUMENT_ROOT"])
         first = store.create({"name": "Manual source fixture", "type": "Sensor",
                               "fields": {"range": "100", "ignored": "Not requested"}}, "owner")
-        store.set_override(first["object_id"], "range", "20", "owner")
+        with patch("app.object_store.utc_now", return_value="2026-12-03T17:22:05+01:00"):
+            store.set_override(first["object_id"], "range", "20", "private-actor-fixture")
         store.create({"name": "Stored source fixture", "type": "Sensor",
                       "fields": {"range": "60"}}, "owner")
         base = {"view": "table", "type": "Sensor"}
@@ -121,8 +124,11 @@ class InventoryWorkHubTests(PublicHttpTestCase):
             if source == "manual":
                 self.assertIn("data-property-original", markup)
                 self.assertIn("<span>100</span>", markup)
+                self.assertIn('data-property-corrected-at datetime="2026-12-03T16:22:05+00:00"', markup)
+                self.assertNotIn("private-actor-fixture", markup)
             else:
                 self.assertNotIn("data-property-original", markup)
+                self.assertNotIn("data-property-corrected-at", markup)
             self.assertNotIn("Not requested", markup)
             self.assertNotIn(f'data-property-source="{"stored" if source == "manual" else "manual"}"', markup)
         store.clear_override(first["object_id"], "range", "owner")
@@ -131,6 +137,7 @@ class InventoryWorkHubTests(PublicHttpTestCase):
         self.assertIn('data-property-source="stored"', restored)
         self.assertNotIn('data-property-source="manual"', restored)
         self.assertNotIn("data-property-original", restored)
+        self.assertNotIn("data-property-corrected-at", restored)
 
     def test_title_variants_in_selected_property_find_the_same_object(self):
         store = ObjectStore(app.config["DOCUMENT_ROOT"])

@@ -1,5 +1,5 @@
 """Opt-in projections of existing inventory properties; never write to ObjectStore."""
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 import re
 
@@ -23,14 +23,28 @@ def _preview(text):
     return text if len(text) <= PROPERTY_MATCH_LIMIT else text[:PROPERTY_MATCH_LIMIT] + "…"
 
 
+def _override_time(raw):
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 40:
+        return None
+    try:
+        recorded = datetime.fromisoformat(raw)
+        if recorded.utcoffset() is None:
+            return None
+        return recorded.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
 def _display_property(row, field, effective):
     override = (row.get("overrides") or {}).get(field)
     manual = isinstance(override, dict) and bool(str(override.get("value", "") or "").strip())
     stored = (row.get("fields") or {}).get(field) if manual else None
     original = stored.strip() if isinstance(stored, str) else ""
+    corrected_at = _override_time(override.get("updated_at")) if manual else None
     return {
         **row, FIELD_COLUMN: _preview(effective), "table_property_source": "manual" if manual else "stored",
         "table_property_original": _preview(original) if original and original != effective else "",
+        "table_property_corrected_at": corrected_at,
     }
 
 

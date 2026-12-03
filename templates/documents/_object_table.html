@@ -99,6 +99,12 @@
           {% if item.table_property_source == 'manual' %}{{ 'Manual override' if en else 'Manuell überschrieben' }}
           {% else %}{{ 'Stored value' if en else 'Gespeicherter Wert' }}{% endif %}
         </span>
+        {% if item.table_property_corrected_at %}
+          <span class="d-inline-block ms-2">
+            {{ 'Last manual edit' if en else 'Zuletzt manuell geändert' }}:
+            <time data-property-corrected-at datetime="{{ item.table_property_corrected_at.isoformat() }}">{{ item.table_property_corrected_at.strftime('%Y-%m-%d %H:%M UTC' if en else '%d.%m.%Y %H:%M UTC') }}</time>
+          </span>
+        {% endif %}
         {% if item.table_property_original %}
           <span class="d-inline-block ms-2" data-property-original>
             {{ 'Originally stored' if en else 'Ursprünglich gespeichert' }}: <span>{{ item.table_property_original }}</span>
