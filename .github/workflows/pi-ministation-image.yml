@@ -90,6 +90,36 @@ jobs:
       - name: Check both binaries without a radio or external network
         run: docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges simpleoffice-wifi-client-smoke
 
+  wifi-client-image:
+    name: Build opt-in Trixie ARM64 client tools image
+    needs: wifi-client-userspace
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install image tools on disposable runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static
+      - name: Build and verify optional image
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ministation-wifi-client"
+          bash hardware/mini-station/build_image.sh trixie-arm64 "$out" --wifi-client
+          cd "$out"
+          test -f simpleoffice-ministation-trixie-arm64-wifi-client.img.xz
+          sha256sum --check --strict SHA256SUMS
+          python3 -c 'import json; p=json.load(open("wifi-packages.json"))["packages"]; assert p["iw"] and p["wpasupplicant"]'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trixie-ministation-wifi-client-test
+          path: ${{ runner.temp }}/ministation-wifi-client/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   verify-artifact:
     name: Download and verify images
     needs: image

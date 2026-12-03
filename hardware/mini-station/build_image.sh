@@ -6,10 +6,17 @@ source "$here/unmount_image.sh"
 profile="${1:?Use trixie-arm64 or forky-arm64-preview}"
 out="${2:?Provide a new staging/output directory}"
 plan_source=""
+wifi_client=0
 if [[ $# -eq 4 && "$3" == "--plan" && -n "$4" ]]; then
   plan_source="$4"
+elif [[ $# -eq 3 && "$3" == "--wifi-client" ]]; then
+  wifi_client=1
 elif [[ $# -ne 2 ]]; then
-  echo 'Usage: build_image.sh PROFILE NEW_OUTPUT_DIRECTORY [--plan LOCAL_PLAN_JSON]' >&2
+  echo 'Usage: build_image.sh PROFILE NEW_OUTPUT_DIRECTORY [--plan LOCAL_PLAN_JSON | --wifi-client]' >&2
+  exit 2
+fi
+if [[ $wifi_client == 1 && ( "$profile" != trixie-arm64 || "$(uname -m)" != aarch64 ) ]]; then
+  echo '--wifi-client requires the Trixie profile and a native ARM64 builder' >&2
   exit 2
 fi
 case "$profile" in
@@ -27,6 +34,8 @@ readonly profile os_path model
 readonly base_origin='https://cloud.debian.org/images/cloud/'
 if [[ -n "$plan_source" ]]; then
   readonly image_name="simpleoffice-ministation-$profile-configured.img.xz"
+elif [[ $wifi_client == 1 ]]; then
+  readonly image_name="simpleoffice-ministation-$profile-wifi-client.img.xz"
 else
   readonly image_name="simpleoffice-ministation-$profile.img.xz"
 fi
@@ -86,6 +95,10 @@ test -f "$work/boot/config.txt"
 unmount_image_mount "$work/boot"
 sudo mount -o rw,nosuid,nodev -- "$root_partition" "$work/root"
 test -f "$work/root/etc/debian_version" -a -x "$work/root/usr/bin/python3"
+
+if [[ $wifi_client == 1 ]]; then
+  bash "$here/add_image_wifi_client.sh" "$work/root"
+fi
 
 python3 "$here/stage_overlay.py" "$work/overlay" --image-profile "$profile"
 sudo install -D -m 0644 "$work/overlay/usr/share/simpleoffice-scanstation/image-profile" \

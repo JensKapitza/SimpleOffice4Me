@@ -322,6 +322,22 @@ Der GitHub-Job `Verify Debian WLAN client packages on ARM64` installiert
 Paketlisten und startet keine Dienste. Der anschließende Lauf prüft
 beide Programme und ihre Versionen unprivilegiert ohne externes Netz
 oder Funkgerät. Das prüft nur das Paketangebot und die Ausführbarkeit
-auf ARM64. Die beiden SD-Abbilder bleiben unverändert; zur WLAN-
-Einrichtung oder Mesh-Abnahme müssen die Komponenten separat in ein
-Image integriert und auf dem Pi getestet werden.
+auf ARM64. Die beiden Standard-SD-Abbilder bleiben unverändert.
+
+Der optionale Trixie-Build integriert dieselben Client-Pakete in eine
+separate SD-Datei. Er lädt die Pakete über Debians signierte APT-Quellen
+und installiert sie anschließend im frisch gemounteten Image ohne
+Netzwerk. Die Installation startet keine Dienste; der WLAN-Dienst
+bleibt für den ersten Start maskiert. Es werden keine SSID oder
+Zugangsdaten eingebaut. Die Build-Abnahme prüft die tatsächlichen
+Programmdateien und das Paket-Inventar, nicht die Verbindung.
+
+```sh
+bash hardware/mini-station/build_image.sh trixie-arm64 /pfad/zu/neuem-verzeichnis --wifi-client
+```
+
+Dieser Modus benötigt einen nativen ARM64-Buildrechner und schreibt
+`simpleoffice-ministation-trixie-arm64-wifi-client.img.xz`. Im separaten
+GitHub-Job liegt es nach bestandenem Lauf als
+`trixie-ministation-wifi-client-test`. WLAN-Freigabe, Mesh und Klingelprofil
+auf dem Pi sind damit noch nicht eingerichtet.
