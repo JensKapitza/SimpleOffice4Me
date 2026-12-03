@@ -47,3 +47,9 @@ Ein Treffer bei der Suche nach internem Aktenzeichen öffnet den exakten
 Prüfhinweis im betreffenden Los. Das gilt auch, wenn der Hinweis erst auf
 einer späteren Seite steht. Die Adresse enthält nur interne Kennungen,
 nicht das Aktenzeichen. Die Aktion liest, sie bucht nichts.
+
+Gibt es mehr als 25 Hinweise zum selben Aktenzeichen, öffnet **Ältere
+Treffer zum selben Aktenzeichen** die nächste Ergebnisseite. Neu hinzukommende,
+neuere Hinweise verschieben den bereits erreichten Punkt nicht. Die Anwendung
+ermittelt dasselbe Aktenzeichen aus der internen letzten Ereigniskennung.
+Es erscheint weder in der Adresse noch in der Ergebnisform.

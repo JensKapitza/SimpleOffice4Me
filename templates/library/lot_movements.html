@@ -64,7 +64,6 @@
     {% if incident_search %}
       {% if incident_search.error %}<p role="alert" class="text-danger mt-2 mb-0">{{ incident_search.error }}</p>
       {% else %}
-        {% if incident_search.more %}<p class="mt-2">Die neuesten 25 Prüfhinweise werden angezeigt.</p>{% endif %}
         {% if incident_search.rows %}
           <ul class="list-group list-group-flush mt-2" aria-label="Gefundene Prüfhinweise">
             {% for row in incident_search.rows %}
@@ -75,6 +74,13 @@
             {% endfor %}
           </ul>
         {% else %}<p role="status" class="mt-2 mb-0">Kein zugänglicher Prüfhinweis zu diesem Aktenzeichen gefunden.</p>{% endif %}
+        {% if incident_search.next_after %}
+          <form method="post" action="{{ url_for('library.lot_incident_search', _anchor='lot-incident-search') }}" class="mt-2">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="after" value="{{ incident_search.next_after }}">
+            <button type="submit" class="btn btn-outline-secondary">Ältere Treffer zum selben Aktenzeichen</button>
+          </form>
+        {% endif %}
       {% endif %}
     {% endif %}
   </section>

@@ -387,19 +387,32 @@ class LotMovementLog:
 
         return self._transaction(operation)
 
-    def find_incidents(self, reference):
-        """Return at most 25 reports for an exact internal case reference."""
-        if not reference or not _CASE_REFERENCE.fullmatch(reference):
-            raise ValueError("Gib ein vollständiges internes Aktenzeichen ein (maximal 48 Zeichen).")
+    def find_incidents(self, reference=None, *, after=None):
+        """Return at most 25 reports; continue from one immutable case event."""
         ledger = _ledger(self.store._read())
+
+        def order(event):
+            return event["at"], event["event_id"]
+
+        before = None
+        if after is not None:
+            marker_id = _lot_ref(after)
+            marker = ledger["events"].get(marker_id)
+            if (reference is not None or not isinstance(marker, dict) or marker.get("kind") != "incident"
+                    or marker.get("lot_id") not in ledger["lots"] or not marker.get("case_reference")):
+                raise ValueError("Die nächste Seite konnte nicht geöffnet werden. Bitte erneut suchen.")
+            reference, before = marker["case_reference"], order(marker)
+        if not isinstance(reference, str) or not _CASE_REFERENCE.fullmatch(reference):
+            raise ValueError("Gib ein vollständiges internes Aktenzeichen ein (maximal 48 Zeichen).")
         folded = reference.casefold()
         matches = (
             event for event in ledger["events"].values()
             if isinstance(event, dict) and event.get("kind") == "incident"
             and event.get("lot_id") in ledger["lots"]
             and str(event.get("case_reference", "")).casefold() == folded
+            and (before is None or order(event) < before)
         )
-        newest = nlargest(26, matches, key=lambda event: (event["at"], event["event_id"]))
+        newest = nlargest(26, matches, key=order)
         return [{
             "lot_id": event["lot_id"], "event_id": event["event_id"], "at": event["at"],
             "reason": INCIDENT_REASONS.get(event["reason"], "Prüfhinweis"),

@@ -96,6 +96,27 @@ class LotMovementTests(unittest.TestCase):
         self.assertEqual("incident-21", all_incidents["rows"][0]["id"])
         self.assertEqual(before, self.store.path.read_bytes())
 
+    def test_one_case_can_open_older_results_without_repeating_newer_rows(self):
+        self.receive()
+        for i in range(27):
+            self.ledger.confirm_incident(f"desk-{i:02}", "pallet", "damage", "CASE-SHARED",
+                                         actor="warehouse", at=AT)
+        first, more = self.ledger.find_incidents("case-shared")
+        self.assertTrue(more)
+        self.assertEqual([f"desk-{i:02}" for i in range(26, 1, -1)], [r["event_id"] for r in first])
+        self.ledger.confirm_incident("desk-28", "pallet", "damage", "CASE-SHARED", actor="warehouse", at=AT)
+        self.ledger.confirm_incident("other-case", "pallet", "damage", "CASE-OTHER", actor="warehouse", at=AT)
+        before = self.store.path.read_bytes()
+        tail, more = self.ledger.find_incidents(after=first[-1]["event_id"])
+        self.assertFalse(more)
+        self.assertEqual(["desk-01", "desk-00"], [r["event_id"] for r in tail])
+        for invalid in ("receipt-1", "unknown", "../unknown"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.ledger.find_incidents(after=invalid)
+        with self.assertRaises(ValueError):
+            self.ledger.find_incidents("CASE-OTHER", after=first[-1]["event_id"])
+        self.assertEqual(before, self.store.path.read_bytes())
+
     def test_measurement_preserves_original_rest_and_shows_difference(self):
         self.receive()
         _, revision = self.ledger.preview_split("pallet", self.outputs, actor="warehouse", at=AT)

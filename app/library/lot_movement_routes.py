@@ -131,11 +131,13 @@ def lot_movements():
 def lot_incident_search():
     _admin()
     submitted = request.form.getlist("case_reference")
-    search = {"rows": [], "more": False, "error": ""}
+    cursors = request.form.getlist("after")
+    search = {"rows": [], "next_after": None, "error": ""}
     try:
-        if len(submitted) != 1:
-            raise ValueError("Gib genau ein internes Aktenzeichen ein.")
-        rows, more = LotMovementLog(_store()).find_incidents(submitted[0].strip())
+        if len(submitted) + len(cursors) != 1:
+            raise ValueError("Ein internes Aktenzeichen suchen oder genau eine Ergebnisseite öffnen.")
+        log = LotMovementLog(_store())
+        rows, more = log.find_incidents(submitted[0].strip()) if submitted else log.find_incidents(after=cursors[0])
     except ValueError as exc:
         search["error"] = str(exc)
         return _screen(incident_search=search, status=400)
@@ -146,7 +148,7 @@ def lot_incident_search():
         except ValueError:
             continue
         search["rows"].append({**row, "number": item["display_id"], "name": item["name"]})
-    search["more"] = more
+    search["next_after"] = rows[-1]["event_id"] if more else None
     return _screen(incident_search=search)
 
 

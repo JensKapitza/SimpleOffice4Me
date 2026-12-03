@@ -71,6 +71,51 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         self.assertEqual(403, viewer.get(links[0]["href"].split("#", 1)[0]).status_code)
         self.assertEqual(before, store._read())
 
+    def test_case_search_continues_to_older_exact_incidents_without_leaking_case_reference(self):
+        from datetime import datetime, timezone
+
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        store = LibraryStore(app.config["DOCUMENT_ROOT"])
+        lot = objects.create({"name": "Palette mit vielen Hinweisen", "type": "item"}, "owner")["object_id"]
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "receipt", "lot": lot, "ordered": "10", "delivered": "10"})).status_code)
+        ledger = LotMovementLog(store)
+        instant = datetime(2026, 12, 3, 10, tzinfo=timezone.utc)
+        for i in range(27):
+            ledger.confirm_incident(f"report-{i:02}", lot, "damage", "HIDDEN-CASE-27",
+                                    actor="owner", at=instant)
+        ledger.confirm_incident("report-other", lot, "damage", "HIDDEN-CASE-270", actor="owner", at=instant)
+        before = store._read()
+        target = self.endpoint + "/incidents/find"
+        headers = self._csrf_headers(self.client, self.endpoint)
+        first = self.client.post(target, headers=headers, data={"case_reference": "HIDDEN-CASE-27"})
+        self.assertEqual(200, first.status_code)
+        self.assertNotIn(b"HIDDEN-CASE-27", first.data)
+        results = BeautifulSoup(first.data, "html.parser")
+        self.assertEqual(25, len(results.select('ul[aria-label="Gefundene Prüfhinweise"] a')))
+        form = results.select_one('input[name="after"]').find_parent("form")
+        self.assertEqual("post", form["method"])
+        self.assertNotIn("?", form["action"])
+        second = self.client.post(form["action"].split("#", 1)[0], headers=headers,
+                                  data={"after": form.find("input", {"name": "after"})["value"]})
+        self.assertEqual(200, second.status_code)
+        self.assertIn("no-store", second.headers["Cache-Control"])
+        self.assertEqual("no-referrer", second.headers["Referrer-Policy"])
+        self.assertNotIn(b"HIDDEN-CASE-27", second.data)
+        results = BeautifulSoup(second.data, "html.parser")
+        links = results.select('ul[aria-label="Gefundene Prüfhinweise"] a')
+        self.assertEqual(["report-01", "report-00"], [a["href"].rsplit("#lot-event-", 1)[1] for a in links])
+        self.assertIsNone(results.select_one('input[name="after"]'))
+        self.assertEqual(200, self.client.get(links[-1]["href"].split("#", 1)[0]).status_code)
+        self.assertEqual(400, self.client.post(target, headers=headers,
+                                             data={"after": "not-found"}).status_code)
+        self._register(self.client, "viewer")
+        viewer = app.test_client()
+        self._login(viewer, "viewer")
+        self.assertEqual(403, viewer.post(target, headers=self._csrf_headers(viewer, "/library"),
+                                          data={"after": "report-02"}).status_code)
+        self.assertEqual(before, store._read())
+
     def test_invoice_identical_ram_lines_link_to_distinct_original_pallets_without_booking(self):
         from pathlib import Path
         from uuid import uuid4
