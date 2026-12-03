@@ -51,6 +51,18 @@ Empfängerdienst nicht gleichzeitig am selben Port starten. Ein
 vorkonfiguriertes Debian-Image und ein physischer Test von WLAN und Ton
 stehen noch aus.
 
+### Geprüftes Python-Paket aus dem PR
+
+Im blockierenden Python-3.14-Lauf liegt nach erfolgreicher Prüfung das
+Testartefakt `simpleoffice-intercom-profile-test` mit dem tatsächlich
+geprüften SimpleOffice-Wheel, der optionalen Systemd-Unit und
+`SHA256SUMS`. Es ist kein Release und kein SD-Image. Nach Entpacken zuerst
+`sha256sum --check SHA256SUMS` ausführen, dann das Wheel in eine separate
+Testumgebung installieren. Die Python-Abhängigkeiten und lokale
+Stationskonfiguration sind nicht im Artefakt enthalten. Die
+Installation verändert keine vorhandene SimpleOffice-Instanz, wenn
+eine separate Testumgebung verwendet wird.
+
 ### Optionaler Start beim Debian-Systemboot
 
 Die [Systemd-Einheit](../packaging/simpleoffice-intercom.service) ist

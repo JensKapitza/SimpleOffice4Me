@@ -69,6 +69,25 @@ jobs:
         run: |
           python tools/check_project_policy.py .
           python -m compileall -q app tools
+      - name: Stage the tested intercom profile package
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=("$RUNNER_TEMP/intercom-wheel"/simpleoffice4me-*.whl)
+          test "${#wheels[@]}" -eq 1
+          mkdir -p "$RUNNER_TEMP/intercom-profile-test"
+          cp -- "${wheels[0]}" packaging/simpleoffice-intercom.service "$RUNNER_TEMP/intercom-profile-test/"
+          cd "$RUNNER_TEMP/intercom-profile-test"
+          sha256sum -- simpleoffice4me-*.whl simpleoffice-intercom.service > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Upload the tested intercom profile package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simpleoffice-intercom-profile-test
+          path: ${{ runner.temp }}/intercom-profile-test/
+          if-no-files-found: error
+          retention-days: 7
 
   fints-retry-contract:
     name: FinTS retry serialization contract
