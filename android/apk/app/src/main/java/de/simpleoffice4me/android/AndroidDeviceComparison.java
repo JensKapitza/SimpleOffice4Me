@@ -146,13 +146,13 @@ final class AndroidDeviceComparison {
         return en ? ("true".equals(value) ? "Yes" : "No") : ("true".equals(value) ? "Ja" : "Nein");
     }
 
-    static boolean canUpdateContact(Row row) {
+    static boolean canUpdate(Row row, boolean contacts) {
         return row != null && "import".equals(row.state) && !row.toOffice.isEmpty()
-                && CONTACT_UPDATE_FIELDS.containsAll(row.toOffice);
+                && (contacts ? CONTACT_UPDATE_FIELDS : CALENDAR_FIELDS).containsAll(row.toOffice);
     }
 
-    static List<String> updateFields(JSONArray values) throws JSONException {
-        List<String> fields = directions(values, CONTACT_UPDATE_FIELDS, new HashSet<>());
+    static List<String> updateFields(JSONArray values, boolean contacts) throws JSONException {
+        List<String> fields = directions(values, contacts ? CONTACT_UPDATE_FIELDS : CALENDAR_FIELDS, new HashSet<>());
         if (fields.isEmpty()) throw bad();
         return fields;
     }
@@ -169,6 +169,22 @@ final class AndroidDeviceComparison {
             };
             text.append("\n").append(label(field, en)).append(": ").append(
                     display(field, clean(value), en));
+        }
+    }
+
+    static void appendCalendarApproval(StringBuilder text, AndroidCalendarImportRecord.Row row, List<String> fields,
+                                       boolean en) {
+        for (String field : fields) {
+            String value = switch (field) {
+                case "title" -> row.title();
+                case "start" -> row.start();
+                case "end" -> row.end();
+                case "all_day" -> Boolean.toString(row.allDay());
+                case "timezone" -> row.timezone();
+                case "location" -> row.location();
+                default -> throw new IllegalArgumentException("Invalid Android appointment update field");
+            };
+            text.append("\n").append(label(field, en)).append(": ").append(display(field, clean(value), en));
         }
     }
 

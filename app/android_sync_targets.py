@@ -120,13 +120,14 @@ def contact_import_state(store, actor, principal, batch):
     return schema, payload, linked, revision
 
 
-def calendar_import_state(root, actor, principal, batch):
+def calendar_import_state(root, actor, principal, batch, *, data=None):
     collections = CalendarCollections(root)
     strict_rows(collections.path, "calendars")
     calendar = collections.get(batch.office_scope, actor, write=True)
     if calendar.get("owner") != actor:
         raise PermissionError("Not an owned destination")
-    owned = [row for row in strict_rows(collections.events.path, "events") if row.get("owner") == actor]
+    events = strict_rows(collections.events.path, "events") if data is None else data["events"]
+    owned = [row for row in events if row.get("owner") == actor]
     target = (batch.office_scope, actor, calendar.get("updated_at", ""),
               calendar.get("name", ""), calendar.get("timezone", ""), calendar.get("access", {}))
     label = calendar.get("name") or "Persönlich"

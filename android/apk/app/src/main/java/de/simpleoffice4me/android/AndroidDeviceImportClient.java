@@ -26,25 +26,27 @@ final class AndroidDeviceImportClient {
     private static final int MAX_COMPARE_RESPONSE_BYTES = 2_000_000;
     private static final String TARGETS_PATH = "import-targets/calendar";
     private enum Kind {
-        CALENDAR("import-review/calendar", "import-commit/calendar", "compare/calendar"),
-        CONTACTS("import-review/contacts", "import-commit/contacts", "compare/contacts");
+        CALENDAR("import-review/calendar", "import-commit/calendar", "compare/calendar", "calendar"),
+        CONTACTS("import-review/contacts", "import-commit/contacts", "compare/contacts", "contact");
 
         final String reviewPath;
         final String commitPath;
 
         final String comparePath;
+        final String editPrefix;
 
-        Kind(String reviewPath, String commitPath, String comparePath) {
+        Kind(String reviewPath, String commitPath, String comparePath, String editPrefix) {
             this.reviewPath = reviewPath;
             this.commitPath = commitPath;
             this.comparePath = comparePath;
+            this.editPrefix = editPrefix;
         }
     }
 
     record Target(String id, String label) {}
     record Review(String token, String target, int fresh, int linked) {}
     record Receipt(int created, int unchanged) {}
-    record ContactUpdate(String token, List<String> fields) {}
+    record EditApproval(String token, List<String> fields, boolean contacts) {}
     record Batch(String json, int count, Kind kind) {}
 
     static final class Rejected extends IOException {
@@ -142,37 +144,39 @@ final class AndroidDeviceImportClient {
                 batch.json(), batch.kind() == Kind.CONTACTS);
     }
 
-    static ContactUpdate reviewContactUpdate(Batch batch, List<String> expected, String cookie, String csrf, String userAgent)
+    static EditApproval reviewEdit(Batch batch, List<String> expected, String cookie, String csrf, String userAgent)
             throws IOException, JSONException {
-        requireSingleContact(batch);
-        return parseContactUpdate(post("contact-update-review", batch.json(), cookie, csrf, userAgent), expected);
+        requireSingleRecord(batch);
+        return parseEdit(post(batch.kind().editPrefix + "-update-review", batch.json(), cookie, csrf, userAgent),
+                expected, batch.kind() == Kind.CONTACTS);
     }
 
-    static ContactUpdate parseContactUpdate(JSONObject value, List<String> expected) throws JSONException {
+    static EditApproval parseEdit(JSONObject value, List<String> expected, boolean contacts) throws JSONException {
         Object token = value.get("review");
-        List<String> fields = AndroidDeviceComparison.updateFields(value.getJSONArray("fields"));
+        List<String> fields = AndroidDeviceComparison.updateFields(value.getJSONArray("fields"), contacts);
         if (!(token instanceof String approval) || !validToken(approval) || !expected.equals(fields))
-            throw new JSONException("Invalid contact edit review");
-        return new ContactUpdate(approval, fields);
+            throw new JSONException("Invalid Android edit review");
+        return new EditApproval(approval, fields, contacts);
     }
 
-    static void commitContactUpdate(Batch batch, ContactUpdate review, String cookie, String csrf, String userAgent)
+    static void commitEdit(Batch batch, EditApproval review, String cookie, String csrf, String userAgent)
             throws IOException, JSONException {
-        requireSingleContact(batch);
+        requireSingleRecord(batch);
+        if (review.contacts() != (batch.kind() == Kind.CONTACTS))
+            throw new IllegalArgumentException("Invalid Android edit source");
         String payload = new JSONObject().put("review", review.token()).put("batch", new JSONObject(batch.json()))
                 .toString();
-        verifyContactUpdateReceipt(post("contact-update-commit", payload, cookie, csrf, userAgent), review);
+        verifyEditReceipt(post(batch.kind().editPrefix + "-update-commit", payload, cookie, csrf, userAgent), review);
     }
 
-    static void verifyContactUpdateReceipt(JSONObject value, ContactUpdate review) throws JSONException {
+    static void verifyEditReceipt(JSONObject value, EditApproval review) throws JSONException {
         if (count(value, "updated", 1) != 1
-                || !review.fields().equals(AndroidDeviceComparison.updateFields(value.getJSONArray("fields"))))
-            throw new JSONException("Invalid contact edit receipt");
+                || !review.fields().equals(AndroidDeviceComparison.updateFields(value.getJSONArray("fields"), review.contacts())))
+            throw new JSONException("Invalid Android edit receipt");
     }
 
-    private static void requireSingleContact(Batch batch) {
-        if (batch.kind() != Kind.CONTACTS || batch.count() != 1)
-            throw new IllegalArgumentException("Select one Android contact");
+    private static void requireSingleRecord(Batch batch) {
+        if (batch.count() != 1) throw new IllegalArgumentException("Select one Android record");
     }
 
     static Receipt commit(Batch unchanged, Review review, String cookie, String csrf, String userAgent)

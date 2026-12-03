@@ -19,6 +19,7 @@ final class AndroidCalendarImportClientAcceptance {
         contactPayloadPreservesSeparateValues();
         comparisonBindsRowsAndLabelsBothValues();
         contactEditApprovalAndReceiptBindExplicitFields();
+        calendarEditApprovalPreservesDateAndScope();
     }
     private static final String ENROLLMENT = "a".repeat(64);
     private static final String TOKEN = "1234567890." + "b".repeat(64);
@@ -134,21 +135,34 @@ final class AndroidCalendarImportClientAcceptance {
         List<String> expected = List.of("birthday", "name");
         JSONArray fields = new JSONArray().put("birthday").put("name");
         JSONObject response = new JSONObject().put("review", TOKEN).put("fields", fields);
-        var approval = AndroidDeviceImportClient.parseContactUpdate(response, expected);
+        var approval = AndroidDeviceImportClient.parseEdit(response, expected, true);
         assertEquals(expected, approval.fields());
         JSONObject receipt = new JSONObject().put("updated", 1).put("fields", fields);
-        AndroidDeviceImportClient.verifyContactUpdateReceipt(receipt, approval);
+        AndroidDeviceImportClient.verifyEditReceipt(receipt, approval);
         var fixture = new AndroidContactImportRecord.Row("11", "Testname", "", "", List.of(), List.of(), "");
         StringBuilder text = new StringBuilder();
         AndroidDeviceComparison.appendContactApproval(text, fixture, approval.fields(), false);
         assertEquals("\nGeburtstag: (leer)\nAnzeigename: Testname", text.toString());
-        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseContactUpdate(response, List.of("name")));
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseEdit(response, List.of("name"), true));
         receipt.put("updated", "1");
-        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.verifyContactUpdateReceipt(receipt, approval));
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.verifyEditReceipt(receipt, approval));
         response.put("fields", new JSONArray().put("phones"));
-        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseContactUpdate(response, List.of("phones")));
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseEdit(response, List.of("phones"), true));
         response.put("fields", new JSONArray().put("name").put("name"));
-        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseContactUpdate(response, List.of("name", "name")));
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseEdit(response, List.of("name", "name"), true));
+    }
+
+    private static void calendarEditApprovalPreservesDateAndScope() throws Exception {
+        List<String> expected = List.of("end", "start");
+        JSONArray fields = new JSONArray().put("end").put("start");
+        JSONObject response = new JSONObject().put("review", TOKEN).put("fields", fields);
+        var approval = AndroidDeviceImportClient.parseEdit(response, expected, false);
+        assertEquals(false, approval.contacts());
+        AndroidDeviceImportClient.verifyEditReceipt(new JSONObject().put("updated", 1).put("fields", fields), approval);
+        StringBuilder text = new StringBuilder();
+        AndroidDeviceComparison.appendCalendarApproval(text, ROW, approval.fields(), false);
+        assertEquals("\nEnde: 2026-03-30\nBeginn: 2026-03-29", text.toString());
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseEdit(response, expected, true));
     }
 
     private interface Checked {

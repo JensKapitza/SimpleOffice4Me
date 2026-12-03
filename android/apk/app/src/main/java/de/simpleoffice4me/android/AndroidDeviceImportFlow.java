@@ -55,8 +55,8 @@ final class AndroidDeviceImportFlow {
                                        Reviewed reviewed, String enrollment) {}
 
 
-    private record ContactEdit(AndroidContactImportRecord.Row row, String enrollment,
-                               AndroidDeviceImportClient.Batch batch, AndroidDeviceImportClient.ContactUpdate approval) {}
+    private record DeviceEdit<T>(T row, String enrollment, AndroidDeviceImportClient.Batch batch,
+                                 AndroidDeviceImportClient.EditApproval approval) {}
 
     private record Reviewed(AndroidDeviceImportClient.Review importReview,
                             Map<String, AndroidDeviceComparison.Row> comparison) {}
@@ -152,7 +152,7 @@ final class AndroidDeviceImportFlow {
         List<AndroidContactImportRecord.Row> eligible = new ArrayList<>();
         if (result.reviewed != null) {
             for (var row : page.rows())
-                if (AndroidDeviceComparison.canUpdateContact(result.reviewed.comparison.get(row.id()))) eligible.add(row);
+                if (AndroidDeviceComparison.canUpdate(result.reviewed.comparison.get(row.id()), true)) eligible.add(row);
         }
         if (!eligible.isEmpty()) preview.setNeutralButton(
                 msg(journey, "Review updates", "Änderungen prüfen"),
@@ -171,9 +171,9 @@ final class AndroidDeviceImportFlow {
             Session s = journey.session;
             load(journey, false, signal -> {
                 var batch = contactEditBatch(journey, signal, selection, row, page.enrollment);
-                var approval = AndroidDeviceImportClient.reviewContactUpdate(batch, expected, s.cookie, s.csrf, s.userAgent);
+                var approval = AndroidDeviceImportClient.reviewEdit(batch, expected, s.cookie, s.csrf, s.userAgent);
                 checkWorker(journey, signal);
-                return new ContactEdit(row, page.enrollment, batch, approval);
+                return new DeviceEdit<>(row, page.enrollment, batch, approval);
             }, edit -> showContactEdit(journey, selection, edit));
         });
     }
@@ -187,7 +187,7 @@ final class AndroidDeviceImportFlow {
         return AndroidDeviceImportClient.contactRows(enrollment, selection.source.scope(), Collections.singletonList(previous));
     }
 
-    private void showContactEdit(Journey journey, ContactSelection selection, ContactEdit edit) {
+    private void showContactEdit(Journey journey, ContactSelection selection, DeviceEdit<AndroidContactImportRecord.Row> edit) {
         StringBuilder text = new StringBuilder(contactLabel(journey, edit.row)).append("\n\n").append(msg(journey,
                 "Only the listed fields in your linked SimpleOffice contact will change. Android data stays unchanged.",
                 "Nur die angezeigten Felder im verknüpften SimpleOffice-Kontakt ändern sich. Android-Daten bleiben unverändert."));
@@ -197,12 +197,12 @@ final class AndroidDeviceImportFlow {
                         (ignored, which) -> commitContactEdit(journey, selection, edit)));
     }
 
-    private void commitContactEdit(Journey journey, ContactSelection selection, ContactEdit edit) {
+    private void commitContactEdit(Journey journey, ContactSelection selection, DeviceEdit<AndroidContactImportRecord.Row> edit) {
         Session s = journey.session;
         load(journey, true, signal -> {
             var current = contactEditBatch(journey, signal, selection, edit.row, edit.enrollment);
             if (!current.equals(edit.batch)) throw new AndroidDeviceImportClient.Rejected(409);
-            AndroidDeviceImportClient.commitContactUpdate(current, edit.approval, s.cookie, s.csrf, s.userAgent);
+            AndroidDeviceImportClient.commitEdit(current, edit.approval, s.cookie, s.csrf, s.userAgent);
             return true;
         }, accepted -> show(journey, builder(journey).setTitle(msg(journey, "Contact updated", "Kontakt aktualisiert"))
                 .setMessage(msg(journey, "The selected changes are saved in SimpleOffice.",
@@ -300,7 +300,8 @@ final class AndroidDeviceImportFlow {
                 .append(msg(journey, "Only new events are copied. Linked events and Android data stay unchanged.",
                         "Nur neue Termine werden kopiert. Bereits verknüpfte Termine und Android-Daten bleiben unverändert."))
                 .append("\n")
-                .append(msg(journey, "Differences below are for review only.", "Unterschiede werden nur angezeigt."))
+                .append(msg(journey, "You can review changes to linked single appointments separately.",
+                        "Änderungen an verknüpften Einzelterminen kannst du separat prüfen."))
                 .append("\n")
                 .append(msg(journey, "No invitations, notes or reminders are copied.",
                         "Einladungen, Notizen und Erinnerungen werden nicht kopiert."))
@@ -312,7 +313,7 @@ final class AndroidDeviceImportFlow {
                     .append(" · ").append(msg(journey, "Already linked: ", "Bereits verknüpft: ")).append(review.linked());
             for (var row : page.rows()) {
                 text.append("\n").append(row.start()).append(" · ")
-                        .append(AndroidDeviceSourcePreview.safeText(row.title(), "Termin")).append(" · #").append(row.id());
+                        .append(calendarLabel(journey, row));
                 AndroidDeviceComparison.append(text, result.reviewed.comparison.get(row.id()), journey.session.en);
             }
         }
@@ -327,7 +328,74 @@ final class AndroidDeviceImportFlow {
             dialog.setPositiveButton(msg(journey, "Next page", "Nächste Seite"),
                     (ignored, which) -> next(journey, selection, page.after()));
         }
+        List<AndroidCalendarImportRecord.Row> eligible = new ArrayList<>();
+        if (result.reviewed != null) {
+            for (var row : page.rows())
+                if (AndroidDeviceComparison.canUpdate(result.reviewed.comparison.get(row.id()), false)) eligible.add(row);
+        }
+        if (!eligible.isEmpty()) dialog.setNeutralButton(
+                msg(journey, "Review updates", "Änderungen prüfen"),
+                (ignored, which) -> chooseCalendarEdit(journey, selection, result, eligible));
         show(journey, dialog);
+    }
+
+    private void chooseCalendarEdit(Journey journey, Selection selection, Confirmation page,
+                                    List<AndroidCalendarImportRecord.Row> eligible) {
+        String[] names = new String[eligible.size()];
+        for (int i = 0; i < names.length; i++) {
+            var row = eligible.get(i);
+            names[i] = row.start() + " · " + calendarLabel(journey, row);
+        }
+        choose(journey, msg(journey, "Choose one linked appointment", "Einen verknüpften Termin auswählen"),
+                names, index -> {
+            var row = eligible.get(index);
+            var expected = page.reviewed.comparison.get(row.id()).toOffice();
+            Session s = journey.session;
+            load(journey, false, signal -> {
+                var batch = calendarEditBatch(journey, signal, selection, row, page.enrollment);
+                var approval = AndroidDeviceImportClient.reviewEdit(batch, expected, s.cookie, s.csrf, s.userAgent);
+                checkWorker(journey, signal);
+                return new DeviceEdit<>(row, page.enrollment, batch, approval);
+            }, edit -> showCalendarEdit(journey, selection, edit));
+        });
+    }
+
+    private AndroidDeviceImportClient.Batch calendarEditBatch(Journey journey, CancellationSignal signal,
+                Selection selection, AndroidCalendarImportRecord.Row previous, String enrollment) throws Exception {
+        var page = readPage(journey, selection, signal);
+        if (!page.rows().contains(previous)) throw new AndroidDeviceImportClient.Rejected(409);
+        checkWorker(journey, signal);
+        return AndroidDeviceImportClient.batch(enrollment, selection.source, selection.target.id(),
+                new AndroidCalendarImportProvider.Page(Collections.singletonList(previous), 0, page.after(), false));
+    }
+
+    private void showCalendarEdit(Journey journey, Selection selection, DeviceEdit<AndroidCalendarImportRecord.Row> edit) {
+        StringBuilder text = new StringBuilder(calendarLabel(journey, edit.row)).append("\n→ ")
+                .append(selection.target.label()).append("\n\n").append(msg(journey,
+                        "Only these fields in the linked SimpleOffice appointment will change. Android is not modified.",
+                        "Nur diese Felder im verknüpften SimpleOffice-Termin ändern sich. Android bleibt unverändert."));
+        AndroidDeviceComparison.appendCalendarApproval(text, edit.row, edit.approval.fields(), journey.session.en);
+        show(journey, builder(journey).setTitle(msg(journey, "Confirm Android changes", "Android-Änderungen bestätigen"))
+                .setMessage(text.toString()).setPositiveButton(msg(journey, "Apply to SimpleOffice", "In SimpleOffice übernehmen"),
+                        (ignored, which) -> commitCalendarEdit(journey, selection, edit)));
+    }
+
+    private void commitCalendarEdit(Journey journey, Selection selection, DeviceEdit<AndroidCalendarImportRecord.Row> edit) {
+        Session s = journey.session;
+        load(journey, true, signal -> {
+            var newer = calendarEditBatch(journey, signal, selection, edit.row, edit.enrollment);
+            if (!newer.equals(edit.batch)) throw new AndroidDeviceImportClient.Rejected(409);
+            AndroidDeviceImportClient.commitEdit(newer, edit.approval, s.cookie, s.csrf, s.userAgent);
+            return true;
+        }, accepted -> show(journey, builder(journey).setTitle(msg(journey, "Appointment updated", "Termin aktualisiert"))
+                .setMessage(msg(journey, "The selected changes are saved in SimpleOffice.",
+                        "Die ausgewählten Änderungen wurden in SimpleOffice gespeichert."))
+                .setPositiveButton(msg(journey, "Show appointments again", "Termine erneut anzeigen"),
+                        (ignored, which) -> preview(journey, selection))));
+    }
+
+    private String calendarLabel(Journey journey, AndroidCalendarImportRecord.Row row) {
+        return AndroidDeviceSourcePreview.safeText(row.title(), msg(journey, "Appointment", "Termin")) + " · #" + row.id();
     }
 
     private void commit(Journey journey, Selection selection, Confirmation approved) {

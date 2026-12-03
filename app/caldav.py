@@ -448,10 +448,16 @@ def _event_ics(event: dict) -> str:
         if parsed.tzinfo:
             return parsed.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         return parsed.strftime("%Y%m%dT%H%M%S")
+    def date_line(field: str, value: str) -> str:
+        # Keep a date-only calendar event independent of any system timezone.
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return f"{field};VALUE=DATE:{value.replace('-', '')}"
+        return f"{field}:{stamp(value)}"
+
     esc = lambda value: str(value).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
     uid = event.get("source_uid") or event["event_id"] + "@simpleoffice.local"
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SimpleOffice4Me//CalDAV//EN", "CALSCALE:GREGORIAN", "BEGIN:VEVENT", f"UID:{esc(uid)}", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"SEQUENCE:{int(event.get('sequence', 0))}", f"DTSTART:{stamp(event['start'])}"]
-    if event.get("end"): lines.append(f"DTEND:{stamp(event['end'])}")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SimpleOffice4Me//CalDAV//EN", "CALSCALE:GREGORIAN", "BEGIN:VEVENT", f"UID:{esc(uid)}", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"SEQUENCE:{int(event.get('sequence', 0))}", date_line("DTSTART", event["start"])]
+    if event.get("end"): lines.append(date_line("DTEND", event["end"]))
     lines.extend([f"SUMMARY:{esc(event['title'])}", f"DESCRIPTION:{esc(event.get('reason', ''))}"])
     if event.get("description_html"):
         lines.append(f"X-ALT-DESC;FMTTYPE=text/html:{esc(event['description_html'])}")

@@ -14,6 +14,7 @@ from .android_managed_snapshot import (
 )
 from .google_drive_admin import ANDROID_USER_AGENT_TOKEN
 from .android_sync_calendar_import import apply_new_calendar_events
+from .android_sync_calendar_update import apply_calendar_update, review_calendar_update
 from .android_sync_contact_import import apply_new_contacts
 from .android_sync_contact_update import apply_contact_update, review_contact_update
 from .android_sync_preview import compare_linked
@@ -259,10 +260,14 @@ def import_commit(source):
     return response
 
 
-def _contact_update_request(*, commit):
-    if not _local_apk_request():
+_UPDATE_SOURCE = {"contact": "contacts", "calendar": "calendar"}
+
+
+def _device_update_request(source, *, commit):
+    if not _local_apk_request() or source not in _UPDATE_SOURCE:
         abort(404)
-    if not has_feature(g.user, "contacts"):
+    source = _UPDATE_SOURCE[source]
+    if not has_feature(g.user, source):
         abort(403)
     length = request.content_length
     if request.headers.get("Transfer-Encoding") or (length or 0) > MAX_PAYLOAD_BYTES:
@@ -273,7 +278,7 @@ def _contact_update_request(*, commit):
         submitted = request.get_json(silent=True)
         if commit and (type(submitted) is not dict or set(submitted) != {"review", "batch"}):
             abort(400)
-        batch = prepare_batch("contacts", submitted["batch"] if commit else submitted)
+        batch = prepare_batch(source, submitted["batch"] if commit else submitted)
         if len(batch.rows) != 1:
             abort(422)
     except (ValueError, TypeError, RecursionError):
@@ -283,36 +288,38 @@ def _contact_update_request(*, commit):
             session, key, batch), submitted["review"] if commit else None
 
 
-def _contact_update_response(**value):
+def _device_update_response(**value):
     response = jsonify(**value)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
-@bp.post("/contact-update-review")
+@bp.post("/<source>-update-review")
 @login_required
-def contact_update_review():
-    args, _ = _contact_update_request(commit=False)
+def device_update_review(source):
+    args, _ = _device_update_request(source, commit=False)
+    review = review_contact_update if source == "contact" else review_calendar_update
     try:
-        token, fields = review_contact_update(*args)
+        token, fields = review(*args)
     except PermissionError:
         abort(403)
     except (KeyError, ValueError):
         abort(409)
-    return _contact_update_response(review=token, fields=fields)
+    return _device_update_response(review=token, fields=fields)
 
 
-@bp.post("/contact-update-commit")
+@bp.post("/<source>-update-commit")
 @login_required
-def contact_update_commit():
-    args, token = _contact_update_request(commit=True)
+def device_update_commit(source):
+    args, token = _device_update_request(source, commit=True)
+    apply = apply_contact_update if source == "contact" else apply_calendar_update
     try:
-        fields = apply_contact_update(*args, token)
+        fields = apply(*args, token)
     except PermissionError:
         abort(403)
     except (KeyError, ValueError):
         abort(409)
     except OSError:
         abort(503)
-    return _contact_update_response(updated=1, fields=fields)
+    return _device_update_response(updated=1, fields=fields)

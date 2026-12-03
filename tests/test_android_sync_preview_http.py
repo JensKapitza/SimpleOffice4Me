@@ -413,6 +413,109 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
 
         return collections, path, report, client, {"Authorization": f"Basic {auth}"}
 
+    def _calendar_edit(self, body, token=None, *, headers=None):
+        route = "calendar-update-review" if token is None else "calendar-update-commit"
+        return self.mobile.post(PAGE + route, base_url=ORIGIN, headers=self.headers if headers is None else headers,
+                                json=body if token is None else {"batch": body, "review": token})
+
+    def test_calendar_single_edit_preserves_date_and_publishes_one_caldav_change(self):
+        collections, path, report, client, auth = self._dav_import_fixture()
+        first = payload([event(location="Old room")], office="own-phone")
+        self.assertEqual(200, self.commit_calendar(first, self.review("calendar", first).json["review"]).status_code)
+        item, = collections.events.events("owner", "own-phone")
+        before_ics = client.get(f'{path}{item["event_id"]}.ics', headers=auth)
+        self.assertIn(b"DTSTART;VALUE=DATE:20260329", before_ics.data)
+        self.assertIn(b"DTEND;VALUE=DATE:20260330", before_ics.data)
+        self.assertIn(b"LOCATION:Old room", before_ics.data)
+        _, before_token = report()
+        changed = payload([event(start="2026-03-30", end="2026-03-31", location="")], office="own-phone")
+        original = collections.events.path.read_bytes()
+        preview = self._calendar_edit(changed)
+        self.assertEqual(200, preview.status_code)
+        self.assertEqual(["end", "location", "start"], preview.json["fields"])
+        self.assertFalse(preview.headers.getlist("Set-Cookie"))
+        self.assertEqual(original, collections.events.path.read_bytes())
+        self.assertEqual(403, self._calendar_edit(changed, preview.json["review"], headers=APK).status_code)
+        wrong_token = self.review("calendar", changed).json["review"]
+        self.assertEqual(409, self._calendar_edit(changed, wrong_token).status_code)
+        self.assertEqual(409, self.commit_calendar(changed, preview.json["review"]).status_code)
+        self.assertEqual(original, collections.events.path.read_bytes())
+        confirmed = self._calendar_edit(changed, preview.json["review"])
+        self.assertEqual({"updated": 1, "fields": ["end", "location", "start"]}, confirmed.json)
+        written, = collections.events.events("owner", "own-phone")
+        for field in ("event_id", "title", "reason", "calendar_id", "owner", "created_at"):
+            self.assertEqual(item[field], written[field])
+        self.assertEqual(("2026-03-30", "2026-03-31", "", "UTC"),
+                         tuple(written[field] for field in ("start", "end", "location", "timezone")))
+        self.assertEqual(item["source"]["source_id"], written["source"]["source_id"])
+        self.assertEqual("in-sync", self._compare("calendar", changed).json["rows"][0]["state"])
+        urls, after_token = report(before_token)
+        self.assertEqual([f'{path}{item["event_id"]}.ics'], urls)
+        self.assertEqual(([], after_token), report(after_token))
+        ics = client.get(urls[0], headers=auth)
+        self.assertNotEqual(before_ics.headers["ETag"], ics.headers["ETag"])
+        self.assertIn(b"DTSTART;VALUE=DATE:20260330", ics.data)
+        self.assertIn(b"DTEND;VALUE=DATE:20260331", ics.data)
+        self.assertNotIn(b"LOCATION:", ics.data)
+        self.assertEqual(409, self._calendar_edit(changed, preview.json["review"]).status_code)
+        self.assertEqual(([], after_token), report(after_token))
+
+    def test_calendar_update_recovers_the_single_dav_publication_after_interruption(self):
+        from unittest.mock import patch
+
+        collections, path, report, client, auth = self._dav_import_fixture()
+        first = payload([event(start="2026-10-25T00:30:00Z", end="2026-10-25T01:30:00Z",
+                               all_day=False)], office="own-phone")
+        self.assertEqual(200, self.commit_calendar(first, self.review("calendar", first).json["review"]).status_code)
+        item, = collections.events.events("owner", "own-phone")
+        _, before = report()
+        changed = payload([event(start="2026-10-25T01:30:00Z", end="2026-10-25T02:30:00Z",
+                                 all_day=False)], office="own-phone")
+        token = self._calendar_edit(changed).json["review"]
+        with patch.object(CalendarCollections, "_append_sync_changes_locked", side_effect=OSError("test journal failure")):
+            self.assertEqual(503, self._calendar_edit(changed, token).status_code)
+        stored, = collections.events.events("owner", "own-phone")
+        self.assertEqual(item["event_id"], stored["event_id"])
+        self.assertEqual("2026-10-25T01:30:00Z", stored["start"])
+        self.assertIn("android_dav_pending", collections.events._read())
+        expected_path = f'{path}{item["event_id"]}.ics'
+        resources, after = report(before)
+        self.assertEqual([expected_path], resources)
+        self.assertEqual(([], after), report(after))
+        ics = client.get(expected_path, headers=auth)
+        self.assertIn(b"DTSTART:20261025T013000Z", ics.data)
+        self.assertIn(b"DTEND:20261025T023000Z", ics.data)
+        self.assertNotIn("android_dav_pending", collections.events._read())
+        self.assertEqual(409, self._calendar_edit(changed, token).status_code)
+        self.assertEqual(([], after), report(after))
+
+    def test_calendar_edit_fails_closed_for_other_destination_and_changed_target(self):
+        collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        collections.create("Handy-Kalender", "owner", calendar_id="own-phone")
+        collections.create("Foreign calendar", "foreign", calendar_id="foreign")
+        collections.update_sharing("foreign", {"owner": "edit"}, "foreign")
+        first = payload([event()], office="own-phone")
+        self.assertEqual(200, self.commit_calendar(first, self.review("calendar", first).json["review"]).status_code)
+        proposed = payload([event(title="New on Android")], office="own-phone")
+        review = self._calendar_edit(proposed)
+        self.assertEqual(200, review.status_code)
+        token = review.json["review"]
+        self.assertEqual(403, self._calendar_edit({**proposed, "office_scope": "foreign"}, token).status_code)
+        self.assertEqual(409, self._calendar_edit({**proposed, "office_scope": "default"}, token).status_code)
+        self.assertEqual(409, self._calendar_edit(payload([event(title="Unreviewed")], office="own-phone"), token).status_code)
+        item, = collections.events.events("owner", "own-phone")
+        collections.events.update(item["event_id"], item["title"], "New local reason", item["start"], item["end"],
+                                  "", "owner", "private", "", [], "own-phone")
+        prior = collections.events.path.read_bytes()
+        self.assertEqual(409, self._calendar_edit(proposed, token).status_code)
+        self.assertEqual(prior, collections.events.path.read_bytes())
+        token = self._calendar_edit(proposed).json["review"]
+        collections.events.set_participants(item["event_id"], [{"email": "fixture@example.test"}], "owner")
+        prior = collections.events.path.read_bytes()
+        self.assertEqual(409, self._calendar_edit(proposed, token).status_code)
+        self.assertEqual(409, self._calendar_edit(proposed).status_code)
+        self.assertEqual(prior, collections.events.path.read_bytes())
+
     def test_prior_caldav_token_receives_two_imported_events_exactly_once(self):
         collections, path, report, client, auth = self._dav_import_fixture()
         empty, before = report()
