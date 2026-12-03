@@ -23,8 +23,13 @@ def open_motion(page):
     # intentionally refuses any cookie change while checking authorization.
     page.goto(PAGE, wait_until="load")
     status = page.locator("[data-motion-status]")
-    expect(status).to_contain_text("Beschleunigung: verfügbar", timeout=20000)
-    expect(status).to_contain_text("Drehgeschwindigkeit:")
+    # The summary now counts all supported sensors. Verify the actual
+    # per-sensor controls, not wording that no longer describes the page.
+    for sensor in ("acceleration", "angular_speed"):
+        control = page.locator(f'[data-motion-kind="{sensor}"]')
+        availability = page.locator(f'[data-motion-availability="{sensor}"]')
+        expect(control).to_be_enabled(timeout=20000)
+        expect(availability).to_have_text("Verfügbar")
     return status
 
 
