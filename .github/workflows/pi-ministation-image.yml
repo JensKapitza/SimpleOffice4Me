@@ -33,7 +33,7 @@ jobs:
           bash -n build_image.sh
           bash -n unmount_image.sh
           bash test_unmount_image.sh
-          python3 -m unittest -v test_stage test_debian_source test_debian_event_storage test_wifi_capabilities test_image_wifi_packages
+          python3 -m unittest -v test_stage test_debian_source test_debian_event_storage test_wifi_capabilities test_image_wifi_packages test_prepare_wifi_client
           python3 portable_codec_fixture.py
       - name: Build image and exercise actual Debian ARM user space
         env:

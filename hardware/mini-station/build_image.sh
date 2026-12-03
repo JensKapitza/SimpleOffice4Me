@@ -98,6 +98,8 @@ test -f "$work/root/etc/debian_version" -a -x "$work/root/usr/bin/python3"
 
 if [[ $wifi_client == 1 ]]; then
   bash "$here/add_image_wifi_client.sh" "$work/root"
+  sudo install -D -m 0644 "$here/prepare_wifi_client.py" \
+    "$work/root/usr/lib/simpleoffice-scanstation/prepare_wifi_client.py"
 fi
 
 python3 "$here/stage_overlay.py" "$work/overlay" --image-profile "$profile"

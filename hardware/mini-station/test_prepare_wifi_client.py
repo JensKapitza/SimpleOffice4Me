@@ -1,0 +1,47 @@
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from prepare_wifi_client import render, write_new
+
+
+class WifiClientPreparationTest(unittest.TestCase):
+    def test_reference_psk_vector_and_literal_ssid(self):
+        rendered = render("IEEE", "password")  # Public reference vector, not a credential.
+        self.assertIn("psk=f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e\n", rendered)
+        self.assertNotIn("password", rendered)
+        hostile = 'K\" } =#'
+        self.assertIn("ssid=" + hostile.encode().hex(), render(hostile, "synthetic-only"))
+        self.assertNotIn(hostile, render(hostile, "synthetic-only"))
+        for ssid, phrase in (("x\n", "password"), ("ä" * 17, "password"), ("", "password"),
+                             ("test", "short"), ("test", "password\n"), ("test", "x" * 64)):
+            with self.subTest(ssid=ssid, length=len(phrase)), self.assertRaises(ValueError):
+                render(ssid, phrase)
+
+    def test_private_atomic_write_and_no_overwrite(self):
+        with TemporaryDirectory() as work:
+            folder = Path(work)
+            profile = folder / "test.conf"
+            payload = render("example", "synthetic-only")
+            write_new(profile, payload)
+            self.assertEqual(0o600, profile.stat().st_mode & 0o777)
+            self.assertEqual(payload, profile.read_text())
+            link = folder / "link"
+            link.symlink_to(profile)
+            for path in (profile, link):
+                with self.assertRaises(FileExistsError):
+                    write_new(path, "replacement")
+            self.assertEqual(payload, profile.read_text())
+            self.assertEqual({profile, link}, set(folder.iterdir()))
+
+    def test_cli_will_not_read_credentials_from_a_pipe(self):
+        script = Path(__file__).with_name("prepare_wifi_client.py").resolve()
+        with TemporaryDirectory() as work:
+            target = Path(work) / "test.conf"
+            result = subprocess.run([sys.executable, "-I", str(script), str(target)],
+                                    input="synthetic\npassword\n", capture_output=True, text=True, timeout=5)
+            self.assertEqual(2, result.returncode)
+            self.assertFalse(target.exists())
+            self.assertNotIn("password", result.stderr)

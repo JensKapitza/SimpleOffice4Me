@@ -341,3 +341,17 @@ Dieser Modus benötigt einen nativen ARM64-Buildrechner und schreibt
 GitHub-Job liegt es nach bestandenem Lauf als
 `trixie-ministation-wifi-client-test`. WLAN-Freigabe, Mesh und Klingelprofil
 auf dem Pi sind damit noch nicht eingerichtet.
+
+Das optionale Image enthält außerdem einen lokalen Assistenten für
+ein einzelnes WPA2-Personal-Profil. Der Assistent fragt die Passphrase
+versteckt ab und speichert nur den abgeleiteten Schlüssel. Auch diese
+Datei ist ein Zugangsschlüssel und bleibt lokal; nicht teilen, nicht in
+Git einchecken. Er überschreibt keine bestehende Datei.
+
+```sh
+python3 -I /usr/lib/simpleoffice-scanstation/prepare_wifi_client.py "$HOME/wlan-test.conf"
+```
+
+Der Befehl erzeugt nur die Datei. Er aktiviert keinen Dienst, ändert
+keine Netzkonfiguration und verbindet den Pi nicht. WPA3-only und
+eine automatische Einrichtung über das Web sind noch nicht angebunden.
