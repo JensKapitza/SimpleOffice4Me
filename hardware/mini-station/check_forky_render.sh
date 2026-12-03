@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# The X server, Plymouth daemon and terminal are private to the disposable container.
+set -euo pipefail
+test -n "$DISPLAY"
+work="$(mktemp -d)"
+daemon=
+cleanup() {
+  local rc=$?
+  if [[ -n "$daemon" ]]; then
+    timeout 2s plymouth quit >/dev/null 2>&1 || kill "$daemon" 2>/dev/null || true
+    wait "$daemon" 2>/dev/null || true
+  fi
+  if [[ $rc -ne 0 ]]; then
+    tail -n 100 "$work/plymouth.log" || true
+  fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+plymouthd --no-daemon --debug --debug-file="$work/plymouth.log" --mode=boot \
+  --tty="$(tty)" --kernel-command-line='splash plymouth.ignore-serial-consoles' &
+daemon=$!
+for _ in {1..20}; do
+  if timeout 1s plymouth --ping; then break; fi
+  sleep 0.1
+done
+timeout 3s plymouth show-splash
+# Wait for Plymouth's queued frame to be visible on the private X11 root window.
+sleep 1
+timeout 3s xwd -root -silent -out "$work/screen.xwd"
+convert "$work/screen.xwd" "$work/screen.png"
+python3 - "$work/screen.png" <<'PY'
+from pathlib import Path
+import sys
+from PIL import Image, ImageChops, ImageStat
+
+theme = Path("/usr/share/plymouth/themes/simpleoffice-forky/forky-boot.png")
+with Image.open(theme) as reference_file, Image.open(sys.argv[1]) as actual_file:
+    reference, actual = reference_file.convert("RGB"), actual_file.convert("RGB")
+    assert reference.size == actual.size == (800, 600), (reference.size, actual.size)
+    error = sum(ImageStat.Stat(ImageChops.difference(reference, actual)).sum)
+    black_error = sum(ImageStat.Stat(reference).sum)
+    # Reject black/empty, text fallback, and rendering unrelated to the theme.
+    assert black_error and error / black_error < 0.20, f"splash colour error ratio: {error / black_error:.3f}"
+print("Forky artwork rendered at 800x600 using Plymouth's X11 display")
+PY

@@ -120,6 +120,23 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  forky-render:
+    name: Render the Forky Plymouth theme on an isolated display
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build a disposable Plymouth rendering container
+        shell: bash
+        run: |
+          set -euo pipefail
+          git archive --format=tar HEAD:hardware/mini-station | docker build --platform linux/arm64 \
+            -f Dockerfile.forky-render-smoke -t simpleoffice-forky-render-smoke -
+      - name: Check that the selected theme actually paints the approved image
+        run: docker run --rm --tty --network none --cap-drop ALL --security-opt no-new-privileges simpleoffice-forky-render-smoke
+
   verify-artifact:
     name: Download and verify images
     needs: image
