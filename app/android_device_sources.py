@@ -217,6 +217,8 @@ def import_calendar_commit():
         abort(403)
     except (KeyError, ValueError):
         abort(409)
+    except OSError:
+        abort(503)
     response = jsonify(created=created, unchanged=len(batch.rows) - created)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"

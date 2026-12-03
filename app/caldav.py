@@ -926,6 +926,7 @@ def endpoint(path: str):
             token = (root.findtext(f"{{{DAV}}}sync-token") or "").strip()
             try: changes, new_token = store.sync_changes(calendar_id, actor, token)
             except ValueError: return Response(f'<d:error xmlns:d="{DAV}"><d:valid-sync-token/></d:error>', 403, {"Content-Type": "application/xml"})
+            except OSError: return Response("calendar sync temporarily unavailable", 503, {"Retry-After": "30"})
             items = []
             current = {e.get("caldav_resource") or e["event_id"] + ".ics": e for e in store.resource_events(calendar_id, actor)}
             for change in changes:

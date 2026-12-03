@@ -11,6 +11,8 @@ Importiert werden private Einzeltermine mit Titel, Start, Ende, Zeitzone und opt
 
 Dies ist **kein bidirektionaler Abgleich**. Verknüpfte SimpleOffice-Termine werden nicht überschrieben; Originale und Löschungen in Android bleiben unberührt. Importierte Termine werden vorerst nicht erneut über den separaten SimpleOffice-Export nach Android kopiert. Ein App-Neustart erhält die lokale Gerätekennung; auf ein anderes Gerät wird diese Kennung nicht übertragen.
 
+Neue Termine werden im normalen CalDAV-Sync-Journal erfasst. Bereits verbundene CalDAV-Clients sehen die neuen Termine beim nächsten Sync; nach einem vorübergehenden Schreibfehler wird der Journaleintrag beim nächsten Sync nachgetragen.
+
 Beim Verlassen der Seite wird eine offene Vorschau verworfen. Ein bereits gesendeter Import kann noch fertig werden. Wenn der Import nicht bestätigt wurde, prüfe zuerst den Zielkalender und öffne dann eine neue Vorschau. Der Server bindet die Vorschau an Sitzung, Quell- und Zielwahl sowie die geprüften Zeilen. Beim Import prüft die APK die Android-Daten erneut und der Server schreibt nur neue Einträge. Vorschau und Import laufen lokal innerhalb der APK.
 
 ## Prüfung

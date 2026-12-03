@@ -188,6 +188,87 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         self.assertEqual(data, store.path.read_bytes())
         self.assertEqual(409, self.review("calendar", {**body, "office_scope": "default"}).status_code)
 
+    def _dav_import_fixture(self):
+        import base64
+
+        collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        collections.create("Handy-Kalender", "owner", calendar_id="own-phone")
+        password = "synthetic-dav-test-password"
+        collections.activate("owner", password, "owner")
+        auth = base64.b64encode(f"owner:{password}".encode()).decode("ascii")
+        client = app.test_client()
+        path = "/caldav/calendars/owner/own-phone/"
+
+        def report(token=""):
+            from xml.etree import ElementTree
+
+            response = client.open(path, method="REPORT", headers={"Authorization": f"Basic {auth}"},
+                                   data=f'<d:sync-collection xmlns:d="DAV:"><d:sync-token>{token}</d:sync-token>'
+                                        '<d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>')
+            self.assertEqual(207, response.status_code)
+            parsed = ElementTree.fromstring(response.data)
+            return ([item.text for item in parsed.findall("{DAV:}response/{DAV:}href")],
+                    parsed.findtext("{DAV:}sync-token"))
+
+        return collections, path, report, client, {"Authorization": f"Basic {auth}"}
+
+    def test_prior_caldav_token_receives_two_imported_events_exactly_once(self):
+        collections, path, report, client, auth = self._dav_import_fixture()
+        empty, before = report()
+        self.assertEqual([], empty)
+        body = payload([event(id="event:1"), event(id="event:2", title="Second fixture")], office="own-phone")
+        preview = self.review("calendar", body)
+        self.assertEqual((0, 2), (preview.json["linked"], preview.json["new"]))
+        self.assertEqual(([], before), report(before))
+        confirmed = self.commit_calendar(body, preview.json["review"])
+        self.assertEqual({"created": 2, "unchanged": 0}, confirmed.json)
+        resources, after = report(before)
+        self.assertNotEqual(before, after)
+        entries = collections.events.events("owner", "own-phone")
+        self.assertEqual({f'{path}{row["event_id"]}.ics' for row in entries}, set(resources))
+        self.assertEqual(2, len(resources))
+        for resource in resources:
+            self.assertEqual(200, client.get(resource, headers=auth).status_code)
+        repeat = self.review("calendar", body)
+        self.assertEqual({"created": 0, "unchanged": 2}, self.commit_calendar(body, repeat.json["review"]).json)
+        self.assertEqual(([], after), report(after))
+        self.assertEqual(2, len(collections.events.events("owner", "own-phone")))
+
+    def test_caldav_recovers_a_partial_disk_write_without_duplicate_journal_revisions(self):
+        from unittest.mock import patch
+
+        from app.calendar_collections import ANDROID_DAV_PENDING
+        from app.document_store import atomic_json_write
+
+        for fail_at in ("metadata", "cleanup"):
+            with self.subTest(fail_at=fail_at):
+                # Isolate each storage-failure scenario in a distinct owned collection.
+                collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
+                name = f"recover-{fail_at}"
+                collections.create(name, "owner", calendar_id=name)
+                _, before = collections.sync_changes(name, "owner")
+                body = payload([event(id=fail_at)], office=name)
+                review = self.review("calendar", body)
+                def interrupted(path, data):
+                    target = collections.path if fail_at == "metadata" else collections.events.path
+                    if path == target:
+                        raise OSError("synthetic disk failure")
+                    return atomic_json_write(path, data)
+
+                with patch("app.calendar_collections.atomic_json_write", side_effect=interrupted):
+                    self.assertEqual(503, self.commit_calendar(body, review.json["review"]).status_code)
+                raw = collections.events._read()
+                self.assertIn(ANDROID_DAV_PENDING, raw)
+                entry, = collections.events.events("owner", name)
+                changes, after = collections.sync_changes(name, "owner", before)
+                self.assertEqual([f'{entry["event_id"]}.ics'], [change["resource"] for change in changes])
+                self.assertEqual(1, changes[0]["revision"])
+                self.assertNotIn(ANDROID_DAV_PENDING, collections.events._read())
+                self.assertEqual(([], after), collections.sync_changes(name, "owner", after))
+                fresh = self.review("calendar", body)
+                self.assertEqual({"created": 0, "unchanged": 1}, self.commit_calendar(body, fresh.json["review"]).json)
+                self.assertEqual(([], after), collections.sync_changes(name, "owner", after))
+
     def test_parallel_confirmations_can_commit_only_once(self):
         root = app.config["DOCUMENT_ROOT"]
         actor = "owner"
