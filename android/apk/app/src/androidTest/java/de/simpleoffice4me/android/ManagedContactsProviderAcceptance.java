@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.OperationCanceledException;
 import android.os.Bundle;
+import android.provider.ContactsContract;
 import android.provider.ContactsContract.Contacts;
 import android.provider.ContactsContract.RawContacts;
 import android.provider.ContactsContract.Settings;
@@ -124,6 +125,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         }
         verifyBulkResume(context, resolver, account, localId);
         verifyBirthdayClear(context, resolver, account, rawId, localId);
+        verifyPendingContact(context, resolver, account, localId);
         return localId;
     }
 
@@ -198,6 +200,45 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             require("1980-03-16".equals(providerBirthday(resolver, localId)),
                     "Managed export changed the unrelated birthday");
         }
+    }
+
+    private static void verifyPendingContact(Context context, ContentResolver resolver, Account account, long localId)
+            throws Exception {
+        String source = "provider-test-pending-contact";
+        JSONArray original = new JSONArray().put(new JSONObject().put("id", source)
+                .put("name", "Pending Fixture").put("birthday", "--04-15"));
+        require(AndroidManagedContacts.sync(context, AndroidManagedContacts.prepare(original), () -> true) == 1,
+                "Could not seed managed contact for pending change");
+        Uri sync = RawContacts.CONTENT_URI.buildUpon()
+                .appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true")
+                .appendQueryParameter(RawContacts.ACCOUNT_NAME, account.name)
+                .appendQueryParameter(RawContacts.ACCOUNT_TYPE, account.type).build();
+        String selection = RawContacts.SOURCE_ID + "=? AND " + RawContacts.ACCOUNT_NAME + "=? AND "
+                + RawContacts.ACCOUNT_TYPE + "=?";
+        String[] scope = {source, account.name, account.type};
+        long rawId;
+        try (Cursor rows = resolver.query(sync, new String[]{RawContacts._ID}, selection, scope, null)) {
+            require(rows != null && rows.moveToFirst(), "Managed pending fixture is missing");
+            rawId = rows.getLong(0);
+            require(!rows.moveToNext(), "Managed pending fixture is duplicated");
+        }
+        ContentValues update = new ContentValues();
+        update.put(RawContacts.DIRTY, 1);
+        require(resolver.update(sync, update, selection, scope) == 1, "Could not mark managed contact dirty");
+        var replacement = AndroidManagedContacts.prepare(new JSONArray().put(new JSONObject().put("id", source)
+                .put("name", "Office would overwrite").put("birthday", "")));
+        try {
+            AndroidManagedContacts.sync(context, replacement, () -> true);
+            throw new AssertionError("Export accepted dirty contact");
+        } catch (AndroidManagedContacts.PendingDeviceChanges expected) {
+            require("Pending Fixture".equals(displayName(resolver, rawId)), "Export overwrote dirty contact name");
+            require("--04-15".equals(providerBirthday(resolver, rawId)), "Export cleared dirty contact birthday");
+        }
+        try (Cursor rows = resolver.query(sync, new String[]{RawContacts.DIRTY}, selection, scope, null)) {
+            require(rows != null && rows.moveToFirst() && rows.getInt(0) == 1 && !rows.moveToNext(),
+                    "Export reset pending contact change");
+        }
+        require(LOCAL_NAME.equals(displayName(resolver, localId)), "Pending contact check modified unrelated account");
     }
 
     private static String providerBirthday(ContentResolver resolver, long rawId) {
