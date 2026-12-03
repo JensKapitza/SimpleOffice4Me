@@ -135,7 +135,13 @@ jobs:
           git archive --format=tar HEAD:hardware/mini-station | docker build --platform linux/arm64 \
             -f Dockerfile.forky-render-smoke -t simpleoffice-forky-render-smoke -
       - name: Check that the selected theme actually paints the approved image
-        run: docker run --rm --tty --network none --cap-drop ALL --security-opt no-new-privileges simpleoffice-forky-render-smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=simpleoffice-forky-render-check
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          timeout -k 5s 45s docker run --tty --name "$container" --network none --cap-drop ALL \
+            --security-opt no-new-privileges simpleoffice-forky-render-smoke
 
   verify-artifact:
     name: Download and verify images

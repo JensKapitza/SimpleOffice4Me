@@ -2,16 +2,22 @@
 # The X server, Plymouth daemon and terminal are private to the disposable container.
 set -euo pipefail
 test -n "$DISPLAY"
+echo "Private X11 display ready; starting Plymouth fixture"
 work="$(mktemp -d)"
 daemon=
 cleanup() {
   local rc=$?
-  if [[ -n "$daemon" ]]; then
-    timeout 2s plymouth quit >/dev/null 2>&1 || kill "$daemon" 2>/dev/null || true
-    wait "$daemon" 2>/dev/null || true
-  fi
   if [[ $rc -ne 0 ]]; then
     tail -n 100 "$work/plymouth.log" || true
+  fi
+  if [[ -n "$daemon" ]]; then
+    timeout -k 1s 2s plymouth quit >/dev/null 2>&1 || true
+    for _ in {1..10}; do
+      kill -0 "$daemon" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$daemon" 2>/dev/null || true
+    wait "$daemon" 2>/dev/null || true
   fi
   rm -rf -- "$work"
 }
@@ -19,15 +25,19 @@ trap cleanup EXIT
 plymouthd --no-daemon --debug --debug-file="$work/plymouth.log" --mode=boot \
   --tty="$(tty)" --kernel-command-line='splash plymouth.ignore-serial-consoles' &
 daemon=$!
-for _ in {1..20}; do
-  if timeout 1s plymouth --ping; then break; fi
+ready=0
+for _ in {1..16}; do
+  if timeout -k 1s 0.5s plymouth --ping; then ready=1; break; fi
   sleep 0.1
 done
-timeout 3s plymouth show-splash
+test "$ready" = 1
+echo "Plymouth daemon ready; requesting the theme"
+timeout -k 1s 3s plymouth show-splash
 # Wait for Plymouth's queued frame to be visible on the private X11 root window.
 sleep 1
-timeout 3s xwd -root -silent -out "$work/screen.xwd"
-convert "$work/screen.xwd" "$work/screen.png"
+timeout -k 1s 3s xwd -root -silent -out "$work/screen.xwd"
+timeout -k 1s 3s convert "$work/screen.xwd" "$work/screen.png"
+echo "Screen captured; checking the theme pixels"
 python3 - "$work/screen.png" <<'PY'
 from pathlib import Path
 import sys
