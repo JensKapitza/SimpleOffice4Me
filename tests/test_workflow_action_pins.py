@@ -43,12 +43,20 @@ class WorkflowActionPinTests(unittest.TestCase):
     def test_ci_build_helpers_use_shared_sha256_lock(self):
         root = Path(__file__).resolve().parents[1]
         lock_text = (root / "requirements-ci-tools.txt").read_text(encoding="utf-8")
-        self.assertIn("packaging==26.3", lock_text)
+        android_lock_text = (root / "requirements-ci-android-wheels.txt").read_text(encoding="utf-8")
+        self.assertIn("packaging==26.4", lock_text)
+        self.assertIn("packaging==26.4", android_lock_text)
         self.assertIn("defusedxml==0.7.1", lock_text)
+        packaging_hashes = {
+            "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+            "c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a",
+        }
+        android_lines = android_lock_text.splitlines()
+        packaging_entry = next(i for i, line in enumerate(android_lines) if line.startswith("packaging=="))
+        self.assertEqual(packaging_hashes, set(re.findall(r"--hash=sha256:([0-9a-f]{64})", "\n".join(android_lines[packaging_entry:packaging_entry + 3]))))
         self.assertEqual(
             {
-                "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
-                "94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79",
+                *packaging_hashes,
                 "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61",
                 "1bb3032db185915b62d7c6209c5a8792be6a32ab2fedacc84e01b52c51aa3e69",
             },
