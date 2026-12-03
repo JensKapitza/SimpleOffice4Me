@@ -3,16 +3,23 @@
 {% block body %}
 <main id="main-content" class="container py-4">
   <a href="{{ url_for('datalogger.index') }}">Zurück zum Datenlogger</a>
-  <h1 class="mt-2">Android-Bewegung messen</h1>
+  <h1 class="mt-2">Android-Sensoren messen</h1>
   <p>Eine Einzelmessung sehen und bei Bedarf in einem passenden Kanal speichern. Der Kanal nutzt die Speicherzeit. Es werden weder Standort noch Bewegungsverlauf erfasst.</p>
   <div data-android-motion aria-labelledby="motion-sensors">
     <h2 id="motion-sensors" class="h5">Sensoren</h2>
+    <p class="small text-secondary">Android zeigt, welche der unterstützten Sensoren dieses Gerät bereitstellt.</p>
     <input type="hidden" data-motion-csrf value="{{ csrf_token() }}">
     <p data-motion-status role="status" aria-live="polite">Die native Messung benötigt die Android-App.</p>
     <a href="{{ url_for('datalogger.android_motion') }}" data-motion-reconnect hidden>Messseite neu laden</a>
     <div class="d-flex flex-wrap gap-2 mb-3">
-      <button type="button" class="btn btn-outline-primary" data-motion-kind="acceleration" disabled>Beschleunigung (m/s², mit Schwerkraft)</button>
-      <button type="button" class="btn btn-outline-primary" data-motion-kind="angular_speed" disabled>Drehgeschwindigkeit (rad/s)</button>
+      {% for key, (label, unit, minimum, maximum) in observations.items() %}
+      <div>
+        <button type="button" class="btn btn-outline-primary" data-motion-kind="{{ key }}" data-unit="{{ unit }}"
+                data-minimum="{{ minimum }}" data-maximum="{{ maximum }}" aria-describedby="sensor-{{ key }}-available"
+                disabled>{{ label }} ({{ unit }})</button>
+        <small id="sensor-{{ key }}-available" class="d-block text-secondary" data-motion-availability="{{ key }}"></small>
+      </div>
+      {% endfor %}
     </div>
     {% if channels %}
     <form method="post" data-motion-save action="{{ url_for('datalogger.android_motion') }}">
@@ -27,7 +34,7 @@
       <button class="btn btn-primary" type="submit" disabled>Messwert speichern</button>
     </form>
     {% else %}
-    <p>Zum Speichern brauchst du einen bearbeitbaren Kanal mit der Einheit <strong>m/s²</strong> oder <strong>rad/s</strong>.</p>
+    <p>Zum Speichern brauchst du einen bearbeitbaren Kanal mit derselben Einheit wie der Sensor.</p>
     {% endif %}
   </div>
 </main>

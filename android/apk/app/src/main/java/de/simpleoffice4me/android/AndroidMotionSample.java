@@ -1,18 +1,47 @@
 package de.simpleoffice4me.android;
 
-/** Frozen scalar from a fresh 3-axis reading. No coordinates or raw trace. */
+/** Frozen scalar or vector magnitude from one fresh reading. No raw trace. */
 record AndroidMotionSample(Kind kind, double magnitude) {
-    enum Kind { ACCELERATION, ANGULAR_SPEED }
+    enum Kind {
+        ACCELERATION("acceleration", "m/s²", 0, 2000, true),
+        ANGULAR_SPEED("angular_speed", "rad/s", 0, 100, true),
+        LINEAR_ACCELERATION("linear_acceleration", "m/s²", 0, 2000, true),
+        GRAVITY("gravity", "m/s²", 0, 200, true),
+        MAGNETIC_FIELD("magnetic_field", "µT", 0, 100000, true),
+        LIGHT("light", "lx", 0, 1000000, false),
+        PRESSURE("pressure", "hPa", 0, 2000, false),
+        PROXIMITY("proximity", "cm", 0, 1000, false),
+        AMBIENT_TEMPERATURE("ambient_temperature", "°C", -100, 150, false),
+        HUMIDITY("humidity", "%", 0, 100, false);
 
-    static AndroidMotionSample from(Kind kind, float[] values, long startedAt, long eventAt, long now) {
-        if (kind == null || values == null || values.length < 3 || startedAt <= 0
-                || eventAt < startedAt || eventAt > now || now - eventAt > 750_000_000L) return null;
-        double x = values[0], y = values[1], z = values[2];
-        if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) return null;
-        double value = Math.hypot(Math.hypot(x, y), z);
-        double bound = kind == Kind.ACCELERATION ? 2000.0 : 100.0;
-        return value <= bound ? new AndroidMotionSample(kind, value) : null;
+        final String key;
+        final String unit;
+        final double minimum;
+        final double maximum;
+        final boolean vector;
+
+        Kind(String key, String unit, double minimum, double maximum, boolean vector) {
+            this.key = key;
+            this.unit = unit;
+            this.minimum = minimum;
+            this.maximum = maximum;
+            this.vector = vector;
+        }
+
+        static Kind byKey(String key) {
+            for (Kind kind : values()) if (kind.key.equals(key)) return kind;
+            return null;
+        }
     }
 
-    String unit() { return kind == Kind.ACCELERATION ? "m/s²" : "rad/s"; }
+    static AndroidMotionSample from(Kind kind, float[] values, long startedAt, long eventAt, long now) {
+        if (kind == null || values == null || values.length < (kind.vector ? 3 : 1)
+                || startedAt <= 0 || eventAt < startedAt || eventAt > now || now - eventAt > 750_000_000L) return null;
+        double value = kind.vector ? Math.hypot(Math.hypot(values[0], values[1]), values[2]) : values[0];
+        if (kind.vector && (!Float.isFinite(values[0]) || !Float.isFinite(values[1]) || !Float.isFinite(values[2]))) return null;
+        return Double.isFinite(value) && value >= kind.minimum && value <= kind.maximum
+                ? new AndroidMotionSample(kind, value) : null;
+    }
+
+    String unit() { return kind.unit; }
 }

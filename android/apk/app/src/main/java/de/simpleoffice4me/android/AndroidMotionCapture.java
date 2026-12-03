@@ -69,8 +69,18 @@ final class AndroidMotionCapture {
 
     private Sensor sensor(AndroidMotionSample.Kind kind) {
         if (sensors == null) return null;
-        return sensors.getDefaultSensor(kind == AndroidMotionSample.Kind.ACCELERATION
-                ? Sensor.TYPE_ACCELEROMETER : Sensor.TYPE_GYROSCOPE);
+        return sensors.getDefaultSensor(switch (kind) {
+            case ACCELERATION -> Sensor.TYPE_ACCELEROMETER;
+            case ANGULAR_SPEED -> Sensor.TYPE_GYROSCOPE;
+            case LINEAR_ACCELERATION -> Sensor.TYPE_LINEAR_ACCELERATION;
+            case GRAVITY -> Sensor.TYPE_GRAVITY;
+            case MAGNETIC_FIELD -> Sensor.TYPE_MAGNETIC_FIELD;
+            case LIGHT -> Sensor.TYPE_LIGHT;
+            case PRESSURE -> Sensor.TYPE_PRESSURE;
+            case PROXIMITY -> Sensor.TYPE_PROXIMITY;
+            case AMBIENT_TEMPERATURE -> Sensor.TYPE_AMBIENT_TEMPERATURE;
+            case HUMIDITY -> Sensor.TYPE_RELATIVE_HUMIDITY;
+        });
     }
 
     private void finish(Session own, Status status, AndroidMotionSample sample) {

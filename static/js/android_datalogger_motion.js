@@ -9,7 +9,10 @@
   const form = root.querySelector('[data-motion-save]');
   const channel = form?.elements.namedItem('channel_id');
   const save = form?.querySelector('button[type="submit"]');
-  const units = { acceleration: 'm/s²', angular_speed: 'rad/s' };
+  const definitions = new Map(buttons.map(b => [b.dataset.motionKind, {
+    unit: b.dataset.unit, minimum: Number(b.dataset.minimum), maximum: Number(b.dataset.maximum),
+  }]));
+  const labels = Array.from(root.querySelectorAll('[data-motion-availability]'));
   const reconnect = root.querySelector('[data-motion-reconnect]');
   const responseDeadlineMs = 9000;
   let binding, pending, preview, responseTimer;
@@ -25,7 +28,9 @@
     save.disabled = true;
   }
   function buttonsReady() {
-    for (const b of buttons) b.disabled = !binding?.available[b.dataset.motionKind] || Boolean(pending);
+    for (const b of buttons) b.disabled = !binding?.available.has(b.dataset.motionKind) || Boolean(pending);
+    for (const label of labels) label.textContent = !binding ? '' :
+      (binding.available.has(label.dataset.motionAvailability) ? 'Verfügbar' : 'Nicht verfügbar');
   }
   function finishPending() {
     window.clearTimeout(responseTimer);
@@ -41,7 +46,7 @@
     show(defaultText);
   }
   function updateSave() {
-    if (save) save.disabled = !preview || channel.selectedOptions[0]?.dataset.unit !== units[preview];
+    if (save) save.disabled = !preview || channel.selectedOptions[0]?.dataset.unit !== definitions.get(preview)?.unit;
   }
   for (const b of buttons) b.addEventListener('click', e => {
     if (!e.isTrusted || document.hidden || !binding || pending || b.disabled) return;
@@ -74,31 +79,34 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
   window.addEventListener('pagehide', clear);
   window.SimpleOfficeAndroidMotion = Object.freeze({
-    bind(token, nonce, acceleration, angularSpeed) {
+    bind(token, nonce, acceleration, angularSpeed, sensorKeys) {
       if (document.hidden) return;
       clear();
-      binding = {token, nonce, available: {acceleration, angular_speed: angularSpeed}};
+      const fallback = [acceleration && 'acceleration', angularSpeed && 'angular_speed'];
+      const available = new Set((Array.isArray(sensorKeys) ? sensorKeys : fallback).filter(k => definitions.has(k)));
+      binding = {token, nonce, available};
       buttonsReady();
-      const yes = (has) => has ? 'verfügbar' : 'nicht verfügbar';
-      show('Beschleunigung: ' + yes(acceleration) + '; Drehgeschwindigkeit: ' + yes(angularSpeed) + '.');
+      show(available.size ? available.size + ' Sensoren auf diesem Gerät verfügbar.'
+        : 'Keiner der unterstützten Sensoren ist auf diesem Gerät verfügbar.');
     },
     clear,
     result(nonce, kind, outcome, value) {
       if (!binding || binding.nonce !== nonce || kind !== pending || document.hidden) return;
       finishPending();
       buttonsReady();
-      if (outcome !== 'captured' || typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      const def = definitions.get(kind);
+      if (outcome !== 'captured' || !def || !Number.isFinite(value) || value < def.minimum || value > def.maximum) {
         show(outcome === 'blocked' ? 'Sitzung oder Berechtigung ist nicht mehr gültig.'
           : 'Kein frischer Messwert. Starte bei Bedarf eine neue Einzelmessung.');
         return;
       }
-      show(new Intl.NumberFormat('de-DE', {maximumFractionDigits: 4}).format(value) + ' ' + units[kind]
+      show(new Intl.NumberFormat('de-DE', {maximumFractionDigits: 4}).format(value) + ' ' + def.unit
           + ' · Noch nicht gespeichert.');
       if (form) {
         preview = kind;
         form.elements.namedItem('kind').value = kind;
         form.elements.namedItem('value').value = String(value);
-        for (const o of channel.options) if (o.value) o.disabled = o.dataset.unit !== units[kind];
+        for (const o of channel.options) if (o.value) o.disabled = o.dataset.unit !== def.unit;
         channel.disabled = false;
       }
     }

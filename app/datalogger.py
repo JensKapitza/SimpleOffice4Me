@@ -142,13 +142,16 @@ def android_motion():
             abort(403)
         except (TypeError, ValueError, OverflowError):
             abort(422, "Der Messwert oder die Kanaleinheit passt nicht.")
-        flash("Bewegungsmesswert gespeichert.")
+        flash("Bewegungsmesswert gespeichert." if kind in {"acceleration", "angular_speed"}
+              else "Sensormesswert gespeichert.")
         response = redirect(url_for("datalogger.channel", channel_id=channel_id), code=303)
     else:
-        units = {unit for unit, _ in MOTION_OBSERVATIONS.values()}
+        units = {unit for _, unit, _, _ in MOTION_OBSERVATIONS.values()}
         channels = [channel for channel in store.channels_for(actor, admin)
                     if channel["unit"] in units and store.can_edit(channel, actor, admin)]
-        response = make_response(render_template("datalogger/android_motion.html", channels=channels))
+        response = make_response(render_template(
+            "datalogger/android_motion.html", channels=channels, observations=MOTION_OBSERVATIONS,
+        ))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"

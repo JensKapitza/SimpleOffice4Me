@@ -51,6 +51,7 @@ class AndroidMotionBrowserTest(PublicHttpTestCase):
         store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
         motion = store.create_channel("Bewegung", "owner", unit="m/s²")
         turn = store.create_channel("Drehung", "owner", unit="rad/s")
+        light = store.create_channel("Licht", "owner", unit="lx")
         cookie_name = app.config["SESSION_COOKIE_NAME"]
         cookie = self.client.get_cookie(cookie_name)
         self.assertIsNotNone(cookie)
@@ -73,11 +74,33 @@ class AndroidMotionBrowserTest(PublicHttpTestCase):
                     self._exercise_timeout(page, origin, store, motion)
                     page = context.new_page()
                     self._exercise(page, origin, store, motion, turn)
+                    self._exercise_light(context.new_page(), origin, store, light)
                 finally:
                     browser.close()
         finally:
             server.shutdown()
             thread.join(5)
+
+    def _exercise_light(self, page, origin, store, light):
+        from playwright.sync_api import expect
+
+        page.add_init_script("""
+            window.SimpleOfficeAndroid = {requestMotion(token, nonce, kind) {
+                window.SimpleOfficeAndroidMotion.result(nonce, kind, 'captured', 85.5);
+                return 'pending';
+            }};
+        """)
+        page.goto(origin + "/datalogger/android-motion")
+        page.evaluate("SimpleOfficeAndroidMotion.bind('fixture', 'device', false, false, ['light', 'unsupported'])")
+        expect(page.locator('[data-motion-kind="pressure"]')).to_be_disabled()
+        expect(page.locator('[data-motion-availability="pressure"]')).to_have_text("Nicht verfügbar")
+        page.locator('[data-motion-kind="light"]').click()
+        expect(page.locator("[data-motion-status]")).to_contain_text("85,5 lx")
+        self.assertEqual([], store.samples(light))
+        page.locator("#motion-channel").select_option(light)
+        page.locator("[data-motion-save] button").click()
+        page.wait_for_url(f"**/datalogger/channels/{light}")
+        self.assertEqual([85.5], [sample["value"] for sample in store.samples(light)])
 
     def _exercise_timeout(self, page, origin, store, motion):
         from playwright.sync_api import expect

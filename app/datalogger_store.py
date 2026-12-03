@@ -39,8 +39,17 @@ def utc_now() -> str:
 
 
 MOTION_OBSERVATIONS = {
-    "acceleration": ("m/s²", 2000.0),
-    "angular_speed": ("rad/s", 100.0),
+    # Label, channel unit, inclusive lower/upper acceptance bounds.
+    "acceleration": ("Beschleunigung mit Schwerkraft", "m/s²", 0, 2000),
+    "angular_speed": ("Drehgeschwindigkeit", "rad/s", 0, 100),
+    "linear_acceleration": ("Beschleunigung ohne Schwerkraft", "m/s²", 0, 2000),
+    "gravity": ("Schwerkraft", "m/s²", 0, 200),
+    "magnetic_field": ("Magnetfeldstärke", "µT", 0, 100000),
+    "light": ("Umgebungslicht", "lx", 0, 1000000),
+    "pressure": ("Luftdruck", "hPa", 0, 2000),
+    "proximity": ("Näherung", "cm", 0, 1000),
+    "ambient_temperature": ("Umgebungstemperatur", "°C", -100, 150),
+    "humidity": ("Relative Luftfeuchte", "%", 0, 100),
 }
 
 
@@ -334,10 +343,10 @@ class DataLoggerStore:
     def add_motion_observation(self, channel_id, kind, value, actor, *, admin=False):
         """Record a deliberately submitted observation, not an attested device measurement."""
         if kind not in MOTION_OBSERVATIONS:
-            raise ValueError("Unbekannter Bewegungssensor.")
-        unit, bound = MOTION_OBSERVATIONS[kind]
+            raise ValueError("Unbekannter Android-Sensor.")
+        _, unit, minimum, maximum = MOTION_OBSERVATIONS[kind]
         number = float(value)
-        if not math.isfinite(number) or not 0 <= number <= bound:
+        if not math.isfinite(number) or not minimum <= number <= maximum:
             raise ValueError("Ungültiger Messwert.")
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")

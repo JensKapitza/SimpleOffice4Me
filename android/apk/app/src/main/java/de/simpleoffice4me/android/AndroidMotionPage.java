@@ -42,19 +42,20 @@ final class AndroidMotionPage {
         clear();
         view = web;
         nonce = UUID.randomUUID().toString();
+        var available = new org.json.JSONArray();
+        for (AndroidMotionSample.Kind kind : AndroidMotionSample.Kind.values()) {
+            if (capture.available(kind)) available.put(kind.key);
+        }
         script("window.SimpleOfficeAndroidMotion?.bind(" + JSONObject.quote(bridgeToken)
                 + "," + JSONObject.quote(nonce)
                 + "," + capture.available(AndroidMotionSample.Kind.ACCELERATION)
-                + "," + capture.available(AndroidMotionSample.Kind.ANGULAR_SPEED) + ");");
+                + "," + capture.available(AndroidMotionSample.Kind.ANGULAR_SPEED)
+                + "," + available + ");");
     }
 
     void requested(String selectedNonce, String key, String csrf) {
         if (!current(selectedNonce) || !AndroidDeviceSourcePreview.isCsrf(csrf)) return;
-        AndroidMotionSample.Kind kind = switch (key == null ? "" : key) {
-            case "acceleration" -> AndroidMotionSample.Kind.ACCELERATION;
-            case "angular_speed" -> AndroidMotionSample.Kind.ANGULAR_SPEED;
-            default -> null;
-        };
+        AndroidMotionSample.Kind kind = AndroidMotionSample.Kind.byKey(key);
         if (kind == null || active != null) return;
         String cookie = CookieManager.getInstance().getCookie(URL);
         if (cookie == null || cookie.isEmpty()) {

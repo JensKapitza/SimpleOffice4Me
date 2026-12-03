@@ -336,6 +336,25 @@ class DataLoggerWebTest(unittest.TestCase):
         self.assertEqual("manual", saved["source_kind"])
         self.assertEqual({"observation": "acceleration"}, saved["metadata"])
 
+    def test_android_environment_observations_use_their_own_bounds_and_channel_units(self):
+        store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
+        temp = store.create_channel("Umgebung", "owner", unit="°C", readers=["reader"])
+        light = store.create_channel("Beleuchtung", "owner", unit="lx")
+        url = "/datalogger/android-motion"
+        html = BeautifulSoup(self.owner.get(url).data, "html.parser")
+        self.assertEqual("°C", html.select_one('[data-motion-kind="ambient_temperature"]')["data-unit"])
+        self.assertEqual("lx", html.select_one('[data-motion-kind="light"]')["data-unit"])
+        body = {"channel_id": temp, "kind": "ambient_temperature", "value": "-4.5"}
+        self.assertEqual(403, self.reader.post(url, data=body).status_code)
+        self.assertEqual(422, self.owner.post(url, data={**body, "channel_id": light}).status_code)
+        for value in ("-101", "151", "nan"):
+            self.assertEqual(422, self.owner.post(url, data={**body, "value": value}).status_code)
+        self.assertEqual([], store.samples(temp))
+        self.assertEqual(303, self.owner.post(url, data=body).status_code)
+        saved, = store.samples(temp)
+        self.assertEqual(-4.5, saved["value"])
+        self.assertEqual({"observation": "ambient_temperature"}, saved["metadata"])
+
     def test_android_motion_save_uses_existing_csrf_and_current_unit(self):
         store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
         motion = store.create_channel("Drehung", "owner", unit="rad/s", editors=["reader"])
