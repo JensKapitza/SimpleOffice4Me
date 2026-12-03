@@ -719,14 +719,16 @@ public class MainActivity extends Activity {
                 + "if(result!=='pending')state.textContent=en?'The device preview is not available.':'Die Gerätevorschau ist nicht verfügbar.';"
                 + "});});"
                 + "deviceSources.querySelectorAll('[data-managed-source]').forEach(button=>{"
-                + "button.disabled=false;button.addEventListener('click',event=>{if(!event.isTrusted)return;"
                 + "const kind=button.dataset.managedSource;"
+                + "button.disabled=kind==='calendar';button.addEventListener('click',event=>{if(!event.isTrusted)return;"
                 + "const ids=kind==='calendar'?Array.from(deviceSources.querySelectorAll('[data-managed-calendar]:checked'),item=>({id:item.value,name:item.dataset.calendarLabel||item.value})):[];"
                 + "const csrf=document.querySelector('meta[name=csrf-token]')?.content||'';"
+                + "if(kind==='calendar'&&(ids.length===0||ids.length>"
+                + AndroidManagedCalendarSelection.MAX_CALENDARS + "))return;"
                 + "if(window.SimpleOfficeAndroid.syncManagedSource(bridgeToken,kind,csrf,JSON.stringify(ids))!=='pending')"
                 + "{const target=deviceSources.querySelector('[data-managed-sync-status]');"
                 + "if(target)target.textContent=en?'Android sync is not available.':'Android-Abgleich ist nicht verfügbar.';}"
-                + "});});}";
+                + "});});window.dispatchEvent(new Event('simpleoffice:device-sync-ready'));}";
     }
 
     private void showManagedSyncStatus(String text) {

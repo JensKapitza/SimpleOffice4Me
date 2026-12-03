@@ -74,3 +74,27 @@ class MotionTargetSelectionTest(unittest.TestCase):
         self.assertNotIn("synthetic-resource", output.getvalue())
         external.header_value.assert_not_called()
         page.remove_listener.assert_called_once_with("response", page.on.call_args.args[1])
+
+    def test_motion_diagnostics_separate_navigation_and_capture(self):
+        from unittest.mock import Mock
+        from tools.android_motion_acceptance import ORIGIN, cookie_response_counts
+
+        page = Mock()
+        marker = "synthetic-cookie-must-not-appear"
+        cookie = Mock(url=ORIGIN + "/private-synthetic-id")
+        cookie.request.resource_type = "document"
+        cookie.header_value.return_value = marker
+        plain = Mock(url=ORIGIN + "/another-private-id")
+        plain.header_value.return_value = None
+        external = Mock(url="https://external.test/example")
+        stage = "second_navigation"
+        counts = {}
+        with cookie_response_counts(page, counts, lambda: stage):
+            observe = page.on.call_args.args[1]
+            observe(external)
+            observe(cookie)
+            stage = "first_capture"
+            observe(plain)
+        self.assertEqual(counts, {"second_navigation": {"document": 1}})
+        external.header_value.assert_not_called()
+        page.remove_listener.assert_called_once_with("response", observe)

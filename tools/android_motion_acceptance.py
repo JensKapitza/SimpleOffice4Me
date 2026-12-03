@@ -7,15 +7,14 @@ import math
 import re
 import subprocess
 import time
-from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 
 from tools.android_emulator_smoke import _adb
+from tools.android_motion_fixture_http import MotionFixture, webview_cookies
 from tools.android_nfc_fallback_acceptance import APP, ORIGIN, webview_port
 
 PAGE = ORIGIN + "/datalogger/android-motion"
-IDENTIFIER = re.compile(r"/datalogger/channels/([a-f0-9-]{36})\Z")
 
 
 def open_motion(page):
@@ -27,6 +26,33 @@ def open_motion(page):
     expect(status).to_contain_text("Beschleunigung: verfügbar", timeout=20000)
     expect(status).to_contain_text("Drehgeschwindigkeit:")
     return status
+
+
+@contextmanager
+def cookie_response_counts(page, phases, phase):
+    """Record only bounded, fixed WebView resource categories; never header values."""
+    allowed = {"document", "stylesheet", "script", "image", "font", "fetch", "xhr"}
+    pending = []
+
+    def observe(response):
+        if response.url.startswith(ORIGIN + "/") and len(pending) < 96:
+            pending.append((phase(), response))
+
+    page.on("response", observe)
+    try:
+        yield
+    finally:
+        page.remove_listener("response", observe)
+        for stage, response in pending:
+            try:
+                if response.header_value("set-cookie") is None:
+                    continue
+                kind = response.request.resource_type
+                counts = phases.setdefault(stage, {})
+                kind = kind if kind in allowed else "other"
+                counts[kind] = counts.get(kind, 0) + 1
+            except PlaywrightError:
+                continue
 
 
 def capture(page, status):
@@ -62,28 +88,25 @@ def capture(page, status):
     return magnitude
 
 
-def fixture(page):
-    location = page.evaluate("""async () => {
-        const csrf = document.querySelector('[data-motion-csrf]').value;
-        const response = await fetch('/datalogger/channels', {
-            method: 'POST', headers: {'X-CSRF-Token': csrf},
-            body: new URLSearchParams({name:'Synthetic motion acceptance', unit:'m/s²'}),
-        });
-        return response.ok ? response.url : '';
-    }""")
-    path = urlsplit(location).path
-    match = IDENTIFIER.fullmatch(path)
-    assert match, "Channel setup did not return a canonical channel location"
-    return match[1]
+@contextmanager
+def motion_fixture(serial):
+    # This is separate from the CDP tunnel. Synthetic setup/read requests
+    # never apply their Set-Cookie responses to the active WebView.
+    port = int(_adb("forward", "tcp:0", "tcp:8765", serial=serial, timeout=5).strip())
+    try:
+        yield MotionFixture(port)
+    finally:
+        _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
 
 
-def samples(page, channel):
-    rows = page.evaluate("""async channel => {
-        const r = await fetch('/datalogger/channels/' + channel + '/data.json', {cache:'no-store'});
-        return r.ok ? (await r.json()).samples : null;
-    }""", channel)
-    assert isinstance(rows, list), "Could not read the synthetic motion channel"
-    return rows
+def fixture(page, lab):
+    cookies = webview_cookies(page, "/datalogger/channels")
+    csrf = page.locator("[data-motion-csrf]").input_value()
+    return lab.create_channel(cookies, csrf)
+
+
+def samples(page, lab, channel):
+    return lab.samples(webview_cookies(page, f"/datalogger/channels/{channel}/data.json"), channel)
 
 
 def navigation_is_resumed(activity_dump):
@@ -116,16 +139,26 @@ def launch(serial):
     raise AssertionError("Android did not resume SimpleOffice NavigationActivity after launcher intent")
 
 
-def verify_pause(page, serial):
+def verify_pause(page, lab, serial):
     assert page.url.startswith(ORIGIN + "/"), "Test was not attached to the bundled WebView"
-    open_motion(page)
-    channel = fixture(page)
-    status = open_motion(page)
+    phase = "first_navigation"
+    cookie_counts = {}
+    try:
+        with cookie_response_counts(page, cookie_counts, lambda: phase):
+            open_motion(page)
+            phase = "channel_setup"
+            channel = fixture(page, lab)
+            phase = "second_navigation"
+            status = open_motion(page)
+            phase = "first_capture"
+            capture(page, status)
+    except (AssertionError, PlaywrightError):
+        print("Android motion: WebView Set-Cookie counts by phase:", cookie_counts, flush=True)
+        raise
     save = page.locator('[data-motion-save] button[type="submit"]')
-    capture(page, status)
     page.locator("#motion-channel").select_option(channel)
     expect(save).to_be_enabled()
-    assert samples(page, channel) == [], "Sensor preview already changed persistent data"
+    assert samples(page, lab, channel) == [], "Sensor preview already changed persistent data"
     _adb("shell", "input", "keyevent", "KEYCODE_HOME", serial=serial)
     expect(save).to_be_disabled(timeout=15000)
     expect(page.locator('[data-motion-save] [name="value"]')).to_have_value("")
@@ -133,24 +166,28 @@ def verify_pause(page, serial):
     return channel
 
 
-def verify_save(page, channel):
+def verify_save(page, lab, channel):
     status = open_motion(page)
-    assert samples(page, channel) == [], "Background cancellation wrote a sample"
+    assert samples(page, lab, channel) == [], "Background cancellation wrote a sample"
     magnitude = capture(page, status)
     save = page.locator('[data-motion-save] button[type="submit"]')
     page.locator("#motion-channel").select_option(channel)
-    assert samples(page, channel) == [], "A second preview wrote an unexpected sample"
+    assert samples(page, lab, channel) == [], "A second preview wrote an unexpected sample"
     with page.expect_response(lambda r: r.url == PAGE and r.request.method == "POST") as submitted:
         save.click()
     assert submitted.value.status == 303, "The explicit Save did not complete"
-    page.wait_for_url(f"{ORIGIN}/datalogger/channels/{channel}")
-    page.reload(wait_until="domcontentloaded")
-    verify_saved_sample(page, channel, magnitude)
+    # The save sets a flash in Flask's signed session; the ordinary redirect
+    # consumes it and may set the session cookie again. Complete that real
+    # navigation before starting another capture. A competing reload can
+    # otherwise advance the cookie while the native guard checks it.
+    page.wait_for_url(f"{ORIGIN}/datalogger/channels/{channel}", wait_until="load")
+    expect(page.get_by_text("Bewegungsmesswert gespeichert.", exact=True)).to_be_visible()
+    verify_saved_sample(page, lab, channel, magnitude)
     return magnitude
 
 
-def verify_saved_sample(page, channel, magnitude):
-    row, = samples(page, channel)
+def verify_saved_sample(page, lab, channel, magnitude):
+    row, = samples(page, lab, channel)
     assert row["value"] == magnitude and row["source_kind"] == "manual", "Wrong saved observation"
     assert row["metadata"] == {"observation": "acceleration"}, "Unexpected stored motion metadata"
 
@@ -163,23 +200,24 @@ def main():
         cli.error("This test accepts disposable Android emulator serials only")
     if _adb("shell", "getprop", "ro.hardware", serial=serial).strip() not in {"ranchu", "goldfish"}:
         cli.error("Android hardware is not an emulator")
-    with android_page(serial) as page:
-        channel = verify_pause(page, serial)
-    launch(serial)
-    with android_page(serial) as page:
-        magnitude = verify_save(page, channel)
-        status = open_motion(page)
-        capture(page, status)
-        page.locator("#motion-channel").select_option(channel)
-        expect(page.locator('[data-motion-save] button[type="submit"]')).to_be_enabled()
-        verify_saved_sample(page, channel, magnitude)
-    _adb("shell", "am", "force-stop", APP, serial=serial)
-    launch(serial)
-    with android_page(serial) as page:
-        open_motion(page)
-        expect(page.locator('[data-motion-save] button[type="submit"]')).to_be_disabled()
-        expect(page.locator('[data-motion-save] [name="value"]')).to_have_value("")
-        verify_saved_sample(page, channel, magnitude)
+    with motion_fixture(serial) as lab:
+        with android_page(serial) as page:
+            channel = verify_pause(page, lab, serial)
+        launch(serial)
+        with android_page(serial) as page:
+            magnitude = verify_save(page, lab, channel)
+            status = open_motion(page)
+            capture(page, status)
+            page.locator("#motion-channel").select_option(channel)
+            expect(page.locator('[data-motion-save] button[type="submit"]')).to_be_enabled()
+            verify_saved_sample(page, lab, channel, magnitude)
+        _adb("shell", "am", "force-stop", APP, serial=serial)
+        launch(serial)
+        with android_page(serial) as page:
+            open_motion(page)
+            expect(page.locator('[data-motion-save] button[type="submit"]')).to_be_disabled()
+            expect(page.locator('[data-motion-save] [name="value"]')).to_have_value("")
+            verify_saved_sample(page, lab, channel, magnitude)
     print("Android motion: cold restart keeps exactly one committed sample and discards the unsaved preview", flush=True)
     print("simpleoffice_android_motion_native=pass", flush=True)
 

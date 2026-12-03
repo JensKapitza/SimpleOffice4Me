@@ -6,13 +6,14 @@ import java.util.List;
 
 /** Captures the exact calendar ids and visible labels approved in the Android sync dialog. */
 final class AndroidManagedCalendarSelection {
+    static final int MAX_CALENDARS = 8;
     static final int MAX_JSON_CHARS = 8192;
     record Item(String id, String name) {}
 
     private AndroidManagedCalendarSelection() {}
 
     static List<Item> validate(List<Item> submitted) {
-        if (submitted.size() > 8) throw new IllegalArgumentException("Select at most eight calendars");
+        if (submitted.size() > MAX_CALENDARS) throw new IllegalArgumentException("Select at most eight calendars");
         List<Item> selected = new ArrayList<>();
         for (Item item : submitted) {
             if (item == null || item.id() == null || item.name() == null)
