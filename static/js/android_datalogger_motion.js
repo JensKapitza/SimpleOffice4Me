@@ -206,6 +206,10 @@
     if (series !== run) return;
     seriesStatus.textContent = 'Dauermessung läuft. Gespeichert: ' + run.count + '.';
     show(formatted(value, definitions.get(run.kind).unit) + ' · Gespeichert.');
+    scheduleTick(run);
+  }
+
+  function scheduleTick(run) {
     run.timer = window.setTimeout(() => tick(run), Math.max(0, run.ms - (performance.now() - run.started)));
   }
 
@@ -255,6 +259,14 @@
       updateControls();
       if (run && series !== run) return;
       const def = definitions.get(kind);
+      if (outcome === 'waiting_change') {
+        show('Kein neuer Messwert. Android hat nur den letzten bekannten Zustand gemeldet.');
+        if (run) {
+          seriesStatus.textContent = 'Warte auf Änderung. Gespeichert: ' + run.count + '.';
+          scheduleTick(run);
+        }
+        return;
+      }
       if (outcome !== 'captured' || !def || !Number.isFinite(value) || value < def.minimum || value > def.maximum) {
         stopSeries('Gestoppt: Kein frischer Messwert.');
         show(outcome === 'blocked' ? 'Sitzung oder Berechtigung ist nicht mehr gültig.'

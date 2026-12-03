@@ -35,8 +35,16 @@ record AndroidMotionSample(Kind kind, double magnitude) {
     }
 
     static AndroidMotionSample from(Kind kind, float[] values, long startedAt, long eventAt, long now) {
-        if (kind == null || values == null || values.length < (kind.vector ? 3 : 1)
-                || startedAt <= 0 || eventAt < startedAt || eventAt > now || now - eventAt > 750_000_000L) return null;
+        if (startedAt <= 0 || eventAt < startedAt || eventAt > now || now - eventAt > 750_000_000L) return null;
+        return boundedReading(kind, values);
+    }
+
+    static boolean isCachedState(boolean onChange, Kind kind, float[] values, long startedAt, long eventAt) {
+        return onChange && eventAt > 0 && eventAt < startedAt && boundedReading(kind, values) != null;
+    }
+
+    private static AndroidMotionSample boundedReading(Kind kind, float[] values) {
+        if (kind == null || values == null || values.length < (kind.vector ? 3 : 1)) return null;
         double value = kind.vector ? Math.hypot(Math.hypot(values[0], values[1]), values[2]) : values[0];
         if (kind.vector && (!Float.isFinite(values[0]) || !Float.isFinite(values[1]) || !Float.isFinite(values[2]))) return null;
         return Double.isFinite(value) && value >= kind.minimum && value <= kind.maximum

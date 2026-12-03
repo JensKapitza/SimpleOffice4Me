@@ -3,6 +3,8 @@ package de.simpleoffice4me.android;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNull;
 import static de.simpleoffice4me.android.AndroidMotionSample.Kind.*;
 
@@ -35,6 +37,17 @@ public final class AndroidMotionSampleTest {
         assertNull(AndroidMotionSample.from(PRESSURE, new float[]{1000}, 1, 2, 800_000_000L));
         assertNull(AndroidMotionSample.Kind.byKey("unknown"));
         assertEquals(LINEAR_ACCELERATION, AndroidMotionSample.Kind.byKey("linear_acceleration"));
+    }
+
+    @Test
+    public void onlyValidOldOnChangeStateCanExplainWaiting() {
+        float[] light = {123};
+        assertTrue(AndroidMotionSample.isCachedState(true, LIGHT, light, 20, 10));
+        assertNull(AndroidMotionSample.from(LIGHT, light, 20, 10, 25));
+        assertFalse(AndroidMotionSample.isCachedState(false, LIGHT, light, 20, 10));
+        assertFalse(AndroidMotionSample.isCachedState(true, LIGHT, light, 20, 20));
+        assertFalse(AndroidMotionSample.isCachedState(true, LIGHT, light, 20, 0));
+        assertFalse(AndroidMotionSample.isCachedState(true, LIGHT, new float[]{Float.NaN}, 20, 10));
     }
 
     private static AndroidMotionSample sample(AndroidMotionSample.Kind kind, float value) {

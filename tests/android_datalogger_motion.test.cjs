@@ -141,3 +141,29 @@ test('permission failure stops series without retry; leaving page blocks stale s
   await f.advance(60_000);
   assert.equal(f.sent.length, 2);
 });
+
+test('cached on-change state neither saves fake samples nor stops an otherwise authorized series', async () => {
+  const f = fixture();
+  f.button.fire('click');
+  await f.element('[data-motion-create]').fire('click');
+  f.delayReading();
+  f.element('[data-motion-run]').fire('click');
+  const native = f.window.SimpleOfficeAndroidMotion;
+  for (let i = 0; i < 3; i++) {
+    await f.advance(3000);
+    native.result('nonce', 'light', 'waiting_change', 42);
+    assert.equal(f.sent.length, 1, 'cached value must not be written');
+    assert.match(f.element('[data-motion-series-status]').textContent, /Warte auf Änderung.*0/);
+    await f.advance(2000);
+  }
+  native.result('nonce', 'light', 'captured', 44);
+  await f.drain();
+  assert.equal(f.sent.length, 2);
+  assert.equal(f.sent[1].fields.value, '44');
+  await f.advance(5000);
+  native.result('nonce', 'light', 'timeout', null);
+  const attempts = f.requests.length;
+  await f.advance(60000);
+  assert.equal(f.requests.length, attempts, 'a real timeout still stops the series');
+  assert.match(f.element('[data-motion-series-status]').textContent, /Gestoppt/);
+});
