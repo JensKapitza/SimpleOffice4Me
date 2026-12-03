@@ -1,5 +1,8 @@
 """Authorize the native APK's local, read-only device-source overview."""
 
+import hashlib
+import time
+
 from flask import Blueprint, abort, current_app, g, jsonify, make_response, render_template, request
 
 from .access_control import has_feature
@@ -10,6 +13,10 @@ from .android_managed_snapshot import (
     calendar_picker_choices, contact_page, contact_rows, principal_id,
 )
 from .google_drive_admin import ANDROID_USER_AGENT_TOKEN
+from .android_sync_calendar_import import apply_new_calendar_events
+from .android_sync_review import MAX_PAYLOAD_BYTES, issue_review, prepare_batch
+from .android_sync_targets import inspect_target, owned_calendar_import_targets
+from .security_controls import csrf_token
 
 bp = Blueprint("android_device_sources", __name__, url_prefix="/android/device-sources")
 SOURCES = ("calendar", "contacts")
@@ -23,6 +30,8 @@ def _local_apk_request() -> bool:
         and not request.headers.get("X-Forwarded-For")
         and not request.headers.get("X-Forwarded-Host")
         and not request.headers.get("X-Forwarded-Proto")
+        and not request.headers.get("X-Forwarded-Prefix")
+        and not request.headers.get("X-Real-IP")
         and ANDROID_USER_AGENT_TOKEN in request.user_agent.string
     )
 
@@ -114,4 +123,101 @@ def managed_snapshot(source):
         abort(422)
     response = jsonify(result)
     response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@bp.post("/import-targets/calendar")
+@login_required
+def calendar_import_targets():
+    """Native chooser: metadata only, for the current authenticated owner."""
+    if not _local_apk_request():
+        abort(404)
+    if not has_feature(g.user, "calendar"):
+        abort(403)
+    if (request.content_length or 0) != 0 or request.headers.get("Transfer-Encoding"):
+        abort(400)
+    try:
+        targets = owned_calendar_import_targets(current_app.config["DOCUMENT_ROOT"], str(g.user["username"]))
+    except OverflowError:
+        abort(413)
+    except ValueError:
+        abort(409)
+    response = jsonify(calendars=targets)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@bp.post("/import-review/<source>")
+@login_required
+def import_review(source):
+    """Preview a bounded foreground import, without returning or saving record data."""
+    if not _local_apk_request() or source not in SOURCES:
+        abort(404)
+    if not has_feature(g.user, source):
+        abort(403)
+    length = request.content_length
+    if request.headers.get("Transfer-Encoding") or (length or 0) > MAX_PAYLOAD_BYTES:
+        abort(413)
+    if not request.is_json or not length:
+        abort(400)
+    try:
+        batch = prepare_batch(source, request.get_json(silent=True))
+    except (ValueError, TypeError, RecursionError):
+        abort(422)
+    actor = str(g.user["username"])
+    principal = principal_id(g.user)
+    try:
+        label, linked, revision = inspect_target(current_app.config["DOCUMENT_ROOT"], actor, principal, batch)
+    except PermissionError:
+        abort(403)
+    except (KeyError, ValueError):
+        abort(409)
+    key, session = _review_session()
+    token = issue_review(key, batch, actor=principal, session=session, target_revision=revision, now=int(time.time()))
+    response = jsonify(review=token, target=label, linked=linked, new=len(batch.rows) - linked)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def _review_session():
+    key = current_app.secret_key
+    return (key.encode() if isinstance(key, str) else key,
+            hashlib.sha256(csrf_token().encode()).hexdigest())
+
+
+@bp.post("/import-commit/calendar")
+@login_required
+def import_calendar_commit():
+    """Commit a confirmed new-only batch; never consumes an implicit preview."""
+    if not _local_apk_request():
+        abort(404)
+    if not has_feature(g.user, "calendar"):
+        abort(403)
+    length = request.content_length
+    if request.headers.get("Transfer-Encoding") or (length or 0) > MAX_PAYLOAD_BYTES:
+        abort(413)
+    if not request.is_json or not length:
+        abort(400)
+    try:
+        submitted = request.get_json(silent=True)
+        if type(submitted) is not dict or set(submitted) != {"review", "batch"}:
+            abort(400)
+        batch = prepare_batch("calendar", submitted["batch"])
+    except (ValueError, TypeError, RecursionError):
+        abort(422)
+    key, session = _review_session()
+    try:
+        created = apply_new_calendar_events(
+            current_app.config["DOCUMENT_ROOT"], str(g.user["username"]), principal_id(g.user),
+            session, key, batch, submitted["review"],
+        )
+    except PermissionError:
+        abort(403)
+    except (KeyError, ValueError):
+        abort(409)
+    response = jsonify(created=created, unchanged=len(batch.rows) - created)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response

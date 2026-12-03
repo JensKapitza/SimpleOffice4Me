@@ -1,0 +1,47 @@
+"""Non-destructive first import of reviewed Android events into an owned calendar."""
+import time
+
+from .android_sync_review import confirm_review
+from .android_sync_targets import PROVIDER, inspect_target, source_key, strict_store
+from .calendar_collections import CalendarCollections
+from .document_store import atomic_json_write
+from .file_lock import exclusive_file_lock
+
+
+def apply_new_calendar_events(root, actor, principal, session_digest, secret, batch, token):
+    """Review is revalidated under the ordinary calendar write lock.
+
+    This phase only creates new events. An existing linked event, including a
+    tombstone or a local edit, is never silently replaced or brought back.
+    """
+    if batch.source != "calendar":
+        raise ValueError("Unsupported import type")
+    collections = CalendarCollections(root)
+    store = collections.events
+    with exclusive_file_lock(collections.lock):
+        _, _, revision = inspect_target(root, actor, principal, batch)
+        confirm_review(secret, batch, token, actor=principal, session=session_digest,
+                       target_revision=revision, now=int(time.time()))
+        data = strict_store(store.path, "events")
+        known = {
+            row["source"].get("source_id") for row in data["events"]
+            if row.get("owner") == actor and isinstance(row.get("source"), dict)
+            and row["source"].get("provider") == PROVIDER and isinstance(row["source"].get("source_id"), str)
+        }
+        created = []
+        for candidate in batch.rows:
+            identity = source_key(batch, principal, candidate["id"])
+            if identity in known:
+                continue
+            row = store._event("", candidate["title"], "Vom Android-Gerät importiert",
+                               candidate["start"], candidate["end"], "", actor, "private", "", [],
+                               metadata={"location": candidate["location"]})
+            row.update(owner=actor, calendar_id=batch.office_scope, timezone=candidate["timezone"],
+                       source={"provider": PROVIDER, "source_id": identity}, status="active")
+            created.append(row)
+        if created:
+            data["events"].extend(created)
+            atomic_json_write(store.path, data)
+            for row in created:
+                store.history.record("calendar_event_created", actor, "calendar", row["event_id"], row)
+    return len(created)

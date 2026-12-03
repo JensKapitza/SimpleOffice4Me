@@ -1160,13 +1160,15 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String openDeviceSource(String token, String source, String csrf, boolean english) {
-            AndroidDeviceSourcePreview.Source selected = AndroidDeviceSourcePreview.Source.parse(source);
+            final boolean importing = "calendar-import".equals(source);
+            AndroidDeviceSourcePreview.Source selected = importing ? AndroidDeviceSourcePreview.Source.CALENDAR
+                    : AndroidDeviceSourcePreview.Source.parse(source);
             if (!bridgeAllowed(token) || !deviceSourcePageReady
                     || !AndroidDeviceSourcePreview.isPage(currentWebViewUrl)) return "blocked";
             if (selected == null || !AndroidDeviceSourcePreview.isCsrf(csrf)) return "invalid";
             mainHandler.post(() -> {
                 if (deviceSourcePreview != null && isDeviceSourcePage()) {
-                    deviceSourcePreview.open(selected, csrf, webView.getSettings().getUserAgentString(), english);
+                    deviceSourcePreview.open(selected, csrf, webView.getSettings().getUserAgentString(), english, importing);
                 }
             });
             return "pending";

@@ -1,0 +1,251 @@
+"""Authenticated preview and signed reconciliation contracts, using synthetic data."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+import time
+
+from app import app
+from app.android_managed_snapshot import principal_id
+from app.android_sync_calendar_import import apply_new_calendar_events
+from app.android_sync_reconcile import Decision, reconcile
+from app.android_sync_review import StaleReview, confirm_review, issue_review, prepare_batch
+from app.android_sync_targets import PROVIDER, inspect_target, source_key
+from app.calendar_collections import CalendarCollections
+from app.contact_store import ContactStore
+from app.db import get_db
+from tests.http_api_fixture import CsrfMetadata, PublicHttpTestCase
+
+ORIGIN = "http://127.0.0.1:8765"
+PAGE = "/android/device-sources/"
+APK = {"User-Agent": "TestBrowser SimpleOffice4Me-Android/1"}
+
+
+def contact(row_id="source:1"):
+    return {"id": row_id, "name": "Same Name", "first_name": "", "last_name": "",
+            "phones": ["555-1234", "555-2345"], "emails": [], "birthday": "--02-29"}
+
+
+def event(**changes):
+    return {"id": "event:1", "title": "Synthetic", "start": "2026-03-29", "end": "2026-03-30",
+            "all_day": True, "timezone": "Europe/Berlin", "location": "", **changes}
+
+
+def payload(rows, office="personal"):
+    return {"enrollment": "a" * 64, "android_scope": "account:fixture", "office_scope": office, "rows": rows}
+
+
+class AndroidImportReviewHttpTests(PublicHttpTestCase):
+    def setUp(self):
+        super().setUp()
+        self.mobile = app.test_client()
+        parser = CsrfMetadata()
+        parser.feed(self.mobile.get("/auth/login", base_url=ORIGIN, headers=APK).get_data(as_text=True))
+        response = self.mobile.post("/auth/login", base_url=ORIGIN,
+                                    headers={**APK, "X-CSRF-Token": parser.token},
+                                    data={"username": "owner", "password": "test-only-api-password"})
+        self.assertEqual(302, response.status_code)
+        page = self.mobile.get(PAGE, base_url=ORIGIN, headers=APK)
+        parser = CsrfMetadata()
+        parser.feed(page.get_data(as_text=True))
+        self.headers = {**APK, "X-CSRF-Token": parser.token}
+
+    def review(self, source, body, *, headers=None, origin=ORIGIN):
+        return self.mobile.post(PAGE + "import-review/" + source, base_url=origin, json=body,
+                                headers=self.headers if headers is None else headers)
+
+    def test_preview_keeps_contact_source_exact_and_does_not_write_or_echo(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        store = ContactStore(root)
+        row = contact()
+        body = payload([row, contact("source:2")])
+        self.assertFalse(store.contacts_path.exists())
+        empty = self.review("contacts", body)
+        self.assertEqual(200, empty.status_code)
+        self.assertEqual(2, empty.json["new"])
+        self.assertEqual("private, no-store", empty.headers["Cache-Control"])
+        self.assertFalse(empty.headers.getlist("Set-Cookie"))
+        self.assertNotIn(row["name"], empty.get_data(as_text=True))
+        self.assertNotIn(row["phones"][0], empty.get_data(as_text=True))
+        self.assertFalse(store.contacts_path.exists())
+        with app.test_request_context():
+            principal = principal_id({"id": self._account_id(), "username": "owner"})
+        key = source_key(prepare_batch("contacts", body), principal, row["id"])
+        store.upsert({"display_name": row["name"]}, "owner", source={"source_id": key, "provider": PROVIDER})
+        before = store.contacts_path.read_bytes()
+        linked = self.review("contacts", body)
+        self.assertEqual(200, linked.status_code)
+        self.assertEqual((1, 1), (linked.json["linked"], linked.json["new"]))
+        self.assertNotEqual(empty.json["review"], linked.json["review"])
+        self.assertEqual(before, store.contacts_path.read_bytes())
+
+    @staticmethod
+    def _account_id():
+        return get_db().execute("SELECT id FROM user WHERE username='owner'").fetchone()["id"]
+
+    def test_embedded_origin_csrf_and_current_feature_are_required(self):
+        body = payload([contact()])
+        self.assertEqual(403, self.review("contacts", body, headers=APK).status_code)
+        self.assertEqual(404, self.review("contacts", body, origin="http://127.0.0.1:9000").status_code)
+        self.assertEqual(404, self.review("contacts", body, headers={**self.headers, "X-Real-IP": "192.0.2.1"}).status_code)
+        self.assertEqual(422, self.review("contacts", payload([contact(), contact()])).status_code)
+        self.assertEqual(413, self.review("contacts", {"oversized": "a" * 50_000}).status_code)
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET is_admin=0 WHERE id=?", (self._account_id(),))
+            db.execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, 'test')",
+                       (self._account_id(),))
+            db.commit()
+        self.assertEqual(403, self.review("contacts", body).status_code)
+
+    def test_list_only_owned_import_destinations_and_hide_other_fields(self):
+        collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        collections.create("Handy", "owner", calendar_id="own-one", description="private-description")
+        collections.create("Handy", "owner", calendar_id="own-two")
+        collections.create("Shared secret", "foreign", calendar_id="shared-by-other")
+        collections.update_sharing("shared-by-other", {"owner": "edit"}, "foreign")
+        before = collections.path.read_bytes()
+        route = PAGE + "import-targets/calendar"
+        response = self.mobile.post(route, base_url=ORIGIN, headers=self.headers)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual([
+            {"id": "default", "label": "Persönlich"},
+            {"id": "own-one", "label": "own-one · Handy"},
+            {"id": "own-two", "label": "own-two · Handy"},
+        ], response.json["calendars"])
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        self.assertFalse(response.headers.getlist("Set-Cookie"))
+        self.assertEqual(before, collections.path.read_bytes())
+        self.assertFalse(collections.events.path.exists())
+        self.assertEqual(403, self.mobile.post(route, base_url=ORIGIN, headers=APK).status_code)
+        self.assertEqual(404, self.mobile.post(route, base_url=ORIGIN,
+                                             headers={**self.headers, "X-Real-IP": "192.0.2.1"}).status_code)
+        self.assertEqual(400, self.mobile.post(route, base_url=ORIGIN, json={}, headers=self.headers).status_code)
+
+    def test_calendar_target_must_be_owned_even_if_shared_for_edit(self):
+        c = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        c.create("Fixture shared calendar", "foreign", calendar_id="foreign-calendar")
+        c.update_sharing("foreign-calendar", {"owner": "edit"}, "foreign")
+        before = c.path.read_bytes()
+        body = payload([event()], office="foreign-calendar")
+        self.assertEqual(403, self.review("calendar", body).status_code)
+        own = self.review("calendar", {**body, "office_scope": "default"})
+        self.assertEqual(200, own.status_code)
+        self.assertEqual(1, own.json["new"])
+        self.assertNotIn("Synthetic", own.get_data(as_text=True))
+        self.assertEqual(before, c.path.read_bytes())
+        self.assertFalse(c.events.path.exists())
+
+    def test_corrupt_store_does_not_produce_approval_to_create_duplicates(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        store.contacts_path.parent.mkdir(parents=True, exist_ok=True)
+        store.contacts_path.write_bytes(b'{"contacts": [')
+        response = self.review("contacts", payload([contact()]))
+        self.assertEqual(409, response.status_code)
+        self.assertEqual(b'{"contacts": [', store.contacts_path.read_bytes())
+
+    def commit_calendar(self, body, token, *, headers=None):
+        return self.mobile.post(PAGE + "import-commit/calendar", base_url=ORIGIN,
+                                headers=self.headers if headers is None else headers,
+                                json={"batch": body, "review": token})
+
+    def test_import_button_only_appears_in_local_app_for_calendar_access(self):
+        page = self.mobile.get(PAGE, base_url=ORIGIN, headers=APK)
+        self.assertIn(b'data-device-source="calendar-import" disabled', page.data)
+        browser = self.mobile.get(PAGE, base_url=ORIGIN)
+        self.assertNotIn(b'data-device-source="calendar-import"', browser.data)
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET is_admin=0 WHERE id=?", (self._account_id(),))
+            db.execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'calendar', 0, 'test')",
+                       (self._account_id(),))
+            db.commit()
+        denied = self.mobile.get(PAGE, base_url=ORIGIN, headers=APK)
+        self.assertNotIn(b'data-device-source="calendar-import"', denied.data)
+
+    def test_calendar_commit_creates_once_preserves_dates_and_does_not_overwrite(self):
+        collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        store = collections.events
+        collections.create("Handy-Kalender", "owner", calendar_id="own-phone")
+        body = payload([event()], office="own-phone")
+        token = self.review("calendar", body).json["review"]
+        self.assertEqual(403, self.commit_calendar(body, token, headers=APK).status_code)
+        self.assertEqual([], store.events("owner"))
+        confirmed = self.commit_calendar(body, token)
+        self.assertEqual(200, confirmed.status_code)
+        self.assertEqual({"created": 1, "unchanged": 0}, confirmed.json)
+        item, = store.events("owner", "own-phone")
+        self.assertEqual(("2026-03-29", "2026-03-30"), (item["start"], item["end"]))
+        self.assertEqual("private", item["visibility"])
+        self.assertEqual([], store.events("foreign", "own-phone"))
+        from app.android_managed_snapshot import calendar_rows
+        self.assertEqual([], calendar_rows(app.config["DOCUMENT_ROOT"], "owner", ["own-phone"], False))
+        data = store.path.read_bytes()
+        self.assertEqual(409, self.commit_calendar(body, token).status_code)
+        self.assertEqual(data, store.path.read_bytes())
+        changed = payload([event(title="Updated elsewhere")], office="own-phone")
+        retry = self.commit_calendar(changed, self.review("calendar", changed).json["review"])
+        self.assertEqual({"created": 0, "unchanged": 1}, retry.json)
+        self.assertEqual(data, store.path.read_bytes())
+        self.assertEqual(409, self.review("calendar", {**body, "office_scope": "default"}).status_code)
+
+    def test_parallel_confirmations_can_commit_only_once(self):
+        root = app.config["DOCUMENT_ROOT"]
+        actor = "owner"
+        principal, session = "b" * 64, "c" * 64
+        secret = b"synthetic-ordering-key"
+        pending = prepare_batch("calendar", payload([event()], office="default"))
+        _, _, revision = inspect_target(root, actor, principal, pending)
+        review = issue_review(secret, pending, actor=principal, session=session,
+                              target_revision=revision, now=int(time.time()))
+        ready = Barrier(2)
+
+        def apply():
+            ready.wait(timeout=5)
+            try:
+                return apply_new_calendar_events(root, actor, principal, session, secret, pending, review)
+            except StaleReview:
+                return "stale"
+
+        with ThreadPoolExecutor(2) as pool:
+            result = list(pool.map(lambda _unused: apply(), (1, 2)))
+        self.assertCountEqual([1, "stale"], result)
+        self.assertEqual(1, len(CalendarCollections(root).events.events(actor)))
+
+    def test_calendar_commit_rejects_replaced_batch_and_changed_destination(self):
+        c = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        c.create("Initial", "owner", calendar_id="own-phone")
+        body = payload([event()], office="own-phone")
+        signed = self.review("calendar", body).json["review"]
+        foreign_value = payload([event(title="Different payload")], office="own-phone")
+        self.assertEqual(409, self.commit_calendar(foreign_value, signed).status_code)
+        c.update("own-phone", "owner", name="Renamed")
+        self.assertEqual(409, self.commit_calendar(body, signed).status_code)
+        self.assertEqual([], c.events.events("owner"))
+
+    def test_review_token_binds_actual_source_actor_session_and_destination(self):
+        device = payload([event()], office="default")
+        current = prepare_batch("calendar", device)
+        new_target = prepare_batch("calendar", {**device, "office_scope": "new-calendar"})
+        new_source = prepare_batch("calendar", {**device, "rows": [event(title="Later")]})
+        base = dict(actor="alice", session="b" * 64, target_revision="c" * 64, now=1700000000)
+        key = b"synthetic-signing"
+        signed = issue_review(key, current, **base)
+        confirm_review(key, current, signed, **base)
+        for batch, changed in ((new_target, {}), (new_source, {}), (current, {"actor": "bob"}),
+                               (current, {"session": "d" * 64}), (current, {"target_revision": "e" * 64}),
+                               (current, {"now": base["now"] + 300})):
+            with self.assertRaises(StaleReview):
+                confirm_review(key, batch, signed, **{**base, **changed})
+
+    def test_independent_edits_merge_and_conflicts_defer_the_entire_record(self):
+        original = {"birthday": None, "name": "Ada"}
+        result = reconcile(baseline=original, android={**original, "name": "Ada A"},
+                           office={**original, "birthday": "--02-29"})
+        self.assertEqual(Decision.MERGE, result.decision)
+        self.assertEqual((("name", "Ada A"),), result.to_office)
+        self.assertEqual((("birthday", "--02-29"),), result.to_android)
+        conflict = reconcile(baseline=original, android={**original, "name": "Ada A"},
+                             office={"name": "Ada B", "birthday": "--02-29"})
+        self.assertEqual(Decision.REVIEW, conflict.decision)
+        self.assertEqual((), conflict.to_android)
+        self.assertEqual(Decision.UNAVAILABLE, reconcile(baseline=original, android=None, office=original).decision)
