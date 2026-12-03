@@ -6,6 +6,7 @@ Adapters own authorization and provision the confirmed input snapshots.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from enum import Enum
 from collections.abc import Iterable
 
@@ -71,6 +72,33 @@ def combine_recipient_aliases(rows: list[_RecipientRow]) -> list[_RecipientRow]:
         for contact_id, (names, amounts) in grouped.items()
     ]
     return sorted(combined, key=lambda row: (row[1].casefold(), row[0]))
+
+
+def _invoice_day(value: str) -> date:
+    if not isinstance(value, str) or len(value) != 10:
+        raise ValueError("Invalid invoice date")
+    day = date.fromisoformat(value)
+    if day.isoformat() != value:
+        raise ValueError("Invalid invoice date")
+    return day
+
+
+def invoice_date_range(start: str, end: str) -> tuple[date | None, date | None]:
+    first, last = _invoice_day(start) if start else None, _invoice_day(end) if end else None
+    if first is not None and last is not None and first > last:
+        raise ValueError("Reversed invoice date range")
+    return first, last
+
+
+def invoice_date_in_range(value: str, bounds: tuple[date | None, date | None]) -> bool:
+    first, last = bounds
+    if first is None and last is None:
+        return True
+    try:
+        day = _invoice_day(value)
+    except ValueError:
+        return False
+    return (first is None or day >= first) and (last is None or day <= last)
 
 
 def filter_invoice_recipients(

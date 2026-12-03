@@ -72,3 +72,9 @@ Der optionale Empfängerfilter durchsucht den historischen Rechnungsnamen
 oder die vollständige Kontakt-ID. Er wirkt vor der Anzeigegrenze von 50
 Zeilen, nur auf sichtbare, geprüfte Empfänger und nicht auf die
 Netto-Rechnungsbeträge je Objekt. Ein leerer Filter stellt die Liste wieder her.
+
+Optional lässt sich die Empfängerliste nach dem **Rechnungsdatum** eingrenzen.
+Die Grenzen gelten inklusive; eine leere Grenze bleibt offen. Maßgeblich ist
+das Datum der geprüften, eingefrorenen Rechnung, nicht Zahlung oder Buchung.
+Der Zeitraum wirkt gemeinsam mit dem Empfängerfilter und ändert weder die
+Objekt-Gesamtsicht noch interne Kosten oder Verwertererlöse.

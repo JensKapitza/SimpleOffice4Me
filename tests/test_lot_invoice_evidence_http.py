@@ -19,11 +19,11 @@ from tests.http_api_fixture import PublicHttpTestCase
 
 class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
     def invoice(self, root, contact_id, number, lot, *, currency="EUR", status="open", freeze=True,
-                document_id="test-invoice-document", buyer="", net="120.00"):
+                document_id="test-invoice-document", buyer="", net="120.00", issue_date="2026-11-30"):
         invoice_id = uuid4().hex
         row = {"invoice_id": invoice_id, "invoice_number": number, "contact_id": contact_id,
                "status": status, "currency": currency, "document_id": document_id,
-               "issue_date": "2026-11-30", "totals": {"gross": "142.80"}, "buyer": {"name": buyer},
+               "issue_date": issue_date, "totals": {"gross": "142.80"}, "buyer": {"name": buyer},
                "credit_notes": [{"gross": "10.00"}],
                "lines": [{"line_id": 1, "object_id": lot, "net_total": net},
                          {"line_id": 2, "object_id": str(uuid4()), "net_total": "95.00"}]}
@@ -153,6 +153,37 @@ class LotInvoiceEvidenceHttpTests(PublicHttpTestCase):
                 self.assertEqual("Private recipient" == query, "Private recipient" in response.get_data(as_text=True))
                 self.assertNotIn("90,00", response.get_data(as_text=True))
                 self.assertEqual(query, page.select_one("#lot-compare-recipient")["value"])
+
+    def test_compare_filters_frozen_invoice_dates_without_changing_lot_totals(self):
+        root = Path(app.config["DOCUMENT_ROOT"])
+        objects, contacts = ObjectStore(root), ContactStore(root)
+        lots = [objects.create({"name": "Palette", "type": "item"}, "owner")["object_id"] for _ in range(2)]
+        buyer = contacts.upsert({"display_name": "Visible fixture"}, "owner")["contact_id"]
+        hidden = contacts.upsert({"display_name": "Private fixture"}, "other")["contact_id"]
+        for lot, name, net, day in ((lots[0], "FIRST", "60.00", "2026-11-01"),
+                                    (lots[1], "LAST", "25.00", "2026-11-30"),
+                                    (lots[0], "OUTSIDE", "120.00", "2026-10-31")):
+            self.invoice(root, buyer, name, lot, buyer="Werkstatt", net=net, issue_date=day)
+        self.invoice(root, hidden, "HIDDEN", lots[1], buyer="Fremder Empfänger", issue_date="2026-11-10")
+        endpoint = "/library/lots/evidence/compare"
+        csrf = self._csrf_headers(self.client, endpoint)
+        response = self.client.post(endpoint, headers=csrf, data={
+            "lot": lots, "invoice_from": "2026-11-01", "invoice_until": "2026-11-30"})
+        self.assertEqual((200, "private, no-store"), (response.status_code, response.headers["Cache-Control"]))
+        result = BeautifulSoup(response.data, "html.parser")
+        self.assertEqual(["60,00 €", "25,00 €"],
+                         [x.get_text(strip=True) for x in result.select("#compare-recipients td")])
+        self.assertEqual(["180,00 €", "25,00 €"],
+                         [x.get_text(strip=True) for x in result.select("#compare-invoiced td")])
+        self.assertNotIn("Fremder Empfänger", result.get_text())
+        self.assertEqual("2026-11-01", result.select_one("#lot-compare-invoice-from")["value"])
+        for bounds in ({"invoice_from": "2026-12-01", "invoice_until": "2026-11-30"},
+                       {"invoice_from": "2026-11-31"},
+                       {"invoice_from": ["2026-11-01", "2026-11-30"]}):
+            with self.subTest(bounds=bounds):
+                error = self.client.post(endpoint, headers=csrf, data={"lot": lots, **bounds})
+                self.assertEqual(400, error.status_code)
+                self.assertIsNone(BeautifulSoup(error.data, "html.parser").select_one("#compare-recipients"))
 
     def test_compare_search_keeps_prefilled_object_while_finding_another_outside_the_list(self):
         root = Path(app.config["DOCUMENT_ROOT"])

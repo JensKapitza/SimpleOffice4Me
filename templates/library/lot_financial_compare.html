@@ -42,6 +42,15 @@
         <label for="lot-compare-group-contacts" class="form-check-label">Frühere Rechnungsnamen je Kontakt zusammenfassen</label>
       </div>
     </div>
+    <div class="col-md-6">
+      <label class="form-label" for="lot-compare-invoice-from">Rechnungsdatum ab (optional)</label>
+      <input type="date" id="lot-compare-invoice-from" class="form-control" name="invoice_from" value="{{ invoice_from }}" aria-describedby="lot-compare-invoice-period-help">
+    </div>
+    <div class="col-md-6">
+      <label class="form-label" for="lot-compare-invoice-until">Rechnungsdatum bis (optional)</label>
+      <input type="date" id="lot-compare-invoice-until" class="form-control" name="invoice_until" value="{{ invoice_until }}" aria-describedby="lot-compare-invoice-period-help">
+    </div>
+    <p class="form-text" id="lot-compare-invoice-period-help">Beide Tage zählen mit. Der Zeitraum gilt nur für die Empfängerliste und ändert die Beträge je Objekt nicht.</p>
     <div class="col-12"><button class="btn btn-primary" type="submit" name="action" value="compare">Vergleichen</button></div>
   </form>
   {% if reports %}
@@ -69,8 +78,8 @@
       </tbody>
     </table>
   </div>
-  {% if recipient_rows or recipient_filter %}
-  <details class="card card-body mt-3"{% if recipient_filter %} open{% endif %}>
+  {% if recipient_rows or recipient_filter or date_filtered %}
+  <details class="card card-body mt-3"{% if recipient_filter or date_filtered %} open{% endif %}>
     <summary class="fw-semibold">Netto fakturiert je Rechnungsempfänger</summary>
     <p class="mt-2">Nur geprüfte Rechnungspositionen vor Korrekturen. Der Name stammt aus der Rechnung. Gleiche Namen bei verschiedenen Kontakten bleiben getrennt. {% if group_contacts %}Historische Namen derselben Kontakt-ID stehen zusammen, die belegten Beträge werden je Objekt addiert.{% else %}Unterschiedliche Rechnungsnamen bleiben getrennt.{% endif %} Das sind keine Zahlungen oder Margen.</p>
     {% if recipients_limited %}

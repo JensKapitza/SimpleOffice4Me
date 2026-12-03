@@ -17,6 +17,18 @@ def entry(booking_id, component, cents):
 
 
 class LotEconomicsTests(unittest.TestCase):
+    def test_invoice_date_range_includes_both_days_and_rejects_invalid_values(self):
+        bounds = MODEL.invoice_date_range("2026-11-01", "2026-11-30")
+        for day in ("2026-11-01", "2026-11-30"):
+            self.assertTrue(MODEL.invoice_date_in_range(day, bounds))
+        for day in ("2026-10-31", "2026-12-01", "2026-11-31", ""):
+            self.assertFalse(MODEL.invoice_date_in_range(day, bounds))
+        self.assertTrue(MODEL.invoice_date_in_range("2026-10-01", MODEL.invoice_date_range("", "2026-11-30")))
+        self.assertTrue(MODEL.invoice_date_in_range("2026-12-01", MODEL.invoice_date_range("2026-11-30", "")))
+        for start, end in (("2026-11-30", "2026-11-01"), ("2026-11-31", ""), ("", "20261130")):
+            with self.subTest(start=start, end=end), self.assertRaises(ValueError):
+                MODEL.invoice_date_range(start, end)
+
     def test_recipient_filter_reaches_rows_outside_default_limit(self):
         rows = [(f"fixture-{i:02}", f"Käufer {i:02}", [Eur(i), None]) for i in range(53)]
         self.assertEqual(MODEL.filter_invoice_recipients(rows, ""), (rows[:50], True))

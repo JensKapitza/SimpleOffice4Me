@@ -12,7 +12,7 @@ from ..business_document_generation import invoices
 from ..document_store import DocumentStore
 from ..lot_economics import (
     Eur, combine_recipient_aliases, evidence_state, filter_invoice_recipients, invoice_comparison_by_recipient,
-    recycler_evidence_subtotal,
+    invoice_date_in_range, invoice_date_range, recycler_evidence_subtotal,
 )
 from .lot_cost_evidence import LotCostEvidence, RECYCLER_PROCEEDS
 from .lot_economics_routes import _amount
@@ -138,6 +138,15 @@ def lot_financial_compare():
     group_contacts = posted and request.form.getlist("group_contacts") == ["yes"]
     selected, selected_rows, reports = [], {}, []
     error = ""
+    date_values = [request.form.getlist(key) if posted else [] for key in ("invoice_from", "invoice_until")]
+    date_bounds = (None, None)
+    date_start, date_end = [values[0] if values else "" for values in date_values]
+    try:
+        if any(len(values) > 1 for values in date_values):
+            raise ValueError("Repeated date")
+        date_bounds = invoice_date_range(date_start, date_end)
+    except ValueError:
+        error = "Wähle einen gültigen Rechnungszeitraum. Das Enddatum darf nicht vor dem Startdatum liegen."
     submitted = request.form.getlist("lot") if posted else request.args.getlist("first")
     if len(actions) > 1 or action not in {"compare", "search"}:
         error = "Unbekannte Aktion für den Belegvergleich."
@@ -173,7 +182,7 @@ def lot_financial_compare():
     choices = {**selected_rows, **{item["object_id"]: item for item in matches[:60]}}
     recipient_rows = invoice_comparison_by_recipient([
         [(line["contact_id"], line["buyer_name"], line["net"]) for line in report["evidence"]
-         if line["status"] == "verified"]
+         if line["status"] == "verified" and invoice_date_in_range(line["date"], date_bounds)]
         for report in reports
     ])
     if group_contacts:
@@ -184,6 +193,7 @@ def lot_financial_compare():
         query=query, selected=selected, error=error, limited=len(matches) > 60,
         recipient_rows=filtered_recipients, recipients_limited=recipients_limited,
         recipient_filter=recipient_filter, group_contacts=group_contacts,
+        invoice_from=date_start[:10], invoice_until=date_end[:10], date_filtered=any(date_bounds),
     ), 400 if error else 200)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
