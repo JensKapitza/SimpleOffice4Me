@@ -1,4 +1,11 @@
-"""Loopback-only startup preview of the SimpleOffice4Me station profile."""
+"""Loopback-only console and optional local floor receiver."""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
 
 from simpleoffice_runtime_support import require_supported_runtime
 
@@ -49,12 +56,60 @@ def create_app(port):
     return app
 
 
-def serve_station_profile(port):
+def receiver_command(config):
+    if sys.platform != "linux" or os.getuid() == 0:
+        raise ValueError("Für den Klingelempfänger ein unprivilegiertes Linux-Konto verwenden.")
+    runner = Path(__file__).resolve().parents[1] / "examples" / "intercom" / "run_station.py"
+    if not runner.is_file():
+        raise ValueError("Der Klingelempfänger fehlt in dieser Installation.")
+    return [sys.executable, "-E", str(runner), "--config", str(Path(config).absolute())]
+
+
+@contextmanager
+def local_receiver(command):
+    if command is None:
+        yield
+        return
+    checked = subprocess.run([*command, "--check-config"], stdin=subprocess.DEVNULL,
+                             capture_output=True, timeout=10)
+    if checked.returncode:
+        raise ValueError("Lokale Stationskonfiguration ungültig.")
+    worker = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        yield
+    finally:
+        if worker.poll() is None:
+            worker.terminate()
+            try:
+                worker.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                worker.kill()
+                worker.wait()
+
+
+def _stop_profile(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+def serve_station_profile(port, config=None):
     require_supported_runtime()
     port = station_port(port)
-    from waitress import serve
+    from waitress import create_server
 
-    app = create_app(port)
-    print(f"SimpleOffice4Me: Klingelstation unter http://{HOST}:{port} (lokale Vorschau).", flush=True)
-    serve(app, host=HOST, port=port, threads=2, connection_limit=16,
-          max_request_header_size=8192, max_request_body_size=1024, clear_untrusted_proxy_headers=True)
+    command = None if config is None else receiver_command(config)
+    server = create_server(create_app(port), host=HOST, port=port, threads=2, connection_limit=16,
+                           max_request_header_size=8192, max_request_body_size=1024,
+                           clear_untrusted_proxy_headers=True)
+    previous = signal.signal(signal.SIGTERM, _stop_profile)
+    try:
+        with local_receiver(command):
+            print(f"SimpleOffice4Me: Klingelstation unter http://{HOST}:{port} (lokale Vorschau).", flush=True)
+            server.run()
+    except KeyboardInterrupt:
+        return
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Prüfung der Stationskonfiguration dauerte zu lange.") from exc
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        server.close()
+        server.task_dispatcher.shutdown()

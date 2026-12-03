@@ -1,9 +1,8 @@
 # SimpleOffice4Me-Serverprofil „Klingelstation“
 
-**Stand: lokale Startvorschau.** Der vorhandene Klingel-Prüfstand in
-[examples/intercom](../examples/intercom/STANDALONE.md) ist kein
-installiertes Serverprofil. Mesh, Gegensprechen, Synchronisierung und
-Geräteabnahme sind noch offen.
+**Stand: lokale Startvorschau mit optionalem Etagenempfänger.** Mesh,
+Gegensprechen, Synchronisierung, Installationspakete und Geräteabnahme
+sind noch offen.
 
 ## Ein Produkt, zwei Betriebsarten
 
@@ -31,8 +30,25 @@ Danach auf demselben Rechner `http://127.0.0.1:8080` öffnen. Diese
 Vorschau enthält keine Einstellungen oder privaten Daten und kann
 keinen Ruf auslösen. Sie startet auf Loopback, ohne Office-Daten,
 Office-Anmeldung, Office-Routen oder Hintergrunddienste zu öffnen.
-Der Vollserver bleibt beim Start ohne Profiloption unverändert. Die
-Vorschau und der Klingel-Prüfstand sind noch nicht verbunden.
+Der Vollserver bleibt beim Start ohne Profiloption unverändert.
+
+Unter Linux kann ein eigenes unprivilegiertes Stationskonto den
+vorhandenen [Etagenempfänger](../examples/intercom/STANDALONE.md)
+zusammen mit der Vorschau starten. Aus dem vollständigen Projektverzeichnis:
+
+```sh
+python3 -m tools.launcher start --server-profile intercom \
+  --station-config /absoluter/pfad/floor.toml
+```
+
+Die private TOML-Datei muss dem Stationskonto gehören und darf für
+andere nicht lesbar sein. Sie bestimmt die gebundene Adresse, den Port
+und die bereits gekoppelte Gegenstelle für den Rufempfang. Die
+Weboberfläche bleibt auf Loopback und zeigt weder Konfiguration noch
+Rufdaten. Der Empfänger beendet sich mit dem Profil. Den separaten
+Empfängerdienst nicht gleichzeitig am selben Port starten. Die
+Startoption ist im vollständigen Projektverzeichnis testbar; ein
+Debian-Image oder Wheel mit eingebautem Empfänger wurde nicht gebaut.
 
 ## Lokal zuerst
 
