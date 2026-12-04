@@ -78,3 +78,11 @@ accepting such paths could otherwise change the destination while retaining a
 different original name in the provenance, breaking replay. Interior whitespace
 and ordinary Unicode characters are preserved. Legacy non-folder upload
 validation is unchanged. No source path is renamed or modified.
+
+Case-equivalent directory prefixes must have identical spelling within a
+batch, even if their child filenames differ. Otherwise case-sensitive
+storage can split the tree while case-insensitive storage merges it,
+and source-folder IDs can disagree. The existing Unicode casefold identity
+is reused; the batch is rejected before storage rather than silently
+renaming source directories. Distinct parent paths and consistently spelled
+shared directories remain valid. Cross-batch reconciliation is still open.

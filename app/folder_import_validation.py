@@ -141,6 +141,7 @@ def validate_upload_batch(files, relative_paths, *, folder_import: bool) -> str 
     if folder_import and len(relative_paths) != len(files):
         return "Ordnerimport unvollständig: Dateipfade fehlen."
     seen = set()
+    directory_spellings: dict[str, str] = {}
     for index, item in enumerate(files):
         filename = item.filename.replace(chr(92), "/")
         if filename.startswith("/") or any(
@@ -171,6 +172,13 @@ def validate_upload_batch(files, relative_paths, *, folder_import: bool) -> str 
         if key in seen:
             return "Doppelter Dateipfad im Ordnerimport."
         seen.add(key)
+        # Preserve a single spelling for every case-insensitive directory identity.
+        # Otherwise case-sensitive and case-insensitive stores disagree on the tree.
+        parent = relative.rpartition("/")[0]
+        while parent:
+            if directory_spellings.setdefault(parent.casefold(), parent) != parent:
+                return "Widersprüchliche Ordnerschreibweise im Ordnerimport."
+            parent = parent.rpartition("/")[0]
     # A file cannot also be a directory needed by another file in this batch.
     # Check after collecting every path so the result is independent of order.
     for key in seen:
