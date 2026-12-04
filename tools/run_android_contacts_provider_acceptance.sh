@@ -79,14 +79,25 @@ extra=()
 if [[ "${SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE:-}" == 1 ]]; then
   extra=(-e sftp yes)
 fi
+instrumentation_status=0
 result="$(adb_for_test shell am instrument -w -r -e disposable yes "${extra[@]}" \
-  de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance | tr -d '\r')"
+  de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance | tr -d '\r')" || instrumentation_status=$?
 printf '%s\n' "$result"
 if [[ "${SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE:-}" == 1 ]]; then
-  grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_sftp_apk=pass' <<<"$result"
-  grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"
-  exit 0
+  if [[ "$instrumentation_status" == 0 ]] &&
+      grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_sftp_apk=pass' <<<"$result" &&
+      grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"; then
+    exit 0
+  fi
+  # The AVD is fresh and uses only synthetic data. Report test milestones and
+  # the crash buffer, not the general application/HTTP log or emulator state.
+  echo 'SFTP acceptance milestones:'
+  adb_for_test logcat -b main -d -s 'SftpApkAcceptance:I' '*:S' | tail -n 25 || true
+  echo 'SFTP acceptance Android crash buffer:'
+  adb_for_test logcat -b crash -d -t 90 || true
+  exit 1
 fi
+[[ "$instrumentation_status" == 0 ]] || exit "$instrumentation_status"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_provider=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=pass' <<<"$result"

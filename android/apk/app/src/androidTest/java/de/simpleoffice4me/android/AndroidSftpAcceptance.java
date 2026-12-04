@@ -17,9 +17,12 @@ final class AndroidSftpAcceptance {
     static void verify(Instrumentation test) throws Exception {
         Intent launch = new Intent(test.getTargetContext(), NavigationActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        android.util.Log.i("SftpApkAcceptance", "launch navigation Activity");
         Activity activity = test.startActivitySync(launch);
         try {
+            android.util.Log.i("SftpApkAcceptance", "wait for bundled backend");
             waitForBackend();
+            android.util.Log.i("SftpApkAcceptance", "bundled backend listening");
             Python python = Python.getInstance();
             PyObject builtins = python.getModule("builtins");
             PyObject scope = builtins.callAttr("dict");
@@ -27,18 +30,23 @@ final class AndroidSftpAcceptance {
                 var text = new java.io.ByteArrayOutputStream();
                 byte[] buffer = new byte[4096];
                 for (int count; (count = source.read(buffer)) != -1; ) text.write(buffer, 0, count);
+                android.util.Log.i("SftpApkAcceptance", "load synthetic SFTP fixture");
                 builtins.callAttr("exec", new String(text.toByteArray(), StandardCharsets.UTF_8), scope);
             }
+            android.util.Log.i("SftpApkAcceptance", "verify real Activity resume");
             assertForegroundReady(python);
+            android.util.Log.i("SftpApkAcceptance", "start listener through Mini Services fixture");
             builtins.callAttr("exec", "lifecycle = ApkSftpLifecycle()", scope);
             try {
                 int port = scope.callAttr("__getitem__", "lifecycle").get("port").toInt();
+                android.util.Log.i("SftpApkAcceptance", "connect to real SSH listener");
                 try (Socket connection = new Socket("127.0.0.1", port)) {
                     connection.setSoTimeout(8_000);
                     if (connection.getInputStream().read() != 'S') {
                         throw new AssertionError("Mini Services did not send a real SSH banner");
                     }
                     // Exercise the same system lifecycle as Home, without timing a UI tap.
+                    android.util.Log.i("SftpApkAcceptance", "move real Activity to background");
                     Activity first = activity;
                     var moved = new java.util.concurrent.atomic.AtomicBoolean();
                     test.runOnMainSync(() -> moved.set(first.moveTaskToBack(true)));
@@ -53,13 +61,16 @@ final class AndroidSftpAcceptance {
                         }
                     }
                 }
+                android.util.Log.i("SftpApkAcceptance", "background closed active SSH socket");
                 Activity old = activity;
                 test.runOnMainSync(old::finish);
                 activity = test.startActivitySync(launch);
+                android.util.Log.i("SftpApkAcceptance", "verify no restart until manually requested");
                 builtins.callAttr("exec", "lifecycle.verify_after_foreground_return()", scope);
             } finally {
                 builtins.callAttr("exec", "lifecycle.close()", scope);
             }
+            android.util.Log.i("SftpApkAcceptance", "run real SFTP transfer and denial tests");
             builtins.callAttr("exec", """
                     import sys
                     from importlib.metadata import version
