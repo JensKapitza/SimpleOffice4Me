@@ -8,6 +8,7 @@ from tempfile import SpooledTemporaryFile
 from typing import BinaryIO
 from uuid import UUID, uuid5
 
+from .folder_import_validation import valid_source_modified_ms
 from .v2.contracts import LogicalObjectId
 
 
@@ -27,6 +28,9 @@ def _compatible_origin(origin, expected: dict) -> bool:
         and origin.get("source_identity", "") == expected.get("source_identity", "")
         and all(key not in origin or origin[key] == expected[key]
                 for key in ("source_file_path", "source_file_name"))
+        and ("source_modified_ms" not in expected or "source_modified_ms" not in origin
+             or (valid_source_modified_ms(origin["source_modified_ms"])
+                 and origin["source_modified_ms"] == expected["source_modified_ms"]))
     )
 
 
@@ -103,6 +107,8 @@ def existing_matching_folder_import(
     source_identity: str,
     content: BinaryIO,
     logger,
+    *,
+    source_modified_ms: int | None = None,
 ) -> dict | None:
     """Return existing metadata only when a replay matches the committed file.
 
@@ -138,7 +144,9 @@ def existing_matching_folder_import(
         or ("size" in metadata and metadata["size"] != stored_size)
     ):
         return None
-    source_origin = folder_import_origin(import_id, source_relative_path, actor, source_identity)
+    source_origin = folder_import_origin(
+        import_id, source_relative_path, actor, source_identity, source_modified_ms=source_modified_ms,
+    )
     if source_origin and not _compatible_origin(_origin(metadata), source_origin):
         return None
     # The catalog may have changed while copying or hashing the upload. Do not
@@ -156,6 +164,7 @@ def existing_matching_folder_import(
 
 def folder_import_origin(
     import_id: str, relative_path: str, actor: str = "", source_identity: str = "",
+    *, source_modified_ms: int | None = None,
 ) -> dict:
     """Build stable provenance metadata for a validated source-relative path."""
     path = PurePosixPath(relative_path)
@@ -169,6 +178,10 @@ def folder_import_origin(
         "source_file_path": path.as_posix(),
         "source_file_name": path.name,
     }
+    if not valid_source_modified_ms(source_modified_ms):
+        raise ValueError("invalid source modification time")
+    if source_modified_ms is not None:
+        result["source_modified_ms"] = source_modified_ms
     if source_identity:
         from .folder_import_validation import stable_source_folder_id
 

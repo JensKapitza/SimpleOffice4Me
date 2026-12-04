@@ -11,6 +11,9 @@ _SOURCE_ID = re.compile(r"[0-9a-f]{64}")
 MAX_RELATIVE_PATH_MANIFEST_BYTES = 400_000
 MAX_SOURCE_ID_MANIFEST_BYTES = 100_000
 MAX_FOLDER_IMPORT_DEPTH = 64
+MAX_SOURCE_MODIFIED_MANIFEST_BYTES = 32_000
+MIN_SOURCE_MODIFIED_MS = -62_135_596_800_000
+MAX_SOURCE_MODIFIED_MS = 253_402_300_799_999
 
 
 def stable_source_folder_id(actor: str, source_identity: str, source_path: str) -> str:
@@ -70,6 +73,35 @@ def decode_source_identity_manifest(value: object, expected_count: int) -> tuple
     ):
         return None, "Ordnerimport unvollständig: Herkunfts-IDs fehlen oder sind ungültig."
     return identities, None
+
+
+def valid_source_modified_ms(value: object) -> bool:
+    """Optional client-reported Unix milliseconds in the supported UTC date range."""
+    return value is None or (
+        isinstance(value, int) and not isinstance(value, bool)
+        and MIN_SOURCE_MODIFIED_MS <= value <= MAX_SOURCE_MODIFIED_MS
+    )
+
+
+def decode_source_modified_manifest(value: object, expected_count: int) -> tuple[list[int | None] | None, str | None]:
+    """Decode one bounded optional timestamp per uploaded file, in upload order."""
+    if value in (None, ""):
+        return [None] * expected_count, None
+    error = "Ordnerimport unvollständig: Dateiänderungszeiten sind ungültig."
+    if not isinstance(value, str):
+        return None, error
+    try:
+        if len(value.encode("utf-8")) > MAX_SOURCE_MODIFIED_MANIFEST_BYTES:
+            return None, error
+        values = json.loads(value)
+    except (ValueError, RecursionError):
+        return None, error
+    if (
+        not isinstance(values, list) or len(values) != expected_count
+        or any(not valid_source_modified_ms(item) for item in values)
+    ):
+        return None, error
+    return values, None
 
 
 def validate_source_identity_groups(relative_paths: list[str], source_ids: list[str]) -> str | None:

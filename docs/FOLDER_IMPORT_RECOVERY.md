@@ -29,6 +29,18 @@ invented. Flat imports retain the file provenance but do not acquire a
 Smart View folder identity. A conflicting recorded filename or source
 file path is not silently rewritten. No absolute host path is collected.
 
+Browser folder imports additionally send an optional, bounded per-file
+`source_modified_ms` manifest in the same order as the uploaded files.
+The server accepts integer Unix milliseconds (UTC years 0001 through
+9999) or null; missing manifests remain compatible with older clients.
+These are client-reported modification times, not verified server times,
+and are stored only as provenance, never used to set storage timestamps,
+authorize operations or replace content hashes. A replay can backfill a
+previously missing value, but a different reported value for the same
+import ID and path is a conflict, not an overwrite. A new import ID
+records a separate occurrence. The native Android SAF client does not yet
+send the manifest; unknown values are not fabricated.
+
 The catalog is read again after verifying the stored and incoming bytes.
 A changed document identity, destination, hash, or known byte count prevents
 replay confirmation, even when the previous snapshot already contained the
@@ -42,7 +54,7 @@ This is not yet a full folder migration or watched-directory service.
 The plain and encrypted V2 blob stores currently allocate separate physical
 chunk IDs, and V1 retains separate files; hashing is not physical
 deduplication. Reusing the existing storage authority safely across import
-occurrences remains open, as do source modification times, aggregated
+occurrences remains open, as do native Android source times, aggregated
 occurrence history, OCR/metadata conflict resolution, preview and the
 four verified post-processing strategies in #1421. No source file is
 moved, renamed or deleted by this change.

@@ -35,13 +35,15 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
         app.config.update(self.saved)
         self.temp.cleanup()
 
-    def upload(self, import_id, paths, source_ids=None, contents=None):
+    def upload(self, import_id, paths, source_ids=None, contents=None, source_modified_ms=None):
         data = {"folder_import": "1", "import_id": import_id,
                 "relative_paths": json.dumps(paths),
                 "files": [(io.BytesIO((contents or {}).get(path, path.encode())),
                            path.rsplit("/", 1)[-1]) for path in paths]}
         if source_ids is not None:
             data["source_ids"] = json.dumps(source_ids)
+        if source_modified_ms is not None:
+            data["source_modified_ms"] = json.dumps(source_modified_ms)
         return self.client.post("/documents/upload", data=data)
 
     def test_multiple_batches_share_one_import_directory(self):
@@ -212,6 +214,39 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
         self.assertEqual(200, self.upload("2" * 32, paths, contents=payloads).status_code)
         for document_id, origin in occurrences.items():
             self.assertEqual(origin, store.get_document(document_id)["attributes"]["folder_import_origin"])
+
+    def test_source_modification_times_are_aligned_and_not_overwritten_on_retry(self):
+        token = "6" * 32
+        paths = ["root/dated.txt", "root/unknown.txt"]
+        self.assertEqual(200, self.upload(token, paths, source_modified_ms=[0, None]).status_code)
+        store = DocumentStore(self.root)
+        store.initialize()
+        dated = next(self.root.rglob("dated.txt"))
+        unknown = next(self.root.rglob("unknown.txt"))
+        def origin(file):
+            return store.get_document(file)["attributes"]["folder_import_origin"]
+        self.assertEqual(0, origin(dated)["source_modified_ms"])
+        self.assertNotIn("source_modified_ms", origin(unknown))
+        self.assertEqual(200, self.upload(token, paths).status_code)
+        self.assertEqual(200, self.upload(token, paths, source_modified_ms=[0, None]).status_code)
+        rejected = self.upload(token, paths, source_modified_ms=[1, None])
+        self.assertEqual(409, rejected.status_code)
+        self.assertFalse(rejected.get_json()["retryable"])
+        self.assertEqual(0, origin(dated)["source_modified_ms"])
+        self.assertEqual(1, len(list(self.root.rglob("dated.txt"))))
+        self.assertEqual(b"root/dated.txt", dated.read_bytes())
+        self.assertEqual(200, self.upload("5" * 32, paths, source_modified_ms=[1, None]).status_code)
+        self.assertEqual({0, 1}, {origin(file)["source_modified_ms"] for file in self.root.rglob("dated.txt")})
+
+    def test_invalid_timestamp_manifest_leaves_entire_batch_untouched(self):
+        paths = ["root/a.txt", "root/b.txt"]
+        for values in ([1], [1, True], [1, 253402300800000], [1, "2"]):
+            with self.subTest(values=values):
+                response = self.upload("4" * 32, paths, source_modified_ms=values)
+                self.assertEqual(400, response.status_code)
+                self.assertEqual(0, response.get_json()["stored"])
+                self.assertEqual([], list(self.root.rglob("a.txt")))
+                self.assertEqual([], list(self.root.rglob("b.txt")))
 
     def test_invalid_batch_id_is_rejected(self):
         response = self.upload("../other", ["root/file.txt"])

@@ -34,12 +34,14 @@ def upload():
     from .folder_import_validation import (
         decode_relative_path_manifest,
         decode_source_identity_manifest,
+        decode_source_modified_manifest,
         validate_source_identity_groups,
         validate_upload_batch,
     )
     folder_import = request.form.get("folder_import") == "1"
     relative_paths = []
     source_identities = [""] * len(files)
+    source_modified_times = [None] * len(files)
     if folder_import:
         relative_paths, error = decode_relative_path_manifest(
             request.form.get("relative_paths", ""), len(files)
@@ -48,6 +50,11 @@ def upload():
             return failure(error)
         source_identities, error = decode_source_identity_manifest(
             request.form.get("source_ids", ""), len(files)
+        )
+        if error:
+            return failure(error)
+        source_modified_times, error = decode_source_modified_manifest(
+            request.form.get("source_modified_ms"), len(files)
         )
         if error:
             return failure(error)
@@ -94,6 +101,7 @@ def upload():
                     document_store, storage,
                     import_root + "/" + relative_path, relative_path, import_id,
                     actor, source_identities[item_index], item.stream, current_app.logger,
+                    source_modified_ms=source_modified_times[item_index],
                 )
             except FolderImportProvenanceError:
                 message = f"{upload_name}: Herkunft konnte nicht bestätigt werden. Bitte erneut versuchen."
@@ -151,6 +159,7 @@ def upload():
                         document_store, storage,
                         import_root + "/" + relative_path, relative_path, import_id,
                         actor, source_identities[item_index], item.stream, current_app.logger,
+                        source_modified_ms=source_modified_times[item_index],
                     )
                     if existing is not None:
                         complete_web_inbox_upload(
@@ -186,6 +195,7 @@ def upload():
             if folder_import:
                 source_origin = folder_import_origin(
                     import_id, relative_path, actor, source_identities[item_index],
+                    source_modified_ms=source_modified_times[item_index],
                 )
                 imported_metadata = persist_folder_import_origin(
                     document_store, imported_metadata, source_origin, actor, current_app.logger,
