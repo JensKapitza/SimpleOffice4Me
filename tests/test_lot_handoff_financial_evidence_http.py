@@ -142,6 +142,41 @@ class LotHandoffFinanceHttpTest(PublicHttpTestCase):
         self.assertEqual(["22,50 €", "77,50 €"],
                          [cell.get_text(strip=True) for cell in recalculated.select(f'[data-handoff-id="{b}"] td')[-2:]])
 
+        report_path = "/library/lots/evidence/recyclers"
+        third_lot = objects.create({"type": "item", "name": "Privater Posten"}, "owner")["object_id"]
+        hidden = contacts.upsert({"display_name": "Privater Verwerter"}, "other")["contact_id"]
+        movement.confirm_receipt(str(uuid4()), third_lot, Mass(5_000, "entered", "private-order"),
+                                 Mass(5_000, "weighed", "private-scale"), actor="owner", at=at)
+        hidden_handoff = handoff(third_lot, hidden, "2026-12-03T11:00:00+00:00")
+        same_label = contacts.upsert({"display_name": "Verwerter B", "email": "same-label@example.test"}, "owner")["contact_id"]
+        other_lot = objects.create({"type": "item", "name": "Anderer Betrieb"}, "owner")["object_id"]
+        movement.confirm_receipt(str(uuid4()), other_lot, Mass(5_000, "entered", "other-order"),
+                                 Mass(5_000, "weighed", "other-scale"), actor="owner", at=at)
+        same_label_handoff = handoff(other_lot, same_label, "2026-12-03T11:00:00+00:00")
+        filters = {"first": "2026-12-01", "last": "2026-12-03"}
+        report = self.client.get(report_path, query_string=filters)
+        self.assertEqual((200, "private, no-store"), (report.status_code, report.headers["Cache-Control"]))
+        self.assertNotIn(hidden_handoff.encode(), report.data)
+        self.assertNotIn(b"Privater Verwerter", report.data)
+        kind = BeautifulSoup(report.data, "html.parser")
+        groups = {item["data-recycler-id"]: item for item in kind.select("[data-recycler-id]")}
+        self.assertEqual({first, second, same_label}, set(groups))
+        self.assertIn("1 von 2", groups[second].select_one("[data-recycler-coverage]").text)
+        self.assertIn("0 von 1", groups[same_label].select_one("[data-recycler-coverage]").text)
+        self.assertNotIn(same_label_handoff, str(groups[second]))
+        self.assertIn("77,50 €", groups[second].select_one("[data-recycler-subtotal]").text)
+        self.assertEqual({b, outside}, {item["data-handoff-id"] for item in groups[second].select("[data-handoff-id]")})
+        self.assertIn("zurückgenommen", groups[first].select_one("th[scope=row]").text)
+        selected = self.client.get(report_path, query_string={**filters, "first": "2026-12-03", "recipient": second})
+        self.assertNotIn(a.encode(), selected.data)
+        self.assertIn(outside.encode(), selected.data)
+        self.assertEqual(400, self.client.get(report_path, query_string={**filters, "recipient": hidden}).status_code)
+        self.assertEqual(400, self.client.get(report_path, query_string={**filters, "last": "2028-01-01"}).status_code)
+        self._register(self.client, "recycler-report-viewer")
+        viewer = app.test_client()
+        self._login(viewer, "recycler-report-viewer")
+        self.assertEqual(403, viewer.get(report_path, query_string=filters).status_code)
+
         objects.detach_document(scrap, cost, "owner")
         changed = BeautifulSoup(self.client.get(path).data, "html.parser")
         self.assertEqual("Offen", changed.select_one(f'[data-handoff-id="{a}"] td').get_text(strip=True))

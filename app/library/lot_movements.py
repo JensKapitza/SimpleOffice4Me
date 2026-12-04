@@ -617,6 +617,17 @@ class LotMovementLog:
             rows.append({**ledger["events"][lot["handoff_id"]], "returned": False})
         return rows
 
+    def recycler_visits_between(self, first_day, last_day):
+        """Read actual departures for an inclusive UTC date range."""
+        ledger = _ledger(self.store._read())
+        returned = {row["departure"] for row in ledger["events"].values()
+                    if row["kind"] == "recycling-return"}
+        for row in ledger["events"].values():
+            if row["kind"] != "recycling-handoff":
+                continue
+            if first_day <= row["at"][:10] <= last_day:
+                yield {**row, "returned": row["event_id"] in returned}
+
     def has_lot(self, lot_id):
         """Check exact inventory identity without materializing the timeline."""
         return bool(self.registered_lots((lot_id,)))

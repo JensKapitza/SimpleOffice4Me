@@ -38,6 +38,7 @@
   <h1 class="h2">Wirtschaftliche Nachweise: {{ lot.name }}</h1>
   <p>Sichtbare Rechnungspositionen und bestätigte Belegzuordnungen zu genau diesem Inventarobjekt. Die ausgewiesenen Beträge sind keine Zahlungseingänge.</p>
   <p><a id="open-lot-evidence-compare" href="{{ url_for('library.lot_financial_compare', first=lot.object_id) }}">Mit einem zweiten Inventarobjekt vergleichen</a></p>
+  <p><a href="{{ url_for('library.lot_recycler_comparison') }}">Verwerter über mehrere Lose vergleichen</a></p>
   {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
   <dl class="border rounded p-3">
     <dt>Belegter Netto-Rechnungsbetrag vor Korrekturen</dt><dd id="lot-invoiced">{{ euros(known.revenue) if has_invoices else "Kein Nachweis" }}</dd>

@@ -51,3 +51,4 @@ from . import lot_recycling_routes as _lot_recycling_routes  # noqa: F401
 from . import lot_economics_routes as _lot_economics_routes  # noqa: F401  # register internal estimate
 from . import lot_labor_routes as _lot_labor_routes  # noqa: F401  # register lot time review
 from . import lot_invoice_evidence_routes as _lot_invoice_evidence_routes  # noqa: F401
+from . import lot_recycler_comparison_routes as _lot_recycler_comparison_routes  # noqa: F401

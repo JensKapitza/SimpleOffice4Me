@@ -102,5 +102,14 @@ zählt für den Besuch erst nach entsprechender Bestätigung.
 Der belegte Zwischensaldo je Besuch erscheint nur, wenn Erlös, Kosten und
 interner Aufwand für diese Übergabe bestätigt und zugänglich sind.
 Er ist weder eine vollständige Marge noch ein Zahlungseingang. Die Tabelle
-ändert weder Lagerbestand, Projektzeit noch Übergabehistorie. Eine gemeinsame
-Auswertung über mehrere Lose, Zeiträume und Warengruppen bleibt getrennt.
+ändert weder Lagerbestand, Projektzeit noch Übergabehistorie. Die gemeinsame Auswertung steht in der Verwerterübersicht.
+
+**Verwerter über mehrere Lose vergleichen** gruppiert bestätigte Übergaben
+nach der stabilen Kontakt-ID, nicht nach dem Namen. Als Zeitraum gilt der
+Tag der physischen Übergabe in UTC. Der Zeitraum darf höchstens 366 Tage und
+100 sichtbare Übergaben umfassen; darüber fordert die Ansicht zum Eingrenzen
+auf und zeigt keine abgeschnittenen Summen. Unvollständige Besuche bleiben
+sichtbar. Die Summe pro Verwerter zeigt nur vollständig belegte Zwischensalden
+und nennt deren Anzahl. Sie enthält weder nur dem Los zugeordnete Belege
+noch Zahlungen oder Rechnungsumsätze. Eine Auswertung nach Warengruppe ist
+noch getrennt zu ergänzen.

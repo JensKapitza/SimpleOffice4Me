@@ -105,8 +105,9 @@ def _financial_values(lot_id, actor, invoice_rows=None):
     )
 
 
-def _handoff_rows(lot_id, actor, costs, proceeds, labor):
-    departures = LotMovementLog(_store()).recycling_handoffs(lot_id)
+def _handoff_rows(lot_id, actor, costs, proceeds, labor, *, departures=None):
+    if departures is None:
+        departures = LotMovementLog(_store()).recycling_handoffs(lot_id)
     if not departures:
         return [], 0
     by_departure = {}
