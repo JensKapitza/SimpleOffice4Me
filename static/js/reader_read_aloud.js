@@ -117,8 +117,8 @@
       if (ocrResult) ocrResult.hidden = true;
     }
 
-    function release(nextState = 'idle', message = '', target = null) {
-      clearOcrText();
+    function release(nextState = 'idle', message = '', target = null, keepOcrText = false) {
+      if (!keepOcrText) clearOcrText();
       const previous = active;
       active = null;
       jumpPage = target;
@@ -200,10 +200,12 @@
             ? label('speechBusy', 'Local read-aloud is busy. Wait a moment, then try again.')
             : label('speechTimeout', 'Preparing local audio took too long. Wait a moment, then try again.');
           release('error', guidance, request.continuing && request.page !== request.anchorPage ? request.page : null);
-        } else if (code === 'speech_disabled') {
-          release('unavailable', label('speechDisabled', 'Read aloud is turned off in Local extras.'));
-        } else if (code === 'android_speech_unavailable') {
-          release('unavailable', label('speechAndroidUnavailable', 'Install an offline voice for this language in Android settings.'));
+        } else if (code === 'speech_disabled' || code === 'android_speech_unavailable') {
+          const message = code === 'speech_disabled'
+            ? label('speechDisabled', 'Read aloud is turned off in Local extras.')
+            : label('speechAndroidUnavailable', 'Install an offline voice for this language in Android settings.');
+          // The speech engine is unavailable, not the already-recognized current page.
+          release('unavailable', message, null, !request.textOnly);
         } else if (code === 'pdf_source_timeout') {
           release('error', label('speechPdfSourceTimeout', 'Preparing the PDF took too long.'));
         } else if (code === 'pdf_stage_unavailable') {
@@ -250,7 +252,7 @@
       if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
         window.dispatchEvent(new CustomEvent('simpleoffice:speech-start', {detail: root}));
       }
-      clearOcrText();
+      if (textOnly) clearOcrText();
       return fetchPage({
         endpoint, page, anchorPage: page, ocr: button === ocr || textOnly, textOnly, continuing,
         endPage: continuing ? Math.min(lastPage, page + maxPagesPerRun - 1) : page,

@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const script = fs.readFileSync(path.join(__dirname, '../static/js/reader_read_aloud.js'), 'utf8');
+const script = fs.readFileSync(process.env.TEST_READER_READ_ALOUD_JS || path.join(__dirname, '../static/js/reader_read_aloud.js'), 'utf8');
 const base = 'https://office.invalid';
 const endpoint = '/reader/book/speech';
 const ocrEndpoint = '/reader/book/speech/ocr';
@@ -675,4 +675,30 @@ test('OCR text works without audio and clears on navigation or rotation', async 
   f.requests.shift().resolve(response('<html>not text</html>', 'text/html'));
   await third;
   assert.equal(f['ocr-result'].hidden, true);
+});
+
+test('missing or disabled local voice leaves the current OCR preview readable', async () => {
+  const f = fixture({ocrUrl: ocrEndpoint, textUrl: '/reader/book/pdf/ocr-text'});
+  const display = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response('Text aus Seite vier.', 'text/plain'));
+  await display;
+
+  for (const [code, message] of [
+    ['android_speech_unavailable', /Install an offline voice/],
+    ['speech_disabled', /turned off in Local extras/],
+  ]) {
+    const speech = f.ocr.fire('click');
+    f.requests.shift().resolve(response(JSON.stringify({error: code}), 'application/json', 503));
+    await speech;
+    assert.equal(f['ocr-result'].hidden, false);
+    assert.equal(f['ocr-output'].value, 'Text aus Seite vier.');
+    assert.match(f.status.textContent, message);
+    assert.equal(f.audios.length, 0);
+  }
+
+  const stale = f.ocr.fire('click');
+  f.requests.shift().resolve(response('', 'text/plain', 409));
+  await stale;
+  assert.equal(f['ocr-result'].hidden, true);
+  assert.equal(f['ocr-output'].value, '');
 });
