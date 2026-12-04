@@ -9,6 +9,13 @@ serial=${3:-}
 sftp_acceptance=${SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE:-0}
 test -f "$apk"
 test -f "$test_apk"
+if [[ "$sftp_acceptance" == 1 ]]; then
+  fixture="$(dirname -- "${BASH_SOURCE[0]}")/../tests/test_android_sftp_integration.py"
+  if ! cmp -s "$fixture" <(unzip -p "$test_apk" assets/test_android_sftp_integration.py 2>/dev/null); then
+    echo 'Instrumentation APK is missing the exact repository SFTP fixture.' >&2
+    exit 2
+  fi
+fi
 
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 adb_bin=""

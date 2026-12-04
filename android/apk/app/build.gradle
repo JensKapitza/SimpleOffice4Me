@@ -307,11 +307,16 @@ chaquopy {
     }
 }
 
+def sftpAcceptanceAssets = layout.buildDirectory.dir('generated/sftpAcceptanceAssets')
 def syncSftpAcceptance = tasks.register('syncSftpAcceptance', Sync) {
-    from('../../../tests/test_android_sftp_integration.py')
-    into layout.buildDirectory.dir('generated/sftpAcceptanceAssets')
+    from rootProject.file('../../tests/test_android_sftp_integration.py')
+    into sftpAcceptanceAssets
 }
-android.sourceSets.androidTest.assets.srcDir(syncSftpAcceptance)
+android.sourceSets.androidTest.assets.srcDir(sftpAcceptanceAssets)
+// The legacy source-set API registers the directory, not the producing task.
+tasks.matching { it.name == 'mergeDebugAndroidTestAssets' }.configureEach {
+    dependsOn syncSftpAcceptance
+}
 
 tasks.register('syncSimpleOfficeAssets', Sync) {
     into "$buildDir/generated/simpleofficeAssets/simpleoffice"
