@@ -29,6 +29,37 @@ final class AndroidSftpAcceptance {
                 for (int count; (count = source.read(buffer)) != -1; ) text.write(buffer, 0, count);
                 builtins.callAttr("exec", new String(text.toByteArray(), StandardCharsets.UTF_8), scope);
             }
+            assertForegroundReady(python);
+            builtins.callAttr("exec", "lifecycle = ApkSftpLifecycle()", scope);
+            try {
+                int port = scope.callAttr("__getitem__", "lifecycle").get("port").toInt();
+                try (Socket connection = new Socket("127.0.0.1", port)) {
+                    connection.setSoTimeout(8_000);
+                    if (connection.getInputStream().read() != 'S') {
+                        throw new AssertionError("Mini Services did not send a real SSH banner");
+                    }
+                    // Exercise the same system lifecycle as Home, without timing a UI tap.
+                    Activity first = activity;
+                    var moved = new java.util.concurrent.atomic.AtomicBoolean();
+                    test.runOnMainSync(() -> moved.set(first.moveTaskToBack(true)));
+                    if (!moved.get()) throw new AssertionError("failed to background the APK task");
+                    var input = connection.getInputStream();
+                    for (int count = 0; ; count++) {
+                        if (count > 255) throw new AssertionError("SSH did not disconnect in background");
+                        try {
+                            if (input.read() == -1) break;
+                        } catch (java.net.SocketException disconnected) {
+                            break;  // A reset also proves the active connection was closed.
+                        }
+                    }
+                }
+                Activity old = activity;
+                test.runOnMainSync(old::finish);
+                activity = test.startActivitySync(launch);
+                builtins.callAttr("exec", "lifecycle.verify_after_foreground_return()", scope);
+            } finally {
+                builtins.callAttr("exec", "lifecycle.close()", scope);
+            }
             builtins.callAttr("exec", """
                     import sys
                     from importlib.metadata import version
@@ -39,8 +70,19 @@ final class AndroidSftpAcceptance {
                         raise AssertionError('The packaged SFTP client/server fixture failed')
                     """, scope);
         } finally {
-            test.runOnMainSync(activity::finish);
+            Activity last = activity;
+            test.runOnMainSync(last::finish);
         }
+    }
+
+    private static void assertForegroundReady(Python python) {
+        long deadline = SystemClock.elapsedRealtime() + 12_000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            var owner = python.getModule("app.android_sftp_server").get("_foreground_owner");
+            if (owner != null && !owner.toString().isEmpty()) return;
+            SystemClock.sleep(120);
+        }
+        throw new AssertionError("Android SFTP did not receive the real Activity resume");
     }
 
     private static void waitForBackend() throws Exception {

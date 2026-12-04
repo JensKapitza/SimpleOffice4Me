@@ -132,3 +132,89 @@ class AndroidSftpIntegrationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ApkSftpLifecycle:
+    """Disposable APK fixture; Java drives the real Activity into the background."""
+
+    def __init__(self):
+        from app import app
+        from app.db import ensure_auth_database, get_db
+        from app.password_security import hash_password
+        import re
+
+        self.temp = tempfile.TemporaryDirectory()
+        self.previous = {key: app.config.get(key) for key in ("DATABASE", "DOCUMENT_ROOT")}
+        self.app = app
+        self.configuration = patch.dict(os.environ, {
+            "SIMPLEOFFICE_MINI_SERVICES_CONFIG": str(Path(self.temp.name) / "mini-services.json"),
+        })
+        try:
+            self.configuration.start()
+            app.config.update(DATABASE=str(Path(self.temp.name) / "auth.sqlite"),
+                              DOCUMENT_ROOT=str(Path(self.temp.name) / "archive"))
+            with app.app_context():
+                ensure_auth_database()
+                db = get_db()
+                db.execute(
+                    "INSERT INTO user(username,password,display_name,is_admin,is_disabled,auth_version,"
+                    "created_at,updated_at) VALUES (?,?,?,1,0,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                    ("sftp-acceptance", hash_password("disposable-android-fixture"), "SFTP Fixture"),
+                )
+                db.commit()
+
+            self.client = app.test_client()
+            token = re.search(rb'name="_csrf_token" value="([^"]+)"', self.client.get("/auth/login").data)
+            assert token is not None, "login form lacks CSRF token"
+            login = self.client.post("/auth/login", data={
+                "username": "sftp-acceptance", "password": "disposable-android-fixture",
+                "_csrf_token": token.group(1).decode(),
+            })
+            assert login.status_code in {302, 303}, "fixture account could not sign in"
+            with self.client.session_transaction() as browser_session:
+                self.token = browser_session["_csrf_token"]
+            assert self.client.get("/admin/mini-services/sftp").status_code == 200
+            assert self.client.post("/api/mini-services/sftp/start").status_code == 403
+            with socket.socket() as candidate:
+                candidate.bind(("127.0.0.1", 0))
+                self.port = candidate.getsockname()[1]
+            response = self.client.post("/api/mini-services/sftp/settings",
+                                        json={"enabled": True, "port": self.port},
+                                        headers={"X-CSRF-Token": self.token})
+            assert response.status_code == 200, "saving through Mini Services failed"
+            self._assert_stopped()
+            self.fingerprint = self._start()
+        except BaseException:
+            self.close()
+            raise
+
+    def _start(self):
+        response = self.client.post("/api/mini-services/sftp/start",
+                                    headers={"X-CSRF-Token": self.token})
+        assert response.status_code == 200, "starting through Mini Services failed"
+        data = response.get_json()
+        assert data["state"] == "running" and data["host_fingerprint"].startswith("SHA256:")
+        return data["host_fingerprint"]
+
+    def _assert_stopped(self):
+        assert sftp_service.status()["state"] == "stopped", "unexpected background SFTP listener"
+        try:
+            opened = socket.create_connection(("127.0.0.1", self.port), timeout=.5)
+        except ConnectionRefusedError:
+            return
+        opened.close()
+        raise AssertionError("SFTP accepted a connection while stopped")
+
+    def verify_after_foreground_return(self):
+        deadline = time.monotonic() + 8
+        while not server._foreground_owner and time.monotonic() < deadline:
+            time.sleep(.05)
+        assert server._foreground_owner, "the second Activity did not resume"
+        self._assert_stopped()
+        assert self._start() == self.fingerprint, "manual restart changed the SFTP host fingerprint"
+
+    def close(self):
+        server.stop()
+        self.app.config.update(self.previous)
+        self.configuration.stop()
+        self.temp.cleanup()
