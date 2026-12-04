@@ -8,9 +8,12 @@ import android.util.Log;
 import android.webkit.CookieManager;
 import android.webkit.WebView;
 import org.json.JSONObject;
+import java.io.EOFException;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -79,17 +82,35 @@ final class AndroidMotionPage {
     }
 
     private void submit(Request req) {
+        preflight(req, true, true);
+    }
+
+    private void preflight(Request req, boolean allowRefresh, boolean allowRetry) {
         active = req;
         try {
             checks.execute(() -> {
-                boolean ok = authorized(req);
+                AndroidMotionPreflight.Check check = authorized(req);
                 main.post(() -> {
                     if (!current(req)) return;
-                    if (!ok) { block(req); return; }
-                    if (!authorizedOnCurrentPage(req)) return;
-                    holdScreen(req);
-                    capture.capture(req.observation(), () -> authorizedOnCurrentPage(req), result -> finish(req,
-                            result.status().name().toLowerCase(java.util.Locale.ROOT), result.sample()));
+                    String currentCookie = CookieManager.getInstance().getCookie(URL);
+                    switch (AndroidMotionPreflight.afterCheck(check, req.cookie().value(), currentCookie,
+                            allowRefresh, allowRetry)) {
+                        case BLOCK -> block(req);
+                        case UNAVAILABLE -> finish(req, "unavailable", null);
+                        case RETRY_TRANSPORT -> preflight(req, allowRefresh, false);
+                        case RECHECK_COOKIE -> {
+                            trace("preflight_recheck");
+                            preflight(new Request(req.nonce(), req.kind(), req.observation(), req.csrf(),
+                                    new AndroidMotionCookie(currentCookie, true), req.agent(), req.screenSeries()),
+                                    false, allowRetry);
+                        }
+                        case CAPTURE -> {
+                            if (!authorizedOnCurrentPage(req)) return;
+                            holdScreen(req);
+                            capture.capture(req.observation(), () -> authorizedOnCurrentPage(req), result -> finish(req,
+                                    result.status().name().toLowerCase(java.util.Locale.ROOT), result.sample()));
+                        }
+                    }
                 });
             });
         } catch (RejectedExecutionException unavailable) {
@@ -97,7 +118,7 @@ final class AndroidMotionPage {
         }
     }
 
-    private static boolean authorized(Request req) {
+    private static AndroidMotionPreflight.Check authorized(Request req) {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(URL + "/authorize").openConnection(Proxy.NO_PROXY);
@@ -108,6 +129,7 @@ final class AndroidMotionPage {
             connection.setReadTimeout(2000);
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
+            connection.setRequestProperty("Connection", "close");
             connection.setRequestProperty("Cookie", req.cookie().value());
             connection.setRequestProperty("User-Agent", req.agent());
             connection.setRequestProperty("X-CSRF-Token", req.csrf());
@@ -121,10 +143,13 @@ final class AndroidMotionPage {
                 case 401, 403 -> "preflight_denied";
                 default -> "preflight_unexpected";
             });
-            return status == 204;
-        } catch (IOException | RuntimeException failure) {
+            return status == 204 ? AndroidMotionPreflight.Check.ALLOWED : AndroidMotionPreflight.Check.DENIED;
+        } catch (SocketTimeoutException | SocketException | EOFException transport) {
             trace("preflight_io");
-            return false;
+            return AndroidMotionPreflight.Check.RETRYABLE_IO;
+        } catch (IOException | RuntimeException failure) {
+            trace("preflight_unexpected");
+            return AndroidMotionPreflight.Check.DENIED;
         } finally {
             if (connection != null) connection.disconnect();
         }
