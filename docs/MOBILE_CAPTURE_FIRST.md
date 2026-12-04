@@ -70,3 +70,12 @@ vorab verkleinern; die Arbeitskopie ist auf 24 Millionen Pixel begrenzt.
 Die Korrektur gilt für JPEGs bis 64 MiB. Für größere Dateien und andere
 Formate bleibt der bisherige OCR-Pfad unverändert. Ohne EXIF-Hinweis wird
 keine Drehung geraten.
+
+### Dateigröße im Fotoeingang für Bücher und Gegenstände
+
+Der Inventar-Fotoeingang meldet sein Limit (12 MiB pro Foto) schon vor der
+Auswahl und sendet größere Dateien nicht an den Server. In einer Mehrfachauswahl
+werden kleinere Fotos weiterhin in der ausgewählten Buchgruppe gespeichert.
+Zum Wiederholen eine niedrigere Kameraauflösung oder eine kleinere Kopie
+verwenden. SimpleOffice verkleinert die ausgewählte Originaldatei nicht
+stillschweigend. Der Server prüft das Limit unabhängig vom Browser.

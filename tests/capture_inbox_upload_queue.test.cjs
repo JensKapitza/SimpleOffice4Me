@@ -19,7 +19,7 @@ function fixture() {
     if (!elements.has(id)) elements.set(id, element());
     return elements.get(id);
   };
-  get('capture-app').dataset = {uploadUrl: '/inventory/capture/upload', csrf: 'fixture-csrf'};
+  get('capture-app').dataset = {uploadUrl: '/inventory/capture/upload', csrf: 'fixture-csrf', maxPhotoBytes: String(12 * 1024 * 1024)};
   get('capture-entries').textContent = '[]';
   const sent = [];
   const holds = new Map();
@@ -40,6 +40,7 @@ function fixture() {
   });
   return {
     sent,
+    status() { return get('capture-global-status').children.at(-1)?.textContent || ''; },
     newBook() { get('capture-new-book').fire('click'); },
     single() { get('capture-single').fire('click'); },
     consent(checked) {
@@ -48,7 +49,7 @@ function fixture() {
     },
     select(...names) {
       const field = get('capture-choose-input');
-      field.files = names.map(name => ({name, size: 200}));
+      field.files = names.map(file => typeof file === 'string' ? {name: file, size: 200} : file);
       field.fire('change');
     },
     hold(name) {
@@ -111,4 +112,17 @@ test('enabling consent mid-selection does not authorize a queued photo in the sa
   assert.equal(f.sent.length, 2);
   assert.equal(f.sent[0].batch, f.sent[1].batch);
   assert.deepEqual(f.sent.map(row => row.consent), [false, false]);
+});
+
+test('oversized photo stays on device while allowed siblings keep their book', async () => {
+  const f = fixture();
+  f.newBook();
+  f.consent(true);
+  f.select('cover', {name: 'full-resolution.png', size: 12 * 1024 * 1024 + 1},
+    {name: 'boundary.png', size: 12 * 1024 * 1024});
+  await settle();
+  assert.deepEqual(f.sent.map(row => row.name), ['cover', 'boundary.png']);
+  assert.ok(f.sent[0].batch);
+  assert.equal(f.sent[0].batch, f.sent[1].batch);
+  assert.match(f.status(), /2 von 3 Fotos gespeichert.*full-resolution.png.*maximal 12 MiB.*kleinere Kopie/);
 });

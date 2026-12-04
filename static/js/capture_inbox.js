@@ -49,6 +49,9 @@
     linkNetworkKept: EN ? 'Linking failed (network). Original stays in the inbox.' : 'Zuordnung fehlgeschlagen (Netzwerk). Original bleibt im Korb.',
     linkedTo: (id, name, extra) => EN ? `Assigned: #${id || ''} ${name || ''}${extra} ` : `Zugeordnet: #${id || ''} ${name || ''}${extra} `,
     uploadFailed: (code) => EN ? `Upload failed (${code}).` : `Upload fehlgeschlagen (${code}).`,
+    photoTooLarge: (mib) => EN
+      ? `Photo not saved: maximum ${mib} MiB per photo. Take a lower-resolution photo or choose a smaller copy.`
+      : `Foto nicht gespeichert: maximal ${mib} MiB pro Foto. Mit niedrigerer Auflösung neu aufnehmen oder eine kleinere Kopie wählen.`,
     queueSaving: (n) => EN ? `${n} photo(s) being saved and analyzed …` : `${n} Foto(s) werden gespeichert und analysiert …`,
     photoFallback: EN ? 'Photo' : 'Foto',
     queuePartial: (stored, total, failures) => EN ? `${stored} of ${total} photos saved. Errors: ${failures}` : `${stored} von ${total} Fotos gespeichert. Fehler: ${failures}`,
@@ -59,6 +62,9 @@
   if (!root) return;
   const dataset = root.dataset;
   const csrf = dataset.csrf || '';
+  const maxPhotoBytes = Number(dataset.maxPhotoBytes);
+  const validPhotoLimit = (bytes) => Number.isSafeInteger(bytes) && bytes > 0;
+  const photoLimitMessage = (bytes) => STR.photoTooLarge(bytes / (1024 * 1024));
   const cards = document.getElementById('capture-cards');
   const globalStatus = document.getElementById('capture-global-status');
   const mlLine = document.getElementById('capture-ml-status');
@@ -512,6 +518,9 @@
   };
 
   const uploadPhoto = async (file, clientRequestId, selection) => {
+    if (validPhotoLimit(maxPhotoBytes) && file.size > maxPhotoBytes) {
+      throw new Error(photoLimitMessage(maxPhotoBytes));
+    }
     const data = new FormData();
     data.append('photo', file, file.name || 'foto.jpg');
     data.append('client_request_id', clientRequestId);
@@ -522,6 +531,10 @@
     const response = await fetch(dataset.uploadUrl, {method: 'POST', body: data, cache: 'no-store'});
     const payload = await safeJson(response);
     if (!response.ok || !payload || payload.ok !== true) {
+      if (response.status === 413 && payload?.error_code === 'photo_too_large'
+          && validPhotoLimit(payload.max_bytes)) {
+        throw new Error(photoLimitMessage(payload.max_bytes));
+      }
       throw new Error(cleanText(payload && payload.error) || STR.uploadFailed(response.status));
     }
     return payload;

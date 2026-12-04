@@ -150,6 +150,45 @@ class CaptureFirstBrowserTests(unittest.TestCase):
             "c-cover": True, "c-imprint": False,
         }, decisions)
 
+    def test_inventory_upload_skips_large_photo_before_network_on_mobile(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.capture_inbox_store import CaptureInboxStore
+        from app.inventory import MAX_PHOTO_BYTES
+
+        large = Path(self.temp.name) / "gross.png"
+        small = Path(self.temp.name) / "klein.jpg"
+        Image.new("RGB", (2048, 2048), (31, 127, 219)).save(large, compress_level=0)
+        self.assertGreater(large.stat().st_size, MAX_PHOTO_BYTES)
+        small.write_bytes(self._jpeg_bytes(80))
+        uploads = []
+        with patch("app.inventory_capture.analyze_photo", return_value={}) as analyze, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ.get("SIMPLEOFFICE_TEST_CHROMIUM") or None)
+            context = browser.new_context(**playwright.devices["Pixel 7"], locale="de-DE")
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.on("request", lambda request: uploads.append(request.url)
+                        if request.method == "POST" and request.url.endswith("/inventory/capture/upload") else None)
+                page.goto(self.base_url + "/inventory/capture")
+                page.locator("#capture-new-book").click()
+                page.locator("#capture-choose-input").set_input_files([large, small])
+                expect(page.locator("#capture-cards [data-entry-id]")).to_have_count(1)
+                status = page.locator("#capture-global-status")
+                expect(status).to_contain_text("gross.png")
+                expect(status).to_contain_text("12 MiB")
+                self.assertEqual(1, len(uploads))
+                self.assertEqual(small.read_bytes(), analyze.call_args.args[0])
+            finally:
+                context.close()
+                browser.close()
+
+        row, = CaptureInboxStore(str(self.root)).list("capture-browser-user")
+        self.assertTrue(row["batch_id"])
+        self.assertEqual(hashlib.sha256(small.read_bytes()).hexdigest(), row["original"]["sha256"])
+
     def _exercise_capture(self, browser_type, device_options, seed: int):
         from playwright.sync_api import expect
 
