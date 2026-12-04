@@ -1,7 +1,7 @@
 package de.simpleoffice4me.android;
 
 /** Frozen scalar or vector magnitude from one fresh reading. No raw trace. */
-record AndroidMotionSample(Kind kind, double magnitude) {
+record AndroidMotionSample(Kind kind, double magnitude, long eventNanos) {
     enum Kind {
         ACCELERATION("acceleration", "m/s²", 0, 2000, true),
         ANGULAR_SPEED("angular_speed", "rad/s", 0, 100, true),
@@ -36,19 +36,25 @@ record AndroidMotionSample(Kind kind, double magnitude) {
 
     static AndroidMotionSample from(Kind kind, float[] values, long startedAt, long eventAt, long now) {
         if (startedAt <= 0 || eventAt < startedAt || eventAt > now || now - eventAt > 750_000_000L) return null;
-        return boundedReading(kind, values);
+        double value = boundedReading(kind, values);
+        return Double.isFinite(value) ? new AndroidMotionSample(kind, value, eventAt) : null;
     }
 
     static boolean isCachedState(boolean onChange, Kind kind, float[] values, long startedAt, long eventAt) {
-        return onChange && eventAt > 0 && eventAt < startedAt && boundedReading(kind, values) != null;
+        return onChange && eventAt > 0 && eventAt < startedAt && Double.isFinite(boundedReading(kind, values));
     }
 
-    private static AndroidMotionSample boundedReading(Kind kind, float[] values) {
-        if (kind == null || values == null || values.length < (kind.vector ? 3 : 1)) return null;
+    private static double boundedReading(Kind kind, float[] values) {
+        if (kind == null || values == null || values.length < (kind.vector ? 3 : 1)) return Double.NaN;
         double value = kind.vector ? Math.hypot(Math.hypot(values[0], values[1]), values[2]) : values[0];
-        if (kind.vector && (!Float.isFinite(values[0]) || !Float.isFinite(values[1]) || !Float.isFinite(values[2]))) return null;
+        if (kind.vector && (!Float.isFinite(values[0]) || !Float.isFinite(values[1]) || !Float.isFinite(values[2]))) return Double.NaN;
         return Double.isFinite(value) && value >= kind.minimum && value <= kind.maximum
-                ? new AndroidMotionSample(kind, value) : null;
+                ? value : Double.NaN;
+    }
+
+    /** Convert the Android elapsed-time event to device UTC, without forwarding a boot-time trace. */
+    long capturedAtMillis(long wallMillis, long elapsedNanos) {
+        return wallMillis - (elapsedNanos - eventNanos) / 1_000_000L;
     }
 
     String unit() { return kind.unit; }

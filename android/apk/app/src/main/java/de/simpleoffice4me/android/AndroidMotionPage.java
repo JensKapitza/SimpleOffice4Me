@@ -3,6 +3,7 @@ package de.simpleoffice4me.android;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.webkit.CookieManager;
 import android.webkit.WebView;
@@ -166,7 +167,8 @@ final class AndroidMotionPage {
     private void publish(String key, String status, AndroidMotionSample sample) {
         script("window.SimpleOfficeAndroidMotion?.result(" + JSONObject.quote(nonce)
                 + "," + JSONObject.quote(key) + "," + JSONObject.quote(status)
-                + "," + (sample == null ? "null" : Double.toString(sample.magnitude())) + ");");
+                + "," + (sample == null ? "null,null" : Double.toString(sample.magnitude()) + ","
+                        + sample.capturedAtMillis(System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos())) + ");");
     }
 
     private void script(String statement) {

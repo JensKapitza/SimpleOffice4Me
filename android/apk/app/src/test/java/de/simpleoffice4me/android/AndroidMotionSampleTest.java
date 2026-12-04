@@ -50,6 +50,12 @@ public final class AndroidMotionSampleTest {
         assertFalse(AndroidMotionSample.isCachedState(true, LIGHT, new float[]{Float.NaN}, 20, 10));
     }
 
+    @Test
+    public void reconstructsReportedDeviceTimeFromMonotonicAge() {
+        var sample = AndroidMotionSample.from(LIGHT, new float[]{25}, 1_000_000_000L, 1_250_000_000L, 1_300_000_000L);
+        assertEquals(1_800_000_000_120L, sample.capturedAtMillis(1_800_000_000_200L, 1_330_000_000L));
+    }
+
     private static AndroidMotionSample sample(AndroidMotionSample.Kind kind, float value) {
         return AndroidMotionSample.from(kind, new float[]{value}, 1, 2, 3);
     }

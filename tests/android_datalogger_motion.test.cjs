@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const source = readFileSync(join(__dirname, '../static/js/android_datalogger_motion.js'), 'utf8');
+const stamp = 1_800_000_000_123;
 const id = 'a2228a0f-022f-4fa2-9690-c7d807b5e366';
 
 function node(extra = {}) {
@@ -29,7 +30,7 @@ function fixture() {
     dataset: {motionKind: 'light', unit: 'lx', minimum: '0', maximum: '1000000'},
   });
   const form = element('[data-motion-save]');
-  const fields = {kind: node(), value: node(), channel_id: node()};
+  const fields = {kind: node(), value: node(), captured_at_ms: node(), channel_id: node()};
   const channel = fields.channel_id;
   channel.options = [];
   channel.add = option => channel.options.push(option);
@@ -56,7 +57,7 @@ function fixture() {
     clearTimeout(key) { timers.delete(key); },
     SimpleOfficeAndroid: {requestMotion(_token, nonce, kind) {
       requests.push(kind);
-      if (immediate) window.SimpleOfficeAndroidMotion.result(nonce, kind, 'captured', 13.5);
+      if (immediate) window.SimpleOfficeAndroidMotion.result(nonce, kind, 'captured', 13.5, stamp + now);
       return 'pending';
     }},
   });
@@ -92,6 +93,7 @@ test('quick create preserves the preview, selects canonical unit and does not sa
   assert.equal(f.requests.length, 0);
   f.button.fire('click');
   assert.equal(f.fields.value.value, '13.5');
+  assert.equal(f.fields.captured_at_ms.value, String(stamp));
   await f.element('[data-motion-create]').fire('click');
   assert.equal(f.sent.length, 1);
   assert.equal(f.sent[0].fields.kind, 'light');
@@ -111,6 +113,7 @@ test('recording writes one fresh value per interval and ignores pending results 
   assert.equal(f.sent.length, 2);
   assert.equal(f.sent[1].fields.channel_id, id);
   assert.equal(f.sent[1].fields.value, '13.5');
+  assert.equal(f.sent[1].fields.captured_at_ms, String(stamp));
   await f.advance(5000);
   assert.equal(f.sent.length, 3);
   assert.match(f.element('[data-motion-series-status]').textContent, /Gespeichert: 2/);

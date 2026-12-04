@@ -36,6 +36,7 @@
     preview = undefined;
     form.elements.namedItem('kind').value = '';
     form.elements.namedItem('value').value = '';
+    form.elements.namedItem('captured_at_ms').value = '';
   }
 
   function matchingChannel() {
@@ -185,13 +186,14 @@
     requestReading(run.kind, run);
   }
 
-  async function record(run, value) {
+  async function record(run, value, capturedAt) {
     if (series !== run || !binding || document.hidden) return;
     const controller = new AbortController();
     run.write = writeInFlight = controller;
     try {
       const response = await submitFields(form.action, {
         channel_id: run.channel, kind: run.kind, value: String(value),
+        ...(capturedAt ? {captured_at_ms: String(capturedAt)} : {}),
       }, run.write);
       if (response.status !== 204) throw new Error('sample rejected');
       run.count += 1;
@@ -252,7 +254,7 @@
         : 'Keiner der unterstützten Sensoren ist auf diesem Gerät verfügbar.');
     },
     clear,
-    result(nonce, kind, outcome, value) {
+    result(nonce, kind, outcome, value, capturedAt) {
       if (!binding || binding.nonce !== nonce || kind !== pending?.kind || document.hidden) return;
       const run = pending.run;
       finishPending();
@@ -267,17 +269,20 @@
         }
         return;
       }
-      if (outcome !== 'captured' || !def || !Number.isFinite(value) || value < def.minimum || value > def.maximum) {
+      const invalidTime = capturedAt != null && (!Number.isSafeInteger(capturedAt)
+        || capturedAt < 1_000_000_000_000 || capturedAt >= 10_000_000_000_000);
+      if (outcome !== 'captured' || invalidTime || !def || !Number.isFinite(value) || value < def.minimum || value > def.maximum) {
         stopSeries('Gestoppt: Kein frischer Messwert.');
         show(outcome === 'blocked' ? 'Sitzung oder Berechtigung ist nicht mehr gültig.'
           : 'Kein frischer Messwert. Starte bei Bedarf eine neue Einzelmessung.');
         return;
       }
-      if (run) { void record(run, value); return; }
+      if (run) { void record(run, value, capturedAt); return; }
       show(formatted(value, def.unit) + ' · Noch nicht gespeichert.');
       preview = kind;
       form.elements.namedItem('kind').value = kind;
       form.elements.namedItem('value').value = String(value);
+      form.elements.namedItem('captured_at_ms').value = capturedAt == null ? '' : String(capturedAt);
       updateControls();
     }
   });

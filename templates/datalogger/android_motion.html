@@ -4,7 +4,7 @@
 <main id="main-content" class="container py-4">
   <a href="{{ url_for('datalogger.index') }}">Zurück zum Datenlogger</a>
   <h1 class="mt-2">Android-Sensoren messen</h1>
-  <p>Zeige einzelne Messwerte an oder speichere eine Messreihe in einem Kanal. Der Datenlogger nutzt die Speicherzeit. Es wird kein Standort erfasst.</p>
+  <p>Zeige einzelne Messwerte an oder speichere eine Messreihe in einem Kanal. Mit einer aktuellen APK wird die gemeldete Gerätezeit gespeichert, sonst die Speicherzeit. Es wird kein Standort erfasst.</p>
   <div data-android-motion data-create-channel-url="{{ url_for('datalogger.create_android_motion_channel') }}" data-channel-url="{{ url_for('datalogger.channel', channel_id='__CHANNEL__') }}" aria-labelledby="motion-sensors">
     <h2 id="motion-sensors" class="h5">Sensoren</h2>
     <p class="small text-secondary">Android zeigt, welche der unterstützten Sensoren dieses Gerät bereitstellt.</p>
@@ -25,6 +25,7 @@
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="kind">
       <input type="hidden" name="value">
+      <input type="hidden" name="captured_at_ms">
       <label for="motion-channel" class="form-label">Messkanal</label>
       <select class="form-select mb-2" id="motion-channel" name="channel_id" required disabled>
         <option value="">Passenden Kanal auswählen</option>

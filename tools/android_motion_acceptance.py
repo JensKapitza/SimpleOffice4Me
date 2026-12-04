@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+from datetime import datetime
 import math
 import re
 import subprocess
@@ -193,8 +194,14 @@ def verify_save(page, lab, channel):
 
 def verify_saved_sample(page, lab, channel, magnitude):
     row, = samples(page, lab, channel)
-    assert row["value"] == magnitude and row["source_kind"] == "manual", "Wrong saved observation"
-    assert row["metadata"] == {"observation": "acceleration"}, "Unexpected stored motion metadata"
+    assert row["value"] == magnitude and row["source_kind"] == "android_sensor", "Wrong saved observation"
+    assert row["metadata"].get("observation") == "acceleration", "Unexpected stored motion metadata"
+    assert row["time_basis"] == "device_reported" and row["saved_at"] == row["metadata"]["saved_at"], (
+        "Actual Android capture time was not preserved separately from save time"
+    )
+    capture = datetime.fromisoformat(row["measured_at"])
+    saved = datetime.fromisoformat(row["saved_at"])
+    assert -5 <= (saved - capture).total_seconds() <= 3600, "Invalid saved Android capture timestamp"
 
 
 def main():

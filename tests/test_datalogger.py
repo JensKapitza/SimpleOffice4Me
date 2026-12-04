@@ -333,8 +333,44 @@ class DataLoggerWebTest(unittest.TestCase):
         self.assertNotIn("Bewegungsmesswert gespeichert.", self.owner.get(url).get_data(as_text=True))
         saved, = DataLoggerStore(app.config["DOCUMENT_ROOT"]).samples(motion)
         self.assertEqual(13.0, saved["value"])
-        self.assertEqual("manual", saved["source_kind"])
+        self.assertEqual("android_sensor", saved["source_kind"])
+        self.assertEqual("received", saved["time_basis"])
+        self.assertNotIn("saved_at", saved)
         self.assertEqual({"observation": "acceleration"}, saved["metadata"])
+
+    def test_android_sample_separates_capture_time_from_save_time_in_channel_and_exports(self):
+        store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
+        channel = store.create_channel("Lichttest", "owner", unit="lx")
+        url = "/datalogger/android-motion"
+        observed = "2026-12-04T08:17:01.123+00:00"
+        recorded = datetime.fromisoformat("2026-12-04T08:20:00.600+00:00")
+        millis = str(int(datetime.fromisoformat(observed).timestamp() * 1000))
+        data = {"channel_id": channel, "kind": "light", "value": "23.5"}
+        with patch("app.datalogger_store.datetime", wraps=datetime) as clock:
+            clock.now.return_value = recorded
+            for invalid in ("-1", "9" * 13, str(int(recorded.timestamp() * 1000) + 6000),
+                            str(int(recorded.timestamp() * 1000) - 3_600_001)):
+                self.assertEqual(422, self.owner.post(url, data={**data, "captured_at_ms": invalid}).status_code)
+            self.assertEqual([], store.samples(channel))
+            self.assertEqual(204, self.owner.post(url, data={**data, "captured_at_ms": millis},
+                                                headers={"Accept": "application/json"}).status_code)
+        row, = store.samples(channel)
+        self.assertEqual((observed, recorded.isoformat(timespec="milliseconds"), "device_reported"),
+                         (row["measured_at"], row["saved_at"], row["time_basis"]))
+        page = self.owner.get(f"/datalogger/channels/{channel}").get_data(as_text=True)
+        self.assertIn("Android-Sensor (übermittelt)", page)
+        self.assertIn("Gerätezeit · gespeichert:", page)
+        report = self.owner.get(
+            f"/datalogger/channels/{channel}/data.json?start_day=2026-12-04&end_day=2026-12-04").json
+        decoded, = report["samples"]
+        self.assertEqual((observed, "android_sensor", "Umgebungslicht"),
+                         (decoded["measured_at"], decoded["source_kind"], decoded["source_metric"]))
+        self.assertEqual(recorded.isoformat(timespec="milliseconds"), decoded["saved_at"])
+        self.assertNotIn("metadata", decoded)
+        from app.datalogger_reporting import csv_content
+        cells = list(csv.DictReader(io.StringIO(csv_content(store.channel(channel), [row]))))
+        self.assertEqual(datetime.fromisoformat(observed), datetime.fromisoformat(cells[0]["time_utc"]))
+        self.assertEqual("android_sensor", cells[0]["source_kind"])
 
     def test_android_environment_observations_use_their_own_bounds_and_channel_units(self):
         store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
