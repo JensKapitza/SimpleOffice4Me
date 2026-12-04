@@ -20,6 +20,7 @@ from typing import Any
 from ..document_store import CONTROL_DIR, atomic_json_write, utc_now
 from ..file_lock import exclusive_file_lock
 from .presence import observe, recent_observations
+from .lot_movements import record_canonical_location_change
 
 from .location_codes import (
     apply_change, code_record, label_code_for, normalize_code, plan_change, printable_codes,
@@ -348,6 +349,8 @@ class LibraryStore:
                 "scanned": str(scanned or "")[:160],
                 "return_date": clean_return,
             }
+            record_canonical_location_change(state, clean_object, state["assignments"].get(clean_object), assignment,
+                                             actor=actor, timestamp=now)
             state["assignments"][clean_object] = assignment
             self._event(state, "object_assigned", actor, assignment)
             self._write(state)
@@ -383,6 +386,7 @@ class LibraryStore:
             assignment = state["assignments"].pop(clean_object, None)
             if not isinstance(assignment, dict):
                 raise ValueError("Objekt ist keinem Standort zugeordnet")
+            record_canonical_location_change(state, clean_object, assignment, None, actor=actor, timestamp=utc_now())
             self._event(state, "object_unassigned", actor, {
                 "object_id": clean_object,
                 "location_id": str(assignment.get("location_id", "")),

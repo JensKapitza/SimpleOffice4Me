@@ -46,4 +46,6 @@ _printer.send = _send_with_bluetooth_mac
 
 __all__ = ["bp"]
 
+from . import lot_movement_routes as _lot_movement_routes  # noqa: F401
+from . import lot_recycling_routes as _lot_recycling_routes  # noqa: F401
 from . import location_code_routes as _location_code_routes  # noqa: F401  # register reviewed location-code changes
