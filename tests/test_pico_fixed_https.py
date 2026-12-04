@@ -10,13 +10,48 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hardware" / "kids-reaction-pico"))
 try:
+    from network_boot import main as start_network_shortcuts
     from network_shortcuts import NetworkShortcuts
-    from pico_fixed_https import Target, perform
+    from pico_fixed_https import Target, perform, tls_client_context
 finally:
     sys.path.pop(0)
+
+
+class FixedHttpsBootTests(unittest.TestCase):
+    def test_unsupported_runtime_stops_before_gpio_or_wlan(self):
+        machine = SimpleNamespace(Pin=Mock())
+        network = SimpleNamespace(WLAN=Mock())
+        profile = SimpleNamespace(BUTTONS=(2, 3), BINDINGS={}, HOLD_MS=500, MIN_UTC_DAY=(2026, 1, 1),
+                                  STATUS_LED="LED", WIFI_SSID="synthetic", WIFI_PASSWORD="fixture-only")
+        micro_time = SimpleNamespace(gmtime=time.gmtime, sleep_ms=Mock(), ticks_ms=Mock(), ticks_diff=Mock())
+        unsupported = SimpleNamespace(create_default_context=object)
+        with patch.dict(sys.modules, machine=machine, network=network, network_profile=profile,
+                        time=micro_time, ssl=unsupported):
+            with self.assertRaisesRegex(RuntimeError, r"TLS 1.2.*USB/UART"):
+                start_network_shortcuts()
+        machine.Pin.assert_not_called()
+        network.WLAN.assert_not_called()
+
+    def test_runtime_must_retain_configured_policy(self):
+        class ReadonlyContext:
+            verify_mode = 0
+
+            @property
+            def minimum_version(self):
+                return -2
+
+            @minimum_version.setter
+            def minimum_version(self, value):
+                pass
+
+        runtime = SimpleNamespace(create_default_context=ReadonlyContext,
+                                  TLSVersion=ssl.TLSVersion, CERT_REQUIRED=ssl.CERT_REQUIRED)
+        self.assertIsNone(tls_client_context(runtime))
 
 
 @unittest.skipUnless(shutil.which("openssl"), "OpenSSL required for local TLS fixture")

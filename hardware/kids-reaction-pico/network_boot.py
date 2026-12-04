@@ -9,7 +9,7 @@ def main():
     from time import gmtime, sleep_ms, ticks_ms, ticks_diff
 
     from network_shortcuts import NetworkShortcuts, StatusBlink
-    from pico_fixed_https import perform
+    from pico_fixed_https import perform, tls_client_context
     from network_profile import BUTTONS, BINDINGS, HOLD_MS, MIN_UTC_DAY, STATUS_LED, WIFI_SSID, WIFI_PASSWORD
 
     if (not 2 <= len(BUTTONS) <= 7 or len(set(BUTTONS)) != len(BUTTONS)
@@ -28,6 +28,9 @@ def main():
     def clock_ready():
         today = gmtime()[:3]
         return MIN_UTC_DAY <= today and today[0] <= MIN_UTC_DAY[0] + 10
+
+    if tls_client_context(ssl) is None:
+        raise RuntimeError("Direct HTTPS unavailable: firmware cannot enforce TLS 1.2 and certificate verification. Use USB/UART.")
 
     wlan = network.WLAN(network.STA_IF)
 

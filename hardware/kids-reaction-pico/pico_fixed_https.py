@@ -75,6 +75,25 @@ def _read_status(stream, monotonic_ms, ticks_diff):
     return None
 
 
+def tls_client_context(ssl_module):
+    """Check the verified TLS capability without opening a socket."""
+    try:
+        if hasattr(ssl_module, "create_default_context"):
+            context = ssl_module.create_default_context()
+        else:
+            context = ssl_module.SSLContext(ssl_module.PROTOCOL_TLS_CLIENT)
+        if not hasattr(context, "minimum_version"):
+            return None
+        floor = ssl_module.TLSVersion.TLSv1_2
+        context.minimum_version = floor
+        context.verify_mode = ssl_module.CERT_REQUIRED
+        if context.minimum_version != floor or context.verify_mode != ssl_module.CERT_REQUIRED:
+            return None
+        return context
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
 def perform(target, *, clock_ready, monotonic_ms, ticks_diff, socket_module, ssl_module):
     """Return a bounded status, never raw response, credentials or exceptions."""
     if clock_ready is not True:
@@ -83,17 +102,9 @@ def perform(target, *, clock_ready, monotonic_ms, ticks_diff, socket_module, ssl
     raw = tls = None
     possibly_sent = False
     try:
-        if hasattr(ssl_module, "create_default_context"):
-            context = ssl_module.create_default_context()
-        else:
-            context = ssl_module.SSLContext(ssl_module.PROTOCOL_TLS_CLIENT)
-        # Fail closed on MicroPython builds whose SSL wrapper cannot select a
-        # minimum protocol version. The firmware's bundled mbedTLS policy is
-        # not exposed consistently enough to infer a safe floor here.
-        if not hasattr(ssl_module, "TLSVersion") or not hasattr(context, "minimum_version"):
+        context = tls_client_context(ssl_module)
+        if context is None:
             return "not_sent"
-        context.minimum_version = ssl_module.TLSVersion.TLSv1_2
-        context.verify_mode = ssl_module.CERT_REQUIRED
         context.load_verify_locations(cadata=ca_der)
         raw = socket_module.socket(socket_module.AF_INET, socket_module.SOCK_STREAM)
         raw.settimeout(TIMEOUT_SECONDS)
