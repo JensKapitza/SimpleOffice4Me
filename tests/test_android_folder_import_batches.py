@@ -248,6 +248,23 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
                 self.assertEqual([], list(self.root.rglob("a.txt")))
                 self.assertEqual([], list(self.root.rglob("b.txt")))
 
+    def test_malformed_string_manifests_reject_entire_batch(self):
+        for field in ("relative_paths", "source_ids"):
+            for malformed in ("[" + "9" * 5000 + "]", "[" * 2000 + "]" * 2000):
+                with self.subTest(field=field, payload=malformed[:10]):
+                    data = {
+                        "folder_import": "1", "import_id": "4" * 32,
+                        "relative_paths": json.dumps(["root/a.txt", "root/b.txt"]),
+                        "files": [(io.BytesIO(b"a"), "a.txt"), (io.BytesIO(b"b"), "b.txt")],
+                    }
+                    data[field] = malformed
+                    response = self.client.post("/documents/upload", data=data)
+                    self.assertEqual(400, response.status_code)
+                    self.assertEqual(0, response.get_json()["stored"])
+                    self.assertFalse(response.get_json()["retryable"])
+                    self.assertEqual([], list(self.root.rglob("a.txt")))
+                    self.assertEqual([], list(self.root.rglob("b.txt")))
+
     def test_invalid_batch_id_is_rejected(self):
         response = self.upload("../other", ["root/file.txt"])
         self.assertNotEqual(200, response.status_code)

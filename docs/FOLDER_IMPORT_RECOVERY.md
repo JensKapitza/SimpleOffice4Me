@@ -58,3 +58,9 @@ occurrences remains open, as do native Android source times, aggregated
 occurrence history, OCR/metadata conflict resolution, preview and the
 four verified post-processing strategies in #1421. No source file is
 moved, renamed or deleted by this change.
+
+Malformed JSON path and source-identity manifests, including integer parsing
+limits or excessive nesting rejected by the JSON decoder, return the existing
+validation error before any document is stored. The batch is not retryable
+until its manifest is corrected; valid and omitted optional identities retain
+their previous behavior.

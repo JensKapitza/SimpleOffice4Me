@@ -39,7 +39,7 @@ def decode_relative_path_manifest(value: object, expected_count: int) -> tuple[l
         if len(value.encode("utf-8")) > MAX_RELATIVE_PATH_MANIFEST_BYTES:
             return None, "Pfadliste ist zu groß. Bitte einen kleineren Ordnerstapel auswählen."
         paths = json.loads(value)
-    except (UnicodeEncodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):
         return None, "Ordnerimport unvollständig: Dateipfade sind ungültig."
     if (
         not isinstance(paths, list)
@@ -60,7 +60,7 @@ def decode_source_identity_manifest(value: object, expected_count: int) -> tuple
         if len(value.encode("utf-8")) > MAX_SOURCE_ID_MANIFEST_BYTES:
             return None, "Herkunfts-ID-Liste ist zu groß. Bitte einen kleineren Ordnerstapel auswählen."
         identities = json.loads(value)
-    except (UnicodeEncodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):
         return None, "Ordnerimport unvollständig: Herkunfts-IDs sind ungültig."
     if (
         not isinstance(identities, list)
