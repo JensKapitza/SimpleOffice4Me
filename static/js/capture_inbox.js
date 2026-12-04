@@ -73,6 +73,7 @@
   const consentBox = document.getElementById('capture-consent-meta');
   let currentBatch = '';
   let uploadConsentRevision = 0;
+  let activeUploadSummary = null;
   consentBox?.addEventListener('change', () => { uploadConsentRevision += 1; });
   const knownEntries = new Map();
   const batchUrlFor = (id) => String(dataset.batchPattern || '').replace('__BATCH__', id);
@@ -559,24 +560,29 @@
       consentAtSelection: consentBox?.checked === true,
       consentRevision: uploadConsentRevision,
     });
-    setGlobal(STR.queueSaving(list.length), 'info');
-    const failures = [];
-    let stored = 0;
-    let duplicates = 0;
+    // Keep one outcome for overlapping selections, not one outcome per book.
+    // Upload identity and consent are still captured separately above.
+    const summary = activeUploadSummary ??= {pending: 0, total: 0, stored: 0, duplicates: 0, failures: []};
+    summary.pending += 1;
+    summary.total += list.length;
+    setGlobal(STR.queueSaving(summary.total), 'info');
     for (const file of list) {
       try {
         const payload = await uploadPhoto(file, nextToken(), selection);
         cards.prepend(renderEntry(payload.entry));
         renderBatches();
-        stored += 1;
-        if (payload.duplicate) duplicates += 1;
+        summary.stored += 1;
+        if (payload.duplicate) summary.duplicates += 1;
       } catch (error) {
-        failures.push(`${cleanText(file.name) || STR.photoFallback}: ${error.message}`);
+        summary.failures.push(`${cleanText(file.name) || STR.photoFallback}: ${error.message}`);
       }
     }
-    if (failures.length) {
-      setGlobal(STR.queuePartial(stored, list.length, failures.join(' · ')), 'warning');
-    } else if (duplicates) {
+    summary.pending -= 1;
+    if (summary.pending) return;
+    activeUploadSummary = null;
+    if (summary.failures.length) {
+      setGlobal(STR.queuePartial(summary.stored, summary.total, summary.failures.join(' · ')), 'warning');
+    } else if (summary.duplicates) {
       setGlobal(STR.queueDup, 'warning');
     } else {
       setGlobal('', '');

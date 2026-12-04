@@ -24,7 +24,7 @@ class CaptureUiWiringTests(unittest.TestCase):
             "queuePartial: (stored, total, failures) => EN ? `${stored} of ${total} photos saved.",
             script)
         self.assertIn("von ${total} Fotos gespeichert. Fehler:", script)
-        self.assertIn("setGlobal(STR.queuePartial(stored, list.length", script)
+        self.assertIn("setGlobal(STR.queuePartial(summary.stored, summary.total", script)
         self.assertIn("renderEntry(payload.entry)", script)
 
     def test_upload_status_keys_are_defined_in_both_locales(self) -> None:

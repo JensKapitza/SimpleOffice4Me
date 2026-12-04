@@ -126,3 +126,19 @@ test('oversized photo stays on device while allowed siblings keep their book', a
   assert.equal(f.sent[0].batch, f.sent[1].batch);
   assert.match(f.status(), /2 von 3 Fotos gespeichert.*full-resolution.png.*maximal 12 MiB.*kleinere Kopie/);
 });
+
+test('successful upload does not hide a failure from an overlapping selection', async () => {
+  const f = fixture();
+  f.newBook();
+  const resume = f.hold('slow-cover');
+  f.select('slow-cover');
+  f.newBook();
+  f.select({name: 'full-resolution.png', size: 12 * 1024 * 1024 + 1}, 'small-cover');
+  await settle();
+  assert.deepEqual(f.sent.map(row => row.name), ['slow-cover', 'small-cover']);
+  assert.notEqual(f.sent[0].batch, f.sent[1].batch);
+
+  resume();
+  await settle();
+  assert.match(f.status(), /2 von 3 Fotos gespeichert.*full-resolution.png.*maximal 12 MiB/);
+});

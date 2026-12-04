@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import os
+import re
 import tempfile
 import threading
 import unittest
@@ -160,8 +161,18 @@ class CaptureFirstBrowserTests(unittest.TestCase):
         Image.new("RGB", (2048, 2048), (31, 127, 219)).save(large, compress_level=0)
         self.assertGreater(large.stat().st_size, MAX_PHOTO_BYTES)
         small.write_bytes(self._jpeg_bytes(80))
+        first_raw = self._jpeg_bytes(120)
+        first_started, first_release = threading.Event(), threading.Event()
+
+        def analyze(raw, *_args, **_kwargs):
+            if raw == first_raw:
+                first_started.set()
+                if not first_release.wait(15):
+                    raise AssertionError("Synthetic upload did not resume")
+            return {}
+
         uploads = []
-        with patch("app.inventory_capture.analyze_photo", return_value={}) as analyze, sync_playwright() as playwright:
+        with patch("app.inventory_capture.analyze_photo", side_effect=analyze) as analyzer, sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.environ.get("SIMPLEOFFICE_TEST_CHROMIUM") or None)
             context = browser.new_context(**playwright.devices["Pixel 7"], locale="de-DE")
             context.add_cookies([{
@@ -173,21 +184,36 @@ class CaptureFirstBrowserTests(unittest.TestCase):
                 page.on("request", lambda request: uploads.append(request.url)
                         if request.method == "POST" and request.url.endswith("/inventory/capture/upload") else None)
                 page.goto(self.base_url + "/inventory/capture")
-                page.locator("#capture-new-book").click()
+                book = page.locator("#capture-new-book")
+                cards = page.locator("#capture-cards [data-entry-id]")
+                book.click()
+                page.locator("#capture-take-input").set_input_files({
+                    "name": "einband.jpg", "mimeType": "image/jpeg", "buffer": first_raw,
+                })
+                self.assertTrue(first_started.wait(8), "First selection did not reach analysis")
+                book.click()
                 page.locator("#capture-choose-input").set_input_files([large, small])
-                expect(page.locator("#capture-cards [data-entry-id]")).to_have_count(1)
+                expect(cards).to_have_count(1)
+                first_release.set()
+                expect(cards).to_have_count(2)
                 status = page.locator("#capture-global-status")
+                expect(status).to_contain_text(re.compile(r"2 (?:von 3 Fotos gespeichert|of 3 photos saved)"))
                 expect(status).to_contain_text("gross.png")
                 expect(status).to_contain_text("12 MiB")
-                self.assertEqual(1, len(uploads))
-                self.assertEqual(small.read_bytes(), analyze.call_args.args[0])
+                self.assertEqual(2, len(uploads))
+                self.assertCountEqual([first_raw, small.read_bytes()], [
+                    call.args[0] for call in analyzer.call_args_list
+                ])
             finally:
+                first_release.set()
                 context.close()
                 browser.close()
 
-        row, = CaptureInboxStore(str(self.root)).list("capture-browser-user")
-        self.assertTrue(row["batch_id"])
-        self.assertEqual(hashlib.sha256(small.read_bytes()).hexdigest(), row["original"]["sha256"])
+        rows = CaptureInboxStore(str(self.root)).list("capture-browser-user")
+        self.assertTrue(all(row["batch_id"] for row in rows))
+        self.assertEqual(2, len({row["batch_id"] for row in rows}))
+        self.assertCountEqual([hashlib.sha256(raw).hexdigest() for raw in (first_raw, small.read_bytes())],
+                              [row["original"]["sha256"] for row in rows])
 
     def _exercise_capture(self, browser_type, device_options, seed: int):
         from playwright.sync_api import expect
