@@ -16,6 +16,8 @@ Der Erstimport verändert Android-Originale und verknüpfte SimpleOffice-Kontakt
 - **SimpleOffice → Android:** Bei einem bereits verknüpften Gerätekontakt ohne Android-Konto kannst du einen bestehenden Geburtstag ersetzen, wenn ausschließlich SimpleOffice ihn geändert hat. Prüfe beide Werte. Falls Android erst Schreibzugriff erfragt, wähle den Kontakt danach erneut aus und bestätige auf der frischen Vorschau **Auf Android übernehmen**.
 - Wenn sich beide Seiten unterscheiden oder die Vorschau nicht mehr aktuell ist, wird nichts automatisch überschrieben. Nach einem nicht bestätigten Schreibvorgang zuerst den Vergleich erneut öffnen. Die Rückrichtung legt keine Einträge an, löscht nichts und schreibt nicht in fremde Android-Konten. Es gibt keinen automatischen Hintergrundabgleich.
 
+Sind nach einem abgebrochenen Abgleich beide Seiten schon gleich, kannst du den **Abgleichstand bestätigen**. Das setzt nur die Grundlage für künftige Vergleiche. Kontakt- oder Terminwerte werden dabei nicht geändert.
+
 ## Prüfung
 
 - `python -m unittest tests.test_android_sync_preview_http tests.test_contact_store tests.test_contact_recovery_http`

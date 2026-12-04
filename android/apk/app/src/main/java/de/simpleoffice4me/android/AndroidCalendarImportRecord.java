@@ -1,5 +1,6 @@
 package de.simpleoffice4me.android;
 
+import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Collections;
@@ -47,15 +48,32 @@ final class AndroidCalendarImportRecord {
     }
 
     private static String renderUtc(long time, boolean allDay) {
-        TimeZone utc = TimeZone.getTimeZone("UTC");
-        GregorianCalendar calendar = new GregorianCalendar(utc, Locale.ROOT);
-        calendar.setGregorianChange(new Date(Long.MIN_VALUE));
+        SimpleDateFormat format = utcFormat(allDay);
+        GregorianCalendar calendar = (GregorianCalendar) format.getCalendar();
         calendar.setTimeInMillis(time);
         if (calendar.get(GregorianCalendar.ERA) != GregorianCalendar.AD
                 || calendar.get(GregorianCalendar.YEAR) > 9999) return null;
+        return format.format(new Date(time));
+    }
+
+    static long parseUtc(String value, boolean allDay) {
+        if (value == null || value.length() != (allDay ? 10 : 20))
+            throw new IllegalArgumentException("Invalid Android appointment time");
+        SimpleDateFormat format = utcFormat(allDay);
+        ParsePosition position = new ParsePosition(0);
+        Date parsed = format.parse(value, position);
+        if (parsed == null || position.getIndex() != value.length() || !value.equals(renderUtc(parsed.getTime(), allDay)))
+            throw new IllegalArgumentException("Invalid Android appointment time");
+        return parsed.getTime();
+    }
+
+    private static SimpleDateFormat utcFormat(boolean allDay) {
+        GregorianCalendar calendar = new GregorianCalendar(TimeZone.getTimeZone("UTC"), Locale.ROOT);
+        calendar.setGregorianChange(new Date(Long.MIN_VALUE));
         SimpleDateFormat format = new SimpleDateFormat(allDay ? "yyyy-MM-dd" : "yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT);
         format.setCalendar(calendar);
-        return format.format(new Date(time));
+        format.setLenient(false);
+        return format;
     }
 
     static boolean validText(String text, int limit) {

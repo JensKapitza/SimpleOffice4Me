@@ -96,7 +96,7 @@ final class AndroidLocalAppointmentWriter {
     }
 
     private static ContentValues validateChanges(AndroidCalendarImportRecord.Row expected, Map<String, String> changes) {
-        if (expected == null || !ID.matcher(expected.id()).matches() || changes.isEmpty() || changes.size() > 2)
+        if (expected == null || !ID.matcher(expected.id()).matches() || changes.isEmpty() || changes.size() > 4)
             throw new IllegalArgumentException("Invalid Android appointment edit");
         ContentValues values = new ContentValues();
         for (var field : changes.entrySet()) {
@@ -111,8 +111,21 @@ final class AndroidLocalAppointmentWriter {
                     if (value.equals(expected.location())) throw new IllegalArgumentException("Location is unchanged");
                     values.put(Events.EVENT_LOCATION, value);
                 }
+                case "start", "end" -> {
+                    String old = "start".equals(field.getKey()) ? expected.start() : expected.end();
+                    if (value.equals(old)) throw new IllegalArgumentException("Appointment time is unchanged");
+                    values.put("start".equals(field.getKey()) ? Events.DTSTART : Events.DTEND,
+                            AndroidCalendarImportRecord.parseUtc(value, expected.allDay()));
+                }
                 default -> throw new IllegalArgumentException("Invalid Android appointment field");
             }
+        }
+        if (values.containsKey(Events.DTSTART) || values.containsKey(Events.DTEND)) {
+            long start = AndroidCalendarImportRecord.parseUtc(changes.getOrDefault("start", expected.start()), expected.allDay());
+            long end = AndroidCalendarImportRecord.parseUtc(changes.getOrDefault("end", expected.end()), expected.allDay());
+            if (end <= start) throw new IllegalArgumentException("Invalid appointment range");
+            values.put(Events.DTSTART, start);
+            values.put(Events.DTEND, end);
         }
         return values;
     }

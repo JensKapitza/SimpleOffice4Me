@@ -163,16 +163,21 @@ final class AndroidDeviceImportFlow {
         }
         List<AndroidContactImportRecord.Row> eligible = new ArrayList<>();
         List<AndroidContactImportRecord.Row> onAndroid = new ArrayList<>();
+        List<AndroidContactImportRecord.Row> common = new ArrayList<>();
         if (result.reviewed != null) {
             for (var row : page.rows()) {
                 var comparison = result.reviewed.comparison.get(row.id());
                 if (AndroidDeviceComparison.canUpdate(comparison, true)) eligible.add(row);
                 if (canExportBirthday(selection, row, comparison)) onAndroid.add(row);
+                if (needsCommon(comparison)) common.add(row);
             }
         }
-        if (!eligible.isEmpty() || !onAndroid.isEmpty()) preview.setNeutralButton(
+        if (!eligible.isEmpty() || !onAndroid.isEmpty() || !common.isEmpty()) preview.setNeutralButton(
                 msg(journey, "Review updates", "Änderungen prüfen"),
-                (ignored, which) -> chooseContactDirection(journey, selection, result, eligible, onAndroid));
+                (ignored, which) -> chooseDirection(journey,
+                        eligible.isEmpty() ? null : () -> chooseContactUpdate(journey, selection, result, eligible),
+                        onAndroid.isEmpty() ? null : () -> chooseBirthday(journey, selection, result, onAndroid),
+                        common.isEmpty() ? null : () -> chooseCommonContact(journey, selection, result, common)));
         show(journey, preview);
     }
 
@@ -183,21 +188,66 @@ final class AndroidDeviceImportFlow {
                 && Collections.singletonList("birthday").equals(comparison.toAndroid());
     }
 
-    private void chooseContactDirection(Journey journey, ContactSelection selection, ContactConfirmation page,
-                                        List<AndroidContactImportRecord.Row> forOffice,
-                                        List<AndroidContactImportRecord.Row> forAndroid) {
-        if (forAndroid.isEmpty()) {
-            chooseContactUpdate(journey, selection, page, forOffice);
-        } else if (forOffice.isEmpty()) {
-            chooseBirthday(journey, selection, page, forAndroid);
-        } else {
-            choose(journey, msg(journey, "Choose sync direction", "Richtung auswählen"),
-                    new String[]{msg(journey, "Android → SimpleOffice", "Android → SimpleOffice"),
-                            msg(journey, "SimpleOffice → Android", "SimpleOffice → Android")}, index -> {
-                if (index == 0) chooseContactUpdate(journey, selection, page, forOffice);
-                else chooseBirthday(journey, selection, page, forAndroid);
-            });
+    private static boolean needsCommon(AndroidDeviceComparison.Row row) {
+        return row != null && "confirm-common".equals(row.state());
+    }
+
+    private void chooseDirection(Journey journey, Runnable office, Runnable android, Runnable common) {
+        List<Runnable> actions = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        if (office != null) { labels.add("Android → SimpleOffice"); actions.add(office); }
+        if (android != null) { labels.add("SimpleOffice → Android"); actions.add(android); }
+        if (common != null) {
+            labels.add(msg(journey, "Confirm common state", "Abgleichstand bestätigen"));
+            actions.add(common);
         }
+        if (actions.size() == 1) actions.get(0).run();
+        else if (!actions.isEmpty()) choose(journey, msg(journey, "Choose an action", "Aktion auswählen"),
+                labels.toArray(new String[0]), index -> actions.get(index).run());
+    }
+
+    private void chooseCommonContact(Journey journey, ContactSelection selection, ContactConfirmation page,
+                                     List<AndroidContactImportRecord.Row> rows) {
+        String[] names = new String[rows.size()];
+        for (int i = 0; i < names.length; i++) names[i] = contactLabel(journey, rows.get(i));
+        choose(journey, msg(journey, "Choose one linked contact", "Einen verknüpften Kontakt auswählen"),
+                names, index -> {
+            var row = rows.get(index);
+            reviewCommon(journey, contactLabel(journey, row),
+                    signal -> contactEditBatch(journey, signal, selection, row, page.enrollment),
+                    () -> contactPreview(journey, selection));
+        });
+    }
+
+    private void reviewCommon(Journey journey, String label, Load<AndroidDeviceImportClient.Batch> currentBatch,
+                              Runnable refresh) {
+        Session s = journey.session;
+        load(journey, false, signal -> {
+            var batch = currentBatch.run(signal);
+            var approval = AndroidDeviceImportClient.reviewCommon(batch, s.cookie, s.csrf, s.userAgent);
+            checkWorker(journey, signal);
+            return new CommonApproval(batch, approval);
+        }, review -> show(journey, builder(journey)
+                .setTitle(msg(journey, "Confirm common state", "Abgleichstand bestätigen"))
+                .setMessage(label + "\n\n" + msg(journey,
+                        "Both sides match. Save this as the comparison basis; neither record's values change.",
+                        "Beide Seiten stimmen überein. Bestätige diesen Stand für spätere Vergleiche. Die Werte ändern sich nicht."))
+                .setPositiveButton(msg(journey, "Confirm state", "Stand bestätigen"), (ignored, which) ->
+                        commitCommon(journey, currentBatch, review, refresh))));
+    }
+
+    private record CommonApproval(AndroidDeviceImportClient.Batch batch, String token) {}
+
+    private void commitCommon(Journey journey, Load<AndroidDeviceImportClient.Batch> currentBatch,
+                              CommonApproval review, Runnable refresh) {
+        Session s = journey.session;
+        load(journey, true, signal -> {
+            var batch = currentBatch.run(signal);
+            if (!batch.equals(review.batch)) throw new AndroidDeviceImportClient.Rejected(409);
+            checkWorker(journey, signal);
+            AndroidDeviceImportClient.confirmCommon(batch, review.token, s.cookie, s.csrf, s.userAgent);
+            return true;
+        }, accepted -> refresh.run());
     }
 
     private void chooseBirthday(Journey journey, ContactSelection selection, ContactConfirmation page,
@@ -446,32 +496,39 @@ final class AndroidDeviceImportFlow {
         }
         List<AndroidCalendarImportRecord.Row> eligible = new ArrayList<>();
         List<AndroidCalendarImportRecord.Row> onAndroid = new ArrayList<>();
+        List<AndroidCalendarImportRecord.Row> common = new ArrayList<>();
         if (result.reviewed != null) {
             for (var row : page.rows()) {
                 var comparison = result.reviewed.comparison.get(row.id());
                 if (AndroidDeviceComparison.canUpdate(comparison, false)) eligible.add(row);
                 if (result.localOwner && canExportCalendar(comparison)) onAndroid.add(row);
+                if (needsCommon(comparison)) common.add(row);
             }
         }
-        if (!eligible.isEmpty() || !onAndroid.isEmpty()) dialog.setNeutralButton(
+        if (!eligible.isEmpty() || !onAndroid.isEmpty() || !common.isEmpty()) dialog.setNeutralButton(
                 msg(journey, "Review updates", "Änderungen prüfen"),
-                (ignored, which) -> chooseCalendarDirection(journey, selection, result, eligible, onAndroid));
+                (ignored, which) -> chooseDirection(journey,
+                        eligible.isEmpty() ? null : () -> chooseCalendarEdit(journey, selection, result, eligible),
+                        onAndroid.isEmpty() ? null : () -> chooseCalendarExport(journey, selection, result, onAndroid),
+                        common.isEmpty() ? null : () -> chooseCommonCalendar(journey, selection, result, common)));
         show(journey, dialog);
     }
 
     private static boolean canExportCalendar(AndroidDeviceComparison.Row row) {
         return row != null && "export".equals(row.state()) && !row.toAndroid().isEmpty()
-                && row.toAndroid().stream().allMatch(field -> "title".equals(field) || "location".equals(field));
+                && row.toAndroid().stream().allMatch(AndroidDeviceImportClient::calendarExportField);
     }
 
-    private void chooseCalendarDirection(Journey journey, Selection selection, Confirmation page,
-            List<AndroidCalendarImportRecord.Row> forOffice, List<AndroidCalendarImportRecord.Row> forAndroid) {
-        if (forAndroid.isEmpty()) chooseCalendarEdit(journey, selection, page, forOffice);
-        else if (forOffice.isEmpty()) chooseCalendarExport(journey, selection, page, forAndroid);
-        else choose(journey, msg(journey, "Choose sync direction", "Richtung auswählen"),
-                new String[]{"Android → SimpleOffice", "SimpleOffice → Android"}, index -> {
-            if (index == 0) chooseCalendarEdit(journey, selection, page, forOffice);
-            else chooseCalendarExport(journey, selection, page, forAndroid);
+    private void chooseCommonCalendar(Journey journey, Selection selection, Confirmation page,
+                                      List<AndroidCalendarImportRecord.Row> rows) {
+        String[] names = new String[rows.size()];
+        for (int i = 0; i < names.length; i++) names[i] = rows.get(i).start() + " · " + calendarLabel(journey, rows.get(i));
+        choose(journey, msg(journey, "Choose one linked appointment", "Einen verknüpften Termin auswählen"),
+                names, index -> {
+            var row = rows.get(index);
+            reviewCommon(journey, calendarLabel(journey, row),
+                    signal -> calendarEditBatch(journey, signal, selection, row, page.enrollment),
+                    () -> preview(journey, selection));
         });
     }
 
@@ -501,8 +558,8 @@ final class AndroidDeviceImportFlow {
         boolean granted = activity.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED;
         StringBuilder text = new StringBuilder(calendarLabel(journey, edit.row)).append("\n→ ")
                 .append(selection.source.label()).append("\n\n").append(msg(journey,
-                        "Only the displayed text will change in this local Android appointment.",
-                        "Nur die angezeigten Texte ändern sich in diesem lokalen Android-Termin."));
+                        "Only the displayed fields will change in this local Android appointment.",
+                        "Nur die angezeigten Felder ändern sich in diesem lokalen Android-Termin."));
         AndroidDeviceComparison.appendCalendarExport(text, edit.row, edit.approval.changes(), journey.session.en);
         if (!granted) text.append("\n\n").append(msg(journey, "Allow write access and then select the appointment again.",
                 "Erlaube den Schreibzugriff und wähle den Termin danach erneut aus."));
@@ -529,7 +586,8 @@ final class AndroidDeviceImportFlow {
                 AndroidLocalAppointmentWriter.replace(activity.getContentResolver(), selection.source, edit.row,
                         changes, signal, () -> deviceWriteCurrent(journey, signal));
                 var exact = new AndroidCalendarImportRecord.Row(edit.row.id(), changes.getOrDefault("title", edit.row.title()),
-                        edit.row.start(), edit.row.end(), edit.row.allDay(), edit.row.timezone(),
+                        changes.getOrDefault("start", edit.row.start()), changes.getOrDefault("end", edit.row.end()),
+                        edit.row.allDay(), edit.row.timezone(),
                         changes.getOrDefault("location", edit.row.location()));
                 var observed = calendarEditBatch(journey, signal, selection, exact, edit.enrollment);
                 if (!deviceWriteCurrent(journey, signal)) throw new SecurityException("Android approval changed");
@@ -540,7 +598,7 @@ final class AndroidDeviceImportFlow {
             }
             return true;
         }, accepted -> show(journey, builder(journey).setTitle(msg(journey, "Appointment updated", "Termin aktualisiert"))
-                .setMessage(msg(journey, "The confirmed text now matches on Android and in SimpleOffice.",
+                .setMessage(msg(journey, "The confirmed fields now match on Android and in SimpleOffice.",
                         "Die bestätigten Angaben stimmen jetzt auf Android und in SimpleOffice überein."))
                 .setPositiveButton(msg(journey, "Show appointments again", "Termine erneut anzeigen"),
                         (ignored, which) -> preview(journey, selection))));
@@ -569,11 +627,12 @@ final class AndroidDeviceImportFlow {
 
     private AndroidDeviceImportClient.Batch calendarEditBatch(Journey journey, CancellationSignal signal,
                 Selection selection, AndroidCalendarImportRecord.Row previous, String enrollment) throws Exception {
-        var page = readPage(journey, selection, signal);
-        if (!page.rows().contains(previous)) throw new AndroidDeviceImportClient.Rejected(409);
+        checkWorker(journey, signal);
+        var row = provider.readOne(selection.source, previous.id(), signal);
+        if (!row.equals(previous)) throw new AndroidDeviceImportClient.Rejected(409);
         checkWorker(journey, signal);
         return AndroidDeviceImportClient.batch(enrollment, selection.source, selection.target.id(),
-                new AndroidCalendarImportProvider.Page(Collections.singletonList(previous), 0, page.after(), false));
+                new AndroidCalendarImportProvider.Page(Collections.singletonList(row), 0, 0, false));
     }
 
     private void showCalendarEdit(Journey journey, Selection selection, DeviceEdit<AndroidCalendarImportRecord.Row> edit) {

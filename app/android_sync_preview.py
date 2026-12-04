@@ -2,7 +2,8 @@
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from .android_sync_baseline import plan_from_origin
+from .android_sync_baseline import import_origin, plan_from_origin
+from .android_sync_reconcile import Decision
 from .android_sync_review import _calendar, _contact
 from .android_sync_targets import calendar_import_state, contact_import_state, source_key
 from .contact_birthdays import normal_birthday
@@ -101,6 +102,11 @@ def compare_linked(root, actor, principal, secret, batch):
             item["state"] = "unavailable"
         else:
             item["state"] = diff.decision.value
+            if (diff.decision is Decision.IN_SYNC
+                    and (batch.source == "contacts" or office.get("visibility") == "private")
+                    and import_origin(secret, principal, batch.source, identity, device)["baseline_v1"]
+                    != office["source"].get("baseline_v1")):
+                item["state"] = "confirm-common"
             item["to_office"] = [field for field, _ in diff.to_office]
             item["to_android"] = [field for field, _ in diff.to_android]
             item["conflicts"] = [{"field": conflict.field, "android": conflict.android, "office": conflict.office}

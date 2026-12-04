@@ -22,6 +22,7 @@ final class AndroidCalendarImportClientAcceptance {
         calendarEditApprovalPreservesDateAndScope();
         birthdayExportReviewRejectsEmptyOrInvalidDate();
         calendarExportReviewOnlyAcceptsSelectedText();
+        confirmationOfEqualStateCannotCarryEdits();
     }
     private static final String ENROLLMENT = "a".repeat(64);
     private static final String TOKEN = "1234567890." + "b".repeat(64);
@@ -194,8 +195,28 @@ final class AndroidCalendarImportClientAcceptance {
         changes.put("title", "");
         assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseCalendarExport(offered, List.of("title", "location")));
         changes.remove("title");
-        changes.put("start", "2026-03-30");
+        changes.put("timezone", "UTC");
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseCalendarExport(offered, List.of("timezone", "location")));
+        changes.remove("timezone");
+        changes.put("start", "2026-02-29");
         assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseCalendarExport(offered, List.of("start", "location")));
+        changes.put("start", "2026-10-25T01:30:00Z");
+        assertEquals("2026-10-25T01:30:00Z",
+                AndroidDeviceImportClient.parseCalendarExport(offered, List.of("start", "location")).changes().get("start"));
+    }
+
+    private static void confirmationOfEqualStateCannotCarryEdits() throws Exception {
+        String batch = "{\"rows\":[{\"id\":\"11\"}]}";
+        var row = new JSONObject().put("id", "11").put("state", "confirm-common")
+                .put("to_office", new JSONArray()).put("to_android", new JSONArray()).put("conflicts", new JSONArray());
+        var payload = new JSONObject().put("rows", new JSONArray().put(row));
+        var parsed = AndroidDeviceComparison.parse(payload, batch, false).get("11");
+        StringBuilder text = new StringBuilder();
+        AndroidDeviceComparison.append(text, parsed, false);
+        assertEquals("\n  Gleiche Werte; Abgleichstand bestätigen", text.toString());
+        assertFalse(AndroidDeviceComparison.canUpdate(parsed, false));
+        row.put("to_android", new JSONArray().put("title"));
+        assertThrows(JSONException.class, () -> AndroidDeviceComparison.parse(payload, batch, false));
     }
 
     private interface Checked {

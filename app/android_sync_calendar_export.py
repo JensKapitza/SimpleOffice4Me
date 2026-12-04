@@ -11,7 +11,7 @@ from .document_store import atomic_json_write
 from .file_lock import exclusive_file_lock
 
 _PURPOSE = "android-local-calendar-export-v1"
-_TEXT_FIELDS = {"title", "location"}
+_SUPPORTED_FIELDS = {"title", "location", "start", "end"}
 
 
 def _plan(collections, actor, principal, secret, batch, data):
@@ -28,8 +28,8 @@ def _plan(collections, actor, principal, secret, batch, data):
     office = _calendar_office(device["id"], existing)
     diff = plan_from_origin(secret, principal, batch.source, identity, existing.get("source"), device, office)
     if diff.decision is not Decision.EXPORT or not diff.to_android or not all(
-            field in _TEXT_FIELDS for field, _ in diff.to_android):
-        raise StaleReview("Only an isolated title or place change is supported")
+            field in _SUPPORTED_FIELDS for field, _ in diff.to_android):
+        raise StaleReview("Only standalone text and time changes in the existing timezone are supported")
     return device, identity, existing, dict(diff.to_android), revision
 
 

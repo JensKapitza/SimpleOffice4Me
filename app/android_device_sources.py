@@ -21,6 +21,7 @@ from .android_sync_calendar_update import apply_calendar_update, review_calendar
 from .android_sync_contact_export import (
     acknowledge_contact_export, authorize_contact_export, review_contact_export,
 )
+from .android_sync_common_review import apply_common, review_common
 from .android_sync_contact_import import apply_new_contacts
 from .android_sync_contact_update import apply_contact_update, review_contact_update
 from .android_sync_preview import compare_linked
@@ -368,6 +369,25 @@ def device_calendar_local_export(step):
         if step == "authorize":
             return _device_update_response(changes=authorize_calendar_export(*args, token))
         acknowledge_calendar_export(*args, token, receipt)
+    except PermissionError:
+        abort(403)
+    except (KeyError, ValueError):
+        abort(409)
+    except OSError:
+        abort(503)
+    return _device_update_response(acknowledged=1)
+
+
+@bp.post("/<source>-common/<step>")
+@login_required
+def device_confirm_common(source, step):
+    if step not in ("review", "commit"):
+        abort(404)
+    args, token, _ = _device_update_request(source, commit=step == "commit")
+    try:
+        if step == "review":
+            return _device_update_response(review=review_common(*args))
+        apply_common(*args, token)
     except PermissionError:
         abort(403)
     except (KeyError, ValueError):

@@ -91,6 +91,26 @@ final class AndroidCalendarImportProvider {
         return new Page(Collections.unmodifiableList(rows), skipped, lastSeen, more);
     }
 
+    AndroidCalendarImportRecord.Row readOne(Source selected, String id, CancellationSignal signal) {
+        if (selected == null || id == null || !id.matches("[1-9][0-9]{0,18}"))
+            throw new IllegalArgumentException("Invalid Android calendar row");
+        signal.throwIfCanceled();
+        requireCurrent(selected, signal);
+        AndroidCalendarImportRecord.Row row;
+        try (Cursor cursor = resolver.query(Events.CONTENT_URI, ROWS, Events.CALENDAR_ID + "=? AND " + Events._ID + "=?",
+                new String[]{Long.toString(selected.id), id}, null, signal)) {
+            requireCursor(cursor);
+            if (!cursor.moveToFirst() || cursor.getLong(1) != selected.id || !id.equals(cursor.getString(0))
+                    || cursor.isNull(3))
+                throw new IllegalStateException("Android calendar row is no longer available");
+            row = AndroidCalendarImportRecord.project(event(cursor));
+            if (row == null || cursor.moveToNext()) throw new IllegalStateException("Ambiguous Android calendar row");
+        }
+        requireCurrent(selected, signal);
+        signal.throwIfCanceled();
+        return row;
+    }
+
     private void requireCurrent(Source selected, CancellationSignal signal) {
         try (Cursor cursor = resolver.query(Calendars.CONTENT_URI, SOURCES, Calendars._ID + "=?",
                 new String[]{Long.toString(selected.id)}, null, signal)) {

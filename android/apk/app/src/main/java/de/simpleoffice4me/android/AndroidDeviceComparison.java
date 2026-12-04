@@ -67,7 +67,8 @@ final class AndroidDeviceComparison {
         boolean direction = !toOffice.isEmpty() || !toAndroid.isEmpty();
         String implied = !conflicts.isEmpty() ? "review" : !direction ? "in-sync"
                 : toOffice.isEmpty() ? "export" : toAndroid.isEmpty() ? "import" : "merge";
-        if (!implied.equals(state) || (direction && !conflicts.isEmpty()) || item.length() != 5) throw bad();
+        boolean common = "confirm-common".equals(state) && "in-sync".equals(implied);
+        if ((!implied.equals(state) && !common) || (direction && !conflicts.isEmpty()) || item.length() != 5) throw bad();
         return new Row(state, toOffice, toAndroid, Collections.unmodifiableList(conflicts));
     }
 
@@ -118,6 +119,7 @@ final class AndroidDeviceComparison {
         if (row == null) return;
         String note = switch (row.state) {
             case "in-sync" -> en ? "Same on both sides" : "Auf beiden Seiten gleich";
+            case "confirm-common" -> en ? "Same values; confirm the common state" : "Gleiche Werte; Abgleichstand bestätigen";
             case "archived" -> en ? "Archived in SimpleOffice" : "In SimpleOffice archiviert";
             case "unavailable" -> en ? "Comparison unavailable" : "Vergleich nicht möglich";
             case "review" -> en ? "! Conflicting values" : "! Unterschiedliche Werte";
@@ -195,9 +197,14 @@ final class AndroidDeviceComparison {
             String old = switch (name) {
                 case "title" -> row.title();
                 case "location" -> row.location();
+                case "start" -> row.start();
+                case "end" -> row.end();
                 default -> throw new IllegalArgumentException("Invalid export field");
             };
-            text.append("\n\n").append(label(name, en)).append(":\nAndroid: ")
+            boolean time = "start".equals(name) || "end".equals(name);
+            String suffix = time && !row.allDay() ? " (UTC)" : "end".equals(name) && row.allDay()
+                    ? (en ? " (exclusive)" : " (exklusiv)") : "";
+            text.append("\n\n").append(label(name, en)).append(suffix).append(":\nAndroid: ")
                     .append(display(name, clean(old), en)).append("\nSimpleOffice: ")
                     .append(display(name, clean(field.getValue()), en));
         }

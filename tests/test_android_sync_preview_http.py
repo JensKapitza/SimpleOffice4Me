@@ -408,6 +408,68 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
                               {**auth, "observed": {**first, "birthday": "2000-09-10"}}).status_code)
         self.assertEqual(before, store.contacts_path.read_bytes())
 
+    def _common(self, source, body, token=None, *, headers=None):
+        step = "review" if token is None else "commit"
+        return self.mobile.post(PAGE + source + "-common/" + step, base_url=ORIGIN,
+                                headers=self.headers if headers is None else headers,
+                                json=body if token is None else {"batch": body, "review": token})
+
+    def test_interrupted_contact_receipt_can_confirm_equal_state_without_field_write(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        first = contact()
+        body = payload([first])
+        self.assertEqual(200, self.commit_contacts(body, self.review("contacts", body).json["review"]).status_code)
+        item, = store.contacts("owner")
+        store.patch_fields(item["contact_id"], {"birthday": "--08-09"}, "owner")
+        latest = {**first, "birthday": "--08-09"}
+        same = payload([latest])
+        before_item, = store.contacts("owner")
+        before = store.contacts_path.read_bytes()
+        self.assertEqual("confirm-common", self._compare("contacts", same).json["rows"][0]["state"])
+        self.assertEqual(403, self._common("contact", same, headers=APK).status_code)
+        token = self._common("contact", same).json["review"]
+        self.assertEqual(before, store.contacts_path.read_bytes())
+        self.assertEqual(409, self._common("contact", body, token).status_code)
+        self.assertEqual(409, self.commit_contacts(same, token).status_code)
+        self.assertEqual({"acknowledged": 1}, self._common("contact", same, token).json)
+        after, = store.contacts("owner")
+        self.assertEqual({k: v for k, v in before_item.items() if k != "source"},
+                         {k: v for k, v in after.items() if k != "source"})
+        self.assertEqual("in-sync", self._compare("contacts", same).json["rows"][0]["state"])
+        follow = payload([{**latest, "birthday": "--08-10"}])
+        self.assertEqual("import", self._compare("contacts", follow).json["rows"][0]["state"])
+        self.assertEqual(409, self._common("contact", same, token).status_code)
+
+    def test_interrupted_appointment_receipt_cannot_confirm_actual_conflict_or_publish_dav(self):
+        collections, _, report, _, _ = self._dav_import_fixture()
+        first = event()
+        body = payload([first], office="own-phone")
+        self.assertEqual(200, self.commit_calendar(body, self.review("calendar", body).json["review"]).status_code)
+        item, = collections.events.events("owner", "own-phone")
+
+        def rename(title):
+            collections.events.update(item["event_id"], title, item["reason"], item["start"], item["end"], "",
+                                      "owner", "private", "", [], "own-phone")
+
+        rename("Edited in Office")
+        same = payload([event(title="Edited in Office")], office="own-phone")
+        self.assertEqual("confirm-common", self._compare("calendar", same).json["rows"][0]["state"])
+        token = self._common("calendar", same).json["review"]
+        rename("Changed again")
+        self.assertEqual("review", self._compare("calendar", same).json["rows"][0]["state"])
+        self.assertEqual(409, self._common("calendar", same, token).status_code)
+        self.assertEqual(409, self._common("calendar", same).status_code)
+        aligned = payload([event(title="Changed again")], office="own-phone")
+        token = self._common("calendar", aligned).json["review"]
+        _, dav = report()
+        before, = collections.events.events("owner", "own-phone")
+        self.assertEqual({"acknowledged": 1}, self._common("calendar", aligned, token).json)
+        after, = collections.events.events("owner", "own-phone")
+        self.assertEqual({k: v for k, v in before.items() if k != "source"},
+                         {k: v for k, v in after.items() if k != "source"})
+        self.assertEqual(([], dav), report(dav))
+        self.assertEqual("in-sync", self._compare("calendar", aligned).json["rows"][0]["state"])
+
     def test_calendar_compare_detects_simpleoffice_edit_and_defers_ambiguous_time(self):
         from app.document_store import atomic_json_write
         collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
@@ -527,7 +589,29 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         self.assertEqual(409, self._calendar_export("acknowledge", {**auth, "observed": observed}).status_code)
         self.assertEqual(persisted, collections.events.path.read_bytes())
 
-    def test_calendar_export_does_not_apply_to_rescheduled_or_stale_appointments(self):
+    def test_calendar_export_moves_a_dst_appointment_without_changing_zone_or_dav(self):
+        collections, _, report, _, _ = self._dav_import_fixture()
+        first = event(start="2026-10-25T00:30:00Z", end="2026-10-25T01:30:00Z", all_day=False)
+        body = payload([first], office="own-phone")
+        self.assertEqual(200, self.commit_calendar(body, self.review("calendar", body).json["review"]).status_code)
+        item, = collections.events.events("owner", "own-phone")
+        changed = {**first, "start": "2026-10-25T01:30:00Z", "end": "2026-10-25T02:30:00Z"}
+        collections.events.update(item["event_id"], item["title"], item["reason"], changed["start"], changed["end"],
+                                  "", "owner", "private", "", [], "own-phone")
+        review = self._calendar_export("review", body)
+        self.assertEqual(200, review.status_code)
+        self.assertEqual({"start": changed["start"], "end": changed["end"]}, review.json["changes"])
+        auth = {"batch": body, "review": review.json["review"]}
+        _, before = report()
+        self.assertEqual(409, self._calendar_export("acknowledge",
+                              {**auth, "observed": {**changed, "timezone": "UTC"}}).status_code)
+        self.assertEqual({"acknowledged": 1}, self._calendar_export("acknowledge", {**auth, "observed": changed}).json)
+        self.assertEqual(([], before), report(before))
+        row, = collections.events.events("owner", "own-phone")
+        self.assertEqual((item["event_id"], "Europe/Berlin"), (row["event_id"], row["timezone"]))
+        self.assertEqual("in-sync", self._compare("calendar", payload([changed], office="own-phone")).json["rows"][0]["state"])
+
+    def test_calendar_export_rejects_kind_change_and_stale_appointments(self):
         collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
         collections.create("Handy-Kalender", "owner", calendar_id="own-phone")
         collections.create("Foreign calendar", "foreign", calendar_id="foreign")
@@ -540,7 +624,7 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         def update(title, start=item["start"], end=item["end"], reason=item["reason"]):
             collections.events.update(rev, title, reason, start, end, "", "owner", "private", "", [], "own-phone")
 
-        update("New title", "2026-03-30", "2026-03-31")
+        update("New title", "2026-03-30T09:00:00Z", "2026-03-30T10:00:00Z")
         self.assertEqual(409, self._calendar_export("review", body).status_code)
         update("New title")
         self.assertEqual(403, self._calendar_export("review", {**body, "office_scope": "foreign"}).status_code)

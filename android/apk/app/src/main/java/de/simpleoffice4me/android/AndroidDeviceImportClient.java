@@ -247,17 +247,25 @@ final class AndroidDeviceImportClient {
 
     private static Map<String, String> calendarExportFields(JSONObject json, List<String> expected) throws JSONException {
         JSONObject changes = json.getJSONObject("changes");
-        if (expected.isEmpty() || changes.length() != expected.size() || expected.size() > 2
+        if (expected.isEmpty() || changes.length() != expected.size() || expected.size() > 4
                 || new HashSet<>(expected).size() != expected.size()) throw new JSONException("Invalid calendar export fields");
         Map<String, String> fields = new LinkedHashMap<>();
         for (String field : expected) {
             Object value = changes.get(field);
-            if (!(value instanceof String text) || (!"title".equals(field) && !"location".equals(field))
+            if (!(value instanceof String text) || !calendarExportField(field)
                     || ("title".equals(field) && text.isEmpty()) || !AndroidCalendarImportRecord.validText(text, 250))
                 throw new JSONException("Invalid calendar export value");
+            if ("start".equals(field) || "end".equals(field)) {
+                try { AndroidCalendarImportRecord.parseUtc(text, text.length() == 10); }
+                catch (IllegalArgumentException invalid) { throw new JSONException("Invalid Android appointment time"); }
+            }
             fields.put(field, text);
         }
         return Collections.unmodifiableMap(fields);
+    }
+
+    static boolean calendarExportField(String field) {
+        return "title".equals(field) || "location".equals(field) || "start".equals(field) || "end".equals(field);
     }
 
     static void authorizeCalendarExport(Batch batch, CalendarExportApproval approval, String cookie, String csrf,
@@ -287,6 +295,23 @@ final class AndroidDeviceImportClient {
     private static void requireCalendarRecord(Batch batch) {
         requireSingleRecord(batch);
         if (batch.kind() != Kind.CALENDAR) throw new IllegalArgumentException("Not a local Android appointment");
+    }
+
+    static String reviewCommon(Batch batch, String cookie, String csrf, String userAgent) throws IOException, JSONException {
+        requireSingleRecord(batch);
+        JSONObject answer = post(batch.kind().editPrefix + "-common/review", batch.json(), cookie, csrf, userAgent);
+        Object value = answer.get("review");
+        if (!(value instanceof String approval) || !validToken(approval)) throw new JSONException("Invalid common state approval");
+        return approval;
+    }
+
+    static void confirmCommon(Batch batch, String approval, String cookie, String csrf, String userAgent)
+            throws IOException, JSONException {
+        requireSingleRecord(batch);
+        if (!validToken(approval)) throw new IllegalArgumentException("Invalid common state approval");
+        var request = new JSONObject().put("review", approval).put("batch", new JSONObject(batch.json()));
+        var answer = post(batch.kind().editPrefix + "-common/commit", request.toString(), cookie, csrf, userAgent);
+        if (count(answer, "acknowledged", 1) != 1) throw new JSONException("Common state was not acknowledged");
     }
 
     private static void requireSingleRecord(Batch batch) {

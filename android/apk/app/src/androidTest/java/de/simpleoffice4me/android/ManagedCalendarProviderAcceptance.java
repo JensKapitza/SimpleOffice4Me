@@ -177,6 +177,24 @@ final class ManagedCalendarProviderAcceptance {
             require(actual.equals(provider.read(source, 0, from, to, signal).rows().get(0)),
                     "Stale export changed provider values");
         }
+        // The reused provider ID remains discoverable even when the new time
+        // puts that event outside the already-reviewed listing period.
+        String movedStart = "2027-10-31T01:30:00Z", movedEnd = "2027-10-31T02:30:00Z";
+        AndroidLocalAppointmentWriter.replace(resolver, source, actual,
+                java.util.Map.of("start", movedStart, "end", movedEnd), signal, () -> true);
+        require(provider.read(source, 0, from, to, signal).rows().isEmpty(), "Rescheduled event remained in the old range");
+        var moved = provider.readOne(source, actual.id(), signal);
+        require(moved.start().equals(movedStart) && moved.end().equals(movedEnd)
+                && moved.timezone().equals(actual.timezone()) && moved.title().equals(actual.title())
+                && moved.location().equals(actual.location()), "Calendar provider changed unexpected appointment values");
+        long allDay = importFixture(resolver, source.id(), "Local all-day fixture",
+                "2027-03-28T00:00:00Z", "2027-03-29T00:00:00Z", true, false);
+        var date = provider.readOne(source, Long.toString(allDay), signal);
+        AndroidLocalAppointmentWriter.replace(resolver, source, date,
+                java.util.Map.of("start", "2027-03-29", "end", "2027-03-30"), signal, () -> true);
+        var movedDate = provider.readOne(source, date.id(), signal);
+        require(movedDate.start().equals("2027-03-29") && movedDate.end().equals("2027-03-30")
+                && movedDate.allDay() && "UTC".equals(movedDate.timezone()), "Provider shifted a date-only value");
     }
 
     private static long importFixture(ContentResolver resolver, long id, String title, String start,
