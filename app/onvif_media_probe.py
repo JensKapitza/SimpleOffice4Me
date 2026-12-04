@@ -130,8 +130,13 @@ def get_profiles(address, port, *, tls_name=None, context=None, _timeout=3):
                 raise ProbeError("camera credentials required", reason="credentials")
             if response.status != 200:
                 raise ProbeError("camera Media service did not respond successfully", reason="service")
+            if response.length is not None and response.length > MAX_BODY:
+                raise ProbeError("camera response too large", reason="response")
             data = response.read(MAX_BODY + 1)
             channel.remaining()
+            # Bounded HTTPResponse.read can silently return early at EOF.
+            if response.length not in (None, 0):
+                raise ProbeError("incomplete camera response", reason="response")
             return parse_profiles(data)
     except ssl.SSLCertVerificationError:
         raise ProbeError("camera certificate does not match the approved identity or trust", reason="certificate") from None

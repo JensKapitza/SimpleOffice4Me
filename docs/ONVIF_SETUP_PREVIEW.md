@@ -27,7 +27,9 @@ nicht nach Bildern oder Aufnahmen. Browserangaben können das Ziel nicht
 ändern. Der Schalter ist standardmäßig aus, scannt keine Netze und sendet
 keine Zugangsdaten. Geräte, die für diesen Test Login verlangen, werden
 entsprechend angezeigt. Ein echter Medienabruf ist nicht Teil dieses
-Prüfstands.
+Prüfstands. Eine angekündigte Antwortgröße über 128 KiB oder eine vor
+Erreichen des angekündigten HTTP-Inhaltsumfangs beendete Antwort gilt als
+ungültige Medienantwort, auch wenn der erhaltene XML-Teil syntaktisch korrekt ist.
 
 Der Export enthält Kameraname, private IPv4-Adresse, HTTPS-Port und
 Stationskennung. Wenn eine Testkamera eingerichtet ist, sind ihre Adresse

@@ -28,7 +28,7 @@ class CameraHandler(BaseHTTPRequestHandler):
         self.server.requests.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
         self.send_response(self.server.code)
         self.send_header("Location", "https://127.0.0.1:1/other-unit")
-        self.send_header("Content-Length", str(len(REPLY)))
+        self.send_header("Content-Length", str(getattr(self.server, "declared_length", len(REPLY))))
         self.end_headers()
         if getattr(self.server, "drip", False):
             for offset in range(0, len(REPLY), 16):
@@ -90,6 +90,14 @@ class OnvifMediaProbeTest(unittest.TestCase):
                         kwargs = {"context": client_tls, "tls_name": "camera.example.test"}
                         self.assertEqual([{"token": "low", "name": "Flur", "video_encoding": "H264"}],
                                          get_profiles("192.168.1.10", 443, **kwargs))
+                        for declared_length, message in ((len(REPLY) + 1, "incomplete"),
+                                                         (probe["MAX_BODY"] + 1, "too large")):
+                            with self.subTest(declared_length=declared_length):
+                                server.declared_length = declared_length
+                                with self.assertRaisesRegex(ProbeError, message) as invalid:
+                                    get_profiles("192.168.1.10", 443, **kwargs)
+                                self.assertEqual("response", invalid.exception.reason)
+                        del server.declared_length
                         server.code = 302
                         with self.assertRaises(ProbeError) as redirect:
                             get_profiles("192.168.1.10", 443, **kwargs)
@@ -107,7 +115,7 @@ class OnvifMediaProbeTest(unittest.TestCase):
                 finally:
                     server.shutdown()
                     worker.join(timeout=3)
-                self.assertEqual([("/onvif/media_service", probe["REQUEST"])] * 4, server.requests)
+                self.assertEqual([("/onvif/media_service", probe["REQUEST"])] * 6, server.requests)
 
     def test_rejects_non_media_and_out_of_contract_targets(self):
         for raw in (b"<html />", b"<!DOCTYPE x><x/>", b"x" * (probe["MAX_BODY"] + 1)):
