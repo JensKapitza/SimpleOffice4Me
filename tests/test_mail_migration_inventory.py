@@ -89,6 +89,29 @@ class MailMigrationInventoryTest(unittest.TestCase):
         encoded = b'"&AMk-t&AOk-" (MESSAGES 3 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
         self.assertEqual(3, _parse_status([encoded], "Été")["messages"])
 
+    def test_incomplete_matching_status_cannot_be_hidden_by_valid_reply(self):
+        valid = b'"inbox" (MESSAGES 12 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
+        for bad in (b'INBOX (MESSAGES 12)', b'INBOX (MESSAGES 12 UNSEEN)', b'INBOX ()'):
+            for rows in ([valid, bad], [bad, valid], [bad]):
+                with self.subTest(rows=rows), self.assertRaises(ValueError):
+                    _parse_status(rows, "INBOX")
+        self.assertEqual(12, _parse_status([b'Other (MESSAGES 1)', valid], "INBOX")["messages"])
+
+    def test_incomplete_matching_status_marks_inventory_incomplete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            fake = FakeImap([b'(\\HasNoChildren) "/" INBOX'], {})
+            rows = [b'INBOX (MESSAGES 12 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)',
+                    b'INBOX (MESSAGES 12)']
+            with patch.object(fake, "status", return_value=("OK", rows)), \
+                    patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                report = inventory_account(store, {})
+            self.assertFalse(report["complete"])
+            self.assertEqual(0, report["checked"])
+            self.assertIsNone(report["folders"][0]["counts"])
+            self.assertEqual("invalid_status", report["folders"][0]["error"])
+            self.assertEqual(("logout",), fake.calls[-1])
+
     def test_mapping_reserves_exact_names_and_never_claims_content_verified(self):
         def folder(name, role="", count=3):
             return {"name": name, "role": role, "selectable": True,

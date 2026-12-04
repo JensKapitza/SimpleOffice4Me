@@ -10,8 +10,9 @@ The inventory uses LIST and STATUS (MESSAGES, UNSEEN, UIDVALIDITY, UIDNEXT)
 only. It distinguishes selectable and non-selectable folders and explicitly
 reports rejected, interrupted or unchecked counters. A STATUS response is
 accepted only for the requested mailbox; unrelated responses are ignored and
-missing or ambiguous matching counters are reported as invalid. An unsupported LIST reply
-fails closed. Limit: 250 folders per account, 30 seconds for the STATUS phase
+missing, incomplete or ambiguous matching counters are reported as invalid,
+even if another reply for the same mailbox contains all counters. An unsupported
+LIST reply fails closed. Limit: 250 folders per account, 30 seconds for the STATUS phase
 per account; a failed connection may still take the existing login timeout.
 Counts can change while mail arrives. No periodic polling is started.
 

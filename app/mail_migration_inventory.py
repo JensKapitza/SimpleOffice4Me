@@ -38,7 +38,7 @@ def _parse_status(response: Any, folder: str) -> dict[str, int]:
             continue
         tokens = match.group(1).split()
         if len(tokens) % 2:
-            continue
+            raise ValueError("invalid IMAP STATUS counter pairs")
         values = {}
         for key, raw in zip(tokens[::2], tokens[1::2]):
             if not raw.isdigit() or len(raw) > 20:
@@ -47,8 +47,9 @@ def _parse_status(response: Any, folder: str) -> dict[str, int]:
             if name in values:
                 raise ValueError("duplicate IMAP STATUS counter")
             values[name] = int(raw)
-        if all(key in values for key in _STATUS_FIELDS):
-            candidates.append(values)
+        if not all(key in values for key in _STATUS_FIELDS):
+            raise ValueError("incomplete IMAP STATUS counters")
+        candidates.append(values)
     if len(candidates) != 1:
         raise ValueError("missing or ambiguous IMAP STATUS counters")
     values = candidates[0]
