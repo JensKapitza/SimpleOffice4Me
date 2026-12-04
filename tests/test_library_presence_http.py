@@ -1,8 +1,11 @@
 """Two physical copies share an ISBN, not a return reminder."""
 
+from unittest.mock import patch
+
 from bs4 import BeautifulSoup
 
 from app import app
+from app.library.presence import PresenceRefused
 from app.library.store import LibraryStore
 from app.object_store import ObjectStore
 from tests.http_api_fixture import PublicHttpTestCase
@@ -111,6 +114,31 @@ class LibraryPresenceHttpTests(PublicHttpTestCase):
             **common, "action": "return", "movement_id": movement_id})
         self.assertEqual(200, correct.status_code)
         self.assertEqual([], library.pending_presence())
+
+    def test_refusal_does_not_expose_internal_exception_text(self):
+        root = app.config["DOCUMENT_ROOT"]
+        library = LibraryStore(root)
+        item = ObjectStore(root).create({"name": "Test copy", "type": "book", "identifier": ISBN}, "owner")
+        box = library.create_location("Box", "owner", code="BOX-A")
+        library.assign(item["object_id"], box["location_id"], "owner")
+        headers = self._csrf_headers(self.client, PRESENCE)
+        payload = {"action": "take", "object_id": item["object_id"], "box_code": "BOX-A"}
+        before = library._read()
+        for reason, status, expected in (
+            ("invalid_copy", 400, "invalid_copy"),
+            ("invalid_box", 400, "invalid_box"),
+            ("invalid_action", 400, "invalid_action"),
+            ("unassigned_copy", 400, "unassigned_copy"),
+            ("stale_movement", 409, "stale_movement"),
+            ("internal diagnostic: synthetic/private/path", 400, "invalid_request"),
+        ):
+            with self.subTest(reason=reason):
+                with patch.object(LibraryStore, "observe_presence", side_effect=PresenceRefused(reason)):
+                    response = self.client.post(PRESENCE, json=payload, headers=headers)
+                self.assertEqual(status, response.status_code)
+                self.assertEqual({"status": expected}, response.json["result"])
+                self.assertNotIn("synthetic/private/path", response.get_data(as_text=True))
+                self.assertEqual(before, library._read())
 
     def test_requires_admin_and_csrf(self):
         self.assertEqual(302, app.test_client().get(PRESENCE).status_code)

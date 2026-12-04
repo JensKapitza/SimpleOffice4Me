@@ -1,11 +1,28 @@
 """Explicit authenticated take and return observations for physical copies."""
 
-from flask import abort, jsonify, make_response, render_template, request
+from flask import abort, current_app, jsonify, make_response, render_template, request
 
 from ..access_control import is_admin
 from ..auth import login_required
 from .presence import PresenceRefused, exact_copy_id
 from .routes import _actor, _objects, _store, bp
+
+
+def _refusal_response(error: PresenceRefused) -> tuple[dict[str, str], int]:
+    """Expose only the public refusal codes, never exception text."""
+    match error.args:
+        case ("invalid_copy",):
+            return {"status": "invalid_copy"}, 400
+        case ("invalid_box",):
+            return {"status": "invalid_box"}, 400
+        case ("invalid_action",):
+            return {"status": "invalid_action"}, 400
+        case ("unassigned_copy",):
+            return {"status": "unassigned_copy"}, 400
+        case ("stale_movement",):
+            return {"status": "stale_movement"}, 409
+        case _:
+            return {"status": "invalid_request"}, 400
 
 
 @bp.route("/presence", methods=("GET", "POST"))
@@ -38,8 +55,9 @@ def physical_copy_presence():
             if result["status"] == "wrong_box":
                 code = 409
         except PresenceRefused as exc:
-            result = {"status": str(exc)}
-            code = 409 if str(exc) == "stale_movement" else 400
+            result, code = _refusal_response(exc)
+            if result["status"] == "invalid_request":
+                current_app.logger.warning("Unexpected physical presence refusal")
     if request.is_json or request.accept_mimetypes.best == "application/json":
         reply = jsonify(result=result) if result else jsonify(pending=library.pending_presence())
     else:
