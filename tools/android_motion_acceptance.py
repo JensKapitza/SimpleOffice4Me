@@ -8,6 +8,7 @@ import math
 import re
 import subprocess
 import time
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 
@@ -172,6 +173,23 @@ def verify_pause(page, lab, serial):
     return channel
 
 
+def verify_history_navigation(page, lab, channel):
+    status = open_motion(page)
+    capture(page, status)
+    page.locator("#motion-channel").select_option(channel)
+    history = page.locator("[data-motion-open-channel] button[type=submit]")
+    expect(history).to_be_visible()
+    with page.expect_response(
+        lambda response: urlsplit(response.url).path == "/datalogger/android-motion/history"
+        and response.request.method == "GET"
+    ) as opened:
+        history.click()
+    assert opened.value.status == 303, "The measurement history did not use the fixed navigation endpoint"
+    page.wait_for_url(f"{ORIGIN}/datalogger/channels/{channel}", wait_until="load")
+    assert samples(page, lab, channel) == [], "Opening measurement history saved an unapproved sample"
+    print("Android motion: history opens the selected channel without saving the sensor preview", flush=True)
+
+
 def verify_save(page, lab, channel):
     status = open_motion(page)
     assert samples(page, lab, channel) == [], "Background cancellation wrote a sample"
@@ -217,6 +235,7 @@ def main():
             channel = verify_pause(page, lab, serial)
         launch(serial)
         with android_page(serial) as page:
+            verify_history_navigation(page, lab, channel)
             magnitude = verify_save(page, lab, channel)
             status = open_motion(page)
             capture(page, status)
