@@ -21,7 +21,7 @@ final class AndroidCalendarImportProvider {
     private static final long MAX_RANGE_MS = 366L * 86_400_000;
     private static final String[] SOURCES = {Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME,
             Calendars.ACCOUNT_TYPE, Calendars.ACCOUNT_NAME, Calendars.OWNER_ACCOUNT, Calendars.VISIBLE};
-    private static final String[] ROWS = {Events._ID, Events.CALENDAR_ID, Events.TITLE, Events.DTSTART, Events.DTEND,
+    static final String[] ROWS = {Events._ID, Events.CALENDAR_ID, Events.TITLE, Events.DTSTART, Events.DTEND,
             Events.ALL_DAY, Events.EVENT_TIMEZONE, Events.EVENT_END_TIMEZONE, Events.EVENT_LOCATION, Events.DELETED,
             Events.STATUS, Events.RRULE, Events.RDATE, Events.EXRULE, Events.EXDATE, Events.ORIGINAL_ID,
             Events.ORIGINAL_SYNC_ID, Events.ORIGINAL_INSTANCE_TIME, Events.DURATION, Events.LAST_SYNCED};
@@ -138,7 +138,7 @@ final class AndroidCalendarImportProvider {
         }
     }
 
-    private static AndroidCalendarImportRecord.ProviderEvent event(Cursor cursor) {
+    static AndroidCalendarImportRecord.ProviderEvent event(Cursor cursor) {
         boolean series = false;
         for (int i = 11; i <= 18; i++) {
             String value = cursor.getString(i);

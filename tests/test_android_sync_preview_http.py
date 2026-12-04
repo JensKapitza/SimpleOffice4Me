@@ -486,6 +486,76 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         return self.mobile.post(PAGE + route, base_url=ORIGIN, headers=self.headers if headers is None else headers,
                                 json=body if token is None else {"batch": body, "review": token})
 
+    def _calendar_export(self, step, document, *, headers=None):
+        return self.mobile.post(PAGE + "calendar-local-export/" + step, base_url=ORIGIN, json=document,
+                                headers=self.headers if headers is None else headers)
+
+    def test_calendar_export_only_advances_baseline_after_exact_local_readback(self):
+        collections, _, report, _, _ = self._dav_import_fixture()
+        first = event(location="Android room")
+        body = payload([first], office="own-phone")
+        self.assertEqual(200, self.commit_calendar(body, self.review("calendar", body).json["review"]).status_code)
+        item, = collections.events.events("owner", "own-phone")
+        collections.events.update(item["event_id"], "Office title", item["reason"], item["start"], item["end"], "",
+                                  "owner", "private", "", [], "own-phone", {"location": ""})
+        current, = collections.events.events("owner", "own-phone")
+        _, dav_before = report()
+        before = collections.events.path.read_bytes()
+        self.assertEqual(403, self._calendar_export("review", body, headers=APK).status_code)
+        review = self._calendar_export("review", body)
+        self.assertEqual(200, review.status_code)
+        self.assertEqual({"title": "Office title", "location": ""}, review.json["changes"])
+        self.assertFalse(review.headers.getlist("Set-Cookie"))
+        auth = {"batch": body, "review": review.json["review"]}
+        self.assertEqual({"changes": review.json["changes"]}, self._calendar_export("authorize", auth).json)
+        old_token = self.review("calendar", body).json["review"]
+        self.assertEqual(409, self._calendar_export("authorize", {**auth, "review": old_token}).status_code)
+        self.assertEqual(409, self.commit_calendar(body, auth["review"]).status_code)
+        observed = {**first, "title": "Office title", "location": ""}
+        self.assertEqual(409, self._calendar_export("acknowledge", {**auth, "observed": first}).status_code)
+        self.assertEqual(409, self._calendar_export("acknowledge",
+                                      {**auth, "observed": {**observed, "end": "2026-03-31"}}).status_code)
+        self.assertEqual(before, collections.events.path.read_bytes())
+        self.assertEqual({"acknowledged": 1}, self._calendar_export("acknowledge", {**auth, "observed": observed}).json)
+        after, = collections.events.events("owner", "own-phone")
+        self.assertEqual({k: v for k, v in current.items() if k != "source"},
+                         {k: v for k, v in after.items() if k != "source"})
+        self.assertEqual(([], dav_before), report(dav_before))
+        device_later = payload([{**observed, "location": "Different handset room"}], office="own-phone")
+        self.assertEqual("import", self._compare("calendar", device_later).json["rows"][0]["state"])
+        persisted = collections.events.path.read_bytes()
+        self.assertEqual(409, self._calendar_export("acknowledge", {**auth, "observed": observed}).status_code)
+        self.assertEqual(persisted, collections.events.path.read_bytes())
+
+    def test_calendar_export_does_not_apply_to_rescheduled_or_stale_appointments(self):
+        collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        collections.create("Handy-Kalender", "owner", calendar_id="own-phone")
+        collections.create("Foreign calendar", "foreign", calendar_id="foreign")
+        collections.update_sharing("foreign", {"owner": "edit"}, "foreign")
+        body = payload([event()], office="own-phone")
+        self.assertEqual(200, self.commit_calendar(body, self.review("calendar", body).json["review"]).status_code)
+        item, = collections.events.events("owner", "own-phone")
+        rev = item["event_id"]
+
+        def update(title, start=item["start"], end=item["end"], reason=item["reason"]):
+            collections.events.update(rev, title, reason, start, end, "", "owner", "private", "", [], "own-phone")
+
+        update("New title", "2026-03-30", "2026-03-31")
+        self.assertEqual(409, self._calendar_export("review", body).status_code)
+        update("New title")
+        self.assertEqual(403, self._calendar_export("review", {**body, "office_scope": "foreign"}).status_code)
+        conflict = payload([event(title="New on Android")], office="own-phone")
+        self.assertEqual(409, self._calendar_export("review", conflict).status_code)
+        review = self._calendar_export("review", body)
+        self.assertEqual(200, review.status_code)
+        auth = {"batch": body, "review": review.json["review"]}
+        update("New title", reason="Non-exported change")
+        before = collections.events.path.read_bytes()
+        self.assertEqual(409, self._calendar_export("authorize", auth).status_code)
+        self.assertEqual(409, self._calendar_export("acknowledge",
+                              {**auth, "observed": event(title="New title")}).status_code)
+        self.assertEqual(before, collections.events.path.read_bytes())
+
     def test_calendar_single_edit_preserves_date_and_publishes_one_caldav_change(self):
         collections, path, report, client, auth = self._dav_import_fixture()
         first = payload([event(location="Old room")], office="own-phone")

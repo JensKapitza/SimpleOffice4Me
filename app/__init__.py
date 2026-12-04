@@ -213,6 +213,7 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
                 "android_device_sources.compare_import",
                 "android_device_sources.device_update_review",
                 "android_device_sources.device_contact_birthday_export",
+                "android_device_sources.device_calendar_local_export",
             }
             and not session.modified
         ):

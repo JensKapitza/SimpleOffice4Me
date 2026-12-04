@@ -13,6 +13,9 @@ from .android_managed_snapshot import (
     calendar_picker_choices, contact_page, contact_rows, principal_id,
 )
 from .google_drive_admin import ANDROID_USER_AGENT_TOKEN
+from .android_sync_calendar_export import (
+    acknowledge_calendar_export, authorize_calendar_export, review_calendar_export,
+)
 from .android_sync_calendar_import import apply_new_calendar_events
 from .android_sync_calendar_update import apply_calendar_update, review_calendar_update
 from .android_sync_contact_export import (
@@ -343,6 +346,28 @@ def device_contact_birthday_export(step):
         if step == "authorize":
             return _device_update_response(birthday=authorize_contact_export(*args, token))
         acknowledge_contact_export(*args, token, receipt)
+    except PermissionError:
+        abort(403)
+    except (KeyError, ValueError):
+        abort(409)
+    except OSError:
+        abort(503)
+    return _device_update_response(acknowledged=1)
+
+
+@bp.post("/calendar-local-export/<step>")
+@login_required
+def device_calendar_local_export(step):
+    if step not in ("review", "authorize", "acknowledge"):
+        abort(404)
+    args, token, receipt = _device_update_request("calendar", commit=step != "review", observed=step == "acknowledge")
+    try:
+        if step == "review":
+            token, fields = review_calendar_export(*args)
+            return _device_update_response(review=token, changes=fields)
+        if step == "authorize":
+            return _device_update_response(changes=authorize_calendar_export(*args, token))
+        acknowledge_calendar_export(*args, token, receipt)
     except PermissionError:
         abort(403)
     except (KeyError, ValueError):

@@ -88,6 +88,7 @@ final class ManagedCalendarProviderAcceptance {
         verifyDistinctCalendarLabels(context, resolver, account, local);
         verifyPendingDeviceEditsAndDeletions(context, resolver, account, local);
         verifyImportRead(resolver, local);
+        verifyLocalAppointmentWrite(resolver, local);
     }
 
     private static void verifyImportRead(ContentResolver resolver, LocalFixture local) {
@@ -132,6 +133,50 @@ final class ManagedCalendarProviderAcceptance {
             // Expected: no Android provider rows leave the cancelled read.
         }
         verifyLocalFixture(resolver, local, "after import reads");
+    }
+
+    private static void verifyLocalAppointmentWrite(ContentResolver resolver, LocalFixture fixture) throws Exception {
+        CancellationSignal signal = new CancellationSignal();
+        var provider = new AndroidCalendarImportProvider(resolver);
+        var source = provider.sources(signal).stream().filter(s -> s.id() == fixture.calendarId()).findFirst().orElseThrow();
+        long from = ms("2027-03-20T00:00:00Z");
+        long to = ms("2027-03-22T00:00:00Z");
+        var expected = provider.read(source, 0, from, to, signal).rows().get(0);
+        require(expected.id().equals(Long.toString(fixture.eventId())), "Local export has wrong fixture");
+        require(AndroidLocalAppointmentWriter.isLocalOwner(resolver, source, signal), "Local calendar was not recognized");
+        var unrelatedScope = new AndroidCalendarImportProvider.Source(source.id(), source.label(),
+                AndroidCalendarImportProvider.scope(source.id(), "third-party", LOCAL_NAME, LOCAL_NAME));
+        try {
+            AndroidLocalAppointmentWriter.replace(resolver, unrelatedScope, expected,
+                    java.util.Map.of("title", "Unapproved change"), signal, () -> true);
+            throw new AssertionError("Mismatching Android calendar identity was accepted");
+        } catch (SecurityException wanted) {
+            require(expected.equals(provider.read(source, 0, from, to, signal).rows().get(0)),
+                    "Denied export still mutated the appointment");
+        }
+        try {
+            AndroidLocalAppointmentWriter.replace(resolver, source, expected,
+                    java.util.Map.of("title", "Unapproved change"), signal, () -> false);
+            throw new AssertionError("Revoked calendar permission was accepted");
+        } catch (SecurityException wanted) {
+            require(expected.equals(provider.read(source, 0, from, to, signal).rows().get(0)),
+                    "Revoked export still mutated the appointment");
+        }
+        AndroidLocalAppointmentWriter.replace(resolver, source, expected,
+                java.util.Map.of("title", "Reviewed local appointment", "location", "Reviewed room"),
+                signal, () -> true);
+        var actual = provider.read(source, 0, from, to, signal).rows().get(0);
+        require(actual.equals(new AndroidCalendarImportRecord.Row(expected.id(), "Reviewed local appointment",
+                        expected.start(), expected.end(), expected.allDay(), expected.timezone(), "Reviewed room")),
+                "Provider did not preserve the old event identity/time or exact accepted fields");
+        try {
+            AndroidLocalAppointmentWriter.replace(resolver, source, expected,
+                    java.util.Map.of("title", "Late change"), signal, () -> true);
+            throw new AssertionError("Stale calendar export overwrote a newer appointment");
+        } catch (IllegalStateException wanted) {
+            require(actual.equals(provider.read(source, 0, from, to, signal).rows().get(0)),
+                    "Stale export changed provider values");
+        }
     }
 
     private static long importFixture(ContentResolver resolver, long id, String title, String start,

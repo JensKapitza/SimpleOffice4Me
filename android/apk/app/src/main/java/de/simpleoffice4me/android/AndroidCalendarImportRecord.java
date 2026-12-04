@@ -58,7 +58,7 @@ final class AndroidCalendarImportRecord {
         return format.format(new Date(time));
     }
 
-    private static boolean validText(String text, int limit) {
+    static boolean validText(String text, int limit) {
         if (text == null || text.codePointCount(0, text.length()) > limit) return false;
         if (!text.isEmpty() && (isSpace(text.codePointAt(0)) || isSpace(text.codePointBefore(text.length()))))
             return false;
