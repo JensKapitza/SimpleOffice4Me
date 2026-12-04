@@ -5,18 +5,23 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const script = readFileSync(process.env.TEST_ANDROID_LIVE_AUDIO_JS || join(__dirname, '../static/js/android_live_audio.js'), 'utf8');
 
-function fixture() {
+function fixture({denyClipboard = false} = {}) {
   const elements = {};
   const docEvents = {};
   const winEvents = {};
   const calls = [];
+  const clipboard = [];
   let tick;
   let state = {platform: 'android', local_ipv4: '192.168.10.2'};
   const element = key => elements[key] ??= {
     value: '', content: '', textUpdates: 0,
     get textContent() { return this.content; },
     set textContent(value) { this.content = value; this.textUpdates += 1; },
+    hidden: true, options: [], handlers: {}, dataset: {copied: 'Adresse kopiert.', manual: 'Kopiere manuell.'},
     focus() { this.focused = true; },
+    select() { this.selected = true; },
+    replaceChildren(...options) { this.options = options; },
+    addEventListener(name, callback) { this.handlers[name] = callback; },
   };
   const native = {
     status: () => state,
@@ -31,10 +36,14 @@ function fixture() {
     setInterval: fn => { tick = fn; },
   };
   window.top = window;
-  vm.runInNewContext(script, {window, document: {
+  vm.runInNewContext(script, {window, Option: function(text, value) { this.text = text; this.value = value; },
+    navigator: {clipboard: {async writeText(value) {
+      if (denyClipboard) throw Error('Clipboard unavailable');
+      clipboard.push(value);
+    }}}, document: {
     getElementById: element, addEventListener: (key, fn) => { docEvents[key] = fn; },
   }});
-  return {element, calls, state: value => { state = value; }, tick: () => tick(),
+  return {element, calls, clipboard, state: value => { state = value; }, tick: () => tick(),
     signal: message => winEvents['simpleoffice:native-audio-status']({detail: {message}}),
     click(id, trusted = true) {
       docEvents.click({isTrusted: trusted, target: {closest: () => ({id})}, preventDefault() {}, stopImmediatePropagation() {}});
@@ -113,4 +122,44 @@ test('stable audio status and equivalent addresses do not rewrite the live regio
   assert.equal(status.textUpdates, first[0] + 1);
   assert.equal(address.textUpdates, first[1] + 1);
   assert.match(address.textContent, /192\.168\.10\.9:5004/);
+});
+
+test('copies exactly the selected current address only after user action', async () => {
+  const f = fixture();
+  const choice = f.element('android-receiver-choice');
+  const copy = f.element('android-receiver-copy').handlers.click;
+  const state = {platform: 'android', local_ipv4: '192.168.10.2,192.168.21.8,999.1.1.1',
+    receiver: {ready: true, port: 5004}};
+  f.state(state);
+  f.tick();
+  assert.equal(f.element('android-receiver-copy-tools').hidden, false);
+  assert.deepEqual(Array.from(choice.options, row => row.value), ['192.168.10.2:5004', '192.168.21.8:5004']);
+  choice.value = '192.168.21.8:5004';
+  await copy({isTrusted: false});
+  assert.deepEqual(f.clipboard, []);
+  await copy({isTrusted: true});
+  assert.deepEqual(f.clipboard, ['192.168.21.8:5004']);
+  f.state({...state, local_ipv4: '192.168.10.2'});
+  await copy({isTrusted: true});
+  assert.deepEqual(f.clipboard, ['192.168.21.8:5004']);
+  assert.equal(choice.value, '192.168.10.2:5004');
+  f.state({...state, receiver: {ready: false}});
+  f.tick();
+  assert.equal(f.element('android-receiver-copy-tools').hidden, true);
+});
+
+test('clipboard denial leaves just the selected address ready for manual copying', async () => {
+  const f = fixture({denyClipboard: true});
+  f.state({platform: 'android', local_ipv4: '192.168.20.2', receiver: {ready: true, port: 5010}});
+  f.tick();
+  await f.element('android-receiver-copy').handlers.click({isTrusted: true});
+  const manual = f.element('android-receiver-copy-manual');
+  assert.equal(manual.value, '192.168.20.2:5010');
+  assert.equal(manual.hidden, false);
+  assert.ok(manual.focused && manual.selected);
+  assert.match(f.element('android-receiver-copy-status').textContent, /manuell/);
+  f.state({platform: 'android', receiver: {ready: false}});
+  f.tick();
+  assert.equal(manual.value, '');
+  assert.equal(manual.hidden, true);
 });

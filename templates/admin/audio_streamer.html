@@ -17,6 +17,18 @@
     <strong>{{ 'Get started' if g.language == 'en' else 'So startest du' }}</strong>
     <p class="mb-1">{{ '1. Start the receiver on the listening device. 2. Enter its address below on the sending device. 3. Start the microphone there. Both devices must be on the same trusted network; the RTP stream is not encrypted.' if g.language == 'en' else '1. Starte den Empfänger auf dem Gerät, das abspielen soll. 2. Gib dessen Adresse unten auf dem sendenden Gerät ein. 3. Starte dort das Mikrofon. Beide Geräte müssen im selben vertrauenswürdigen Netz sein. RTP ist nicht verschlüsselt.' }}</p>
     <p id="android-receiver-address" class="small mb-2" aria-live="polite"></p>
+    <div id="android-receiver-copy-tools" class="mb-2" hidden>
+      <label for="android-receiver-choice" class="form-label">{{ 'Receiver address' if g.language == 'en' else 'Empfängeradresse' }}</label>
+      <div class="input-group">
+        <select id="android-receiver-choice" class="form-select"></select>
+        <button id="android-receiver-copy" class="btn btn-outline-secondary" type="button">{{ 'Copy address' if g.language == 'en' else 'Adresse kopieren' }}</button>
+      </div>
+      <input id="android-receiver-copy-manual" class="form-control mt-2" type="text" readonly hidden
+        aria-label="{{ 'Receiver address to copy manually' if g.language == 'en' else 'Empfängeradresse zum manuellen Kopieren' }}">
+      <p id="android-receiver-copy-status" role="status" class="small mt-1 mb-0"
+        data-copied="{{ 'Address copied.' if g.language == 'en' else 'Adresse kopiert.' }}"
+        data-manual="{{ 'Copy the selected address manually.' if g.language == 'en' else 'Kopiere die markierte Adresse manuell.' }}"></p>
+    </div>
     <button id="android-audio-test"{% if android_audio %} disabled{% endif %} type="button" class="btn btn-outline-secondary btn-sm">{{ 'Play test tone on this device' if g.language == 'en' else 'Testton auf diesem Gerät abspielen' }}</button>
   </div>
   {% endif %}

@@ -18,6 +18,13 @@
     const status = get('stream-status');
     const address = get('android-receiver-address');
     const receiverPort = get('receiver-port');
+    const copyTools = get('android-receiver-copy-tools');
+    const receiverChoice = get('android-receiver-choice');
+    const copyButton = get('android-receiver-copy');
+    const copyManual = get('android-receiver-copy-manual');
+    const copyStatus = get('android-receiver-copy-status');
+    let shownEndpoints = [];
+    let copyRequest = 0;
     const bitrate = get('stream-bitrate');
     const box = get('stream-targets');
     let waitingForPermission = false;
@@ -32,19 +39,73 @@
       updateText(status, message);
     };
 
+    function receiverEndpoints(state) {
+      const port = state.receiver?.port;
+      if (!state.receiver?.ready || !Number.isInteger(port) || port < 1024 || port > 65535) return [];
+      const ips = [...new Set(String(state.local_ipv4 || '').split(',')
+        .filter(ip => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) && ip.split('.').every(part => +part <= 255)))].sort();
+      return ips.map(ip => ip + ':' + port);
+    }
+
+    function updateCopyTools(endpoints) {
+      if (!copyTools || !receiverChoice || !copyButton || !copyManual || !copyStatus) return;
+      if (shownEndpoints.join(',') === endpoints.join(',')) return;
+      const previous = receiverChoice.value;
+      shownEndpoints = endpoints;
+      copyRequest += 1;
+      receiverChoice.replaceChildren(...endpoints.map(endpoint => new Option(endpoint, endpoint)));
+      receiverChoice.value = endpoints.includes(previous) ? previous : endpoints[0] || '';
+      copyTools.hidden = !endpoints.length;
+      copyManual.hidden = true;
+      copyManual.value = '';
+      updateText(copyStatus, '');
+    }
+
+    if (receiverChoice && copyManual && copyStatus) receiverChoice.addEventListener('change', () => {
+      copyRequest += 1;
+      copyManual.hidden = true;
+      copyManual.value = '';
+      updateText(copyStatus, '');
+    });
+    if (copyButton && receiverChoice && copyManual && copyStatus) copyButton.addEventListener('click', async event => {
+      if (!event.isTrusted || document.hidden) return;
+      const selected = receiverChoice.value;
+      let endpoints;
+      try { endpoints = receiverEndpoints(native.status() || {}); }
+      catch (_) { endpoints = []; }
+      if (!selected || !endpoints.includes(selected)) {
+        updateCopyTools(endpoints);
+        return;
+      }
+      const request = ++copyRequest;
+      copyManual.hidden = true;
+      copyManual.value = '';
+      try {
+        await navigator.clipboard.writeText(selected);
+        if (request === copyRequest && !document.hidden) updateText(copyStatus, copyStatus.dataset.copied);
+      } catch (_) {
+        if (request !== copyRequest || document.hidden) return;
+        copyManual.value = selected;
+        copyManual.hidden = false;
+        copyManual.focus();
+        copyManual.select();
+        updateText(copyStatus, copyStatus.dataset.manual);
+      }
+    });
+
     function render() {
       if (document.hidden || waitingForPermission) return;
       let state;
       try { state = native.status(); }
-      catch (_) { show('Android-Audiostatus ist nicht verfügbar.', 'warning'); return; }
-      if (!state || state.platform !== 'android') return;
+      catch (_) { updateCopyTools([]); show('Android-Audiostatus ist nicht verfügbar.', 'warning'); return; }
+      if (!state || state.platform !== 'android') { updateCopyTools([]); return; }
       const rx = state.receiver;
       const tx = state.sender;
       if (address) {
-        const ips = [...new Set(String(state.local_ipv4 || '').split(',')
-          .filter(ip => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)))].sort();
-        updateText(address, rx?.ready && ips.length
-          ? 'Empfängeradresse für das andere Gerät: ' + ips.map(ip => ip + ':' + rx.port).join(' oder ')
+        const endpoints = receiverEndpoints(state);
+        updateCopyTools(endpoints);
+        updateText(address, endpoints.length
+          ? 'Empfängeradresse für das andere Gerät: ' + endpoints.join(' oder ')
           : rx?.ready ? 'Keine Geräteadresse verfügbar. Prüfe WLAN oder Android-Hotspot.'
             : 'Starte den Empfänger. Dann steht hier die Adresse für das andere Gerät.');
       }

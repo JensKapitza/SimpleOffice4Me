@@ -208,6 +208,10 @@ Server-FFmpeg. Der lokale Testton prüft nur die Audioausgabe, ohne Mikrofon
 oder Datenübertragung. „Empfänger wartet“ bestätigt keinen Stream;
 „RTP-Audio kommt an“ bestätigt Pakete, nicht die Hörbarkeit. RTP ist
 unverschlüsselt; nur für ein vertrauenswürdiges lokales Netz.
+Nach dem Start lässt sich die Empfängeradresse samt Port kopieren. Stehen
+mehrere lokale Adressen zur Wahl, bleibt die gewählte Adresse erhalten,
+solange sie noch verfügbar ist. Erlaubt die WebView kein direktes Kopieren,
+wird dieselbe Adresse zum manuellen Kopieren markiert.
 
 Der Empfänger spielt einen Sender zurzeit ab. Wird der Sender neu
 gestartet, kann der Empfänger geöffnet bleiben: Nach etwa 1,25 Sekunden
