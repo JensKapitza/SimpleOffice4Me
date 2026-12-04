@@ -241,8 +241,9 @@ freigeben. Dann Host, Port, Zielbenutzer, Ordner und den vom Zielsystem geprüft
 SHA256-Fingerabdruck hinterlegen und **Jetzt importieren** wählen. Dabei wird der
 Host vor der Anmeldung geprüft. Der Import verändert oder löscht keine
 Remote-Dateien. Versteckte Dateien, symbolische Links und Spezialdateien werden
-nicht importiert. Ein älterer Eintrag ohne Hostfingerabdruck muss für Android
-neu registriert werden. Für einen Import gelten 256 Einträge, 64 MiB Gesamtgröße
+nicht importiert. Bei älteren Einträgen ohne Hostfingerabdruck lässt sich
+**Android-SFTP einrichten** wählen. Dabei bleiben Quelle und ihr Importverlauf
+erhalten, und das Speichern startet keinen Import. Für einen Import gelten 256 Einträge, 64 MiB Gesamtgröße
 und acht Unterordnerebenen.
 
 Linux, Windows und macOS nutzen weiterhin denselben Paramiko-Protokollkern und

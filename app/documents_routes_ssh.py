@@ -68,6 +68,20 @@ def register_ssh_source():
     return redirect(url_for("documents.ssh_sources"))
 
 
+@bp.post("/sources/ssh/<source_id>/android-setup")
+@login_required
+def configure_android_ssh_source(source_id: str):
+    if not _android_ssh_context():
+        abort(404)
+    try:
+        _store().configure_android_ssh_source(source_id, request.form.get("port", ""),
+                                              request.form.get("host_fingerprint", ""), str(g.user["username"]))
+        flash("Android-SFTP eingerichtet. Bestehende Quelle und Importverlauf bleiben erhalten.")
+    except (OSError, ValueError) as exc:
+        flash(str(exc) if isinstance(exc, ValueError) else "Die SFTP-Einstellungen konnten nicht gespeichert werden.")
+    return redirect(url_for("documents.ssh_sources"))
+
+
 @bp.post("/sources/ssh/<source_id>/sync")
 @login_required
 def sync_ssh_source(source_id: str):
