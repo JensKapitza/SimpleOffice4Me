@@ -3,7 +3,7 @@
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$here/unmount_image.sh"
-profile="${1:?Use trixie-arm64 or forky-arm64-preview}"
+profile="${1:?Use trixie-arm64, forky-arm64-preview or trixie-amd64-test}"
 out="${2:?Provide a new staging/output directory}"
 plan_source=""
 wifi_client=0
@@ -15,26 +15,33 @@ elif [[ $# -ne 2 ]]; then
   echo 'Usage: build_image.sh PROFILE NEW_OUTPUT_DIRECTORY [--plan LOCAL_PLAN_JSON | --wifi-client]' >&2
   exit 2
 fi
-if [[ "$(uname -m)" != aarch64 ]]; then
-  echo 'Building Debian packages into these images requires a native ARM64 builder' >&2
-  exit 2
-fi
 if [[ $wifi_client == 1 && "$profile" != trixie-arm64 ]]; then
-  echo '--wifi-client requires the Trixie profile' >&2
+  echo '--wifi-client requires the Trixie ARM64 profile' >&2
   exit 2
 fi
+model=""
 case "$profile" in
   trixie-arm64)
     os_path='trixie/daily/latest/debian-13-raspi-arm64-daily'
+    arch=aarch64
     model='Raspberry Pi Zero 2 W Rev 1.0'
     ;;
   forky-arm64-preview)
     os_path='forky/daily/latest/debian-14-raspi-arm64-daily'
+    arch=aarch64
     model='Raspberry Pi 5 Model B Rev 1.0'
     ;;
-  *) echo 'Unsupported native Debian Pi image profile' >&2; exit 2 ;;
+  trixie-amd64-test)
+    os_path='trixie/daily/latest/debian-13-generic-amd64-daily'
+    arch=x86_64
+    ;;
+  *) echo 'Unsupported native Debian image profile' >&2; exit 2 ;;
 esac
-readonly profile os_path model
+if [[ "$(uname -m)" != "$arch" ]]; then
+  printf 'Building this profile requires a native %s builder\n' "$arch" >&2
+  exit 2
+fi
+readonly profile os_path model arch
 readonly base_origin='https://cloud.debian.org/images/cloud/'
 if [[ -n "$plan_source" ]]; then
   readonly image_name="simpleoffice-ministation-$profile-configured.img.xz"
@@ -45,7 +52,11 @@ else
 fi
 [[ ! -e "$out" && ! -L "$out" ]]
 out="$(realpath -- "$out")"
-qemu="$(command -v qemu-aarch64-static)"
+guest_python=(/usr/bin/python3 -I)
+if [[ "$arch" == aarch64 ]]; then
+  qemu="$(command -v qemu-aarch64-static)"
+  guest_python=(/tmp/simpleoffice-qemu "${guest_python[@]}")
+fi
 work="$(mktemp -d -- /tmp/simpleoffice-zero2w.XXXXXXXX)"
 loop=""
 cleanup() {
@@ -95,7 +106,11 @@ for _ in {1..30}; do
 done
 [[ -n "$boot_partition" && -n "$root_partition" ]]
 sudo mount -o ro,nosuid,nodev,noexec -- "$boot_partition" "$work/boot"
-test -f "$work/boot/config.txt"
+if [[ "$arch" == aarch64 ]]; then
+  test -f "$work/boot/config.txt"
+else
+  test -n "$(sudo find "$work/boot" -maxdepth 3 -type f -iname bootx64.efi -print -quit)"
+fi
 unmount_image_mount "$work/boot"
 sudo mount -o rw,nosuid,nodev -- "$root_partition" "$work/root"
 test -f "$work/root/etc/debian_version" -a -x "$work/root/usr/bin/python3"
@@ -136,7 +151,7 @@ sudo mkdir -p "$work/root/etc/systemd/system/timers.target.wants"
 sudo ln -s -- /usr/lib/systemd/system/simpleoffice-scanstation-network.timer \
   "$work/root/etc/systemd/system/timers.target.wants/simpleoffice-scanstation-network.timer"
 
-# Execute the actual ARM userland binary inside the image, not host Python.
+# Execute the actual guest Python binary from the image, not host Python.
 # Test the same default plan path and installation used by a configured build.
 station_plan="$work/root/etc/simpleoffice-scanstation/plan.json"
 install_plan() {
@@ -144,14 +159,16 @@ install_plan() {
   sudo test ! -L "$station_plan"
   sudo install -D -m 0644 -- "$1" "$station_plan"
 }
-sudo install -m 0755 "$qemu" "$work/root/tmp/simpleoffice-qemu"
+if [[ "$arch" == aarch64 ]]; then
+  sudo install -m 0755 "$qemu" "$work/root/tmp/simpleoffice-qemu"
+fi
 printf '%s\0' "$model" | sudo tee "$work/root/tmp/simpleoffice-model" >/dev/null
 smoke() {
-  sudo timeout 30s chroot "$work/root" /tmp/simpleoffice-qemu /usr/bin/python3 -I \
+  sudo timeout 30s chroot "$work/root" "${guest_python[@]}" \
     /usr/lib/simpleoffice-scanstation/station_health.py \
     --model-path /tmp/simpleoffice-model --status /tmp/simpleoffice-health.json
   sudo cat "$work/root/tmp/simpleoffice-health.json" | python3 -c \
-    'import json,sys;r=json.load(sys.stdin);assert r["arch"]=="aarch64" and r["hardware"]!="unverified" and r["state"]=="unpaired" and r["network_join"]=="not_requested" and r["setup_plan"]==sys.argv[1];assert r["image_profile"]==sys.argv[2] and r["image_model_match"]==sys.argv[3];assert ("station_id" in r and "scanner_requested" in r) == (sys.argv[1]=="valid");print("scanstation_arm_plan="+sys.argv[1])' "$1" "$profile" "${2:-target}"
+    'import json,sys;r=json.load(sys.stdin);assert r["arch"]==sys.argv[4] and r["hardware"]!="unverified" and r["state"]=="unpaired" and r["network_join"]=="not_requested" and r["setup_plan"]==sys.argv[1];assert r["image_profile"]==sys.argv[2] and r["image_model_match"]==sys.argv[3];assert ("station_id" in r and "scanner_requested" in r) == (sys.argv[1]=="valid");print("scanstation_image_plan="+sys.argv[1])' "$1" "$profile" "${2:-target}" "$arch"
 }
 smoke not_provided
 printf 'Raspberry Pi Zero W Rev 1.1\0' | sudo tee "$work/root/tmp/simpleoffice-model" >/dev/null
@@ -174,14 +191,14 @@ if [[ -n "$plan_source" ]]; then
 fi
 # Report generation in an isolated network namespace: no host addresses,
 # association, external server or pairing is part of the image build.
-sudo timeout 30s unshare --net chroot "$work/root" /tmp/simpleoffice-qemu /usr/bin/python3 -I \
+sudo timeout 30s unshare --net chroot "$work/root" "${guest_python[@]}" \
   /usr/lib/simpleoffice-scanstation/station_health.py --network-report /tmp/simpleoffice-network.json
 sudo cat "$work/root/tmp/simpleoffice-network.json" | python3 -c \
   'import json,sys;r=json.load(sys.stdin);assert set(r)=={"network_probe","pairing","wifi","ethernet"};assert r["pairing"]=="not_implemented";expected={"link":"not_detected","ip":"none_observed"} if r["network_probe"]=="observed" else {"link":"unknown","ip":"unknown"};assert r["network_probe"] in {"observed","unavailable"} and r["wifi"]==r["ethernet"]==expected'
 sudo test "$(sudo stat -c '%a' "$work/root/tmp/simpleoffice-network.json")" = 600
 sudo rm -- "$work/root/tmp/simpleoffice-network.json"
-bash "$here/check_image_event_storage.sh" "$work/root"
-echo "scanstation_arm_userspace=pass"
+bash "$here/check_image_event_storage.sh" "$work/root" "$arch"
+printf 'scanstation_image_userspace=pass; arch=%s\n' "$arch"
 sudo test -f "$work/root/var/lib/dpkg/status"
 sudo test ! -L "$work/root/var/lib/dpkg/status"
 sudo cat -- "$work/root/var/lib/dpkg/status" | python3 -I "$here/image_wifi_packages.py" > "$work/wifi-packages.json"
@@ -192,13 +209,14 @@ sudo cat -- "$work/root/var/lib/dpkg/status" | python3 -I "$here/image_wifi_pack
   --cockpit-socket-mask "$socket_mask" > "$work/cockpit-packages.json"
 printf 'scanstation_image_cockpit_packages='
 cat -- "$work/cockpit-packages.json"
-sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
+if [[ "$arch" == aarch64 ]]; then sudo rm -- "$work/root/tmp/simpleoffice-qemu"; fi
+sudo rm -- "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
 unmount_image_mount "$work/root"
 sudo losetup -d "$loop"
 loop=""
 
 # Keep the source pointer and installed distribution notices. The file is not a published release.
-printf 'Debian Cloud base: %s.tar.xz\nBase SHA-512: %s\nOriginal metadata: debian-base.json and upstream.SHA512SUMS\nOriginal package notices remain in /usr/share/doc.\nValidation: ARM user-space only; no hardware or kernel boot.\n' \
+printf 'Debian Cloud base: %s.tar.xz\nBase SHA-512: %s\nOriginal metadata: debian-base.json and upstream.SHA512SUMS\nOriginal package notices remain in /usr/share/doc.\nValidation at build stage: user-space only; see separate CI boot checks.\n' \
   "${base_origin}${os_path}" "$base_sha" > "$work/upstream.txt"
 xz -T2 -4 --stdout -- "$work/board.img" > "$work/$image_name"
 (

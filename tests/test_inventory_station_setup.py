@@ -27,6 +27,8 @@ class InventoryStationSetupTests(PublicHttpTestCase):
         self.assertIn("Pi 1", items[4].text)
         self.assertIsNone(items[5].code)
         self.assertRegex(items[5].text, r"No tested image|kein geprüftes Image")
+        self.assertEqual("x64 PC / VM", items[6].get_text(strip=True))
+        self.assertEqual("trixie-amd64-test", items[7].code.text)
         self.assertFalse(guide.select("form, input, select, script"))
         self.assertIsNone(page.select_one('input[name="image_profile"]'))
 

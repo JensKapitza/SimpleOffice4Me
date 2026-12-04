@@ -2,16 +2,18 @@
 # Called only by the native builder, on its newly mounted Debian partition.
 set -euo pipefail
 root="$(realpath -e -- "${1:?missing new mounted image root}")"
-[[ "$root" =~ ^/tmp/simpleoffice-zero2w\.[a-zA-Z0-9]+/root$ && "$(uname -m)" == aarch64 ]]
+[[ "$root" =~ ^/tmp/simpleoffice-zero2w\.[a-zA-Z0-9]+/root$ ]]
 mountpoint -q -- "$root"
 [[ "$(findmnt -rnco SOURCE --target "$root")" =~ ^/dev/loop[0-9]+p[0-9]+$ ]]
 profile="${2:?missing Debian image profile}"
 wifi_client="${3:?missing WLAN client flag}"
 case "$profile:$wifi_client" in
-  trixie-arm64:0|trixie-arm64:1) codename=trixie ;;
-  forky-arm64-preview:0) codename=forky ;;
+  trixie-arm64:0|trixie-arm64:1) codename=trixie; arch=aarch64 ;;
+  forky-arm64-preview:0) codename=forky; arch=aarch64 ;;
+  trixie-amd64-test:0) codename=trixie; arch=x86_64 ;;
   *) exit 2 ;;
 esac
+[[ "$(uname -m)" == "$arch" ]]
 sudo grep -Fx "VERSION_CODENAME=$codename" "$root/etc/os-release"
 packages=(cockpit)
 if [[ "$wifi_client" == 1 ]]; then packages+=(iw wpasupplicant); fi

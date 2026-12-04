@@ -9,6 +9,11 @@ const base = {
 };
 const view = data => project(JSON.stringify(data));
 
+test("projects the native x64 test profile without classifying it as a Pi", () => {
+  const x64 = {...base, arch: "x86_64", hardware: "x64 PC/VM", image_profile: "trixie-amd64-test"};
+  assert.deepEqual(view(x64), {board: "x64 PC/VM", image: "trixie-amd64-test", match: "target", plan: "not_provided"});
+  assert.throws(() => view({...x64, arch: "aarch64"}), /invalid report/);
+});
 test("reports only board, image compatibility and setup status", () => {
   assert.deepEqual(view(base), {board: "Raspberry Pi Zero 2 W", image: "trixie-arm64", match: "target", plan: "not_provided"});
   assert.deepEqual(view({...base, hardware: "Raspberry Pi Zero W", image_model_match: "different",

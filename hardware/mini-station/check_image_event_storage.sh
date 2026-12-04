@@ -3,6 +3,12 @@
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$1"
+runner=()
+case "${2:-aarch64}" in
+  aarch64) runner=(/tmp/simpleoffice-qemu) ;;
+  x86_64) ;;
+  *) exit 2 ;;
+esac
 [[ "$(findmnt -rn -o FSTYPE --mountpoint "$root")" == ext4 ]]
 test_root="$(sudo mktemp -d -- "$root/tmp/simpleoffice-outbox.XXXXXXXX")"
 [[ "$test_root" == "$root/tmp/simpleoffice-outbox."* ]]
@@ -15,7 +21,7 @@ for name in device_event_codec.py debian_event_storage.py check_image_event_stor
 done
 for phase in write ack next; do
   result="$(sudo timeout 30s unshare --net chroot --userspec=65534:65534 --groups=65534 -- "$root" \
-      /tmp/simpleoffice-qemu /usr/bin/python3 -E -s -B "$guest_root/check_image_event_storage.py" "$guest_root/state" "$phase")"
+      "${runner[@]}" /usr/bin/python3 -E -s -B "$guest_root/check_image_event_storage.py" "$guest_root/state" "$phase")"
   [[ "$result" == "scanstation_arm_outbox_phase=$phase" ]]
   printf '%s\n' "$result"
 done

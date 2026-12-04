@@ -12,7 +12,7 @@ SHA512 = re.compile(r"[0-9a-fA-F]{128}")
 
 def manifest_hash(manifest, filename):
     """Select only the exact expected filename; reject ambiguous manifest entries."""
-    if not re.fullmatch(r"debian-(?:13|14)-raspi-arm64-daily\.tar\.xz", filename):
+    if not re.fullmatch(r"debian-(?:(?:13|14)-raspi-arm64|13-generic-amd64)-daily\.tar\.xz", filename):
         raise ValueError("unexpected Debian image filename")
     with manifest.open("rb") as f:
         raw = f.read(65_537)

@@ -78,3 +78,15 @@ class DebianImageTests(unittest.TestCase):
                 manifest.write_text(record)
                 with self.assertRaises(ValueError):
                     manifest_hash(manifest, NAME)
+
+    def test_x64_generic_daily_name_accepted_without_broadening_other_sources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive, manifest, digest = self.bundle(root)
+            amd64 = "debian-13-generic-amd64-daily.tar.xz"
+            manifest.write_text(f"{digest}  {amd64}\n")
+            self.assertEqual(digest, extract_archive(archive, manifest, amd64, root / "x64.img"))
+            for unsupported in ("debian-14-generic-amd64-daily.tar.xz",
+                                "debian-13-genericcloud-amd64-daily.tar.xz"):
+                with self.subTest(source=unsupported), self.assertRaises(ValueError):
+                    manifest_hash(manifest, unsupported)

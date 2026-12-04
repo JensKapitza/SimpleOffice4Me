@@ -3,6 +3,7 @@
   const targets = new Map([
     ["trixie-arm64", ["Raspberry Pi Zero 2 W", "Raspberry Pi 3 Model B", "Raspberry Pi 3 Model B Plus"]],
     ["forky-arm64-preview", ["Raspberry Pi 5 Model B"]],
+    ["trixie-amd64-test", ["x64 PC/VM"]],
   ]);
   const boards = ["Raspberry Pi Zero", "Raspberry Pi Zero W", "Raspberry Pi Model B",
     "Raspberry Pi Model B Plus", ...Array.from(targets.values()).flat(), "unverified"];
@@ -19,6 +20,7 @@
         || report.state !== "unpaired" || report.network_join !== "not_requested"
         || report.local_store !== "not_initialized"
         || typeof report.arch !== "string" || !/^[a-zA-Z0-9_-]{1,24}$/.test(report.arch)
+        || (report.hardware === "x64 PC/VM" && report.arch !== "x86_64")
         || !["not_provided", "valid", "invalid"].includes(report.setup_plan)) throw new Error("invalid report");
     if (report.setup_plan === "valid" && (typeof report.station_id !== "string"
         || !/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(report.station_id)

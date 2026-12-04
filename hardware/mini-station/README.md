@@ -10,6 +10,7 @@ noch Anmeldedaten, Kopplungscodes oder kundenspezifische Stationseinstellungen.
 | --- | --- | --- |
 | Zero 2 W, Pi 3 | Debian 13 (Trixie), ARM64, Raspberry-Pi-Cloud-Image | Board-Boot, WLAN, Kamera/USB, Ausstattung je Revision |
 | Pi 5 | Debian 14 (Forky), ARM64, ausdrückliche Test-Vorschau | Board-Boot, EEPROM, Hardware und Produktionseignung |
+| x64 PC / VM | Debian 13 (Trixie), generisches amd64-Cloud-Abbild, `trixie-amd64-test` | Reale PCs, USB und WLAN |
 | Pi 1 B, originaler Zero/Zero W | Debian 13 (Trixie), armel, Userspace-Test und direkter QEMU-Kerneltest; kein SD-Abbild | Firmware, Kernel-Boot, Updates, Performance und reale Geräte |
 | Displays und USB-Hubs | optionale Hardwareprofile | spezifische SPI-/HDMI-/USB-Treiber und analoge Konverter; S-Video nicht mit Composite gleichsetzen |
 
@@ -35,8 +36,8 @@ bash -n build_image.sh
 python3 -m unittest -v test_stage test_debian_source
 ```
 
-Auf einem eigenen, isolierten Linux-Buildrechner mit nativer ARM64-CPU,
-Loop-Geräten, QEMU ARM64 Linux-user, curl und xz:
+Auf einem eigenen, isolierten Linux-Buildrechner mit zur Zielplattform passender CPU,
+Loop-Geräten, curl und xz, für Pi zusätzlich QEMU ARM64 Linux-user:
 
 ```bash
 bash hardware/mini-station/build_image.sh trixie-arm64 /tmp/ministation-trixie-output
@@ -118,11 +119,32 @@ SD-Startpfad noch systemd, USB, WLAN oder Scanner. Der Legacy-Job
 veröffentlicht **kein flashbares Abbild**. Die beiden ARM64-Downloads
 sind nicht für den Pi 1 oder ursprünglichen Zero vorgesehen.
 
+## x64-Testimage in einer UEFI-VM
+
+`trixie-amd64-test` nutzt Debians generisches Trixie-Image mit dem
+Standardkernel, nicht das Pi-Abbild und nicht den abgespeckten Cloud-Kernel.
+`simpleoffice-ministation-trixie-amd64-test.img.xz` ist komprimiert.
+Prüfe die mitgelieferte `SHA256SUMS`, entpacke eine Kopie und hänge das
+Raw-Abbild als Festplatte an eine **UEFI-VM**. Es ist kein Live-USB-Installer.
+Virtualisierer, die nur QCOW2 akzeptieren, können das entpackte Abbild mit
+`qemu-img convert -f raw -O qcow2 quelle.img test.qcow2` umwandeln.
+Nicht auf eine bestehende PC-Platte schreiben.
+
+Debian Cloud liefert kein allgemein nutzbares Standardpasswort.
+Für SSH ein eigenes NoCloud-Seed mit dem **öffentlichen** SSH-Schlüssel
+anhängen; das Seed ist nicht Bestandteil des Downloads. Der Testlauf von
+GitHub nutzt ein getrenntes, passwortloses Seed ohne Nutzerkonten und
+startet eine vergängliche Kopie ohne Netzwerkkarte in QEMUs UEFI-VM.
+Die Freigabe des Downloads verlangt einen tatsächlichen Gaststart,
+den lokalen Bereitschaftsbericht und einen geschlossenen Port 9090
+bei installiertem Cockpit. Ein physischer PC-Boot ist damit nicht geprüft.
+[Debian Cloud Images](https://wiki.debian.org/Cloud).
+
 ## Cockpit für die Systemverwaltung
 
-Alle erzeugten ARM64-Abbilder enthalten Cockpit einschließlich Webdienst:
-Trixie, die Forky-Vorschau sowie die Varianten mit Einrichtungsplan oder
-WLAN-Client-Paketen. Der Build lädt aus den signierten Debian-Quellen und
+Alle erzeugten Abbilder enthalten Cockpit einschließlich Webdienst: Trixie
+auf ARM64 und x64, die Forky-ARM64-Vorschau sowie die Varianten mit
+Einrichtungsplan oder WLAN-Client-Paketen. Der Build lädt aus den signierten Debian-Quellen und
 installiert anschließend ohne Netz in der Image-Partition. Er prüft das
 installierte Cockpit-Programm und den maskierten systemd-Socket. Die
 Paketversionen und der Ausgangszustand stehen in `cockpit-packages.json`;

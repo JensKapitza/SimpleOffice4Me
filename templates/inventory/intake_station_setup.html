@@ -7,7 +7,7 @@
   <h1 class="h2">{{ 'Prepare Mini-Station' if en else 'Mini-Station vorbereiten' }}</h1>
   <p>{{ 'Download the setup file for a native Debian Mini-Station. It contains only the station label and the requested scanner, not Wi-Fi details or pairing credentials.' if en else 'Lade die Einrichtungsdatei für eine Mini-Station mit nativem Debian herunter. Sie enthält nur die Stationskennung und den gewünschten Scanner, keine WLAN- oder Kopplungsdaten.' }}</p>
   <details class="card card-body mb-3" id="station-image-help">
-    <summary class="fw-semibold">{{ 'Which image belongs to my Pi?' if en else 'Welches Image passt zu meinem Pi?' }}</summary>
+    <summary class="fw-semibold">{{ 'Which image belongs to my device?' if en else 'Welches Image passt zu meinem Gerät?' }}</summary>
     <dl class="mt-2 mb-2">
       <dt>Pi Zero 2 W / Pi 3 B / Pi 3 B+</dt>
       <dd>{{ 'Debian 13 build candidate:' if en else 'Debian-13-Buildkandidat:' }} <code>trixie-arm64</code></dd>
@@ -15,6 +15,8 @@
       <dd>{{ 'Debian 14 preview, not for production:' if en else 'Debian-14-Vorschau, nicht für den Produktiveinsatz:' }} <code>forky-arm64-preview</code></dd>
       <dt>{{ 'Original Pi Zero / Zero W / Pi 1' if en else 'Ursprünglicher Pi Zero / Zero W / Pi 1' }}</dt>
       <dd>{{ 'No tested image in this setup. Do not select either ARM64 build.' if en else 'Hier gibt es kein geprüftes Image. Wähle keinen der beiden ARM64-Builds.' }}</dd>
+      <dt>x64 PC / VM</dt>
+      <dd>{{ 'Debian 13 UEFI test image:' if en else 'Debian-13-UEFI-Testimage:' }} <code>trixie-amd64-test</code></dd>
     </dl>
     <p class="small mb-0">{{ 'These are build targets, not verified boots on physical boards. The setup file is separate and does not change the image profile.' if en else 'Das sind Buildziele, keine bestätigten Starts auf echten Geräten. Die Einrichtungsdatei ist separat und ändert das Image-Profil nicht.' }}</p>
   </details>
@@ -26,6 +28,7 @@
       <option value="">{{ 'Unknown / not selected' if en else 'Unbekannt / nicht gewählt' }}</option>
       <option value="trixie">Pi Zero 2 W / Pi 3 B / B+</option>
       <option value="forky">Pi 5</option>
+      <option value="amd64">x64 PC / VM (UEFI)</option>
       <option value="legacy">Pi Zero / Zero W / Pi 1 B</option>
       <option value="pico-rp2040">Pico / Pico W (RP2040)</option>
       <option value="pico-rp2350">Pico 2 / Pico 2 W (RP2350)</option>
@@ -37,6 +40,7 @@
        data-choose-board="{{ 'Check the exact marking. Do not select a package by USB connector or name alone.' if en else 'Prüfe die genaue Aufschrift. Wähle kein Paket nur nach USB-Anschluss oder ähnlichem Namen.' }}"></p>
     <template data-board-profile="trixie">{{ 'Debian 13 ARM64 SD image test build. Not physically boot-tested.' if en else 'Debian-13-ARM64-SD-Testabbild. Start auf echtem Gerät noch nicht geprüft.' }}</template>
     <template data-board-profile="forky">{{ 'Debian 14 ARM64 SD image preview. Not for production use.' if en else 'Debian-14-ARM64-SD-Vorschau. Nicht für den Produktiveinsatz.' }}</template>
+    <template data-board-profile="amd64">{{ 'Use trixie-amd64-test in a UEFI VM. It is not a Raspberry Pi image or a live USB installer.' if en else 'Verwende trixie-amd64-test in einer UEFI-VM. Das ist kein Raspberry-Pi-Abbild und kein Live-USB-Installer.' }}</template>
     <template data-board-profile="legacy">{{ 'Debian 13 armel and MicroPython verified in an emulator. No SD image here; do not use either ARM64 build.' if en else 'Debian 13 armel und MicroPython im Emulator geprüft. Kein SD-Abbild hier; keines der beiden ARM64-Abbilder verwenden.' }}</template>
     <template data-board-profile="pico-rp2040">{{ 'Needs a matching RP2040 UF2; distinguish Pico from Pico W. No SimpleOffice firmware package in this setup.' if en else 'Benötigt eine passende RP2040-UF2. Pico und Pico W unterscheiden. Kein SimpleOffice-Firmwarepaket in dieser Einrichtung.' }}</template>
     <template data-board-profile="pico-rp2350">{{ 'Needs a matching RP2350 UF2; distinguish Pico 2 from Pico 2 W. Do not use an RP2040 package.' if en else 'Benötigt eine passende RP2350-UF2. Pico 2 und Pico 2 W unterscheiden. Kein RP2040-Paket verwenden.' }}</template>

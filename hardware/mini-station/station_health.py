@@ -21,6 +21,7 @@ SUPPORTED = ("Raspberry Pi Zero 2 W", "Raspberry Pi Zero W", "Raspberry Pi Zero"
 IMAGE_TARGETS = {
     "trixie-arm64": ("Raspberry Pi Zero 2 W", "Raspberry Pi 3 Model B", "Raspberry Pi 3 Model B Plus"),
     "forky-arm64-preview": ("Raspberry Pi 5 Model B",),
+    "trixie-amd64-test": ("x64 PC/VM",),
 }
 IMAGE_PROFILE_PATH = Path("/usr/share/simpleoffice-scanstation/image-profile")
 
@@ -94,10 +95,13 @@ def boot_status(model_path: Path) -> dict[str, str]:
     except OSError:
         value = ""
     supported_model = next((model for model in SUPPORTED if value == model or value.startswith(model + " Rev ")), None)
+    architecture = platform.machine()
+    if not value and architecture == "x86_64":
+        supported_model = "x64 PC/VM"
     return {
         "state": "unpaired",
         "hardware": supported_model or "unverified",
-        "arch": platform.machine(),
+        "arch": architecture,
         "network_join": "not_requested",
         "local_store": "not_initialized",
     }

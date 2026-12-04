@@ -73,6 +73,22 @@ class StagingTests(unittest.TestCase):
                 self.assertEqual("unknown", json.loads(status.read_text())["image_profile"])
                 self.assertNotIn("invalid-profile-secret", status.read_text())
 
+    def test_x64_missing_device_tree_matches_only_the_x64_test_image(self):
+        from unittest.mock import patch
+        from station_health import boot_status, image_model_status
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            marker = path / "profile"
+            marker.write_text("trixie-amd64-test\n")
+            with patch("station_health.platform.machine", return_value="x86_64"):
+                hardware = boot_status(path / "nonexistent-device-tree")["hardware"]
+            self.assertEqual("x64 PC/VM", hardware)
+            self.assertEqual("target", image_model_status(marker, hardware)["image_model_match"])
+            self.assertEqual("different", image_model_status(marker, "Raspberry Pi Zero 2 W")["image_model_match"])
+            with patch("station_health.platform.machine", return_value="aarch64"):
+                hardware = boot_status(path / "nonexistent-device-tree")["hardware"]
+            self.assertEqual("unverified", hardware)
+
     def test_forky_theme_assets_are_optional_and_checksum_covered(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "overlay"
