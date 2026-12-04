@@ -132,6 +132,7 @@ case "$*" in
       printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=$TEST_BIRTHDAY"
     fi
     printf '%s\n' "INSTRUMENTATION_CODE: $TEST_CODE" ;;
+  'logcat -d -t 300 '*) printf '%s\n' 'CalendarProvider2: SQLiteConstraintException: private fixture value' ;;
   'shell am instrument'*) printf 'SIMPLEOFFICE_CONTACTS_PROVIDER_PASS\n' ;;
   *) exit 10 ;;
 esac
@@ -170,6 +171,12 @@ esac
                         capture_output=True, text=True, timeout=15, check=False,
                     )
                     self.assertEqual(expected, result.returncode, result.stderr)
+                    if expected == 1:
+                        self.assertIn("Missing Android acceptance result", result.stderr)
+                        self.assertIn("SQLiteConstraintException", result.stderr)
+                        self.assertNotIn("private fixture value", result.stderr)
+                    else:
+                        self.assertNotIn("SQLiteConstraintException", result.stderr)
                     if expected == 2:
                         self.assertFalse(calls.exists(), "Unsupported ABI must not install anything")
                     else:
