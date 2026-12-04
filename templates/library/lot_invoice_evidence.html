@@ -88,8 +88,29 @@
       {% if recycler_balance is not none %}{{ euros(recycler_balance) }}{% else %}Nicht verfügbar: {{ recycler_gaps|join("; ") }}.{% endif %}</p>
     <p>Verwertererlös abzüglich belegter externer Kosten und interner Zeit. Ohne Rechnungsumsatz, keine Marge und kein Zahlungseingang.</p>
     <div id="lot-recycler-evidence">{{ evidence_rows(proceeds, 'Noch keine Erlösbelege zugeordnet.') }}</div>
+    {% if handoffs %}
+      <div class="table-responsive mt-3">
+        <table class="table" id="lot-recycling-handoffs">
+          <caption>Verwerterbesuche dieses Loses. Nur ausdrücklich zugeordnete Belege zählen je Besuch.</caption>
+          <thead><tr><th scope="col">Übergabe</th><th scope="col">Kosten netto</th><th scope="col">Erlös netto</th><th scope="col">Interner Aufwand</th></tr></thead>
+          <tbody>
+            {% for row in handoffs %}
+              <tr data-handoff-id="{{ row.id }}">
+                <th scope="row">{{ row.recipient }} · <time datetime="{{ row.at }}">{{ row.at[:16]|replace("T", " ") }} UTC</time>{% if row.returned %} · zurückgenommen{% endif %}</th>
+                <td>{{ euros(row.cost) if row.cost is not none else "Offen" }}</td>
+                <td>{{ euros(row.proceeds) if row.proceeds is not none else "Offen" }}</td>
+                <td>Kein Nachweis je Besuch</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if unallocated %}<p id="lot-recycling-unallocated">{{ unallocated }} Verwertungsbeleg(e) zählen nur für das Los und werden nicht auf Besuche verteilt.</p>{% endif %}
+      <p>Der belegte Arbeitsaufwand für das Los wird nicht auf einzelne Übergaben geschätzt. Die Besuchstabelle ist keine Marge.</p>
+    {% endif %}
     {% if review %}
       <p><strong>Vorschau, noch nicht zugeordnet:</strong> {{ review.category }} · {{ euros(review.amount) }} netto · {{ review.document }}</p>
+      {% if review.handoff %}<p>Übergabe: {{ review.handoff.recipient }} · {{ review.handoff.at[:16]|replace("T", " ") }} UTC</p>{% endif %}
       {% if review.previous_amount %}<p>Bisher: {{ review.previous_category }} · {{ euros(review.previous_amount) }} netto. Der bisherige Eintrag bleibt in der Historie.</p>{% endif %}
       <form method="post" action="{{ url_for('library.lot_cost_confirm', lot_id=lot.object_id) }}">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
@@ -112,6 +133,16 @@
         </select>
         <label for="lot-cost-amount" class="form-label">Betrag vom Beleg: netto in EUR (manuell)</label>
         <input id="lot-cost-amount" name="amount" maxlength="13" inputmode="decimal" class="form-control mb-2" required>
+        {% if handoffs %}
+          <label for="lot-cost-handoff" class="form-label">Verwerterbesuch (optional, für neue Kosten- oder Erlösbelege)</label>
+          <select name="handoff" id="lot-cost-handoff" class="form-select mb-2">
+            <option value="">Nur dem Los zuordnen</option>
+            {% for row in handoffs %}
+              <option value="{{ row.id }}">{{ row.recipient }} · {{ row.at[:16]|replace("T", " ") }} UTC{% if row.returned %} · zurückgenommen{% endif %}</option>
+            {% endfor %}
+          </select>
+          <p class="form-text">Nur wählen, wenn der ganze Betrag diese Übergabe betrifft. Bei einer Betragskorrektur bleibt die bisherige Übergabe erhalten.</p>
+        {% endif %}
         <p><label><input name="whole" type="checkbox" value="yes" required> Der ganze Belegbetrag betrifft nur dieses Los. Belege für mehrere Lose hier nicht zuordnen.</label></p>
         <button type="submit" class="btn btn-outline-primary">Neuen Beleg prüfen</button>
         {% if known_costs is not none or proceeds_total is not none %}<button type="submit" name="operation" value="correction" class="btn btn-outline-secondary">Bestehende Zuordnung korrigieren</button>{% endif %}

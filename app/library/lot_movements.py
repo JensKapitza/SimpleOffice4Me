@@ -601,6 +601,22 @@ class LotMovementLog:
             "downstream": related_lots(ledger["edges"], lot_id),
         }
 
+    def recycling_handoffs(self, lot_id):
+        """Return historical departures plus the current one for this exact lot."""
+        lot_id = _lot_ref(lot_id)
+        ledger = _ledger(self.store._read())
+        lot = ledger["lots"].get(lot_id)
+        if lot is None:
+            return []
+        rows = []
+        for reference in lot.get("return_ids", []):
+            returned = ledger["events"][reference]
+            departure = ledger["events"][returned["departure"]]
+            rows.append({**departure, "returned": True})
+        if lot.get("handoff_id"):
+            rows.append({**ledger["events"][lot["handoff_id"]], "returned": False})
+        return rows
+
     def has_lot(self, lot_id):
         """Check exact inventory identity without materializing the timeline."""
         return bool(self.registered_lots((lot_id,)))

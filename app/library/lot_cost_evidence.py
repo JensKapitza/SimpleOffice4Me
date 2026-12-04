@@ -9,6 +9,7 @@ from ..document_transfer_access import transferable
 from ..file_lock import exclusive_file_lock
 from ..lot_economics import Booking, Component, Eur
 from .lot_labor import _uuid
+from .lot_movements import LotMovementLog
 
 
 COST_KINDS = {"procurement": Component.PROCUREMENT, "processing": Component.DIRECT}
@@ -49,19 +50,34 @@ class LotCostEvidence:
             raise ValueError("Evidence unavailable")
         return document
 
-    def confirm(self, lot_id, document_id, *, category, cents, actor, digest):
+    def handoff(self, lot_id, handoff_id, category):
+        if not handoff_id:
+            return None
+        handoff_id = _uuid(handoff_id)
+        if category not in {"processing", RECYCLER_PROCEEDS}:
+            raise ValueError("This evidence type does not belong to a recycler visit")
+        for departure in LotMovementLog(self.library).recycling_handoffs(lot_id):
+            if departure["event_id"] == handoff_id:
+                return departure
+        raise ValueError("Departure is not recorded for this exact lot")
+
+    def confirm(self, lot_id, document_id, *, category, cents, actor, digest, handoff_id=""):
         self._validate_amount(actor, category, cents)
         self.library.directory.mkdir(parents=True, exist_ok=True)
         with exclusive_file_lock(self.library.lock_path):
             source = self.source(lot_id, document_id)
             if source["sha256"] != digest:
                 raise ValueError("Evidence changed")
+            handoff = self.handoff(lot_id, handoff_id, category)
             records = self._read()
             snapshot = {"lot_id": lot_id, "document_id": document_id, "digest": digest,
                         "category": category, "net_cents": cents, "actor": actor}
+            if handoff:
+                snapshot["handoff_id"] = handoff["event_id"]
             if document_id in records:
                 old = records[document_id]
-                if not all(old.get(key) == value for key, value in snapshot.items()):
+                if (old.get("handoff_id", "") != snapshot.get("handoff_id", "")
+                        or not all(old.get(key) == value for key, value in snapshot.items())):
                     raise ValueError("Document already attributed to a lot")
                 return old
             snapshot["at"] = datetime.now(timezone.utc).isoformat()
@@ -109,6 +125,7 @@ class LotCostEvidence:
                         raise ValueError("Conflicting revision")
                     return
             current = self._effective(record)
+            self.handoff(lot_id, record.get("handoff_id", ""), category)
             if not self.same_direction(current["category"], category):
                 raise ValueError("A correction must keep the original direction")
             if revision != len(history) or (category, cents) == (current["category"], current["net_cents"]):
@@ -123,7 +140,8 @@ class LotCostEvidence:
             if record["lot_id"] != lot_id:
                 continue
             effective = self._effective(record)
-            unavailable = {"status": "unavailable", "proceeds": effective["category"] == RECYCLER_PROCEEDS}
+            unavailable = {"status": "unavailable", "proceeds": effective["category"] == RECYCLER_PROCEEDS,
+                           "handoff_id": record.get("handoff_id", ""), "bucket": effective["category"]}
             try:
                 source = self.source(lot_id, record["document_id"])
             except ValueError:

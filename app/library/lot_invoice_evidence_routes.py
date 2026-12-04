@@ -9,6 +9,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 
 from ..auth import login_required
 from ..business_document_generation import invoices
+from ..contact_store import ContactStore
 from ..document_store import DocumentStore
 from ..lot_economics import (
     Eur, combine_recipient_aliases, evidence_state, filter_invoice_recipients, invoice_comparison_by_recipient,
@@ -18,6 +19,7 @@ from .lot_cost_evidence import LotCostEvidence, RECYCLER_PROCEEDS
 from .lot_economics_routes import _amount
 from .lot_invoice_evidence import lot_invoice_evidence
 from .lot_labor_routes import _actor, _lot, _service
+from .lot_movements import LotMovementLog
 from .routes import _objects, _root, _store, bp
 
 
@@ -57,7 +59,7 @@ def _financial_values(lot_id, actor, invoice_rows=None):
     for row in service.for_lot(lot_id):
         if row["status"] != "confirmed":
             rows = proceeds_rows if row["proceeds"] else cost_rows
-            rows.append({"status": "unavailable"})
+            rows.append({"status": "unavailable", "handoff_id": row["handoff_id"], "bucket": row["bucket"]})
             continue
         record, effective = row["record"], row["effective"]
         history = [{**entry, "category": EVIDENCE_LABELS[entry["category"]], "amount": Eur(entry["net_cents"])}
@@ -65,7 +67,7 @@ def _financial_values(lot_id, actor, invoice_rows=None):
         rows = proceeds_rows if effective["category"] == RECYCLER_PROCEEDS else cost_rows
         rows.append({"status": "confirmed", "amount": row["booking"].value(), "at": effective["at"],
                           "actor": effective["actor"], "category": EVIDENCE_LABELS[effective["category"]],
-                          "bucket": effective["category"],
+                          "bucket": effective["category"], "handoff_id": record.get("handoff_id", ""),
                           "history": history, "document": _document_label(row["source"]),
                           "invoice_positions": invoice_positions.get(record["document_id"], ())
                           if effective["category"] == RECYCLER_PROCEEDS else ()})
@@ -104,6 +106,43 @@ def _financial_values(lot_id, actor, invoice_rows=None):
     )
 
 
+def _recycler_label(contact_id, actor):
+    contacts = ContactStore(_root())
+    try:
+        contact = contacts.get(contact_id, actor)
+        if contacts.can_manage_contact(contact, actor):
+            return contact.get("fields", {}).get("display_name") or "Kontakt ohne Bezeichnung"
+    except (OSError, ValueError):
+        return "Kontakt nicht verfügbar"
+    return "Kontakt nicht verfügbar"
+
+
+def _handoff_rows(lot_id, actor, costs, proceeds):
+    departures = LotMovementLog(_store()).recycling_handoffs(lot_id)
+    if not departures:
+        return [], 0
+    by_departure = {}
+    unmatched = 0
+    for category, rows in (("cost", costs), ("proceeds", proceeds)):
+        for row in rows:
+            ref = row.get("handoff_id")
+            if ref:
+                by_departure.setdefault(ref, {}).setdefault(category, []).append(row)
+            elif category == "proceeds" or row.get("bucket") == "processing":
+                unmatched += 1
+    result = []
+    for departure in reversed(departures):
+        ref = departure["event_id"]
+        cells = {}
+        for category in ("cost", "proceeds"):
+            booked = by_departure.get(ref, {}).get(category, [])
+            amounts = [row["amount"].cents for row in booked if row["status"] == "confirmed"]
+            cells[category] = Eur(sum(amounts)) if amounts and len(amounts) == len(booked) else None
+        result.append({"id": ref, "recipient": _recycler_label(departure["contact_id"], actor),
+                       "at": departure["at"], "returned": departure["returned"], **cells})
+    return result, unmatched
+
+
 def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""):
     try:
         values = _financial_values(str(lot_id), actor)
@@ -117,8 +156,9 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
             except ValueError:
                 continue
             documents.append((document_id, _document_label(source)))
+    handoffs, unallocated = _handoff_rows(lot_id, actor, values["costs"], values["proceeds"])
     response = make_response(render_template(
-        "library/lot_invoice_evidence.html", **values, documents=documents, evidence_labels=EVIDENCE_LABELS,
+        "library/lot_invoice_evidence.html", handoffs=handoffs, unallocated=unallocated, **values, documents=documents, evidence_labels=EVIDENCE_LABELS,
         review=review, confirmation=confirmation, error=error,
     ), status)
     response.headers["Cache-Control"] = "private, no-store"
@@ -218,6 +258,10 @@ def lot_cost_review(lot_id):
         operation = request.form.getlist("operation")
         if operation not in ([], ["correction"]):
             raise ValueError("Unknown cost action")
+        departures = request.form.getlist("handoff")
+        if len(departures) > 1 or (operation and departures and departures[0]):
+            raise ValueError("A correction keeps the existing handoff")
+        departure = service.handoff(lot_id, departures[0] if departures else "", category)
         revision_info = service.correction_preview(lot_id, document, source["sha256"]) if operation else None
         if revision_info and not service.same_direction(revision_info[1], category):
             return _report(lot_id, actor, status=400,
@@ -230,6 +274,10 @@ def lot_cost_review(lot_id):
     payload = {"actor": actor, "lot": lot_id, "document": document, "category": category,
                "cents": amount.cents, "digest": source["sha256"]}
     review = {"document": _document_label(source), "category": EVIDENCE_LABELS[category], "amount": amount}
+    if departure:
+        payload["handoff"] = departure["event_id"]
+        review["handoff"] = {"recipient": _recycler_label(departure["contact_id"], actor),
+                             "at": departure["at"]}
     if revision_info:
         revision, old_category, old_cents = revision_info
         payload.update(revision=revision, revision_id=str(uuid4()))
@@ -258,7 +306,7 @@ def lot_cost_confirm(lot_id):
             service.confirm_correction(lot_id, payload["document"], **fields,
                                        revision=payload["revision"], revision_id=payload["revision_id"])
         else:
-            service.confirm(lot_id, payload["document"], **fields)
+            service.confirm(lot_id, payload["document"], **fields, handoff_id=payload.get("handoff", ""))
     except ValueError:
         return _report(lot_id, actor, status=409,
                        error="Beleg oder Zuordnung haben sich geändert oder sind nicht mehr verfügbar. Bitte prüfe den aktuellen Stand.")

@@ -78,3 +78,19 @@ Die Grenzen gelten inklusive; eine leere Grenze bleibt offen. Maßgeblich ist
 das Datum der geprüften, eingefrorenen Rechnung, nicht Zahlung oder Buchung.
 Der Zeitraum wirkt gemeinsam mit dem Empfängerfilter und ändert weder die
 Objekt-Gesamtsicht noch interne Kosten oder Verwertererlöse.
+
+### Mehrere Verwerterbesuche desselben Loses
+
+Wird ein Los zurückgenommen und später wieder abgegeben, bleiben beide
+Übergaben in **Wirtschaftliche Nachweise** getrennt. Beim Prüfen eines neuen
+Verwertungskosten- oder Erlösbelegs kann ein berechtigter Admin die passende
+Übergabe auswählen. Die Vorschau zeigt Verwerter und Zeitpunkt. Der Beleg
+zählt weiterhin einmal in der Los-Summe und, wenn ausdrücklich zugeordnet,
+in genau einer Besuchszeile. Einem Los zugeordnete Belege ohne Übergabe
+werden nicht auf Besuche verteilt. Betragskorrekturen behalten die ursprüngliche
+Zuordnung; abgelöste oder geänderte Dokumente bleiben ausgeschlossen.
+
+Die Besuchszeilen zeigen belegte Nettokosten und Nettoerlöse separat.
+Der interne Zeitaufwand bleibt auf Losebene, bis ein eigener Nachweis je
+Übergabe vorliegt. Es wird keine Marge je Besuch geschätzt und keine Buchung
+ausgelöst. Die Tabelle ändert weder Lagerbestand noch Übergabehistorie.
