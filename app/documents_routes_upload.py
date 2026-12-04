@@ -9,7 +9,7 @@ from .folder_import_recovery import (
     FolderImportProvenanceError,
     existing_matching_folder_import,
     folder_import_origin,
-    persist_folder_import_origin,
+    confirm_new_folder_import,
 )
 
 
@@ -197,8 +197,9 @@ def upload():
                     import_id, relative_path, actor, source_identities[item_index],
                     source_modified_ms=source_modified_times[item_index],
                 )
-                imported_metadata = persist_folder_import_origin(
-                    document_store, imported_metadata, source_origin, actor, current_app.logger,
+                imported_metadata = confirm_new_folder_import(
+                    document_store, imported_metadata, result.value,
+                    import_root + "/" + relative_path, source_origin, actor, current_app.logger,
                 )
             complete_web_inbox_upload(
                 current_app.config["DOCUMENT_ROOT"],

@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 from app.folder_import_recovery import (
     FolderImportProvenanceError,
+    confirm_new_folder_import,
     existing_matching_folder_import,
     folder_import_origin,
     persist_folder_import_origin,
@@ -131,6 +132,62 @@ class FolderImportSnapshotTests(unittest.TestCase):
         with self.assertRaises(FolderImportProvenanceError):
             self.replay()
         self.store.update_metadata.assert_not_called()
+
+
+    def test_new_import_checks_storage_result_before_writing_origin(self):
+        stored = SimpleNamespace(
+            object_id=SimpleNamespace(value="doc-id"),
+            location=SimpleNamespace(relative_path=self.destination),
+            version=self.metadata["sha256"], size=len(self.content),
+        )
+        for key, value in (("document_id", "other-doc"), ("last_path", "moved.txt"),
+                           ("sha256", "0" * 64), ("size", 1)):
+            with self.subTest(key=key):
+                with self.assertRaises(FolderImportProvenanceError):
+                    confirm_new_folder_import(
+                        self.store, {**self.metadata, key: value}, stored,
+                        self.destination, self.origin, "owner", self.logger,
+                    )
+        stored.location.relative_path = "different.txt"
+        with self.assertRaises(FolderImportProvenanceError):
+            confirm_new_folder_import(
+                self.store, self.metadata, stored, self.destination,
+                self.origin, "owner", self.logger,
+            )
+        self.store.update_metadata.assert_not_called()
+
+    def test_new_import_rechecks_size_after_origin_write(self):
+        stored = SimpleNamespace(
+            object_id=SimpleNamespace(value="doc-id"),
+            location=SimpleNamespace(relative_path=self.destination),
+            version=self.metadata["sha256"], size=len(self.content),
+        )
+        del self.metadata["size"]
+
+        def changed_persist(*args, **kwargs):
+            self.persist(*args, **kwargs)
+            self.metadata["size"] = 1
+
+        self.store.update_metadata.side_effect = changed_persist
+        with self.assertRaises(FolderImportProvenanceError):
+            confirm_new_folder_import(
+                self.store, copy.deepcopy(self.metadata), stored, self.destination,
+                self.origin, "owner", self.logger,
+            )
+
+    def test_new_import_accepts_matching_legacy_metadata(self):
+        stored = SimpleNamespace(
+            object_id=SimpleNamespace(value="doc-id"),
+            location=SimpleNamespace(relative_path=self.destination),
+            version=self.metadata["sha256"], size=len(self.content),
+        )
+        del self.metadata["size"]
+        result = confirm_new_folder_import(
+            self.store, copy.deepcopy(self.metadata), stored, self.destination,
+            self.origin, "owner", self.logger,
+        )
+        self.assertEqual(self.origin, result["attributes"]["folder_import_origin"])
+        self.assertNotIn("size", result)
 
 
 if __name__ == "__main__":

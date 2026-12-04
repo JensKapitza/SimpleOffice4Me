@@ -191,6 +191,41 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
         document = DocumentStore(self.root).get_document(files[0])
         self.assertEqual(identities[0], document["attributes"]["folder_import_origin"]["source_identity"])
 
+    def test_new_import_rejects_mismatched_storage_version_and_can_retry(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+
+        import app.documents_routes_upload as upload_routes
+        from app.v2.contracts import OperationResult
+
+        original_storage = upload_routes._storage
+
+        def inconsistent_storage(actor):
+            adapter = original_storage(actor)
+            proxy = Mock(wraps=adapter)
+
+            def import_with_mismatched_version(*args, **kwargs):
+                result = adapter.import_stream_at(*args, **kwargs)
+                self.assertTrue(result.ok)
+                return OperationResult.success(replace(result.value, version="0" * 64))
+
+            proxy.import_stream_at.side_effect = import_with_mismatched_version
+            return proxy
+
+        token, paths = "8" * 32, ["root/snapshot.txt"]
+        with patch.object(upload_routes, "_storage", side_effect=inconsistent_storage):
+            rejected = self.upload(token, paths)
+        self.assertEqual(409, rejected.status_code)
+        self.assertEqual(0, rejected.get_json()["stored"])
+        self.assertTrue(rejected.get_json()["retryable"])
+        files = list(self.root.rglob("snapshot.txt"))
+        self.assertEqual(1, len(files))
+        self.assertEqual(b"root/snapshot.txt", files[0].read_bytes())
+        metadata = DocumentStore(self.root).get_document(files[0])
+        self.assertNotIn("folder_import_origin", metadata.get("attributes", {}))
+        self.assertEqual(200, self.upload(token, paths).status_code)
+        self.assertEqual(1, len(list(self.root.rglob("snapshot.txt"))))
+
     def test_distinct_import_occurrences_preserve_original_file_provenance(self):
         paths = ["root/first.txt", "root/nested/second.txt", "loose.txt"]
         payloads = {path: b"identical content" for path in paths}

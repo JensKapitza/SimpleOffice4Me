@@ -97,6 +97,28 @@ def persist_folder_import_origin(store, metadata: dict, expected: dict | None, a
     return confirmed
 
 
+def _check_new_import_snapshot(metadata: dict, stored, destination: str) -> None:
+    """The web storage adapters expose the content SHA-256 as version."""
+    if (
+        not isinstance(metadata, dict)
+        or stored.location.relative_path != destination
+        or metadata.get("document_id") != stored.object_id.value
+        or metadata.get("last_path") != destination
+        or metadata.get("sha256") != stored.version
+        or ("size" in metadata and metadata["size"] != stored.size)
+    ):
+        raise FolderImportProvenanceError("new folder import does not match storage result")
+
+
+def confirm_new_folder_import(store, metadata: dict, stored, destination: str,
+                              expected: dict, actor: str, logger) -> dict:
+    """Bind first-time provenance to the exact successful storage result."""
+    _check_new_import_snapshot(metadata, stored, destination)
+    confirmed = persist_folder_import_origin(store, metadata, expected, actor, logger)
+    _check_new_import_snapshot(confirmed, stored, destination)
+    return confirmed
+
+
 def existing_matching_folder_import(
     store,
     storage,

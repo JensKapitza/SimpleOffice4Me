@@ -86,3 +86,13 @@ and source-folder IDs can disagree. The existing Unicode casefold identity
 is reused; the batch is rejected before storage rather than silently
 renaming source directories. Distinct parent paths and consistently spelled
 shared directories remain valid. Cross-batch reconciliation is still open.
+
+The first successful storage operation is also checked against the exact
+requested destination and the catalog document ID, content SHA-256 and
+any present size before provenance is written. The same check is repeated
+after provenance readback, including a newly introduced size. A mismatch
+is an incomplete, retryable import, not an accepted inbox item. This uses
+the existing web compatibility adapters' SHA-256 version contract (V1,
+shadow and authoritative V2), not the raw V2 catalog version identifier.
+Legacy metadata without a size remains supported. The stored bytes are
+retained; these snapshot checks do not make concurrent operations atomic.
