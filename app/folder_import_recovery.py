@@ -49,6 +49,20 @@ def _import_time(metadata: dict, origin: dict | None) -> str | None:
     return value if parsed.utcoffset() is not None else None
 
 
+def _same_document_content(before: dict, after: object) -> bool:
+    """Keep the confirmed origin bound to the same catalog content and location."""
+    return (
+        isinstance(after, dict)
+        and all(after.get(key) == before.get(key) for key in ("document_id", "last_path", "sha256"))
+        and ("size" not in before or after.get("size") == before["size"])
+    )
+
+
+def _check_replay_snapshot(before: dict, after: dict, size: int) -> None:
+    if not _same_document_content(before, after) or ("size" in after and after["size"] != size):
+        raise FolderImportProvenanceError("folder import document changed during verification")
+
+
 def persist_folder_import_origin(store, metadata: dict, expected: dict | None, actor: str, logger) -> dict:
     """Confirm persistent provenance without rewriting an already complete replay."""
     if expected is None:
@@ -68,7 +82,7 @@ def persist_folder_import_origin(store, metadata: dict, expected: dict | None, a
             author=actor,
         )
         confirmed = store.get_document(metadata["document_id"])
-        if not _verified_origin(_origin(confirmed), expected):
+        if not _same_document_content(metadata, confirmed) or not _verified_origin(_origin(confirmed), expected):
             raise ValueError("unconfirmed folder import provenance")
     except (OSError, RuntimeError, ValueError) as exc:
         logger.warning(
@@ -127,7 +141,15 @@ def existing_matching_folder_import(
     source_origin = folder_import_origin(import_id, source_relative_path, actor, source_identity)
     if source_origin and not _compatible_origin(_origin(metadata), source_origin):
         return None
-    confirmed = persist_folder_import_origin(store, metadata, source_origin, actor, logger)
+    # The catalog may have changed while copying or hashing the upload. Do not
+    # write provenance or acknowledge a replay using the earlier snapshot.
+    try:
+        current = store.get_document(metadata["document_id"])
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise FolderImportProvenanceError("folder import document could not be rechecked") from exc
+    _check_replay_snapshot(metadata, current, stored_size)
+    confirmed = persist_folder_import_origin(store, current, source_origin, actor, logger)
+    _check_replay_snapshot(current, confirmed, stored_size)
     # V1 document metadata has no size field; the verified StoragePort copy does.
     return {**confirmed, "size": stored_size}
 

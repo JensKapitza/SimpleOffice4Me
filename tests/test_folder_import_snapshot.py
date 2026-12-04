@@ -1,0 +1,137 @@
+"""Reject stale catalog snapshots when confirming folder import provenance."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import io
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from app.folder_import_recovery import (
+    FolderImportProvenanceError,
+    existing_matching_folder_import,
+    folder_import_origin,
+    persist_folder_import_origin,
+)
+
+
+class FolderImportSnapshotTests(unittest.TestCase):
+    def setUp(self):
+        self.import_id = "a" * 32
+        self.source = "root/example.txt"
+        self.destination = f"imports/{self.import_id}/{self.source}"
+        self.content = b"original bytes"
+        self.origin = folder_import_origin(self.import_id, self.source)
+        self.metadata = {
+            "document_id": "doc-id", "last_path": self.destination,
+            "sha256": hashlib.sha256(self.content).hexdigest(),
+            "size": len(self.content), "attributes": {},
+        }
+        self.store = Mock()
+        self.store.get_document.side_effect = lambda _: copy.deepcopy(self.metadata)
+        self.store.update_metadata.side_effect = self.persist
+        self.storage = Mock()
+        self.storage.copy_verified_to.side_effect = self.copy_bytes
+        self.logger = Mock()
+
+    def persist(self, reference, *, attributes, author):
+        self.assertEqual("doc-id", reference)
+        self.assertEqual("owner", author)
+        self.metadata["attributes"].update(copy.deepcopy(attributes))
+
+    def copy_bytes(self, reference, target):
+        self.assertEqual("doc-id", reference.value)
+        target.write(self.content)
+        return SimpleNamespace(ok=True, value=SimpleNamespace(size=len(self.content)))
+
+    def replay(self):
+        stream = io.BytesIO(self.content)
+        stream.seek(2)
+        try:
+            return existing_matching_folder_import(
+                self.store, self.storage, self.destination, self.source,
+                self.import_id, "owner", "", stream, self.logger,
+            )
+        finally:
+            self.assertEqual(2, stream.tell())
+
+    def test_change_during_verified_copy_prevents_success_and_provenance_write(self):
+        before = copy.deepcopy(self.metadata)
+        before["attributes"]["folder_import_origin"] = self.origin
+        for key, value in (("document_id", "other-doc"), ("last_path", "moved.txt"),
+                           ("sha256", "0" * 64), ("size", 1)):
+            with self.subTest(key=key):
+                self.metadata = copy.deepcopy(before)
+
+                def changed_copy(reference, target):
+                    result = self.copy_bytes(reference, target)
+                    self.metadata[key] = value
+                    return result
+
+                self.storage.copy_verified_to.side_effect = changed_copy
+                with self.assertRaises(FolderImportProvenanceError):
+                    self.replay()
+                self.store.update_metadata.assert_not_called()
+
+    def test_unrelated_metadata_change_during_copy_is_preserved(self):
+        self.metadata["attributes"]["folder_import_origin"] = self.origin
+
+        def changed_copy(reference, target):
+            result = self.copy_bytes(reference, target)
+            self.metadata["tags"] = ["updated"]
+            return result
+
+        self.storage.copy_verified_to.side_effect = changed_copy
+        self.assertEqual(["updated"], self.replay()["tags"])
+        self.store.update_metadata.assert_not_called()
+
+    def test_provenance_readback_must_still_match_original_document(self):
+        before = copy.deepcopy(self.metadata)
+        for key, value in (("document_id", "other-doc"), ("last_path", "moved.txt"),
+                           ("sha256", "0" * 64), ("size", 1)):
+            with self.subTest(key=key):
+                self.metadata = copy.deepcopy(before)
+
+                def changed_persist(*args, **kwargs):
+                    self.persist(*args, **kwargs)
+                    self.metadata[key] = value
+
+                self.store.update_metadata.side_effect = changed_persist
+                with self.assertRaises(FolderImportProvenanceError):
+                    persist_folder_import_origin(
+                        self.store, copy.deepcopy(before), self.origin, "owner", self.logger,
+                    )
+                self.assertEqual(value, self.metadata[key])
+
+    def test_legacy_replay_rejects_new_inconsistent_size(self):
+        del self.metadata["size"]
+
+        def changed_persist(*args, **kwargs):
+            self.persist(*args, **kwargs)
+            self.metadata["size"] = 1
+
+        self.store.update_metadata.side_effect = changed_persist
+        with self.assertRaises(FolderImportProvenanceError):
+            self.replay()
+
+    def test_legacy_replay_accepts_missing_size_and_preserves_provenance(self):
+        del self.metadata["size"]
+        result = self.replay()
+        self.assertEqual(len(self.content), result["size"])
+        self.assertEqual(self.origin, result["attributes"]["folder_import_origin"])
+        self.assertNotIn("size", self.metadata)
+        self.store.update_metadata.assert_called_once()
+        self.assertEqual(result, self.replay())
+        self.store.update_metadata.assert_called_once()
+
+    def test_missing_catalog_after_copy_is_retryable(self):
+        before = copy.deepcopy(self.metadata)
+        self.store.get_document.side_effect = [before, ValueError("missing document")]
+        with self.assertRaises(FolderImportProvenanceError):
+            self.replay()
+        self.store.update_metadata.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

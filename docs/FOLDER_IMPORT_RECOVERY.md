@@ -29,6 +29,15 @@ invented. Flat imports retain the file provenance but do not acquire a
 Smart View folder identity. A conflicting recorded filename or source
 file path is not silently rewritten. No absolute host path is collected.
 
+The catalog is read again after verifying the stored and incoming bytes.
+A changed document identity, destination, hash, or known byte count prevents
+replay confirmation, even when the previous snapshot already contained the
+correct origin. The persistent provenance readback must still describe the
+same document and content; a newly present size must also agree with the
+verified byte count on replay. Unrelated metadata edits are retained.
+These checks detect changed catalog snapshots; they do not make catalog
+updates and storage operations a single transaction.
+
 This is not yet a full folder migration or watched-directory service.
 The plain and encrypted V2 blob stores currently allocate separate physical
 chunk IDs, and V1 retains separate files; hashing is not physical
