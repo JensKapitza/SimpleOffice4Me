@@ -203,14 +203,18 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
         # permanent session cookie on those responses can overwrite a newer
         # cookie containing a POST/redirect flash. Let genuine session changes
         # through, while keeping normal page requests on Flask's sliding expiry.
-        if (
-            request.endpoint in {
-                "federation_peer_admin.qr_svg",
-                "federation_peer_admin.lan_qr_svg",
-                "datalogger.authorize_android_motion",  # Read-only native preflight must not roll the WebView cookie.
-            }
-            and not session.modified
-        ):
+        no_periodic_refresh = request.endpoint in {
+            "federation_peer_admin.qr_svg",
+            "federation_peer_admin.lan_qr_svg",
+            "datalogger.authorize_android_motion",
+        }
+        # The bundled motion bridge snapshots the signed auth cookie. Late
+        # assets or a read-only motion page may not roll it while capture is
+        # active. A genuine session change (login, logout, CSRF, flashes) writes
+        # the cookie as before, and native capture discards the old result.
+        if os.environ.get("SIMPLEOFFICE_ANDROID") == "1" and request.method in {"GET", "HEAD"}:
+            no_periodic_refresh |= request.endpoint in {"static", "staticfile", "datalogger.android_motion"}
+        if no_periodic_refresh and not session.modified:
             return False
         return super().should_set_cookie(app, session)
 

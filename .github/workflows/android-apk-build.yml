@@ -619,11 +619,15 @@ jobs:
         run: gradle --no-daemon assembleDebugAndroidTest
 
       - name: Build ordinary APK acceptance runner for SFTP
-        if: ${{ success() && steps.build-contacts-test.outcome == 'skipped' }}
+        id: build-sftp-test
+        if: ${{ !cancelled() && steps.upload-installable-apk.outcome == 'success' && steps.build-contacts-test.outcome == 'skipped' }}
         working-directory: android/apk
         run: gradle --no-daemon assembleDebugAndroidTest
 
       - name: Verify the regular APK SFTP server and client on a disposable Android emulator
+        # An unrelated emulator scenario must not hide the SFTP result. It
+        # still fails this job normally; neither gate is made non-blocking.
+        if: ${{ !cancelled() && (steps.build-contacts-test.outcome == 'success' || steps.build-sftp-test.outcome == 'success') }}
         timeout-minutes: 22
         env:
           SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE: '1'

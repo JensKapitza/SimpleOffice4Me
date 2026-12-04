@@ -433,6 +433,22 @@ class DataLoggerWebTest(unittest.TestCase):
         self.assertEqual(204, streamed.status_code)
         self.assertEqual([12.5], [sample["value"] for sample in store.samples(channel)])
 
+    def test_bundled_android_read_only_assets_do_not_rotate_motion_auth(self):
+        motion_url = "/datalogger/android-motion"
+        static_url = "/static/js/android_datalogger_motion.js"
+        self.owner.get(motion_url)  # Keep a real initialized session.
+        with self.owner.session_transaction() as browser_session:
+            browser_session.permanent = True
+        with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}):
+            for url in (motion_url, static_url):
+                with self.subTest(url=url):
+                    result = self.owner.get(url)
+                    self.assertEqual(200, result.status_code)
+                    self.assertEqual([], result.headers.getlist("Set-Cookie"))
+                    result.close()
+        with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "0"}):
+            self.assertTrue(self.owner.get(motion_url).headers.getlist("Set-Cookie"))
+
     def test_android_motion_save_uses_existing_csrf_and_current_unit(self):
         store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
         motion = store.create_channel("Drehung", "owner", unit="rad/s", editors=["reader"])
