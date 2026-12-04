@@ -25,14 +25,16 @@ def _folder_arg(name: str) -> str:
 def _parse_status(response: Any, folder: str) -> dict[str, int]:
     candidates = []
     for row in response or []:
-        if not isinstance(row, bytes):
+        if row is None:
             continue
+        if not isinstance(row, bytes):
+            raise ValueError("unsupported IMAP STATUS response")
         match = _STATUS_RE.search(row)
         if not match:
-            continue
+            raise ValueError("malformed IMAP STATUS response")
         prefix = row[:match.start()]
-        if not prefix.endswith(b" "):
-            continue
+        if not prefix.endswith(b" ") or not prefix.strip():
+            raise ValueError("malformed IMAP STATUS mailbox")
         name = _decode_modified_utf7(prefix.rstrip(b" ").decode("ascii"))
         if _identity(name) != _identity(folder):
             continue
@@ -95,7 +97,7 @@ def inventory_account(store: MailStore, account: dict[str, Any]) -> dict[str, An
             flags = {part.decode("ascii").lower() for part in match.group("flags").split()}
             delimiter_raw = match.group("delimiter")
             delimiter = "" if delimiter_raw == b"NIL" else delimiter_raw[1:-1].decode("ascii")
-            folders.append({"name": name, "delimiter": delimiter, "selectable": "\\noselect" not in flags,
+            folders.append({"name": name, "delimiter": delimiter, "selectable": not flags.intersection({"\\noselect", "\\nonexistent"}),
                             "role": _role(name, flags), "flags": sorted(flags), "counts": None, "error": ""})
         if not any(row["selectable"] for row in folders):
             raise ValueError("no selectable IMAP folders returned")

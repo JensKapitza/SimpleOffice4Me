@@ -11,7 +11,11 @@ only. It distinguishes selectable and non-selectable folders and explicitly
 reports rejected, interrupted or unchecked counters. A STATUS response is
 accepted only for the requested mailbox; unrelated responses are ignored and
 missing, incomplete or ambiguous matching counters are reported as invalid,
-even if another reply for the same mailbox contains all counters. An unsupported
+even if another reply for the same mailbox contains all counters. Unparseable
+STATUS rows (including unsupported IMAP literal responses) invalidate the
+counter result rather than being silently dropped. LIST attributes
+`\NonExistent` and `\NoSelect` both mark non-selectable names (RFC 5258, section 3);
+these names are retained in the report but not counted or queried. An unsupported
 LIST reply fails closed. Limit: 250 folders per account, 30 seconds for the STATUS phase
 per account; a failed connection may still take the existing login timeout.
 Counts can change while mail arrives. No periodic polling is started.

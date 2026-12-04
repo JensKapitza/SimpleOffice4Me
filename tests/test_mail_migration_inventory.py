@@ -112,6 +112,58 @@ class MailMigrationInventoryTest(unittest.TestCase):
             self.assertEqual("invalid_status", report["folders"][0]["error"])
             self.assertEqual(("logout",), fake.calls[-1])
 
+    def test_nonexistent_folder_is_not_selectable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            fake = FakeImap(
+                [b'(\\HasNoChildren) "/" INBOX', b'(\\NonExistent \\Subscribed) "/" Gone',
+                 b'(\\Noselect) "/" Parent'],
+                {'"INBOX"': 12},
+            )
+            with patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                report = inventory_account(store, {})
+            self.assertTrue(report["complete"])
+            self.assertEqual(1, report["selectable"])
+            self.assertEqual(12, report["messages"])
+            self.assertFalse(report["folders"][1]["selectable"])
+            self.assertEqual("", report["folders"][1]["error"])
+            self.assertEqual(["list", "status", "logout"], [call[0] for call in fake.calls])
+
+    def test_nonexistent_only_inventory_cannot_be_complete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            fake = FakeImap([b'(\\nOnExIsTeNt) "/" Gone'], {})
+            with patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                with self.assertRaisesRegex(ValueError, "no selectable"):
+                    inventory_account(store, {})
+            self.assertEqual([("list",), ("logout",)], fake.calls)
+
+    def test_unsupported_status_rows_cannot_be_hidden_by_valid_reply(self):
+        valid = b'INBOX (MESSAGES 12 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
+        literal = (b'{5}', b'INBOX')
+        for bad in ([literal, b' (MESSAGES 1)'], [b'INBOX (MESSAGES 1'],
+                    [b'INBOX(MESSAGES 1)'], [b' (MESSAGES 1)']):
+            for rows in ([valid, *bad], [*bad, valid]):
+                with self.subTest(rows=rows), self.assertRaises(ValueError):
+                    _parse_status(rows, "INBOX")
+        self.assertEqual(12, _parse_status([None, valid], "INBOX")["messages"])
+        self.assertEqual(12, _parse_status([b'Other (MESSAGES 1)', valid], "INBOX")["messages"])
+
+    def test_unsupported_status_marks_inventory_incomplete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            fake = FakeImap([b'(\\HasNoChildren) "/" INBOX'], {})
+            rows = [b'INBOX (MESSAGES 12 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)',
+                    (b'{5}', b'INBOX'), b' (MESSAGES 1)']
+            with patch.object(fake, "status", return_value=("OK", rows)), \
+                    patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                report = inventory_account(store, {})
+            self.assertFalse(report["complete"])
+            self.assertEqual(0, report["checked"])
+            self.assertIsNone(report["folders"][0]["counts"])
+            self.assertEqual("invalid_status", report["folders"][0]["error"])
+            self.assertEqual(("logout",), fake.calls[-1])
+
     def test_mapping_reserves_exact_names_and_never_claims_content_verified(self):
         def folder(name, role="", count=3):
             return {"name": name, "role": role, "selectable": True,
