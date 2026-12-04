@@ -1,9 +1,9 @@
 # SimpleOffice Mini-Station auf nativem Debian
 
 Der Entwurf setzt auf Debian Cloud Images für Raspberry Pi, nicht Raspberry Pi
-OS. Die vorhandene Bootpartition und Firmware werden nicht ersetzt. Nur ein
-kleiner, unprivilegierter SimpleOffice-Bereitschaftsdienst wird im Debian-
-Dateisystem installiert. Der generische Build enthält weder WLAN-Zugangsdaten
+OS. Die vorhandene Bootpartition und Firmware werden nicht ersetzt. Im Debian-
+Dateisystem werden der unprivilegierte SimpleOffice-Bereitschaftsdienst und
+Cockpit aus den Debian-Paketquellen installiert. Der generische Build enthält weder WLAN-Zugangsdaten
 noch Anmeldedaten, Kopplungscodes oder kundenspezifische Stationseinstellungen.
 
 | Ziel | Basis-Kandidat | Noch nicht belegt |
@@ -35,8 +35,8 @@ bash -n build_image.sh
 python3 -m unittest -v test_stage test_debian_source
 ```
 
-Auf einem eigenen, isolierten Linux-Buildrechner mit Loop-Geräten,
-QEMU ARM64 Linux-user, curl und xz:
+Auf einem eigenen, isolierten Linux-Buildrechner mit nativer ARM64-CPU,
+Loop-Geräten, QEMU ARM64 Linux-user, curl und xz:
 
 ```bash
 bash hardware/mini-station/build_image.sh trixie-arm64 /tmp/ministation-trixie-output
@@ -117,6 +117,34 @@ Netzwerk und keine Raspberry-Pi-Boot-Firmware. Er prüft weder den echten
 SD-Startpfad noch systemd, USB, WLAN oder Scanner. Der Legacy-Job
 veröffentlicht **kein flashbares Abbild**. Die beiden ARM64-Downloads
 sind nicht für den Pi 1 oder ursprünglichen Zero vorgesehen.
+
+## Cockpit für die Systemverwaltung
+
+Alle erzeugten ARM64-Abbilder enthalten Cockpit einschließlich Webdienst:
+Trixie, die Forky-Vorschau sowie die Varianten mit Einrichtungsplan oder
+WLAN-Client-Paketen. Der Build lädt aus den signierten Debian-Quellen und
+installiert anschließend ohne Netz in der Image-Partition. Er prüft das
+installierte Cockpit-Programm und den maskierten systemd-Socket. Die
+Paketversionen und der Ausgangszustand stehen in `cockpit-packages.json`;
+`SHA256SUMS` deckt auch diesen Bericht ab. Der armel-Emulatortest bleibt
+ein Test ohne veröffentlichbares Systemabbild.
+
+Webzugriff ist anfangs aus. Wer ihn braucht, aktiviert ihn erst am
+gestarteten Gerät als Linux-Administrator:
+
+```bash
+sudo systemctl unmask cockpit.socket
+sudo systemctl enable --now cockpit.socket
+```
+
+Danach ist Cockpit über `https://<Stationsadresse>:9090` erreichbar.
+Verwende ein bestehendes Linux-Administratorkonto und beschränke den
+Zugriff auf das Verwaltungsnetz; keine Portweiterleitung aus dem Internet.
+Zertifikat vor der Anmeldung prüfen. Um Webzugriff wieder auszuschalten:
+`sudo systemctl disable --now cockpit.socket` und anschließend
+`sudo systemctl mask cockpit.socket`. Die Imageprüfung ist kein
+Anmelde- oder Bootnachweis auf einem echten Pi. Siehe
+[Cockpit-Startdokumentation](https://cockpit-project.org/guide/latest/startup.html).
 
 ## Offene Produktintegration
 

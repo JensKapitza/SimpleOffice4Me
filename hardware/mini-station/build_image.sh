@@ -15,8 +15,12 @@ elif [[ $# -ne 2 ]]; then
   echo 'Usage: build_image.sh PROFILE NEW_OUTPUT_DIRECTORY [--plan LOCAL_PLAN_JSON | --wifi-client]' >&2
   exit 2
 fi
-if [[ $wifi_client == 1 && ( "$profile" != trixie-arm64 || "$(uname -m)" != aarch64 ) ]]; then
-  echo '--wifi-client requires the Trixie profile and a native ARM64 builder' >&2
+if [[ "$(uname -m)" != aarch64 ]]; then
+  echo 'Building Debian packages into these images requires a native ARM64 builder' >&2
+  exit 2
+fi
+if [[ $wifi_client == 1 && "$profile" != trixie-arm64 ]]; then
+  echo '--wifi-client requires the Trixie profile' >&2
   exit 2
 fi
 case "$profile" in
@@ -42,7 +46,7 @@ fi
 [[ ! -e "$out" && ! -L "$out" ]]
 out="$(realpath -- "$out")"
 qemu="$(command -v qemu-aarch64-static)"
-work="$(mktemp -d -t simpleoffice-zero2w.XXXXXXXX)"
+work="$(mktemp -d -- /tmp/simpleoffice-zero2w.XXXXXXXX)"
 loop=""
 cleanup() {
   local rc=$?
@@ -96,8 +100,8 @@ unmount_image_mount "$work/boot"
 sudo mount -o rw,nosuid,nodev -- "$root_partition" "$work/root"
 test -f "$work/root/etc/debian_version" -a -x "$work/root/usr/bin/python3"
 
+bash "$here/add_image_packages.sh" "$work/root" "$profile" "$wifi_client"
 if [[ $wifi_client == 1 ]]; then
-  bash "$here/add_image_wifi_client.sh" "$work/root"
   sudo install -D -m 0644 "$here/prepare_wifi_client.py" \
     "$work/root/usr/lib/simpleoffice-scanstation/prepare_wifi_client.py"
   # Validate the installed CLI in the actual native image, with no network.
@@ -183,6 +187,11 @@ sudo test ! -L "$work/root/var/lib/dpkg/status"
 sudo cat -- "$work/root/var/lib/dpkg/status" | python3 -I "$here/image_wifi_packages.py" > "$work/wifi-packages.json"
 printf 'scanstation_image_wifi_packages='
 cat -- "$work/wifi-packages.json"
+socket_mask="$(sudo readlink -- "$work/root/etc/systemd/system/cockpit.socket")"
+sudo cat -- "$work/root/var/lib/dpkg/status" | python3 -I "$here/image_wifi_packages.py" \
+  --cockpit-socket-mask "$socket_mask" > "$work/cockpit-packages.json"
+printf 'scanstation_image_cockpit_packages='
+cat -- "$work/cockpit-packages.json"
 sudo rm -- "$work/root/tmp/simpleoffice-qemu" "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
 unmount_image_mount "$work/root"
 sudo losetup -d "$loop"
@@ -194,10 +203,10 @@ printf 'Debian Cloud base: %s.tar.xz\nBase SHA-512: %s\nOriginal metadata: debia
 xz -T2 -4 --stdout -- "$work/board.img" > "$work/$image_name"
 (
   cd "$work"
-  sha256sum -- "$image_name" wifi-packages.json > SHA256SUMS
+  sha256sum -- "$image_name" wifi-packages.json cockpit-packages.json > SHA256SUMS
   xz --test -- "$image_name"
 )
 mkdir -- "$out"
 mv -- "$work/base.json" "$out/debian-base.json"
 mv -- "$work/upstream.txt" "$work/upstream.SHA512SUMS" "$work/SHA256SUMS" \
-  "$work/wifi-packages.json" "$work/$image_name" "$out/"
+  "$work/wifi-packages.json" "$work/cockpit-packages.json" "$work/$image_name" "$out/"

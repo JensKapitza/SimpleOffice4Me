@@ -1,4 +1,5 @@
-"""Summarize installation state of WLAN packages from a Debian image, not the host."""
+"""Summarize selected packages from a Debian image, not the host."""
+import argparse
 import json
 import re
 import sys
@@ -6,11 +7,12 @@ import sys
 PACKAGES = (
     "firmware-brcm80211", "hostapd", "iw", "iwd", "network-manager", "raspi-firmware", "wpasupplicant",
 )
+COCKPIT_PACKAGES = ("cockpit", "cockpit-bridge", "cockpit-system", "cockpit-ws")
 _MAX = 8 * 1024 * 1024
 _VERSION = re.compile(r"[0-9A-Za-z.+:~\-]{1,160}")
 
 
-def inventory(status):
+def inventory(status, packages=PACKAGES):
     if not status.strip():
         raise ValueError("missing package database")
     found = {}
@@ -24,10 +26,10 @@ def inventory(status):
                     raise ValueError("duplicate package field")
                 fields[name] = value
         package = fields.get("Package")
-        if package not in PACKAGES:
+        if package not in packages:
             continue
         if package in seen:
-            raise ValueError("duplicate WLAN package")
+            raise ValueError("duplicate package")
         seen.add(package)
         state = fields.get("Status", "").split()
         if len(state) != 3:
@@ -36,14 +38,29 @@ def inventory(status):
             continue
         version = fields.get("Version", "")
         if not _VERSION.fullmatch(version):
-            raise ValueError("invalid WLAN package version")
+            raise ValueError("invalid package version")
         found[package] = version
     return {"schema": 1, "source": "image-dpkg-status",
-            "packages": {name: found.get(name) for name in PACKAGES}}
+            "packages": {name: found.get(name) for name in packages}}
+
+
+def cockpit_inventory(status, socket_mask):
+    report = inventory(status, COCKPIT_PACKAGES)
+    if not all(report["packages"].values()):
+        raise ValueError("Cockpit and its web administration packages must be installed")
+    if socket_mask != "/dev/null":
+        raise ValueError("Cockpit socket must remain masked in the exported image")
+    return {**report, "socket": "masked"}
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--cockpit-socket-mask")
+    args = parser.parse_args()
     data = sys.stdin.buffer.read(_MAX + 1)
     if len(data) > _MAX:
         raise SystemExit("Package database exceeds expected size")
-    print(json.dumps(inventory(data.decode("utf-8")), sort_keys=True))
+    status = data.decode("utf-8")
+    report = (inventory(status) if args.cockpit_socket_mask is None
+              else cockpit_inventory(status, args.cockpit_socket_mask))
+    print(json.dumps(report, sort_keys=True))

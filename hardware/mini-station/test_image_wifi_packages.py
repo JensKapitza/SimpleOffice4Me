@@ -5,7 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from image_wifi_packages import inventory
+from image_wifi_packages import COCKPIT_PACKAGES, cockpit_inventory, inventory
 
 
 class ImageWifiPackageTests(unittest.TestCase):
@@ -35,3 +35,23 @@ class ImageWifiPackageTests(unittest.TestCase):
         for fixture in ("", "Package: iw\nVersion: none", good + "\n\n" + good, good + " /path"):
             with self.subTest(fixture=fixture), self.assertRaises(ValueError):
                 inventory(fixture)
+
+    def test_cockpit_manifest_needs_all_installed_components_and_masked_socket(self):
+        def entry(name, status="install ok installed"):
+            return f"Package: {name}\nStatus: {status}\nVersion: 337-1+deb13u2\n"
+
+        fixture = "\n".join(entry(name) for name in COCKPIT_PACKAGES)
+        expected = {"schema": 1, "source": "image-dpkg-status", "socket": "masked",
+                    "packages": dict.fromkeys(COCKPIT_PACKAGES, "337-1+deb13u2")}
+        self.assertEqual(expected, cockpit_inventory(fixture, "/dev/null"))
+        for bad in ("", "cockpit.socket", "/usr/lib/systemd/system/cockpit.socket"):
+            with self.subTest(socket=bad), self.assertRaises(ValueError):
+                cockpit_inventory(fixture, bad)
+        missing = "\n".join(entry(name) for name in COCKPIT_PACKAGES if name != "cockpit-ws")
+        for bad in (missing, missing + "\n" + entry("cockpit-ws", "deinstall ok config-files")):
+            with self.subTest(database=bad), self.assertRaises(ValueError):
+                cockpit_inventory(bad, "/dev/null")
+        script = Path(__file__).resolve().with_name("image_wifi_packages.py")
+        result = subprocess.run([sys.executable, "-I", str(script), "--cockpit-socket-mask", "/dev/null"],
+                                input=fixture, text=True, capture_output=True, check=True, timeout=5)
+        self.assertEqual(expected, json.loads(result.stdout))

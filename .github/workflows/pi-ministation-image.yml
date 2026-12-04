@@ -13,8 +13,8 @@ concurrency:
 jobs:
   image:
     name: Build ${{ matrix.profile }} image
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +31,7 @@ jobs:
         working-directory: hardware/mini-station
         run: |
           bash -n build_image.sh
+          bash -n add_image_packages.sh
           bash -n unmount_image.sh
           bash test_unmount_image.sh
           python3 -m unittest -v test_stage test_debian_source test_debian_event_storage test_wifi_capabilities test_image_wifi_packages test_prepare_wifi_client
@@ -94,7 +95,7 @@ jobs:
     name: Build opt-in Trixie ARM64 client tools image
     needs: wifi-client-userspace
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,16 +169,20 @@ jobs:
             test -s upstream.SHA512SUMS
             test -s upstream.txt
             test -s wifi-packages.json
-            mapfile -tn 3 checksums < SHA256SUMS
-            if ! [[ ${#checksums[@]} -eq 2 &&
+            test -s cockpit-packages.json
+            mapfile -tn 4 checksums < SHA256SUMS
+            if ! [[ ${#checksums[@]} -eq 3 &&
                     ${checksums[0]:0:64} =~ ^[0-9a-f]{64}$ &&
                     ${checksums[0]:64} == "  $image" &&
                     ${checksums[1]:0:64} =~ ^[0-9a-f]{64}$ &&
-                    ${checksums[1]:64} == "  wifi-packages.json" ]]; then
+                    ${checksums[1]:64} == "  wifi-packages.json" &&
+                    ${checksums[2]:0:64} =~ ^[0-9a-f]{64}$ &&
+                    ${checksums[2]:64} == "  cockpit-packages.json" ]]; then
               echo "Missing or unexpected image/package checksum entries" >&2
               exit 1
             fi
             sha256sum --check --strict SHA256SUMS
+            python3 -c 'import json; d=json.load(open("cockpit-packages.json")); p=d["packages"]; assert d["socket"] == "masked" and set(p) == {"cockpit", "cockpit-bridge", "cockpit-system", "cockpit-ws"} and all(isinstance(v, str) and v for v in p.values())'
             xz --test "$image"
           )
           for profile in trixie-arm64 forky-arm64-preview; do
