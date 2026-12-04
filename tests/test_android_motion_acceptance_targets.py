@@ -19,6 +19,47 @@ class MotionTargetSelectionTest(unittest.TestCase):
         self.assertIsNone(choose_foreground([(older, True, False), (current, True, False)]))
         self.assertIsNone(choose_foreground([(older, True, True), (current, True, True)]))
 
+    def test_startup_waits_for_page_event_after_empty_webview_context(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from tools.android_motion_acceptance import ORIGIN, foreground_page
+
+        expected = Mock(url=ORIGIN + "/communication/sms")
+        expected.is_closed.return_value = False
+        expected.evaluate.return_value = (True, True)
+        stale = Mock(url=ORIGIN + "/bootstrap")
+        stale.is_closed.return_value = True
+        outside = Mock(url="https://external.test")
+        context = SimpleNamespace(pages=[])
+        context.wait_for_event = Mock(side_effect=lambda *a, **k: context.pages.extend([stale, outside, expected]))
+        with patch("tools.android_motion_acceptance.time.monotonic", side_effect=[0, 0, 1]):
+            self.assertIs(expected, foreground_page(SimpleNamespace(contexts=[context])))
+        context.wait_for_event.assert_called_once_with("page", timeout=250)
+        stale.evaluate.assert_not_called()
+        outside.evaluate.assert_not_called()
+
+    def test_sms_archive_page_uses_foreground_wait_instead_of_context_index(self):
+        import contextlib
+        from unittest.mock import Mock, patch
+        from tools.android_sms_download_acceptance import LOCAL, archive_page
+
+        device = Mock()
+        device.adb.side_effect = ("ranchu", "Status: ok", "")
+        device.forwarded_socket.return_value = 45678
+        browser = Mock()
+        runtime = Mock()
+        runtime.chromium.connect_over_cdp.return_value = browser
+        with patch("tools.android_sms_download_acceptance.sync_playwright", return_value=contextlib.nullcontext(runtime)), \
+                patch("tools.android_motion_acceptance.foreground_page") as foreground:
+            with archive_page(device) as page:
+                self.assertIs(foreground.return_value, page)
+            foreground.assert_called_once_with(browser, seconds=60)
+            runtime.chromium.connect_over_cdp.assert_called_once_with("http://127.0.0.1:45678", no_defaults=True,
+                                                                      timeout=15000)
+            page.wait_for_url.assert_called_once_with(f"{LOCAL}/**", timeout=150000)
+            page.goto.assert_called_once_with(f"{LOCAL}/communication/sms", wait_until="domcontentloaded")
+        device.adb.assert_called_with("forward", "--remove", "tcp:45678")
+
     def test_only_resumed_navigation_matches_launcher_readiness(self):
         from tools.android_motion_acceptance import APP, navigation_is_resumed
 
