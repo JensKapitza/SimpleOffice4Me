@@ -832,6 +832,41 @@ def import_contacts():
     return redirect(url_for("documents.contacts"))
 
 
+@bp.post("/contacts/import/ldif/preview")
+@login_required
+def preview_ldif_contacts():
+    from .ldif_contacts import MAX_LDIF_BYTES, convert_ldif
+
+    uploaded = request.files.get("ldif_file")
+    try:
+        if uploaded is None or not uploaded.filename:
+            raise ValueError("LDIF file required")
+        actor = str(g.user["username"])
+        _, preview = convert_ldif(uploaded.stream.read(MAX_LDIF_BYTES + 1), actor, request.form.get("source_book", ""))
+        return render_template("documents/contact_ldif_preview.html", preview=preview, filename=uploaded.filename)
+    except ValueError as exc:
+        flash(str(exc))
+        return redirect(url_for("documents.contacts") + "#contacts-import")
+
+
+@bp.post("/contacts/import/ldif")
+@login_required
+def import_ldif_contacts():
+    from .ldif_contacts import MAX_LDIF_BYTES, convert_ldif
+
+    uploaded = request.files.get("ldif_file")
+    try:
+        if uploaded is None or not uploaded.filename:
+            raise ValueError("LDIF file required")
+        actor = str(g.user["username"])
+        cards, preview = convert_ldif(uploaded.stream.read(MAX_LDIF_BYTES + 1), actor, request.form.get("source_book", ""))
+        imported = _contacts().import_vcards(cards, actor)
+        flash(f"{imported} Kontakt(e) aus LDIF importiert." if g.language != "en" else f"{imported} contact(s) imported from LDIF.")
+    except ValueError as exc:
+        flash(str(exc))
+    return redirect(url_for("documents.contacts") + "#contacts-import")
+
+
 @bp.post("/contacts/<contact_id>/addresses")
 @login_required
 def add_contact_address(contact_id: str):

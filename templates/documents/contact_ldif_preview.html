@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h3">{{ 'LDIF import preview' if g.language == 'en' else 'LDIF-Importvorschau' }}</h1>
+  <p>{{ filename }} · {{ preview.book }} · {{ preview.total }} {{ 'contacts' if g.language == 'en' else 'Kontakte' }}</p>
+  <div class="alert alert-info" role="status">{{ 'No contacts were written. Up to 100 rows are shown. Existing LDIF identities may be updated on import. The source group is not a separate address book. Custom contact-schema validation takes place during import.' if g.language == 'en' else 'Keine Kontakte geschrieben. Bis zu 100 Zeilen werden angezeigt. Vorhandene LDIF-Identitäten können beim Import aktualisiert werden. Die Quellgruppe ist kein separates Adressbuch. Die Prüfung des individuellen Kontaktschemas erfolgt beim Import.' }}</div>
+  <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Name</th><th>E-Mail</th><th>{{ 'Phone' if g.language == 'en' else 'Telefon' }}</th><th>UID</th></tr></thead><tbody>{% for row in preview.rows %}<tr><td>{{ row.name }}</td><td>{{ row.email }}</td><td>{{ row.phone }}</td><td><code>{{ row.uid }}</code></td></tr>{% endfor %}</tbody></table></div>
+  <p>{{ 'Original attributes retained as vCard extensions:' if g.language == 'en' else 'Originalattribute als vCard-Erweiterungen erhalten:' }} {{ preview.retained_attributes|join(', ') }}</p>
+  <a class="btn btn-outline-primary" href="{{ url_for('documents.contacts') }}#contacts-import">{{ 'Back to import' if g.language == 'en' else 'Zurück zum Import' }}</a>
+  <p class="form-text">{{ 'Select the same file and address-book name again to import explicitly.' if g.language == 'en' else 'Zum Import dieselbe Datei und denselben Adressbuchnamen erneut auswählen.' }}</p>
+</main>
+{% endblock %}
