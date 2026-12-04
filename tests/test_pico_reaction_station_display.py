@@ -57,6 +57,38 @@ class DisplayTests(unittest.TestCase):
         display.update(40, "A7EF", "shortcut", True)
         self.assertEqual(prior, backend.calls)
 
+    def test_refresh_completed_during_round_can_show_disconnected_after_round(self):
+        class Backend:
+            columns, rows = 24, 6
+
+            def __init__(self):
+                self.waiting = False
+                self.polls = 0
+                self.frames = []
+
+            def busy(self):
+                self.polls += 1
+                return self.waiting
+
+            def start(self, frame):
+                self.frames.append(frame)
+                self.waiting = True
+
+        backend = Backend()
+        display = StationDisplay(backend, lambda a, b: a - b, name="Werkstatt", wait_ms=100)
+        display.update(0, "A7EF", "game", True)
+        self.assertIn("Link: Verbunden", backend.frames[0])
+        display.update(10, "A7EF", "game", True, round_active=True)
+        backend.waiting = False
+        display.update(500, "A7EF", "game", True, round_active=True)
+        self.assertEqual(1, backend.polls)
+        display.update(510, "A7EF", "locked", False)
+        self.assertIsNone(display.refresh.fault)
+        display.update(511, "A7EF", "locked", False)
+        self.assertEqual(2, len(backend.frames))
+        self.assertIn("Link: Getrennt", backend.frames[1])
+        self.assertIn("Modus: Gesperrt", backend.frames[1])
+
     def test_busy_before_start_also_times_out_across_tick_wrap(self):
         refresh = RefreshGate(lambda a, b: (a - b) % 4096, 100)
         refresh.request(("Snapshot", "Link: Getrennt"))

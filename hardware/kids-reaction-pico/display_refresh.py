@@ -21,12 +21,14 @@ class RefreshGate:
         if self.fault:
             return None
         if self.started is not None:
-            if self.diff(now, self.started) >= self.wait_ms:
-                self.in_flight = self.started = None
-                self.fault = "refresh_timeout"
-                return ("timeout",)
             if busy:
+                if self.diff(now, self.started) >= self.wait_ms:
+                    self.in_flight = self.started = None
+                    self.fault = "refresh_timeout"
+                    return ("timeout",)
                 return None
+            # Sampling can be suspended during a game. A panel that's ready
+            # when sampling resumes completed its transfer, not a BUSY timeout.
             self.confirmed = self.in_flight
             self.in_flight = self.started = None
             return ("confirmed", self.confirmed)
