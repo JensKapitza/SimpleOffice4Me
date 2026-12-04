@@ -66,6 +66,8 @@
   const batchStatus = document.getElementById('capture-batch-status');
   const consentBox = document.getElementById('capture-consent-meta');
   let currentBatch = '';
+  let uploadConsentRevision = 0;
+  consentBox?.addEventListener('change', () => { uploadConsentRevision += 1; });
   const knownEntries = new Map();
   const batchUrlFor = (id) => String(dataset.batchPattern || '').replace('__BATCH__', id);
   const shortBatch = (id) => (id ? STR.bookGroup(id) : STR.singlePhoto);
@@ -509,12 +511,13 @@
     }
   };
 
-  const uploadPhoto = async (file, clientRequestId) => {
+  const uploadPhoto = async (file, clientRequestId, selection) => {
     const data = new FormData();
     data.append('photo', file, file.name || 'foto.jpg');
     data.append('client_request_id', clientRequestId);
-    if (currentBatch) data.append('batch_id', currentBatch);
-    if (consentBox && consentBox.checked) data.append('consent_meta', '1');
+    if (selection.batchId) data.append('batch_id', selection.batchId);
+    if (selection.consentAtSelection && consentBox?.checked
+          && selection.consentRevision === uploadConsentRevision) data.append('consent_meta', '1');
     data.append('_csrf_token', csrf);
     const response = await fetch(dataset.uploadUrl, {method: 'POST', body: data, cache: 'no-store'});
     const payload = await safeJson(response);
@@ -536,13 +539,20 @@
   const queueFiles = async (files) => {
     const list = Array.from(files || []).filter((file) => file && file.size > 0);
     if (!list.length) return;
+    // Batch identity travels with the selected files. Consent cannot be added
+    // retroactively or revived for unsent files after the user unchecks it.
+    const selection = Object.freeze({
+      batchId: currentBatch,
+      consentAtSelection: consentBox?.checked === true,
+      consentRevision: uploadConsentRevision,
+    });
     setGlobal(STR.queueSaving(list.length), 'info');
     const failures = [];
     let stored = 0;
     let duplicates = 0;
     for (const file of list) {
       try {
-        const payload = await uploadPhoto(file, nextToken());
+        const payload = await uploadPhoto(file, nextToken(), selection);
         cards.prepend(renderEntry(payload.entry));
         renderBatches();
         stored += 1;

@@ -281,6 +281,14 @@ class CaptureMlStatusNodeTests(unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is unavailable")
+    def test_selected_photos_keep_their_book_and_consent(self) -> None:
+        result = subprocess.run(
+            [shutil.which("node"), "--test", str(ROOT / "tests" / "capture_inbox_upload_queue.test.cjs")],
+            cwd=ROOT, check=False, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
