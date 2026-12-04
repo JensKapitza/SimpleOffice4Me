@@ -26,6 +26,7 @@
   const interval = find('[data-motion-interval]');
   const seriesStatus = find('[data-motion-series-status]');
   const openChannel = find('[data-motion-open-channel]');
+  const historyChannel = find('[data-motion-history-channel]');
   const defaultText = status.textContent;
   const show = text => { status.textContent = text; };
   const formatted = (value, unit) => new Intl.NumberFormat('de-DE', {maximumFractionDigits: 4}).format(value) + ' ' + unit;
@@ -61,7 +62,8 @@
     runButton.disabled = !chosen || busy || !matchingChannel();
     stopButton.disabled = !series;
     openChannel.hidden = !matchingChannel() || Boolean(series || pending);
-    if (!openChannel.hidden) openChannel.href = root.dataset.channelUrl.replace('__CHANNEL__', channel.value);
+    historyChannel.disabled = openChannel.hidden;
+    historyChannel.value = openChannel.hidden ? '' : channel.value;
   }
 
   function finishPending() {

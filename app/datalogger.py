@@ -162,6 +162,28 @@ def android_motion():
     return response
 
 
+@bp.get("/android-motion/history")
+@login_required
+def open_android_motion_history():
+    """Navigate from the sensor screen without interpreting browser data as a URL."""
+    if not direct_loopback_request():
+        abort(403)
+    values = request.args.getlist("channel_id")
+    if set(request.args) != {"channel_id"} or len(values) != 1:
+        abort(400)
+    channel_id = values[0]
+    try:
+        if len(channel_id) != 36 or str(UUID(channel_id)) != channel_id:
+            abort(400)
+    except ValueError:
+        abort(400)
+    _read_channel(channel_id)
+    response = redirect(url_for("datalogger.channel", channel_id=channel_id), code=303)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 @bp.post("/android-motion/channel")
 @login_required
 def create_android_motion_channel():

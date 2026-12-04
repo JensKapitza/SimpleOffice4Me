@@ -338,6 +338,24 @@ class DataLoggerWebTest(unittest.TestCase):
         self.assertNotIn("saved_at", saved)
         self.assertEqual({"observation": "acceleration"}, saved["metadata"])
 
+    def test_motion_history_uses_fixed_route_and_checks_channel_access(self):
+        store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
+        private = store.create_channel("Privater Messkanal", "owner", unit="lx")
+        path = "/datalogger/android-motion/history"
+        form = BeautifulSoup(self.owner.get("/datalogger/android-motion").data, "html.parser")
+        self.assertEqual(path, form.select_one("form[data-motion-open-channel]")["action"])
+        self.assertNotIn(b"data-channel-url", self.owner.get("/datalogger/android-motion").data)
+        opened = self.owner.get(path, query_string={"channel_id": private})
+        self.assertEqual(303, opened.status_code)
+        self.assertEqual("/datalogger/channels/" + private, opened.headers["Location"])
+        self.assertEqual("private, no-store", opened.headers["Cache-Control"])
+        self.assertEqual(404, self.reader.get(path, query_string={"channel_id": private}).status_code)
+        self.assertEqual(400, self.owner.get(path, query_string={"channel_id": "unbekannt"}).status_code)
+        self.assertEqual(400, self.owner.get(path, query_string=[("channel_id", private), ("channel_id", private)]).status_code)
+        self.assertEqual(403, self.owner.get(path, query_string={"channel_id": private},
+                                            headers={"X-Forwarded-For": "192.0.2.9"}).status_code)
+        self.assertEqual([], store.samples(private))
+
     def test_android_sample_separates_capture_time_from_save_time_in_channel_and_exports(self):
         store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
         channel = store.create_channel("Lichttest", "owner", unit="lx")

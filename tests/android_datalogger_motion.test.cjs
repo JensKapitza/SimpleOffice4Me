@@ -40,7 +40,7 @@ function fixture() {
   form.querySelector = element;
   element('[data-motion-interval]').value = '5';
   const root = node({
-    dataset: {createChannelUrl: form.action + '/channel', channelUrl: '/datalogger/channels/__CHANNEL__'},
+    dataset: {createChannelUrl: form.action + '/channel'},
     querySelector: element,
     querySelectorAll: selector => selector === '[data-motion-kind]' ? [button] : [],
   });
@@ -102,6 +102,24 @@ test('quick create preserves the preview, selects canonical unit and does not sa
   assert.equal(f.channel.value, id);
   assert.equal(f.fields.value.value, '13.5');
   assert.equal(f.element('button[type="submit"]').disabled, false);
+});
+
+test('measurement history submits only the selected identifier through the fixed form', async () => {
+  const f = fixture();
+  const field = f.element('[data-motion-history-channel]');
+  const form = f.element('[data-motion-open-channel]');
+  assert.equal(field.disabled, true);
+  f.button.fire('click');
+  await f.element('[data-motion-create]').fire('click');
+  assert.equal(form.hidden, false);
+  assert.equal(field.disabled, false);
+  assert.equal(field.value, id);
+  assert.equal(form.href, undefined);
+  f.channel.value = '';
+  f.channel.fire('change');
+  assert.equal(form.hidden, true);
+  assert.equal(field.disabled, true);
+  assert.equal(field.value, '');
 });
 
 test('recording writes one fresh value per interval and ignores pending results after stop', async () => {
