@@ -71,3 +71,10 @@ order, using the same case-insensitive, slash-normalized path identity as
 duplicate-path validation. Shared directories and similarly named siblings
 remain valid. This preflight covers a single multipart batch, not collisions
 with paths committed by an earlier batch.
+
+Folder-import paths with trailing Unicode whitespace in a segment are rejected
+before storage. The shared storage location strips surrounding whitespace;
+accepting such paths could otherwise change the destination while retaining a
+different original name in the provenance, breaking replay. Interior whitespace
+and ordinary Unicode characters are preserved. Legacy non-folder upload
+validation is unchanged. No source path is renamed or modified.

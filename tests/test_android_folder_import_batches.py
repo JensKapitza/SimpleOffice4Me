@@ -277,6 +277,17 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
                 begin.assert_not_called()
                 self.assertEqual([], list(self.root.rglob("b.txt")))
 
+    def test_trailing_unicode_whitespace_rejects_batch_before_storage(self):
+        for path in ("root/file.txt\u00a0", "root/folder\u2003/file.txt"):
+            with self.subTest(path=path):
+                with patch("app.documents_routes_upload.begin_web_inbox_upload") as begin:
+                    response = self.upload("4" * 32, ["root/safe.txt", path])
+                self.assertEqual(400, response.status_code)
+                self.assertEqual(0, response.get_json()["stored"])
+                self.assertFalse(response.get_json()["retryable"])
+                begin.assert_not_called()
+                self.assertEqual([], list(self.root.rglob("safe.txt")))
+
     def test_invalid_batch_id_is_rejected(self):
         response = self.upload("../other", ["root/file.txt"])
         self.assertNotEqual(200, response.status_code)

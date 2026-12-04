@@ -159,7 +159,11 @@ def validate_upload_batch(files, relative_paths, *, folder_import: bool) -> str 
         segments = relative.split("/")
         if len(segments) > MAX_FOLDER_IMPORT_DEPTH + 2:
             return "Die Ordnerstruktur ist zu tief verschachtelt."
-        if relative.startswith("/") or any(_invalid_segment(segment) for segment in segments):
+        # StorageLocation strips Unicode whitespace from its path. Keep the
+        # manifest and destination identical without changing flat uploads.
+        if relative.startswith("/") or any(
+            _invalid_segment(segment) or segment[-1].isspace() for segment in segments
+        ):
             return "Ungültiger relativer Ordnerpfad."
         if segments[-1] != filename.rsplit("/", 1)[-1]:
             return "Ungültiger relativer Ordnerpfad."
