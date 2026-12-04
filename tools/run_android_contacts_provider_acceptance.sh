@@ -89,11 +89,15 @@ installed="$(adb_for_test shell pm list packages de.simpleoffice4me.android | tr
 adb_for_test install "$apk"
 adb_for_test install -t "$test_apk"
 extra=()
+instrumentation_timeout=120
 if [[ "$sftp_acceptance" == 1 ]]; then
   extra=(-e sftp yes)
+  instrumentation_timeout=240
+  adb_for_test shell input keyevent KEYCODE_WAKEUP
+  adb_for_test shell wm dismiss-keyguard
 fi
 instrumentation_status=0
-result="$(adb_for_test shell am instrument -w -r -e disposable yes "${extra[@]}" \
+result="$(timeout "$instrumentation_timeout" "$adb_bin" -s "$serial" shell am instrument -w -r -e disposable yes "${extra[@]}" \
   de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance | tr -d '\r')" || instrumentation_status=$?
 printf '%s\n' "$result"
 if [[ "$sftp_acceptance" == 1 ]]; then
@@ -106,6 +110,10 @@ if [[ "$sftp_acceptance" == 1 ]]; then
   # the crash buffer, not the general application/HTTP log or emulator state.
   echo 'SFTP acceptance milestones:'
   adb_for_test logcat -b main -d -s 'SftpApkAcceptance:I' '*:S' | tail -n 25 || true
+  echo 'App launcher milestones:'
+  adb_for_test logcat -b main -d -s 'SO4MEStartup:I' '*:S' |
+    grep -Eo '(launcher-created|python-ready|before-python-start|python-start-returned|http-ready|bootstrap-failed|open-navigation|navigation-created)$' |
+    tail -n 16 || true
   echo 'Bundled backend startup milestones:'
   adb_for_test logcat -b main -d -s 'python.stdout:I' '*:S' |
     grep -Eo 'SO4ME_PY_START (python-entry|environment-ready|symbols-ready|rust-ready|flask-imported|routes-ready|backend-listening)\b' |

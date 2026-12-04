@@ -2,6 +2,7 @@ package de.simpleoffice4me.android;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
 import com.chaquo.python.PyObject;
@@ -17,8 +18,7 @@ final class AndroidSftpAcceptance {
     static void verify(Instrumentation test) throws Exception {
         Intent launch = new Intent(test.getTargetContext(), NavigationActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        android.util.Log.i("SftpApkAcceptance", "launch navigation Activity");
-        Activity activity = test.startActivitySync(launch);
+        Activity activity = startFromLauncher(test);
         try {
             android.util.Log.i("SftpApkAcceptance", "wait for bundled backend");
             waitForBackend();
@@ -84,6 +84,27 @@ final class AndroidSftpAcceptance {
             Activity last = activity;
             test.runOnMainSync(last::finish);
         }
+    }
+
+    private static Activity startFromLauncher(Instrumentation test) {
+        Context context = test.getTargetContext();
+        // Exactly the first-run "lokal fortfahren" choice used by the other
+        // disposable APK checks; BootstrapActivity still runs native auth.
+        if (!context.getSharedPreferences("simpleoffice-android-identity", Context.MODE_PRIVATE)
+                .edit().putBoolean("identity-ready", true).putString("google-email", "").commit()) {
+            throw new AssertionError("Could not save the disposable local-only launch choice");
+        }
+        Instrumentation.ActivityMonitor navigation = test.addMonitor(NavigationActivity.class.getName(), null, false);
+        Intent launcher = new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClass(context, BootstrapActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        android.util.Log.i("SftpApkAcceptance", "launch regular BootstrapActivity");
+        test.startActivitySync(launcher);
+        Activity activity = test.waitForMonitorWithTimeout(navigation, 150_000);
+        if (activity == null) throw new AssertionError("The regular launcher did not open NavigationActivity");
+        android.util.Log.i("SftpApkAcceptance", "authenticated launcher opened NavigationActivity");
+        return activity;
     }
 
     private static void assertForegroundReady(Python python) {
