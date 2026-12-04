@@ -22,9 +22,14 @@
     const box = get('stream-targets');
     let waitingForPermission = false;
     let manualNotice = false;
+    // Updating an unchanged live region would make screen readers repeat it.
+    const updateText = (node, text) => {
+      if (node.textContent !== text) node.textContent = text;
+    };
     const show = (message, kind = 'secondary') => {
-      status.className = 'alert alert-' + kind;
-      status.textContent = message;
+      const classes = 'alert alert-' + kind;
+      if (status.className !== classes) status.className = classes;
+      updateText(status, message);
     };
 
     function render() {
@@ -36,11 +41,12 @@
       const rx = state.receiver;
       const tx = state.sender;
       if (address) {
-        const ips = String(state.local_ipv4 || '').split(',').filter(ip => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip));
-        address.textContent = rx?.ready && ips.length
+        const ips = [...new Set(String(state.local_ipv4 || '').split(',')
+          .filter(ip => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)))].sort();
+        updateText(address, rx?.ready && ips.length
           ? 'Empfängeradresse für das andere Gerät: ' + ips.map(ip => ip + ':' + rx.port).join(' oder ')
           : rx?.ready ? 'Keine Geräteadresse verfügbar. Prüfe WLAN oder Android-Hotspot.'
-            : 'Starte den Empfänger. Dann steht hier die Adresse für das andere Gerät.';
+            : 'Starte den Empfänger. Dann steht hier die Adresse für das andere Gerät.');
       }
       if (manualNotice) return;
       if (state.last_error) { show(state.last_error, 'danger'); return; }

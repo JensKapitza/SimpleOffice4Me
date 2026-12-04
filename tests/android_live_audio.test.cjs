@@ -3,7 +3,7 @@ const {join} = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const script = readFileSync(join(__dirname, '../static/js/android_live_audio.js'), 'utf8');
+const script = readFileSync(process.env.TEST_ANDROID_LIVE_AUDIO_JS || join(__dirname, '../static/js/android_live_audio.js'), 'utf8');
 
 function fixture() {
   const elements = {};
@@ -12,7 +12,12 @@ function fixture() {
   const calls = [];
   let tick;
   let state = {platform: 'android', local_ipv4: '192.168.10.2'};
-  const element = key => elements[key] ??= {value: '', textContent: '', focus() { this.focused = true; }};
+  const element = key => elements[key] ??= {
+    value: '', content: '', textUpdates: 0,
+    get textContent() { return this.content; },
+    set textContent(value) { this.content = value; this.textUpdates += 1; },
+    focus() { this.focused = true; },
+  };
   const native = {
     status: () => state,
     startSender: (targets, bitrate) => { calls.push(['send', JSON.stringify(targets), bitrate]); return 'permission'; },
@@ -82,4 +87,30 @@ test('local test tone does not start a stream or request a microphone', () => {
   f.click('android-audio-test');
   assert.deepEqual(f.calls, [['tone']]);
   assert.match(f.element('stream-status').textContent, /Testton angefordert/);
+});
+
+test('stable audio status and equivalent addresses do not rewrite the live regions', () => {
+  const f = fixture();
+  const status = f.element('stream-status');
+  const address = f.element('android-receiver-address');
+  const receiving = {platform: 'android', local_ipv4: '192.168.10.2,192.168.21.8',
+    receiver: {running: true, ready: true, port: 5004}};
+  f.state(receiving);
+  f.tick();
+  const first = [status.textUpdates, address.textUpdates];
+  assert.ok(first[0] > 0 && first[1] > 0);
+  f.tick();
+  f.state({...receiving, local_ipv4: '192.168.21.8,192.168.10.2,192.168.10.2'});
+  f.tick();
+  assert.deepEqual([status.textUpdates, address.textUpdates], first);
+  f.state({...receiving, receiver: {...receiving.receiver, receiving: true}});
+  f.tick();
+  assert.equal(status.textUpdates, first[0] + 1);
+  assert.match(status.textContent, /RTP-Pakete kommen an/);
+  assert.equal(address.textUpdates, first[1]);
+  f.state({...receiving, local_ipv4: '192.168.10.9', receiver: {...receiving.receiver, receiving: true}});
+  f.tick();
+  assert.equal(status.textUpdates, first[0] + 1);
+  assert.equal(address.textUpdates, first[1] + 1);
+  assert.match(address.textContent, /192\.168\.10\.9:5004/);
 });
