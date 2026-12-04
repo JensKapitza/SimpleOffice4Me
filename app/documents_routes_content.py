@@ -728,32 +728,6 @@ def toggle_todo(item_id: str):
     return redirect(url_for("documents.tasks") if request.form.get("return_to") == "tasks" else url_for("documents.dashboard"))
 
 
-@bp.post("/tasks/import/vtodo")
-@login_required
-def import_vtodo_tasks():
-    from .vtodo_import import MAX_TASK_IMPORT_BYTES
-
-    actor = str(g.user["username"])
-    list_id = request.form.get("list_id", "")
-    preview = request.form.get("mode") != "import"
-    try:
-        uploaded = request.files.get("task_file")
-        if uploaded is None or not uploaded.filename:
-            raise ValueError("iCalendar task file required")
-        payload = uploaded.stream.read(MAX_TASK_IMPORT_BYTES + 1)
-        if len(payload) > MAX_TASK_IMPORT_BYTES:
-            raise ValueError("task export exceeds 1 MiB")
-        report = _todos().import_vtodo_batch(payload.decode("utf-8-sig"), actor, list_id, preview=preview)
-        if preview:
-            return render_template("documents/task_import_preview.html", report=report, filename=uploaded.filename)
-        imported = report["imported"]
-        skipped = report["already_imported"]
-        flash(f"{imported} Aufgabe(n) importiert; {skipped} bereits importiert." if g.language != "en" else f"{imported} task(s) imported; {skipped} already imported.")
-    except (UnicodeDecodeError, ValueError) as exc:
-        flash(str(exc))
-    return redirect(url_for("documents.tasks", list_id=list_id) + "#task-import")
-
-
 @bp.get("/tasks")
 @login_required
 def tasks():
