@@ -90,7 +90,17 @@ in genau einer Besuchszeile. Einem Los zugeordnete Belege ohne Übergabe
 werden nicht auf Besuche verteilt. Betragskorrekturen behalten die ursprüngliche
 Zuordnung; abgelöste oder geänderte Dokumente bleiben ausgeschlossen.
 
-Die Besuchszeilen zeigen belegte Nettokosten und Nettoerlöse separat.
-Der interne Zeitaufwand bleibt auf Losebene, bis ein eigener Nachweis je
-Übergabe vorliegt. Es wird keine Marge je Besuch geschätzt und keine Buchung
-ausgelöst. Die Tabelle ändert weder Lagerbestand noch Übergabehistorie.
+Die Besuchszeilen zeigen belegte Nettokosten, Nettoerlöse und internen Aufwand
+separat. Zum Aufwand eine bestehende Projektzeit öffnen, **Arbeitszeit einem
+einzelnen Verwerterbesuch zuordnen** wählen, Objekt und Übergabe auswählen und
+den internen Kostensatz in der Vorschau prüfen. Derselbe Zeiteintrag kann
+nicht erneut oder einer anderen Übergabe zugeordnet werden. Eine bestätigte
+Dauerkorrektur behält Übergabe und Satz. Eine nicht zugeordnete Zeit bleibt
+nur in der Los-Summe; eine inzwischen geänderte oder nicht lesbare Quelle
+zählt für den Besuch erst nach entsprechender Bestätigung.
+
+Der belegte Zwischensaldo je Besuch erscheint nur, wenn Erlös, Kosten und
+interner Aufwand für diese Übergabe bestätigt und zugänglich sind.
+Er ist weder eine vollständige Marge noch ein Zahlungseingang. Die Tabelle
+ändert weder Lagerbestand, Projektzeit noch Übergabehistorie. Eine gemeinsame
+Auswertung über mehrere Lose, Zeiträume und Warengruppen bleibt getrennt.

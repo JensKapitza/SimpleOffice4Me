@@ -91,22 +91,23 @@
     {% if handoffs %}
       <div class="table-responsive mt-3">
         <table class="table" id="lot-recycling-handoffs">
-          <caption>Verwerterbesuche dieses Loses. Nur ausdrücklich zugeordnete Belege zählen je Besuch.</caption>
-          <thead><tr><th scope="col">Übergabe</th><th scope="col">Kosten netto</th><th scope="col">Erlös netto</th><th scope="col">Interner Aufwand</th></tr></thead>
+          <caption>Verwerterbesuche dieses Loses. Nur ausdrücklich zugeordnete Belege und Zeitbuchungen zählen je Besuch.</caption>
+          <thead><tr><th scope="col">Übergabe</th><th scope="col">Kosten netto</th><th scope="col">Erlös netto</th><th scope="col">Interner Aufwand</th><th scope="col">Belegter Zwischensaldo</th></tr></thead>
           <tbody>
             {% for row in handoffs %}
               <tr data-handoff-id="{{ row.id }}">
                 <th scope="row">{{ row.recipient }} · <time datetime="{{ row.at }}">{{ row.at[:16]|replace("T", " ") }} UTC</time>{% if row.returned %} · zurückgenommen{% endif %}</th>
                 <td>{{ euros(row.cost) if row.cost is not none else "Offen" }}</td>
                 <td>{{ euros(row.proceeds) if row.proceeds is not none else "Offen" }}</td>
-                <td>Kein Nachweis je Besuch</td>
+                <td>{{ euros(row.labor) if row.labor is not none else "Kein Nachweis je Besuch" }}</td>
+                <td>{{ euros(row.subtotal) if row.subtotal is defined and row.subtotal is not none else "Offen" }}</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
       {% if unallocated %}<p id="lot-recycling-unallocated">{{ unallocated }} Verwertungsbeleg(e) zählen nur für das Los und werden nicht auf Besuche verteilt.</p>{% endif %}
-      <p>Der belegte Arbeitsaufwand für das Los wird nicht auf einzelne Übergaben geschätzt. Die Besuchstabelle ist keine Marge.</p>
+      <p>Arbeitszeit, die nur dem Los zugeordnet ist, bleibt auf Losebene. Der Zwischensaldo zieht belegte Kosten und interne Zeit vom belegten Erlös ab. Ohne alle drei Nachweise bleibt er offen. Keine vollständige Marge und kein Zahlungseingang.</p>
     {% endif %}
     {% if review %}
       <p><strong>Vorschau, noch nicht zugeordnet:</strong> {{ review.category }} · {{ euros(review.amount) }} netto · {{ review.document }}</p>

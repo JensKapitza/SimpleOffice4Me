@@ -9,7 +9,6 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 
 from ..auth import login_required
 from ..business_document_generation import invoices
-from ..contact_store import ContactStore
 from ..document_store import DocumentStore
 from ..lot_economics import (
     Eur, combine_recipient_aliases, evidence_state, filter_invoice_recipients, invoice_comparison_by_recipient,
@@ -18,7 +17,7 @@ from ..lot_economics import (
 from .lot_cost_evidence import LotCostEvidence, RECYCLER_PROCEEDS
 from .lot_economics_routes import _amount
 from .lot_invoice_evidence import lot_invoice_evidence
-from .lot_labor_routes import _actor, _lot, _service
+from .lot_labor_routes import _actor, _handoff_display, _lot, _recycler_label, _service
 from .lot_movements import LotMovementLog
 from .routes import _objects, _root, _store, bp
 
@@ -99,31 +98,20 @@ def _financial_values(lot_id, actor, invoice_rows=None):
         proceeds_total, known_costs, known.labor,
     ) if not recycler_gaps else None
     return dict(
-        lot=lot, evidence=evidence, known=known, labor_open=labor_open,
+        lot=lot, evidence=evidence, known=known, labor_open=labor_open, labor=labor,
         has_labor=has_labor, has_invoices=has_invoices, costs=cost_rows, proceeds=proceeds_rows,
         proceeds_total=proceeds_total, known_costs=known_costs, by_kind=by_kind,
         covered_balance=covered_balance, cost_open=cost_open, recycler_balance=recycler_balance, recycler_gaps=recycler_gaps,
     )
 
 
-def _recycler_label(contact_id, actor):
-    contacts = ContactStore(_root())
-    try:
-        contact = contacts.get(contact_id, actor)
-        if contacts.can_manage_contact(contact, actor):
-            return contact.get("fields", {}).get("display_name") or "Kontakt ohne Bezeichnung"
-    except (OSError, ValueError):
-        return "Kontakt nicht verfügbar"
-    return "Kontakt nicht verfügbar"
-
-
-def _handoff_rows(lot_id, actor, costs, proceeds):
+def _handoff_rows(lot_id, actor, costs, proceeds, labor):
     departures = LotMovementLog(_store()).recycling_handoffs(lot_id)
     if not departures:
         return [], 0
     by_departure = {}
     unmatched = 0
-    for category, rows in (("cost", costs), ("proceeds", proceeds)):
+    for category, rows in (("cost", costs), ("proceeds", proceeds), ("labor", labor)):
         for row in rows:
             ref = row.get("handoff_id")
             if ref:
@@ -134,12 +122,16 @@ def _handoff_rows(lot_id, actor, costs, proceeds):
     for departure in reversed(departures):
         ref = departure["event_id"]
         cells = {}
-        for category in ("cost", "proceeds"):
+        for category in ("cost", "proceeds", "labor"):
             booked = by_departure.get(ref, {}).get(category, [])
-            amounts = [row["amount"].cents for row in booked if row["status"] == "confirmed"]
+            amounts = [
+                (row["booking"].value() if category == "labor" else row["amount"]).cents
+                for row in booked if row["status"] == "confirmed"
+            ]
             cells[category] = Eur(sum(amounts)) if amounts and len(amounts) == len(booked) else None
-        result.append({"id": ref, "recipient": _recycler_label(departure["contact_id"], actor),
-                       "at": departure["at"], "returned": departure["returned"], **cells})
+        if all(cells[kind] is not None for kind in ("cost", "proceeds", "labor")):
+            cells["subtotal"] = recycler_evidence_subtotal(cells["proceeds"], cells["cost"], cells["labor"])
+        result.append({**_handoff_display(departure, actor), **cells})
     return result, unmatched
 
 
@@ -156,7 +148,7 @@ def _report(lot_id, actor, *, status=200, error="", review=None, confirmation=""
             except ValueError:
                 continue
             documents.append((document_id, _document_label(source)))
-    handoffs, unallocated = _handoff_rows(lot_id, actor, values["costs"], values["proceeds"])
+    handoffs, unallocated = _handoff_rows(lot_id, actor, values["costs"], values["proceeds"], values["labor"])
     response = make_response(render_template(
         "library/lot_invoice_evidence.html", handoffs=handoffs, unallocated=unallocated, **values, documents=documents, evidence_labels=EVIDENCE_LABELS,
         review=review, confirmation=confirmation, error=error,

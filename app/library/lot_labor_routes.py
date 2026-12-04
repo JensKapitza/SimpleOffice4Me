@@ -7,10 +7,12 @@ from flask import abort, current_app, g, make_response, redirect, render_templat
 from itsdangerous import BadData, URLSafeTimedSerializer
 
 from ..auth import login_required
+from ..contact_store import ContactStore
 from ..lot_economics import BookedWork, Eur
 from ..todo_store import TodoStore
 from .lot_economics_routes import _amount
 from .lot_labor import LotLabor, _uuid
+from .lot_movements import LotMovementLog
 from .routes import _objects, _root, _store, bp
 
 
@@ -34,6 +36,22 @@ def _pick(data):
 
 def _lot(raw):
     return _objects().object(_uuid(raw))
+
+
+def _recycler_label(contact_id, actor):
+    contacts = ContactStore(_root())
+    try:
+        contact = contacts.get(contact_id, actor)
+        if contacts.can_manage_contact(contact, actor):
+            return contact.get("fields", {}).get("display_name") or "Kontakt ohne Bezeichnung"
+    except (OSError, ValueError):
+        return "Kontakt nicht verfügbar"
+    return "Kontakt nicht verfügbar"
+
+
+def _handoff_display(departure, actor):
+    return {"id": departure["event_id"], "at": departure["at"], "returned": departure["returned"],
+            "recipient": _recycler_label(departure["contact_id"], actor)}
 
 
 def _response(*, code=200, **values):
@@ -68,7 +86,7 @@ def lot_labor():
         60,
     ))
     scheduled = chosen = None
-    ids, rows = (), []
+    ids, rows, handoffs = (), [], []
     try:
         if request.args.get("entry"):
             ids = _pick(request.args)
@@ -76,9 +94,12 @@ def lot_labor():
         if request.args.get("lot"):
             chosen = _lot(request.args["lot"])
             rows = _service().for_lot(chosen["object_id"], actor=actor)
+            handoffs = [_handoff_display(row, actor) for row in
+                        LotMovementLog(_store()).recycling_handoffs(chosen["object_id"])]
     except ValueError:
         return _response(code=404, error="Die Zeitbuchung oder das Inventarobjekt ist nicht verfügbar.")
-    return _response(scheduled=scheduled, ids=ids, chosen=chosen, rows=rows, choices=choices, query=query)
+    return _response(scheduled=scheduled, ids=ids, chosen=chosen, rows=rows, choices=choices, query=query,
+                     handoffs=handoffs, handoff_by_id={row["id"]: row for row in handoffs})
 
 
 @bp.post("/lots/labor/review")
@@ -90,13 +111,20 @@ def lot_labor_review():
     try:
         chosen = _lot(data.get("lot", ""))
         lot_id = chosen["object_id"]
+        handoff_values = data.getlist("handoff")
+        if len(handoff_values) > 1:
+            raise ValueError("One handoff per booking")
+        handoff_id = handoff_values[0] if handoff_values else ""
         if data.get("operation") == "correct":
+            if handoff_id:
+                raise ValueError("Corrections keep their existing handoff")
             entry = _uuid(data.get("entry", ""))
             row = next((x for x in service.for_lot(lot_id, actor=actor) if x["status"] == "source-changed"
                         and x["record"]["entry_id"] == entry), None)
             if row is None:
                 raise ValueError("No accessible correction")
             record = row["record"]
+            handoff_id = record.get("handoff_id", "")
             ids = record["project_id"], record["task_id"], entry
             source = service.review(*ids, actor=actor)
             revisions = record.get("revisions", [])
@@ -112,8 +140,12 @@ def lot_labor_review():
             if not 0 <= rate.cents <= 10_000_000:
                 raise ValueError("Out-of-range hourly rate")
             review = {}
+        departure = service.handoff(lot_id, handoff_id)
         payload = {"actor": actor, "lot": lot_id, "ids": ids, "source": source, "cents": rate.cents, **review}
+        if departure and not review:
+            payload["handoff"] = departure["event_id"]
         return _response(chosen=chosen, preview=payload, token=_signer().dumps(payload),
+                         preview_handoff=_handoff_display(departure, actor) if departure else None,
                          cost=BookedWork(source["minutes"], rate).cost())
     except ValueError:
         return _response(code=400, error="Bitte prüfe Inventarobjekt, Zeitbuchung und Kostensatz.")
@@ -139,7 +171,7 @@ def lot_labor_confirm():
                                        reviewed=payload["source"], expected_revision=payload["revision"])
         else:
             service.confirm(payload["lot"], *payload["ids"], actor=actor, reviewed=payload["source"],
-                            hourly_cents=payload["cents"])
+                            hourly_cents=payload["cents"], handoff_id=payload.get("handoff", ""))
     except ValueError:
         return _response(code=409, error="Diese Zuordnung ist bereits vergeben oder wurde seit der Vorschau geändert.")
     return redirect(url_for("library.lot_labor", lot=payload["lot"]), code=303)

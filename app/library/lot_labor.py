@@ -81,7 +81,17 @@ class LotLabor:
             raise ValueError("Project time entry is unavailable")
         return source
 
-    def confirm(self, lot_id, project_id, task_id, entry_id, *, actor, reviewed, hourly_cents):
+    def handoff(self, lot_id, handoff_id):
+        if not handoff_id:
+            return None
+        from .lot_movements import LotMovementLog
+        handoff_id = _uuid(handoff_id)
+        for departure in LotMovementLog(self.library).recycling_handoffs(lot_id):
+            if departure["event_id"] == handoff_id:
+                return departure
+        raise ValueError("Departure is not recorded for this exact lot")
+
+    def confirm(self, lot_id, project_id, task_id, entry_id, *, actor, reviewed, hourly_cents, handoff_id=""):
         lot_id, project_id, task_id, entry_id = map(_uuid, (lot_id, project_id, task_id, entry_id))
         if self.objects.object(lot_id)["object_id"] != lot_id:
             raise ValueError("Unknown inventory object")
@@ -94,13 +104,17 @@ class LotLabor:
             with exclusive_file_lock(self.library.lock_path):
                 state = self._read()
                 old = state.get(entry_id)
+                departure = self.handoff(lot_id, handoff_id)
                 agreed = {
                     "lot_id": lot_id, "project_id": project_id, "task_id": task_id, "entry_id": entry_id,
                     "source": current, "confirmed_by": actor, "hourly_cents": hourly_cents,
                     "rate_basis": "entered-at-attribution",
                 }
+                if departure:
+                    agreed["handoff_id"] = departure["event_id"]
                 if old is not None:
-                    if any(old.get(key) != value for key, value in agreed.items()):
+                    if (old.get("handoff_id", "") != agreed.get("handoff_id", "")
+                            or any(old.get(key) != value for key, value in agreed.items())):
                         raise ValueError("Project entry is already attributed")
                     return old
                 agreed["confirmed_at"] = datetime.now(timezone.utc).isoformat()
@@ -151,14 +165,16 @@ class LotLabor:
         for record in self._read().values():
             if record["lot_id"] != lot_id:
                 continue
+            visible_handoff = {"handoff_id": record["handoff_id"]} if record.get("handoff_id") else {}
             current = self._source(record["project_id"], record["task_id"], record["entry_id"], actor)
             if current is None:
-                rows.append({"status": "source-unavailable"})
+                rows.append({"status": "source-unavailable", **visible_handoff})
                 continue
             revisions = record.get("revisions", [])
             latest = revisions[-1]["source"] if revisions else record["source"]
             booking = Booking(booking_id=record["entry_id"], component=Component.LABOR,
                               work=BookedWork(latest["minutes"], Eur(record["hourly_cents"])))
             rows.append({"status": "confirmed" if current == latest else "source-changed",
-                         "record": record, "booking": booking, "current_minutes": current["minutes"]})
+                         "record": record, "booking": booking,
+                         "current_minutes": current["minutes"], **visible_handoff})
         return rows

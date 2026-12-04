@@ -13,6 +13,8 @@ from app.library.lot_mass_balance import Mass
 from app.library.lot_movements import LotMovementLog, RETURN_REASONS
 from app.library.store import LibraryStore
 from app.object_store import ObjectStore
+from app.project_store import ProjectStore
+from app.todo_store import TodoStore
 from tests.http_api_fixture import PublicHttpTestCase
 
 
@@ -86,12 +88,60 @@ class LotHandoffFinanceHttpTest(PublicHttpTestCase):
         self.assertIn("Verwerter A", visits[a].th.text)
         self.assertIn("zurückgenommen", visits[a].th.text)
         self.assertIn("Verwerter B", visits[b].th.text)
-        self.assertEqual(["19,00 €", "Offen", "Kein Nachweis je Besuch"],
+        self.assertEqual(["19,00 €", "Offen", "Kein Nachweis je Besuch", "Offen"],
                          [cell.get_text(strip=True) for cell in visits[a].select("td")])
-        self.assertEqual(["Offen", "110,00 €", "Kein Nachweis je Besuch"],
+        self.assertEqual(["Offen", "110,00 €", "Kein Nachweis je Besuch", "Offen"],
                          [cell.get_text(strip=True) for cell in visits[b].select("td")])
         self.assertEqual("26,00 €", page.select_one("#lot-costs-total").get_text(strip=True))
         self.assertIn("1 Verwertungsbeleg", page.select_one("#lot-recycling-unallocated").get_text(strip=True))
+        extra_cost = submit(document("Kosten B"), "processing", "10,00", b)
+        self.assertEqual(200, extra_cost.status_code)
+        cost_token = BeautifulSoup(extra_cost.data, "html.parser").select_one('input[name="confirmation"]')["value"]
+        self.assertEqual(303, self.client.post(path + "/cost/confirm", headers=headers,
+                                               data={"confirmation": cost_token}).status_code)
+        project = ProjectStore(root).create_project({"title": "Synthetic recycler visit"}, "owner")["project_id"]
+        todo = TodoStore(root)
+        task = todo.add("Synthetic sorting", "owner", {"project_id": project})["id"]
+        entry = todo.book_time(task, 30, "private fixture note", "owner", "2026-12-03")
+        other_entry = todo.book_time(task, 60, "", "owner", "2026-12-04")
+        labor_path = "/library/lots/labor"
+        fields = {"lot": scrap, "project": project, "task": task, "entry": entry["entry_id"], "rate": "30"}
+        choose = BeautifulSoup(self.client.get(labor_path, query_string=fields).data, "html.parser")
+        self.assertEqual({"", a, b}, {option["value"] for option in choose.select("#labor-handoff option")})
+        self.assertEqual(400, self.client.post(labor_path + "/review", headers=headers,
+                                               data={**fields, "handoff": outside}).status_code)
+
+        def confirm_labor(values, departure):
+            preview = self.client.post(labor_path + "/review", headers=headers,
+                                       data={**values, "handoff": departure})
+            self.assertEqual(200, preview.status_code)
+            self.assertNotIn(b"private fixture note", preview.data)
+            token = BeautifulSoup(preview.data, "html.parser").select_one('input[name="confirmation"]')["value"]
+            return self.client.post(labor_path + "/confirm", headers=headers, data={"confirmation": token})
+
+        self.assertEqual(303, confirm_labor(fields, b).status_code)
+        self.assertEqual(409, confirm_labor(fields, a).status_code)
+        self.assertEqual(303, confirm_labor({**fields, "entry": other_entry["entry_id"]}, "").status_code)
+        verified = BeautifulSoup(self.client.get(path).data, "html.parser")
+        self.assertEqual(["10,00 €", "110,00 €", "15,00 €", "85,00 €"],
+                         [cell.get_text(strip=True) for cell in verified.select(f'[data-handoff-id="{b}"] td')])
+        self.assertEqual("45,00 €", verified.select_one("#lot-labor").get_text(strip=True))
+        self.assertEqual("Kein Nachweis je Besuch",
+                         verified.select(f'[data-handoff-id="{a}"] td')[2].get_text(strip=True))
+
+        todo.update(task, {"time_entries": [{**entry, "minutes": 45}, other_entry]}, "owner")
+        not_ready = BeautifulSoup(self.client.get(path).data, "html.parser")
+        self.assertEqual("Offen", not_ready.select(f'[data-handoff-id="{b}"] td')[-1].get_text(strip=True))
+        correction = self.client.post(labor_path + "/review", headers=headers,
+                                      data={"operation": "correct", "entry": entry["entry_id"], "lot": scrap})
+        self.assertEqual(200, correction.status_code)
+        token = BeautifulSoup(correction.data, "html.parser").select_one('input[name="confirmation"]')["value"]
+        self.assertEqual(303, self.client.post(labor_path + "/confirm", headers=headers,
+                                               data={"confirmation": token}).status_code)
+        recalculated = BeautifulSoup(self.client.get(path).data, "html.parser")
+        self.assertEqual(["22,50 €", "77,50 €"],
+                         [cell.get_text(strip=True) for cell in recalculated.select(f'[data-handoff-id="{b}"] td')[-2:]])
+
         objects.detach_document(scrap, cost, "owner")
         changed = BeautifulSoup(self.client.get(path).data, "html.parser")
         self.assertEqual("Offen", changed.select_one(f'[data-handoff-id="{a}"] td').get_text(strip=True))
