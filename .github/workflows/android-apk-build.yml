@@ -585,7 +585,11 @@ jobs:
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidManaged*.java' \
             'android/apk/app/src/androidTest/**' 'android/apk/app/build.gradle' \
             '.github/workflows/android-apk-build.yml' 'tools/run_android_contacts_provider_acceptance.sh')"
-          if [[ -n "$changed" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+          audio_rtp="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidAudio*.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/AndroidAudioRtpAcceptance.java')"
+          if [[ -n "$audio_rtp" ]]; then echo 'audio-rtp=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$changed" || -n "$audio_rtp" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
 
       - name: Build isolated contacts instrumentation APK
         id: build-contacts-test
@@ -597,6 +601,8 @@ jobs:
         if: ${{ !cancelled() && steps.build-contacts-test.outcome == 'success' }}
         timeout-minutes: 20
         shell: bash
+        env:
+          SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP: ${{ steps.contacts-acceptance.outputs.audio-rtp }}
         run: |
           bash tools/run_android_contacts_provider_acceptance.sh \
             android/apk/app/build/outputs/apk/debug/app-debug.apk \

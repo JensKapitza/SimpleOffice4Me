@@ -130,6 +130,9 @@ case "$*" in
     if [[ "$TEST_BIRTHDAY" != missing ]]; then
       printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=$TEST_BIRTHDAY"
     fi
+    if [[ "${TEST_AUDIO:-missing}" != missing && "$*" == *" -e audio_rtp yes "* ]]; then
+      printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_audio_rtp_restart=$TEST_AUDIO"
+    fi
     printf '%s\n' "INSTRUMENTATION_CODE: $TEST_CODE" ;;
   'shell am instrument'*) printf 'SIMPLEOFFICE_CONTACTS_PROVIDER_PASS\n' ;;
   *) exit 10 ;;
@@ -145,7 +148,8 @@ esac
                 shutil.which("bash"), "tools/run_android_contacts_provider_acceptance.sh",
                 str(apk), str(test_apk), "emulator-5560",
             ]
-            env = {**os.environ, "PATH": str(bin_dir), "ANDROID_HOME": str(sdk), "TEST_CALLS": str(calls)}
+            env = {**os.environ, "PATH": str(bin_dir), "ANDROID_HOME": str(sdk), "TEST_CALLS": str(calls),
+                   "SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP": "false"}
             for code, verdict, calendar, bulk, birthday, abi, expected in (
                 (0, "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
                 (-1, "no-result", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
@@ -171,6 +175,17 @@ esac
                         self.assertFalse(calls.exists(), "Unsupported ABI must not install anything")
                     else:
                         self.assertEqual(["install", "install"], calls.read_text().splitlines())
+
+            for audio, expected in (("missing", 1), ("fail", 1), ("pass", 0)):
+                with self.subTest(audio=audio):
+                    calls.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        command, env={**env, "SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP": "true",
+                                      "TEST_CODE": "-1", "TEST_RESULT": "pass", "TEST_CALENDAR": "pass",
+                                      "TEST_BULK": "pass", "TEST_BIRTHDAY": "pass", "TEST_AUDIO": audio},
+                        capture_output=True, text=True, timeout=15, check=False,
+                    )
+                    self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
