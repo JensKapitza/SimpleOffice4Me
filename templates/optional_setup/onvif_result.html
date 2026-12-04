@@ -8,7 +8,15 @@
   {% if status == 'ok' %}
     {% if profiles %}
       <p>{{ 'The camera returned these media profiles. No image was requested.' if en else 'Die Kamera hat diese Medienprofile gemeldet. Es wurde kein Bild abgerufen.' }}</p>
-      <ul>{% for profile in profiles %}<li>{{ profile.name }}{% if profile.video_encoding %} ({{ profile.video_encoding }}){% endif %}</li>{% endfor %}</ul>
+      <ul>
+        {% for profile in profiles %}
+          <li><strong>{{ profile.name }}</strong>
+            {% if profile.video_encoding %} · {{ profile.video_encoding }}{% endif %}
+            {% if profile.video_width and profile.video_height %} · {{ profile.video_width }} × {{ profile.video_height }} px{% endif %}
+            {% if profile.frame_rate_limit %} · {{ 'up to' if en else 'bis zu' }} {{ profile.frame_rate_limit }} {{ 'fps' if en else 'Bilder/s' }}{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
     {% else %}
       <p>{{ 'The camera did not report any media profiles.' if en else 'Die Kamera hat keine Medienprofile gemeldet.' }}</p>
     {% endif %}

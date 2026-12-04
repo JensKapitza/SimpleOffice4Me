@@ -29,6 +29,16 @@ class ProbeError(ValueError):
         self.reason = reason
 
 
+def _optional_video_number(parent, path, maximum):
+    if parent is None:
+        return None
+    raw = (parent.findtext(path) or "").strip()
+    if not re.fullmatch(r"[0-9]{1,5}", raw, re.ASCII):
+        return None
+    value = int(raw)
+    return value if 0 < value <= maximum else None
+
+
 def parse_profiles(data):
     if len(data) > MAX_BODY:
         raise ProbeError("camera response too large", reason="response")
@@ -47,15 +57,24 @@ def parse_profiles(data):
     for entry in reply.findall(f"{{{MEDIA}}}Profiles"):
         token = entry.get("token", "")
         name = (entry.findtext(f"{{{SCHEMA}}}Name") or "").strip()
-        encoding = entry.findtext(f"{{{SCHEMA}}}VideoEncoderConfiguration/{{{SCHEMA}}}Encoding")
+        video = entry.find(f"{{{SCHEMA}}}VideoEncoderConfiguration")
+        encoding = None if video is None else video.findtext(f"{{{SCHEMA}}}Encoding")
         if len(profiles) >= 32 or token in seen or not (
             1 <= len(token) <= 64 and token.isprintable()
             and 1 <= len(name) <= 128 and name.isprintable()
         ):
             raise ProbeError("invalid camera profile", reason="response")
         seen.add(token)
-        profiles.append({"token": token, "name": name,
-                         "video_encoding": encoding if encoding in ("H264", "JPEG", "MPEG4") else None})
+        profile = {"token": token, "name": name,
+                   "video_encoding": encoding if encoding in ("H264", "JPEG", "MPEG4") else None}
+        width = _optional_video_number(video, f"{{{SCHEMA}}}Resolution/{{{SCHEMA}}}Width", 16384)
+        height = _optional_video_number(video, f"{{{SCHEMA}}}Resolution/{{{SCHEMA}}}Height", 16384)
+        frame_rate_limit = _optional_video_number(video, f"{{{SCHEMA}}}RateControl/{{{SCHEMA}}}FrameRateLimit", 240)
+        if width and height:
+            profile["video_width"], profile["video_height"] = width, height
+        if frame_rate_limit:
+            profile["frame_rate_limit"] = frame_rate_limit
+        profiles.append(profile)
     return profiles
 
 

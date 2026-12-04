@@ -16,7 +16,9 @@ camera_context = trust["camera_context"]
 ProbeError, get_profiles, parse_profiles = (probe[name] for name in ("ProbeError", "get_profiles", "parse_profiles"))
 REPLY = (f'<s:Envelope xmlns:s="{probe["SOAP"]}" xmlns:m="{probe["MEDIA"]}" xmlns:t="{probe["SCHEMA"]}">'
          '<s:Body><m:GetProfilesResponse><m:Profiles token="low"><t:Name>Flur</t:Name>'
-         '<t:VideoEncoderConfiguration><t:Encoding>H264</t:Encoding></t:VideoEncoderConfiguration>'
+         '<t:VideoEncoderConfiguration><t:Encoding>H264</t:Encoding>'
+         '<t:Resolution><t:Width>640</t:Width><t:Height>360</t:Height></t:Resolution>'
+         '<t:RateControl><t:FrameRateLimit>15</t:FrameRateLimit></t:RateControl></t:VideoEncoderConfiguration>'
          '</m:Profiles></m:GetProfilesResponse></s:Body></s:Envelope>').encode()
 
 
@@ -43,6 +45,13 @@ class CameraHandler(BaseHTTPRequestHandler):
 
 
 class OnvifMediaProbeTest(unittest.TestCase):
+    def test_bad_optional_video_values_are_ignored_without_losing_the_profile(self):
+        for bad_resolution, bad_rate in ((b"99999", b"2.5"), (b"-1", b"241"), (b"0", b"no")):
+            with self.subTest(resolution=bad_resolution, rate=bad_rate):
+                reply = REPLY.replace(b"640", bad_resolution).replace(b">15<", b">" + bad_rate + b"<")
+                self.assertEqual([{"token": "low", "name": "Flur", "video_encoding": "H264"}],
+                                 parse_profiles(reply))
+
     def test_exact_onvif_exchange_over_real_local_tls(self):
         with tempfile.TemporaryDirectory() as tmp:
             cert, key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
@@ -88,7 +97,8 @@ class OnvifMediaProbeTest(unittest.TestCase):
                         self.assertEqual("certificate", untrusted.exception.reason)
                         self.assertEqual([], server.requests)
                         kwargs = {"context": client_tls, "tls_name": "camera.example.test"}
-                        self.assertEqual([{"token": "low", "name": "Flur", "video_encoding": "H264"}],
+                        self.assertEqual([{"token": "low", "name": "Flur", "video_encoding": "H264",
+                                           "video_width": 640, "video_height": 360, "frame_rate_limit": 15}],
                                          get_profiles("192.168.1.10", 443, **kwargs))
                         for declared_length, message in ((len(REPLY) + 1, "incomplete"),
                                                          (probe["MAX_BODY"] + 1, "too large")):

@@ -81,7 +81,8 @@ class OnvifSetupHttpTest(PublicHttpTestCase):
             "SIMPLEOFFICE_ONVIF_PROBE_PORT": "8090",
             "SIMPLEOFFICE_ONVIF_PROBE_TLS_NAME": "camera.local",
         }), patch("app.onvif_approved_target.get_profiles", return_value=[
-            {"token": "private-token", "name": "<Testkamera>", "video_encoding": "H264"},
+            {"token": "private-token", "name": "<Testkamera>", "video_encoding": "H264",
+             "video_width": 640, "video_height": 360, "frame_rate_limit": 15},
         ]) as probe:
             page = BeautifulSoup(self.client.get(SETUP).data, "html.parser")
             form = page.select_one('form[action="/setup/optional/onvif-probe"]')
@@ -112,7 +113,10 @@ class OnvifSetupHttpTest(PublicHttpTestCase):
             response = self.client.post(route, data=fields)
             self.assertEqual(200, response.status_code)
             self.assertEqual("private, no-store", response.headers["Cache-Control"])
-            self.assertIn(b"&lt;Testkamera&gt; (H264)", response.data)
+            self.assertIn(b"&lt;Testkamera&gt;", response.data)
+            self.assertIn(b"H264", response.data)
+            self.assertIn("640 × 360 px".encode(), response.data)
+            self.assertTrue(b"15 Bilder/s" in response.data or b"15 fps" in response.data)
             self.assertNotIn(b"private-token", response.data)
             probe.assert_called_once_with("192.168.10.11", 8090, tls_name="camera.local")
 

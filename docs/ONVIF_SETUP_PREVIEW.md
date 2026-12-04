@@ -37,6 +37,10 @@ und ihr HTTPS-Port im Exportformular vorbelegt. Du kannst beide Werte für den
 Plan ändern; das ändert nicht das fest freigegebene Ziel des Kameratests.
 Zertifikatsname und CA-Datei bleiben außerhalb des Exports. Auf der Station den Plan
 nur nach Vorschau und Bestätigung anwenden.
+Die Profilansicht zeigt die vom Gerät gemeldete Auflösung und maximale Bildrate,
+wenn verfügbar. Damit lassen sich Haupt- und Vorschauprofile vergleichen, ohne
+einen Stream zu öffnen; die tatsächliche Bildrate wird nicht gemessen. Die Werte
+stammen aus der [ONVIF-Media-1-Encoderkonfiguration](https://www.onvif.org/specs/srv/media/ONVIF-Media-Service-Spec-v211.pdf#page=63).
 Die Profilansicht wählt noch kein Profil aus. Zugangsdaten und die explizite
 Zuordnung mehrerer Kameras zu einer Etage sind separate Schritte. Kameraausfall
 oder fehlende Freigabe dürfen Klingeln und den separaten Audiokanal nicht
