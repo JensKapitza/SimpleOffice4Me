@@ -12,8 +12,12 @@ reports rejected, interrupted or unchecked counters. A STATUS response is
 accepted only for the requested mailbox; unrelated responses are ignored and
 missing, incomplete or ambiguous matching counters are reported as invalid,
 even if another reply for the same mailbox contains all counters. Unparseable
-STATUS rows (including unsupported IMAP literal responses) invalidate the
-counter result rather than being silently dropped. LIST attributes
+STATUS rows invalidate the counter result rather than being silently dropped.
+Single mailbox-name literals in the standard imaplib tuple-plus-trailing-line
+format are supported for LIST and STATUS. Their declared byte length, printable
+ASCII wire encoding (modified UTF-7), and response boundaries are checked before
+normal mailbox validation. Malformed, nested, non-ASCII, or oversized literals
+(over 4096 bytes) remain unsupported and fail closed. LIST attributes
 `\NonExistent` and `\NoSelect` both mark non-selectable names (RFC 5258, section 3);
 these names are retained in the report but not counted or queried. An unsupported
 LIST reply fails closed. Mailbox names in LIST and STATUS must round-trip

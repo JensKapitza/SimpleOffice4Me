@@ -213,6 +213,67 @@ class MailMigrationInventoryTest(unittest.TestCase):
                         inventory_account(store, {})
                 self.assertEqual([("list",), ("logout",)], fake.calls)
 
+    def test_literal_mailbox_list_and_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            fake = FakeImap([(b'() "/" {9}', b'Sent Mail'), b'', b'() "/" INBOX'],
+                            {'"Sent Mail"': 3, '"INBOX"': 12})
+            original_status = fake.status
+
+            def literal_status(folder, fields):
+                status, rows = original_status(folder, fields)
+                if folder == '"Sent Mail"':
+                    return status, [(b'{9}', b'Sent Mail'), rows[0][len(folder):]]
+                return status, rows
+
+            with patch.object(fake, "status", side_effect=literal_status), \
+                    patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                report = inventory_account(store, {})
+            self.assertTrue(report["complete"])
+            self.assertEqual(2, report["checked"])
+            self.assertEqual(15, report["messages"])
+            self.assertEqual(["Sent Mail", "INBOX"], [row["name"] for row in report["folders"]])
+            self.assertEqual(["list", "status", "status", "logout"], [call[0] for call in fake.calls])
+
+    def test_literal_status_preserves_identity_and_quoting(self):
+        tail = b' (MESSAGES 3 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
+        for literal, name in [(b'Sent Mail', 'Sent Mail'), (b'&AMk-t&AOk-', '\u00c9t\u00e9'),
+                              (b'A"\\B', 'A"\\B'), (b'R&-D', 'R&D')]:
+            header = ('{%d}' % len(literal)).encode()
+            with self.subTest(name=name):
+                self.assertEqual(3, _parse_status([(header, literal), tail], name)["messages"])
+                with self.assertRaises(ValueError):
+                    _parse_status([(header, literal), tail], 'Other')
+        valid = b'INBOX' + tail
+        self.assertEqual(3, _parse_status([(b'{9}', b'Sent Mail'), tail, valid], 'INBOX')["messages"])
+
+    def test_malformed_literal_status_cannot_be_hidden(self):
+        tail = b' (MESSAGES 3 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
+        valid = b'INBOX' + tail
+        for rows in ([(b'{4}', b'INBOX'), tail], [(b'{5}', b'INBOX')],
+                     [(b'{5}', b'INBOX'), b''], [(b'Other {5}', b'INBOX'), tail],
+                     [(b'{3}', b'A\rB'), tail], [(b'{1}', b'\xff'), tail],
+                     [(b'{4100}', b'A' * 4100), tail]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                _parse_status([valid, *rows], 'INBOX')
+        with self.assertRaises(ValueError):
+            _parse_status([valid, (b'{5}', b'INBOX'), tail], 'INBOX')
+
+    def test_malformed_literal_list_never_queries_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            for rows in ([(b'() "/" {4}', b'INBOX'), b''],
+                         [(b'() "/" {5}', b'INBOX')],
+                         [(b'() "/" {5}', b'INBOX'), b' ()'],
+                         [(b'{5}', b'INBOX'), b''],
+                         [(b'() "/" {5}', b'INBOX'), b'() "/" Other']):
+                fake = FakeImap(rows, {'"INBOX"': 12})
+                with self.subTest(rows=rows), \
+                        patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                    with self.assertRaisesRegex(ValueError, "inventory incomplete"):
+                        inventory_account(store, {})
+                self.assertEqual([("list",), ("logout",)], fake.calls)
+
     def test_mapping_reserves_exact_names_and_never_claims_content_verified(self):
         def folder(name, role="", count=3):
             return {"name": name, "role": role, "selectable": True,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
+from collections.abc import Iterator
 from typing import Any
 
 from .mail_client import ImapArchive, MailStore
@@ -13,6 +14,7 @@ from .mail_webclient import _LIST_RE, _decode_modified_utf7, _encode_modified_ut
 MAX_FOLDERS = 250
 STATUS_BUDGET_SECONDS = 30
 _STATUS_FIELDS = ("MESSAGES", "UNSEEN", "UIDVALIDITY", "UIDNEXT")
+_LITERAL_RE = re.compile(rb"^(.*)\{([0-9]{1,4})\}$")
 _STATUS_RE = re.compile(rb"\(([^()]*)\)\s*$")
 _SPECIAL_USE = {"\\sent", "\\drafts", "\\trash", "\\junk", "\\archive"}
 
@@ -37,13 +39,37 @@ def _strict_mailbox(raw: bytes) -> str:
     return name
 
 
-def _parse_status(response: Any, folder: str) -> dict[str, int]:
-    candidates = []
-    for row in response or []:
+def _response_rows(response: Any, *, status: bool) -> Iterator[bytes]:
+    """Normalize imaplib's one-mailbox literal tuple plus its trailing line."""
+    error = "unsupported IMAP STATUS response" if status else "unsupported IMAP LIST response; inventory incomplete"
+    rows = iter(response or [])
+    for row in rows:
         if row is None:
             continue
-        if not isinstance(row, bytes):
-            raise ValueError("unsupported IMAP STATUS response")
+        if isinstance(row, bytes):
+            yield row
+            continue
+        if not isinstance(row, tuple) or len(row) != 2 or not all(isinstance(part, bytes) for part in row):
+            raise ValueError(error)
+        header, literal = row
+        match = _LITERAL_RE.fullmatch(header)
+        if (match is None or len(literal) > 4096 or int(match.group(2)) != len(literal)
+                or not re.fullmatch(rb"[\x20-\x7e]+", literal)):
+            raise ValueError(error)
+        prefix = match.group(1)
+        trailer = next(rows, None)
+        if status:
+            if prefix or not isinstance(trailer, bytes) or not trailer.startswith(b" ("):
+                raise ValueError(error)
+        elif not prefix.endswith(b" ") or not isinstance(trailer, bytes) or trailer != b"":
+            raise ValueError(error)
+        quoted = b'"' + literal.replace(b"\\", b"\\\\").replace(b'"', b'\\"') + b'"'
+        yield prefix + quoted + trailer
+
+
+def _parse_status(response: Any, folder: str) -> dict[str, int]:
+    candidates = []
+    for row in _response_rows(response, status=True):
         match = _STATUS_RE.search(row)
         if not match:
             raise ValueError("malformed IMAP STATUS response")
@@ -94,13 +120,13 @@ def inventory_account(store: MailStore, account: dict[str, Any]) -> dict[str, An
         status, response = connection.list()
         if status != "OK":
             raise RuntimeError("IMAP LIST failed")
-        raw_rows = [row for row in (response or []) if row is not None]
+        raw_rows = list(_response_rows(response, status=False))
         if len(raw_rows) > MAX_FOLDERS:
             raise ValueError("IMAP inventory exceeds 250 folders")
         folders = []
         seen = set()
         for raw in raw_rows:
-            # Do not silently drop unsupported LIST formats, e.g. literals.
+            # Do not silently drop malformed or unsupported LIST formats.
             match = _LIST_RE.fullmatch(raw) if isinstance(raw, bytes) else None
             if match is None:
                 raise ValueError("unsupported IMAP LIST response; inventory incomplete")
