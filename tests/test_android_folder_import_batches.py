@@ -161,6 +161,34 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
         self.assertEqual("recovered.txt", inbox_items[0].original_name)
         self.assertEqual(1, len(list(self.root.rglob("recovered.txt"))))
 
+    def test_provenance_failure_does_not_confirm_import_and_replay_repairs_it(self):
+        original_update = DocumentStore.update_metadata
+
+        def reject_provenance(store, reference, **kwargs):
+            if "folder_import_origin" in (kwargs.get("attributes") or {}):
+                raise OSError("synthetic provenance failure")
+            return original_update(store, reference, **kwargs)
+
+        token = "7" * 32
+        paths = ["root/provenance.txt"]
+        identities = ["a" * 64]
+        with patch.object(DocumentStore, "update_metadata", new=reject_provenance):
+            interrupted = self.upload(token, paths, identities)
+            repeated = self.upload(token, paths, identities)
+        for response in (interrupted, repeated):
+            self.assertEqual(409, response.status_code, response.get_data(as_text=True))
+            self.assertEqual(0, response.get_json()["stored"])
+            self.assertTrue(response.get_json()["retryable"])
+        files = list(self.root.rglob("provenance.txt"))
+        self.assertEqual(1, len(files))
+        self.assertEqual(b"root/provenance.txt", files[0].read_bytes())
+        resumed = self.upload(token, paths, identities)
+        self.assertEqual(200, resumed.status_code, resumed.get_data(as_text=True))
+        self.assertEqual({"ok": True, "stored": 1}, resumed.get_json())
+        self.assertEqual(1, len(list(self.root.rglob("provenance.txt"))))
+        document = DocumentStore(self.root).get_document(files[0])
+        self.assertEqual(identities[0], document["attributes"]["folder_import_origin"]["source_identity"])
+
     def test_invalid_batch_id_is_rejected(self):
         response = self.upload("../other", ["root/file.txt"])
         self.assertNotEqual(200, response.status_code)

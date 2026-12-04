@@ -5,7 +5,12 @@ from uuid import UUID, uuid4, uuid5
 from .documents_core import *  # noqa: F401,F403
 from .v3_inbox_web import begin_web_inbox_upload, complete_web_inbox_upload, fail_web_inbox_upload
 from .v2.contracts import ErrorCode, StorageLocation
-from .folder_import_recovery import existing_matching_folder_import, folder_import_origin
+from .folder_import_recovery import (
+    FolderImportProvenanceError,
+    existing_matching_folder_import,
+    folder_import_origin,
+    persist_folder_import_origin,
+)
 
 
 @bp.post("/upload")
@@ -84,11 +89,17 @@ def upload():
         relative_path = relative_paths[item_index].replace(chr(92), "/") if folder_import else ""
         existing = None
         if resumable_import:
-            existing = existing_matching_folder_import(
-                document_store, storage,
-                import_root + "/" + relative_path, relative_path, import_id,
-                actor, source_identities[item_index], item.stream, current_app.logger,
-            )
+            try:
+                existing = existing_matching_folder_import(
+                    document_store, storage,
+                    import_root + "/" + relative_path, relative_path, import_id,
+                    actor, source_identities[item_index], item.stream, current_app.logger,
+                )
+            except FolderImportProvenanceError:
+                message = f"{upload_name}: Herkunft konnte nicht bestätigt werden. Bitte erneut versuchen."
+                errors.append(message)
+                flash(message)
+                continue
         if existing is not None:
             source_key = (
                 "folder-import:" + import_id + ":"
@@ -171,27 +182,14 @@ def upload():
                 if defaults["default_state"] != "new":
                     document_store.set_state(metadata["document_id"], defaults["default_state"], actor)
             document_id = result.value.object_id.value
+            imported_metadata = document_store.get_document(document_id)
             if folder_import:
                 source_origin = folder_import_origin(
                     import_id, relative_path, actor, source_identities[item_index],
                 )
-                if source_origin:
-                    try:
-                        document_store.update_metadata(
-                            document_id,
-                            attributes={"folder_import_origin": source_origin},
-                            author=actor,
-                        )
-                    except (OSError, RuntimeError, ValueError) as exc:
-                        current_app.logger.warning(
-                            "Folder import provenance could not be stored for document %s (%s)",
-                            document_id,
-                            type(exc).__name__,
-                        )
-                        flash(
-                            f"{upload_name}: Datei gespeichert, Herkunftsordner konnte nicht protokolliert werden."
-                        )
-            imported_metadata = document_store.get_document(document_id)
+                imported_metadata = persist_folder_import_origin(
+                    document_store, imported_metadata, source_origin, actor, current_app.logger,
+                )
             complete_web_inbox_upload(
                 current_app.config["DOCUMENT_ROOT"],
                 inbox,
@@ -204,6 +202,13 @@ def upload():
                 mime_type=item.mimetype or "",
             )
             stored += 1
+        except FolderImportProvenanceError:
+            fail_web_inbox_upload(
+                current_app.config["DOCUMENT_ROOT"], inbox["item"], "folder import provenance not confirmed",
+            )
+            message = f"{upload_name}: Herkunft konnte nicht bestätigt werden. Bitte erneut versuchen."
+            errors.append(message)
+            flash(message)
         except (OSError, ValueError) as exc:
             is_storage_error = isinstance(exc, OSError)
             failure_reason = "storage failure" if is_storage_error else "file import failure"

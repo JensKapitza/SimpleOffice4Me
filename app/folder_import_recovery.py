@@ -10,6 +10,57 @@ from uuid import UUID, uuid5
 from .v2.contracts import LogicalObjectId
 
 
+class FolderImportProvenanceError(OSError):
+    """The file may exist, but its required provenance is not confirmed."""
+
+
+def _origin(metadata: dict):
+    attributes = metadata.get("attributes", {})
+    return attributes.get("folder_import_origin") if isinstance(attributes, dict) else attributes
+
+
+def _compatible_origin(origin, expected: dict) -> bool:
+    return origin is None or (
+        isinstance(origin, dict)
+        and all(origin.get(key) == expected[key] for key in ("import_id", "source_path"))
+        and origin.get("source_identity", "") == expected.get("source_identity", "")
+    )
+
+
+def _verified_origin(origin, expected: dict) -> bool:
+    return (
+        isinstance(origin, dict) and _compatible_origin(origin, expected)
+        and all(origin.get(key) == value for key, value in expected.items())
+    )
+
+
+def persist_folder_import_origin(store, metadata: dict, expected: dict | None, actor: str, logger) -> dict:
+    """Confirm persistent provenance without rewriting an already complete replay."""
+    if expected is None:
+        return metadata
+    origin = _origin(metadata)
+    if not _compatible_origin(origin, expected):
+        raise FolderImportProvenanceError("conflicting folder import provenance")
+    if _verified_origin(origin, expected):
+        return metadata
+    try:
+        store.update_metadata(
+            metadata["document_id"],
+            attributes={"folder_import_origin": {**(origin or {}), **expected}},
+            author=actor,
+        )
+        confirmed = store.get_document(metadata["document_id"])
+        if not _verified_origin(_origin(confirmed), expected):
+            raise ValueError("unconfirmed folder import provenance")
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.warning(
+            "Folder import provenance could not be confirmed for document %s (%s)",
+            metadata.get("document_id", "unknown"), type(exc).__name__,
+        )
+        raise FolderImportProvenanceError("folder import provenance not confirmed") from exc
+    return confirmed
+
+
 def existing_matching_folder_import(
     store,
     storage,
@@ -38,45 +89,25 @@ def existing_matching_folder_import(
             if not copied.ok:
                 return None
             stored.seek(0)
-            stored_digest = _digest(stored)
+            stored_digest, stored_size = _fingerprint(stored)
     except (OSError, RuntimeError, ValueError, AttributeError):
         return None
     incoming_position = content.tell()
     try:
         content.seek(0)
-        incoming_digest = _digest(content)
+        incoming_digest, incoming_size = _fingerprint(content)
     finally:
         content.seek(incoming_position)
-    if incoming_digest != stored_digest or metadata.get("sha256") != stored_digest:
+    if (
+        (incoming_digest, incoming_size) != (stored_digest, stored_size)
+        or metadata.get("sha256") != stored_digest
+        or metadata.get("size") != stored_size
+    ):
         return None
-    source_origin = folder_import_origin(import_id, source_relative_path)
-    if source_origin:
-        attributes = metadata.get("attributes")
-        origin = attributes.get("folder_import_origin") if isinstance(attributes, dict) else None
-        if isinstance(origin, dict):
-            if (
-                origin.get("import_id") != import_id
-                or origin.get("source_path") != source_origin["source_path"]
-                or origin.get("source_identity", "") != source_identity
-            ):
-                return None
-        if origin != source_origin:
-            source_origin = folder_import_origin(
-                import_id, source_relative_path, actor, source_identity,
-            )
-            try:
-                store.update_metadata(
-                    metadata["document_id"],
-                    attributes={"folder_import_origin": source_origin},
-                    author=actor,
-                )
-            except (OSError, RuntimeError, ValueError) as exc:
-                logger.warning(
-                    "Folder import replay provenance could not be stored for document %s (%s)",
-                    metadata.get("document_id", "unknown"),
-                    type(exc).__name__,
-                )
-    return metadata
+    source_origin = folder_import_origin(import_id, source_relative_path, actor, source_identity)
+    if source_origin and not _compatible_origin(_origin(metadata), source_origin):
+        return None
+    return persist_folder_import_origin(store, metadata, source_origin, actor, logger)
 
 
 def folder_import_origin(
@@ -101,8 +132,10 @@ def folder_import_origin(
     return result
 
 
-def _digest(stream: BinaryIO) -> str:
+def _fingerprint(stream: BinaryIO) -> tuple[str, int]:
     digest = hashlib.sha256()
+    size = 0
     for chunk in iter(lambda: stream.read(1024 * 1024), b""):
         digest.update(chunk)
-    return digest.hexdigest()
+        size += len(chunk)
+    return digest.hexdigest(), size
