@@ -67,6 +67,7 @@ final class AndroidCalendarImportProvider {
         int scanned = 0;
         int skipped = 0;
         boolean more = false;
+        Boolean local = null;
         try (Cursor cursor = resolver.query(Events.CONTENT_URI, ROWS, where, args, Events._ID + " ASC", signal)) {
             requireCursor(cursor);
             while (cursor.moveToNext()) {
@@ -81,7 +82,12 @@ final class AndroidCalendarImportProvider {
                     throw new IllegalStateException("Calendar event selection changed");
                 lastSeen = id;
                 scanned++;
-                AndroidCalendarImportRecord.Row row = AndroidCalendarImportRecord.project(event(cursor));
+                var item = event(cursor);
+                var row = AndroidCalendarImportRecord.project(item);
+                if (row == null && item.recurrence() && !item.deletedOrCancelled() && !cursor.isNull(11)) {
+                    if (local == null) local = AndroidLocalAppointmentWriter.isLocalOwner(resolver, selected, signal);
+                    if (local) row = series(selected, cursor, item, signal);
+                }
                 if (row == null) skipped++;
                 else rows.add(row);
             }
@@ -89,6 +95,40 @@ final class AndroidCalendarImportProvider {
         requireCurrent(selected, signal);
         signal.throwIfCanceled();
         return new Page(Collections.unmodifiableList(rows), skipped, lastSeen, more);
+    }
+
+    private AndroidCalendarImportRecord.Row series(Source source, Cursor cursor,
+            AndroidCalendarImportRecord.ProviderEvent item, CancellationSignal signal) {
+        // Any additive rule, exception row or non-master marker rules out a lossless import.
+        for (int i : new int[]{12, 13, 15, 16, 17}) {
+            String value = cursor.getString(i);
+            if (value != null && !value.isEmpty()) return null;
+        }
+        var result = AndroidCalendarImportSeries.project(item, cursor.getString(11), cursor.getString(18), cursor.getString(14));
+        if (result == null) return null;
+        String calendarId = Long.toString(source.id());
+        String syncId;
+        // Keep the additional sync-id projection out of the ordinary appointment path.
+        try (Cursor current = resolver.query(Events.CONTENT_URI, new String[]{Events._SYNC_ID},
+                Events.CALENDAR_ID + "=? AND " + Events._ID + "=?", new String[]{calendarId, result.id()},
+                null, signal)) {
+            requireCursor(current);
+            if (!current.moveToFirst()) return null;
+            syncId = current.getString(0);
+            if (current.moveToNext()) return null;
+        } catch (IllegalArgumentException unsupportedProjection) {
+            return null;
+        }
+        boolean synced = syncId != null && !syncId.isEmpty();
+        if (synced && syncId.length() > 1024) return null;
+        String where = Events.CALENDAR_ID + "=? AND (" + Events.ORIGINAL_ID + "=?"
+                + (synced ? " OR " + Events.ORIGINAL_SYNC_ID + "=?" : "") + ")";
+        try (Cursor exceptions = resolver.query(Events.CONTENT_URI, new String[]{Events._ID}, where,
+                synced ? new String[]{calendarId, result.id(), syncId} : new String[]{calendarId, result.id()},
+                null, signal)) {
+            requireCursor(exceptions);
+            return exceptions.moveToFirst() ? null : result;
+        }
     }
 
     AndroidCalendarImportRecord.Row readOne(Source selected, String id, CancellationSignal signal) {

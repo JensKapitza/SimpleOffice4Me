@@ -24,6 +24,7 @@ final class AndroidCalendarImportClientAcceptance {
         calendarExportReviewOnlyAcceptsSelectedText();
         confirmationOfEqualStateCannotCarryEdits();
         birthdayConflictRequiresTwoDatesAndOneField();
+        boundedRecurrenceIsNeverFlattened();
     }
     private static final String ENROLLMENT = "a".repeat(64);
     private static final String TOKEN = "1234567890." + "b".repeat(64);
@@ -48,6 +49,30 @@ final class AndroidCalendarImportClientAcceptance {
         assertEquals("--02-29", AndroidDeviceImportClient.parseBirthdayConflictImport(answer).officeBirthday());
         answer.put("fields", new JSONArray().put("name"));
         assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseBirthdayConflictImport(answer));
+    }
+
+    private static void boundedRecurrenceIsNeverFlattened() throws Exception {
+        long first = AndroidCalendarImportRecord.parseUtc("2027-06-02", true);
+        var provider = new AndroidCalendarImportRecord.ProviderEvent(11, "Series", first, null, 1,
+                "UTC", null, "", true, false);
+        assertEquals(null, AndroidCalendarImportRecord.project(provider));
+        var projected = AndroidCalendarImportSeries.project(provider, "COUNT=4;FREQ=WEEKLY", "P1D", "20270616T000000Z");
+        assertEquals("2027-06-03", projected.end());
+        assertEquals(List.of("2027-06-16"), projected.series().exdates());
+        var page = new AndroidCalendarImportProvider.Page(List.of(projected), 0, 11, false);
+        var row = new JSONObject(AndroidDeviceImportClient.batch(ENROLLMENT, SOURCE, "default", page).json())
+                .getJSONArray("rows").getJSONObject(0);
+        assertEquals("FREQ=WEEKLY;INTERVAL=1;COUNT=4", row.getJSONObject("series").getString("rrule"));
+        assertEquals("2027-06-16", row.getJSONObject("series").getJSONArray("exdates").getString(0));
+        assertEquals(null, AndroidCalendarImportSeries.project(provider, "FREQ=WEEKLY;COUNT=4;BYDAY=WE", "P1D", null));
+        assertEquals(null, AndroidCalendarImportSeries.project(provider, "FREQ=WEEKLY;COUNT=4", "PT10H", null));
+        assertEquals(null, AndroidCalendarImportSeries.project(provider, "FREQ=WEEKLY;COUNT=4", "P1D", "20270617"));
+        assertEquals(null, AndroidCalendarImportSeries.project(provider, "FREQ=WEEKLY;COUNT=4", "P1D", "20270616,20270616"));
+        var timed = new AndroidCalendarImportRecord.ProviderEvent(12, "UTC timed", first + 3600000, null,
+                0, "UTC", "UTC", "", true, false);
+        var daily = AndroidCalendarImportSeries.project(timed, "FREQ=DAILY;COUNT=2", "P3600S", "20270603T010000Z");
+        assertEquals("2027-06-02T02:00:00Z", daily.end());
+        assertEquals(List.of("2027-06-03T01:00:00Z"), daily.series().exdates());
     }
 
     private static void sendsOnlySelectedScopeAndLosslessFields() throws Exception {

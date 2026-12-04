@@ -7,7 +7,16 @@ In der installierten Android-APK unter **Gerätequellen → Aus Android-Kalender
 3. Prüfe die Vorschau. Sie zeigt bis zu 25 übernehmbare Einträge pro Seite, wie viele bereits verknüpft sind und wie viele übersprungen wurden.
 4. Wähle **Neue Termine übernehmen**. Wenn weitere Einträge vorliegen, gehe danach zur nächsten Seite. Unveränderte Seiten ohne neue Termine lassen sich ebenfalls weiterblättern.
 
-Importiert werden private Einzeltermine mit Titel, Start, Ende, Zeitzone und optionalem Ort. Serien, Serienausnahmen, abgesagte oder nicht eindeutig darstellbare Einträge werden übersprungen. Notizen, Erinnerungen und Einladungen werden nicht übertragen. Der Zeitraum grenzt nach Terminbeginn ein; ein früher begonnener Termin fällt daher nicht allein wegen seines Enddatums hinein.
+Importiert werden private Einzeltermine mit Titel, Start, Ende, Zeitzone und optionalem Ort. Abgesagte, nicht unterstützte oder nicht eindeutig darstellbare Einträge werden übersprungen. Notizen, Erinnerungen und Einladungen werden nicht übertragen. Der Zeitraum grenzt nach Terminbeginn ein; ein früher begonnener Termin fällt daher nicht allein wegen seines Enddatums hinein.
+
+### Einfache Serien aus dem lokalen Android-Kalender
+
+Neue endliche tägliche und wöchentliche UTC-Serien (einschließlich Ganztag) werden bei Auswahl des
+Kalenders als **ein** Serientermin übernommen. Die Vorschau zeigt die Anzahl der Termine und Auslassungen.
+Die Ersteinstellung sucht nach dem Start der Serie; das gewählte Zeitfenster kürzt die Serie nicht.
+Unterstützt: zwei bis 52 vorgesehene Vorkommen, Abstand ein bis vier Tage bzw. Wochen, eindeutige Auslassungen.
+Serien mit verschobenen Einzeltagen, anderen zusätzlichen Regeln oder Zeitzonen, Serientermine aus
+Cloud-Kalendern und Änderungen an bereits verknüpften Serien werden nicht automatisch übernommen.
 
 ## Verknüpfte Einzeltermine ändern
 

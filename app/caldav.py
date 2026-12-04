@@ -477,8 +477,14 @@ def _event_ics(event: dict) -> str:
         lines.append("ATTENDEE;" + ";".join(parameters) + ":mailto:" + attendee["email"])
     recurrence = event.get("recurrence", {})
     if recurrence.get("rrule"): lines.append("RRULE:" + recurrence["rrule"])
-    if recurrence.get("rdates"): lines.append("RDATE:" + ",".join(stamp(value) for value in recurrence["rdates"]))
-    if recurrence.get("exdates"): lines.append("EXDATE:" + ",".join(stamp(value) for value in recurrence["exdates"]))
+    for field, key in (("RDATE", "rdates"), ("EXDATE", "exdates")):
+        dates = recurrence.get(key, [])
+        if not dates:
+            continue
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", event["start"]):
+            lines.append(f"{field};VALUE=DATE:" + ",".join(value[:10].replace("-", "") for value in dates))
+        else:
+            lines.append(field + ":" + ",".join(stamp(value) for value in dates))
     for alarm in event.get("alarms", []):
         lines.extend(serialize_alarm(alarm))
     lines.append("END:VEVENT")

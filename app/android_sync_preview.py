@@ -91,6 +91,10 @@ def compare_linked(root, actor, principal, secret, batch):
         identity = source_key(batch, principal, device["id"])
         state, office = linked.get(identity, ("unlinked", None))
         item = {"id": device["id"], "state": state}
+        if state == "active" and "series" in device:
+            item["state"] = "unavailable"
+            result.append(item)
+            continue
         if state != "active":
             result.append(item)
             continue

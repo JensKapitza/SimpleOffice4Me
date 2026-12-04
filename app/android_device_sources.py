@@ -173,7 +173,7 @@ def import_review(source):
     if not request.is_json or not length:
         abort(400)
     try:
-        batch = prepare_batch(source, request.get_json(silent=True))
+        batch = prepare_batch(source, request.get_json(silent=True), allow_series=True)
     except (ValueError, TypeError, RecursionError):
         abort(422)
     actor = str(g.user["username"])
@@ -206,7 +206,7 @@ def compare_import(source):
     if not request.is_json or not length:
         abort(400)
     try:
-        batch = prepare_batch(source, request.get_json(silent=True))
+        batch = prepare_batch(source, request.get_json(silent=True), allow_series=True)
     except (ValueError, TypeError, RecursionError):
         abort(422)
     key, _ = _review_session()
@@ -245,7 +245,7 @@ def import_commit(source):
         submitted = request.get_json(silent=True)
         if type(submitted) is not dict or set(submitted) != {"review", "batch"}:
             abort(400)
-        batch = prepare_batch(source, submitted["batch"])
+        batch = prepare_batch(source, submitted["batch"], allow_series=True)
     except (ValueError, TypeError, RecursionError):
         abort(422)
     key, session = _review_session()

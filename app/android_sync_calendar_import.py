@@ -8,6 +8,7 @@ from .android_sync_targets import PROVIDER, inspect_target, source_key, strict_s
 from .calendar_collections import ANDROID_DAV_PENDING, CalendarCollections
 from .document_store import atomic_json_write
 from .file_lock import exclusive_file_lock
+from .recurrence import validate_recurrence
 
 
 def apply_new_calendar_events(root, actor, principal, session_digest, secret, batch, token):
@@ -39,8 +40,14 @@ def apply_new_calendar_events(root, actor, principal, session_digest, secret, ba
             row = store._event("", candidate["title"], "Vom Android-Gerät importiert",
                                candidate["start"], candidate["end"], "", actor, "private", "", [],
                                metadata={"location": candidate["location"]})
+            series = candidate.get("series")
+            if series:
+                row["recurrence"] = validate_recurrence({**series, "timezone": "UTC"}, candidate["start"])
+                source = {"provider": PROVIDER, "source_id": identity}
+            else:
+                source = import_origin(secret, principal, batch.source, identity, candidate)
             row.update(owner=actor, calendar_id=batch.office_scope, timezone=candidate["timezone"],
-                       source=import_origin(secret, principal, batch.source, identity, candidate), status="active")
+                       source=source, status="active")
             created.append(row)
         if created:
             data["events"].extend(created)

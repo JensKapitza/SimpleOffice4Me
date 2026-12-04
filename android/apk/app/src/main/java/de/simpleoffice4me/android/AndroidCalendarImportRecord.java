@@ -22,7 +22,11 @@ final class AndroidCalendarImportRecord {
                          boolean deletedOrCancelled) {}
 
     record Row(String id, String title, String start, String end, boolean allDay,
-               String timezone, String location) {}
+               String timezone, String location, AndroidCalendarImportSeries.Rule series) {
+        Row(String id, String title, String start, String end, boolean allDay, String timezone, String location) {
+            this(id, title, start, end, allDay, timezone, location, null);
+        }
+    }
 
     private AndroidCalendarImportRecord() {}
 
@@ -47,7 +51,7 @@ final class AndroidCalendarImportRecord {
         return new Row(Long.toString(event.id), title, start, end, allDay, zone, place);
     }
 
-    private static String renderUtc(long time, boolean allDay) {
+    static String renderUtc(long time, boolean allDay) {
         SimpleDateFormat format = utcFormat(allDay);
         GregorianCalendar calendar = (GregorianCalendar) format.getCalendar();
         calendar.setTimeInMillis(time);

@@ -732,7 +732,13 @@ final class AndroidDeviceImportFlow {
     }
 
     private String calendarLabel(Journey journey, AndroidCalendarImportRecord.Row row) {
-        return AndroidDeviceSourcePreview.safeText(row.title(), msg(journey, "Appointment", "Termin")) + " · #" + row.id();
+        String name = AndroidDeviceSourcePreview.safeText(row.title(), msg(journey, "Appointment", "Termin"))
+                + " · #" + row.id();
+        if (row.series() == null) return name;
+        var series = row.series();
+        return name + " · " + msg(journey, "Series: ", "Serie: ") + (series.count() - series.exdates().size())
+                + msg(journey, " appointments", " Termine") + " · "
+                + msg(journey, "excluded: ", "ausgelassen: ") + series.exdates().size();
     }
 
     private void commit(Journey journey, Selection selection, Confirmation approved) {

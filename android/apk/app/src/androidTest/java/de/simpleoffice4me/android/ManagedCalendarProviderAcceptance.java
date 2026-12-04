@@ -89,6 +89,7 @@ final class ManagedCalendarProviderAcceptance {
         verifyPendingDeviceEditsAndDeletions(context, resolver, account, local);
         verifyImportRead(resolver, local);
         verifyLocalAppointmentWrite(resolver, local);
+        verifyReviewedSeries(resolver, local);
     }
 
     private static void verifyImportRead(ContentResolver resolver, LocalFixture local) {
@@ -195,6 +196,50 @@ final class ManagedCalendarProviderAcceptance {
         var movedDate = provider.readOne(source, date.id(), signal);
         require(movedDate.start().equals("2027-03-29") && movedDate.end().equals("2027-03-30")
                 && movedDate.allDay() && "UTC".equals(movedDate.timezone()), "Provider shifted a date-only value");
+    }
+
+    private static void verifyReviewedSeries(ContentResolver resolver, LocalFixture fixture) throws Exception {
+        var signal = new CancellationSignal();
+        var importer = new AndroidCalendarImportProvider(resolver);
+        var source = importer.sources(signal).stream().filter(s -> s.id() == fixture.calendarId()).findFirst().orElseThrow();
+        long from = ms("2027-06-02T00:00:00Z");
+        long to = ms("2027-06-03T00:00:00Z");
+        long original = from + 7 * 86_400_000L;
+        var master = new ContentValues();
+        master.put(Events.CALENDAR_ID, fixture.calendarId());
+        master.put(Events.TITLE, "Finite series fixture");
+        master.put(Events.DTSTART, from);
+        master.put(Events.ALL_DAY, 1);
+        master.put(Events.EVENT_TIMEZONE, "UTC");
+        master.put(Events.STATUS, Events.STATUS_CONFIRMED);
+        master.put(Events.RRULE, "FREQ=WEEKLY;COUNT=4");
+        master.put(Events.DURATION, "P1D");
+        master.put(Events.EXDATE, "20270616");
+        Uri saved = resolver.insert(Events.CONTENT_URI, master);
+        require(saved != null, "Could not seed a local series with an omitted day");
+        long seriesId = ContentUris.parseId(saved);
+        var reviewed = importer.read(source, 0, from, to, signal);
+        require(reviewed.rows().size() == 1 && reviewed.skipped() == 0, "Local series was not available");
+        var series = reviewed.rows().get(0);
+        require(series.id().equals(Long.toString(seriesId)) && series.allDay()
+                && series.end().equals("2027-06-03") && series.series().count() == 4
+                && series.series().exdates().equals(List.of("2027-06-16")), "Series details were lost");
+        var moved = new ContentValues();
+        moved.put(Events.CALENDAR_ID, fixture.calendarId());
+        moved.put(Events.TITLE, "Occurrence moved outside the preview window");
+        moved.put(Events.EVENT_TIMEZONE, "UTC");
+        moved.put(Events.ALL_DAY, 1);
+        moved.put(Events.ORIGINAL_ALL_DAY, 1);
+        moved.put(Events.DTSTART, original + 86_400_000L);
+        moved.put(Events.DTEND, original + 2 * 86_400_000L);
+        moved.put(Events.ORIGINAL_ID, seriesId);
+        moved.put(Events.ORIGINAL_INSTANCE_TIME, original);
+        moved.put(Events.STATUS, Events.STATUS_CONFIRMED);
+        require(resolver.insert(localFixtureScope(Events.CONTENT_URI), moved) != null,
+                "Could not seed a moved individual occurrence");
+        var fresh = importer.read(source, 0, from, to, signal);
+        require(fresh.rows().isEmpty() && fresh.skipped() == 1,
+                "An out-of-window exception was lost when re-reading approval");
     }
 
     private static long importFixture(ContentResolver resolver, long id, String title, String start,

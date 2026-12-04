@@ -75,9 +75,12 @@ final class AndroidDeviceImportClient {
         Set<String> seen = new HashSet<>();
         for (AndroidCalendarImportRecord.Row row : page.rows()) {
             if (!seen.add(row.id())) throw new IllegalArgumentException("Duplicate calendar event");
-            rows.put(new JSONObject().put("id", row.id()).put("title", row.title()).put("start", row.start())
+            JSONObject item = new JSONObject().put("id", row.id()).put("title", row.title()).put("start", row.start())
                     .put("end", row.end()).put("all_day", row.allDay()).put("timezone", row.timezone())
-                    .put("location", row.location()));
+                    .put("location", row.location());
+            if (row.series() != null) item.put("series", new JSONObject().put("rrule", row.series().rrule())
+                    .put("exdates", new JSONArray(row.series().exdates())));
+            rows.put(item);
         }
         return encode(enrollment, source.scope(), destination, rows, Kind.CALENDAR);
     }
