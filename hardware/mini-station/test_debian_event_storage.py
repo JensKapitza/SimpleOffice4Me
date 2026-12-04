@@ -1,4 +1,6 @@
 """Actual filesystem checks plus injected sync failures, never a power-cut claim."""
+import contextlib
+import io
 import os
 from pathlib import Path
 import signal
@@ -6,9 +8,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from check_image_event_storage import main as check_image_outbox
 from debian_event_storage import DebianEventStorage
 from device_event_codec import DeviceOutbox, encode_ack
 
@@ -38,6 +42,41 @@ class DebianEventStorageTests(unittest.TestCase):
         self.state = self.directory / "pending"
         self.storage = DebianEventStorage(self.directory)
         self.outbox = DeviceOutbox(self.storage.load, self.storage.replace)
+
+    def _invoke_image_check(self, directory, phase, expected_arch, *, actual_arch, uid):
+        output = io.StringIO()
+        with (
+            patch("sys.argv", ["check_image_event_storage.py", str(directory), phase, expected_arch]),
+            patch("check_image_event_storage.geteuid", return_value=uid),
+            patch("check_image_event_storage.uname", return_value=SimpleNamespace(machine=actual_arch)),
+            contextlib.redirect_stdout(output),
+        ):
+            check_image_outbox()
+        return output.getvalue().strip()
+
+    def test_image_check_runs_all_storage_phases_for_both_supported_architectures(self):
+        for arch in ("aarch64", "x86_64"):
+            with self.subTest(arch=arch):
+                directory = self.directory / arch
+                directory.mkdir(mode=0o700)
+                for phase in ("write", "ack", "next"):
+                    result = self._invoke_image_check(directory, phase, arch, actual_arch=arch, uid=65534)
+                    self.assertEqual(f"scanstation_image_outbox_phase={phase}; arch={arch}", result)
+                storage = DebianEventStorage(directory)
+                self.assertEqual(b"SO1 2 fixture-second\n", DeviceOutbox(storage.load, storage.replace).pending())
+
+    def test_image_check_rejects_wrong_architecture_unknown_target_and_privileged_user(self):
+        cases = [
+            ("x86_64", "aarch64", 65534, RuntimeError, "does not match"),
+            ("aarch64", "x86_64", 65534, RuntimeError, "does not match"),
+            ("x86_64", "x86_64", 0, RuntimeError, "unprivileged"),
+            ("other", "other", 65534, ValueError, "unsupported"),
+        ]
+        for expected, actual, uid, error, message in cases:
+            with self.subTest(expected=expected, actual=actual, uid=uid):
+                with self.assertRaisesRegex(error, message):
+                    self._invoke_image_check(self.directory, "write", expected, actual_arch=actual, uid=uid)
+                self.assertFalse(self.state.exists())
 
     def test_explicit_enrollment_and_separate_process_reads_identical_event(self):
         with self.assertRaises(FileNotFoundError):

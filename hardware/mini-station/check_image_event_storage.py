@@ -1,5 +1,5 @@
-"""One phase of a disposable, offline ARM64 image storage check."""
-import os
+"""One phase of a disposable, offline native Debian image storage check."""
+from os import geteuid, uname
 from pathlib import Path
 import sys
 
@@ -29,10 +29,15 @@ def run(directory, phase):
 
 
 def main():
-    directory, phase = sys.argv[1:]
-    require(os.geteuid() == 65534 and os.uname().machine == "aarch64")
+    directory, phase, expected_arch = sys.argv[1:]
+    if expected_arch not in {"aarch64", "x86_64"}:
+        raise ValueError("unsupported image outbox architecture")
+    if geteuid() != 65534:
+        raise RuntimeError("image outbox check requires the unprivileged fixture user")
+    if uname().machine != expected_arch:
+        raise RuntimeError("image outbox architecture does not match the selected profile")
     run(Path(directory), phase)
-    print("scanstation_arm_outbox_phase=" + phase, flush=True)
+    print(f"scanstation_image_outbox_phase={phase}; arch={expected_arch}", flush=True)
 
 
 if __name__ == "__main__":
