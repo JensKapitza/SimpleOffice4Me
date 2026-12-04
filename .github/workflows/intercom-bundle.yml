@@ -71,6 +71,15 @@ jobs:
           docker image inspect docker.io/library/debian:13-slim --format '{{json .RepoDigests}}'
           git archive --format=tar HEAD | docker build --platform linux/arm64 \
             -f packaging/Dockerfile.intercom-arm-smoke -t simpleoffice-intercom-arm-smoke -
+      - name: Verify the installed-wheel healthcheck without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t health < <(docker image inspect simpleoffice-intercom-arm-smoke \
+            --format '{{range .Config.Healthcheck.Test}}{{println .}}{{end}}' | sed '/^$/d')
+          test "${health[0]}" = CMD
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            simpleoffice-intercom-arm-smoke "${health[@]:1}"
       - name: Start the installed profile with local HTTP and mTLS only
         shell: bash
         run: |

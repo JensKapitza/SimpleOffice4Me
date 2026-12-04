@@ -13,4 +13,6 @@ RUN /opt/intercom-test-venv/bin/python -m pip wheel --no-deps --wheel-dir /opt/i
     && /opt/intercom-test-venv/bin/python -m pip install /opt/intercom-wheel/simpleoffice4me-*.whl
 ENV PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
 USER 10001:10001
+# Check the installed wheel outside the checkout; the smoke job exits after testing.
+HEALTHCHECK --interval=10s --timeout=5s --retries=2 CMD ["/opt/intercom-test-venv/bin/python", "-I", "-c", "from pathlib import Path; from tools import intercom_profile; assert intercom_profile.HOST == '127.0.0.1'; assert (Path(intercom_profile.__file__).parent / '_intercom_runtime' / 'run_station.py').is_file()"]
 CMD ["sh", "-ec", "set -- /opt/intercom-wheel/simpleoffice4me-*.whl; test \"$#\" -eq 1; test -f \"$1\"; SO4ME_INTERCOM_TEST_WHEEL=\"$1\" exec /opt/intercom-test-venv/bin/python -m unittest -v tests.test_intercom_server_profile.LoopbackProfileTest.test_installed_launcher_serves_http_and_tls_outside_checkout"]

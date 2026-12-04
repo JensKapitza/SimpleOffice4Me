@@ -1,0 +1,70 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+{% macro scan_fields(suffix) %}
+  <div class="row g-2 mb-2">
+    <div class="col-md">
+      <label class="form-label" for="copy-{{ suffix }}">{{ 'Copy QR code' if en else 'QR-Code des Exemplars' }}</label>
+      <input class="form-control" id="copy-{{ suffix }}" name="object_id" required maxlength="36" autocomplete="off">
+    </div>
+    <div class="col-md">
+      <label class="form-label" for="box-{{ suffix }}">{{ 'Box label' if en else 'Etikett der Kiste' }}</label>
+      <input class="form-control" id="box-{{ suffix }}" name="box_code" required maxlength="80" autocomplete="off">
+    </div>
+  </div>
+{% endmacro %}
+<main id="main-content" class="container py-3">
+  <p><a href="{{ url_for('library.index') }}">{{ 'Library' if en else 'Bibliothek' }}</a></p>
+  <h1 class="h2">{{ 'Take or return a copy' if en else 'Exemplar entnehmen oder zurücklegen' }}</h1>
+  <p>{{ 'Scan the copy label, not its ISBN. Then scan the box label and confirm.' if en else 'Scanne das Etikett des Exemplars, nicht die ISBN. Scanne dann das Kistenetikett und bestätige.' }}</p>
+  {% if result %}
+    {% if result.status == 'wrong_box' %}
+      {% set expected = location_paths.get(result.expected_location_id) %}
+      <p class="alert alert-warning" role="alert">{{ 'Still belongs in:' if en else 'Noch zu:' }} <strong>{{ expected or ('Original box unavailable' if en else 'Ursprüngliche Kiste nicht verfügbar') }}</strong></p>
+    {% elif result.status in ('taken', 'already_pending') %}
+      <p class="alert alert-info" role="status" aria-live="polite">{{ 'Copy is marked as taken.' if en else 'Das Exemplar ist als entnommen markiert.' }}</p>
+    {% elif result.status in ('returned', 'already_returned') %}
+      <p class="alert alert-success" role="status" aria-live="polite">{{ 'Return to the right box recorded.' if en else 'Rückgabe in die richtige Kiste bestätigt.' }}</p>
+    {% else %}
+      <p class="alert alert-warning" role="alert">{{ 'Not saved. Check both labels and the selected copy.' if en else 'Nicht gespeichert. Prüfe beide Etiketten und das gewählte Exemplar.' }}</p>
+    {% endif %}
+  {% endif %}
+  <h2 class="h4">{{ 'Take from its box' if en else 'Aus der Kiste nehmen' }}</h2>
+  <form method="post" action="{{ url_for('library.physical_copy_presence') }}" class="card card-body mb-4">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" hidden disabled></button>
+    {{ scan_fields('take') }}
+    <button type="submit" name="action" value="take" class="btn btn-primary align-self-start">{{ 'Record removal' if en else 'Entnahme bestätigen' }}</button>
+  </form>
+  <h2 class="h4">{{ 'Still to return' if en else 'Noch zurückzulegen' }}</h2>
+  {% for row in pending %}
+  <form method="post" action="{{ url_for('library.physical_copy_presence') }}" class="card card-body mb-2">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" hidden disabled></button>
+    <input type="hidden" name="movement_id" value="{{ row.movement_id }}">
+    <p class="mb-1"><strong>{{ row.title }}</strong> · {{ location_paths.get(row.expected_location_id) or ('Original box unavailable' if en else 'Ursprüngliche Kiste nicht verfügbar') }}</p>
+    <p class="small text-secondary">{{ 'Taken by' if en else 'Entnommen von' }} <strong translate="no">{{ row.taken_by }}</strong>{% if row.taken_at %} · <time datetime="{{ row.taken_at }}">{{ row.taken_at|replace('T', ' ') }}</time>{% endif %}</p>
+    {{ scan_fields(row.movement_id) }}
+    <button type="submit" name="action" value="return" class="btn btn-success align-self-start">{{ 'Record return' if en else 'Rückgabe bestätigen' }}</button>
+  </form>
+  {% else %}
+    <p>{{ 'No pending returns.' if en else 'Keine offenen Rückgaben.' }}</p>
+  {% endfor %}
+  <section class="mt-4" aria-labelledby="presence-history-title">
+    <h2 class="h4" id="presence-history-title">{{ 'Recent removals and returns' if en else 'Letzte Entnahmen und Rückgaben' }}</h2>
+    {% if history %}
+    <ol class="list-group">
+      {% for event in history %}
+      <li class="list-group-item">
+        {% if event.kind == 'physical_copy_taken' %}<strong>{{ 'Taken' if en else 'Entnommen' }}</strong>{% else %}<strong>{{ 'Returned' if en else 'Zurückgelegt' }}</strong>{% endif %} · <span translate="no">{{ event.title }}</span>
+        <div>{{ location_paths.get(event.location_id) or ('Box unavailable' if en else 'Kiste nicht verfügbar') }} · <span translate="no">{{ event.actor }}</span>{% if event.at %} · <time datetime="{{ event.at }}">{{ event.at|replace('T', ' ') }}</time>{% endif %}</div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p>{{ 'No confirmed movements yet.' if en else 'Noch keine bestätigten Bewegungen.' }}</p>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}
