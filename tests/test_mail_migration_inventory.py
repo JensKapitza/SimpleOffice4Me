@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from app.mail_client import MailStore
-from app.mail_migration_inventory import compare_inventories, inventory_account
+from app.mail_migration_inventory import _parse_status, compare_inventories, inventory_account
 
 
 class FakeImap:
@@ -62,6 +62,32 @@ class MailMigrationInventoryTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "inventory incomplete"):
                     inventory_account(store, {})
             self.assertEqual([("list",), ("logout",)], fake.calls)
+
+
+    def test_status_reply_must_match_requested_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            fake = FakeImap([b'(\\HasNoChildren) "/" INBOX'], {})
+            wrong = [b'Other (MESSAGES 7 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)']
+            with patch.object(fake, "status", return_value=("OK", wrong)), \
+                    patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                report = inventory_account(store, {})
+            self.assertFalse(report["complete"])
+            self.assertIsNone(report["folders"][0]["counts"])
+            self.assertEqual("invalid_status", report["folders"][0]["error"])
+
+    def test_status_selects_only_the_requested_mailbox(self):
+        other = b'Other (MESSAGES 7 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
+        inbox = b'"inbox" (MESSAGES 12 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
+        self.assertEqual(12, _parse_status([other, inbox], "INBOX")["messages"])
+        with self.assertRaises(ValueError):
+            _parse_status([inbox, inbox], "INBOX")
+        quoted = b'"Sent Mail (2026)" (MESSAGES 3 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
+        self.assertEqual(3, _parse_status([quoted], "Sent Mail (2026)")["messages"])
+        with self.assertRaises(ValueError):
+            _parse_status([quoted], "sent mail (2026)")
+        encoded = b'"&AMk-t&AOk-" (MESSAGES 3 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
+        self.assertEqual(3, _parse_status([encoded], "Été")["messages"])
 
     def test_mapping_reserves_exact_names_and_never_claims_content_verified(self):
         def folder(name, role="", count=3):

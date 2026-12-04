@@ -22,13 +22,19 @@ def _folder_arg(name: str) -> str:
     return '"' + encoded.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def _parse_status(response: Any) -> dict[str, int]:
+def _parse_status(response: Any, folder: str) -> dict[str, int]:
     candidates = []
     for row in response or []:
         if not isinstance(row, bytes):
             continue
         match = _STATUS_RE.search(row)
         if not match:
+            continue
+        prefix = row[:match.start()]
+        if not prefix.endswith(b" "):
+            continue
+        name = _decode_modified_utf7(prefix.rstrip(b" ").decode("ascii"))
+        if _identity(name) != _identity(folder):
             continue
         tokens = match.group(1).split()
         if len(tokens) % 2:
@@ -115,7 +121,7 @@ def inventory_account(store: MailStore, account: dict[str, Any]) -> dict[str, An
                 row["error"] = "status_rejected"
                 continue
             try:
-                row["counts"] = _parse_status(response)
+                row["counts"] = _parse_status(response, row["name"])
             except (UnicodeError, ValueError):
                 row["error"] = "invalid_status"
         checked = [row for row in folders if row["counts"] is not None]
