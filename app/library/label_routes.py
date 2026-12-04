@@ -4,7 +4,7 @@ from __future__ import annotations
 from flask import Response, jsonify, request
 
 from ..auth import login_required
-from .location_codes import LocationLabelUnavailable
+from .location_codes import LocationLabelUnavailable, location_label_conflict_message
 from .printer import PrinterError, preview_png, render_barcode, render_qr_code
 from .routes import _label_render_settings, _store, bp
 
@@ -27,7 +27,7 @@ def preview_location_label(location_id: str):
     except LookupError:
         return jsonify({"ok": False, "error": "Standort wurde nicht gefunden."}), 404
     except LocationLabelUnavailable as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 409
+        return jsonify({"ok": False, "error": location_label_conflict_message(exc.reason)}), 409
     except (OSError, PrinterError, ValueError):
         return jsonify({"ok": False, "error": "Etikettenvorschau konnte nicht erstellt werden."}), 400
     return Response(data, mimetype="image/png", headers={"Cache-Control": "no-store"})

@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from copy import deepcopy
+from enum import Enum, auto
 
 CODE_RE = re.compile(r"[A-Z0-9][A-Z0-9._:/-]{1,79}")
 OPERATIONS = frozenset({"create", "add", "transfer", "deactivate", "reactivate"})
@@ -73,8 +74,30 @@ def resolve_code(state, value):
             "code": code, "active": active, "inactive": inactive}
 
 
+class LocationLabelReason(Enum):
+    INACTIVE_CODE = auto()
+    SELECT_CODE = auto()
+    NO_PRINTABLE_CODE = auto()
+    LOCATION_CHANGED = auto()
+
+
 class LocationLabelUnavailable(ValueError):
     """The location cannot print a uniquely scannable current label."""
+
+    def __init__(self, reason: LocationLabelReason):
+        super().__init__(reason.name)
+        self.reason = reason
+
+
+def location_label_conflict_message(reason: LocationLabelReason) -> str:
+    """Map known failures to fixed, actionable public text."""
+    if reason is LocationLabelReason.INACTIVE_CODE:
+        return "Der gewählte Code ist hier nicht mehr eindeutig aktiv. Bitte neu auswählen."
+    if reason is LocationLabelReason.SELECT_CODE:
+        return "Bitte einen eindeutigen Code für diesen Standort auswählen."
+    if reason is LocationLabelReason.LOCATION_CHANGED:
+        return "Der Standort hat sich geändert. Bitte das neue Etikett erneut prüfen."
+    return "Dieser Standort hat keinen eindeutig aktiven Code für ein neues Etikett."
 
 
 def printable_codes(locations, codes):
@@ -96,13 +119,13 @@ def label_code_for(choices, requested=None):
     if requested is not None:
         code = normalize_code(requested)
         if code not in choices:
-            raise LocationLabelUnavailable("Der gewählte Code ist hier nicht mehr eindeutig aktiv. Bitte neu auswählen.")
+            raise LocationLabelUnavailable(LocationLabelReason.INACTIVE_CODE)
         return code
     if len(choices) == 1:
         return choices[0]
     if choices:
-        raise LocationLabelUnavailable("Bitte einen eindeutigen Code für diesen Standort auswählen.")
-    raise LocationLabelUnavailable("Dieser Standort hat keinen eindeutig aktiven Code für ein neues Etikett.")
+        raise LocationLabelUnavailable(LocationLabelReason.SELECT_CODE)
+    raise LocationLabelUnavailable(LocationLabelReason.NO_PRINTABLE_CODE)
 
 
 def plan_change(state, value, action, target, *, source="", actor):

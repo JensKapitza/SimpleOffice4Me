@@ -33,7 +33,7 @@ from .printer import (
 from .catalog import create_new_edition, create_physical_copy, edition_copy_inventory
 from .imports import bibtex_import_rows, calibre_import_rows, calibre_isbn, ris_import_rows
 from .label_pdf import book_labels_pdf
-from .location_codes import LocationLabelUnavailable
+from .location_codes import LocationLabelReason, LocationLabelUnavailable, location_label_conflict_message
 from .location_templates import template_catalog
 from .store import LibraryStore
 
@@ -445,13 +445,13 @@ def print_location(location_id: str):
         image = (render_qr_code if style == "qr" else render_barcode)(code, settings, caption=caption)
         # Recheck the target after potentially expensive rendering, before sending.
         if library.location_label(location_id, requested=code) != (code, caption):
-            raise LocationLabelUnavailable("Der Standort hat sich geändert. Bitte das neue Etikett erneut prüfen.")
+            raise LocationLabelUnavailable(LocationLabelReason.LOCATION_CHANGED)
         byte_count = _send_label_image(image, share, printer, settings)
         library.record_print(_actor(), kind=f"location-{style}", status="printed",
                              summary=f"{code} {caption}", byte_count=byte_count)
         flash(f"Regaletikett {code} wurde an {printer['label']} gesendet.")
     except LocationLabelUnavailable as exc:
-        flash(str(exc))
+        flash(location_label_conflict_message(exc.reason))
     except (LookupError, OSError, PrinterError, RuntimeError, ValueError) as exc:
         library.record_print(_actor(), kind="location", status="failed", summary=location_id, error=str(exc))
         flash("Etikett konnte nicht gedruckt werden. Bitte Standort und Druckereinstellungen prüfen.")

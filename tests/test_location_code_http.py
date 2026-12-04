@@ -134,8 +134,12 @@ class LocationCodeHttpTests(PublicHttpTestCase):
         self.assertEqual(200, review.status_code)
         self.assertEqual(303, self.confirm(self.token(review)).status_code)
         self.assertEqual(target, self.client.get("/library/locations/resolve", query_string={"code": old_code}).json["location"]["location_id"])
-        self.assertEqual(409, self.client.post(f"/library/locations/{old}/labels.preview", headers=headers,
-                                             data={"label_code": old_code}).status_code)
+        stale = self.client.post(f"/library/locations/{old}/labels.preview", headers=headers,
+                                 data={"label_code": old_code})
+        self.assertEqual(409, stale.status_code)
+        self.assertEqual({
+            "ok": False, "error": "Der gewählte Code ist hier nicht mehr eindeutig aktiv. Bitte neu auswählen.",
+        }, stale.get_json())
         with patch("app.library.routes._send_label_image") as printer:
             direct = self.client.post(f"/library/locations/{old}/print", headers=headers, data={"label_code": old_code},
                                       follow_redirects=True)
