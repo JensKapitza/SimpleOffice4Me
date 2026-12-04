@@ -30,7 +30,8 @@ final class AndroidMotionPage {
     private String nonce = "";
     private Request active;
 
-    private record Request(String nonce, String kind, String csrf, String cookie, String agent) {}
+    private record Request(String nonce, String kind, AndroidMotionSample.Kind observation, String csrf,
+                           AndroidMotionCookie cookie, String agent) {}
 
     AndroidMotionPage(Activity activity, BooleanSupplier enabled) {
         capture = new AndroidMotionCapture(activity);
@@ -63,15 +64,20 @@ final class AndroidMotionPage {
             publish(key, "blocked", null);
             return;
         }
-        Request req = new Request(nonce, key, csrf, cookie, view.getSettings().getUserAgentString());
+        submit(new Request(nonce, key, kind, csrf, new AndroidMotionCookie(cookie, false),
+                view.getSettings().getUserAgentString()));
+    }
+
+    private void submit(Request req) {
         active = req;
         try {
             checks.execute(() -> {
                 boolean ok = authorized(req);
                 main.post(() -> {
+                    if (!current(req)) return;
+                    if (!ok) { block(req); return; }
                     if (!authorizedOnCurrentPage(req)) return;
-                    if (!ok) { finish(req, "blocked", null); return; }
-                    capture.capture(kind, () -> authorizedOnCurrentPage(req), result -> finish(req,
+                    capture.capture(req.observation(), () -> authorizedOnCurrentPage(req), result -> finish(req,
                             result.status().name().toLowerCase(java.util.Locale.ROOT), result.sample()));
                 });
             });
@@ -91,7 +97,7 @@ final class AndroidMotionPage {
             connection.setReadTimeout(2000);
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
-            connection.setRequestProperty("Cookie", req.cookie());
+            connection.setRequestProperty("Cookie", req.cookie().value());
             connection.setRequestProperty("User-Agent", req.agent());
             connection.setRequestProperty("X-CSRF-Token", req.csrf());
             try (var ignored = connection.getOutputStream()) {
@@ -122,25 +128,34 @@ final class AndroidMotionPage {
         return active == req && current(req.nonce());
     }
 
-    private boolean sameAuthorizedCookie(Request req) {
-        return req.cookie().equals(CookieManager.getInstance().getCookie(URL));
-    }
-
     private boolean authorizedOnCurrentPage(Request req) {
         if (!current(req)) return false;
-        if (sameAuthorizedCookie(req)) return true;
-        // Resolve the live page's pending UI without publishing data from the old session.
-        finish(req, "blocked", null);
+        String cookie = CookieManager.getInstance().getCookie(URL);
+        if (req.cookie().matches(cookie)) return true;
+        var replacement = req.cookie().replacement(cookie);
+        if (replacement != null) {
+            // Discard the previous acquisition. A new authorization must match
+            // the unchanged page CSRF token; a different login has a new token.
+            trace("cookie_reauthorize");
+            submit(new Request(req.nonce(), req.kind(), req.observation(), req.csrf(), replacement, req.agent()));
+        } else {
+            trace("cookie_changed");
+            block(req);
+        }
         return false;
     }
 
-    private void finish(Request req, String status, AndroidMotionSample sample) {
+    private void block(Request req) {
         if (!current(req)) return;
-        boolean sameCookie = sameAuthorizedCookie(req);
         active = null;
-        if (!sameCookie) trace("cookie_changed");
-        else if (sample != null) trace("sample_ready");
-        publish(req.kind(), sameCookie ? status : "blocked", sameCookie ? sample : null);
+        publish(req.kind(), "blocked", null);
+    }
+
+    private void finish(Request req, String status, AndroidMotionSample sample) {
+        if (!authorizedOnCurrentPage(req)) return;
+        active = null;
+        if (sample != null) trace("sample_ready");
+        publish(req.kind(), status, sample);
     }
 
     private static void trace(String reason) {
