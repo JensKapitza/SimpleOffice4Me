@@ -58,6 +58,8 @@ jobs:
         run: |
           python tools/check_project_policy.py .
           python -m compileall -q app tools
+      - name: Check physical stock confirmations
+        run: python -m unittest -v tests.test_library_presence_transitions tests.test_library_presence_http
 
   fints-retry-contract:
     name: FinTS retry serialization contract
@@ -99,6 +101,7 @@ jobs:
       - name: Test desktop/mobile search, capture, invoice icons, media previews and reports
         env:
           SIMPLEOFFICE_HTML5_SNAPSHOT: ${{ runner.temp }}/documents-folder-picker.html
+          SIMPLEOFFICE_LIBRARY_PRESENCE_BROWSER: '1'
         run: >-
           python -m unittest
           tests.test_contact_company_search_browser
@@ -115,6 +118,7 @@ jobs:
           tests.test_contextflow_angel_browser
           tests.test_v3_copy_notice_browser
           tests.test_pwa_navigation_browser
+          tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
       - name: Validate rendered folder-picker HTML5
         shell: bash
