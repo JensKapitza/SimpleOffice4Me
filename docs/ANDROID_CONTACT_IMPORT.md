@@ -8,9 +8,23 @@ In der installierten Android-APK unter **Gerätequellen → Aus Android-Kontakte
 
 Es werden Name, Telefonnummern, E-Mail-Adressen und ein eindeutiger Geburtstag kopiert. Ein Geburtstag ohne Jahr bleibt ohne Jahr. Liefert derselbe Android-Kontakt mehrere Geburtstage, wird er auf dieser Seite als Konflikt gezählt und nicht automatisch übernommen. Fotos, Notizen und Adressen werden in diesem Schritt nicht importiert. Kontakte mit gleichem Namen werden nicht automatisch zusammengeführt.
 
-Der Import verändert Android-Originale nicht. Bereits verknüpfte SimpleOffice-Kontakte werden nicht überschrieben; noch im Papierkorb vorgemerkte Verknüpfungen werden nicht neu angelegt. Importierte Kontakte erzeugen beim Export auf Android keine zusätzliche Kopie. Bestehende Änderungen auf beiden Seiten werden durch diesen Erstimport noch nicht abgeglichen. Der Import bleibt lokal in der APK.
+## Verknüpfte Kontakte ändern
+
+Der Erstimport verändert Android-Originale und verknüpfte SimpleOffice-Kontakte nicht. Im Papierkorb vorgemerkte Verknüpfungen werden nicht neu angelegt. Importierte Kontakte erzeugen beim separaten Export nach Android keine zusätzliche Kopie.
+
+- **Android → SimpleOffice:** Wähle **Änderungen prüfen** und bestätige eindeutig nur auf Android geänderte Namen oder Geburtstage einzeln.
+- **SimpleOffice → Android:** Bei einem bereits verknüpften Gerätekontakt ohne Android-Konto kannst du einen bestehenden Geburtstag ersetzen, wenn ausschließlich SimpleOffice ihn geändert hat. Prüfe beide Werte. Falls Android erst Schreibzugriff erfragt, wähle den Kontakt danach erneut aus und bestätige auf der frischen Vorschau **Auf Android übernehmen**.
+- Wenn sich beide Seiten unterscheiden oder die Vorschau nicht mehr aktuell ist, wird nichts automatisch überschrieben. Nach einem nicht bestätigten Schreibvorgang zuerst den Vergleich erneut öffnen. Die Rückrichtung legt keine Einträge an, löscht nichts und schreibt nicht in fremde Android-Konten. Es gibt keinen automatischen Hintergrundabgleich.
 
 ## Prüfung
 
 - `python -m unittest tests.test_android_sync_preview_http tests.test_contact_store tests.test_contact_recovery_http`
 - Android-Unit-Test `AndroidContactImportRecordTest` und Wegwerfemulator-Lauf `tools/run_android_contacts_provider_acceptance.sh`. Der native Test prüft synthetische Android-Daten mit mehreren Telefonnummern, mehreren E-Mails, Geburtstagskonflikt und getrennten IDs für gleichnamige Einträge.
+
+## Entwicklungsschritte des Erstimports
+
+Die Nachweise in dieser Tabelle beziehen sich auf die damaligen Zwischenstände.
+
+| Datum / Bereich | Änderung | Prüfung |
+| --- | --- | --- |
+| 2026-12-03 · Android / Kontakt-Erstimport | **DE:** Einzelnes Android-Konto auswählen, prüfen und neue Kontakte mit mehreren Telefonnummern, E-Mails und ggf. jahrlosem Geburtstag lokal übernehmen. Konflikte nicht automatisch auflösen; CalDAV-Veröffentlichung der Terminimporte bleibt erhalten. **EN:** Select one Android contact account, review and import new entries with multiple phones, emails and optional yearless birthday. Do not silently resolve conflicts; preserve CalDAV publication for imported appointments. | **DE:** Host-Java-, HTTP- und Runner-Prüfungen lokal grün; natives Contacts-Provider-Instrumentarium kompiliert. APK- und Geräteabnahme bleiben ausstehend. **EN:** Local host Java, HTTP and runner checks passed and native Contacts instrumentation compiles. APK and device acceptance remain pending. |
