@@ -22,6 +22,21 @@ def _folder_arg(name: str) -> str:
     return '"' + encoded.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _strict_mailbox(raw: bytes) -> str:
+    """Reject lossy/noncanonical names before matching or querying a mailbox."""
+    text = raw.decode("ascii")
+    name = _decode_modified_utf7(text)
+    quoted = _folder_arg(name)
+    if text.startswith('"'):
+        valid = text == quoted
+    else:
+        valid = (text == quoted[1:-1] and re.fullmatch(r"[\x21-\x7e]+", text)
+                 and not any(char in text for char in '(){%*"\\'))
+    if not valid:
+        raise ValueError("invalid IMAP mailbox encoding")
+    return name
+
+
 def _parse_status(response: Any, folder: str) -> dict[str, int]:
     candidates = []
     for row in response or []:
@@ -35,7 +50,7 @@ def _parse_status(response: Any, folder: str) -> dict[str, int]:
         prefix = row[:match.start()]
         if not prefix.endswith(b" ") or not prefix.strip():
             raise ValueError("malformed IMAP STATUS mailbox")
-        name = _decode_modified_utf7(prefix.rstrip(b" ").decode("ascii"))
+        name = _strict_mailbox(prefix.rstrip(b" "))
         if _identity(name) != _identity(folder):
             continue
         tokens = match.group(1).split()
@@ -55,17 +70,18 @@ def _parse_status(response: Any, folder: str) -> dict[str, int]:
     if len(candidates) != 1:
         raise ValueError("missing or ambiguous IMAP STATUS counters")
     values = candidates[0]
-    if values["UNSEEN"] > values["MESSAGES"] or not 0 < values["UIDVALIDITY"] < 2**32 or not 0 < values["UIDNEXT"] < 2**32:
+    if (not 0 <= values["UNSEEN"] <= values["MESSAGES"] < 2**32
+            or not 0 < values["UIDVALIDITY"] < 2**32 or not 0 < values["UIDNEXT"] < 2**32):
         raise ValueError("inconsistent IMAP STATUS counters")
     return {key.lower(): values[key] for key in _STATUS_FIELDS}
 
 
 def _identity(name: str) -> str:
-    return "INBOX" if name.upper() == "INBOX" else name
+    return "INBOX" if name.isascii() and name.upper() == "INBOX" else name
 
 
 def _role(name: str, flags: set[str]) -> str:
-    if name.upper() == "INBOX":
+    if _identity(name) == "INBOX":
         return "\\inbox"
     roles = sorted(flags & _SPECIAL_USE)
     return roles[0] if len(roles) == 1 else ""
@@ -88,8 +104,7 @@ def inventory_account(store: MailStore, account: dict[str, Any]) -> dict[str, An
             match = _LIST_RE.fullmatch(raw) if isinstance(raw, bytes) else None
             if match is None:
                 raise ValueError("unsupported IMAP LIST response; inventory incomplete")
-            name = _decode_modified_utf7(match.group("name"))
-            _folder_arg(name)  # validate before issuing any STATUS command
+            name = _strict_mailbox(match.group("name"))
             identity = _identity(name)
             if identity in seen:
                 raise ValueError("duplicate IMAP folder name in LIST")

@@ -16,7 +16,11 @@ STATUS rows (including unsupported IMAP literal responses) invalidate the
 counter result rather than being silently dropped. LIST attributes
 `\NonExistent` and `\NoSelect` both mark non-selectable names (RFC 5258, section 3);
 these names are retained in the report but not counted or queried. An unsupported
-LIST reply fails closed. Limit: 250 folders per account, 30 seconds for the STATUS phase
+LIST reply fails closed. Mailbox names in LIST and STATUS must round-trip
+through the existing modified UTF-7 encoder without loss, with valid quoting;
+malformed names (including non-ASCII wire bytes) are rejected. Only ASCII INBOX
+is case-insensitive. Standard STATUS message counters are unsigned 32-bit;
+UID counters must additionally be nonzero. Limit: 250 folders per account, 30 seconds for the STATUS phase
 per account; a failed connection may still take the existing login timeout.
 Counts can change while mail arrives. No periodic polling is started.
 

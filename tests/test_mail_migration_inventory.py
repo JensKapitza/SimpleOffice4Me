@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from app.mail_client import MailStore
-from app.mail_migration_inventory import _parse_status, compare_inventories, inventory_account
+from app.mail_migration_inventory import _folder_arg, _parse_status, compare_inventories, inventory_account
 
 
 class FakeImap:
@@ -163,6 +163,55 @@ class MailMigrationInventoryTest(unittest.TestCase):
             self.assertIsNone(report["folders"][0]["counts"])
             self.assertEqual("invalid_status", report["folders"][0]["error"])
             self.assertEqual(("logout",), fake.calls[-1])
+
+    def test_status_rejects_malformed_mailbox_encodings(self):
+        counters = b' (MESSAGES 3 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
+        for raw, name in [(b'Sent Mail', 'Sent Mail'), (b'"&AOk!-"', '\u00e9'),
+                          (b'"&AGE-"', 'a')]:
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                _parse_status([raw + counters], name)
+        valid = b'INBOX' + counters
+        with self.assertRaises(ValueError):
+            _parse_status([b'Broken Mail (MESSAGES 1)', valid], 'INBOX')
+
+    def test_status_counter_ranges_and_valid_mailbox_encodings(self):
+        for messages, unseen in [(2**32, 0), (2**32, 2**32)]:
+            with self.subTest(messages=messages, unseen=unseen), self.assertRaises(ValueError):
+                raw = f'INBOX (MESSAGES {messages} UNSEEN {unseen} UIDVALIDITY 123 UIDNEXT 999)'
+                _parse_status([raw.encode()], 'INBOX')
+        for name in ['INBOX', 'Sent Mail', '\u00c9t\u00e9', 'R&D', 'Quote" and \\ slash', 'A]B']:
+            with self.subTest(name=name):
+                raw = (_folder_arg(name).encode()
+                       + b' (MESSAGES 4294967295 UNSEEN 0 UIDVALIDITY 4294967295'
+                         b' UIDNEXT 4294967295 HIGHESTMODSEQ 18446744073709551615)')
+                self.assertEqual(4294967295, _parse_status([raw], name)['messages'])
+
+    def test_only_ascii_inbox_is_case_insensitive(self):
+        name = '\u0131nbox'
+        raw = _folder_arg(name).encode() + b' (MESSAGES 3 UNSEEN 0 UIDVALIDITY 123 UIDNEXT 999)'
+        self.assertEqual(3, _parse_status([raw], name)['messages'])
+        with self.assertRaises(ValueError):
+            _parse_status([raw], 'INBOX')
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            fake = FakeImap([b'() "/" INBOX', b'() "/" ' + _folder_arg(name).encode()],
+                            {'"INBOX"': 12, _folder_arg(name): 3})
+            with patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                report = inventory_account(store, {})
+            self.assertTrue(report["complete"])
+            self.assertEqual(15, report["messages"])
+            self.assertEqual("", report["folders"][1]["role"])
+
+    def test_invalid_list_names_fail_before_any_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            for raw in (b'() "/" Sent Mail', b'() "/" "\xff"', b'() "/" "&AGE-"'):
+                fake = FakeImap([b'() "/" INBOX', raw], {'"INBOX"': 12})
+                with self.subTest(raw=raw), \
+                        patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                    with self.assertRaises(ValueError):
+                        inventory_account(store, {})
+                self.assertEqual([("list",), ("logout",)], fake.calls)
 
     def test_mapping_reserves_exact_names_and_never_claims_content_verified(self):
         def folder(name, role="", count=3):
