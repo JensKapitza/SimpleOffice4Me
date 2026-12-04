@@ -21,6 +21,7 @@ MAX_TICKETS = 360
 # Same station order on both turns. These arrays are room-specific because the
 # room may have two rather than three stations.
 DUEL = {2: (1, 2, 1, 2, 2, 1), 3: (1, 3, 2, 3, 1, 2)}
+ORDERED = {2: (1, 2, 1, 2, 2, 1), 3: (1, 2, 3, 2, 1, 3)}
 
 
 def digest(value: str) -> str:
@@ -95,7 +96,11 @@ class Room:
         lineup = sorted(member.station for member in self.members.values())
         # Lobby departures may leave gaps. The duel maps positions onto the
         # *actual* numbered stations then keeps that exact sequence on turn 2.
-        self.sequence = tuple(lineup[i - 1] for i in DUEL[len(lineup)]) if mode == "duel" else tuple(lineup)
+        if mode in {"duel", "ordered"}:
+            pattern = DUEL if mode == "duel" else ORDERED
+            self.sequence = tuple(lineup[i - 1] for i in pattern[len(lineup)])
+        else:
+            self.sequence = tuple(lineup)
         self.phase = "playing"
         self.advance(now)
 

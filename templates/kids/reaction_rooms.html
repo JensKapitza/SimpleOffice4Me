@@ -53,10 +53,11 @@
       <select id="reaction-room-mode" class="form-select mb-2 w-auto" data-room-mode>
         <option value="practice">{{ 'Practice together' if en else 'Gemeinsam üben' }}</option>
         <option value="duel">{{ 'Two-player duel' if en else 'Duell zu zweit' }}</option>
+        <option value="ordered">{{ 'Play a sequence' if en else 'Reihenfolge spielen' }}</option>
       </select>
       <button type="button" class="btn btn-primary" data-room-start disabled>{{ 'Start round' if en else 'Runde starten' }}</button>
       <button type="button" class="btn btn-primary" data-room-next hidden>{{ 'Start turn 2' if en else 'Zweiten Durchgang starten' }}</button>
-      <p class="small mt-2">{{ 'The host is station 1. In a duel, the two players take turns pressing the active station, with the same devices and target order. Keep every station uncovered and visible.' if en else 'Der Host ist Station 1. Beim Duell drückt immer nur das Kind, das an der Reihe ist. Beide nutzen dieselben Geräte und dieselbe Zielreihenfolge. Alle Stationen bleiben sichtbar und aktiv.' }}</p>
+      <p class="small mt-2">{{ 'In sequence mode, the room repeats the same six-station pattern for everyone. There is no timer; the child at the highlighted station presses. In a duel, two players take turns using the same devices and target order. Keep every station uncovered and visible.' if en else 'Im Reihenfolge-Modus spielt der Raum dasselbe sechsteilige Stationsmuster für alle. Es gibt keinen Timer; das Kind an der markierten Station drückt. Beim Duell wechseln sich zwei Kinder an denselben Geräten und mit derselben Zielreihenfolge ab. Alle Stationen bleiben sichtbar und frei.' }}</p>
     </div>
     <button type="button" class="btn btn-outline-danger align-self-start" data-room-leave>{{ 'Leave room' if en else 'Raum verlassen' }}</button>
   </section>

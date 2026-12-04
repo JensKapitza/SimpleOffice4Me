@@ -165,7 +165,9 @@
     else if (lobby) copy(notice, text("Waiting in the room.", "Warten im Raum."));
     else if (room.phase === "change") copy(notice, text("Swap players. The host starts turn 2.", "Wechselt die Spieler. Der Host startet Durchgang 2."));
     else if (room.phase === "complete") copy(notice, text("Round complete!", "Runde geschafft!"));
-    else copy(notice, room.mode === "duel" ? `${text("Turn", "Durchgang")} ${room.turn}` : text("Practice round", "Übungsrunde"));
+    else if (room.mode === "duel") copy(notice, `${text("Turn", "Durchgang")} ${room.turn}`);
+    else copy(notice, room.mode === "ordered" ? text("Sequence round", "Reihenfolge-Runde") :
+      text("Practice round", "Übungsrunde"));
     renderScore();
   }
 
