@@ -43,7 +43,7 @@ class LotEconomicsHttpTests(PublicHttpTestCase):
         self.assertIn(b'aria-describedby="current_rate-error"', response.data)
         self.assertNotIn(b'id="estimate-delta"', response.data)
 
-    def test_admin_discovers_estimate_on_library_landing_not_global_navigation(self):
+    def test_admin_discovers_estimate_and_stock_on_library_landing(self):
         library = self.client.get("/library")
         self.assertEqual(200, library.status_code)
         page = BeautifulSoup(library.data, "html.parser")
@@ -51,6 +51,9 @@ class LotEconomicsHttpTests(PublicHttpTestCase):
         self.assertEqual(self.endpoint, link["href"])
         self.assertIsNone(page.select_one(f'nav a[href="{self.endpoint}"]'))
         self.assertEqual(200, self.client.get(link["href"]).status_code)
+        movements = page.select_one('main a[href="/library/lots"]')
+        self.assertIsNotNone(movements)
+        self.assertEqual(200, self.client.get(movements["href"]).status_code)
 
     def test_admin_only_and_csrf(self):
         self.assertGreaterEqual(self.client.post(self.endpoint, data=self.values()).status_code, 400)
@@ -58,6 +61,9 @@ class LotEconomicsHttpTests(PublicHttpTestCase):
         viewer = app.test_client()
         self._login(viewer, "estimate-viewer")
         self.assertEqual(403, viewer.get(self.endpoint).status_code)
-        self.assertNotIn(b"data-recovery-compare", viewer.get("/library").data)
+        library = viewer.get("/library")
+        self.assertNotIn(b"data-recovery-compare", library.data)
+        self.assertNotIn(b'href="/library/lots"', library.data)
+        self.assertEqual(403, viewer.get("/library/lots").status_code)
         headers = self._csrf_headers(viewer, "/library")
         self.assertEqual(403, viewer.post(self.endpoint, data=self.values(), headers=headers).status_code)

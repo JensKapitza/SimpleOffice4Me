@@ -18,6 +18,7 @@
     <a class="btn btn-outline-secondary" href="{{ url_for('inventory.capture_inbox') }}"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Fotoeingang</a>
   </div>
 
+  {% if g.user.is_admin %}<p><a class="btn btn-outline-primary" href="{{ url_for('library.lot_movements') }}">Chargen und Gewichte</a></p>{% endif %}
   {% if g.user and g.user["is_admin"] and not g.user["is_disabled"] %}
     <section class="card card-body mb-3" aria-labelledby="recovery-compare-heading">
       <h2 class="h5" id="recovery-compare-heading">{{ 'Inventory and recovery' if g.language == 'en' else 'Lager und Verwertung' }}</h2>
