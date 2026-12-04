@@ -10,6 +10,8 @@ on:
       - app/sftp_*.py
       - app/android_sftp_*.py
       - app/ssh_keys.py
+      - app/document_store*.py
+      - tests/test_scan_file_identity.py
       - app/virtual_filesystem.py
       - tests/test_sftp_server.py
       - tests/test_android_sftp_integration.py
@@ -55,3 +57,4 @@ jobs:
           python -m unittest -v
           test_sftp_server.SftpVirtualFilesystemTest.test_real_paramiko_transport_reads_writes_and_refuses_shell
           test_android_sftp_integration
+          test_scan_file_identity

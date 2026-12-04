@@ -2,6 +2,7 @@
 import os
 import socket
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -78,6 +79,19 @@ class AndroidSftpIntegrationTest(unittest.TestCase):
             server.start(self.config, self.app)
         self.assertEqual(self.start(), pin)
 
+    def wait_for_disconnected_client(self):
+        # The listener frees a slot only after its worker closes the socket.
+        # Wait for the observable state, not for an arbitrary sleep or retry.
+        with server._LOCK:
+            listener = server._instance
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            with listener.lock:
+                if not listener.clients:
+                    return
+            time.sleep(.02)
+        self.fail("The embedded SFTP listener did not release its client slot")
+
     def test_password_shell_and_file_write_are_denied(self):
         pin = self.start()
         device_key = importer._key(self.instance)
@@ -85,6 +99,7 @@ class AndroidSftpIntegrationTest(unittest.TestCase):
             password_session.start_client()
             with self.assertRaises(paramiko.AuthenticationException):
                 password_session.auth_password("reader", "not-a-permitted-method")
+        self.wait_for_disconnected_client()
         with paramiko.Transport(("127.0.0.1", self.port)) as session:
             session.start_client()
             self.assertEqual(server.fingerprint(session.get_remote_server_key()), pin)
@@ -94,6 +109,7 @@ class AndroidSftpIntegrationTest(unittest.TestCase):
             with session.open_session() as channel:
                 with self.assertRaises(paramiko.SSHException):
                     channel.invoke_shell()
+        self.wait_for_disconnected_client()
         with paramiko.Transport(("127.0.0.1", self.port)) as session:
             session.connect(username="reader", pkey=device_key)
             with paramiko.SFTPClient.from_transport(session) as client:
