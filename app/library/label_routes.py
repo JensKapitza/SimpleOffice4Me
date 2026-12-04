@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Response, jsonify, request
 
 from ..auth import login_required
+from .location_codes import LocationLabelUnavailable
 from .printer import PrinterError, preview_png, render_barcode, render_qr_code
 from .routes import _label_render_settings, _store, bp
 
@@ -18,15 +19,15 @@ def preview_location_label(location_id: str):
     if style not in LABEL_STYLES:
         return jsonify({"ok": False, "error": "Ungültige Etikettenart."}), 400
     try:
-        location = _store().location(location_id)
-    except ValueError:
-        return jsonify({"ok": False, "error": "Standort wurde nicht gefunden."}), 404
-    try:
+        code, caption = _store().location_label(location_id, requested=request.form.get("label_code"))
         image = (render_qr_code if style == "qr" else render_barcode)(
-            str(location["code"]), _label_render_settings(),
-            caption=_store().location_path(location_id) or location["name"],
+            code, _label_render_settings(), caption=caption,
         )
         data = preview_png(image)
+    except LookupError:
+        return jsonify({"ok": False, "error": "Standort wurde nicht gefunden."}), 404
+    except LocationLabelUnavailable as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 409
     except (OSError, PrinterError, ValueError):
         return jsonify({"ok": False, "error": "Etikettenvorschau konnte nicht erstellt werden."}), 400
     return Response(data, mimetype="image/png", headers={"Cache-Control": "no-store"})

@@ -21,7 +21,10 @@ from ..document_store import CONTROL_DIR, atomic_json_write, utc_now
 from ..file_lock import exclusive_file_lock
 from .presence import observe, recent_observations
 
-from .location_codes import apply_change, code_record, normalize_code, plan_change, register_primary_code, resolve_code
+from .location_codes import (
+    apply_change, code_record, label_code_for, normalize_code, plan_change, printable_codes,
+    register_primary_code, resolve_code,
+)
 
 
 def default_printer_settings() -> dict[str, Any]:
@@ -134,6 +137,18 @@ class LibraryStore:
         codes = sorted(set(registry) | {str(row["code"]).upper() for row in rows.values() if row.get("code")})
         result = {key: {"code": key, **(code_record(state, key) or {})} for key in codes}
         return rows, result
+
+    def location_label_inventory(self):
+        locations, codes = self.location_code_inventory()
+        return locations, printable_codes(locations, codes)
+
+    def location_label(self, location_id, *, requested=None, inventory=None):
+        rows, labels = self.location_label_inventory() if inventory is None else inventory
+        if location_id not in rows:
+            raise LookupError("Unbekannter Bibliotheksstandort")
+        code = label_code_for(labels.get(location_id, ()), requested)
+        caption = self.location_path(location_id, locations=rows) or rows[location_id]["name"]
+        return code, caption
 
     def plan_location_code_change(self, value: str, action: str, target: str, actor: str, *, source: str = ""):
         return plan_change(self._read(), value, action, target, source=source, actor=actor)

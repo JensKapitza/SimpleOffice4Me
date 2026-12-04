@@ -119,6 +119,68 @@ class LocationCodeHttpTests(PublicHttpTestCase):
         self.assertTrue(repeated.json["replayed"])
         self.assertEqual(1, repeated.json["scan_session"]["assigned"])
 
+    def test_all_location_label_outputs_follow_active_registry_and_reject_stale_preview(self):
+        from unittest.mock import patch
+
+        from app.library.printer import render_qr_code
+
+        old, target = self.original["location_id"], self.target["location_id"]
+        old_code = "OLD-123"
+        headers = self._csrf_headers(self.client, "/library")
+        form = BeautifulSoup(self.client.get("/library").data, "html.parser")
+        self.assertEqual(old_code, form.select_one(f'form[action="/library/locations/{old}/print"] [name=label_code]')["value"])
+        request = {"code": old_code, "action": "transfer", "source": old, "target": target}
+        review = self.client.post(self.endpoint + "/review", headers=self._csrf_headers(self.client, self.endpoint), data=request)
+        self.assertEqual(200, review.status_code)
+        self.assertEqual(303, self.confirm(self.token(review)).status_code)
+        self.assertEqual(target, self.client.get("/library/locations/resolve", query_string={"code": old_code}).json["location"]["location_id"])
+        self.assertEqual(409, self.client.post(f"/library/locations/{old}/labels.preview", headers=headers,
+                                             data={"label_code": old_code}).status_code)
+        with patch("app.library.routes._send_label_image") as printer:
+            direct = self.client.post(f"/library/locations/{old}/print", headers=headers, data={"label_code": old_code},
+                                      follow_redirects=True)
+            self.assertIn("nicht mehr eindeutig aktiv".encode(), direct.data)
+            printer.assert_not_called()
+        self.assertEqual(409, self.client.post("/library/locations/labels.pdf", headers=headers,
+                                             data={"location_id": old}).status_code)
+
+        fallback = self.store.plan_location_code_change("BOX-NEW", "create", old, "owner")
+        self.store.apply_location_code_change("BOX-NEW", "create", old, "owner", expected=fallback["revision"])
+        # The old form cannot silently select the newly created replacement code.
+        self.assertEqual(409, self.client.post(f"/library/locations/{old}/labels.preview", headers=headers,
+                                             data={"label_code": old_code}).status_code)
+        with patch("app.library.label_routes.render_qr_code", wraps=render_qr_code) as encode:
+            png = self.client.post(f"/library/locations/{old}/labels.preview", headers=headers,
+                                   data={"label_style": "qr"})
+            self.assertEqual(200, png.status_code)
+            self.assertEqual("BOX-NEW", encode.call_args.args[0])
+            self.assertEqual("Regal A", encode.call_args.kwargs["caption"])
+        with patch("app.library.sheet_routes.book_labels_pdf", return_value=b"%PDF-1.4 fixture") as sheet:
+            pdf = self.client.post("/library/locations/labels.pdf", headers=headers, data={"location_id": old})
+            self.assertEqual(200, pdf.status_code)
+            self.assertEqual([("BOX-NEW", "Regal A")], sheet.call_args.args[0])
+
+        with (
+            patch("app.library.routes._label_printer_configuration",
+                  return_value=(object(), {"label": "Fixture"}, self.store.printer_settings())),
+            patch("app.library.routes.render_qr_code", wraps=render_qr_code) as encode,
+            patch("app.library.routes._send_label_image", return_value=123) as printer,
+        ):
+            response = self.client.post(f"/library/locations/{target}/print", headers=headers,
+                                        data={"label_code": old_code, "label_style": "qr"})
+            self.assertEqual(302, response.status_code)
+            self.assertEqual(old_code, encode.call_args.args[0])
+            self.assertEqual("Regal B", encode.call_args.kwargs["caption"])
+            printer.assert_called_once()
+
+        self.assertEqual(409, self.client.post(f"/library/locations/{target}/labels.preview", headers=headers).status_code)
+        shared = self.store.plan_location_code_change(old_code, "reactivate", old, "owner")
+        self.store.apply_location_code_change(old_code, "reactivate", old, "owner", expected=shared["revision"])
+        self.assertEqual(409, self.client.post(f"/library/locations/{target}/labels.preview", headers=headers,
+                                             data={"label_code": old_code}).status_code)
+        self.assertEqual(200, self.client.get(self.endpoint + "/label.svg",
+                                            query_string={"code": old_code, "label": "qr"}).status_code)
+
     def test_non_admin_and_stale_review_do_not_change_store(self):
         self._register(self.client, "viewer")
         viewer = app.test_client()

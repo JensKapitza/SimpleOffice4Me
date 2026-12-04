@@ -73,6 +73,38 @@ def resolve_code(state, value):
             "code": code, "active": active, "inactive": inactive}
 
 
+class LocationLabelUnavailable(ValueError):
+    """The location cannot print a uniquely scannable current label."""
+
+
+def printable_codes(locations, codes):
+    """Index codes by the sole location they currently resolve to."""
+    labels = {}
+    for code, record in codes.items():
+        try:
+            if normalize_code(code) != code:
+                continue
+        except ValueError:
+            continue
+        active = [key for key, enabled in record["links"].items() if enabled is True and key in locations]
+        if len(active) == 1:
+            labels.setdefault(active[0], []).append(code)
+    return {key: tuple(sorted(values)) for key, values in labels.items()}
+
+
+def label_code_for(choices, requested=None):
+    if requested is not None:
+        code = normalize_code(requested)
+        if code not in choices:
+            raise LocationLabelUnavailable("Der gewählte Code ist hier nicht mehr eindeutig aktiv. Bitte neu auswählen.")
+        return code
+    if len(choices) == 1:
+        return choices[0]
+    if choices:
+        raise LocationLabelUnavailable("Bitte einen eindeutigen Code für diesen Standort auswählen.")
+    raise LocationLabelUnavailable("Dieser Standort hat keinen eindeutig aktiven Code für ein neues Etikett.")
+
+
 def plan_change(state, value, action, target, *, source="", actor):
     """Describe exactly one operation; no writes or implicit reactivation."""
     code = normalize_code(value)

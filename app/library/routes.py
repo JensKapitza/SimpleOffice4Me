@@ -33,6 +33,7 @@ from .printer import (
 from .catalog import create_new_edition, create_physical_copy, edition_copy_inventory
 from .imports import bibtex_import_rows, calibre_import_rows, calibre_isbn, ris_import_rows
 from .label_pdf import book_labels_pdf
+from .location_codes import LocationLabelUnavailable
 from .location_templates import template_catalog
 from .store import LibraryStore
 
@@ -247,6 +248,11 @@ def _books_with_assignments(
 def index():
     selected_location = request.args.get("location", "").strip()
     locations = _store().locations()
+    try:
+        _, location_label_codes = _store().location_label_inventory()
+    except ValueError:
+        location_label_codes = {}
+        logger.warning("library_location_label_inventory_unavailable")
     if selected_location and not any(row["location_id"] == selected_location for row in locations):
         selected_location = ""
     captured_item = None
@@ -280,6 +286,7 @@ def index():
     return render_template(
         "library/index.html",
         locations=locations,
+        location_label_codes=location_label_codes,
         selected_location=selected_location,
         captured_item=captured_item,
         author_filter=request.args.get("author", "").strip(),
@@ -430,19 +437,24 @@ def create_book_edition(object_id: str):
 def print_location(location_id: str):
     library = _store()
     try:
-        location = library.location(location_id)
         style = str(request.form.get("label_style", "barcode")).strip()
         if style not in {"barcode", "qr"}:
             raise ValueError("Ungültige Etikettenart")
+        code, caption = library.location_label(location_id, requested=request.form.get("label_code"))
         share, printer, settings = _label_printer_configuration()
-        image = (render_qr_code if style == "qr" else render_barcode)(
-            str(location["code"]), settings, caption=library.location_path(location_id))
+        image = (render_qr_code if style == "qr" else render_barcode)(code, settings, caption=caption)
+        # Recheck the target after potentially expensive rendering, before sending.
+        if library.location_label(location_id, requested=code) != (code, caption):
+            raise LocationLabelUnavailable("Der Standort hat sich geändert. Bitte das neue Etikett erneut prüfen.")
         byte_count = _send_label_image(image, share, printer, settings)
-        library.record_print(_actor(), kind=f"location-{style}", status="printed", summary=f"{location['code']} {location['name']}", byte_count=byte_count)
-        flash(f"Regaletikett {location['code']} wurde an {printer['label']} gesendet.")
-    except (OSError, PrinterError, RuntimeError, ValueError) as exc:
+        library.record_print(_actor(), kind=f"location-{style}", status="printed",
+                             summary=f"{code} {caption}", byte_count=byte_count)
+        flash(f"Regaletikett {code} wurde an {printer['label']} gesendet.")
+    except LocationLabelUnavailable as exc:
+        flash(str(exc))
+    except (LookupError, OSError, PrinterError, RuntimeError, ValueError) as exc:
         library.record_print(_actor(), kind="location", status="failed", summary=location_id, error=str(exc))
-        flash("Etikett konnte nicht gedruckt werden. Bitte Druckereinstellungen prüfen.")
+        flash("Etikett konnte nicht gedruckt werden. Bitte Standort und Druckereinstellungen prüfen.")
     return redirect(url_for("library.index", location=location_id) + "#locations")
 
 
