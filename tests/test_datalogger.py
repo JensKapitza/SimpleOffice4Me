@@ -467,6 +467,12 @@ class DataLoggerWebTest(unittest.TestCase):
         checked = self.reader.post(preflight, headers=auth)
         self.assertEqual(204, checked.status_code)
         self.assertFalse(checked.headers.getlist("Set-Cookie"), "Read-only preflight must not refresh the session")
+        # A preflight recheck may use a freshly signed cookie, but the page
+        # token must still belong to that same browser session.
+        self.assertEqual(403, self.owner.post(preflight, headers=auth).status_code)
+        with self.reader.session_transaction() as refreshed_session:
+            refreshed_session["motion_test_fixture_refresh"] = "newly signed"
+        self.assertEqual(204, self.reader.post(preflight, headers=auth).status_code)
         self.assertEqual([], store.samples(motion))
         store.update_channel(motion, "owner", unit="m/s²", editors=["reader"])
         self.assertEqual(422, self.reader.post(url, data={**body, "_csrf_token": token}).status_code)

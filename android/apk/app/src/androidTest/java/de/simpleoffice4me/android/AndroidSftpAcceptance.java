@@ -15,7 +15,7 @@ final class AndroidSftpAcceptance {
     private AndroidSftpAcceptance() {}
 
     static void verify(Instrumentation test) throws Exception {
-        Intent launch = new Intent(test.getTargetContext(), MainActivity.class)
+        Intent launch = new Intent(test.getTargetContext(), NavigationActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Activity activity = test.startActivitySync(launch);
         try {
