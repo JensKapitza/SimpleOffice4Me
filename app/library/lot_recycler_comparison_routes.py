@@ -13,6 +13,7 @@ from .routes import _root, _store, bp
 
 
 MAX_VISITS = 100
+MAX_NAME_QUERY = 96
 
 
 def _contact_label(contacts, identity, actor):
@@ -25,12 +26,13 @@ def _contact_label(contacts, identity, actor):
     return None
 
 
-def _selected_visits(actor, start, end, selected):
+def _selected_visits(actor, start, end, selected, name_query):
     contacts = ContactStore(_root())
     by_lot, labels = defaultdict(list), {}
     selected = _uuid(selected) if selected else ""
     if selected and _contact_label(contacts, selected, actor) is None:
         raise ValueError("Nicht verfügbar")
+    name_needle = name_query.casefold()
     count = 0
     for departure in LotMovementLog(_store()).recycler_visits_between(start, end):
         identity = departure["contact_id"]
@@ -38,7 +40,8 @@ def _selected_visits(actor, start, end, selected):
             continue
         if identity not in labels:
             labels[identity] = _contact_label(contacts, identity, actor)
-        if labels[identity] is None:
+        label = labels[identity]
+        if label is None or (name_needle and name_needle not in label.casefold()):
             continue
         count += 1
         if count > MAX_VISITS:
@@ -74,25 +77,29 @@ def _build_comparison(actor, by_lot, labels):
 @login_required
 def lot_recycler_comparison():
     actor = _actor()
-    inputs = [request.args.getlist(key) for key in ("first", "last", "recipient")]
+    inputs = [request.args.getlist(key) for key in ("first", "last", "recipient", "q")]
     if any(len(values) > 1 for values in inputs):
         abort(400)
-    first, last, recipient = (values[0] if values else "" for values in inputs)
+    first, last, recipient, name_query = (values[0] if values else "" for values in inputs)
+    name_query = name_query.strip()
+    if len(name_query) > MAX_NAME_QUERY:
+        abort(400)
     groups, state, error = [], 200, ""
-    if any((first, last, recipient)):
+    searched = bool(first or last or recipient or name_query)
+    if searched:
         try:
             start, end = invoice_date_range(first, last)
             if start is None or end is None or (end - start).days > 365:
                 raise ValueError("Zeitraum")
-            by_lot, labels = _selected_visits(actor, start.isoformat(), end.isoformat(), recipient)
+            by_lot, labels = _selected_visits(actor, start.isoformat(), end.isoformat(), recipient, name_query)
             groups = _build_comparison(actor, by_lot, labels)
         except OverflowError:
-            error, state = "Mehr als 100 sichtbare Übergaben. Bitte Zeitraum kürzen oder einen Verwerter wählen.", 400
+            error, state = "Mehr als 100 sichtbare Übergaben. Bitte Zeitraum kürzen oder nach einem Verwerternamen filtern.", 400
         except ValueError:
             error, state = "Bitte einen Zeitraum mit höchstens 366 Tagen und einen zugänglichen Verwerter wählen.", 400
     response = make_response(render_template(
         "library/lot_recycler_comparison.html", groups=groups, first=first[:10], last=last[:10],
-        recipient=recipient[:36], searched=bool(first or last or recipient), error=error,
+        recipient=recipient[:36] if not error else "", q=name_query, searched=searched, error=error,
     ), state)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"

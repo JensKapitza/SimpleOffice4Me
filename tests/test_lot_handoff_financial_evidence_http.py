@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from bs4 import BeautifulSoup
@@ -167,6 +168,26 @@ class LotHandoffFinanceHttpTest(PublicHttpTestCase):
         self.assertIn("77,50 €", groups[second].select_one("[data-recycler-subtotal]").text)
         self.assertEqual({b, outside}, {item["data-handoff-id"] for item in groups[second].select("[data-handoff-id]")})
         self.assertIn("zurückgenommen", groups[first].select_one("th[scope=row]").text)
+        names = self.client.get(report_path, query_string={**filters, "q": " vErWeRtEr b "})
+        parsed = BeautifulSoup(names.data, "html.parser")
+        self.assertEqual({second, same_label},
+                         {row["data-recycler-id"] for row in parsed.select("[data-recycler-id]")})
+        self.assertEqual("vErWeRtEr b", parsed.select_one("#recycler-name")["value"])
+        only_second = next(section for section in parsed.select("[data-recycler-id]")
+                           if section["data-recycler-id"] == second)
+        drill = BeautifulSoup(self.client.get(only_second.select_one("h2 a")["href"]).data, "html.parser")
+        self.assertEqual([second], [row["data-recycler-id"] for row in drill.select("[data-recycler-id]")])
+        self.assertIn("Wieder alle passenden Verwerter anzeigen", drill.get_text())
+        private_search = self.client.get(report_path, query_string={**filters, "q": "Privater Verwerter"})
+        self.assertNotIn(hidden_handoff.encode(), private_search.data)
+        self.assertIn("Keine sichtbaren Übergaben", private_search.get_data(as_text=True))
+        self.assertEqual(400, self.client.get(report_path, query_string={**filters, "q": "x" * 97}).status_code)
+        with patch("app.library.lot_recycler_comparison_routes.MAX_VISITS", 1):
+            self.assertEqual(400, self.client.get(report_path, query_string=filters).status_code)
+            narrower = self.client.get(report_path, query_string={**filters, "q": "Verwerter A"})
+            self.assertEqual(200, narrower.status_code)
+            self.assertEqual([first], [row["data-recycler-id"] for row in
+                                      BeautifulSoup(narrower.data, "html.parser").select("[data-recycler-id]")])
         selected = self.client.get(report_path, query_string={**filters, "first": "2026-12-03", "recipient": second})
         self.assertNotIn(a.encode(), selected.data)
         self.assertIn(outside.encode(), selected.data)

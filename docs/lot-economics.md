@@ -105,7 +105,9 @@ Er ist weder eine vollständige Marge noch ein Zahlungseingang. Die Tabelle
 ändert weder Lagerbestand, Projektzeit noch Übergabehistorie. Die gemeinsame Auswertung steht in der Verwerterübersicht.
 
 **Verwerter über mehrere Lose vergleichen** gruppiert bestätigte Übergaben
-nach der stabilen Kontakt-ID, nicht nach dem Namen. Als Zeitraum gilt der
+nach der stabilen Kontakt-ID, nicht nach dem Namen. Im Formular genügt ein
+Teil des Verwerternamens; gleichnamige Kontakte bleiben getrennt auswählbar.
+Als Zeitraum gilt der
 Tag der physischen Übergabe in UTC. Der Zeitraum darf höchstens 366 Tage und
 100 sichtbare Übergaben umfassen; darüber fordert die Ansicht zum Eingrenzen
 auf und zeigt keine abgeschnittenen Summen. Unvollständige Besuche bleiben
