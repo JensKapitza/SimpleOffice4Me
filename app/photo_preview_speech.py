@@ -47,6 +47,27 @@ def inline_photo_eligible(document, stored):
     )
 
 
+def _inline_photo_is_renderable(document, stored, storage):
+    """Verify the bounded current image bytes before putting them in an <img>."""
+    if not inline_photo_eligible(document, stored):
+        return False
+    suffix = Path(str(document.get("last_path", ""))).suffix.casefold()
+    image_format = INLINE_RASTER_FORMATS[suffix][0]
+    try:
+        payload = verified_speech_source(storage, document, MAX_INLINE_BYTES)
+        with Image.open(io.BytesIO(payload), formats=[image_format]) as image:
+            analysis = document["image_analysis"]
+            if (image.format != image_format
+                    or image.size != (analysis["width"], analysis["height"])
+                    or image.width * image.height > MAX_INLINE_PIXELS):
+                return False
+            image.verify()
+    except (ReadAloudError, UnidentifiedImageError, OSError, SyntaxError,
+            ValueError, Image.DecompressionBombError):
+        return False
+    return True
+
+
 def _photo(document_id):
     if not has_feature(g.user, "documents"):
         raise ReadAloudError("document_unavailable", 403)
@@ -88,7 +109,9 @@ def detail_context(document, text, actor):
     return {
         "photo_speech_version": version,
         "photo_speech_sections": sections,
-        "show_photo_inline": inline_photo_eligible(document, stored.value if stored.ok else None),
+        "show_photo_inline": _inline_photo_is_renderable(
+            document, stored.value if stored.ok else None, storage
+        ),
     }
 
 

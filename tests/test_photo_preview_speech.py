@@ -90,6 +90,20 @@ class PhotoPreviewReadAloudTests(unittest.TestCase):
                     html = BeautifulSoup(self.client.get(url).data, "html.parser")
                     self.assertIsNone(html.select_one("img[src$='/photo-preview']"))
 
+    def test_inline_photo_fallback_rejects_corrupt_bytes_even_with_matching_metadata(self):
+        row = self.document("corrupt-photo.png", b"not a PNG image")
+        row = self.store.get_document(row["document_id"])
+        row["image_analysis"] = {
+            "source_sha256": row["sha256"], "format": "PNG",
+            "width": 20, "height": 12,
+        }
+        self.store._save_document(row)
+        url = f"/documents/{row['document_id']}"
+
+        html = BeautifulSoup(self.client.get(url).data, "html.parser")
+        self.assertIsNone(html.select_one("img[src$='/photo-preview']"))
+        self.assertEqual(415, self.client.get(f"{url}/photo-preview").status_code)
+
     def test_photo_ocr_does_not_read_changed_original_without_rescan(self):
         row, url = self._photo_ocr_fixture()
         html = BeautifulSoup(self.client.get(url).data, "html.parser")

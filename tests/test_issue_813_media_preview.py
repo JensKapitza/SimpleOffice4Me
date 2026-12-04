@@ -144,7 +144,7 @@ class Issue813MediaPreviewTests(unittest.TestCase):
         self.addCleanup(media.close)
         self.assertEqual("application/pdf", media.mimetype)
 
-    def test_failed_image_preview_falls_back_without_broken_image(self):
+    def test_failed_thumbnail_uses_verified_original_image_fallback(self):
         from PIL import Image
 
         path = self.root / "fotos" / "defekt.png"
@@ -155,8 +155,8 @@ class Issue813MediaPreviewTests(unittest.TestCase):
         self.store.set_preview_metadata(document["document_id"],
                                         {"status": "failed"})
         section = self.preview_section(document["document_id"])
-        self.assertNotIn("<img", section)
-        self.assertIn("No image preview", section)
+        self.assertIn("<img", section)
+        self.assertIn("/photo-preview", section)
         self.assertIn("Open original", section)
         self.assertIn("download=1", section)
 
