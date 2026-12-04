@@ -79,3 +79,8 @@ werden kleinere Fotos weiterhin in der ausgewählten Buchgruppe gespeichert.
 Zum Wiederholen eine niedrigere Kameraauflösung oder eine kleinere Kopie
 verwenden. SimpleOffice verkleinert die ausgewählte Originaldatei nicht
 stillschweigend. Der Server prüft das Limit unabhängig vom Browser.
+
+Leere Dateien (0 Bytes) werden wie andere fehlgeschlagene Fotos einzeln im
+Gesamtergebnis genannt und nicht gesendet. Gültige Fotos derselben Auswahl
+werden weiterhin verarbeitet. Das Abbrechen der Dateiauswahl bleibt ohne
+neue Meldung; die serverseitige Prüfung auf leere Fotos bleibt bestehen.

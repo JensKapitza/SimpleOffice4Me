@@ -142,3 +142,35 @@ test('successful upload does not hide a failure from an overlapping selection', 
   await settle();
   assert.match(f.status(), /2 von 3 Fotos gespeichert.*full-resolution.png.*maximal 12 MiB/);
 });
+
+test('empty photo is reported while a valid sibling is saved in its book', async () => {
+  const f = fixture();
+  f.newBook();
+  f.consent(true);
+  f.select({name: 'empty.jpg', size: 0}, 'cover.jpg');
+  await settle();
+  assert.deepEqual(f.sent.map(row => row.name), ['cover.jpg']);
+  assert.ok(f.sent[0].batch);
+  assert.equal(f.sent[0].consent, true);
+  assert.match(f.status(), /1 von 2 Fotos gespeichert.*empty\.jpg: Foto ist leer/);
+});
+
+test('an entirely empty selection of files reports failure without uploading', async () => {
+  const f = fixture();
+  f.select({name: 'empty.jpg', size: 0});
+  await settle();
+  assert.deepEqual(f.sent, []);
+  assert.match(f.status(), /0 von 1 Fotos gespeichert.*empty\.jpg: Foto ist leer/);
+});
+
+test('canceling the picker does not replace the previous failure message', async () => {
+  const f = fixture();
+  f.select({name: 'empty.jpg', size: 0});
+  await settle();
+  const previous = f.status();
+  f.select();
+  await settle();
+  assert.match(previous, /Foto ist leer/);
+  assert.equal(f.status(), previous);
+  assert.deepEqual(f.sent, []);
+});

@@ -54,6 +54,7 @@
       : `Foto nicht gespeichert: maximal ${mib} MiB pro Foto. Mit niedrigerer Auflösung neu aufnehmen oder eine kleinere Kopie wählen.`,
     queueSaving: (n) => EN ? `${n} photo(s) being saved and analyzed …` : `${n} Foto(s) werden gespeichert und analysiert …`,
     photoFallback: EN ? 'Photo' : 'Foto',
+    photoEmpty: EN ? 'Photo is empty.' : 'Foto ist leer.',
     queuePartial: (stored, total, failures) => EN ? `${stored} of ${total} photos saved. Errors: ${failures}` : `${stored} von ${total} Fotos gespeichert. Fehler: ${failures}`,
     queueDup: EN ? 'This photo is already in the inbox – no duplicate created.' : 'Dieses Foto ist bereits im Eingangskorb – kein Duplikat angelegt.',
     batchStarted: EN ? 'New book started — the next photos belong to this book group.' : 'Neues Buch begonnen — die nächsten Fotos gehören zu dieser Buchgruppe.',
@@ -519,6 +520,7 @@
   };
 
   const uploadPhoto = async (file, clientRequestId, selection) => {
+    if (file.size === 0) throw new Error(STR.photoEmpty);
     if (validPhotoLimit(maxPhotoBytes) && file.size > maxPhotoBytes) {
       throw new Error(photoLimitMessage(maxPhotoBytes));
     }
@@ -551,7 +553,7 @@
   const refreshAssignedCards = (batchId) => batchApi().refreshAssignedCards(batchCtx(), batchId);
   const openBatchReview = (batchId, body, button) => batchApi().openBatchReview(batchCtx(), batchId, body, button);
   const queueFiles = async (files) => {
-    const list = Array.from(files || []).filter((file) => file && file.size > 0);
+    const list = Array.from(files || []).filter(Boolean);
     if (!list.length) return;
     // Batch identity travels with the selected files. Consent cannot be added
     // retroactively or revived for unsent files after the user unchecks it.
