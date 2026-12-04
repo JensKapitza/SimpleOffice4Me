@@ -85,6 +85,13 @@
           <label class="form-label" for="local-lamp-timeout">{{ 'Execute within (seconds)' if en else 'Ausführen innerhalb von (Sekunden)' }}</label>
           <input class="form-control" type="number" name="timeout_seconds" id="local-lamp-timeout" min="10" max="600" step="1" value="{{ local_lamp.get('timeout_seconds', 120) }}" required>
         </div>
+        <div class="col-md-4">
+          <label class="form-label" for="local-lamp-off-countdown">{{ 'Require gateway switch-off countdown (min)' if en else 'Abschalt-Countdown am Gateway voraussetzen (Min.)' }}</label>
+          <input class="form-control" type="number" step="1" min="1" max="1440" id="local-lamp-off-countdown"
+                 name="required_off_countdown" value="{{ local_lamp.required_off_countdown or '' }}"
+                 aria-describedby="local-lamp-off-countdown-help">
+          <p id="local-lamp-off-countdown-help" class="form-text">{{ 'Optional for switching on. Configure the same countdown at the gateway first; leave empty for normal on/off. A bulb that is already on is not switched again.' if en else 'Optional beim Einschalten. Zuerst denselben Countdown am Gateway einstellen; leer lassen für normales Ein/Aus. Eine bereits eingeschaltete Lampe wird nicht erneut geschaltet.' }}</p>
+        </div>
         <div class="col-md-6">
           <label class="form-label" for="local-lamp-zone">{{ 'Time zone (IANA)' if en else 'Zeitzone (IANA)' }}</label>
           <input class="form-control" name="zone" id="local-lamp-zone" maxlength="80" value="{{ local_lamp.get('origin_timezone', g.app_settings.get('interface', {}).get('timezone', 'UTC')) }}" required>
@@ -101,6 +108,8 @@
       'blocked': ('Not authorized or no longer active', 'Nicht freigegeben oder nicht mehr aktiv'),
       'queued': ('Queued', 'In der Warteschlange'),
       'running': ('Running', 'Wird verarbeitet'),
+      'countdown_unverified': ('Required countdown not verified; not switched', 'Abschalt-Countdown nicht bestätigt; nicht geschaltet'),
+      'already_on': ('Bulb already on; not switched again', 'Lampe bereits an; nicht erneut geschaltet'),
       'unavailable': ('Gateway or bulb unavailable', 'Gateway oder Lampe nicht erreichbar')
     } %}
     {% set actions = {

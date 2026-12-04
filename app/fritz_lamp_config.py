@@ -47,6 +47,7 @@ class LampProfile:
     password: str = field(repr=False)
     revision: str
     active_since: str
+    required_off_countdown: int | None = None
 
     def grant_for(self, account_id: int) -> LampGrant | None:
         if not self.enabled or type(account_id) is not int or account_id != self.owner_account_id:
@@ -61,7 +62,7 @@ def _text(value, length, *, empty=False):
 
 
 def _load_profile(data: dict) -> LampProfile:
-    if type(data) is not dict or set(data) != _STORED:
+    if type(data) is not dict or set(data) not in (_STORED, _STORED | {"required_off_countdown"}):
         raise ValueError("invalid local lamp configuration fields")
     p = LampProfile(**data)
     if (type(p.enabled) is not bool or type(p.active) is not bool
@@ -75,6 +76,9 @@ def _load_profile(data: dict) -> LampProfile:
         or type(p.timeout_seconds) is not int or not 10 <= p.timeout_seconds <= 600
         or not _text(p.revision, 32) or not _REV.fullmatch(p.revision)):
         raise ValueError("invalid local lamp configuration")
+    minutes = p.required_off_countdown
+    if minutes is not None and (not p.active or type(minutes) is not int or not 1 <= minutes <= 1440):
+        raise ValueError("invalid required switch-off countdown")
     if p.trust_pem and (
         p.trust_pem.count("-----BEGIN CERTIFICATE-----") != 1
         or not p.trust_pem.startswith("-----BEGIN CERTIFICATE-----")
@@ -106,7 +110,7 @@ class LampSettings:
             return None
 
     def configure(self, values: Mapping, password: str, *, expected_revision: str) -> None:
-        if set(values) != _INPUT:
+        if set(values) not in (_INPUT, _INPUT | {"required_off_countdown"}):
             raise ValueError("invalid local lamp configuration fields")
         with self._lock():
             current = self.load()
@@ -115,9 +119,11 @@ class LampSettings:
             if current and current.owner_account_id != values["owner_account_id"]:
                 raise PermissionError("local lamp configuration belongs to another account")
             # Updating credentials, target or timing always disarms the rule.
-            profile = _load_profile({**values, "enabled": False, "password": password,
-                                     "revision": uuid.uuid4().hex,
-                                     "active_since": utc_instant(self._clock()).isoformat()})
+            profile = _load_profile({
+                "required_off_countdown": current.required_off_countdown if current else None,
+                **values, "enabled": False, "password": password, "revision": uuid.uuid4().hex,
+                "active_since": utc_instant(self._clock()).isoformat(),
+            })
             if profile.trust_pem:
                 ssl.create_default_context(cadata=profile.trust_pem)
             self._save(profile)

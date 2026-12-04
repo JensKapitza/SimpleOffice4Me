@@ -181,7 +181,9 @@ def deliver(root, job):
             gateway = LampGateway(profile.hostname, profile.address, trust_pem=profile.trust_pem or None)
             session = _use_session(profile, gateway, gate)
             state = dispatch_lamp(attempts, account_id, event.event_id, profile.unit_uid,
-                                  profile.active, gateway=_SessionGateway(gateway, profile.revision), session=session, may_dispatch=gate)
+                                  profile.active, gateway=_SessionGateway(gateway, profile.revision),
+                                  session=session, may_dispatch=gate,
+                                  required_off_countdown=profile.required_off_countdown)
         except DispatchCancelled:
             state = "not_dispatched"
         except (GatewayError, OSError, ValueError):
@@ -290,7 +292,8 @@ def management_view(root, principal, account_id):
         info.update(configured=True, revision=profile.revision, enabled=profile.enabled,
                     address=profile.address, hostname=profile.hostname, unit_uid=profile.unit_uid,
                     trigger=profile.trigger, active=profile.active, timeout_seconds=profile.timeout_seconds,
-                    origin_timezone=profile.origin_timezone, trust_configured=bool(profile.trust_pem))
+                    origin_timezone=profile.origin_timezone, trust_configured=bool(profile.trust_pem),
+                    required_off_countdown=profile.required_off_countdown)
         for job in JobStore(root).recent_for_principal(principal, KIND, limit=12):
             account = job.payload.get("account")
             if not isinstance(account, list) or not account or account[0] != account_id:
@@ -306,6 +309,10 @@ def management_view(root, principal, account_id):
                 state = "blocked"
             elif job.last_error == "lamp_window_missed" or (job.state == "queued" and window_status == "window_missed"):
                 state = "missed"
+            elif job.last_error == "lamp_countdown_unverified":
+                state = "countdown_unverified"
+            elif job.last_error == "lamp_already_on":
+                state = "already_on"
             elif job.last_error == "lamp_unconfirmed":
                 state = "unconfirmed"
             elif job.last_error in {"lamp_denied", "lamp_not_dispatched"}:

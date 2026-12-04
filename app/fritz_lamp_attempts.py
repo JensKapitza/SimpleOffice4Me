@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .fritz_lamp_contract import switch_bulb
+from .fritz_lamp_contract import reported_off_countdown, switch_bulb
 from .fritz_lamp_tls import DispatchCancelled, GatewayError
 
 
@@ -84,12 +84,18 @@ def dispatch_lamp(
     gateway,
     session: str,
     may_dispatch: Callable[[], bool],
+    required_off_countdown: int | None = None,
 ) -> str:
     """Caller supplies an authenticated confirmed event and its final eligibility callback."""
     if not may_dispatch():
         return "not_dispatched"
     if (previous := attempts.status(account_id, event_id)) is not None:
         return previous
+
+    if required_off_countdown is not None and (
+        active is not True or type(required_off_countdown) is not int or not 1 <= required_off_countdown <= 1440
+    ):
+        raise ValueError("invalid required switch-off countdown")
 
     def write(path, body):
         if not attempts.claim(account_id, event_id):
@@ -107,8 +113,14 @@ def dispatch_lamp(
             attempts.finish(account_id, event_id, "accepted")
 
     try:
+        if required_off_countdown is not None:
+            unit = gateway.read_unit_configuration(approved_uid, session=session, may_dispatch=may_dispatch)
+            if not may_dispatch():
+                return "not_dispatched"
+            if reported_off_countdown(unit, approved_uid) != required_off_countdown:
+                return "countdown_unverified"
         return switch_bulb(
-            approved_uid, active, may_dispatch=may_dispatch,
+            approved_uid, active, may_dispatch=may_dispatch, only_if_off=required_off_countdown is not None,
             read=lambda path: gateway.read_unit(path, session=session, may_dispatch=may_dispatch),
             write=write,
         )

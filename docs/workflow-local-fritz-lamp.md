@@ -41,6 +41,25 @@ ein bestätigtes Einschalten aus SimpleOffice den Countdown am Gateway auslöst,
 auch wenn danach SimpleOffice getrennt wird und Gateway und Lampe verbunden
 bleiben. Diese Kombination ist noch nicht auf Hardware bestätigt.
 
+## Nur mit erwartetem Abschalt-Countdown einschalten
+
+Für **Einschalten** kannst du optional **Abschalt-Countdown am Gateway
+voraussetzen (Min.)** eintragen, etwa 10 Minuten. Stelle zuerst denselben
+Abschalt-Countdown am Gateway ein. SimpleOffice schaltet nur, wenn der
+Countdown für genau diese Lampe unmittelbar vorher lesbar ist und der
+gewünschten Dauer entspricht. Fehlt der Wert oder weicht er ab, bleibt die
+Lampe unverändert. Ist sie bereits an, wird sie nicht erneut eingeschaltet,
+damit der laufende Countdown nicht über diesen Workflow neu gestartet wird.
+Bei **Ausschalten** muss das Feld leer bleiben. Alte Regeln ohne diese
+Option behalten ihr Verhalten.
+
+Die Frist „Ausführen innerhalb“ bleibt davon unabhängig. Die Option
+ändert keine Gateway-Einstellungen und legt keinen Abschaltjob an.
+Der gelesene Wert und der Schaltbefehl sind getrennte Gateway-Anfragen;
+andere Steuerungen können den Zustand zwischenzeitlich ändern. Das
+tatsächliche Abschalten und der Betrieb ohne laufendes SimpleOffice
+müssen bei deinem Gateway und deiner Lampe separat geprüft werden.
+
 ## Verlauf nach Änderung einer Regel
 
 Jeder neue Versuch speichert, ob die freigegebene Regel ein- oder ausschalten wollte. Der Verlauf zeigt die ursprüngliche Auslösezeit und Frist mit gespeicherter Absenderzeitzone. Ältere Aufträge ohne Aufzeichnung werden nicht als Ein- oder Ausschalten geraten. Aufträge einer inzwischen geänderten Regel werden als blockiert gezeigt. „Vom Gateway angenommen“ bedeutet keine Bestätigung des physischen Zustands.

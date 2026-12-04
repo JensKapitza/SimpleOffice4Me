@@ -99,6 +99,7 @@ def switch_bulb(
     read: Callable[[str], object],
     write: Callable[[str, dict], None],
     may_dispatch: Callable[[], bool],
+    only_if_off: bool = False,
 ) -> str:
     """Send an explicit state, never toggle, apply templates, or retry writes.
 
@@ -111,9 +112,12 @@ def switch_bulb(
     path = _endpoint(approved_uid)
     if not may_dispatch():
         return "not_dispatched"
-    if not _bulb_switch_available(read(path), approved_uid):
+    unit = read(path)
+    if not _bulb_switch_available(unit, approved_uid):
         return "lamp_unavailable"
     if not may_dispatch():
         return "not_dispatched"
+    if only_if_off and unit["interfaces"]["onOffInterface"]["active"]:
+        return "already_on"
     write(path, {"interfaces": {"onOffInterface": {"active": active}}})
     return "accepted"

@@ -342,7 +342,7 @@ def local_lamp_settings():
     if operation not in forms:
         abort(400)
     required = forms[operation] | {"operation"}
-    optional = {"clear_trust"} if operation == "save" else set()
+    optional = {"clear_trust", "required_off_countdown"} if operation == "save" else set()
     supplied = set(request.form) - {"_csrf_token"}
     if (not required <= supplied or supplied - required - optional
             or any(len(request.form.getlist(key)) != 1 for key in request.form)):
@@ -362,8 +362,12 @@ def local_lamp_settings():
             seconds = request.form["timeout_seconds"]
             if trigger is None or state is None or not re.fullmatch(r"[0-9]{2,3}", seconds):
                 abort(400)
+            countdown = request.form.get("required_off_countdown")
+            if countdown is not None and countdown != "" and not re.fullmatch(r"[1-9][0-9]{0,3}", countdown):
+                abort(400)
+            duration = {} if countdown is None else {"required_off_countdown": int(countdown) if countdown else None}
             current.configure({
-                "owner_account_id": g.user["id"], "hostname": request.form["hostname"].strip(),
+                **duration, "owner_account_id": g.user["id"], "hostname": request.form["hostname"].strip(),
                 "address": request.form["address"].strip(), "unit_uid": request.form["unit_uid"].strip(),
                 "username": request.form["username"].strip(), "trigger": trigger, "active": state,
                 "timeout_seconds": int(seconds), "origin_timezone": request.form["zone"].strip(),

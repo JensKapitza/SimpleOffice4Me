@@ -59,6 +59,27 @@ class LocalLampRouteTests(PublicHttpTestCase):
             self.assertNotIn(PROFILE["username"].encode(), page.data)
         gateway.assert_not_called()
 
+    def test_countdown_requirement_is_optional_and_only_configures_while_paused(self):
+        gateway = Mock()
+        with patch("app.workflow_local_lamp.LampGateway", gateway):
+            self.assertEqual(self._post(**{**PROFILE, "required_off_countdown": "10"}).status_code, 303)
+            profile = self._profile()
+            self.assertFalse(profile.enabled)
+            self.assertEqual(10, profile.required_off_countdown)
+            self.assertIn(b'name="required_off_countdown" value="10"', self.client.get(INDEX).data)
+            saved = {**PROFILE, "revision": profile.revision}
+            self.assertEqual(self._post(**{**saved, "required_off_countdown": "-1"}).status_code, 400)
+            self.assertEqual(self._post(**{**saved, "required_off_countdown": "1441"}).status_code, 303)
+            self.assertEqual(self._post(**{**saved, "action": "off"}).status_code, 303)
+            self.assertEqual(profile.revision, self._profile().revision)
+            self.assertEqual(self._post(**saved).status_code, 303)
+            self.assertEqual(10, self._profile().required_off_countdown)
+            self.assertEqual(self._post(**{**saved, "revision": self._profile().revision,
+                                          "action": "off", "required_off_countdown": ""}).status_code, 303)
+            self.assertFalse(self._profile().active)
+            self.assertIsNone(self._profile().required_off_countdown)
+        gateway.assert_not_called()
+
     def test_blank_certificate_preserves_custom_ca_and_clear_is_explicit(self):
         certificate = "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----"
         with patch("app.fritz_lamp_config.ssl.create_default_context"):

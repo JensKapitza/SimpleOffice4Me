@@ -141,6 +141,26 @@ class TestLampTLS(unittest.TestCase):
         self.assertEqual(self.server.auth, [f"AVM-SID {SID}", f"AVM-SID {SID}"])
         self.assertNotIn("1example!", str(self.server.requests))
 
+    def test_timed_condition_reads_gateway_configuration_without_writing_it(self):
+        from app.fritz_lamp_attempts import LampAttempts, dispatch_lamp
+
+        unit = {**BULB, "timer": {"timerMode": "countdown", "countdown": {"mode": "turnOff", "time": 10}}}
+        self.server.get_reply = (200, json.dumps(unit).encode())
+        gateway = self.client()
+        with tempfile.TemporaryDirectory() as root:
+            kwargs = {"gateway": gateway, "session": SID, "may_dispatch": lambda: True}
+            attempts = LampAttempts(Path(root) / "attempts.db")
+            self.assertEqual("countdown_unverified", dispatch_lamp(attempts, 1, "wrong",
+                             UID, True, required_off_countdown=12, **kwargs))
+            self.assertEqual("accepted", dispatch_lamp(attempts, 1, "match",
+                             UID, True, required_off_countdown=10, **kwargs))
+            self.assertEqual("accepted", dispatch_lamp(attempts, 1, "match",
+                             UID, True, required_off_countdown=10, **kwargs))
+        config = PATH.replace("/overview/", "/configuration/")
+        self.assertEqual([("GET", config, None), ("GET", config, None), ("GET", PATH, None),
+                          ("PUT", PATH, {"interfaces": {"onOffInterface": {"active": True}}})],
+                         self.server.requests)
+
     def test_discovery_reads_fixed_list_and_never_switches(self):
         raw = [
             {**BULB, "UID": "lamp-2", "deviceUid": "parent", "name": "Same"},

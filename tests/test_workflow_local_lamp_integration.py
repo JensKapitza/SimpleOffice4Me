@@ -126,6 +126,54 @@ class CopyLampBridgeTests(TestCase):
         self.assertEqual("lamp_denied", self.worker.run_once().last_error)
         self.router.write_state.assert_not_called()
 
+    def _countdown_rule(self, actual=10):
+        self.source.load.return_value = replace(self.source.load.return_value, required_off_countdown=10)
+        unit = {**self.router.read_unit.return_value,
+                "timer": {"timerMode": "countdown", "countdown": {"mode": "turnOff", "time": actual}}}
+        self.router.read_unit_configuration.return_value = unit
+        return unit
+
+    def test_countdown_requirement_rejects_mismatch_and_preserves_receipt(self):
+        self._countdown_rule(actual=8)
+        self.enqueue()
+        result = self.worker.run_once()
+        self.assertEqual("lamp_countdown_unverified", result.last_error)
+        self.router.read_unit_configuration.assert_called_once()
+        self.router.read_unit.assert_not_called()
+        self.router.write_state.assert_not_called()
+        receipt, = lamp.management_view(self.root, "alice", 12)["receipts"]
+        self.assertEqual("countdown_unverified", receipt["state"])
+        self.assertIsNone(self.worker.run_once())
+
+    def test_countdown_requirement_does_not_restart_an_existing_on_state(self):
+        self._countdown_rule()
+        self.router.read_unit.return_value["interfaces"]["onOffInterface"]["active"] = True
+        self.enqueue()
+        self.assertEqual("lamp_already_on", self.worker.run_once().last_error)
+        self.assertEqual("already_on", lamp.management_view(self.root, "alice", 12)["receipts"][0]["state"])
+        self.router.write_state.assert_not_called()
+
+    def test_countdown_requirement_rechecks_window_after_read(self):
+        unit = self._countdown_rule()
+        def slow_gateway(*args, **kwargs):
+            self._clock.return_value = self.now + timedelta(seconds=130)
+            return unit
+        self.router.read_unit_configuration.side_effect = slow_gateway
+        self.enqueue()
+        self.assertEqual("lamp_window_missed", self.worker.run_once().last_error)
+        self.router.read_unit.assert_not_called()
+        self.router.write_state.assert_not_called()
+
+    def test_countdown_requirement_uses_one_switch_write_for_an_off_lamp(self):
+        self._countdown_rule()
+        self.enqueue()
+        job = self.worker.run_once()
+        self.assertEqual("succeeded", job.state, job.last_error)
+        lamp.deliver(self.root, job)
+        self.router.read_unit_configuration.assert_called_once()
+        self.router.write_state.assert_called_once()
+        self.assertIs(self.router.write_state.call_args.args[1], True)
+
     def test_setup_check_reads_bulb_with_rule_paused_and_never_switches(self):
         current = replace(self.source.load.return_value, enabled=False)
         self.source.load.return_value = current
