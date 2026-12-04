@@ -40,7 +40,7 @@ class FolderImportRecoveryTests(unittest.TestCase):
     def copy_bytes(self, reference, output):
         self.assertEqual("doc-id", reference.value)
         output.write(self.content)
-        return SimpleNamespace(ok=True)
+        return SimpleNamespace(ok=True, value=SimpleNamespace(size=len(self.content)))
 
     def replay(self, data=None):
         stream = io.BytesIO(self.content if data is None else data)
@@ -57,6 +57,30 @@ class FolderImportRecoveryTests(unittest.TestCase):
         self.metadata["size"] += 1
         self.assertIsNone(self.replay())
         self.store.update_metadata.assert_not_called()
+
+    def test_legacy_metadata_without_size_uses_verified_storage_size(self):
+        del self.metadata["size"]
+        result = self.replay()
+        self.assertEqual(len(self.content), result["size"])
+        self.assertEqual(self.expected, result["attributes"]["folder_import_origin"])
+        self.assertNotIn("size", self.metadata)
+
+    def test_verified_copy_size_mismatch_not_accepted(self):
+        def inconsistent_copy(reference, output):
+            copied = self.copy_bytes(reference, output)
+            copied.value.size += 1
+            return copied
+
+        del self.metadata["size"]
+        self.storage.copy_verified_to.side_effect = inconsistent_copy
+        self.assertIsNone(self.replay())
+        self.store.update_metadata.assert_not_called()
+
+    def test_empty_file_with_legacy_metadata_is_accepted(self):
+        self.content = b""
+        self.metadata["sha256"] = hashlib.sha256(self.content).hexdigest()
+        del self.metadata["size"]
+        self.assertEqual(0, self.replay()["size"])
 
     def test_content_mismatch_not_accepted(self):
         self.assertIsNone(self.replay(b"changed bytes"))

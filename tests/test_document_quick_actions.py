@@ -206,19 +206,21 @@ class DocumentQuickActionsTest(unittest.TestCase):
                 if content == b"reject me":
                     return OperationResult.failure(ErrorCode.STORAGE_UNAVAILABLE, "simulated failure")
                 return OperationResult.success(StoredObject(
-                    object_id=LogicalObjectId("folder-uploaded-object"),
+                    object_id=LogicalObjectId(f"folder-uploaded-object-{len(imported)}"),
                     version="folder-version",
                     size=len(content),
                     location=location,
                 ))
 
         class FakeStore:
-            @staticmethod
-            def get_document(document_id):
-                return {"document_id": document_id}
+            def __init__(self):
+                self.attributes = {}
 
-            @staticmethod
-            def update_metadata(document_id, *, attributes, author):
+            def get_document(self, document_id):
+                return {"document_id": document_id, "attributes": dict(self.attributes.get(document_id, {}))}
+
+            def update_metadata(self, document_id, *, attributes, author):
+                self.attributes.setdefault(document_id, {}).update(attributes)
                 provenance.append((document_id, attributes, author))
 
         class FakeSettings:
@@ -259,6 +261,9 @@ class DocumentQuickActionsTest(unittest.TestCase):
         self.assertEqual(2, len(completed))
         self.assertEqual(1, len(failed))
         self.assertEqual(2, len(provenance))
+        self.assertNotEqual(provenance[0][0], provenance[1][0])
+        for _, details in completed:
+            self.assertIn("folder_import_origin", details["imported_metadata"]["attributes"])
         first_origin = provenance[0][1]["folder_import_origin"]
         second_origin = provenance[1][1]["folder_import_origin"]
         self.assertEqual("source-a/Telegram", first_origin["source_path"])

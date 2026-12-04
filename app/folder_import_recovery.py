@@ -90,6 +90,8 @@ def existing_matching_folder_import(
                 return None
             stored.seek(0)
             stored_digest, stored_size = _fingerprint(stored)
+            if copied.value.size != stored_size:
+                return None
     except (OSError, RuntimeError, ValueError, AttributeError):
         return None
     incoming_position = content.tell()
@@ -101,13 +103,15 @@ def existing_matching_folder_import(
     if (
         (incoming_digest, incoming_size) != (stored_digest, stored_size)
         or metadata.get("sha256") != stored_digest
-        or metadata.get("size") != stored_size
+        or ("size" in metadata and metadata["size"] != stored_size)
     ):
         return None
     source_origin = folder_import_origin(import_id, source_relative_path, actor, source_identity)
     if source_origin and not _compatible_origin(_origin(metadata), source_origin):
         return None
-    return persist_folder_import_origin(store, metadata, source_origin, actor, logger)
+    confirmed = persist_folder_import_origin(store, metadata, source_origin, actor, logger)
+    # V1 document metadata has no size field; the verified StoragePort copy does.
+    return {**confirmed, "size": stored_size}
 
 
 def folder_import_origin(

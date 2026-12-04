@@ -4,7 +4,10 @@ First independently reviewable part of #1421. The existing authenticated
 folder upload, document store and storage adapter remain the single entry
 point. A retry of an interrupted multipart import is confirmed only when
 the actor-scoped destination and both SHA-256 and byte count agree with the
-stored copy and catalog metadata. The required source-folder provenance must
+stored copy and catalog metadata. Legacy V1 document metadata does not contain
+an explicit size: the byte count is checked against the verified StoragePort
+copy result, and any present catalog size must also agree. The verified size
+is returned for inbox completion without changing legacy metadata. The required source-folder provenance must
 also be present in persistent metadata. An identical replay does not rewrite
 already confirmed provenance or discard additional metadata. Incompatible
 source identities are conflicts, not new imports.
