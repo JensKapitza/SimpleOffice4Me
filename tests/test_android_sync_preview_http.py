@@ -250,7 +250,7 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         self.assertNotIn("555-9000", preview.get_data(as_text=True))
         self.assertNotIn(baseline["birthday"], preview.get_data(as_text=True))
         conflict = self._compare("contacts", payload([{**first, "birthday": "--05-03"}]))
-        self.assertEqual({"id": first["id"], "state": "review", "to_android": [], "to_office": [],
+        self.assertEqual({"id": first["id"], "state": "birthday-conflict", "to_android": [], "to_office": [],
                           "conflicts": [{"field": "birthday", "android": "--05-03", "office": "--04-03"}]},
                          conflict.json["rows"][0])
         other = self._compare("contacts", {**body, "enrollment": "d" * 64})
@@ -344,7 +344,7 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         return self.mobile.post(PAGE + "contact-birthday-export/" + step, base_url=ORIGIN, json=document,
                                 headers=self.headers if headers is None else headers)
 
-    def test_device_local_birthday_export_requires_readback_before_advancing_common_state(self):
+    def test_device_local_birthday_roundtrip_requires_readback_and_preserves_same_name_contact(self):
         from app.android_sync_contact_export import LOCAL_CONTACT_SCOPE
         store = ContactStore(app.config["DOCUMENT_ROOT"])
         first = contact("17")
@@ -352,6 +352,10 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         self.assertEqual(200, self.commit_contacts(body, self.review("contacts", body).json["review"]).status_code)
         item, = store.contacts("owner")
         key = item["contact_id"]
+        same_name = {**body, "rows": [{**contact("18"), "birthday": "--03-10"}]}
+        self.assertEqual(200, self.commit_contacts(
+            same_name, self.review("contacts", same_name).json["review"]).status_code)
+        other, = (row for row in store.contacts("owner") if row["contact_id"] != key)
         old_baseline = item["source"]["baseline_v1"]
         store.patch_fields(key, {"birthday": "--08-09"}, "owner")
         expected_present = {**first, "birthday": "--08-09"}
@@ -379,11 +383,91 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         self.assertEqual("--08-09", current["fields"]["birthday"])
         self.assertNotEqual(old_baseline["birthday"], current["source"]["baseline_v1"]["birthday"])
         self.assertEqual(old_baseline["name"], current["source"]["baseline_v1"]["name"])
-        next_device = {**body, "rows": [{**first, "birthday": "--08-10"}]}
+        next_device = {**body, "rows": [{**first, "birthday": "--02-29"}]}
         self.assertEqual("import", self._compare("contacts", next_device).json["rows"][0]["state"])
         before = store.contacts_path.read_bytes()
         self.assertEqual(409, self._birthday_export("acknowledge", {**auth, "observed": expected_present}).status_code)
         self.assertEqual(before, store.contacts_path.read_bytes())
+
+        return_review = self._contact_edit(next_device)
+        self.assertEqual(200, return_review.status_code)
+        self.assertEqual(["birthday"], return_review.json["fields"])
+        self.assertEqual(before, store.contacts_path.read_bytes())
+        return_token = return_review.json["review"]
+        self.assertEqual({"updated": 1, "fields": ["birthday"]},
+                         self._contact_edit(next_device, return_token).json)
+        landed = store.get(key, "owner")
+        self.assertEqual(current["source"]["source_id"], landed["source"]["source_id"])
+        self.assertEqual({**current["fields"], "birthday": "--02-29"}, landed["fields"])
+        self.assertIn("BDAY:--02-29", store.vcard(key, "owner"))
+        self.assertEqual(other, store.get(other["contact_id"], "owner"))
+        self.assertEqual(2, len(store.contacts("owner")))
+        self.assertEqual("in-sync", self._compare("contacts", next_device).json["rows"][0]["state"])
+        persisted = store.contacts_path.read_bytes()
+        self.assertEqual(409, self._contact_edit(next_device, return_token).status_code)
+        self.assertEqual(persisted, store.contacts_path.read_bytes())
+
+    def _birthday_conflict(self, direction, step, document, *, headers=None):
+        return self.mobile.post(PAGE + "contact-birthday-conflict-" + direction + "/" + step,
+                                base_url=ORIGIN, json=document, headers=self.headers if headers is None else headers)
+
+    def _conflicting_local_birthday(self):
+        from app.android_sync_contact_export import LOCAL_CONTACT_SCOPE
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        first = contact("17")
+        body = {**payload([first]), "android_scope": LOCAL_CONTACT_SCOPE}
+        self.assertEqual(200, self.commit_contacts(body, self.review("contacts", body).json["review"]).status_code)
+        item, = store.contacts("owner")
+        key = item["contact_id"]
+        store.patch_fields(key, {"birthday": "--08-09"}, "owner")
+        return store, key, {**body, "rows": [{**first, "birthday": "2000-02-29"}]}
+
+    def test_birthday_conflict_explicit_android_choice_preserves_contact_and_invalidates_old_review(self):
+        store, key, body = self._conflicting_local_birthday()
+        self.assertEqual(409, self._contact_edit(body).status_code)
+        self.assertEqual(409, self._birthday_export("review", body).status_code)
+        compare = self._compare("contacts", body).json["rows"][0]
+        self.assertEqual([{"field": "birthday", "android": "2000-02-29", "office": "--08-09"}], compare["conflicts"])
+        self.assertEqual(403, self._birthday_conflict("import", "review", body, headers=APK).status_code)
+        preview = self._birthday_conflict("import", "review", body)
+        self.assertEqual(200, preview.status_code)
+        self.assertEqual("--08-09", preview.json["birthday"])
+        self.assertEqual("private, no-store", preview.headers["Cache-Control"])
+        self.assertEqual(["birthday"], preview.json["fields"])
+        save = {"review": preview.json["review"], "batch": body}
+        before = store.get(key, "owner")
+        self.assertEqual(409, self._birthday_conflict("export", "authorize", save).status_code)
+        store.patch_fields(key, {"birthday": "--08-10"}, "owner")
+        self.assertEqual(409, self._birthday_conflict("import", "commit", save).status_code)
+        self.assertEqual("--08-10", store.get(key, "owner")["fields"]["birthday"])
+        preview = self._birthday_conflict("import", "review", body)
+        save["review"] = preview.json["review"]
+        self.assertEqual({"updated": 1, "fields": ["birthday"]},
+                         self._birthday_conflict("import", "commit", save).json)
+        self.assertEqual({**before["fields"], "birthday": "2000-02-29"}, store.get(key, "owner")["fields"])
+        self.assertEqual("in-sync", self._compare("contacts", body).json["rows"][0]["state"])
+        self.assertEqual(409, self._birthday_conflict("import", "commit", save).status_code)
+
+    def test_birthday_conflict_explicit_office_choice_requires_exact_readback(self):
+        store, key, body = self._conflicting_local_birthday()
+        bad = {**body, "rows": [{**body["rows"][0], "name": "Separate unreviewed name"}]}
+        for direction in ("import", "export"):
+            self.assertEqual(409, self._birthday_conflict(direction, "review", bad).status_code)
+        preview = self._birthday_conflict("export", "review", body)
+        self.assertEqual(200, preview.status_code)
+        save = {"review": preview.json["review"], "batch": body}
+        self.assertEqual(409, self._birthday_export("authorize", save).status_code)
+        self.assertEqual(409, self._birthday_conflict("import", "commit", save).status_code)
+        self.assertEqual({"birthday": "--08-09"}, self._birthday_conflict("export", "authorize", save).json)
+        before = store.get(key, "owner")
+        observed = {**body["rows"][0], "birthday": "--08-09"}
+        self.assertEqual(409, self._birthday_conflict("export", "acknowledge",
+                              {**save, "observed": {**observed, "emails": ["synthetic@example.test"]}}).status_code)
+        self.assertEqual(before, store.get(key, "owner"))
+        self.assertEqual({"acknowledged": 1}, self._birthday_conflict("export", "acknowledge",
+                                                                   {**save, "observed": observed}).json)
+        self.assertEqual(before["fields"], store.get(key, "owner")["fields"])
+        self.assertEqual("in-sync", self._compare("contacts", {**body, "rows": [observed]}).json["rows"][0]["state"])
 
     def test_birthday_export_rejects_stale_target_and_no_implicit_add_clear_or_conflict(self):
         from app.android_sync_contact_export import LOCAL_CONTACT_SCOPE
@@ -589,8 +673,8 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         self.assertEqual(409, self._calendar_export("acknowledge", {**auth, "observed": observed}).status_code)
         self.assertEqual(persisted, collections.events.path.read_bytes())
 
-    def test_calendar_export_moves_a_dst_appointment_without_changing_zone_or_dav(self):
-        collections, _, report, _, _ = self._dav_import_fixture()
+    def test_calendar_roundtrip_preserves_dst_zone_identity_and_dav_revision(self):
+        collections, path, report, _, _ = self._dav_import_fixture()
         first = event(start="2026-10-25T00:30:00Z", end="2026-10-25T01:30:00Z", all_day=False)
         body = payload([first], office="own-phone")
         self.assertEqual(200, self.commit_calendar(body, self.review("calendar", body).json["review"]).status_code)
@@ -610,6 +694,26 @@ class AndroidImportReviewHttpTests(PublicHttpTestCase):
         row, = collections.events.events("owner", "own-phone")
         self.assertEqual((item["event_id"], "Europe/Berlin"), (row["event_id"], row["timezone"]))
         self.assertEqual("in-sync", self._compare("calendar", payload([changed], office="own-phone")).json["rows"][0]["state"])
+
+        # A later Android edit must be compared to the last confirmed state, not the original import.
+        returned = {**changed, "start": "2026-10-25T02:30:00Z", "end": "2026-10-25T03:30:00Z"}
+        return_batch = payload([returned], office="own-phone")
+        compare = self._compare("calendar", return_batch)
+        self.assertEqual("import", compare.json["rows"][0]["state"])
+        back = self._calendar_edit(return_batch)
+        self.assertEqual(200, back.status_code)
+        self.assertEqual(["end", "start"], back.json["fields"])
+        self.assertEqual(([], before), report(before))
+        self.assertEqual(200, self._calendar_edit(return_batch, back.json["review"]).status_code)
+        returned_row, = collections.events.events("owner", "own-phone")
+        self.assertEqual((item["event_id"], "Europe/Berlin", returned["start"], returned["end"]),
+                         tuple(returned_row[key] for key in ("event_id", "timezone", "start", "end")))
+        updated, after = report(before)
+        self.assertEqual([f'{path}{item["event_id"]}.ics'], updated)
+        self.assertEqual(([], after), report(after))
+        self.assertEqual(409, self._calendar_edit(return_batch, back.json["review"]).status_code)
+        self.assertEqual(([], after), report(after))
+        self.assertEqual("in-sync", self._compare("calendar", return_batch).json["rows"][0]["state"])
 
     def test_calendar_export_rejects_kind_change_and_stale_appointments(self):
         collections = CalendarCollections(app.config["DOCUMENT_ROOT"])

@@ -68,7 +68,10 @@ final class AndroidDeviceComparison {
         String implied = !conflicts.isEmpty() ? "review" : !direction ? "in-sync"
                 : toOffice.isEmpty() ? "export" : toAndroid.isEmpty() ? "import" : "merge";
         boolean common = "confirm-common".equals(state) && "in-sync".equals(implied);
-        if ((!implied.equals(state) && !common) || (direction && !conflicts.isEmpty()) || item.length() != 5) throw bad();
+        boolean birthday = "birthday-conflict".equals(state) && fields == CONTACT_FIELDS
+                && conflicts.size() == 1 && "birthday".equals(conflicts.get(0).field())
+                && !conflicts.get(0).android().isEmpty() && !conflicts.get(0).office().isEmpty();
+        if ((!implied.equals(state) && !common && !birthday) || (direction && !conflicts.isEmpty()) || item.length() != 5) throw bad();
         return new Row(state, toOffice, toAndroid, Collections.unmodifiableList(conflicts));
     }
 
@@ -122,7 +125,7 @@ final class AndroidDeviceComparison {
             case "confirm-common" -> en ? "Same values; confirm the common state" : "Gleiche Werte; Abgleichstand bestätigen";
             case "archived" -> en ? "Archived in SimpleOffice" : "In SimpleOffice archiviert";
             case "unavailable" -> en ? "Comparison unavailable" : "Vergleich nicht möglich";
-            case "review" -> en ? "! Conflicting values" : "! Unterschiedliche Werte";
+            case "review", "birthday-conflict" -> en ? "! Conflicting values" : "! Unterschiedliche Werte";
             default -> "";
         };
         if (!note.isEmpty()) text.append("\n  ").append(note);

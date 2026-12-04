@@ -60,7 +60,9 @@ final class AndroidDeviceImportFlow {
                                  AndroidDeviceImportClient.EditApproval approval) {}
 
     private record BirthdayEdit(AndroidContactImportRecord.Row row, String enrollment,
-                                AndroidDeviceImportClient.Batch batch, AndroidDeviceImportClient.BirthdayApproval approval) {}
+                                AndroidDeviceImportClient.Batch batch, AndroidDeviceImportClient.BirthdayApproval approval, boolean conflict) {}
+    private record BirthdayConflictEdit(AndroidContactImportRecord.Row row, String enrollment,
+            AndroidDeviceImportClient.Batch batch, AndroidDeviceImportClient.BirthdayImportApproval approval) {}
 
     private record CalendarExportEdit(AndroidCalendarImportRecord.Row row, String enrollment,
                                        AndroidDeviceImportClient.Batch batch,
@@ -138,8 +140,8 @@ final class AndroidDeviceImportFlow {
                 .append(msg(journey, "Your SimpleOffice address book", "Dein SimpleOffice-Adressbuch"))
                 .append("\n\n").append(msg(journey, "Import creates new contacts only. Android data stays unchanged.",
                         "Nur neue Kontakte werden beim Import angelegt. Android-Daten bleiben unverändert."))
-                .append("\n").append(msg(journey, "Changes to name or birthday can be confirmed separately. Conflicts are not applied.",
-                        "Änderungen an Namen oder Geburtstag kannst du separat bestätigen. Konflikte werden nicht übernommen."))
+                .append("\n").append(msg(journey, "Confirm contact updates or resolve a birthday conflict under Review updates.",
+                        "Kontaktdaten bestätigen oder einen Geburtstagskonflikt lösen: Änderungen prüfen."))
                 .append("\n").append(msg(journey, "Skipped: ", "Übersprungen: ")).append(page.skipped())
                 .append(" · ").append(msg(journey, "Conflicting birthdays: ", "Widersprüchliche Geburtstage: "))
                 .append(page.birthdayConflicts());
@@ -164,20 +166,23 @@ final class AndroidDeviceImportFlow {
         List<AndroidContactImportRecord.Row> eligible = new ArrayList<>();
         List<AndroidContactImportRecord.Row> onAndroid = new ArrayList<>();
         List<AndroidContactImportRecord.Row> common = new ArrayList<>();
+        List<AndroidContactImportRecord.Row> conflicts = new ArrayList<>();
         if (result.reviewed != null) {
             for (var row : page.rows()) {
                 var comparison = result.reviewed.comparison.get(row.id());
                 if (AndroidDeviceComparison.canUpdate(comparison, true)) eligible.add(row);
                 if (canExportBirthday(selection, row, comparison)) onAndroid.add(row);
                 if (needsCommon(comparison)) common.add(row);
+                if (comparison != null && "birthday-conflict".equals(comparison.state())) conflicts.add(row);
             }
         }
-        if (!eligible.isEmpty() || !onAndroid.isEmpty() || !common.isEmpty()) preview.setNeutralButton(
+        if (!eligible.isEmpty() || !onAndroid.isEmpty() || !common.isEmpty() || !conflicts.isEmpty()) preview.setNeutralButton(
                 msg(journey, "Review updates", "Änderungen prüfen"),
                 (ignored, which) -> chooseDirection(journey,
                         eligible.isEmpty() ? null : () -> chooseContactUpdate(journey, selection, result, eligible),
                         onAndroid.isEmpty() ? null : () -> chooseBirthday(journey, selection, result, onAndroid),
-                        common.isEmpty() ? null : () -> chooseCommonContact(journey, selection, result, common)));
+                        common.isEmpty() ? null : () -> chooseCommonContact(journey, selection, result, common),
+                        conflicts.isEmpty() ? null : () -> chooseBirthdayConflict(journey, selection, result, conflicts)));
         show(journey, preview);
     }
 
@@ -193,6 +198,10 @@ final class AndroidDeviceImportFlow {
     }
 
     private void chooseDirection(Journey journey, Runnable office, Runnable android, Runnable common) {
+        chooseDirection(journey, office, android, common, null);
+    }
+
+    private void chooseDirection(Journey journey, Runnable office, Runnable android, Runnable common, Runnable conflict) {
         List<Runnable> actions = new ArrayList<>();
         List<String> labels = new ArrayList<>();
         if (office != null) { labels.add("Android → SimpleOffice"); actions.add(office); }
@@ -200,6 +209,10 @@ final class AndroidDeviceImportFlow {
         if (common != null) {
             labels.add(msg(journey, "Confirm common state", "Abgleichstand bestätigen"));
             actions.add(common);
+        }
+        if (conflict != null) {
+            labels.add(msg(journey, "Resolve birthday conflict", "Geburtstagskonflikt lösen"));
+            actions.add(conflict);
         }
         if (actions.size() == 1) actions.get(0).run();
         else if (!actions.isEmpty()) choose(journey, msg(journey, "Choose an action", "Aktion auswählen"),
@@ -250,6 +263,64 @@ final class AndroidDeviceImportFlow {
         }, accepted -> refresh.run());
     }
 
+    private void chooseBirthdayConflict(Journey journey, ContactSelection selection, ContactConfirmation page,
+                                        List<AndroidContactImportRecord.Row> rows) {
+        String[] names = new String[rows.size()];
+        for (int i = 0; i < names.length; i++) names[i] = contactLabel(journey, rows.get(i));
+        choose(journey, msg(journey, "Choose one linked contact", "Einen verknüpften Kontakt auswählen"),
+                names, index -> {
+            var row = rows.get(index);
+            var expectedOffice = page.reviewed.comparison.get(row.id()).conflicts().get(0).office();
+            Session s = journey.session;
+            load(journey, false, signal -> {
+                var batch = contactEditBatch(journey, signal, selection, row, page.enrollment);
+                var approval = AndroidDeviceImportClient.reviewBirthdayConflictImport(batch, s.cookie, s.csrf, s.userAgent);
+                if (!expectedOffice.equals(approval.officeBirthday()) || row.birthday().equals(approval.officeBirthday()))
+                    throw new AndroidDeviceImportClient.Rejected(409);
+                checkWorker(journey, signal);
+                return new BirthdayConflictEdit(row, page.enrollment, batch, approval);
+            }, edit -> showBirthdayConflict(journey, selection, edit));
+        });
+    }
+
+    private void showBirthdayConflict(Journey journey, ContactSelection selection, BirthdayConflictEdit edit) {
+        String text = contactLabel(journey, edit.row) + "\n\n"
+                + msg(journey, "Birthday on Android: ", "Geburtstag auf Android: ") + edit.row.birthday() + "\n"
+                + msg(journey, "Birthday in SimpleOffice: ", "Geburtstag in SimpleOffice: ") + edit.approval.officeBirthday();
+        var dialog = builder(journey).setTitle(msg(journey, "Resolve birthday conflict", "Geburtstagskonflikt lösen"))
+                .setMessage(text)
+                .setPositiveButton(msg(journey, "Use Android date", "Android-Datum übernehmen"),
+                        (ignored, which) -> commitBirthdayConflict(journey, selection, edit));
+        if (AndroidLocalBirthdayWriter.LOCAL_SCOPE.equals(selection.source.scope())) {
+            dialog.setNeutralButton(msg(journey, "Use SimpleOffice date", "SimpleOffice-Datum übernehmen"),
+                    (ignored, which) -> reviewBirthdayConflictExport(journey, selection, edit));
+        }
+        show(journey, dialog);
+    }
+
+    private void commitBirthdayConflict(Journey journey, ContactSelection selection, BirthdayConflictEdit edit) {
+        Session s = journey.session;
+        load(journey, true, signal -> {
+            var batch = contactEditBatch(journey, signal, selection, edit.row, edit.enrollment);
+            if (!batch.equals(edit.batch)) throw new AndroidDeviceImportClient.Rejected(409);
+            checkWorker(journey, signal);
+            AndroidDeviceImportClient.commitBirthdayConflictImport(batch, edit.approval, s.cookie, s.csrf, s.userAgent);
+            return true;
+        }, accepted -> contactPreview(journey, selection));
+    }
+
+    private void reviewBirthdayConflictExport(Journey journey, ContactSelection selection, BirthdayConflictEdit edit) {
+        Session s = journey.session;
+        load(journey, false, signal -> {
+            var batch = contactEditBatch(journey, signal, selection, edit.row, edit.enrollment);
+            if (!batch.equals(edit.batch)) throw new AndroidDeviceImportClient.Rejected(409);
+            var approval = AndroidDeviceImportClient.reviewBirthday(batch, true, s.cookie, s.csrf, s.userAgent);
+            if (!edit.approval.officeBirthday().equals(approval.birthday())) throw new AndroidDeviceImportClient.Rejected(409);
+            checkWorker(journey, signal);
+            return new BirthdayEdit(edit.row, edit.enrollment, batch, approval, true);
+        }, approved -> showBirthdayEdit(journey, selection, approved));
+    }
+
     private void chooseBirthday(Journey journey, ContactSelection selection, ContactConfirmation page,
                                 List<AndroidContactImportRecord.Row> rows) {
         String[] names = new String[rows.size()];
@@ -260,10 +331,10 @@ final class AndroidDeviceImportFlow {
             Session s = journey.session;
             load(journey, false, signal -> {
                 var batch = contactEditBatch(journey, signal, selection, row, page.enrollment);
-                var approval = AndroidDeviceImportClient.reviewBirthday(batch, s.cookie, s.csrf, s.userAgent);
+                var approval = AndroidDeviceImportClient.reviewBirthday(batch, false, s.cookie, s.csrf, s.userAgent);
                 checkWorker(journey, signal);
                 if (row.birthday().equals(approval.birthday())) throw new AndroidDeviceImportClient.Rejected(409);
-                return new BirthdayEdit(row, page.enrollment, batch, approval);
+                return new BirthdayEdit(row, page.enrollment, batch, approval, false);
             }, edit -> showBirthdayEdit(journey, selection, edit));
         });
     }
@@ -300,7 +371,7 @@ final class AndroidDeviceImportFlow {
             var batch = contactEditBatch(journey, signal, selection, edit.row, edit.enrollment);
             if (!batch.equals(edit.batch) || !deviceWriteCurrent(journey, signal))
                 throw new AndroidDeviceImportClient.Rejected(409);
-            AndroidDeviceImportClient.authorizeBirthday(batch, edit.approval, s.cookie, s.csrf, s.userAgent);
+            AndroidDeviceImportClient.authorizeBirthday(batch, edit.approval, edit.conflict, s.cookie, s.csrf, s.userAgent);
             if (!contactEditBatch(journey, signal, selection, edit.row, edit.enrollment).equals(batch)
                     || !deviceWriteCurrent(journey, signal)) throw new AndroidDeviceImportClient.Rejected(409);
             try {
@@ -310,7 +381,7 @@ final class AndroidDeviceImportFlow {
                         edit.row.lastName(), edit.row.phones(), edit.row.emails(), edit.approval.birthday());
                 var observed = contactEditBatch(journey, signal, selection, exact, edit.enrollment);
                 if (!deviceWriteCurrent(journey, signal)) throw new SecurityException("Android approval changed");
-                AndroidDeviceImportClient.acknowledgeBirthday(batch, edit.approval, observed, s.cookie, s.csrf, s.userAgent);
+                AndroidDeviceImportClient.acknowledgeBirthday(batch, edit.approval, observed, edit.conflict, s.cookie, s.csrf, s.userAgent);
             } catch (Exception uncertain) {
                 throw new AndroidWriteUnconfirmed(uncertain);
             }

@@ -8,6 +8,14 @@ In der installierten Android-APK unter **Gerätequellen → Aus Android-Kontakte
 
 Es werden Name, Telefonnummern, E-Mail-Adressen und ein eindeutiger Geburtstag kopiert. Ein Geburtstag ohne Jahr bleibt ohne Jahr. Liefert derselbe Android-Kontakt mehrere Geburtstage, wird er auf dieser Seite als Konflikt gezählt und nicht automatisch übernommen. Fotos, Notizen und Adressen werden in diesem Schritt nicht importiert. Kontakte mit gleichem Namen werden nicht automatisch zusammengeführt.
 
+### Widersprüchliche Geburtstage bei verknüpften Kontakten
+
+Unter **Änderungen prüfen → Geburtstagskonflikt lösen** stehen das Android- und das SimpleOffice-Datum nebeneinander.
+**Android-Datum übernehmen** ändert nur den Geburtstag in SimpleOffice. Für einen rein lokalen Android-Kontakt kann
+alternativ **SimpleOffice-Datum übernehmen** gewählt und der Schreibzugriff separat bestätigt werden. Bis zur
+Bestätigung ändert sich nichts. Leere Daten, weitere offene Feldänderungen und mehrere Geburtstagszeilen werden
+nicht auf diesem Weg aufgelöst. Eine nachträgliche Änderung erfordert eine neue Vorschau.
+
 ## Verknüpfte Kontakte ändern
 
 Der Erstimport verändert Android-Originale und verknüpfte SimpleOffice-Kontakte nicht. Im Papierkorb vorgemerkte Verknüpfungen werden nicht neu angelegt. Importierte Kontakte erzeugen beim separaten Export nach Android keine zusätzliche Kopie.

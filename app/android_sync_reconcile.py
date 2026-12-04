@@ -31,6 +31,16 @@ class Reconciliation:
     conflicts: tuple[FieldConflict, ...] = ()
 
 
+
+def birthday_conflict(diff: Reconciliation, android: Projection, office: Projection) -> bool:
+    """Only two nonempty dates may be selected, with no other pending changes."""
+    return (diff.decision is Decision.REVIEW
+            and {key: value for key, value in android.items() if key != "birthday"}
+            == {key: value for key, value in office.items() if key != "birthday"}
+            and len(diff.conflicts) == 1 and diff.conflicts[0].field == "birthday"
+            and bool(diff.conflicts[0].android) and bool(diff.conflicts[0].office))
+
+
 def _same(left: Value, right: Value) -> bool:
     return type(left) is type(right) and left == right
 

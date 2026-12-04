@@ -334,19 +334,20 @@ def device_update_commit(source):
     return _device_update_response(updated=1, fields=fields)
 
 
-@bp.post("/contact-birthday-export/<step>")
+@bp.post("/contact-birthday-export/<step>", defaults={"resolve": False})
+@bp.post("/contact-birthday-conflict-export/<step>", defaults={"resolve": True})
 @login_required
-def device_contact_birthday_export(step):
+def device_contact_birthday_export(step, resolve):
     if step not in ("review", "authorize", "acknowledge"):
         abort(404)
     args, token, receipt = _device_update_request("contact", commit=step != "review", observed=step == "acknowledge")
     try:
         if step == "review":
-            token, birthday = review_contact_export(*args)
+            token, birthday = review_contact_export(*args, resolve=resolve)
             return _device_update_response(review=token, birthday=birthday)
         if step == "authorize":
-            return _device_update_response(birthday=authorize_contact_export(*args, token))
-        acknowledge_contact_export(*args, token, receipt)
+            return _device_update_response(birthday=authorize_contact_export(*args, token, resolve=resolve))
+        acknowledge_contact_export(*args, token, receipt, resolve=resolve)
     except PermissionError:
         abort(403)
     except (KeyError, ValueError):
@@ -354,6 +355,27 @@ def device_contact_birthday_export(step):
     except OSError:
         abort(503)
     return _device_update_response(acknowledged=1)
+
+
+
+@bp.post("/contact-birthday-conflict-import/<step>")
+@login_required
+def device_contact_birthday_conflict_import(step):
+    if step not in ("review", "commit"):
+        abort(404)
+    args, token, _ = _device_update_request("contact", commit=step == "commit")
+    try:
+        if step == "review":
+            token, fields, birthday = review_contact_update(*args, resolve=True)
+            return _device_update_response(review=token, fields=fields, birthday=birthday)
+        fields = apply_contact_update(*args, token, resolve=True)
+    except PermissionError:
+        abort(403)
+    except (KeyError, ValueError):
+        abort(409)
+    except OSError:
+        abort(503)
+    return _device_update_response(updated=1, fields=fields)
 
 
 @bp.post("/calendar-local-export/<step>")

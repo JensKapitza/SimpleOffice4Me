@@ -23,6 +23,7 @@ final class AndroidCalendarImportClientAcceptance {
         birthdayExportReviewRejectsEmptyOrInvalidDate();
         calendarExportReviewOnlyAcceptsSelectedText();
         confirmationOfEqualStateCannotCarryEdits();
+        birthdayConflictRequiresTwoDatesAndOneField();
     }
     private static final String ENROLLMENT = "a".repeat(64);
     private static final String TOKEN = "1234567890." + "b".repeat(64);
@@ -30,6 +31,24 @@ final class AndroidCalendarImportClientAcceptance {
             new AndroidCalendarImportProvider.Source(7, "Privater Quellname", "calendar-" + "c".repeat(64));
     private static final AndroidCalendarImportRecord.Row ROW = new AndroidCalendarImportRecord.Row(
             "9", "Termin \"Test\" & ü", "2026-03-29", "2026-03-30", true, "UTC", "");
+
+    private static void birthdayConflictRequiresTwoDatesAndOneField() throws Exception {
+        var date = new JSONObject().put("field", "birthday").put("android", "2000-02-29").put("office", "--02-29");
+        var selected = new JSONObject().put("rows", new JSONArray().put(new JSONObject().put("id", "11")));
+        var row = new JSONObject().put("id", "11").put("state", "birthday-conflict")
+                .put("to_office", new JSONArray()).put("to_android", new JSONArray())
+                .put("conflicts", new JSONArray().put(date));
+        var comparison = new JSONObject().put("rows", new JSONArray().put(row));
+        assertEquals("birthday-conflict", AndroidDeviceComparison.parse(comparison, selected.toString(), true)
+                .get("11").state());
+        date.put("office", "");
+        assertThrows(JSONException.class, () -> AndroidDeviceComparison.parse(comparison, selected.toString(), true));
+        var answer = new JSONObject().put("review", TOKEN).put("fields", new JSONArray().put("birthday"))
+                .put("birthday", "--02-29");
+        assertEquals("--02-29", AndroidDeviceImportClient.parseBirthdayConflictImport(answer).officeBirthday());
+        answer.put("fields", new JSONArray().put("name"));
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseBirthdayConflictImport(answer));
+    }
 
     private static void sendsOnlySelectedScopeAndLosslessFields() throws Exception {
         var page = new AndroidCalendarImportProvider.Page(List.of(ROW), 2, 9, true);
