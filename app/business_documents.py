@@ -32,7 +32,7 @@ from .business_template_dispatch import (
 from .einvoice_snapshot import freeze_snapshot, raise_for_einvoice_fields, stamp_einvoice_snapshot
 from .invoice_addresses import parse_free_text_invoice_address as _parse_free_text_invoice_address
 from .invoice_access import _managed_invoice  # noqa: F401 (re-exported facade for invoice_relation_routes)
-from .invoice_display import _display_zugferd
+from .invoice_display import _display_invoice
 from .invoice_overview_routes import invoice_overview
 from .invoice_relations import (
     INVOICE_RELATION_TYPES,
@@ -895,8 +895,7 @@ def invoice_detail(invoice_id:str):
         )
         related, candidates, annotations = [], [], []
         relation_error = True
-    display = {**row, "payment_state": invoice_state(row)}
-    display["zugferd"] = _display_zugferd(row.get("zugferd"))
+    display = _display_invoice(root, row, invoice_state(row), include_lot_positions=_is_admin())
     return render_template(
         "documents/invoice_detail.html",
         invoice=display, contact=contact,
@@ -910,7 +909,7 @@ def invoice_detail(invoice_id:str):
         today=date.today().isoformat(),
         credit=CustomerCreditLedger(root).account(row["contact_id"],row.get("currency","EUR")),
         write_off_reasons=sorted(WRITE_OFF_REASONS),
-    )
+    ), 200, {"Cache-Control": "private, no-store"}
 
 @bp.post("/invoices/<invoice_id>/payments")
 @login_required

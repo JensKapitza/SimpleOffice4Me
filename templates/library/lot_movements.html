@@ -1,0 +1,277 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% macro kg(grams) -%}
+  {%- if grams is not none -%}{{ '-' if grams < 0 else '' }}{{ (grams|abs) // 1000 }}{% if (grams|abs) % 1000 %},{{ '%03d'|format((grams|abs) % 1000) }}{% endif %} kg{%- else -%}offen{%- endif -%}
+{%- endmacro %}
+{% macro location_name(value) -%}
+  {{ value.name or value.code or value.id if value else 'Nicht zugeordnet' }}
+{%- endmacro %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">Chargen und Gewichte</h1>
+  <p>Dokumentiert Wareneingang, Teilung oder Nachwiegen mit vorhandenen Inventarobjekten. Es werden keine Artikel, Lagerorte oder Rechnungen angelegt. Bis zur Bestätigung wird nichts gebucht.</p>
+  {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
+  <datalist id="lot-inventory-choices">
+    {% for item in choices %}<option value="{{ item.object_id }}">{{ item.name }}</option>{% endfor %}
+  </datalist>
+  <form method="get" action="{{ url_for('library.lot_movements') }}" class="d-flex flex-wrap gap-2 mb-4 align-items-end">
+    <div><label class="form-label" for="find-lot">Inventarobjekt nachsehen</label>
+      <input id="find-lot" name="lot" list="lot-inventory-choices" maxlength="96" class="form-control" value="{{ lot_id }}" required></div>
+    <button class="btn btn-outline-primary" type="submit">Herkunft anzeigen</button>
+  </form>
+  <section class="card card-body mb-4" aria-labelledby="lot-inventory-search">
+    <h2 class="h5" id="lot-inventory-search">Im ganzen Inventar suchen</h2>
+    <form method="get" action="{{ url_for('library.lot_movements', _anchor='lot-inventory-search') }}" class="d-flex flex-wrap gap-2 mb-2 align-items-end">
+      {% if lot_id %}<input type="hidden" name="lot" value="{{ lot_id }}">{% endif %}
+      {% for field, item in picks.items() %}<input type="hidden" name="{{ field }}" value="{{ item.object_id }}">{% endfor %}
+      <div><label for="lot-inventory-query" class="form-label">Name oder Inventarnummer</label>
+        <input id="lot-inventory-query" name="q" value="{{ query }}" maxlength="96" class="form-control" required></div>
+      <button class="btn btn-outline-primary" type="submit">Suchen</button>
+    </form>
+    <p class="form-text">Wähle die Objekte zuerst aus und gib danach die Gewichte ein.</p>
+    {% if query %}
+      {% if more %}<p>Die ersten 25 Treffer. Mit einer genaueren Suche kannst du die Auswahl eingrenzen.</p>{% endif %}
+      {% if not matches %}<p>Keine passenden Inventarobjekte gefunden.</p>{% endif %}
+      {% if matches %}
+        <ul class="list-group list-group-flush" aria-label="Inventartreffer">
+          {% for item in matches %}
+            <li class="list-group-item px-0">
+              <strong>{{ item.name }}</strong> · Inventarnummer {{ item.display_id }}
+              <div class="d-flex flex-wrap gap-2 mt-1">
+                {% set a = picks.get('target_a', {}).get('object_id') %}
+                {% set b = picks.get('target_b', {}).get('object_id') %}
+                {% set receipt = picks.get('receipt', {}).get('object_id') %}
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Herkunft anzeigen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=item.object_id, q=query, receipt=receipt, target_a=a, target_b=b, _anchor='find-lot') }}">Herkunft anzeigen</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Für Wareneingang auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=item.object_id, target_a=a, target_b=b, _anchor='receipt-lot') }}">Für Wareneingang</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel A auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=item.object_id, target_b=b, _anchor='split-target-a') }}">Als Ziel A</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel B auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=a, target_b=item.object_id, _anchor='split-target-b') }}">Als Ziel B</a>
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% endif %}
+  </section>
+  <section class="card card-body mb-4" aria-labelledby="lot-incident-search">
+    <h2 class="h5" id="lot-incident-search">Prüfhinweis nach Aktenzeichen finden</h2>
+    <form method="post" action="{{ url_for('library.lot_incident_search', _anchor='lot-incident-search') }}" class="d-flex flex-wrap gap-2 align-items-end">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div><label for="lot-incident-query" class="form-label">Internes Aktenzeichen</label>
+        <input id="lot-incident-query" name="case_reference" maxlength="48" autocomplete="off" class="form-control" required></div>
+      <button type="submit" class="btn btn-outline-primary">Prüfhinweise suchen</button>
+    </form>
+    <p class="form-text mb-0">Nur vollständige Aktenzeichen; keine Namen oder Kundendaten eingeben. Die Suche bucht nichts.</p>
+    {% if incident_search %}
+      {% if incident_search.error %}<p role="alert" class="text-danger mt-2 mb-0">{{ incident_search.error }}</p>
+      {% else %}
+        {% if incident_search.rows %}
+          <ul class="list-group list-group-flush mt-2" aria-label="Gefundene Prüfhinweise">
+            {% for row in incident_search.rows %}
+            <li class="list-group-item px-0">
+              {{ row.reason }} · {{ row.at }}
+              <span class="badge text-bg-light">{{ row.review_outcome or 'Noch ungeprüft' }}</span>
+              <a href="{{ url_for('library.lot_movements', lot=row.lot_id, incident=row.event_id, _anchor='lot-event-' ~ row.event_id) }}">#{{ row.number }} {{ row.name }}: Diesen Prüfhinweis öffnen</a>
+            </li>
+            {% endfor %}
+          </ul>
+        {% else %}<p role="status" class="mt-2 mb-0">Kein zugänglicher Prüfhinweis zu diesem Aktenzeichen gefunden.</p>{% endif %}
+        {% if incident_search.next_after %}
+          <form method="post" action="{{ url_for('library.lot_incident_search', _anchor='lot-incident-search') }}" class="mt-2">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="after" value="{{ incident_search.next_after }}">
+            <button type="submit" class="btn btn-outline-secondary">Ältere Treffer zum selben Aktenzeichen</button>
+          </form>
+        {% endif %}
+      {% endif %}
+    {% endif %}
+  </section>
+  {% if found %}
+    <section class="card card-body mb-4" aria-labelledby="lot-current-title">
+      <h2 class="h5" id="lot-current-title">Erfasster Bestand</h2>
+      <p><a href="{{ url_for('inventory.item_detail', object_id=found.lot_id, _anchor='inventory-lot-history') }}">Inventarobjekt öffnen</a> · {{ 'An Verwerter übergeben' if found.handoff else 'Bereits aufgeteilt' if found.spent else 'Aktives Los' }}</p>
+      <p><strong>{{ kg(found.mass.grams) }}</strong> · <span class="badge text-bg-secondary">{{ labels[found.mass.provenance] }}</span></p>
+      <details>
+        <summary>Herkunft, Quelle und Zeitpunkt</summary>
+        <p>Angelegt: {{ found.creation.at }} · {{ found.creation.actor }} · Vorgang <code>{{ found.creation.event_id }}</code></p>
+        <p>Aktuelle Gewichtsquelle <code>{{ found.mass.reference }}</code></p>
+        {% if found.mass.inputs %}<p>Eingang abzüglich bekannter Ausgänge; Quellen: {{ found.mass.inputs|join(', ') }}</p>{% endif %}
+        {% if found.upstream %}<ul>{% for ancestor in found.upstream %}<li><a href="{{ url_for('library.lot_movements', lot=ancestor) }}">Herkunft: {{ ancestor }}</a></li>{% endfor %}</ul>{% endif %}
+        {% if found.downstream %}<ul>{% for child in found.downstream %}<li><a href="{{ url_for('library.lot_movements', lot=child) }}">Ausgang: {{ child }}</a></li>{% endfor %}</ul>{% endif %}
+      </details>
+      <p class="mb-1">Aktueller Lagerort: <strong>{{ location_name(found.assigned_location) }}</strong></p>
+      <p>Chargenbestand mit Teillosen: <strong>{{ kg(found.balance.on_hand) }}</strong>{% if found.balance.provisional %} (teilweise berechnet oder geschätzt){% endif %}; übergeben: <strong>{{ kg(found.balance.transferred) }}</strong>.</p>
+      {% if found.reconciliation %}
+        {% set receipt = found.creation.variance %}
+        {% set balance = found.reconciliation %}
+        <section class="border rounded p-3 mb-3" aria-labelledby="mass-reconciliation">
+          <h3 id="mass-reconciliation" class="h6">Massendifferenzen</h3>
+          <p>Bestellung → Eingang: {{ kg(receipt.expected_grams) }} → {{ kg(receipt.received_grams) }}.
+            Differenz: {{ kg(receipt.difference_grams) }}.
+            <strong>{{ 'Innerhalb der Toleranz' if receipt.within_tolerance is sameas true else 'Abweichung prüfen' if receipt.within_tolerance is sameas false else 'Nicht unabhängig bestätigt' }}</strong></p>
+          <p class="mb-1">Eingang → Bestand und Übergaben: {{ kg(balance.expected_grams) }} → {{ kg(balance.received_grams) }}.
+            Differenz: {{ kg(balance.difference_grams) }}.
+            <strong>{{ 'Innerhalb der Toleranz' if balance.within_tolerance is sameas true else 'Abweichung prüfen' if balance.within_tolerance is sameas false else 'Noch nicht durch unabhängige Gewichte bestätigt' }}</strong></p>
+          <p class="form-text mb-0">Aktuelle Prüfschwelle: {{ balance.tolerance_percent }} % vom Eingang. Positive Differenz bedeutet weniger erfasste Masse, nicht automatisch Verlust. Es werden keine Ausgleichsbuchungen erzeugt.</p>
+        </section>
+      {% endif %}
+      {% if found.handoff %}
+        <p>Übergabe bestätigt: {{ found.handoff.at }} · {{ found.handoff.actor }}</p>
+        <form method="post" action="{{ url_for('library.lot_recycling_return_review') }}" class="mb-3">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="lot" value="{{ lot_id }}">
+          <label for="lot-return-reason" class="form-label">Rücknahmegrund, nur für das ganze zurückgekehrte Los</label>
+          <select id="lot-return-reason" name="reason" class="form-select mb-2" required>
+            <option value="">Bitte auswählen</option>
+            {% for key, label in return_reasons.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+          </select>
+          <button type="submit" class="btn btn-outline-primary">Rücknahme prüfen</button>
+        </form>
+      {% elif not found.spent %}
+        <p><a href="{{ url_for('library.lot_recycling_pickup', lot=lot_id) }}">Tatsächliche Übergabe erfassen</a></p>
+      {% endif %}
+      {% if found.recycling_receipt or not found.spent %}
+        <p><a href="{{ url_for('library.lot_recycling', lot=lot_id) }}">{{ 'Verwertungsnachweis ansehen' if found.recycling_receipt else 'Abgabe an Verwerter dokumentieren' }}</a></p>
+      {% endif %}
+      {% if found.returns %}
+        <details class="mt-2">
+          <summary>Frühere Übergaben und Rücknahmen ({{ found.returns|length }})</summary>
+          <ul class="mb-0">
+            {% for entry in found.returns %}
+              <li>Übergabe: {{ entry.departure.at }} · {{ entry.departure.actor }} · {{ kg(entry.departure.mass.grams) }}.
+                  Rücknahme: {{ entry.record.at }} · {{ entry.record.actor }} · {{ return_reasons[entry.record.reason] }}.</li>
+            {% endfor %}
+          </ul>
+        </details>
+      {% endif %}
+      {% if not found.timeline %}
+        <p><a href="{{ url_for('library.lot_movements', lot=lot_id, timeline=1, _anchor='lot-chain-timeline') }}">Ereigniskette mit Teillosen ansehen</a></p>
+        <p><a href="{{ url_for('library.lot_movements', lot=lot_id, timeline=1, events='incidents', _anchor='lot-chain-timeline') }}">Prüfhinweise dieser Lieferung ansehen</a></p>
+      {% else %}
+        {% include "library/_lot_chain_timeline.html" %}
+      {% endif %}
+      {% if found.location_events %}
+        <details class="mt-2" id="lot-location-history">
+          <summary>Lagerbewegungen ({{ found.location_events|length }})</summary>
+          <ul class="mb-0">
+            {% for event in found.location_events %}
+              <li>{{ event.at }} · {{ event.actor }}: {{ location_name(event['from']) }} → {{ location_name(event.to) }}</li>
+            {% endfor %}
+          </ul>
+        </details>
+      {% endif %}
+      {% if found.measurements %}
+        <details class="mt-2">
+          <summary>Nachwiegungen und frühere Gewichte ({{ found.measurements|length }})</summary>
+          <ul class="mb-0">
+            {% for event in found.measurements %}
+              <li>{{ event.at }} · {{ event.actor }}:
+                {{ kg(event.previous.grams) }} ({{ labels[event.previous.provenance] }}) →
+                {{ kg(event.mass.grams) }} (Gewogen). Abweichung: {{ kg(event.difference_grams) }}.
+                <details>
+                  <summary>Nachweise</summary>
+                  <p>Wiegung: <code>{{ event.mass.reference }}</code> · Vorher: <code>{{ event.previous.reference }}</code></p>
+                  {% if event.previous.inputs %}<p>Eingang abzüglich bekannter Ausgänge; Quellen: {{ event.previous.inputs|join(', ') }}</p>{% endif %}
+                </details>
+              </li>
+            {% endfor %}
+          </ul>
+        </details>
+      {% endif %}
+      {% if not preview %}
+        <details class="border rounded p-3 mt-3">
+          <summary>Prüfhinweis erfassen</summary>
+          <form method="post" action="{{ url_for('library.lot_movement_review') }}" class="mt-2">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="operation" value="incident">
+            <input type="hidden" name="lot" value="{{ lot_id }}">
+            <p class="form-text">Der Hinweis erscheint in der Ereigniskette. Er ändert weder Standort noch Gewicht und bestätigt keinen Verlust.</p>
+            <label class="form-label" for="lot-incident-reason">Grund</label>
+            <select class="form-select mb-2" id="lot-incident-reason" name="reason" required>
+              <option value="">Bitte auswählen</option>
+              {% for value, label in incident_reasons.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+            <label class="form-label" for="lot-case-reference">Internes Aktenzeichen (optional)</label>
+            <input class="form-control mb-2" id="lot-case-reference" name="case_reference" maxlength="48"
+                   aria-describedby="lot-case-reference-help">
+            <p class="form-text" id="lot-case-reference-help">Nur eine kurze Referenz, keine Namen oder Kundendaten.</p>
+            <button type="submit" class="btn btn-outline-primary">Hinweis prüfen</button>
+          </form>
+        </details>
+      {% endif %}
+      {% if not found.spent and not found.handoff and found.mass.provenance == 'calculated' and not preview %}
+        <form method="post" action="{{ url_for('library.lot_movement_review') }}" class="mt-3">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="operation" value="measurement">
+          <input type="hidden" name="lot" value="{{ lot_id }}">
+          <label class="form-label" for="lot-measured">Jetzt gewogene Nettomasse (kg)</label>
+          <input id="lot-measured" name="measured" class="form-control mb-2" maxlength="16" inputmode="decimal" required>
+          <button type="submit" class="btn btn-outline-primary">Nachwiegung prüfen</button>
+        </form>
+      {% endif %}
+    </section>
+  {% endif %}
+  {% if preview %}
+    <section class="card card-body mb-4 border-warning" aria-labelledby="lot-review">
+      <h2 class="h5" id="lot-review">Vorschau, noch nicht gebucht</h2>
+      <p><strong>{{ preview.source_name }}</strong>{% if preview.operation == 'receipt' %} · Bestellt: {{ kg(preview.ordered) }}{% endif %}</p>
+      <p>{{ preview.note }}{% if preview.difference is not none %} Differenz: {{ kg(preview.difference) }}.{% endif %}</p>
+      {% if preview.incident %}
+        <p><strong>{{ preview.incident.reason }}</strong>{% if preview.incident.reference %} · {{ preview.incident.reference }}{% endif %}</p>
+        {% if preview.incident.outcome %}
+          <p>Neues Ergebnis: <strong>{{ preview.incident.outcome }}</strong>.
+            {% if preview.incident.previous %}Der bisherige Befund „{{ preview.incident.previous }}“ bleibt nachvollziehbar.{% endif %}</p>
+        {% endif %}
+      {% else %}
+      <ul>{% for name, value in preview.outputs %}
+        <li>{{ name }}: {% if value %}<strong>{{ kg(value.grams) }}</strong>
+          <span class="badge text-bg-secondary">{{ labels[value.provenance] }}</span>
+          {% if value.inputs %}<details><summary>Berechnung ansehen</summary><p>Eingang abzüglich bekannter Ausgänge: {{ value.inputs|join(', ') }}</p></details>{% endif %}
+          {% else %}offen{% endif %}</li>
+      {% endfor %}</ul>
+      {% endif %}
+      {% if token %}
+        <form method="post" action="{{ url_for('library.lot_movement_confirm') }}">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="confirmation" value="{{ token }}">
+          <button type="submit" class="btn btn-warning">{{ 'Prüfergebnis speichern' if preview.operation == 'incident-review' else 'Prüfhinweis speichern' if preview.incident else 'Vorgang bestätigen' }}</button>
+        </form>
+      {% endif %}
+      <a href="{{ url_for('library.lot_movements', lot=lot_id,
+                events='incidents' if preview.operation == 'incident-review' else none,
+                _anchor='lot-chain-timeline' if preview.operation == 'incident-review' else none) }}">Abbrechen</a>
+    </section>
+  {% endif %}
+  <div class="row g-3">
+    <form method="post" action="{{ url_for('library.lot_movement_review') }}" class="col-md-6">
+      <fieldset class="border rounded p-3"><legend class="h5">Wareneingang erfassen</legend>
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="operation" value="receipt">
+        <label class="form-label" for="receipt-lot">Vorhandenes Inventarobjekt</label>
+        <input id="receipt-lot" name="lot" value="{{ picks.get('receipt', {}).get('object_id', '') }}" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" required>
+        {% if picks.receipt %}<p class="form-text">Ausgewählt: {{ picks.receipt.name }} ({{ picks.receipt.display_id }})</p>{% endif %}
+        <label class="form-label" for="ordered-mass">Bestellte Nettomasse (kg)</label>
+        <input id="ordered-mass" name="ordered" class="form-control mb-2" maxlength="16" inputmode="decimal" required>
+        <label class="form-label" for="received-mass">Mit der Waage ermittelte Nettomasse (kg)</label>
+        <input id="received-mass" name="delivered" class="form-control mb-2" maxlength="16" inputmode="decimal" required>
+        <button type="submit" class="btn btn-outline-primary">Eingang prüfen</button>
+      </fieldset>
+    </form>
+    <form method="post" action="{{ url_for('library.lot_movement_review') }}" class="col-md-6">
+      <fieldset class="border rounded p-3"><legend class="h5">Ein Los in zwei vorhandene Objekte aufteilen</legend>
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="operation" value="split">
+        <label class="form-label" for="split-lot">Erfasstes Ausgangslos</label>
+        <input name="lot" id="split-lot" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" value="{{ lot_id }}" required>
+        {% for slot, letter in [('a','A'),('b','B')] %}
+          <label class="form-label" for="split-target-{{ slot }}">Vorhandenes Zielobjekt {{ letter }}</label>
+          <input name="target_{{ slot }}" id="split-target-{{ slot }}" value="{{ picks.get('target_' ~ slot, {}).get('object_id', '') }}" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" required>
+          {% set target = picks.get('target_' ~ slot) %}
+          {% if target %}<p class="form-text">Ausgewählt: {{ target.name }} ({{ target.display_id }})</p>{% endif %}
+          <label class="form-label" for="split-weight-{{ slot }}">Gewogene Nettomasse {{ letter }} (kg)</label>
+          <input name="weight_{{ slot }}" id="split-weight-{{ slot }}" maxlength="16" inputmode="decimal" class="form-control mb-2">
+        {% endfor %}
+        <p class="form-text">Bei genau einem offenen Ausgang zeigt die Vorschau den berechneten Rest. Der Rest gilt erst nach einer echten Wiegung als gewogen.</p>
+        <button type="submit" class="btn btn-outline-primary">Teilung prüfen</button>
+      </fieldset>
+    </form>
+  </div>
+</main>
+{% endblock %}
