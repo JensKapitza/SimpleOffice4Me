@@ -156,7 +156,7 @@ class CaptureOversizeTests(CaptureGapBase):
         self.assertEqual(413, response.status_code)
         self.assertEqual("photo_too_large", response.get_json()["error_code"])
         self.assertEqual(MAX_PHOTO_BYTES, response.get_json()["max_bytes"])
-        self.assertIn("12 MiB", response.get_json()["error"])
+        self.assertEqual("Foto überschreitet 12 MiB.", response.get_json()["error"])
         analyze.assert_not_called()
         self.assertFalse(self.index_path().exists())
         self.assertEqual([], self.media_files())

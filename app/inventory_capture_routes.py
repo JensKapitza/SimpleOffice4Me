@@ -170,9 +170,12 @@ def capture_upload():
             "Bitte neues Foto mit neuer Kennung senden.",
             409,
         )
-    except CapturePhotoTooLarge as exc:
+    except CapturePhotoTooLarge:
         return jsonify({
-            "ok": False, "error": str(exc), "error_code": "photo_too_large", "max_bytes": MAX_PHOTO_BYTES,
+            "ok": False,
+            "error": f"Foto überschreitet {MAX_PHOTO_BYTES // (1024 * 1024)} MiB.",
+            "error_code": "photo_too_large",
+            "max_bytes": MAX_PHOTO_BYTES,
         }), 413
     except ValueError as exc:
         return _public_error(
