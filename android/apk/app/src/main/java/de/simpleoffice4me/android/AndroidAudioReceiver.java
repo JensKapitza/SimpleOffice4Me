@@ -23,15 +23,7 @@ final class AndroidAudioReceiver {
     private static final int RTP_PAYLOAD_TYPE = AndroidAudioSender.RTP_PAYLOAD_TYPE;
     private static final int STEREO_FRAME_BYTES = 960 * CHANNELS * 2;
 
-    private static final class RtpPayload {
-        final byte[] data;
-        final long timestamp;
-
-        RtpPayload(byte[] data, long timestamp) {
-            this.data = data;
-            this.timestamp = timestamp;
-        }
-    }
+    record RtpPayload(byte[] data, int timestamp, int ssrc) {}
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final int port;
@@ -97,12 +89,12 @@ final class AndroidAudioReceiver {
     }
 
     private void run() {
-        MediaCodec decoder = null;
+        Decoder decoder = new Decoder();
         AudioTrack track = null;
         DatagramSocket datagramSocket = null;
         String stage = "Der Android-Opus-Decoder konnte nicht starten.";
         try {
-            decoder = createDecoder();
+            decoder.open();
             stage = "Die Android-Audioausgabe konnte nicht geöffnet werden.";
             track = createTrack();
             if (!running.get()) return;
@@ -122,7 +114,7 @@ final class AndroidAudioReceiver {
             ready = false;
             running.set(false);
             if (datagramSocket != null) datagramSocket.close();
-            stopCodec(decoder);
+            decoder.close();
             if (track != null) {
                 try { track.stop(); } catch (IllegalStateException ignored) { }
                 track.release();
@@ -168,10 +160,10 @@ final class AndroidAudioReceiver {
         return track;
     }
 
-    private void receive(MediaCodec decoder, AudioTrack track, DatagramSocket datagramSocket) throws Exception {
+    private void receive(Decoder decoder, AudioTrack track, DatagramSocket datagramSocket) throws Exception {
         byte[] packetBuffer = new byte[4096];
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        long firstTimestamp = -1;
+        AndroidAudioRtpClock clock = new AndroidAudioRtpClock();
 
         while (running.get() && !Thread.currentThread().isInterrupted()) {
             try {
@@ -179,14 +171,43 @@ final class AndroidAudioReceiver {
                 datagramSocket.receive(datagram);
                 RtpPayload payload = parseRtp(datagram.getData(), datagram.getOffset(), datagram.getLength());
                 if (payload != null) {
-                    lastPacketAt = SystemClock.elapsedRealtime();
-                    if (firstTimestamp < 0) firstTimestamp = payload.timestamp;
-                    long delta = (payload.timestamp - firstTimestamp) & 0xffffffffL;
-                    queueDecoder(decoder, payload.data, delta * 1_000_000L / SAMPLE_RATE);
+                    long now = SystemClock.elapsedRealtime();
+                    var frame = clock.accept(datagram.getSocketAddress(), payload.ssrc(), payload.timestamp(), now);
+                    if (frame != null) {
+                        if (frame.sourceChanged()) restartOutput(decoder, track);
+                        lastPacketAt = now;
+                        queueDecoder(decoder.codec, payload.data(), frame.presentationTimeUs());
+                    }
                 }
             } catch (SocketTimeoutException ignored) {
             }
-            drainDecoder(decoder, track, info);
+            drainDecoder(decoder.codec, track, info);
+        }
+    }
+
+    private void restartOutput(Decoder decoder, AudioTrack track) throws Exception {
+        lastDecodedAt = 0;
+        lastOutputAt = 0;
+        outputRoute = "";
+        routeCheckedAt = 0;
+        track.pause();
+        track.flush();
+        decoder.open();
+        track.play();
+    }
+
+    private static final class Decoder {
+        private MediaCodec codec;
+
+        void open() throws Exception {
+            close();
+            codec = createDecoder();
+        }
+
+        void close() {
+            MediaCodec previous = codec;
+            codec = null;
+            stopCodec(previous);
         }
     }
 
@@ -257,7 +278,7 @@ final class AndroidAudioReceiver {
         OutputFailure(RuntimeException cause) { super(cause); }
     }
 
-    private static RtpPayload parseRtp(byte[] packet, int offset, int length) {
+    static RtpPayload parseRtp(byte[] packet, int offset, int length) {
         if (length < 12 || (packet[offset] & 0xc0) != 0x80) return null;
         if ((packet[offset + 1] & 0x7f) != RTP_PAYLOAD_TYPE) return null;
         int header = 12 + (packet[offset] & 0x0f) * 4;
@@ -276,13 +297,16 @@ final class AndroidAudioReceiver {
             payloadLength -= padding;
         }
         if (payloadLength <= 0) return null;
-        long timestamp = ((long) (packet[offset + 4] & 0xff) << 24)
-                | ((long) (packet[offset + 5] & 0xff) << 16)
-                | ((long) (packet[offset + 6] & 0xff) << 8)
-                | (long) (packet[offset + 7] & 0xff);
+        int timestamp = networkInt(packet, offset + 4);
+        int ssrc = networkInt(packet, offset + 8);
         byte[] payload = new byte[payloadLength];
         System.arraycopy(packet, offset + header, payload, 0, payloadLength);
-        return new RtpPayload(payload, timestamp);
+        return new RtpPayload(payload, timestamp, ssrc);
+    }
+
+    private static int networkInt(byte[] bytes, int offset) {
+        return ((bytes[offset] & 0xff) << 24) | ((bytes[offset + 1] & 0xff) << 16)
+                | ((bytes[offset + 2] & 0xff) << 8) | (bytes[offset + 3] & 0xff);
     }
 
     private static ByteBuffer opusHead() {

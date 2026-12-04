@@ -208,3 +208,8 @@ Server-FFmpeg. Der lokale Testton prüft nur die Audioausgabe, ohne Mikrofon
 oder Datenübertragung. „Empfänger wartet“ bestätigt keinen Stream;
 „RTP-Audio kommt an“ bestätigt Pakete, nicht die Hörbarkeit. RTP ist
 unverschlüsselt; nur für ein vertrauenswürdiges lokales Netz.
+
+Der Empfänger spielt einen Sender zurzeit ab. Wird der Sender neu
+gestartet, kann der Empfänger geöffnet bleiben: Nach etwa 1,25 Sekunden
+ohne neue Pakete des bisherigen Streams nimmt er einen neuen Stream an.
+Dabei werden noch gepufferte Daten des alten Streams verworfen.
