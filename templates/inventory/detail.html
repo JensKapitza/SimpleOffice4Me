@@ -61,6 +61,17 @@
         <form method="post" action="{{ url_for('inventory.set_metadata_override', object_id=item.object_id) }}" class="row g-2"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><div class="col-md-4"><label class="form-label" for="override-field">Feld</label><input class="form-control" id="override-field" name="field" required maxlength="64" placeholder="z. B. authors" autocapitalize="off" spellcheck="false"></div><div class="col-md-6"><label class="form-label" for="override-value">Manueller Wert</label><input class="form-control" id="override-value" name="value" required maxlength="2000"></div><div class="col-md-2 d-grid align-content-end"><button class="btn btn-outline-primary" type="submit">Speichern</button></div></form>
       </div></div>
 
+      {% if has_lot_history %}
+        <section id="inventory-lot-history" class="card card-body shadow-sm mb-3" aria-labelledby="inventory-lot-heading">
+          <h2 class="h5" id="inventory-lot-heading">Herkunft dieser Charge</h2>
+          <p>Ursprungspalette, Teillose und gemeldete Auffälligkeiten ansehen, ohne den Bestand zu ändern.</p>
+          <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-outline-primary" href="{{ url_for('library.lot_movements', lot=item.object_id, timeline=1, _anchor='lot-chain-timeline') }}">Ereigniskette öffnen</a>
+            <a class="btn btn-outline-secondary" href="{{ url_for('library.lot_movements', lot=item.object_id, timeline=1, events='incidents', _anchor='lot-chain-timeline') }}">Prüfhinweise ansehen</a>
+          </div>
+        </section>
+      {% endif %}
+
       <div class="card shadow-sm mb-3"><div class="card-header"><strong>Fehlmenge klären</strong></div><div class="card-body">
         <form method="post" action="{{ url_for('inventory.adjust_object_stock', object_id=item.object_id) }}" class="row g-2" data-stock-adjust>
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
