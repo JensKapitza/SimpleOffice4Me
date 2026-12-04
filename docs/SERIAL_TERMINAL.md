@@ -111,6 +111,22 @@ ausgetauscht.
    mpremote connect PORT reset
    ```
 
+   Beim Start warten beide Rollen auf WLAN samt IP-Adresse. Nach 20 Sekunden
+   erscheint ein Hinweis am seriellen Gerät. Kann der WLAN-Adapter anfangs
+   nicht geöffnet oder aktiviert werden, versucht die Firmware das nach
+   20 Sekunden erneut. Eine noch laufende Verbindung
+   erhält bis zu 60 Sekunden; danach startet ein neuer Versuch. Fehlgeschlagene
+   Versuche werden frühestens nach 20 Sekunden wiederholt. Sobald der Router
+   wieder bereit ist, ist dafür kein Neustart des Pico nötig. SSID und Passwort
+   werden nicht ausgegeben. Ein fest konfiguriertes Ethernet-`BIND_IP` wartet
+   nicht auf WLAN. Fällt WLAN später aus oder ändert sich die lokale WLAN-IP,
+   schließen Knoten und Gateway den alten Listener. Nach der Wiederverbindung
+   öffnen sie einen neuen, ohne Neustart und ohne Messwerte aus dem alten
+   Kurzzeitcache. Die Quell-IP-Freigaben werden nicht verändert. Feste
+   DHCP-Zuordnungen bleiben erforderlich: Bei tatsächlich geänderten Adressen
+   muss das betroffene Ziel beziehungsweise die Quell-IP-Freigabe in der
+   Konfiguration aktualisiert werden; Geräte werden nicht automatisch gesucht.
+
 4. Vom SimpleOffice-Rechner aus `curl http://GATEWAY_IP:8080/status` prüfen.
    Unter **Datenlogger → Worker-Einstellungen** nur die Gateway-IP zusätzlich
    freigeben und den vorhandenen Datenlogger-Worker aktiv halten. Bei Docker

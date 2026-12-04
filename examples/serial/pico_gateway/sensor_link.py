@@ -196,11 +196,26 @@ def listen(ip, port):
         raise
 
 
-def serve(ip, port, allowed_ip, handler):
+def serve(ip, port, allowed_ip, handler, same_binding=None):
     allowed_ip = local_ipv4(allowed_ip)
     server = listen(ip, port)
+    poller = None
     try:
-        while True:
+        if same_binding is not None:
+            import select
+
+            poller = select.poll()
+            poller.register(server, select.POLLIN)
+        while same_binding is None or same_binding():
+            if poller is not None:
+                events = poller.poll(500)
+                if not events:
+                    continue
+                flags = events[0][1]
+                if flags & (select.POLLERR | select.POLLHUP | getattr(select, "POLLNVAL", 0)):
+                    raise OSError("Sensor listener lost")
+                if not flags & select.POLLIN or not same_binding():
+                    continue
             client, peer = server.accept()
             handle_client(client, peer[0], allowed_ip, handler)
     finally:
