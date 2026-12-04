@@ -123,7 +123,7 @@ class LocalLampRouteTests(PublicHttpTestCase):
               patch.object(lamp, "LampGateway") as gateway,
               patch("app.fritz_lamp_config.datetime", wraps=datetime) as settings_clock):
             settings_clock.now.return_value = origin
-            self.assertEqual(303, self._post(**PROFILE).status_code)
+            self.assertEqual(303, self._post(**{**PROFILE, "required_off_countdown": "10"}).status_code)
             self.assertEqual(303, self._post(operation="arm", revision=self._profile().revision).status_code)
             record = ActivityStore(self.root).record(
                 "document.copy_completed", "owner", event_id="test-dst-copy",
@@ -139,6 +139,7 @@ class LocalLampRouteTests(PublicHttpTestCase):
             self.assertEqual("2026-10-25 02:59:30 (UTC+02:00)", first.get_text(strip=True))
             self.assertEqual("2026-10-25 02:01:30 (UTC+01:00)", second.get_text(strip=True))
             self.assertIn("Europe/Berlin", row.text)
+            self.assertRegex(row.text, r"vorausgesetzter Abschalt-Countdown: 10 Min|Required switch-off countdown for this attempt: 10 min")
             self.assertRegex(row.text, r"Zeitfenster verpasst|Missed time window")
             self.assertEqual(120, (datetime.fromisoformat(second["datetime"]) -
                                    datetime.fromisoformat(first["datetime"])).total_seconds())

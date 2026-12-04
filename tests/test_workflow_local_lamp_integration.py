@@ -145,6 +145,24 @@ class CopyLampBridgeTests(TestCase):
         self.assertEqual("countdown_unverified", receipt["state"])
         self.assertIsNone(self.worker.run_once())
 
+    def test_receipt_keeps_original_countdown_after_rule_edit(self):
+        self._countdown_rule()
+        self.enqueue()
+        original = self.source.load.return_value
+        self.source.load.return_value = replace(original, revision="b" * 32, required_off_countdown=5)
+        receipt, = lamp.management_view(self.root, "alice", 12)["receipts"]
+        self.assertEqual(("blocked", 10), (receipt["state"], receipt["required_off_countdown"]))
+        self.assertEqual("lamp_denied", self.worker.run_once().last_error)
+        self.router.write_state.assert_not_called()
+
+    def test_changed_countdown_is_refused_even_under_current_revision(self):
+        self._countdown_rule()
+        self.enqueue()
+        self.source.load.return_value = replace(self.source.load.return_value, required_off_countdown=5)
+        self.assertEqual("lamp_denied", self.worker.run_once().last_error)
+        self.router.open_session.assert_not_called()
+        self.router.write_state.assert_not_called()
+
     def test_countdown_requirement_does_not_restart_an_existing_on_state(self):
         self._countdown_rule()
         self.router.read_unit.return_value["interfaces"]["onOffInterface"]["active"] = True

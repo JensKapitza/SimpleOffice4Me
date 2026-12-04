@@ -63,3 +63,5 @@ müssen bei deinem Gateway und deiner Lampe separat geprüft werden.
 ## Verlauf nach Änderung einer Regel
 
 Jeder neue Versuch speichert, ob die freigegebene Regel ein- oder ausschalten wollte. Der Verlauf zeigt die ursprüngliche Auslösezeit und Frist mit gespeicherter Absenderzeitzone. Ältere Aufträge ohne Aufzeichnung werden nicht als Ein- oder Ausschalten geraten. Aufträge einer inzwischen geänderten Regel werden als blockiert gezeigt. „Vom Gateway angenommen“ bedeutet keine Bestätigung des physischen Zustands.
+
+Ist für einen neuen Versuch ein Abschalt-Countdown vorgeschrieben, zeigt der Verlauf auch nach einer Regeländerung die damals vorausgesetzte Minutenzahl. Das ist die Vorgabe und keine Messung oder Bestätigung des Ausschaltens. Älteren Aufträgen wird keine Leuchtdauer nachträglich zugeordnet.

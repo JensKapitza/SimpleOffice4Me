@@ -31,9 +31,12 @@ class LampGrant:
     active: bool
     timeout_seconds: int
     origin_timezone: str
+    required_off_countdown: int | None = None
 
     def window(self, event: CopyEvent) -> dict | None:
         if self.trigger != event.event_type or type(self.active) is not bool:
+            return None
+        if not valid_countdown_requirement(self.required_off_countdown, self.active):
             return None
         if type(self.timeout_seconds) is not int or not 10 <= self.timeout_seconds <= 600:
             return None
@@ -41,6 +44,10 @@ class LampGrant:
             return None
         return timing_envelope({"within_seconds": self.timeout_seconds, "timezone": self.origin_timezone},
                                event.occurred_at)
+
+
+def valid_countdown_requirement(value: object, active: object) -> bool:
+    return value is None or (active is True and type(value) is int and 1 <= value <= 1440)
 
 
 def _valid_event(event: CopyEvent, principal: str) -> bool:
@@ -62,7 +69,8 @@ def enqueue_copy_lamp(queue, event: CopyEvent, principal: str, account: tuple[in
     key = hashlib.sha256(f"{KIND}\0{account[0]}\0{event.event_id}".encode()).hexdigest()
     queue.enqueue(
         KIND, {"event_id": event.event_id, "actor": event.actor, "account": list(account),
-               "revision": grant.revision, "window": window, "active": grant.active},
+               "revision": grant.revision, "window": window, "active": grant.active,
+               "required_off_countdown": grant.required_off_countdown},
         principal, idempotency_key=key, max_attempts=1, max_open_per_principal=20,
         max_open_total=100, max_created_per_principal_window=60, window_seconds=3600,
     )
@@ -79,6 +87,10 @@ def eligibility(event: CopyEvent | None, principal: str, data: dict, account: tu
         return "denied"
     if "active" in data and (type(data["active"]) is not bool or data["active"] != grant.active):
         return "denied"
+    if "required_off_countdown" in data:
+        expected = data["required_off_countdown"]
+        if not valid_countdown_requirement(expected, data.get("active")) or expected != grant.required_off_countdown:
+            return "denied"
     actual = grant.window(event)
     if actual is None or actual != data.get("window"):
         return "denied"

@@ -53,7 +53,7 @@ class LampProfile:
         if not self.enabled or type(account_id) is not int or account_id != self.owner_account_id:
             return None
         return LampGrant(self.revision, self.active_since, self.trigger, self.active,
-                         self.timeout_seconds, self.origin_timezone)
+                         self.timeout_seconds, self.origin_timezone, self.required_off_countdown)
 
 
 def _text(value, length, *, empty=False):

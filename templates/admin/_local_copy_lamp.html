@@ -96,7 +96,7 @@
           <label class="form-label" for="local-lamp-zone">{{ 'Time zone (IANA)' if en else 'Zeitzone (IANA)' }}</label>
           <input class="form-control" name="zone" id="local-lamp-zone" maxlength="80" value="{{ local_lamp.get('origin_timezone', g.app_settings.get('interface', {}).get('timezone', 'UTC')) }}" required>
         </div>
-        <p class="col-12 small text-secondary">{{ 'The deadline limits when switching may start, not how long the lamp stays on. Timer mode is not available. For scheduled copy jobs, select this account as the job notice recipient.' if en else 'Die Frist begrenzt nur, wann geschaltet werden darf, nicht die Leuchtdauer. Ein Ausschalttimer ist hier nicht verfügbar. Bei geplanten Kopierjobs muss dieses Konto als Empfänger der Jobmeldung ausgewählt sein.' }}</p>
+        <p class="col-12 small text-secondary">{{ 'The deadline limits when switching may start, not how long the lamp stays on. SimpleOffice does not configure the gateway timer. For scheduled copy jobs, select this account as the job notice recipient.' if en else 'Die Frist begrenzt nur, wann geschaltet werden darf, nicht die Leuchtdauer. SimpleOffice richtet keinen Timer am Gateway ein. Bei geplanten Kopierjobs muss dieses Konto als Empfänger der Jobmeldung ausgewählt sein.' }}</p>
         <div class="col-12"><button class="btn btn-outline-primary" type="submit">{{ 'Save without enabling' if en else 'Speichern, noch nicht aktivieren' }}</button></div>
       </form>
     </details>
@@ -123,6 +123,9 @@
         <strong>{{ actions[receipt.action][0 if en else 1] }}</strong> · {{ labels[receipt.state][0 if en else 1] }}<br>
         <span>{{ 'Triggered:' if en else 'Ausgelöst:' }} <time datetime="{{ receipt.when }}">{{ receipt.when_label }}</time></span> ·
         <span>{{ 'Deadline:' if en else 'Frist:' }} <time datetime="{{ receipt.expires }}">{{ receipt.expires_label }}</time> ({{ receipt.zone }})</span>
+        {% if receipt.required_off_countdown is not none %}
+          <br><span>{{ 'Required switch-off countdown for this attempt:' if en else 'Für diesen Versuch vorausgesetzter Abschalt-Countdown:' }} {{ receipt.required_off_countdown }} {{ 'min' if en else 'Min.' }}</span>
+        {% endif %}
       </li>
     {% endfor %}
     </ul>

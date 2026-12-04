@@ -19,7 +19,7 @@ from .file_lock import exclusive_file_lock
 from .fritz_lamp_attempts import LampAttempts, dispatch_lamp
 from .fritz_lamp_config import LampSettings
 from .fritz_lamp_contract import check_bulb, list_bulbs, reported_off_countdown
-from .fritz_lamp_job import KIND, eligibility, enqueue_copy_lamp
+from .fritz_lamp_job import KIND, eligibility, enqueue_copy_lamp, valid_countdown_requirement
 from .fritz_lamp_tls import (
     DispatchCancelled, GatewayCertificateError, GatewayError, GatewayLoginCooldown, GatewayLoginDenied,
     GatewaySessionRejected, LampGateway,
@@ -153,7 +153,9 @@ class _SessionGateway:
 def deliver(root, job):
     data, principal = job.payload, job.principal
     required = {"event_id", "actor", "account", "revision", "window"}
-    if not available(root) or set(data) not in (required, required | {"active"}):
+    if not available(root) or set(data) not in (
+        required, required | {"active"}, required | {"active", "required_off_countdown"},
+    ):
         raise PermanentJobError("lamp_denied")
     event = ActivityStore(root).find_for_actor(data["event_id"], data["actor"])
     cfg = settings(root)
@@ -325,8 +327,10 @@ def management_view(root, principal, account_id):
             active = job.payload.get("active")
             triggered = utc_instant(window["requested_at"]).astimezone(zone)
             deadline = utc_instant(window["expires_at"]).astimezone(zone)
+            minutes = job.payload.get("required_off_countdown")
             info["receipts"].append({
                 "state": state, "zone": zone.key,
+                "required_off_countdown": minutes if valid_countdown_requirement(minutes, active) else None,
                 "action": "on" if active is True else "off" if active is False else "unknown",
                 "when": triggered.isoformat(), "when_label": _receipt_time_label(triggered),
                 "expires": deadline.isoformat(), "expires_label": _receipt_time_label(deadline),
