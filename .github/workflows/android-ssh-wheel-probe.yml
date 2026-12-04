@@ -5,7 +5,9 @@ on:
     paths:
       - .github/workflows/android-ssh-wheel-probe.yml
       - tests/android-ssh-wheel-smoke/**
+      - tools/stage_android_ssh_pure_wheels.sh
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -121,7 +123,7 @@ jobs:
                   ]
                   assert load_alignments and min(load_alignments) >= 16384, name
           PY
-          (cd wheelhouse && sha256sum -- *.whl > SHA256SUMS && sha256sum --check SHA256SUMS)
+          (cd wheelhouse && sha256sum -- *.whl > "$PACKAGE-SHA256SUMS" && sha256sum --check "$PACKAGE-SHA256SUMS")
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-ssh-arm64-${{ matrix.package }}
@@ -130,6 +132,7 @@ jobs:
           retention-days: 7
 
   chaquopy-prerequisites:
+    if: github.workflow == 'Android SSH dependency wheels'
     uses: ./.github/workflows/android-native-wheels.yml
 
   android-acceptance:
@@ -173,20 +176,17 @@ jobs:
         run: |
           set -euo pipefail
           for name in bcrypt pynacl; do
-            (cd "wheels/$name" && sha256sum --strict --check SHA256SUMS)
+            (cd "wheels/$name" && sha256sum --strict --check "$name-SHA256SUMS")
           done
           for name in cffi cryptography; do
             (cd "wheels/$name" && sha256sum --strict --check "$name-SHA256SUMS")
           done
-          mkdir -p wheels/{paramiko,invoke}
-          fetch_wheel() {
-            local url="$1" digest="$2" package="$3" file
-            file="wheels/$package/${url##*/}"
-            curl -fsS --proto '=https' --max-time 60 --max-filesize 1500000 "$url" -o "$file"
-            printf '%s  %s\n' "$digest" "$file" | sha256sum --strict --check -
-          }
-          fetch_wheel https://files.pythonhosted.org/packages/13/45/fa0e8d70cb25d2dae06bc238e580a84834f6ca53a4e2408cccc19a78db7b/paramiko-5.1.0-py3-none-any.whl d9fe6d67a9d0bbf3eb85b051d26ab850b678c02d060f32915b944e5ca6d0d9e1 paramiko
-          fetch_wheel https://files.pythonhosted.org/packages/5a/de/bbc12563bbf979618d17625a4e753ff7a078523e28d870d3626daa97261a/invoke-3.0.3-py3-none-any.whl f11327165e5cbb89b2ad1d88d3292b5113332c43b8553b494da435d6ec6f5053 invoke
+          mkdir -p wheels/portable
+          bash ../../tools/stage_android_ssh_pure_wheels.sh wheels/portable
+          for name in paramiko invoke; do
+            mkdir -p "wheels/$name"
+            mv "wheels/portable/$name"-*.whl "wheels/$name/"
+          done
       - name: Build an isolated Chaquopy acceptance APK
         working-directory: tests/android-ssh-wheel-smoke
         run: |

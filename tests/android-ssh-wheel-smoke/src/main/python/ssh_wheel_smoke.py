@@ -9,7 +9,7 @@ import threading
 from contextlib import closing
 
 # Match the symbol-loading order of the production Chaquopy bootstrap.
-if hasattr(os, "getandroidapilevel"):
+if getattr(sys, "getandroidapilevel", lambda: 0)() >= 24:
     _PYTHON_SYMBOL_LIBRARY = ctypes.CDLL(
         f"libpython{sys.version_info.major}.{sys.version_info.minor}.so",
         mode=ctypes.RTLD_GLOBAL | os.RTLD_NOW,
@@ -116,7 +116,7 @@ def verify_dependencies():
 
 
 def run():
-    if not hasattr(os, "getandroidapilevel") or sys.maxsize <= 2**32:
+    if getattr(sys, "getandroidapilevel", lambda: 0)() < 24 or sys.maxsize <= 2**32:
         raise RuntimeError("acceptance requires Android arm64 Python")
     verify_dependencies()
     return "pass"

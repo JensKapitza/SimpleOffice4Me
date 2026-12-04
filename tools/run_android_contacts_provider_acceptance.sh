@@ -75,9 +75,18 @@ installed="$(adb_for_test shell pm list packages de.simpleoffice4me.android | tr
 [[ -z "$installed" ]] || { echo 'Use a fresh AVD without SimpleOffice already installed' >&2; exit 2; }
 adb_for_test install "$apk"
 adb_for_test install -t "$test_apk"
-result="$(adb_for_test shell am instrument -w -r -e disposable yes \
+extra=()
+if [[ "${SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE:-}" == 1 ]]; then
+  extra=(-e sftp yes)
+fi
+result="$(adb_for_test shell am instrument -w -r -e disposable yes "${extra[@]}" \
   de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance | tr -d '\r')"
 printf '%s\n' "$result"
+if [[ "${SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE:-}" == 1 ]]; then
+  grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_sftp_apk=pass' <<<"$result"
+  grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"
+  exit 0
+fi
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_provider=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=pass' <<<"$result"

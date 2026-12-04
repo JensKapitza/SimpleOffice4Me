@@ -53,6 +53,18 @@ def _password_authentication_enabled() -> bool:
     return os.environ.get("SIMPLEOFFICE_SFTP_PASSWORD_AUTH", "true").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _read_document(vfs, actor, path, max_bytes=None):
+    if max_bytes is None:
+        return vfs.read_bytes(actor, path)
+    # Android shares memory with the WebView: never materialize an unbounded
+    # download or a large original while preparing a buffered upload.
+    with io.BytesIO() as data:
+        vfs.copy_verified_range_to(actor, path, data, length=max_bytes + 1)
+        if data.tell() > max_bytes:
+            raise OSError("Document exceeds embedded SFTP limit")
+        return data.getvalue()
+
+
 if paramiko is not None:
     class _StatusSFTPServer(paramiko.SFTPServer):
         def _process(self, packet_type, request_number, message):
@@ -95,20 +107,21 @@ if paramiko is not None:
 
 
     class _BufferedWriteHandle(_BufferedReadHandle):
-        def __init__(self, vfs: VirtualFileSystem, actor: str, path: str, flags: int, app=None):
+        def __init__(self, vfs: VirtualFileSystem, actor: str, path: str, flags: int, app=None, max_bytes=None):
             super().__init__(flags)
             self.vfs, self.actor, self.path = vfs, actor, path
             self.expected_sha256 = ""
             self.create_only = True
             self.app = app
-            self.max_bytes = _bounded_environment_integer(
+            self._read_limit = max_bytes
+            self.max_bytes = max_bytes if max_bytes is not None else _bounded_environment_integer(
                 "SIMPLEOFFICE_SFTP_MAX_BYTES", 512 * 1024 * 1024, 1, 8 * 1024 * 1024 * 1024,
             )
             self.failed = False
             self.append = bool(flags & os.O_APPEND)
             resource = vfs.resolve(path)
             if resource.is_file() and not resource.is_symlink():
-                original = vfs.read_bytes(actor, path)
+                original = _read_document(vfs, actor, path, self._read_limit)
                 self.expected_sha256 = hashlib.sha256(original).hexdigest()
                 self.create_only = False
                 if not flags & os.O_TRUNC:
@@ -173,6 +186,7 @@ if paramiko is not None:
             self.actor = f"sftp:{server.username}"
             self.scope = server.identity.get("scope", "read")
             self.app = getattr(server, "app", None)
+            self.max_bytes = getattr(server, "max_bytes", None)
 
         @staticmethod
         def _attributes(path: Path):
@@ -212,11 +226,11 @@ if paramiko is not None:
                     self.vfs.require(
                         self.actor, resource if resource.exists() else resource.parent, "write",
                     )
-                    return _BufferedWriteHandle(self.vfs, self.actor, path, flags, self.app)
+                    return _BufferedWriteHandle(self.vfs, self.actor, path, flags, self.app, self.max_bytes)
                 except (OSError, ValueError) as exc:
                     return _sftp_status(exc)
             try:
-                return _BufferedReadHandle(flags, self.vfs.read_bytes(self.actor, path))
+                return _BufferedReadHandle(flags, _read_document(self.vfs, self.actor, path, self.max_bytes))
             except (OSError, ValueError) as exc:
                 return _sftp_status(exc)
 
@@ -282,12 +296,12 @@ if paramiko is not None:
                     return _sftp_status(exc)
             try:
                 size = int(attr.st_size)
-                maximum = _bounded_environment_integer(
+                maximum = self.max_bytes if self.max_bytes is not None else _bounded_environment_integer(
                     "SIMPLEOFFICE_SFTP_MAX_BYTES", 512 * 1024 * 1024, 1, 8 * 1024 * 1024 * 1024,
                 )
                 if size < 0 or size > maximum:
                     raise ValueError("invalid file size")
-                content = self.vfs.read_bytes(self.actor, path)
+                content = _read_document(self.vfs, self.actor, path, self.max_bytes)
                 resized = content[:size] if size <= len(content) else content + b"\0" * (size - len(content))
                 self.vfs.write_bytes(self.actor, path, resized, max_bytes=maximum)
                 return paramiko.SFTP_OK
@@ -302,8 +316,11 @@ if paramiko is not None:
 
 
     class _AuthenticationServer(paramiko.ServerInterface):
-        def __init__(self, app):
+        def __init__(self, app, *, key_only=False, max_bytes=None):
             self.app = app
+            self.key_only = key_only
+            self.max_bytes = max_bytes
+            self.session_opened = False
             self.username = ""
             self.identity = None
             self.vfs = None
@@ -319,7 +336,7 @@ if paramiko is not None:
             return paramiko.AUTH_SUCCESSFUL
 
         def check_auth_password(self, username, password):
-            if not _password_authentication_enabled() or self.failed_attempts >= 5:
+            if self.key_only or not _password_authentication_enabled() or self.failed_attempts >= 5:
                 return self._failed()
             from .webdav import authenticate_password
             with self.app.app_context():
@@ -338,15 +355,20 @@ if paramiko is not None:
                 return self._accept(username, identity) if identity is not None else self._failed()
 
         def get_allowed_auths(self, username):
-            return "publickey,password" if _password_authentication_enabled() else "publickey"
+            return "publickey,password" if not self.key_only and _password_authentication_enabled() else "publickey"
 
         def check_channel_request(self, kind, chanid):
-            return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+            if kind != "session" or (self.key_only and self.session_opened):
+                return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+            self.session_opened = True
+            return paramiko.OPEN_SUCCEEDED
 
         def check_channel_shell_request(self, channel):
             return False
 
         def check_channel_exec_request(self, channel, command):
+            if self.key_only:
+                return False
             if os.environ.get("SIMPLEOFFICE_RSYNC_ENABLED", "false").strip().lower() not in {"1", "true", "yes", "on"}:
                 return False
             try:
@@ -375,7 +397,7 @@ if paramiko is not None:
             return False
 
 
-def _serve_client(client: socket.socket, host_key, app) -> None:
+def _serve_client(client: socket.socket, host_key, app, *, key_only=False, max_bytes=None) -> None:
     library = _require_paramiko()
     transport = library.Transport(client, disabled_algorithms={
         "kex": ["diffie-hellman-group1-sha1", "diffie-hellman-group14-sha1"],
@@ -387,7 +409,7 @@ def _serve_client(client: socket.socket, host_key, app) -> None:
     transport.channel_timeout = 30
     transport.add_server_key(host_key)
     transport.set_subsystem_handler("sftp", _StatusSFTPServer, RestrictedSFTP)
-    server = _AuthenticationServer(app)
+    server = _AuthenticationServer(app, key_only=key_only, max_bytes=max_bytes)
     try:
         transport.start_server(server=server)
         while transport.is_active():

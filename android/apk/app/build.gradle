@@ -25,6 +25,8 @@ def localArgon2BindingsWheel = null
 def localPillowWheel = null
 def localCryptographyWheel = null
 def localReportlabWheel = null
+def sshWheelPins = [bcrypt: "5.1.0", PyNaCl: "1.6.2", paramiko: "5.1.0", invoke: "3.0.3"]
+def localSshWheels = [:]
 if (androidWheelDirectory) {
     def wheelDirectory = file(androidWheelDirectory)
     if (!wheelDirectory.isDirectory()) {
@@ -47,6 +49,15 @@ if (androidWheelDirectory) {
             + "Pillow=${pillowWheels.size()}, cryptography=${cryptographyWheels.size()}, "
             + "ReportLab=${reportlabWheels.size()}; wheel files: ${wheelNames}"
         )
+    }
+    sshWheelPins.each { name, version ->
+        def wheelNames = name in ['bcrypt', 'PyNaCl']
+            ? ["${name.toLowerCase(java.util.Locale.ROOT)}-${version}-cp314-*-android_*_arm64_v8a.whl",
+               "${name}-${version}-cp314-*-android_*_arm64_v8a.whl"]
+            : ["${name}-${version}-py3-none-any.whl"]
+        def matches = fileTree(dir: wheelDirectory).matching { include wheelNames }.files
+        if (matches.size() != 1) throw new GradleException("Expected one verified Android SSH wheel for ${name} ${version}")
+        localSshWheels[name] = matches.first()
     }
     localCffiWheel = cffiWheels.first()
     localArgon2BindingsWheel = argon2BindingsWheels.first()
@@ -283,10 +294,24 @@ chaquopy {
             } else {
                 install 'cryptography==50.0.2'
             }
+            if (localSshWheels) {
+                sshWheelPins.keySet().each { name -> install localSshWheels[name].absolutePath }
+            } else {
+                install 'bcrypt==5.1.0'
+                install 'PyNaCl==1.6.2'
+                install 'paramiko==5.1.0'
+                install 'invoke==3.0.3'
+            }
             install 'tzdata==2026.2'
         }
     }
 }
+
+def syncSftpAcceptance = tasks.register('syncSftpAcceptance', Sync) {
+    from('../../../tests/test_android_sftp_integration.py')
+    into layout.buildDirectory.dir('generated/sftpAcceptanceAssets')
+}
+android.sourceSets.androidTest.assets.srcDir(syncSftpAcceptance)
 
 tasks.register('syncSimpleOfficeAssets', Sync) {
     into "$buildDir/generated/simpleofficeAssets/simpleoffice"

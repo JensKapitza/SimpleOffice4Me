@@ -1,0 +1,118 @@
+"""Exercise the Android adapter and client against the real shared SFTP engine."""
+import os
+import socket
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from flask import Flask
+
+from app import android_sftp_import as importer, android_sftp_server as server, sftp_service
+from app.document_store import DocumentStore
+from app.ssh_keys import add_key
+from app.virtual_filesystem import VirtualFileSystem
+
+try:
+    import paramiko
+except ImportError:
+    paramiko = None
+
+
+@unittest.skipUnless(paramiko is not None, "optional SFTP dependency")
+class AndroidSftpIntegrationTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        base = Path(self.temp.name)
+        self.root = base / "archive"
+        self.instance = base / "instance"
+        self.app = Flask("android-fixture", instance_path=str(self.instance))
+        self.app.config["DOCUMENT_ROOT"] = str(self.root)
+        (self.root / "shared").mkdir(parents=True)
+        (self.root / "shared" / "fixture.txt").write_bytes(b"synthetic Android SFTP fixture")
+        DocumentStore(self.root).scan()
+        VirtualFileSystem(self.root, {"admin"}).set_grants(".", {"reader": "read"}, "admin")
+        self.addCleanup(server.set_foreground, "fixture", False)
+        self.addCleanup(server.stop)
+        self.pick_port()
+        self.config = sftp_service.validate({**sftp_service.DEFAULTS, "enabled": True, "port": self.port,
+                                             "max_bytes": 64, "max_clients": 2})
+        key = importer.public_key(self.instance)
+        add_key(self.root, "reader", key, label="Android fixture", scope="read", expires_days=1, actor="reader")
+
+    def pick_port(self):
+        with socket.socket() as candidate:
+            candidate.bind(("127.0.0.1", 0))
+            self.port = candidate.getsockname()[1]
+
+    def start(self):
+        server.set_foreground("fixture", True)
+        server.start(self.config, self.app)
+        return server.status()[1]
+
+    def fixture_source(self, pin):
+        return {"host": "127.0.0.1", "port": self.port, "host_fingerprint": pin,
+                "username": "reader", "remote_path": "/shared"}
+
+    def test_pinned_import_and_foreground_shutdown(self):
+        pin = self.start()
+        self.assertRegex(pin, r"^SHA256:[A-Za-z0-9+/]{43}$")
+        destination = Path(self.temp.name) / "download"
+        destination.mkdir()
+        wrong_pin = "SHA256:" + (("A" if pin[7] != "A" else "B") + pin[8:])
+        with patch.object(paramiko.Transport, "auth_publickey") as auth:
+            with self.assertRaises(RuntimeError):
+                importer.download_source(self.fixture_source(wrong_pin), destination, self.instance)
+            auth.assert_not_called()
+        self.assertEqual(list(destination.iterdir()), [])
+        importer.download_source(self.fixture_source(pin), destination, self.instance)
+        self.assertEqual((destination / "fixture.txt").read_bytes(), b"synthetic Android SFTP fixture")
+        server.set_foreground("old-ui", False)
+        self.assertTrue(server.status()[0])
+        server.set_foreground("fixture", False)
+        self.assertFalse(server.status()[0])
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", self.port), timeout=.4)
+        with self.assertRaises(RuntimeError):
+            server.start(self.config, self.app)
+        self.assertEqual(self.start(), pin)
+
+    def test_password_shell_and_file_write_are_denied(self):
+        pin = self.start()
+        device_key = importer._key(self.instance)
+        with paramiko.Transport(("127.0.0.1", self.port)) as password_session:
+            password_session.start_client()
+            with self.assertRaises(paramiko.AuthenticationException):
+                password_session.auth_password("reader", "not-a-permitted-method")
+        with paramiko.Transport(("127.0.0.1", self.port)) as session:
+            session.start_client()
+            self.assertEqual(server.fingerprint(session.get_remote_server_key()), pin)
+            session.auth_publickey("reader", device_key)
+            with self.assertRaises(paramiko.ChannelException):
+                session.open_channel("direct-tcpip", ("127.0.0.1", 9), ("127.0.0.1", 9))
+            with session.open_session() as channel:
+                with self.assertRaises(paramiko.SSHException):
+                    channel.invoke_shell()
+        with paramiko.Transport(("127.0.0.1", self.port)) as session:
+            session.connect(username="reader", pkey=device_key)
+            with paramiko.SFTPClient.from_transport(session) as client:
+                with self.assertRaises(OSError):
+                    client.open("/shared/fixture.txt", "wb")
+        self.assertEqual((self.root / "shared" / "fixture.txt").read_bytes(), b"synthetic Android SFTP fixture")
+
+    def test_android_policy_clamps_resources_and_rejects_wildcard(self):
+        with patch.object(sftp_service, "on_android", return_value=True):
+            clean = sftp_service.validate(dict(sftp_service.DEFAULTS, autostart=True, rsync_enabled=True))
+            self.assertFalse(clean["enabled"])
+            for name in ("autostart", "rsync_enabled", "password_auth_enabled"):
+                self.assertFalse(clean[name])
+            self.assertEqual(clean["max_clients"], server.MAX_CLIENTS)
+            self.assertEqual(clean["max_bytes"], server.MAX_BYTES)
+            for unsafe in ({"bind": "0.0.0.0"}, {"bind": "::"}, {"mode": "system"}, {"port": 22}):
+                with self.subTest(unsafe=unsafe), self.assertRaises(ValueError):
+                    sftp_service.validate({**sftp_service.DEFAULTS, **unsafe})
+
+
+if __name__ == "__main__":
+    unittest.main()

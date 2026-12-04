@@ -220,3 +220,31 @@ ARM64 wird geprüft. Die bestehenden APK-Auslöser bleiben erhalten:
 Push auf `main` und manueller Workflow-Start. Für die PR-Abnahme wird der
 Workflow manuell gegen den geprüften PR-Branch gestartet. Die Prüfung ersetzt
 keinen visuellen Test des Launchers auf einem Android-Gerät.
+
+### SSH/SFTP ohne Termux
+
+Die APK stellt **SFTP** über SSH bereit. Unter **Mini-Dienste → SFTP**
+den Dienst aktivieren, eine Bind-Adresse und einen Port ab 1024 wählen,
+speichern und den Dienst bewusst starten. Für Zugriff aus dem eigenen Netz
+die aktuelle private Geräte-IP eintragen; sonst bleibt die Startvorgabe
+`127.0.0.1:2222` nur auf dem Telefon erreichbar. Die APK öffnet keinen Router-Port.
+Den angezeigten SHA256-Hostfingerabdruck am Client überprüfen. Der Hostschlüssel
+bleibt beim Neustart erhalten. Anmelden kann sich nur, wer seinen öffentlichen
+SSH-Schlüssel im SimpleOffice-Konto hinterlegt hat und die passenden Ordnerrechte
+besitzt. Android bietet keine Shell, Weiterleitung, Passwortanmeldung oder rsync
+und beendet den Listener beim Verlassen der App. Pro Datei gelten auf Android
+höchstens 16 MiB, pro Dienst höchstens vier parallele Clients.
+
+Für ausgehende Importe als Administrator **Dokumente → SSH-Systeme** öffnen.
+Den Geräteschlüssel erstellen und seinen öffentlichen Teil im Zielkonto
+freigeben. Dann Host, Port, Zielbenutzer, Ordner und den vom Zielsystem geprüften
+SHA256-Fingerabdruck hinterlegen und **Jetzt importieren** wählen. Dabei wird der
+Host vor der Anmeldung geprüft. Der Import verändert oder löscht keine
+Remote-Dateien. Versteckte Dateien, symbolische Links und Spezialdateien werden
+nicht importiert. Ein älterer Eintrag ohne Hostfingerabdruck muss für Android
+neu registriert werden. Für einen Import gelten 256 Einträge, 64 MiB Gesamtgröße
+und acht Unterordnerebenen.
+
+Linux, Windows und macOS nutzen weiterhin denselben Paramiko-Protokollkern und
+dieselben SimpleOffice-Dateirechte. Nur der Dienststart ist plattformspezifisch;
+die vorhandenen Desktop-Optionen bleiben unverändert.
