@@ -126,5 +126,53 @@ class FolderImportRecoveryTests(unittest.TestCase):
         self.store.update_metadata.assert_not_called()
 
 
+    def test_source_file_provenance_is_backfilled_without_losing_metadata(self):
+        self.metadata["first_seen_at"] = "2026-12-04T10:00:00+00:00"
+        legacy = {key: value for key, value in self.expected.items()
+                  if key not in {"source_file_path", "source_file_name"}}
+        legacy["future_metadata"] = "keep"
+        self.metadata["attributes"]["folder_import_origin"] = legacy
+        origin = self.replay()["attributes"]["folder_import_origin"]
+        self.assertEqual("root/example.txt", origin["source_file_path"])
+        self.assertEqual("example.txt", origin["source_file_name"])
+        self.assertEqual("2026-12-04T10:00:00+00:00", origin["imported_at"])
+        self.assertEqual("keep", origin["future_metadata"])
+        self.store.update_metadata.assert_called_once()
+        self.metadata["first_seen_at"] = "2026-12-04T11:00:00+00:00"
+        self.assertEqual(origin, self.replay()["attributes"]["folder_import_origin"])
+        self.store.update_metadata.assert_called_once()
+
+    def test_root_level_file_preserves_origin_without_creating_folder_identity(self):
+        self.path = "loose.txt"
+        self.destination = f"imports/{self.import_id}/{self.path}"
+        self.metadata["last_path"] = self.destination
+        self.metadata["first_seen_at"] = "2026-12-04T10:00:00+00:00"
+        origin = self.replay()["attributes"]["folder_import_origin"]
+        self.assertEqual("loose.txt", origin["source_file_path"])
+        self.assertEqual("loose.txt", origin["source_file_name"])
+        self.assertEqual("", origin["source_path"])
+        self.assertEqual("", origin["folder_id"])
+        self.assertEqual(self.source_id, origin["source_identity"])
+        self.assertEqual("2026-12-04T10:00:00+00:00", origin["imported_at"])
+
+    def test_conflicting_file_provenance_is_not_overwritten(self):
+        for key, value in (("source_file_path", "root/other.txt"),
+                           ("source_file_name", "other.txt")):
+            with self.subTest(key=key):
+                self.metadata["attributes"]["folder_import_origin"] = {
+                    **self.expected, key: value,
+                }
+                self.assertIsNone(self.replay())
+                self.store.update_metadata.assert_not_called()
+
+    def test_unknown_import_time_is_not_invented(self):
+        for value in (None, "not-a-date", "2026-12-04T10:00:00"):
+            with self.subTest(value=value):
+                self.metadata["first_seen_at"] = value
+                self.metadata["attributes"] = {}
+                origin = self.replay()["attributes"]["folder_import_origin"]
+                self.assertNotIn("imported_at", origin)
+
+
 if __name__ == "__main__":
     unittest.main()

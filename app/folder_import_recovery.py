@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 from pathlib import PurePosixPath
 from tempfile import SpooledTemporaryFile
 from typing import BinaryIO
@@ -24,6 +25,8 @@ def _compatible_origin(origin, expected: dict) -> bool:
         isinstance(origin, dict)
         and all(origin.get(key) == expected[key] for key in ("import_id", "source_path"))
         and origin.get("source_identity", "") == expected.get("source_identity", "")
+        and all(key not in origin or origin[key] == expected[key]
+                for key in ("source_file_path", "source_file_name"))
     )
 
 
@@ -34,6 +37,18 @@ def _verified_origin(origin, expected: dict) -> bool:
     )
 
 
+def _import_time(metadata: dict, origin: dict | None) -> str | None:
+    """Use the original indexed import time, never the retry time."""
+    value = origin.get("imported_at") if origin and "imported_at" in origin else metadata.get("first_seen_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return value if parsed.utcoffset() is not None else None
+
+
 def persist_folder_import_origin(store, metadata: dict, expected: dict | None, actor: str, logger) -> dict:
     """Confirm persistent provenance without rewriting an already complete replay."""
     if expected is None:
@@ -41,6 +56,9 @@ def persist_folder_import_origin(store, metadata: dict, expected: dict | None, a
     origin = _origin(metadata)
     if not _compatible_origin(origin, expected):
         raise FolderImportProvenanceError("conflicting folder import provenance")
+    imported_at = _import_time(metadata, origin)
+    if imported_at is not None:
+        expected = {**expected, "imported_at": imported_at}
     if _verified_origin(origin, expected):
         return metadata
     try:
@@ -116,23 +134,25 @@ def existing_matching_folder_import(
 
 def folder_import_origin(
     import_id: str, relative_path: str, actor: str = "", source_identity: str = "",
-) -> dict | None:
+) -> dict:
     """Build stable provenance metadata for a validated source-relative path."""
-    source = PurePosixPath(relative_path).parent
-    if source.as_posix() == ".":
-        return None
-    source_path = source.as_posix()
+    path = PurePosixPath(relative_path)
+    source = path.parent
+    source_path = "" if source.as_posix() == "." else source.as_posix()
     result = {
         "import_id": import_id,
-        "folder_id": uuid5(UUID(hex=import_id), source_path).hex,
+        "folder_id": uuid5(UUID(hex=import_id), source_path).hex if source_path else "",
         "source_path": source_path,
         "source_name": source.name,
+        "source_file_path": path.as_posix(),
+        "source_file_name": path.name,
     }
     if source_identity:
         from .folder_import_validation import stable_source_folder_id
 
         result["source_identity"] = source_identity
-        result["folder_id"] = stable_source_folder_id(actor, source_identity, source_path)
+        if source_path:
+            result["folder_id"] = stable_source_folder_id(actor, source_identity, source_path)
     return result
 
 

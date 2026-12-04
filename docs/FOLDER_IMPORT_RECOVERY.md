@@ -20,8 +20,20 @@ repaired. A different file is not substituted or overwritten. A batch without
 a stable client import ID cannot automatically resume at the previous
 destination; inspect the saved documents before repeating it.
 
+Each folder-import document now also retains its validated source-relative
+file path and original basename in `folder_import_origin`. The time of
+first indexing, where available and timezone-aware, is recorded as
+`imported_at`; a retry preserves the recorded time, even if the current
+document's first-seen field changes. Missing/invalid legacy times are not
+invented. Flat imports retain the file provenance but do not acquire a
+Smart View folder identity. A conflicting recorded filename or source
+file path is not silently rewritten. No absolute host path is collected.
+
 This is not yet a full folder migration or watched-directory service.
-Cross-import physical blob deduplication, per-occurrence source filename,
-path and time history, OCR/metadata conflict resolution, preview and the
-four verified post-processing strategies remain part of #1421. No source
-file is moved, renamed or deleted by this change.
+The plain and encrypted V2 blob stores currently allocate separate physical
+chunk IDs, and V1 retains separate files; hashing is not physical
+deduplication. Reusing the existing storage authority safely across import
+occurrences remains open, as do source modification times, aggregated
+occurrence history, OCR/metadata conflict resolution, preview and the
+four verified post-processing strategies in #1421. No source file is
+moved, renamed or deleted by this change.

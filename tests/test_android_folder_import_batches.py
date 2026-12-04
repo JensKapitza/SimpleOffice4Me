@@ -189,6 +189,30 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
         document = DocumentStore(self.root).get_document(files[0])
         self.assertEqual(identities[0], document["attributes"]["folder_import_origin"]["source_identity"])
 
+    def test_distinct_import_occurrences_preserve_original_file_provenance(self):
+        paths = ["root/first.txt", "root/nested/second.txt", "loose.txt"]
+        payloads = {path: b"identical content" for path in paths}
+        self.assertEqual(200, self.upload("2" * 32, paths, contents=payloads).status_code)
+        self.assertEqual(200, self.upload("3" * 32, paths, contents=payloads).status_code)
+        store = DocumentStore(self.root)
+        store.initialize()
+        occurrences = {}
+        for path in paths:
+            files = list(self.root.rglob(path.rsplit("/", 1)[-1]))
+            self.assertEqual(2, len(files))
+            for file in files:
+                metadata = store.get_document(file)
+                origin = metadata["attributes"]["folder_import_origin"]
+                self.assertEqual(path, origin["source_file_path"])
+                self.assertEqual(file.name, origin["source_file_name"])
+                self.assertEqual(metadata["first_seen_at"], origin["imported_at"])
+                self.assertEqual(b"identical content", file.read_bytes())
+                occurrences[metadata["document_id"]] = origin
+        self.assertEqual(6, len(occurrences))
+        self.assertEqual(200, self.upload("2" * 32, paths, contents=payloads).status_code)
+        for document_id, origin in occurrences.items():
+            self.assertEqual(origin, store.get_document(document_id)["attributes"]["folder_import_origin"])
+
     def test_invalid_batch_id_is_rejected(self):
         response = self.upload("../other", ["root/file.txt"])
         self.assertNotEqual(200, response.status_code)
