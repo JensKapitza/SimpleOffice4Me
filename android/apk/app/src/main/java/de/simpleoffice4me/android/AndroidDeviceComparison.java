@@ -188,6 +188,21 @@ final class AndroidDeviceComparison {
         }
     }
 
+    static void appendCalendarExport(StringBuilder text, AndroidCalendarImportRecord.Row row,
+                                     Map<String, String> changes, boolean en) {
+        for (var field : changes.entrySet()) {
+            String name = field.getKey();
+            String old = switch (name) {
+                case "title" -> row.title();
+                case "location" -> row.location();
+                default -> throw new IllegalArgumentException("Invalid export field");
+            };
+            text.append("\n\n").append(label(name, en)).append(":\nAndroid: ")
+                    .append(display(name, clean(old), en)).append("\nSimpleOffice: ")
+                    .append(display(name, clean(field.getValue()), en));
+        }
+    }
+
     private static String label(String field, boolean en) {
         return switch (field) {
             case "name" -> en ? "Display name" : "Anzeigename";

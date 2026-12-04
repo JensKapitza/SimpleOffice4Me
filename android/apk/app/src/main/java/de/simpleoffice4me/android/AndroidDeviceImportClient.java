@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,6 +49,7 @@ final class AndroidDeviceImportClient {
     record Receipt(int created, int unchanged) {}
     record EditApproval(String token, List<String> fields, boolean contacts) {}
     record BirthdayApproval(String token, String birthday) {}
+    record CalendarExportApproval(String token, Map<String, String> changes) {}
     record Batch(String json, int count, Kind kind) {}
 
     static final class Rejected extends IOException {
@@ -227,6 +229,64 @@ final class AndroidDeviceImportClient {
         if (batch.kind() != Kind.CONTACTS || !AndroidLocalBirthdayWriter.LOCAL_SCOPE.equals(
                 new JSONObject(batch.json()).getString("android_scope")))
             throw new IllegalArgumentException("Not a local Android contact");
+    }
+
+    static CalendarExportApproval reviewCalendarExport(Batch batch, List<String> expected, String cookie, String csrf,
+                                                       String userAgent) throws IOException, JSONException {
+        requireCalendarRecord(batch);
+        var answer = post("calendar-local-export/review", batch.json(), cookie, csrf, userAgent);
+        return parseCalendarExport(answer, expected);
+    }
+
+    static CalendarExportApproval parseCalendarExport(JSONObject json, List<String> expected) throws JSONException {
+        Object token = json.get("review");
+        if (!(token instanceof String approval) || !validToken(approval))
+            throw new JSONException("Invalid Android appointment approval");
+        return new CalendarExportApproval(approval, calendarExportFields(json, expected));
+    }
+
+    private static Map<String, String> calendarExportFields(JSONObject json, List<String> expected) throws JSONException {
+        JSONObject changes = json.getJSONObject("changes");
+        if (expected.isEmpty() || changes.length() != expected.size() || expected.size() > 2
+                || new HashSet<>(expected).size() != expected.size()) throw new JSONException("Invalid calendar export fields");
+        Map<String, String> fields = new LinkedHashMap<>();
+        for (String field : expected) {
+            Object value = changes.get(field);
+            if (!(value instanceof String text) || (!"title".equals(field) && !"location".equals(field))
+                    || ("title".equals(field) && text.isEmpty()) || !AndroidCalendarImportRecord.validText(text, 250))
+                throw new JSONException("Invalid calendar export value");
+            fields.put(field, text);
+        }
+        return Collections.unmodifiableMap(fields);
+    }
+
+    static void authorizeCalendarExport(Batch batch, CalendarExportApproval approval, String cookie, String csrf,
+                                        String userAgent) throws IOException, JSONException {
+        var request = calendarExportRequest(batch, approval);
+        var answer = post("calendar-local-export/authorize", request.toString(), cookie, csrf, userAgent);
+        List<String> expected = new ArrayList<>(approval.changes().keySet());
+        if (!approval.changes().equals(calendarExportFields(answer, expected)))
+            throw new JSONException("Calendar review changed");
+    }
+
+    static void acknowledgeCalendarExport(Batch original, CalendarExportApproval approval, Batch observed,
+                                           String cookie, String csrf, String userAgent) throws IOException, JSONException {
+        requireCalendarRecord(observed);
+        var request = calendarExportRequest(original, approval);
+        request.put("observed", new JSONObject(observed.json()).getJSONArray("rows").getJSONObject(0));
+        var answer = post("calendar-local-export/acknowledge", request.toString(), cookie, csrf, userAgent);
+        if (count(answer, "acknowledged", 1) != 1) throw new JSONException("Calendar change was not acknowledged");
+    }
+
+    private static JSONObject calendarExportRequest(Batch batch, CalendarExportApproval approval) throws JSONException {
+        requireCalendarRecord(batch);
+        if (approval == null || !validToken(approval.token())) throw new IllegalArgumentException("Invalid approval");
+        return new JSONObject().put("review", approval.token()).put("batch", new JSONObject(batch.json()));
+    }
+
+    private static void requireCalendarRecord(Batch batch) {
+        requireSingleRecord(batch);
+        if (batch.kind() != Kind.CALENDAR) throw new IllegalArgumentException("Not a local Android appointment");
     }
 
     private static void requireSingleRecord(Batch batch) {

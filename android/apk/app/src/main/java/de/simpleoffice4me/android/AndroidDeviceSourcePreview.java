@@ -65,6 +65,10 @@ final class AndroidDeviceSourcePreview {
             return null;
         }
 
+        String writePermission() {
+            return this == CONTACTS ? Manifest.permission.WRITE_CONTACTS : Manifest.permission.WRITE_CALENDAR;
+        }
+
         String title(boolean en) {
             return en ? english : german;
         }
@@ -143,15 +147,15 @@ final class AndroidDeviceSourcePreview {
     private void openImport(Request request) {
         importFlow.open(new AndroidDeviceImportFlow.Session(request.source, request.cookie, request.csrf,
                 request.userAgent, request.en, () -> isCurrent(request) && granted(request.source),
-                () -> { if (active == request) active = null; }, () -> requestContactWrite(request)));
+                () -> { if (active == request) active = null; }, () -> requestSourceWrite(request)));
     }
 
-    private void requestContactWrite(Request request) {
-        if (request.source != Source.CONTACTS || !isCurrent(request) || writePermissionPending != null) return;
+    private void requestSourceWrite(Request request) {
+        if (!request.importing || !isCurrent(request) || writePermissionPending != null) return;
         writePermissionPending = request;
         importFlow.closeFlow();
         try {
-            activity.requestPermissions(new String[]{Manifest.permission.WRITE_CONTACTS}, PERMISSION_REQUEST);
+            activity.requestPermissions(new String[]{request.source.writePermission()}, PERMISSION_REQUEST);
         } catch (IllegalStateException | SecurityException unavailable) {
             writePermissionPending = null;
             finish(request, message(request.en, "Android write permission is unavailable.",
@@ -164,7 +168,7 @@ final class AndroidDeviceSourcePreview {
         resumeAfterWritePermission = null;
         if (request == null || !isActivePage()
                 || !request.cookie.equals(CookieManager.getInstance().getCookie(PAGE))) return;
-        if (activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+        if (activity.checkSelfPermission(request.source.writePermission()) != PackageManager.PERMISSION_GRANTED) {
             finish(request, message(request.en, "Android write access was not granted.",
                     "Android-Schreibzugriff wurde nicht erteilt."), true);
             return;

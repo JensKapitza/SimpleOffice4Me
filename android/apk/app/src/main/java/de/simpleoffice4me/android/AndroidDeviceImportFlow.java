@@ -44,13 +44,13 @@ final class AndroidDeviceImportFlow {
     private volatile CancellationSignal pending;
 
     record Session(AndroidDeviceSourcePreview.Source source, String cookie, String csrf, String userAgent,
-                   boolean en, BooleanSupplier current, Runnable release, Runnable requestContactWrite) {}
+                   boolean en, BooleanSupplier current, Runnable release, Runnable requestSourceWrite) {}
     private record Journey(Session session) {}
     private record Options(List<AndroidCalendarImportProvider.Source> sources, List<AndroidDeviceImportClient.Target> targets) {}
     private record Selection(AndroidCalendarImportProvider.Source source, AndroidDeviceImportClient.Target target,
                              long start, long end, long after) {}
     private record Confirmation(AndroidCalendarImportProvider.Page page, AndroidDeviceImportClient.Batch batch,
-                                Reviewed reviewed, String enrollment) {}
+                                Reviewed reviewed, String enrollment, boolean localOwner) {}
     private record ContactSelection(AndroidContactImportProvider.Source source, long after) {}
     private record ContactConfirmation(AndroidContactImportProvider.Page page, AndroidDeviceImportClient.Batch batch,
                                        Reviewed reviewed, String enrollment) {}
@@ -61,6 +61,10 @@ final class AndroidDeviceImportFlow {
 
     private record BirthdayEdit(AndroidContactImportRecord.Row row, String enrollment,
                                 AndroidDeviceImportClient.Batch batch, AndroidDeviceImportClient.BirthdayApproval approval) {}
+
+    private record CalendarExportEdit(AndroidCalendarImportRecord.Row row, String enrollment,
+                                       AndroidDeviceImportClient.Batch batch,
+                                       AndroidDeviceImportClient.CalendarExportApproval approval) {}
 
     private static final class AndroidWriteUnconfirmed extends IOException {
         AndroidWriteUnconfirmed(Exception cause) { super("Android write has no verified receipt", cause); }
@@ -228,14 +232,15 @@ final class AndroidDeviceImportFlow {
                         (ignored, which) -> {
                     if (!current(journey)) return;
                     if (granted) commitBirthday(journey, selection, edit);
-                    else journey.session.requestContactWrite.run();
+                    else journey.session.requestSourceWrite.run();
                 }));
     }
 
-    private boolean birthdayWriteCurrent(Journey journey, CancellationSignal signal) {
+    private boolean deviceWriteCurrent(Journey journey, CancellationSignal signal) {
+        var source = journey.session.source;
         return active == journey && pending == signal && !signal.isCanceled()
-                && activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-                && activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED
+                && activity.checkSelfPermission(source.permission) == PackageManager.PERMISSION_GRANTED
+                && activity.checkSelfPermission(source.writePermission()) == PackageManager.PERMISSION_GRANTED
                 && journey.session.cookie.equals(CookieManager.getInstance().getCookie(AndroidDeviceSourcePreview.PAGE));
     }
 
@@ -243,18 +248,18 @@ final class AndroidDeviceImportFlow {
         Session s = journey.session;
         load(journey, true, signal -> {
             var batch = contactEditBatch(journey, signal, selection, edit.row, edit.enrollment);
-            if (!batch.equals(edit.batch) || !birthdayWriteCurrent(journey, signal))
+            if (!batch.equals(edit.batch) || !deviceWriteCurrent(journey, signal))
                 throw new AndroidDeviceImportClient.Rejected(409);
             AndroidDeviceImportClient.authorizeBirthday(batch, edit.approval, s.cookie, s.csrf, s.userAgent);
             if (!contactEditBatch(journey, signal, selection, edit.row, edit.enrollment).equals(batch)
-                    || !birthdayWriteCurrent(journey, signal)) throw new AndroidDeviceImportClient.Rejected(409);
+                    || !deviceWriteCurrent(journey, signal)) throw new AndroidDeviceImportClient.Rejected(409);
             try {
                 AndroidLocalBirthdayWriter.replace(activity.getContentResolver(), selection.source.scope(), edit.row.id(),
-                        edit.row.birthday(), edit.approval.birthday(), signal, () -> birthdayWriteCurrent(journey, signal));
+                        edit.row.birthday(), edit.approval.birthday(), signal, () -> deviceWriteCurrent(journey, signal));
                 var exact = new AndroidContactImportRecord.Row(edit.row.id(), edit.row.name(), edit.row.firstName(),
                         edit.row.lastName(), edit.row.phones(), edit.row.emails(), edit.approval.birthday());
                 var observed = contactEditBatch(journey, signal, selection, exact, edit.enrollment);
-                if (!birthdayWriteCurrent(journey, signal)) throw new SecurityException("Android approval changed");
+                if (!deviceWriteCurrent(journey, signal)) throw new SecurityException("Android approval changed");
                 AndroidDeviceImportClient.acknowledgeBirthday(batch, edit.approval, observed, s.cookie, s.csrf, s.userAgent);
             } catch (Exception uncertain) {
                 throw new AndroidWriteUnconfirmed(uncertain);
@@ -385,11 +390,15 @@ final class AndroidDeviceImportFlow {
         Session s = journey.session;
         load(journey, false, signal -> {
             var page = readPage(journey, selection, signal);
-            if (page.rows().isEmpty()) return new Confirmation(page, null, null, "");
+            if (page.rows().isEmpty()) return new Confirmation(page, null, null, "", false);
             String enrollment = enrollment(s.source);
             var batch = AndroidDeviceImportClient.batch(enrollment, selection.source, selection.target.id(), page);
             checkWorker(journey, signal);
-            return new Confirmation(page, batch, review(journey, signal, batch), enrollment);
+            var reviewed = review(journey, signal, batch);
+            boolean localOwner = reviewed.comparison.values().stream().anyMatch(AndroidDeviceImportFlow::canExportCalendar)
+                    && AndroidLocalAppointmentWriter.isLocalOwner(activity.getContentResolver(), selection.source, signal);
+            checkWorker(journey, signal);
+            return new Confirmation(page, batch, reviewed, enrollment, localOwner);
         }, confirmation -> showPreview(journey, selection, confirmation));
     }
 
@@ -436,14 +445,105 @@ final class AndroidDeviceImportFlow {
                     (ignored, which) -> next(journey, selection, page.after()));
         }
         List<AndroidCalendarImportRecord.Row> eligible = new ArrayList<>();
+        List<AndroidCalendarImportRecord.Row> onAndroid = new ArrayList<>();
         if (result.reviewed != null) {
-            for (var row : page.rows())
-                if (AndroidDeviceComparison.canUpdate(result.reviewed.comparison.get(row.id()), false)) eligible.add(row);
+            for (var row : page.rows()) {
+                var comparison = result.reviewed.comparison.get(row.id());
+                if (AndroidDeviceComparison.canUpdate(comparison, false)) eligible.add(row);
+                if (result.localOwner && canExportCalendar(comparison)) onAndroid.add(row);
+            }
         }
-        if (!eligible.isEmpty()) dialog.setNeutralButton(
+        if (!eligible.isEmpty() || !onAndroid.isEmpty()) dialog.setNeutralButton(
                 msg(journey, "Review updates", "Änderungen prüfen"),
-                (ignored, which) -> chooseCalendarEdit(journey, selection, result, eligible));
+                (ignored, which) -> chooseCalendarDirection(journey, selection, result, eligible, onAndroid));
         show(journey, dialog);
+    }
+
+    private static boolean canExportCalendar(AndroidDeviceComparison.Row row) {
+        return row != null && "export".equals(row.state()) && !row.toAndroid().isEmpty()
+                && row.toAndroid().stream().allMatch(field -> "title".equals(field) || "location".equals(field));
+    }
+
+    private void chooseCalendarDirection(Journey journey, Selection selection, Confirmation page,
+            List<AndroidCalendarImportRecord.Row> forOffice, List<AndroidCalendarImportRecord.Row> forAndroid) {
+        if (forAndroid.isEmpty()) chooseCalendarEdit(journey, selection, page, forOffice);
+        else if (forOffice.isEmpty()) chooseCalendarExport(journey, selection, page, forAndroid);
+        else choose(journey, msg(journey, "Choose sync direction", "Richtung auswählen"),
+                new String[]{"Android → SimpleOffice", "SimpleOffice → Android"}, index -> {
+            if (index == 0) chooseCalendarEdit(journey, selection, page, forOffice);
+            else chooseCalendarExport(journey, selection, page, forAndroid);
+        });
+    }
+
+    private void chooseCalendarExport(Journey journey, Selection selection, Confirmation page,
+                                       List<AndroidCalendarImportRecord.Row> eligible) {
+        String[] names = new String[eligible.size()];
+        for (int i = 0; i < names.length; i++) {
+            var row = eligible.get(i);
+            names[i] = row.start() + " · " + calendarLabel(journey, row);
+        }
+        choose(journey, msg(journey, "Choose a local appointment", "Lokalen Android-Termin auswählen"), names, index -> {
+            var row = eligible.get(index);
+            var expected = page.reviewed.comparison.get(row.id()).toAndroid();
+            Session s = journey.session;
+            load(journey, false, signal -> {
+                var batch = calendarEditBatch(journey, signal, selection, row, page.enrollment);
+                if (!AndroidLocalAppointmentWriter.isLocalOwner(activity.getContentResolver(), selection.source, signal))
+                    throw new SecurityException("Android calendar is not locally owned");
+                var approval = AndroidDeviceImportClient.reviewCalendarExport(batch, expected, s.cookie, s.csrf, s.userAgent);
+                checkWorker(journey, signal);
+                return new CalendarExportEdit(row, page.enrollment, batch, approval);
+            }, edit -> showCalendarExport(journey, selection, edit));
+        });
+    }
+
+    private void showCalendarExport(Journey journey, Selection selection, CalendarExportEdit edit) {
+        boolean granted = activity.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED;
+        StringBuilder text = new StringBuilder(calendarLabel(journey, edit.row)).append("\n→ ")
+                .append(selection.source.label()).append("\n\n").append(msg(journey,
+                        "Only the displayed text will change in this local Android appointment.",
+                        "Nur die angezeigten Texte ändern sich in diesem lokalen Android-Termin."));
+        AndroidDeviceComparison.appendCalendarExport(text, edit.row, edit.approval.changes(), journey.session.en);
+        if (!granted) text.append("\n\n").append(msg(journey, "Allow write access and then select the appointment again.",
+                "Erlaube den Schreibzugriff und wähle den Termin danach erneut aus."));
+        show(journey, builder(journey).setTitle(msg(journey, "Update local Android appointment", "Lokalen Android-Termin ändern"))
+                .setMessage(text.toString()).setPositiveButton(granted ? msg(journey, "Apply to Android", "Auf Android übernehmen")
+                                : msg(journey, "Allow write access", "Schreibzugriff erlauben"), (ignored, which) -> {
+                    if (!current(journey)) return;
+                    if (granted) commitCalendarExport(journey, selection, edit);
+                    else journey.session.requestSourceWrite.run();
+                }));
+    }
+
+    private void commitCalendarExport(Journey journey, Selection selection, CalendarExportEdit edit) {
+        Session s = journey.session;
+        load(journey, true, signal -> {
+            var batch = calendarEditBatch(journey, signal, selection, edit.row, edit.enrollment);
+            if (!batch.equals(edit.batch) || !deviceWriteCurrent(journey, signal))
+                throw new AndroidDeviceImportClient.Rejected(409);
+            AndroidDeviceImportClient.authorizeCalendarExport(batch, edit.approval, s.cookie, s.csrf, s.userAgent);
+            if (!calendarEditBatch(journey, signal, selection, edit.row, edit.enrollment).equals(batch)
+                    || !deviceWriteCurrent(journey, signal)) throw new AndroidDeviceImportClient.Rejected(409);
+            try {
+                var changes = edit.approval.changes();
+                AndroidLocalAppointmentWriter.replace(activity.getContentResolver(), selection.source, edit.row,
+                        changes, signal, () -> deviceWriteCurrent(journey, signal));
+                var exact = new AndroidCalendarImportRecord.Row(edit.row.id(), changes.getOrDefault("title", edit.row.title()),
+                        edit.row.start(), edit.row.end(), edit.row.allDay(), edit.row.timezone(),
+                        changes.getOrDefault("location", edit.row.location()));
+                var observed = calendarEditBatch(journey, signal, selection, exact, edit.enrollment);
+                if (!deviceWriteCurrent(journey, signal)) throw new SecurityException("Android approval changed");
+                AndroidDeviceImportClient.acknowledgeCalendarExport(batch, edit.approval, observed,
+                        s.cookie, s.csrf, s.userAgent);
+            } catch (Exception uncertain) {
+                throw new AndroidWriteUnconfirmed(uncertain);
+            }
+            return true;
+        }, accepted -> show(journey, builder(journey).setTitle(msg(journey, "Appointment updated", "Termin aktualisiert"))
+                .setMessage(msg(journey, "The confirmed text now matches on Android and in SimpleOffice.",
+                        "Die bestätigten Angaben stimmen jetzt auf Android und in SimpleOffice überein."))
+                .setPositiveButton(msg(journey, "Show appointments again", "Termine erneut anzeigen"),
+                        (ignored, which) -> preview(journey, selection))));
     }
 
     private void chooseCalendarEdit(Journey journey, Selection selection, Confirmation page,
@@ -595,8 +695,8 @@ final class AndroidDeviceImportFlow {
 
     private String errorText(Journey journey, boolean commit, Exception failure) {
         if (failure instanceof AndroidWriteUnconfirmed) return msg(journey,
-                "Android may have saved the birthday. Check a fresh comparison before retrying.",
-                "Android hat den Geburtstag möglicherweise gespeichert. Öffne vor einem neuen Versuch den Vergleich erneut.");
+                "Android may have saved the change. Check a fresh comparison before retrying.",
+                "Android hat die Änderung möglicherweise gespeichert. Öffne vor einem neuen Versuch den Vergleich erneut.");
         if (failure instanceof AndroidDeviceImportClient.Rejected rejected) {
             if (rejected.status == 409) return msg(journey, "This preview is no longer valid. Open a new one.",
                     "Diese Vorschau ist nicht mehr gültig. Öffne eine neue.");

@@ -21,6 +21,7 @@ final class AndroidCalendarImportClientAcceptance {
         contactEditApprovalAndReceiptBindExplicitFields();
         calendarEditApprovalPreservesDateAndScope();
         birthdayExportReviewRejectsEmptyOrInvalidDate();
+        calendarExportReviewOnlyAcceptsSelectedText();
     }
     private static final String ENROLLMENT = "a".repeat(64);
     private static final String TOKEN = "1234567890." + "b".repeat(64);
@@ -178,6 +179,23 @@ final class AndroidCalendarImportClientAcceptance {
         }
         offered.put("birthday", "2000-02-29").put("review", "invalid");
         assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseBirthdayApproval(offered));
+    }
+
+    private static void calendarExportReviewOnlyAcceptsSelectedText() throws Exception {
+        var changes = new JSONObject().put("title", "Reviewed local appointment").put("location", "");
+        var offered = new JSONObject().put("review", TOKEN).put("changes", changes);
+        var approval = AndroidDeviceImportClient.parseCalendarExport(offered, List.of("title", "location"));
+        StringBuilder text = new StringBuilder();
+        AndroidDeviceComparison.appendCalendarExport(text, ROW, approval.changes(), false);
+        assertEquals("\n\nTitel:\nAndroid: Termin \"Test\" & ü\nSimpleOffice: Reviewed local appointment"
+                + "\n\nOrt:\nAndroid: (leer)\nSimpleOffice: (leer)", text.toString());
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseCalendarExport(offered, List.of("title")));
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseCalendarExport(offered, List.of("title", "title")));
+        changes.put("title", "");
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseCalendarExport(offered, List.of("title", "location")));
+        changes.remove("title");
+        changes.put("start", "2026-03-30");
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseCalendarExport(offered, List.of("start", "location")));
     }
 
     private interface Checked {
