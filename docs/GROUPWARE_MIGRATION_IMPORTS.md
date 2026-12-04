@@ -41,10 +41,23 @@ be retained. Individual contact-schema validation occurs on actual import.
 The existing vCard importer validates records before individual writes; it is
 not an all-or-nothing transaction and failures during writes require review.
 
+## Tasks (VTODO)
+
+Use the iCalendar task import in the existing Tasks page, selecting an active
+owned list. The file may contain VEVENTs; the preview counts them but only
+VTODOs are migrated. The 1 MiB / 200-task limit applies. Each VTODO is parsed
+with the existing CalDAV parser. The task store validates the whole batch,
+writes it once and updates its normal DAV sync journal. Identical previously
+imported source resources are skipped; changed, deleted or pre-existing UID
+conflicts block the entire commit. Nothing is overwritten. No invitations are
+sent and foreign SimpleOffice project/contact/document IDs are rejected until
+explicit mapping exists. VTODO recurrence exceptions are rejected; custom
+timezones and normalized task fields require real-data roundtrip verification.
+
 ## Tests and follow-up
 
 Regression tests cover scoped calendar UID handling, sync journal, owner checks,
 DAV UID conflicts, LDIF base64, folding, source groups, stable identities,
-retained attributes and rejection of unsupported inputs. Live SOGo roundtrips,
-multi-address-book CardDAV, VTODO bulk migration, IMAP mailbox copy and a
+retained attributes and rejection of unsupported inputs. VTODO tests cover preview, atomic batch commit, sync journal, duplicate and conflict handling. Live SOGo roundtrips,
+multi-address-book CardDAV, advanced VTODO recurrence exceptions, IMAP mailbox copy and a
 cross-module migration report remain separate follow-up work. No SMTP changes.

@@ -30,7 +30,7 @@ def _records(payload: bytes) -> list[dict[str, list[bytes]]]:
     except UnicodeDecodeError as exc:
         raise ValueError("LDIF must use UTF-8 or base64-encoded attributes") from exc
     lines: list[str] = []
-    for line in text.splitlines():
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         if line.startswith(" "):
             if not lines or not lines[-1]:
                 raise ValueError("LDIF continuation without a preceding line")
@@ -87,7 +87,7 @@ def _text(raw: bytes) -> str:
 def convert_ldif(payload: bytes, actor: str, source_book: str) -> tuple[str, dict]:
     """Return vCard text and a bounded preview; perform no I/O."""
     book = " ".join(source_book.split())
-    if not actor.strip() or not book or len(book) > 100:
+    if not actor.strip() or not book or len(book) > 100 or any(ord(char) < 32 for char in book):
         raise ValueError("a stable source address-book name (1-100 characters) is required")
     records = _records(payload)
     cards: list[str] = []

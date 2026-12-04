@@ -146,11 +146,12 @@ class CalendarStore:
             for source_uid, component_group in groups.items():
                 candidates = [
                     item for item in data.get("events", [])
-                    if item.get("source_uid") == source_uid and item.get("owner") == actor
+                    if item.get("source_uid") == source_uid
+                    and (calendar_id not in {None, "default"} or item.get("owner") == actor)
                     and (calendar_id is None or (item.get("calendar_id") or "default") == calendar_id)
                 ]
                 if calendar_id is not None:
-                    if any(item.get("source") != "ical_import" or item.get("status") in {"deleted", "moved"} for item in candidates):
+                    if any(item.get("owner") != actor or item.get("source") != "ical_import" or item.get("status") in {"deleted", "moved"} for item in candidates):
                         raise ValueError("calendar UID conflicts with an existing or removed resource")
                     if len(candidates) > 1:
                         raise ValueError("ambiguous calendar UID in target")

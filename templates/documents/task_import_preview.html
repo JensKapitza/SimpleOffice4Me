@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h3">{{ 'Task import preview' if g.language == 'en' else 'Aufgaben-Importvorschau' }}</h1>
+  <p>{{ filename }} · {{ report.list_name }} · {{ report.total }} VTODO</p>
+  <div class="alert {{ 'alert-warning' if report.conflicts else 'alert-info' }}" role="status">{{ 'No tasks were written.' if g.language == 'en' else 'Keine Aufgaben geschrieben.' }} {{ report.new }} {{ 'new' if g.language == 'en' else 'neu' }} · {{ report.already_imported }} {{ 'already imported' if g.language == 'en' else 'bereits importiert' }} · {{ report.conflicts }} {{ 'conflicts' if g.language == 'en' else 'Konflikte' }}. {% if report.conflicts %}{{ 'Conflicts block the entire import; existing tasks remain unchanged.' if g.language == 'en' else 'Konflikte blockieren den gesamten Import; vorhandene Aufgaben bleiben unverändert.' }}{% endif %}</div>
+  {% if report.ignored_events %}<p>{{ report.ignored_events }} VEVENT · {{ 'Not imported here; use the calendar import for events.' if g.language == 'en' else 'Hier nicht importiert; Termine über den Kalenderimport übernehmen.' }}</p>{% endif %}
+  <div class="table-responsive"><table class="table table-sm"><thead><tr><th>{{ 'Task' if g.language == 'en' else 'Aufgabe' }}</th><th>UID</th><th>Status</th><th>{{ 'Due' if g.language == 'en' else 'Fällig' }}</th><th>{{ 'Import result' if g.language == 'en' else 'Importergebnis' }}</th></tr></thead><tbody>{% for row in report.rows %}<tr><td>{{ row.title }}</td><td><code>{{ row.uid }}</code></td><td>{{ row.status }}</td><td>{{ row.due }}</td><td>{{ {'new': 'New', 'already_imported': 'Already imported', 'conflict': 'Conflict'}.get(row.state) if g.language == 'en' else {'new': 'Neu', 'already_imported': 'Bereits importiert', 'conflict': 'Konflikt'}.get(row.state) }}</td></tr>{% endfor %}</tbody></table></div>
+  <a class="btn btn-outline-primary" href="{{ url_for('documents.tasks', list_id=report.list_id) }}#task-import">{{ 'Back to tasks' if g.language == 'en' else 'Zurück zu Aufgaben' }}</a>
+  <p class="form-text">{{ 'Select the same file and list to explicitly import. The file is validated again.' if g.language == 'en' else 'Dieselbe Datei und Liste zum Import erneut auswählen. Die Datei wird erneut geprüft.' }}</p>
+</main>
+{% endblock %}

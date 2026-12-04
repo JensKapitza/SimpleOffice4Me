@@ -104,3 +104,65 @@ class MigrationImportsTest(unittest.TestCase):
         ):
             with self.subTest(suffix=suffix), self.assertRaises(ValueError):
                 convert_ldif(LDIF.rstrip(b"\n") + b"\n" + suffix + b"\n", "alice", "Book")
+
+
+TASKS = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:task-one@example.test
+SUMMARY:First task
+DUE;VALUE=DATE:20270103
+STATUS:NEEDS-ACTION
+END:VTODO
+BEGIN:VTODO
+UID:task-two@example.test
+SUMMARY:Second task
+STATUS:COMPLETED
+COMPLETED:20261202T090000Z
+END:VTODO
+BEGIN:VEVENT
+UID:event@example.test
+SUMMARY:Event
+DTSTART:20270103T100000Z
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+class VTodoBatchImportTest(unittest.TestCase):
+    def test_preview_commit_skip_and_conflict(self):
+        from app.todo_store import TodoStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = TodoStore(directory)
+            list_id = store.default_list_id("alice")
+            preview = store.import_vtodo_batch(TASKS, "alice", list_id)
+            self.assertEqual(2, preview["new"])
+            self.assertEqual(1, preview["ignored_events"])
+            self.assertFalse(store.path.exists())
+            _, old_token = store.sync_changes("alice", list_id=list_id)
+            self.assertEqual(2, store.import_vtodo_batch(TASKS, "alice", list_id, preview=False)["imported"])
+            items = {item["uid"]: item for item in store.items("alice", list_id=list_id)}
+            self.assertEqual("2027-01-03", items["task-one@example.test"]["due"])
+            self.assertEqual("completed", items["task-two@example.test"]["status"])
+            changes, _ = store.sync_changes("alice", old_token, list_id)
+            self.assertEqual(2, len(changes))
+            self.assertEqual(2, store.import_vtodo_batch(TASKS, "alice", list_id, preview=False)["already_imported"])
+            changed = TASKS.replace("First task", "Changed elsewhere")
+            self.assertEqual(1, store.import_vtodo_batch(changed, "alice", list_id)["conflicts"])
+            with self.assertRaisesRegex(ValueError, "UID conflicts"):
+                store.import_vtodo_batch(changed, "alice", list_id, preview=False)
+            self.assertEqual("First task", next(item["title"] for item in store.items("alice") if item["uid"] == "task-one@example.test"))
+
+    def test_foreign_target_and_duplicate_uid_rejected(self):
+        from app.todo_store import TodoStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = TodoStore(directory)
+            target = store.create_list({"name": "Private"}, "alice")["list_id"]
+            with self.assertRaises(ValueError):
+                store.import_vtodo_batch(TASKS, "bob", target, preview=False)
+            duplicate = TASKS.replace("task-two@example.test", "task-one@example.test")
+            with self.assertRaises(ValueError):
+                store.import_vtodo_batch(duplicate, "alice", target, preview=False)
+            self.assertEqual([], store.items("alice", list_id=target))
