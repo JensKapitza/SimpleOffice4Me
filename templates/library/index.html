@@ -18,6 +18,8 @@
     <a class="btn btn-outline-secondary" href="{{ url_for('inventory.capture_inbox') }}"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Fotoeingang</a>
   </div>
 
+  {% if g.user.is_admin %}<p><a class="btn btn-outline-primary" href="{{ url_for('library.lot_movements') }}">Chargen und Gewichte</a></p>{% endif %}
+
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
   {% if captured_item %}<div class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" aria-live="polite"><span>Buch <strong>#{{ captured_item.display_id }} · {{ captured_item.name }}</strong> ist im Inventar gespeichert und {{ captured_item.library_location_path }} zugeordnet.</span><a class="btn btn-sm btn-success" href="{{ url_for('inventory.item_detail', object_id=captured_item.object_id) }}">Inventareintrag öffnen</a></div>{% endif %}
   {% if duplicate_suggestions %}
