@@ -156,6 +156,39 @@ class FolderImportSnapshotTests(unittest.TestCase):
             )
         self.store.update_metadata.assert_not_called()
 
+    def test_new_import_rejects_equal_but_invalid_hashes_and_sizes(self):
+        stored = SimpleNamespace(
+            object_id=SimpleNamespace(value="doc-id"),
+            location=SimpleNamespace(relative_path=self.destination),
+            version=self.metadata["sha256"], size=len(self.content),
+        )
+        for digest in ("", "folder-version", "g" * 64, "A" * 64, None):
+            with self.subTest(digest=digest):
+                stored.version = digest
+                with self.assertRaises(FolderImportProvenanceError):
+                    confirm_new_folder_import(
+                        self.store, {**self.metadata, "sha256": digest}, stored,
+                        self.destination, self.origin, "owner", self.logger,
+                    )
+        stored.version = self.metadata["sha256"]
+        for size in (True, 1.0, -1):
+            with self.subTest(size=size):
+                stored.size = size
+                with self.assertRaises(FolderImportProvenanceError):
+                    confirm_new_folder_import(
+                        self.store, {**self.metadata, "size": size}, stored,
+                        self.destination, self.origin, "owner", self.logger,
+                    )
+        stored.size = 1
+        for size in (True, 1.0):
+            with self.subTest(catalog_size=size):
+                with self.assertRaises(FolderImportProvenanceError):
+                    confirm_new_folder_import(
+                        self.store, {**self.metadata, "size": size}, stored,
+                        self.destination, self.origin, "owner", self.logger,
+                    )
+        self.store.update_metadata.assert_not_called()
+
     def test_new_import_rechecks_size_after_origin_write(self):
         stored = SimpleNamespace(
             object_id=SimpleNamespace(value="doc-id"),

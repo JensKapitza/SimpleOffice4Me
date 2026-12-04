@@ -101,11 +101,15 @@ def _check_new_import_snapshot(metadata: dict, stored, destination: str) -> None
     """The web storage adapters expose the content SHA-256 as version."""
     if (
         not isinstance(metadata, dict)
+        or not isinstance(stored.version, str)
+        or len(stored.version) != 64
+        or any(char not in "0123456789abcdef" for char in stored.version)
+        or type(stored.size) is not int or stored.size < 0
         or stored.location.relative_path != destination
         or metadata.get("document_id") != stored.object_id.value
         or metadata.get("last_path") != destination
         or metadata.get("sha256") != stored.version
-        or ("size" in metadata and metadata["size"] != stored.size)
+        or ("size" in metadata and (type(metadata["size"]) is not int or metadata["size"] != stored.size))
     ):
         raise FolderImportProvenanceError("new folder import does not match storage result")
 

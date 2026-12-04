@@ -96,3 +96,10 @@ the existing web compatibility adapters' SHA-256 version contract (V1,
 shadow and authoritative V2), not the raw V2 catalog version identifier.
 Legacy metadata without a size remains supported. The stored bytes are
 retained; these snapshot checks do not make concurrent operations atomic.
+
+Matching values alone are insufficient when the storage result is malformed.
+First-import verification also requires a lowercase 64-digit hexadecimal
+SHA-256 and a nonnegative integer byte count; a present catalog size must
+be an integer, not a boolean or floating-point value. Legacy catalog entries
+without a size are still supported. The partial-failure HTTP fixture models
+the same storage/catalog contract as the real adapters.
