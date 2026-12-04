@@ -60,6 +60,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             result.putString("simpleoffice_contacts_birthday_clear", "pass");
             verifyContactImport(getTargetContext().getContentResolver(), unrelatedId);
             verifyLocalBirthdayWrite(getTargetContext().getContentResolver(), unrelatedId);
+            verifyReadOnlyBirthday(getTargetContext().getContentResolver());
             result.putString("simpleoffice_contacts_import_provider", "pass");
             ManagedCalendarProviderAcceptance.verify(getTargetContext(), getUiAutomation());
             result.putString("simpleoffice_calendar_provider", "pass");
@@ -271,6 +272,24 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             require(newDate.equals(providerBirthday(resolver, localId)), "Stale approval overwrote the new birthday");
         }
         require(LOCAL_NAME.equals(displayName(resolver, localId)), "Birthday update changed the contact name");
+    }
+
+    private static void verifyReadOnlyBirthday(ContentResolver resolver) throws Exception {
+        long rawId = localContact(resolver);
+        ContentValues birth = new ContentValues();
+        birth.put(Data.RAW_CONTACT_ID, rawId);
+        birth.put(Data.MIMETYPE, Event.CONTENT_ITEM_TYPE);
+        birth.put(Event.TYPE, Event.TYPE_BIRTHDAY);
+        birth.put(Event.START_DATE, "--03-10");
+        birth.put(Data.IS_READ_ONLY, 1);
+        require(resolver.insert(Data.CONTENT_URI, birth) != null, "Could not create read-only birthday");
+        try {
+            AndroidLocalBirthdayWriter.replace(resolver, AndroidLocalBirthdayWriter.LOCAL_SCOPE,
+                    Long.toString(rawId), "--03-10", "--04-15", new CancellationSignal(), () -> true);
+            throw new AssertionError("Android accepted a read-only birthday update");
+        } catch (OperationApplicationException expected) {
+            require("--03-10".equals(providerBirthday(resolver, rawId)), "Read-only birthday was modified");
+        }
     }
 
     private static String providerBirthday(ContentResolver resolver, long rawId) {

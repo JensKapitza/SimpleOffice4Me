@@ -21,8 +21,8 @@ final class AndroidLocalBirthdayWriter {
             + RawContacts.ACCOUNT_TYPE + " IS NULL AND " + RawContacts.ACCOUNT_NAME + " IS NULL AND "
             + RawContacts.DATA_SET + " IS NULL AND " + RawContacts.RAW_CONTACT_IS_READ_ONLY + "=0";
     private static final String BIRTHDAY = Data.RAW_CONTACT_ID + "=? AND " + Data.MIMETYPE + "=? AND " + Event.TYPE + "=?";
-    private static final String EDITABLE = Data._ID + "=? AND " + BIRTHDAY + " AND " + Event.START_DATE + "=? AND "
-            + Data.IS_READ_ONLY + "=0";
+    private static final String EXACT_BIRTHDAY = Data._ID + "=? AND " + BIRTHDAY + " AND " +
+            Event.START_DATE + "=? AND " + Data.DATA_VERSION + "=?";
 
     private AndroidLocalBirthdayWriter() {}
 
@@ -45,13 +45,15 @@ final class AndroidLocalBirthdayWriter {
             if (cursor.moveToNext()) throw new IllegalStateException("Ambiguous Android contact");
         }
         String id;
+        String dataVersion;
         String[] birth = {rawId, Event.CONTENT_ITEM_TYPE, Integer.toString(Event.TYPE_BIRTHDAY)};
-        try (Cursor cursor = resolver.query(Data.CONTENT_URI, new String[]{Data._ID, Event.START_DATE, Data.IS_READ_ONLY},
+        try (Cursor cursor = resolver.query(Data.CONTENT_URI, new String[]{Data._ID, Event.START_DATE, Data.DATA_VERSION},
                 BIRTHDAY, birth, null, signal)) {
             if (cursor == null || !cursor.moveToFirst() || !previous.equals(cursor.getString(1))
-                    || cursor.isNull(2) || cursor.getInt(2) != 0)
-                throw new IllegalStateException("Android birthday has changed or is read-only");
+                    || cursor.isNull(2))
+                throw new IllegalStateException("Android birthday has changed");
             id = cursor.getString(0);
+            dataVersion = cursor.getString(2);
             if (cursor.moveToNext()) throw new IllegalStateException("Multiple Android birthday rows");
         }
         ArrayList<ContentProviderOperation> writes = new ArrayList<>();
@@ -60,8 +62,10 @@ final class AndroidLocalBirthdayWriter {
                 .withExpectedCount(1).build());
         writes.add(ContentProviderOperation.newAssertQuery(Data.CONTENT_URI)
                 .withSelection(BIRTHDAY, birth).withExpectedCount(1).build());
+        // The public projection does not expose IS_READ_ONLY. Ordinary provider updates enforce it;
+        // a rejected row updates zero rows and expectedCount fails the whole transaction.
         writes.add(ContentProviderOperation.newUpdate(Data.CONTENT_URI)
-                .withSelection(EDITABLE, new String[]{id, birth[0], birth[1], birth[2], previous})
+                .withSelection(EXACT_BIRTHDAY, new String[]{id, birth[0], birth[1], birth[2], previous, dataVersion})
                 .withValue(Event.START_DATE, next).withExpectedCount(1).build());
         check(signal, current);
         resolver.applyBatch(ContactsContract.AUTHORITY, writes);
