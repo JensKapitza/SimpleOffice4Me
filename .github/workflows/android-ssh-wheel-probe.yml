@@ -77,7 +77,8 @@ jobs:
               make install
             )
             test -f "$sodium/lib/libsodium.a"
-            export CIBW_ENVIRONMENT_ANDROID="SODIUM_INSTALL=system CFLAGS=-I$sodium/include LDFLAGS='-L$sodium/lib -Wl,-z,max-page-size=16384'"
+            python "$GITHUB_WORKSPACE/tests/android-ssh-wheel-smoke/prepare_pynacl.py" "$PWD"
+            export CIBW_ENVIRONMENT_ANDROID="SODIUM_INSTALL=system SIMPLEOFFICE_ANDROID_SODIUM_PREFIX=$sodium"
           else
             rustup target add aarch64-linux-android
             export CIBW_ENVIRONMENT_ANDROID="CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$toolchain/aarch64-linux-android24-clang CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384'"
