@@ -274,6 +274,30 @@ class MailMigrationInventoryTest(unittest.TestCase):
                         inventory_account(store, {})
                 self.assertEqual([("list",), ("logout",)], fake.calls)
 
+    def test_list_hierarchy_delimiter_decoding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            for wire, expected in [(b'NIL', ''), (b'nil', ''), (b'NiL', ''), (b'"/"', '/'),
+                                   (b'"."', '.'), (b'" "', ' '), (b'"\\\\"', '\\'), (b'"\\""', '"')]:
+                fake = FakeImap([b'() ' + wire + b' INBOX'], {'"INBOX"': 12})
+                with self.subTest(wire=wire), \
+                        patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                    report = inventory_account(store, {})
+                    self.assertTrue(report["complete"])
+                    self.assertEqual(expected, report["folders"][0]["delimiter"])
+                    self.assertEqual(["list", "status", "logout"], [call[0] for call in fake.calls])
+
+    def test_invalid_hierarchy_delimiter_never_queries_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            for wire in [b'""', b'"//"', b'"\\q"', b'"\\"', b'"\t"', b'"\x7f"', b'"\xff"', b'"\r"']:
+                fake = FakeImap([b'() "/" INBOX', b'() ' + wire + b' Other'], {'"INBOX"': 12})
+                with self.subTest(wire=wire), \
+                        patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                    with self.assertRaisesRegex(ValueError, "inventory incomplete"):
+                        inventory_account(store, {})
+                    self.assertEqual([("list",), ("logout",)], fake.calls)
+
     def test_mapping_reserves_exact_names_and_never_claims_content_verified(self):
         def folder(name, role="", count=3):
             return {"name": name, "role": role, "selectable": True,

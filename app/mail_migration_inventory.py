@@ -11,6 +11,8 @@ from typing import Any
 from .mail_client import ImapArchive, MailStore
 from .mail_webclient import _LIST_RE, _decode_modified_utf7, _encode_modified_utf7
 
+_INVENTORY_LIST_RE = re.compile(_LIST_RE.pattern, re.IGNORECASE)
+
 MAX_FOLDERS = 250
 STATUS_BUDGET_SECONDS = 30
 _STATUS_FIELDS = ("MESSAGES", "UNSEEN", "UIDVALIDITY", "UIDNEXT")
@@ -37,6 +39,20 @@ def _strict_mailbox(raw: bytes) -> str:
     if not valid:
         raise ValueError("invalid IMAP mailbox encoding")
     return name
+
+
+def _list_delimiter(raw: bytes) -> str:
+    """Decode the single quoted hierarchy character, or case-insensitive NIL."""
+    if raw.upper() == b"NIL":
+        return ""
+    value = raw[1:-1]
+    if value in (rb'\\', rb'\"'):
+        value = value[1:]
+    elif len(value) != 1 or value in (b'"', b'\\'):
+        raise ValueError("unsupported IMAP LIST delimiter; inventory incomplete")
+    if not 0x20 <= value[0] <= 0x7E:
+        raise ValueError("unsupported IMAP LIST delimiter; inventory incomplete")
+    return value.decode("ascii")
 
 
 def _response_rows(response: Any, *, status: bool) -> Iterator[bytes]:
@@ -127,7 +143,7 @@ def inventory_account(store: MailStore, account: dict[str, Any]) -> dict[str, An
         seen = set()
         for raw in raw_rows:
             # Do not silently drop malformed or unsupported LIST formats.
-            match = _LIST_RE.fullmatch(raw) if isinstance(raw, bytes) else None
+            match = _INVENTORY_LIST_RE.fullmatch(raw) if isinstance(raw, bytes) else None
             if match is None:
                 raise ValueError("unsupported IMAP LIST response; inventory incomplete")
             name = _strict_mailbox(match.group("name"))
@@ -137,7 +153,7 @@ def inventory_account(store: MailStore, account: dict[str, Any]) -> dict[str, An
             seen.add(identity)
             flags = {part.decode("ascii").lower() for part in match.group("flags").split()}
             delimiter_raw = match.group("delimiter")
-            delimiter = "" if delimiter_raw == b"NIL" else delimiter_raw[1:-1].decode("ascii")
+            delimiter = _list_delimiter(delimiter_raw)
             folders.append({"name": name, "delimiter": delimiter, "selectable": not flags.intersection({"\\noselect", "\\nonexistent"}),
                             "role": _role(name, flags), "flags": sorted(flags), "counts": None, "error": ""})
         if not any(row["selectable"] for row in folders):

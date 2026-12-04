@@ -20,7 +20,10 @@ normal mailbox validation. Malformed, nested, non-ASCII, or oversized literals
 (over 4096 bytes) remain unsupported and fail closed. LIST attributes
 `\NonExistent` and `\NoSelect` both mark non-selectable names (RFC 5258, section 3);
 these names are retained in the report but not counted or queried. An unsupported
-LIST reply fails closed. Mailbox names in LIST and STATUS must round-trip
+LIST reply fails closed. The hierarchy delimiter is one printable ASCII character
+(with IMAP quote/backslash escaping decoded) or case-insensitive NIL; empty
+quoted, multi-character, invalid escape and nonprintable delimiters invalidate
+the entire inventory before STATUS is requested. Mailbox names in LIST and STATUS must round-trip
 through the existing modified UTF-7 encoder without loss, with valid quoting;
 malformed names (including non-ASCII wire bytes) are rejected. Only ASCII INBOX
 is case-insensitive. Standard STATUS message counters are unsigned 32-bit;
