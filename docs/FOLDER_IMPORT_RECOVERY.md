@@ -64,3 +64,10 @@ limits or excessive nesting rejected by the JSON decoder, return the existing
 validation error before any document is stored. The batch is not retryable
 until its manifest is corrected; valid and omitted optional identities retain
 their previous behavior.
+
+A batch cannot use a file destination as an ancestor directory of another
+file. This is checked before inbox or storage operations, in either upload
+order, using the same case-insensitive, slash-normalized path identity as
+duplicate-path validation. Shared directories and similarly named siblings
+remain valid. This preflight covers a single multipart batch, not collisions
+with paths committed by an earlier batch.

@@ -265,6 +265,18 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
                     self.assertEqual([], list(self.root.rglob("a.txt")))
                     self.assertEqual([], list(self.root.rglob("b.txt")))
 
+    def test_file_directory_collision_rejects_batch_before_storage(self):
+        for paths in (["root/a", "root/a/b.txt"], ["root/a/b.txt", "root/a"],
+                      ["root/A", "ROOT/a/b.txt"]):
+            with self.subTest(paths=paths):
+                with patch("app.documents_routes_upload.begin_web_inbox_upload") as begin:
+                    response = self.upload("4" * 32, paths)
+                self.assertEqual(400, response.status_code)
+                self.assertEqual(0, response.get_json()["stored"])
+                self.assertFalse(response.get_json()["retryable"])
+                begin.assert_not_called()
+                self.assertEqual([], list(self.root.rglob("b.txt")))
+
     def test_invalid_batch_id_is_rejected(self):
         response = self.upload("../other", ["root/file.txt"])
         self.assertNotEqual(200, response.status_code)

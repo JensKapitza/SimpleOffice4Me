@@ -167,4 +167,12 @@ def validate_upload_batch(files, relative_paths, *, folder_import: bool) -> str 
         if key in seen:
             return "Doppelter Dateipfad im Ordnerimport."
         seen.add(key)
+    # A file cannot also be a directory needed by another file in this batch.
+    # Check after collecting every path so the result is independent of order.
+    for key in seen:
+        parent = key.rpartition("/")[0]
+        while parent:
+            if parent in seen:
+                return "Datei- und Ordnerpfad stehen im Ordnerimport im Konflikt."
+            parent = parent.rpartition("/")[0]
     return None
