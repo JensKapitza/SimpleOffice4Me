@@ -1,0 +1,167 @@
+"""Read-only, bounded IMAP inventory for planning and checking mailbox migrations."""
+
+from __future__ import annotations
+
+import re
+import time
+from collections import Counter
+from typing import Any
+
+from .mail_client import ImapArchive, MailStore
+from .mail_webclient import _LIST_RE, _decode_modified_utf7, _encode_modified_utf7
+
+MAX_FOLDERS = 250
+STATUS_BUDGET_SECONDS = 30
+_STATUS_FIELDS = ("MESSAGES", "UNSEEN", "UIDVALIDITY", "UIDNEXT")
+_STATUS_RE = re.compile(rb"\(([^()]*)\)\s*$")
+_SPECIAL_USE = {"\\sent", "\\drafts", "\\trash", "\\junk", "\\archive"}
+
+
+def _folder_arg(name: str) -> str:
+    encoded = _encode_modified_utf7(name)
+    return '"' + encoded.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _parse_status(response: Any) -> dict[str, int]:
+    candidates = []
+    for row in response or []:
+        if not isinstance(row, bytes):
+            continue
+        match = _STATUS_RE.search(row)
+        if not match:
+            continue
+        tokens = match.group(1).split()
+        if len(tokens) % 2:
+            continue
+        values = {}
+        for key, raw in zip(tokens[::2], tokens[1::2]):
+            if not raw.isdigit() or len(raw) > 20:
+                raise ValueError("invalid IMAP STATUS counter")
+            name = key.decode("ascii").upper()
+            if name in values:
+                raise ValueError("duplicate IMAP STATUS counter")
+            values[name] = int(raw)
+        if all(key in values for key in _STATUS_FIELDS):
+            candidates.append(values)
+    if len(candidates) != 1:
+        raise ValueError("missing or ambiguous IMAP STATUS counters")
+    values = candidates[0]
+    if values["UNSEEN"] > values["MESSAGES"] or not 0 < values["UIDVALIDITY"] < 2**32 or not 0 < values["UIDNEXT"] < 2**32:
+        raise ValueError("inconsistent IMAP STATUS counters")
+    return {key.lower(): values[key] for key in _STATUS_FIELDS}
+
+
+def _identity(name: str) -> str:
+    return "INBOX" if name.upper() == "INBOX" else name
+
+
+def _role(name: str, flags: set[str]) -> str:
+    if name.upper() == "INBOX":
+        return "\\inbox"
+    roles = sorted(flags & _SPECIAL_USE)
+    return roles[0] if len(roles) == 1 else ""
+
+
+def inventory_account(store: MailStore, account: dict[str, Any]) -> dict[str, Any]:
+    """Only TLS login, LIST, STATUS and logout; never select or mutate mail."""
+    connection = ImapArchive(store)._connect(account)
+    try:
+        status, response = connection.list()
+        if status != "OK":
+            raise RuntimeError("IMAP LIST failed")
+        raw_rows = [row for row in (response or []) if row is not None]
+        if len(raw_rows) > MAX_FOLDERS:
+            raise ValueError("IMAP inventory exceeds 250 folders")
+        folders = []
+        seen = set()
+        for raw in raw_rows:
+            # Do not silently drop unsupported LIST formats, e.g. literals.
+            match = _LIST_RE.fullmatch(raw) if isinstance(raw, bytes) else None
+            if match is None:
+                raise ValueError("unsupported IMAP LIST response; inventory incomplete")
+            name = _decode_modified_utf7(match.group("name"))
+            _folder_arg(name)  # validate before issuing any STATUS command
+            identity = _identity(name)
+            if identity in seen:
+                raise ValueError("duplicate IMAP folder name in LIST")
+            seen.add(identity)
+            flags = {part.decode("ascii").lower() for part in match.group("flags").split()}
+            delimiter_raw = match.group("delimiter")
+            delimiter = "" if delimiter_raw == b"NIL" else delimiter_raw[1:-1].decode("ascii")
+            folders.append({"name": name, "delimiter": delimiter, "selectable": "\\noselect" not in flags,
+                            "role": _role(name, flags), "flags": sorted(flags), "counts": None, "error": ""})
+        if not any(row["selectable"] for row in folders):
+            raise ValueError("no selectable IMAP folders returned")
+        deadline = time.monotonic() + STATUS_BUDGET_SECONDS
+        interrupted = False
+        for row in folders:
+            if not row["selectable"]:
+                continue
+            remaining = deadline - time.monotonic()
+            if interrupted or remaining <= 0:
+                row["error"] = "not_checked"
+                continue
+            try:
+                sock = getattr(connection, "sock", None)
+                if sock is not None:
+                    sock.settimeout(max(0.1, min(5.0, remaining)))
+                status, response = connection.status(_folder_arg(row["name"]), "(" + " ".join(_STATUS_FIELDS) + ")")
+            except Exception:
+                # A timed-out or broken connection must not be used for further commands.
+                row["error"] = "connection_interrupted"
+                interrupted = True
+                continue
+            if status != "OK":
+                row["error"] = "status_rejected"
+                continue
+            try:
+                row["counts"] = _parse_status(response)
+            except (UnicodeError, ValueError):
+                row["error"] = "invalid_status"
+        checked = [row for row in folders if row["counts"] is not None]
+        selectable = sum(row["selectable"] for row in folders)
+        return {"folders": folders, "selectable": selectable, "checked": len(checked),
+                "complete": len(checked) == selectable,
+                "messages": sum(row["counts"]["messages"] for row in checked)}
+    finally:
+        try:
+            connection.logout()
+        except Exception:
+            pass
+
+
+def compare_inventories(source: dict, target: dict | None = None) -> dict:
+    """Compare counts; only exact names or unique advertised roles are suggestions."""
+    destinations = [row for row in (target or {}).get("folders", []) if row["selectable"]]
+    sources = [row for row in source["folders"] if row["selectable"]]
+    source_roles = Counter(row["role"] for row in sources if row["role"])
+    target_roles = Counter(row["role"] for row in destinations if row["role"])
+    # Reserve every exact destination first, so a role suggestion never
+    # consumes a destination that also belongs to an exact source match.
+    exact = {_identity(row["name"]): row for row in destinations}
+    reserved = {_identity(row["name"]) for row in sources if _identity(row["name"]) in exact}
+    used = set()
+    rows = []
+    for row in sources:
+        name = _identity(row["name"])
+        match = exact.get(name)
+        method = "exact" if match else "missing"
+        if target is None:
+            method = "source_only"
+        elif match is None and row["role"] and source_roles[row["role"]] == 1 and target_roles[row["role"]] == 1:
+            candidate = next(item for item in destinations if item["role"] == row["role"])
+            if _identity(candidate["name"]) not in reserved | used:
+                match = candidate
+                method = "special_use_suggestion"
+        if match:
+            used.add(_identity(match["name"]))
+        source_counts = row["counts"]
+        target_counts = match["counts"] if match else None
+        rows.append({"source": row["name"], "target": match["name"] if match else None, "mapping": method,
+                     "source_counts": source_counts, "target_counts": target_counts,
+                     "source_error": row["error"], "target_error": match["error"] if match else "",
+                     "difference": target_counts["messages"] - source_counts["messages"]
+                     if source_counts is not None and target_counts is not None else None})
+    return {"source": source, "target": target, "rows": rows,
+            "target_only": [row["name"] for row in destinations if _identity(row["name"]) not in used],
+            "content_verified": False}

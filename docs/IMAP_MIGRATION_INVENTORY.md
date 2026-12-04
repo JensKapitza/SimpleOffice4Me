@@ -1,0 +1,27 @@
+# IMAP migration inventory
+
+The existing IMAP account page has a read-only migration preflight. Configure
+the old mailbox and optionally the new one as owned mail accounts. Explicitly
+select both, check the inventory, or request a JSON report. Re-enter passwords
+only if needed; the existing encrypted secret store and certificate-verified
+IMAP login are reused. The report never includes credentials.
+
+The inventory uses LIST and STATUS (MESSAGES, UNSEEN, UIDVALIDITY, UIDNEXT)
+only. It distinguishes selectable and non-selectable folders and explicitly
+reports rejected, interrupted or unchecked counters. An unsupported LIST reply
+fails closed. Limit: 250 folders per account, 30 seconds for the STATUS phase
+per account; a failed connection may still take the existing login timeout.
+Counts can change while mail arrives. No periodic polling is started.
+
+Exact names (case-insensitive INBOX only) are matched first. A unique advertised
+SPECIAL-USE folder role is merely a mapping suggestion, not an automatic move.
+Other folders are reported as missing or additional. Different hierarchies,
+provider-specific labels and ambiguous roles require manual mapping.
+
+This is inventory and comparison, not content verification or a migration
+engine. Use a dedicated migration tool such as imapsync, preserve independent
+original EML/Maildir backups, repeat the comparison, and verify messages,
+attachments, timestamps and flags separately. No server-side APPEND, COPY,
+STORE, CREATE, DELETE, EXPUNGE, SMTP, Sieve activation or DNS actions are
+implemented or triggered here. Existing accounts with legacy plaintext secrets
+can undergo the normal local credential encryption upgrade when accessed.
