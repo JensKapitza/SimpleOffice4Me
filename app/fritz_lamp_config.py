@@ -118,6 +118,14 @@ class LampSettings:
                 raise ValueError("local lamp configuration changed")
             if current and current.owner_account_id != values["owner_account_id"]:
                 raise PermissionError("local lamp configuration belongs to another account")
+            # Blank credentials may only be reused for the unchanged gateway and lamp.
+            # Check this under the same lock as the revision and the encrypted write.
+            if not values["username"] and not password:
+                scope = ("hostname", "address", "unit_uid", "trust_pem")
+                if current is None or any(values[key] != getattr(current, key) for key in scope):
+                    raise ValueError("credentials required for a changed connection")
+                values = {**values, "username": current.username}
+                password = current.password
             # Updating credentials, target or timing always disarms the rule.
             profile = _load_profile({
                 "required_off_countdown": current.required_off_countdown if current else None,

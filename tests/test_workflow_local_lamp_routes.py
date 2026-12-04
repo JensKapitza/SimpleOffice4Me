@@ -80,6 +80,41 @@ class LocalLampRouteTests(PublicHttpTestCase):
             self.assertIsNone(self._profile().required_off_countdown)
         gateway.assert_not_called()
 
+    def test_edit_times_keeps_credentials_only_for_the_unchanged_target(self):
+        from bs4 import BeautifulSoup
+
+        gateway = Mock()
+        with patch("app.workflow_local_lamp.LampGateway", gateway):
+            self.assertEqual(303, self._post(**PROFILE).status_code)
+            original = self._profile()
+            self.assertEqual(303, self._post(operation="arm", revision=original.revision).status_code)
+            active = self._profile()
+            markup = self.client.get(INDEX).data
+            form = BeautifulSoup(markup, "html.parser")
+            for name in ("username", "password"):
+                field = form.select_one(f"#local-lamp-{name}")
+                self.assertIsNone(field.get("required"))
+                self.assertIsNone(field.get("value"))
+            timing = {**PROFILE, "revision": active.revision, "username": "", "password": "",
+                      "timeout_seconds": "30", "required_off_countdown": "10"}
+            for changed in ({"address": "192.168.13.6"}, {"hostname": "second.fixture"},
+                            {"unit_uid": "00001 0000002-1"}, {"trust_pem": "new-certificate"},
+                            {"username": "different-account"}, {"password": "only-password"},
+                            {"revision": original.revision}):
+                self.assertEqual(303, self._post(**{**timing, **changed}).status_code)
+                self.assertEqual(active, self._profile())
+
+            self.assertEqual(303, self._post(**timing).status_code)
+            paused = self._profile()
+            self.assertFalse(paused.enabled)
+            self.assertEqual((30, 10), (paused.timeout_seconds, paused.required_off_countdown))
+            self.assertEqual((active.username, active.password), (paused.username, paused.password))
+            self.assertEqual((active.hostname, active.address, active.unit_uid, active.trust_pem),
+                             (paused.hostname, paused.address, paused.unit_uid, paused.trust_pem))
+            self.assertNotEqual(active.revision, paused.revision)
+            self.assertNotIn(paused.password, self.config_file.read_text())
+        gateway.assert_not_called()
+
     def test_blank_certificate_preserves_custom_ca_and_clear_is_explicit(self):
         certificate = "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----"
         with patch("app.fritz_lamp_config.ssl.create_default_context"):

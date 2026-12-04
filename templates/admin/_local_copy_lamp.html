@@ -55,9 +55,12 @@
           <input class="form-control" id="local-lamp-{{ field }}" name="{{ field }}"
                  type="{{ 'password' if field == 'password' else 'text' }}" maxlength="{{ maxlen }}"
                  {% if field in ['address', 'hostname', 'unit_uid'] %}value="{{ local_lamp.get(field, '') }}"{% endif %}
-                 {% if field == 'password' %}autocomplete="new-password"{% endif %}{% if field != 'unit_uid' %} required{% endif %}>
+                 {% if field == 'password' %}autocomplete="new-password"{% endif %}
+                 {% if field in ['username', 'password'] and local_lamp.configured %}aria-describedby="local-lamp-credentials-help"{% endif %}
+                 {% if field != 'unit_uid' and (field not in ['username', 'password'] or not local_lamp.configured) %}required{% endif %}>
         </div>
         {% endfor %}
+        {% if local_lamp.configured %}<p class="form-text col-12" id="local-lamp-credentials-help">{{ 'When only changing the action or timing, leave both credential fields empty. Enter both again if you change the gateway, certificate or selected bulb here.' if en else 'Wenn du nur Aktion oder Zeiten änderst, lass beide Zugangsfelder leer. Gib beide erneut ein, wenn du hier Gateway, Zertifikat oder Lampe änderst.' }}</p>{% endif %}
         <div class="col-12">
           <label class="form-label" for="local-lamp-cert">{{ 'Trusted router CA certificate (PEM, if required)' if en else 'Vertrauenswürdiges Router-CA-Zertifikat (PEM, falls nötig)' }}</label>
           <textarea class="form-control" id="local-lamp-cert" name="trust_pem" rows="2" maxlength="3000" aria-describedby="local-lamp-cert-help"></textarea>
