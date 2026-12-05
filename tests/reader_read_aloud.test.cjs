@@ -115,7 +115,7 @@ function fixture({
       querySelectorAll: selector => selector === '[data-reader-read-aloud]' ? [root] : [],
       querySelector: selector => selector === 'meta[name="csrf-token"]' ? {content: token} : null,
     },
-    window, URL: BrowserUrl, fetch, AbortController, Event, TextDecoder, Audio: hasAudio ? Audio : undefined,
+    window, URL: BrowserUrl, fetch, AbortController, Event, Blob, TextDecoder, Audio: hasAudio ? Audio : undefined,
   });
   return {
     ...controls, window, requests, audios, created, revoked, position,
@@ -229,13 +229,14 @@ test('page changes abort active requests and out-of-order audio cannot supersede
 test('stop during undecoded response and pagehide dispose of in-flight playback', async () => {
   const f = fixture();
   const first = f.start.fire('click');
-  let finishBlob;
-  const pendingBlob = new Promise(resolve => { finishBlob = resolve; });
-  f.requests[0].resolve({ok: true, headers: new Headers({'Content-Type': 'audio/wav'}), blob: () => pendingBlob});
+  let pendingController;
+  const pendingBody = new ReadableStream({start(controller) { pendingController = controller; }});
+  f.requests[0].resolve(new Response(pendingBody, {headers: {'Content-Type': 'audio/wav'}}));
   await Promise.resolve();
   f.stop.fire('click');
   assert.equal(f.requests[0].opts.signal.aborted, true);
-  finishBlob(new Blob([wav()], {type: 'audio/wav'}));
+  pendingController.enqueue(wav());
+  pendingController.close();
   await first;
   assert.equal(f.created.length, 0);
   const second = f.start.fire('click');
@@ -339,23 +340,69 @@ test('unsafe endpoint, missing CSRF or missing playback support disables the fea
   }
 });
 
-test('WAV size is checked before downloading a declared oversized body and again after blob reads', async () => {
+test('WAV size is bounded during streaming even without a reliable Content-Length', async () => {
   const maximum = 8 * 1024 * 1024;
-  const oversized = new Blob([wav(), new Uint8Array(maximum)], {type: 'audio/wav'});
-  for (const [declared, blobReads] of [[String(maximum + 1), 0], ['44', 1], ['invalid', 1], [null, 1]]) {
+  const full = Buffer.alloc(maximum);
+  wav().copy(full);
+  full.writeUInt32LE(maximum - 8, 4);
+  full.writeUInt32LE(maximum - 44, 40);
+  for (const [declared, reads] of [[String(maximum + 1), 0], ['44', 2], ['invalid', 2], [undefined, 2]]) {
     const f = fixture();
-    const reading = f.start.fire('click');
-    const headers = new Headers({'Content-Type': 'audio/wav'});
-    if (declared !== null) headers.set('Content-Length', declared);
-    let reads = 0;
-    f.requests[0].resolve({ok: true, headers, blob: async () => { reads++; return oversized; }});
-    await reading;
-    assert.equal(reads, blobReads);
+    const stream = streamedResponse([full, Uint8Array.of(1), Uint8Array.of(2)], declared, 'audio/wav');
+    await respond(f, f.start.fire('click'), stream.reply);
+    assert.equal(stream.reads, reads);
+    if (reads) assert.equal(stream.cancelled, true);
+    assert.equal(stream.reply.body.locked, false);
     assert.equal(f.created.length, 0);
     assert.equal(f.status.textContent, 'Fehler');
+    assert.equal(f.requests[0].opts.signal.aborted, true);
+    assert.equal(f.start.disabled, false);
   }
+  const f = fixture();
+  const valid = streamedResponse([full.subarray(0, 3), full.subarray(3)], undefined, 'audio/wav');
+  await respond(f, f.start.fire('click'), valid.reply);
+  assert.equal(f.status.textContent, 'Liest');
+  assert.equal(f.created[0].blob.type, 'audio/wav');
+  assert.equal(f.created[0].blob.size, maximum);
+  assert.deepEqual(Buffer.from(await f.created[0].blob.arrayBuffer()), full);
+  assert.equal(valid.reply.body.locked, false);
+  f.stop.fire('click');
+  assert.deepEqual(f.revoked, [f.created[0].id]);
 });
 
+test('audio stream failure never creates a partial playback and allows an explicit retry', async () => {
+  const f = fixture();
+  let first = true;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (first) { first = false; controller.enqueue(wav()); }
+      else controller.error(new Error('synthetic stream failure'));
+    },
+  }, {highWaterMark: 0});
+  await respond(f, f.start.fire('click'), new Response(body, {headers: {'Content-Type': 'audio/wav'}}));
+  assert.equal(f.status.textContent, 'Fehler');
+  assert.equal(f.created.length, 0);
+  assert.equal(body.locked, false);
+  assert.equal(f.start.disabled, false);
+  await respond(f, f.start.fire('click'));
+  assert.equal(f.status.textContent, 'Liest');
+  assert.equal(f.audios.length, 1);
+});
+
+test('oversized error bodies are cancelled and cannot select a specific localized message', async () => {
+  for (const declared of [undefined, '1']) {
+    const f = fixture();
+    const stream = streamedResponse([Buffer.alloc(4096, 32),
+      Buffer.from('{"error":"speech_disabled"}'), Uint8Array.of(32)], declared, 'application/json', 503);
+    await respond(f, f.start.fire('click'), stream.reply);
+    assert.equal(stream.reads, 2);
+    assert.equal(stream.cancelled, true);
+    assert.equal(stream.reply.body.locked, false);
+    assert.equal(f.status.textContent, 'Nicht verfügbar');
+    assert.equal(f.created.length, 0);
+    assert.equal(f.start.disabled, false);
+  }
+});
 
 test('OCR is an explicit same-origin request with the same page/version and playback lifecycle', async () => {
   const f = fixture({ocrUrl: ocrEndpoint});
@@ -420,9 +467,9 @@ test('navigation cancels pending OCR and stale success/error cannot replace play
   f.goTo(5);
   assert.equal(f.requests[0].opts.signal.aborted, true);
   const staleError = f.ocr.fire('click');
-  let resolveProblem;
-  const problem = new Promise(resolve => { resolveProblem = resolve; });
-  f.requests[1].resolve({ok: false, status: 503, json: () => problem});
+  let problemController;
+  const problem = new ReadableStream({start(controller) { problemController = controller; }});
+  f.requests[1].resolve(new Response(problem, {status: 503, headers: {'Content-Type': 'application/json'}}));
   await Promise.resolve();
   f.goTo(6);
   assert.equal(f.requests[1].opts.signal.aborted, true);
@@ -430,7 +477,8 @@ test('navigation cancels pending OCR and stale success/error cannot replace play
   f.requests[2].resolve(response());
   await current;
   f.requests[0].resolve(response());
-  resolveProblem({error: 'ocr_unavailable'});
+  problemController.enqueue(new TextEncoder().encode('{"error":"ocr_unavailable"}'));
+  problemController.close();
   await Promise.all([staleAudio, staleError]);
   assert.equal(f.status.textContent, 'Liest');
   assert.equal(f.audios.length, 1);
@@ -703,7 +751,7 @@ test('missing or disabled local voice leaves the current OCR preview readable', 
   assert.equal(f['ocr-output'].value, '');
 });
 
-function streamedOcrResponse(chunks, declared) {
+function streamedResponse(chunks, declared, type = 'text/plain; charset=utf-8', status = 200) {
   let index = 0, cancelled = false;
   const body = new ReadableStream({
     pull(controller) {
@@ -712,16 +760,16 @@ function streamedOcrResponse(chunks, declared) {
     },
     cancel() { cancelled = true; },
   }, {highWaterMark: 0});
-  const headers = {'Content-Type': 'text/plain; charset=utf-8'};
+  const headers = {'Content-Type': type};
   if (declared !== undefined) headers['Content-Length'] = declared;
-  return {reply: new Response(body, {headers}), get reads() { return index; }, get cancelled() { return cancelled; }};
+  return {reply: new Response(body, {headers, status}), get reads() { return index; }, get cancelled() { return cancelled; }};
 }
 
 test('OCR text accepts the maximum UTF-8 size across chunk boundaries', async () => {
   const f = fixture({textUrl: '/reader/book/pdf/ocr-text', hasAudio: false});
   const text = '😀'.repeat(5000);
   const bytes = new TextEncoder().encode(text);
-  const stream = streamedOcrResponse([bytes.slice(0, 3), bytes.slice(3)]);
+  const stream = streamedResponse([bytes.slice(0, 3), bytes.slice(3)]);
   await respond(f, f['ocr-text'].fire('click'), stream.reply);
   assert.equal(f['ocr-result'].hidden, false);
   assert.equal(f['ocr-output'].value, text);
@@ -732,7 +780,7 @@ test('OCR text cancels oversized streams even without an accurate Content-Length
   for (const declared of [undefined, '1']) {
     const f = fixture({textUrl: '/reader/book/pdf/ocr-text', hasAudio: false});
     const bytes = new TextEncoder().encode('😀'.repeat(5000));
-    const stream = streamedOcrResponse([bytes, Uint8Array.of(65), Uint8Array.of(66)], declared);
+    const stream = streamedResponse([bytes, Uint8Array.of(65), Uint8Array.of(66)], declared);
     await respond(f, f['ocr-text'].fire('click'), stream.reply);
     assert.equal(stream.reads, 2);
     assert.equal(stream.cancelled, true);
@@ -746,8 +794,8 @@ test('OCR text cancels oversized streams even without an accurate Content-Length
 
 test('OCR text rejects an excessive declared length and invalid UTF-8', async () => {
   for (const [stream, expectedReads] of [
-    [streamedOcrResponse([Uint8Array.of(65)], '20001'), 0],
-    [streamedOcrResponse([Uint8Array.of(0xc3, 0x28)]), 1],
+    [streamedResponse([Uint8Array.of(65)], '20001'), 0],
+    [streamedResponse([Uint8Array.of(0xc3, 0x28)]), 1],
   ]) {
     const f = fixture({textUrl: '/reader/book/pdf/ocr-text', hasAudio: false});
     await respond(f, f['ocr-text'].fire('click'), stream.reply);

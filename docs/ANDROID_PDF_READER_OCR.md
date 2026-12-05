@@ -91,4 +91,9 @@ Die Textanzeige liest höchstens 20.000 UTF-8-Bytes (passend zu maximal 5.000
 Unicode-Zeichen der Serverantwort). Auch ohne verlässlichen Content-Length-Header
 wird eine größere Antwort beim Lesen abgebrochen, ungültiges UTF-8 wird abgelehnt.
 Es erscheint kein Teiltext. Bei Fehlern kann die Seite erneut erkannt werden.
-Der Audio-Pfad und die serverseitigen Zugriffsprüfungen bleiben unverändert.
+Die gleiche begrenzte Stream-Lesefunktion schützt jetzt auch WAV-Antworten
+(maximal 8 MiB) und Fehlerantworten (maximal 4 KiB). Bei Überschreitung wird
+der Stream abgebrochen, es wird kein Audio-Objekt für Teilbytes erzeugt und
+keine Fehlermeldung aus dem Teilinhalt ausgewählt. Gültige WAV-Signatur,
+MIME-Typ und serverseitige Zugriffsprüfungen bleiben unverändert. Nach einem
+Fehler ist ein ausdrücklicher erneuter Versuch möglich.

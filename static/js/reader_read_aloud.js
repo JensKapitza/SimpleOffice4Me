@@ -4,6 +4,7 @@
   const wavMime = 'audio/wav';
   const maxWavBytes = 8 * 1024 * 1024;
   const maxOcrTextBytes = 20000; // 5000 Unicode code points, up to four UTF-8 bytes each.
+  const maxProblemBytes = 4096; // Only a small application error code is expected.
   const maxPagesPerRun = 5;
 
   function sameOriginUrl(value) {
@@ -18,40 +19,51 @@
     return null;
   }
 
-  async function readWav(response) {
-    if (response.headers.get('Content-Type') !== wavMime) throw new Error('Unexpected audio type');
-    const length = response.headers.get('Content-Length');
-    if (length && /^\d+$/.test(length) && Number(length) > maxWavBytes) throw new Error('WAV too large');
-    const blob = await response.blob();
-    if (blob.size < 44 || blob.size > maxWavBytes) throw new Error('Invalid WAV size');
-    const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
-    const signature = String.fromCharCode(...header);
-    if (!signature.startsWith('RIFF') || signature.slice(8) !== 'WAVE') throw new Error('Invalid WAV');
-    return blob;
-  }
-
-  async function readOcrText(response) {
-    const bytes = Number(response.headers.get('Content-Length'));
-    if (Number.isFinite(bytes) && bytes > maxOcrTextBytes) throw new Error('Oversized OCR text');
-    if (!response.body?.getReader) throw new Error('Missing OCR response stream');
+  async function readBoundedBytes(response, maximum) {
+    const length = Number(response.headers.get('Content-Length'));
+    if (length > maximum) throw new Error('Oversized response');
+    if (!response.body?.getReader) throw new Error('Missing response stream');
     const reader = response.body.getReader();
-    const buffer = new Uint8Array(maxOcrTextBytes);
+    const buffer = new Uint8Array(maximum);
     let size = 0;
     try {
       while (true) {
         const {done, value} = await reader.read();
         if (done) break;
-        if (value.byteLength > maxOcrTextBytes - size) throw new Error('Oversized OCR text');
+        if (value.byteLength > maximum - size) throw new Error('Oversized response');
         buffer.set(value, size);
         size += value.byteLength;
       }
-      return new TextDecoder('utf-8', {fatal: true}).decode(buffer.subarray(0, size));
+      return buffer.subarray(0, size);
     } catch (error) {
       // Do not wait for cancellation of a potentially stalled upstream stream.
       reader.cancel().catch(() => {});
       throw error;
     } finally {
       reader.releaseLock();
+    }
+  }
+
+  async function readWav(response) {
+    if (response.headers.get('Content-Type') !== wavMime) throw new Error('Unexpected audio type');
+    const bytes = await readBoundedBytes(response, maxWavBytes);
+    if (bytes.length < 44) throw new Error('Invalid WAV size');
+    const signature = String.fromCharCode(...bytes.subarray(0, 12));
+    if (!signature.startsWith('RIFF') || signature.slice(8) !== 'WAVE') throw new Error('Invalid WAV');
+    return new Blob([bytes], {type: wavMime});
+  }
+
+  async function readOcrText(response) {
+    const bytes = await readBoundedBytes(response, maxOcrTextBytes);
+    return new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+  }
+
+  async function readProblem(response) {
+    try {
+      const bytes = await readBoundedBytes(response, maxProblemBytes);
+      return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    } catch (_) {
+      return null;
     }
   }
 
@@ -201,7 +213,7 @@
       const statusCode = response.status;
       if (statusCode === 413 || statusCode === 422 || statusCode === 503) {
         // Only recognized application codes may select localized messages.
-        const problem = await response.json().catch(() => null);
+        const problem = await readProblem(response);
         if (!isCurrent(request)) return;
         const code = problem?.error;
         if (statusCode === 413) {
