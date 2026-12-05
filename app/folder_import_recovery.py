@@ -2,12 +2,134 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 from pathlib import PurePosixPath
 from tempfile import SpooledTemporaryFile
 from typing import BinaryIO
 from uuid import UUID, uuid5
 
+from .folder_import_validation import valid_source_modified_ms
 from .v2.contracts import LogicalObjectId
+
+
+class FolderImportProvenanceError(OSError):
+    """The file may exist, but its required provenance is not confirmed."""
+
+
+def _origin(metadata: dict):
+    attributes = metadata.get("attributes", {})
+    return attributes.get("folder_import_origin") if isinstance(attributes, dict) else attributes
+
+
+def _compatible_origin(origin, expected: dict) -> bool:
+    return origin is None or (
+        isinstance(origin, dict)
+        and all(origin.get(key) == expected[key] for key in ("import_id", "source_path"))
+        and origin.get("source_identity", "") == expected.get("source_identity", "")
+        and all(key not in origin or origin[key] == expected[key]
+                for key in ("source_file_path", "source_file_name"))
+        and ("source_modified_ms" not in expected or "source_modified_ms" not in origin
+             or (valid_source_modified_ms(origin["source_modified_ms"])
+                 and origin["source_modified_ms"] == expected["source_modified_ms"]))
+    )
+
+
+def _verified_origin(origin, expected: dict) -> bool:
+    return (
+        isinstance(origin, dict) and _compatible_origin(origin, expected)
+        and all(origin.get(key) == value for key, value in expected.items())
+    )
+
+
+def _import_time(metadata: dict, origin: dict | None) -> str | None:
+    """Use the original indexed import time, never the retry time."""
+    value = origin.get("imported_at") if origin and "imported_at" in origin else metadata.get("first_seen_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return value if parsed.utcoffset() is not None else None
+
+
+def _same_byte_count(value: object, expected: object) -> bool:
+    """Reject bools and floats even when Python considers them equal to an int."""
+    return type(value) is int and type(expected) is int and 0 <= value == expected
+
+
+def _catalog_size_matches(metadata: dict, expected: int) -> bool:
+    return "size" not in metadata or _same_byte_count(metadata["size"], expected)
+
+
+def _same_document_content(before: dict, after: object) -> bool:
+    """Keep the confirmed origin bound to the same catalog content and location."""
+    return (
+        isinstance(after, dict)
+        and all(after.get(key) == before.get(key) for key in ("document_id", "last_path", "sha256"))
+        and ("size" not in before or _same_byte_count(after.get("size"), before["size"]))
+    )
+
+
+def _check_replay_snapshot(before: dict, after: dict, size: int) -> None:
+    if not _same_document_content(before, after) or not _catalog_size_matches(after, size):
+        raise FolderImportProvenanceError("folder import document changed during verification")
+
+
+def persist_folder_import_origin(store, metadata: dict, expected: dict | None, actor: str, logger) -> dict:
+    """Confirm persistent provenance without rewriting an already complete replay."""
+    if expected is None:
+        return metadata
+    origin = _origin(metadata)
+    if not _compatible_origin(origin, expected):
+        raise FolderImportProvenanceError("conflicting folder import provenance")
+    imported_at = _import_time(metadata, origin)
+    if imported_at is not None:
+        expected = {**expected, "imported_at": imported_at}
+    if _verified_origin(origin, expected):
+        return metadata
+    try:
+        store.update_metadata(
+            metadata["document_id"],
+            attributes={"folder_import_origin": {**(origin or {}), **expected}},
+            author=actor,
+        )
+        confirmed = store.get_document(metadata["document_id"])
+        if not _same_document_content(metadata, confirmed) or not _verified_origin(_origin(confirmed), expected):
+            raise ValueError("unconfirmed folder import provenance")
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.warning(
+            "Folder import provenance could not be confirmed for document %s (%s)",
+            metadata.get("document_id", "unknown"), type(exc).__name__,
+        )
+        raise FolderImportProvenanceError("folder import provenance not confirmed") from exc
+    return confirmed
+
+
+def _check_new_import_snapshot(metadata: dict, stored, destination: str) -> None:
+    """The web storage adapters expose the content SHA-256 as version."""
+    if (
+        not isinstance(metadata, dict)
+        or not isinstance(stored.version, str)
+        or len(stored.version) != 64
+        or any(char not in "0123456789abcdef" for char in stored.version)
+        or type(stored.size) is not int or stored.size < 0
+        or stored.location.relative_path != destination
+        or metadata.get("document_id") != stored.object_id.value
+        or metadata.get("last_path") != destination
+        or metadata.get("sha256") != stored.version
+        or not _catalog_size_matches(metadata, stored.size)
+    ):
+        raise FolderImportProvenanceError("new folder import does not match storage result")
+
+
+def confirm_new_folder_import(store, metadata: dict, stored, destination: str,
+                              expected: dict, actor: str, logger) -> dict:
+    """Bind first-time provenance to the exact successful storage result."""
+    _check_new_import_snapshot(metadata, stored, destination)
+    confirmed = persist_folder_import_origin(store, metadata, expected, actor, logger)
+    _check_new_import_snapshot(confirmed, stored, destination)
+    return confirmed
 
 
 def existing_matching_folder_import(
@@ -20,6 +142,8 @@ def existing_matching_folder_import(
     source_identity: str,
     content: BinaryIO,
     logger,
+    *,
+    source_modified_ms: int | None = None,
 ) -> dict | None:
     """Return existing metadata only when a replay matches the committed file.
 
@@ -38,71 +162,74 @@ def existing_matching_folder_import(
             if not copied.ok:
                 return None
             stored.seek(0)
-            stored_digest = _digest(stored)
+            stored_digest, stored_size = _fingerprint(stored)
+            if not _same_byte_count(copied.value.size, stored_size):
+                return None
     except (OSError, RuntimeError, ValueError, AttributeError):
         return None
     incoming_position = content.tell()
     try:
         content.seek(0)
-        incoming_digest = _digest(content)
+        incoming_digest, incoming_size = _fingerprint(content)
     finally:
         content.seek(incoming_position)
-    if incoming_digest != stored_digest or metadata.get("sha256") != stored_digest:
+    if (
+        (incoming_digest, incoming_size) != (stored_digest, stored_size)
+        or metadata.get("sha256") != stored_digest
+        or not _catalog_size_matches(metadata, stored_size)
+    ):
         return None
-    source_origin = folder_import_origin(import_id, source_relative_path)
-    if source_origin:
-        attributes = metadata.get("attributes")
-        origin = attributes.get("folder_import_origin") if isinstance(attributes, dict) else None
-        if isinstance(origin, dict):
-            if (
-                origin.get("import_id") != import_id
-                or origin.get("source_path") != source_origin["source_path"]
-                or origin.get("source_identity", "") != source_identity
-            ):
-                return None
-        if origin != source_origin:
-            source_origin = folder_import_origin(
-                import_id, source_relative_path, actor, source_identity,
-            )
-            try:
-                store.update_metadata(
-                    metadata["document_id"],
-                    attributes={"folder_import_origin": source_origin},
-                    author=actor,
-                )
-            except (OSError, RuntimeError, ValueError) as exc:
-                logger.warning(
-                    "Folder import replay provenance could not be stored for document %s (%s)",
-                    metadata.get("document_id", "unknown"),
-                    type(exc).__name__,
-                )
-    return metadata
+    source_origin = folder_import_origin(
+        import_id, source_relative_path, actor, source_identity, source_modified_ms=source_modified_ms,
+    )
+    if source_origin and not _compatible_origin(_origin(metadata), source_origin):
+        return None
+    # The catalog may have changed while copying or hashing the upload. Do not
+    # write provenance or acknowledge a replay using the earlier snapshot.
+    try:
+        current = store.get_document(metadata["document_id"])
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise FolderImportProvenanceError("folder import document could not be rechecked") from exc
+    _check_replay_snapshot(metadata, current, stored_size)
+    confirmed = persist_folder_import_origin(store, current, source_origin, actor, logger)
+    _check_replay_snapshot(current, confirmed, stored_size)
+    # V1 document metadata has no size field; the verified StoragePort copy does.
+    return {**confirmed, "size": stored_size}
 
 
 def folder_import_origin(
     import_id: str, relative_path: str, actor: str = "", source_identity: str = "",
-) -> dict | None:
+    *, source_modified_ms: int | None = None,
+) -> dict:
     """Build stable provenance metadata for a validated source-relative path."""
-    source = PurePosixPath(relative_path).parent
-    if source.as_posix() == ".":
-        return None
-    source_path = source.as_posix()
+    path = PurePosixPath(relative_path)
+    source = path.parent
+    source_path = "" if source.as_posix() == "." else source.as_posix()
     result = {
         "import_id": import_id,
-        "folder_id": uuid5(UUID(hex=import_id), source_path).hex,
+        "folder_id": uuid5(UUID(hex=import_id), source_path).hex if source_path else "",
         "source_path": source_path,
         "source_name": source.name,
+        "source_file_path": path.as_posix(),
+        "source_file_name": path.name,
     }
+    if not valid_source_modified_ms(source_modified_ms):
+        raise ValueError("invalid source modification time")
+    if source_modified_ms is not None:
+        result["source_modified_ms"] = source_modified_ms
     if source_identity:
         from .folder_import_validation import stable_source_folder_id
 
         result["source_identity"] = source_identity
-        result["folder_id"] = stable_source_folder_id(actor, source_identity, source_path)
+        if source_path:
+            result["folder_id"] = stable_source_folder_id(actor, source_identity, source_path)
     return result
 
 
-def _digest(stream: BinaryIO) -> str:
+def _fingerprint(stream: BinaryIO) -> tuple[str, int]:
     digest = hashlib.sha256()
+    size = 0
     for chunk in iter(lambda: stream.read(1024 * 1024), b""):
         digest.update(chunk)
-    return digest.hexdigest()
+        size += len(chunk)
+    return digest.hexdigest(), size
