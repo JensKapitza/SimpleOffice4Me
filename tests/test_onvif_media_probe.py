@@ -45,6 +45,26 @@ class CameraHandler(BaseHTTPRequestHandler):
 
 
 class OnvifMediaProbeTest(unittest.TestCase):
+    def test_rejects_ambiguous_soap_body_and_operation(self):
+        cases = {
+            "second body": REPLY.replace(b"</s:Envelope>", b"<s:Body/></s:Envelope>"),
+            "second response": REPLY.replace(b"</s:Body>", b"<m:GetProfilesResponse/></s:Body>"),
+            "fault before response": REPLY.replace(b"<s:Body>", b"<s:Body><s:Fault/>"),
+            "fault after response": REPLY.replace(b"</s:Body>", b"<s:Fault/></s:Body>"),
+            "other operation": REPLY.replace(b"</s:Body>", b"<m:GetStreamUriResponse/></s:Body>"),
+        }
+        for name, reply in cases.items():
+            with self.subTest(name=name):
+                with self.assertRaises(ProbeError) as invalid:
+                    parse_profiles(reply)
+                self.assertEqual("response", invalid.exception.reason)
+
+    def test_accepts_single_soap_response_with_header_or_no_profiles(self):
+        with_header = REPLY.replace(b"<s:Body>", b"<s:Header/><s:Body>")
+        self.assertEqual(parse_profiles(REPLY), parse_profiles(with_header))
+        empty = REPLY[:REPLY.index(b"<m:Profiles")] + b"</m:GetProfilesResponse></s:Body></s:Envelope>"
+        self.assertEqual([], parse_profiles(empty))
+
     def test_bad_optional_video_values_are_ignored_without_losing_the_profile(self):
         for bad_resolution, bad_rate in ((b"99999", b"2.5"), (b"-1", b"241"), (b"0", b"no")):
             with self.subTest(resolution=bad_resolution, rate=bad_rate):

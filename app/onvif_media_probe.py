@@ -49,9 +49,12 @@ def parse_profiles(data):
         raise ProbeError("invalid camera XML", reason="response") from None
     if root.tag != f"{{{SOAP}}}Envelope":
         raise ProbeError("missing SOAP envelope", reason="response")
-    body = root.find(f"{{{SOAP}}}Body")
-    reply = None if body is None else body.find(f"{{{MEDIA}}}GetProfilesResponse")
-    if reply is None:
+    bodies = root.findall(f"{{{SOAP}}}Body")
+    # This operation has a single response element, not a fault or another operation.
+    if len(bodies) != 1 or len(bodies[0]) != 1:
+        raise ProbeError("ambiguous camera SOAP body", reason="response")
+    reply = bodies[0][0]
+    if reply.tag != f"{{{MEDIA}}}GetProfilesResponse":
         raise ProbeError("camera did not return media profiles", reason="response")
     profiles, seen = [], set()
     for entry in reply.findall(f"{{{MEDIA}}}Profiles"):

@@ -30,6 +30,10 @@ entsprechend angezeigt. Ein echter Medienabruf ist nicht Teil dieses
 Prüfstands. Eine angekündigte Antwortgröße über 128 KiB oder eine vor
 Erreichen des angekündigten HTTP-Inhaltsumfangs beendete Antwort gilt als
 ungültige Medienantwort, auch wenn der erhaltene XML-Teil syntaktisch korrekt ist.
+Der SOAP-Body muss eindeutig sein und genau eine GetProfilesResponse enthalten.
+Mehrere Bodies, zusätzliche Operationen oder ein gleichzeitig gemeldeter SOAP-Fault
+werden als ungültige Medienantwort abgewiesen. Ein regulärer SOAP-Header und eine
+leere Profilliste bleiben zulässig.
 
 Der Export enthält Kameraname, private IPv4-Adresse, HTTPS-Port und
 Stationskennung. Wenn eine Testkamera eingerichtet ist, sind ihre Adresse
