@@ -10,19 +10,26 @@ from .file_lock import exclusive_file_lock
 from .v3_activity import emit_activity_best_effort
 
 
+CONTACT_DETAILS = {"phones": ("phone", "TEL"), "emails": ("email", "EMAIL")}
+
+
+def contact_vcard_detail(property_name, value):
+    escaped = value.replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;")
+    property_line = ContactStore._safe_raw_vcard_line(f"{property_name}:{escaped}")
+    if not property_line:
+        raise ValueError("Unsupported contact detail")
+    return property_line
+
+
 def _fields(candidate):
     values = {"display_name": candidate["name"], "first_name": candidate["first_name"],
               "last_name": candidate["last_name"], "birthday": candidate["birthday"]}
-    for kind, plural, vcard_name in (("phone", "phones", "TEL"), ("email", "emails", "EMAIL")):
+    for plural, (kind, vcard_name) in CONTACT_DETAILS.items():
         entries = candidate[plural]
         if entries:
             values[kind] = entries[0]
         for i, value in enumerate(entries[1:]):
-            escaped = value.replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;")
-            prop = ContactStore._safe_raw_vcard_line(f"{vcard_name}:{escaped}")
-            if not prop:
-                raise ValueError("Unsupported contact detail")
-            values[f"custom_vcard_{i:03d}_{vcard_name.lower()}"] = prop
+            values[f"custom_vcard_{i:03d}_{vcard_name.lower()}"] = contact_vcard_detail(vcard_name, value)
     return values
 
 

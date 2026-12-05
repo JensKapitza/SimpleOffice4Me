@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from .android_sync_baseline import import_origin, plan_from_origin
+from .android_sync_contact_import import CONTACT_DETAILS
 from .android_sync_reconcile import Decision, birthday_conflict
 from .android_sync_review import _calendar, _contact
 from .android_sync_targets import calendar_import_state, contact_import_state, source_key
@@ -105,6 +106,15 @@ def compare_linked(root, actor, principal, secret, batch):
         except (ValueError, KeyError, TypeError, OverflowError):
             item["state"] = "unavailable"
         else:
+            if batch.source == "contacts" and diff.decision is Decision.IMPORT:
+                removed = [field for field, _ in diff.to_office if field in CONTACT_DETAILS
+                           and not set(supported[field]).issubset(device[field])]
+                if removed:
+                    item.update(state="review", to_office=[], to_android=[], conflicts=[
+                        {"field": field, "android": device[field], "office": supported[field]} for field in removed
+                    ])
+                    result.append(item)
+                    continue
             item["state"] = diff.decision.value
             if batch.source == "contacts" and birthday_conflict(diff, device, supported):
                 item["state"] = "birthday-conflict"

@@ -38,3 +38,14 @@ Die Nachweise in dieser Tabelle beziehen sich auf die damaligen Zwischenstände.
 | Datum / Bereich | Änderung | Prüfung |
 | --- | --- | --- |
 | 2026-12-03 · Android / Kontakt-Erstimport | **DE:** Einzelnes Android-Konto auswählen, prüfen und neue Kontakte mit mehreren Telefonnummern, E-Mails und ggf. jahrlosem Geburtstag lokal übernehmen. Konflikte nicht automatisch auflösen; CalDAV-Veröffentlichung der Terminimporte bleibt erhalten. **EN:** Select one Android contact account, review and import new entries with multiple phones, emails and optional yearless birthday. Do not silently resolve conflicts; preserve CalDAV publication for imported appointments. | **DE:** Host-Java-, HTTP- und Runner-Prüfungen lokal grün; natives Contacts-Provider-Instrumentarium kompiliert. APK- und Geräteabnahme bleiben ausstehend. **EN:** Local host Java, HTTP and runner checks passed and native Contacts instrumentation compiles. APK and device acceptance remain pending. |
+
+### Nachträglich hinzugekommene Nummern und E-Mail-Adressen
+
+Bei einem bereits verknüpften Kontakt unter **Gerätequellen → Vergleichen → Änderungen prüfen**
+können neue Nummern und E-Mail-Adressen vom gewählten Android-Konto nach
+SimpleOffice übernommen werden. Dazu einen einzelnen Kontakt auswählen und
+die Vorschau bestätigen. Vorhandene Hauptwerte, vCard-Kennzeichnungen und
+Gruppen bleiben bestehen. Fehlt im Android-Snapshot ein bisheriger Wert oder
+wurde er ersetzt, zeigt der Vergleich einen Konflikt; auch gleichzeitig
+angezeigte Änderungen werden nicht übernommen. Ein geänderter Kontaktstand
+macht die alte Freigabe ungültig. Diese Ergänzung schreibt nicht nach Android.

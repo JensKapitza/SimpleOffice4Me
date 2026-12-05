@@ -17,7 +17,8 @@ import org.json.JSONObject;
 final class AndroidDeviceComparison {
     private static final Set<String> CONTACT_FIELDS = fields("name", "first_name", "last_name",
             "phones", "emails", "birthday");
-    private static final Set<String> CONTACT_UPDATE_FIELDS = fields("name", "first_name", "last_name", "birthday");
+    private static final Set<String> CONTACT_UPDATE_FIELDS = fields("name", "first_name", "last_name",
+            "birthday", "phones", "emails");
     private static final Set<String> CALENDAR_FIELDS = fields("title", "start", "end", "all_day", "timezone", "location");
 
     record Conflict(String field, String android, String office) {}
@@ -164,12 +165,18 @@ final class AndroidDeviceComparison {
 
     static void appendContactApproval(StringBuilder text, AndroidContactImportRecord.Row row, List<String> fields,
                                       boolean en) {
+        if (fields.contains("phones") || fields.contains("emails")) {
+            text.append(en ? "\nExisting phone and email values will be kept."
+                    : "\nVorhandene Telefonnummern und E-Mail-Adressen bleiben erhalten.");
+        }
         for (String field : fields) {
             String value = switch (field) {
                 case "name" -> row.name().isEmpty() ? (row.firstName() + " " + row.lastName()).trim() : row.name();
                 case "first_name" -> row.firstName();
                 case "last_name" -> row.lastName();
                 case "birthday" -> row.birthday();
+                case "phones" -> String.join(" · ", row.phones());
+                case "emails" -> String.join(" · ", row.emails());
                 default -> throw new IllegalArgumentException("Invalid Android contact update field");
             };
             text.append("\n").append(label(field, en)).append(": ").append(
