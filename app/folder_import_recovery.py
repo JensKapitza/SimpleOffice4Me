@@ -53,17 +53,26 @@ def _import_time(metadata: dict, origin: dict | None) -> str | None:
     return value if parsed.utcoffset() is not None else None
 
 
+def _same_byte_count(value: object, expected: object) -> bool:
+    """Reject bools and floats even when Python considers them equal to an int."""
+    return type(value) is int and type(expected) is int and 0 <= value == expected
+
+
+def _catalog_size_matches(metadata: dict, expected: int) -> bool:
+    return "size" not in metadata or _same_byte_count(metadata["size"], expected)
+
+
 def _same_document_content(before: dict, after: object) -> bool:
     """Keep the confirmed origin bound to the same catalog content and location."""
     return (
         isinstance(after, dict)
         and all(after.get(key) == before.get(key) for key in ("document_id", "last_path", "sha256"))
-        and ("size" not in before or after.get("size") == before["size"])
+        and ("size" not in before or _same_byte_count(after.get("size"), before["size"]))
     )
 
 
 def _check_replay_snapshot(before: dict, after: dict, size: int) -> None:
-    if not _same_document_content(before, after) or ("size" in after and after["size"] != size):
+    if not _same_document_content(before, after) or not _catalog_size_matches(after, size):
         raise FolderImportProvenanceError("folder import document changed during verification")
 
 
@@ -109,7 +118,7 @@ def _check_new_import_snapshot(metadata: dict, stored, destination: str) -> None
         or metadata.get("document_id") != stored.object_id.value
         or metadata.get("last_path") != destination
         or metadata.get("sha256") != stored.version
-        or ("size" in metadata and (type(metadata["size"]) is not int or metadata["size"] != stored.size))
+        or not _catalog_size_matches(metadata, stored.size)
     ):
         raise FolderImportProvenanceError("new folder import does not match storage result")
 
@@ -154,7 +163,7 @@ def existing_matching_folder_import(
                 return None
             stored.seek(0)
             stored_digest, stored_size = _fingerprint(stored)
-            if copied.value.size != stored_size:
+            if not _same_byte_count(copied.value.size, stored_size):
                 return None
     except (OSError, RuntimeError, ValueError, AttributeError):
         return None
@@ -167,7 +176,7 @@ def existing_matching_folder_import(
     if (
         (incoming_digest, incoming_size) != (stored_digest, stored_size)
         or metadata.get("sha256") != stored_digest
-        or ("size" in metadata and metadata["size"] != stored_size)
+        or not _catalog_size_matches(metadata, stored_size)
     ):
         return None
     source_origin = folder_import_origin(

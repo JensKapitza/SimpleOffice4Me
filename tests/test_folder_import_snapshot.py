@@ -223,5 +223,70 @@ class FolderImportSnapshotTests(unittest.TestCase):
         self.assertNotIn("size", result)
 
 
+    def test_replay_rejects_non_integer_catalog_or_copy_sizes(self):
+        for content, invalid in ((b"x", True), (b"x", 1.0), (b"", False), (b"", 0.0)):
+            for source in ("catalog", "copy"):
+                with self.subTest(content=content, invalid=invalid, source=source):
+                    self.setUp()
+                    self.content = content
+                    self.metadata["sha256"] = hashlib.sha256(content).hexdigest()
+                    self.metadata["size"] = invalid if source == "catalog" else len(content)
+
+                    def copy_with_size(reference, target):
+                        result = self.copy_bytes(reference, target)
+                        if source == "copy":
+                            result.value.size = invalid
+                        return result
+
+                    self.storage.copy_verified_to.side_effect = copy_with_size
+                    self.assertIsNone(self.replay())
+                    self.store.update_metadata.assert_not_called()
+
+    def test_replay_rejects_non_integer_size_at_both_readbacks(self):
+        for legacy in (False, True):
+            for stage in ("after_copy", "after_write"):
+                with self.subTest(legacy=legacy, stage=stage):
+                    self.setUp()
+                    self.content = b"x"
+                    self.metadata["sha256"] = hashlib.sha256(self.content).hexdigest()
+                    self.metadata["size"] = 1
+                    if legacy:
+                        del self.metadata["size"]
+
+                    def changed_copy(reference, target):
+                        result = self.copy_bytes(reference, target)
+                        if stage == "after_copy":
+                            self.metadata["size"] = True
+                        return result
+
+                    def changed_persist(*args, **kwargs):
+                        self.persist(*args, **kwargs)
+                        self.metadata["size"] = 1.0
+
+                    self.storage.copy_verified_to.side_effect = changed_copy
+                    self.store.update_metadata.side_effect = changed_persist
+                    with self.assertRaises(FolderImportProvenanceError):
+                        self.replay()
+                    if stage == "after_copy":
+                        self.store.update_metadata.assert_not_called()
+
+    def test_replay_accepts_valid_empty_and_one_byte_files(self):
+        for content in (b"", b"x"):
+            for legacy in (False, True):
+                with self.subTest(content=content, legacy=legacy):
+                    self.setUp()
+                    self.content = content
+                    self.metadata["sha256"] = hashlib.sha256(content).hexdigest()
+                    self.metadata["size"] = len(content)
+                    if legacy:
+                        del self.metadata["size"]
+                    result = self.replay()
+                    self.assertEqual(len(content), result["size"])
+                    self.assertEqual(self.origin, result["attributes"]["folder_import_origin"])
+                    self.store.update_metadata.assert_called_once()
+                    self.assertEqual(result, self.replay())
+                    self.store.update_metadata.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

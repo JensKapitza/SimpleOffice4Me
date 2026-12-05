@@ -103,3 +103,11 @@ SHA-256 and a nonnegative integer byte count; a present catalog size must
 be an integer, not a boolean or floating-point value. Legacy catalog entries
 without a size are still supported. The partial-failure HTTP fixture models
 the same storage/catalog contract as the real adapters.
+
+The same strict byte-count contract applies to replays: a verified copy's
+reported size and each present catalog size must be nonnegative integers,
+not booleans or floats (Python otherwise considers True equal to 1 and
+False equal to 0). The checks cover the initial snapshot and both readbacks.
+Missing legacy size remains supported and the actual measured byte count
+is returned. Equal hashes do not justify accepting malformed sizes; failed
+verification does not acknowledge the import or overwrite the source bytes.
