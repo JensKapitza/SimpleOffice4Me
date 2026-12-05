@@ -85,7 +85,7 @@ final class AndroidDeviceImportFlow {
         this.activity = activity;
         this.preferences = preferences;
         provider = new AndroidCalendarImportProvider(activity.getContentResolver());
-        contacts = new AndroidContactImportProvider(activity.getContentResolver());
+        contacts = new AndroidContactImportProvider(activity.getContentResolver(), activity.getApplicationContext());
     }
 
     void open(Session session) {
@@ -116,7 +116,12 @@ final class AndroidDeviceImportFlow {
         String[] labels = new String[sources.size()];
         for (int i = 0; i < labels.length; i++) {
             var source = sources.get(i);
-            labels[i] = source.label() + " · #" + source.scope().substring("contacts-".length(), "contacts-".length() + 6);
+            String category = switch (source.kind()) {
+                case DEVICE_ACCOUNT_FREE, DEVICE_PLATFORM_LOCAL -> msg(journey, "On device", "Auf dem Gerät");
+                case EXTERNAL_ACCOUNT -> msg(journey, "Android account", "Android-Konto");
+            };
+            labels[i] = category + " · " + source.label() + " · #" +
+                    source.scope().substring("contacts-".length(), "contacts-".length() + 6);
         }
         choose(journey, msg(journey, "Choose an Android contact account", "Android-Kontaktkonto auswählen"),
                 labels, index -> contactPreview(journey, new ContactSelection(sources.get(index), 0)));
@@ -147,6 +152,10 @@ final class AndroidDeviceImportFlow {
                 .append("\n").append(msg(journey, "Skipped: ", "Übersprungen: ")).append(page.skipped())
                 .append(" · ").append(msg(journey, "Conflicting birthdays: ", "Widersprüchliche Geburtstage: "))
                 .append(page.birthdayConflicts());
+        if (selection.source.kind() == AndroidContactImportProvider.SourceKind.DEVICE_PLATFORM_LOCAL) {
+            text.append("\n\n").append(msg(journey, "Android stores this address book locally. Returning edits to this device account is not supported yet.",
+                    "Android speichert dieses Adressbuch auf dem Gerät. Änderungen können noch nicht in dieses Gerätekonto zurückgeschrieben werden."));
+        }
         if (review != null) {
             text.append("\n").append(msg(journey, "New: ", "Neu: ")).append(review.fresh())
                     .append(" · ").append(msg(journey, "Already linked: ", "Bereits verknüpft: ")).append(review.linked());

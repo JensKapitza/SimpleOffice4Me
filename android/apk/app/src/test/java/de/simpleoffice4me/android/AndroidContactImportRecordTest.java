@@ -45,4 +45,19 @@ public final class AndroidContactImportRecordTest {
         assertNotEquals(AndroidContactImportProvider.scope("ab", "c", null),
                 AndroidContactImportProvider.scope("a", "bc", null));
     }
+    @Test
+    public void onlyExactAndroidLocalPairIsLabelledOnDeviceWithoutChangingIdentity() {
+        String type = "android.test.local", name = "Fixture device";
+        var kind = AndroidContactImportProvider.SourceKind.DEVICE_PLATFORM_LOCAL;
+        var external = AndroidContactImportProvider.SourceKind.EXTERNAL_ACCOUNT;
+        assertEquals(kind, AndroidContactImportProvider.sourceKind(type, name, null, type, name));
+        assertEquals(external, AndroidContactImportProvider.sourceKind(type, "Other", null, type, name));
+        assertEquals(external, AndroidContactImportProvider.sourceKind("com.google", name, null, type, name));
+        assertEquals(external, AndroidContactImportProvider.sourceKind(type, name, "other", type, name));
+        assertEquals(external, AndroidContactImportProvider.sourceKind(type, name, null, null, null));
+        assertEquals(AndroidContactImportProvider.SourceKind.DEVICE_ACCOUNT_FREE,
+                AndroidContactImportProvider.sourceKind(null, null, null, type, name));
+        assertNotEquals(AndroidContactImportProvider.scope(type, name, null),
+                AndroidContactImportProvider.scope(null, null, null));
+    }
 }

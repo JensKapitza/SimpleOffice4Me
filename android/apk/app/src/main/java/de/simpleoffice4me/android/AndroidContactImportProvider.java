@@ -1,7 +1,9 @@
 package de.simpleoffice4me.android;
 
 import android.content.ContentResolver;
+import android.content.Context;
 import android.database.Cursor;
+import android.os.Build;
 import android.os.CancellationSignal;
 import android.provider.ContactsContract.CommonDataKinds.Email;
 import android.provider.ContactsContract.CommonDataKinds.Event;
@@ -30,19 +32,35 @@ final class AndroidContactImportProvider {
     private static final String[] DETAILS = {Data.RAW_CONTACT_ID, Data.MIMETYPE, Data.DATA1, Data.DATA2, Data.DATA3};
 
     private record Account(String type, String name, String dataSet) {}
+    enum SourceKind { DEVICE_ACCOUNT_FREE, DEVICE_PLATFORM_LOCAL, EXTERNAL_ACCOUNT }
+
+    static SourceKind sourceKind(String type, String name, String dataSet, String platformType, String platformName) {
+        if (dataSet != null) return SourceKind.EXTERNAL_ACCOUNT;
+        if (type == null && name == null) return SourceKind.DEVICE_ACCOUNT_FREE;
+        // An OEM's device-only account is identified by the exact Android
+        // value pair, not a guessed suffix, a label, or contacts aggregation.
+        if (platformType != null && !platformType.isBlank() && platformName != null && !platformName.isBlank()
+                && platformType.equals(type) && platformName.equals(name)
+                && !AndroidManagedSyncAccount.TYPE.equals(type)) return SourceKind.DEVICE_PLATFORM_LOCAL;
+        return SourceKind.EXTERNAL_ACCOUNT;
+    }
+
     static final class Source {
         private final Account account;
         private final String scope;
         private final String label;
+        private final SourceKind kind;
 
-        private Source(Account account) {
+        private Source(Account account, String platformType, String platformName) {
             this.account = account;
             this.scope = AndroidContactImportProvider.scope(account.type, account.name, account.dataSet);
             this.label = sourceLabel(account);
+            this.kind = sourceKind(account.type, account.name, account.dataSet, platformType, platformName);
         }
 
         String scope() { return scope; }
         String label() { return label; }
+        SourceKind kind() { return kind; }
     }
     record Page(List<AndroidContactImportRecord.Row> rows, int skipped, int birthdayConflicts, long after, boolean more) {}
     private record RawPage(List<Long> ids, boolean more) {}
@@ -56,9 +74,15 @@ final class AndroidContactImportProvider {
     }
 
     private final ContentResolver resolver;
+    private final Context context;
 
     AndroidContactImportProvider(ContentResolver resolver) {
+        this(resolver, null);
+    }
+
+    AndroidContactImportProvider(ContentResolver resolver, Context context) {
         this.resolver = resolver;
+        this.context = context;
     }
 
     List<Source> sources(CancellationSignal signal) {
@@ -103,6 +127,9 @@ final class AndroidContactImportProvider {
 
     private Map<Account, Source> accounts(CancellationSignal signal) {
         Map<Account, Source> found = new LinkedHashMap<>();
+        boolean hasPlatformLocal = context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R;
+        String platformType = hasPlatformLocal ? RawContacts.getLocalAccountType(context) : null;
+        String platformName = hasPlatformLocal ? RawContacts.getLocalAccountName(context) : null;
         String where = RawContacts.DELETED + "=? AND (" + RawContacts.ACCOUNT_TYPE
                 + " IS NULL OR " + RawContacts.ACCOUNT_TYPE + "!=?)";
         try (Cursor cursor = resolver.query(RawContacts.CONTENT_URI, RAW, where,
@@ -114,7 +141,7 @@ final class AndroidContactImportProvider {
                 if (++scanned > MAX_SOURCE_SCAN) throw new IllegalStateException("Too many Android contacts to enumerate safely");
                 Account account = account(cursor);
                 if (account == null) throw new IllegalStateException("Invalid Android contact account");
-                found.computeIfAbsent(account, Source::new);
+                found.computeIfAbsent(account, key -> new Source(key, platformType, platformName));
                 if (found.size() > MAX_SOURCES) throw new IllegalStateException("Too many Android contact accounts");
             }
         }
