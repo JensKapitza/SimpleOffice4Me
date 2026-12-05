@@ -74,6 +74,19 @@ public final class AndroidPdfOcrAcceptance extends Instrumentation {
             byte[] digest = digest(path);
             try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(path, ParcelFileDescriptor.MODE_READ_ONLY)) {
                 int fd = descriptor.getFd();
+                if (Build.VERSION.SDK_INT >= 35) {
+                    assertText(AndroidPdfPageOcr.extractText(fd, 1),
+                            "NATIVE PAGE", "19072", "MAGNETIC COMPASS");
+                    String[] scan = AndroidPdfPageOcr.extractText(fd, 2);
+                    check("ok".equals(scan[0]) && scan[1].trim().isEmpty(), "scan_has_unexpected_text_layer");
+                    assertText(AndroidPdfPageOcr.extractText(fd, 3),
+                            "SELECTABLE FOOTER", "84019", "LANTERN INVENTORY");
+                    check("invalid_page".equals(AndroidPdfPageOcr.extractText(fd, 4)[0]),
+                            "invalid_native_text_page");
+                } else {
+                    check("unavailable".equals(AndroidPdfPageOcr.extractText(fd, 1)[0]),
+                            "legacy_native_text_not_unavailable");
+                }
                 assertText(AndroidPdfPageOcr.recognize(fd, 2, 0),
                         "MAGNETIC COMPASS", "68214", "LANTERN INVENTORY");
                 assertText(AndroidPdfPageOcr.recognize(fd, 3, 0),

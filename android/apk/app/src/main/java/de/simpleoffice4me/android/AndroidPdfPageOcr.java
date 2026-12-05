@@ -4,6 +4,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Looper;
@@ -59,12 +60,42 @@ public final class AndroidPdfPageOcr {
         }
     }
 
+    /** Read the selectable text, never automatically rasterize or run OCR. */
+    public static String[] extractText(int sourceFd, int page) {
+        if (sourceFd < 0 || !PdfOcrRaster.validRequest(page, 0)
+                || Looper.myLooper() == Looper.getMainLooper()) return result("failed", "");
+        if (Build.VERSION.SDK_INT < 35) return result("unavailable", "");
+        if (!SLOT.tryAcquire()) return result("busy", "");
+        try {
+            Context context = ((AndroidPlatform) Python.getPlatform()).getApplication();
+            return exchange(context, sourceFd, page, 0, PdfOcrRaster.EXTRACT_TEXT, PdfTextFrame::read);
+        } catch (SocketTimeoutException expired) {
+            return result("timeout", "");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return result("timeout", "");
+        } catch (IOException | RemoteException | RuntimeException failed) {
+            return result("failed", "");
+        } finally {
+            SLOT.release();
+        }
+    }
+
     private static String[] result(String status, String text) {
         return new String[]{status, text};
     }
 
     static PdfOcrRaster render(Context context, int sourceFd, int page, int rotation)
             throws IOException, InterruptedException, RemoteException {
+        return exchange(context, sourceFd, page, rotation, PdfOcrRaster.RENDER, PdfOcrRaster::read);
+    }
+
+    private interface PipeReader<T> {
+        T read(InputStream source) throws IOException;
+    }
+
+    private static <T> T exchange(Context context, int sourceFd, int page, int rotation,
+            int operation, PipeReader<T> reader) throws IOException, InterruptedException, RemoteException {
         if (sourceFd < 0 || !PdfOcrRaster.validRequest(page, rotation)
                 || Looper.myLooper() == Looper.getMainLooper()) throw new IOException("Invalid PDF render request");
         long deadline = SystemClock.elapsedRealtime() + CONNECT_AND_RENDER_TIMEOUT_MILLIS;
@@ -86,7 +117,7 @@ public final class AndroidPdfPageOcr {
                 ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
                 try (ParcelFileDescriptor receiver = pipe[0]) {
                     try (ParcelFileDescriptor sender = pipe[1]) {
-                        Message request = Message.obtain(null, PdfOcrRaster.RENDER, page, rotation);
+                        Message request = Message.obtain(null, operation, page, rotation);
                         Bundle data = new Bundle();
                         data.putParcelable(PdfOcrRaster.SOURCE, source);
                         data.putParcelable(PdfOcrRaster.SINK, sender);
@@ -94,7 +125,7 @@ public final class AndroidPdfPageOcr {
                         // Messenger is asynchronous. Its message carries only descriptor handles.
                         new Messenger(service).send(request);
                     } // Keep no local copy of the write end: errors and service death must reach EOF.
-                    return PdfOcrRaster.read(new BufferedInputStream(
+                    return reader.read(new BufferedInputStream(
                             new DeadlinePipe(receiver.getFileDescriptor(), deadline), 8192));
                 }
             }

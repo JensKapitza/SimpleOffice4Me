@@ -25,6 +25,7 @@ class EmbeddedAndroidReaderTests(unittest.TestCase):
         self.recognizer = self.start_patch(
             android_pdf_ocr, "_recognizer", return_value=("ok", "Selected page\nSelected page"),
         )
+        self.start_patch(android_pdf_ocr, "_text_extractor", None)
         self.desktop = self.start_patch(reader_routes, "recognize_pdf_page")
         self.images = self.start_patch(reader_routes, "pdf_page_has_images")
 
@@ -65,6 +66,52 @@ class EmbeddedAndroidReaderTests(unittest.TestCase):
         self.assert_error("pdf_extractor_unavailable", 503, allow_ocr=False)
         self.recognizer.assert_not_called()
         self.python.assert_not_called()
+
+    def test_native_text_uses_live_descriptor_and_never_ocr_in_text_mode(self):
+        import os
+
+        original = self.source.read_bytes()
+
+        def extract(fd, page):
+            self.assertEqual(2, page)
+            self.assertEqual(original, os.read(fd, len(original)))
+            return ("ok", "Selected page")
+
+        android_pdf_ocr.register_text_extractor(extract)
+        self.assertEqual("Selected page\n", self.read(allow_ocr=False))
+        self.recognizer.assert_not_called()
+        self.python.assert_not_called()
+
+    def test_native_text_and_explicit_ocr_are_combined(self):
+        android_pdf_ocr.register_text_extractor(lambda *_: ("ok", "Selected page"))
+        self.recognizer.return_value = ("ok", "Selected page\nScanned line")
+        self.assertEqual("Selected page\nScanned line", self.read())
+        self.recognizer.assert_called_once()
+
+    def test_empty_native_text_is_not_ocr_without_explicit_request(self):
+        android_pdf_ocr.register_text_extractor(lambda *_: ("ok", ""))
+        self.assertEqual("", self.read(allow_ocr=False))
+        self.recognizer.assert_not_called()
+        self.assertTrue(self.read())
+
+    def test_native_text_errors_do_not_start_ocr(self):
+        for native_status, code, http in (
+            ("timeout", "read_aloud_timeout", 503),
+            ("busy", "read_aloud_timeout", 503),
+            ("invalid_page", "invalid_page", 404),
+            ("too_much_text", "too_much_text", 413),
+            ("failed", "pdf_text_unavailable", 422),
+        ):
+            with self.subTest(status=native_status):
+                android_pdf_ocr.register_text_extractor(lambda *_: (native_status, ""))
+                self.assert_error(code, http)
+        self.recognizer.assert_not_called()
+
+    def test_older_android_keeps_explicit_ocr_fallback(self):
+        android_pdf_ocr.register_text_extractor(lambda *_: ("unavailable", ""))
+        self.assert_error("pdf_extractor_unavailable", 503, allow_ocr=False)
+        self.assertTrue(self.read())
+        self.recognizer.assert_called_once()
 
     def test_native_failure_is_not_swallowed(self):
         self.recognizer.return_value = ("timeout", "")

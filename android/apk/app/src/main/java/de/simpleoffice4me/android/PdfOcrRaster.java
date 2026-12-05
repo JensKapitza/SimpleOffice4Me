@@ -8,6 +8,7 @@ import java.io.InputStream;
 /** Small bounded gray8 pipe protocol; no document data travels in Binder messages. */
 final class PdfOcrRaster {
     static final int RENDER = 1;
+    static final int EXTRACT_TEXT = 2;
     static final String SOURCE = "source";
     static final String SINK = "sink";
     static final long MAX_PDF_BYTES = 64L * 1024 * 1024;

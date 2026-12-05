@@ -1,10 +1,12 @@
 package de.simpleoffice4me.android;
 
+import android.annotation.TargetApi;
 import android.app.Service;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
 import android.graphics.pdf.PdfRenderer;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -61,16 +63,22 @@ public final class AndroidPdfOcrRenderService extends Service {
         watchdog.postDelayed(stopStalledWork, RENDER_TIMEOUT);
         try (DataOutputStream stream = new DataOutputStream(new BufferedOutputStream(
                 new ParcelFileDescriptor.AutoCloseOutputStream(sink)))) {
-            if (message.what != PdfOcrRaster.RENDER || source == null
+            boolean textOnly = message.what == PdfOcrRaster.EXTRACT_TEXT;
+            if ((!textOnly && message.what != PdfOcrRaster.RENDER) || source == null
                     || !PdfOcrRaster.validRequest(message.arg1, message.arg2)) return true;
+            if (textOnly && (Build.VERSION.SDK_INT < 35 || message.arg2 != 0)) return true;
             long size = source.getStatSize();
             if (size < 1 || size > PdfOcrRaster.MAX_PDF_BYTES) return true;
             PdfRenderer renderer = new PdfRenderer(source);
             source = null; // PdfRenderer now owns the received descriptor.
             try (PdfRenderer owned = renderer) {
-                if (message.arg1 > owned.getPageCount()) return true;
+                if (message.arg1 > owned.getPageCount()) {
+                    if (textOnly) PdfTextFrame.write(stream, PdfTextFrame.INVALID_PAGE, "");
+                    return true;
+                }
                 try (PdfRenderer.Page page = owned.openPage(message.arg1 - 1)) {
-                    writePage(page, message.arg2, stream);
+                    if (textOnly) NativeText.write(page, stream);
+                    else writePage(page, message.arg2, stream);
                 }
             }
         } catch (IOException | RuntimeException ignored) {
@@ -80,6 +88,26 @@ public final class AndroidPdfOcrRenderService extends Service {
             watchdog.removeCallbacks(stopStalledWork);
         }
         return true;
+    }
+
+    // Keep references to API 35 text classes out of the legacy renderer path.
+    @TargetApi(35)
+    private static final class NativeText {
+        static void write(PdfRenderer.Page page, DataOutputStream stream) throws IOException {
+            StringBuilder text = new StringBuilder();
+            for (android.graphics.pdf.content.PdfPageTextContent block : page.getTextContents()) {
+                String value = block.getText();
+                if (value.isEmpty()) continue;
+                int separator = text.length() != 0 && text.charAt(text.length() - 1) != '\n' ? 1 : 0;
+                if (value.length() > PdfTextFrame.MAX_BYTES - text.length() - separator) {
+                    PdfTextFrame.write(stream, PdfTextFrame.TOO_LARGE, "");
+                    return;
+                }
+                if (separator != 0) text.append('\n');
+                text.append(value);
+            }
+            PdfTextFrame.write(stream, PdfTextFrame.OK, text.toString());
+        }
     }
 
     private static void writePage(PdfRenderer.Page page, int rotation, DataOutputStream stream) throws IOException {

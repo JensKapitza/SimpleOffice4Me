@@ -446,10 +446,15 @@ def _speech_pdf_page(
         text = (pdf_page_text(source, page, embedded_android=True) if embedded_android
                 else pdf_page_text(source, page))
     except ReadAloudError as exc:
-        if not (embedded_android and allow_ocr and exc.code == "pdf_extractor_unavailable"):
+        if not (embedded_android and exc.code == "pdf_extractor_unavailable"):
             raise
-        # Explicit OCR can use the isolated native renderer even without a text extractor.
-        return android_pdf_ocr.recognize(source, page, clockwise=clockwise)
+        try:
+            text = android_pdf_ocr.extract_text(source, page)
+        except ReadAloudError as native_error:
+            if not (allow_ocr and native_error.code == "pdf_extractor_unavailable"):
+                raise
+            # Older Android releases can still perform explicitly requested OCR.
+            return android_pdf_ocr.recognize(source, page, clockwise=clockwise)
     if not allow_ocr:
         return text
     if not native and text.strip() and not pdf_page_has_images(source, page):
