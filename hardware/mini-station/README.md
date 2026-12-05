@@ -137,7 +137,11 @@ GitHub nutzt ein getrenntes, passwortloses Seed ohne Nutzerkonten und
 startet eine vergängliche Kopie ohne Netzwerkkarte in QEMUs UEFI-VM.
 Die Freigabe des Downloads verlangt einen tatsächlichen Gaststart,
 den lokalen Bereitschaftsbericht und einen geschlossenen Port 9090
-bei installiertem Cockpit. Ein physischer PC-Boot ist damit nicht geprüft.
+bei installiertem Cockpit. Nur in der vergänglichen Kopie wird Cockpit
+danach kurz gestartet: Der HTTPS-Status wird am Gast-Loopback mit einem
+einmaligen, ausdrücklich vertrauten Testzertifikat geprüft. Danach sind Socket
+und Port wieder geschlossen. Kein Benutzerkonto, Cockpit-Login oder physischer
+PC-Boot wird damit geprüft.
 [Debian Cloud Images](https://wiki.debian.org/Cloud).
 
 ## Cockpit für die Systemverwaltung
