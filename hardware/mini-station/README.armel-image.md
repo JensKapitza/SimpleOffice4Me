@@ -4,7 +4,9 @@ Dieses Abbild ist für den ursprünglichen Zero, Zero W und Zero WH
 (ARMv6, Debian `armel`). Der **Zero 2 W** braucht das separate ARM64-Abbild.
 
 - Inhalt: Debian, SimpleOffice Mini-Station, Cockpit, WLAN-Werkzeuge
-  und USB-WLAN-Firmware sowie Kamera- und Audio-Werkzeuge.
+  und USB-WLAN-Firmware sowie Kamera- und Audio-Werkzeuge. Für
+  GPIO-Taster liegen `gpioinfo` und die libgpiod-v2-Bindings für
+  `/usr/bin/python3` bei. Das Abbild startet keinen Klingeldienst.
 - Im Emulator geprüft: Debian startet aus der SD-Datei; Stations-
   und Netzwerkdienste starten. Nicht geprüft: Pi-Startfirmware auf
   echter Hardware, konkreter WLAN-Stick, Funk, echte Kamera und Ton.

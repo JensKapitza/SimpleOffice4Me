@@ -129,5 +129,6 @@ require_marker 'Started NetworkManager[.]service([.]|$)' 'NetworkManager started
 require_marker 'Reached target multi-user[.]target([.]|$)' 'Debian reached the multi-user target'
 if [[ -n "$seed" ]]; then
   require_marker '^simpleoffice_armel_cidata_public_key_login=pass$' 'SSH public-key login over guest loopback'
+  require_marker '^simpleoffice_armel_gpio_v2_import=pass$' 'libgpiod v2 via Debian system Python as an unprivileged user'
 fi
 printf 'trixie_armel_sd_system_boot=pass; medium=emulated_sd; debian_systemd=yes; native_dtb_unchanged=yes; gpu_loader_tested=no; hardware_tested=no\n'

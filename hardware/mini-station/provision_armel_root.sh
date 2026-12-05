@@ -23,7 +23,7 @@ apt-get install -y --no-install-recommends \
   python3 micropython iproute2 iw wpasupplicant network-manager \
   firmware-brcm80211 firmware-realtek firmware-atheros firmware-ath9k-htc firmware-mediatek \
   gstreamer1.0-tools gstreamer1.0-libcamera gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-  libcamera-tools libcamera-ipa v4l-utils alsa-utils \
+  libcamera-tools libcamera-ipa v4l-utils alsa-utils gpiod python3-libgpiod \
   cockpit openssh-server cloud-init sudo ca-certificates dosfstools e2fsprogs
 
 # Use the packaged Debian firmware hook so future kernel updates retain the same root.

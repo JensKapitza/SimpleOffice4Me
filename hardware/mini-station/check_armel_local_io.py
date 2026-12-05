@@ -21,6 +21,14 @@ def main():
     run("/usr/sbin/wpa_supplicant", "-v", expected=(b"wpa_supplicant",))
     # Neither tool starts a service or attempts to associate to an access point.
     print("trixie_armel_usb_wlan_userspace=pass; radio=not_exercised", flush=True)
+    # Check the system CPython v2 API used by door_gpio.py. No /dev/gpiochip
+    # access and no service enablement are required to build the image.
+    run("/usr/bin/gpioinfo", "--version", expected=(b"libgpiod",))
+    run("/usr/bin/python3", "-I", "-B", "-c",
+        "import gpiod; from gpiod.line import Bias, Direction; "
+        "assert callable(gpiod.request_lines); "
+        "gpiod.LineSettings(direction=Direction.INPUT, bias=Bias.PULL_UP, active_low=True)")
+    print("trixie_armel_gpio_userspace=pass; api=libgpiod_v2; physical_gpio=not_exercised", flush=True)
     run("/usr/bin/gst-inspect-1.0", "libcamerasrc", expected=(b"libcamerasrc",))
     run("/usr/bin/gst-inspect-1.0", "v4l2src", expected=(b"v4l2src",))
     jpg = run(

@@ -38,4 +38,10 @@ if rejected="$(LC_ALL=C ssh "${opts[@]}" -i /run/simpleoffice-test-rejected so4m
   exit 1
 fi
 [[ "$rejected" == *'Permission denied (publickey).'* ]]
+if [[ "${1:-zero}" == zero ]]; then
+  stage=gpio_userspace
+  runuser -u nobody -- /usr/bin/gpioinfo --version | grep -F 'libgpiod' >/dev/null
+  runuser -u nobody -- /usr/bin/python3 -I -B -c     'import gpiod; from gpiod.line import Bias, Direction; assert callable(gpiod.request_lines); gpiod.LineSettings(direction=Direction.INPUT, bias=Bias.PULL_UP, active_low=True)'
+  printf '\nsimpleoffice_armel_gpio_v2_import=pass\n' >"$serial"
+fi
 printf '\n%s=pass\n' "$marker" >"$serial"
