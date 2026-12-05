@@ -13,8 +13,10 @@
       <dd>{{ 'Debian 13 build candidate:' if en else 'Debian-13-Buildkandidat:' }} <code>trixie-arm64</code></dd>
       <dt>Pi 5</dt>
       <dd>{{ 'Debian 14 preview, not for production:' if en else 'Debian-14-Vorschau, nicht für den Produktiveinsatz:' }} <code>forky-arm64-preview</code></dd>
-      <dt>{{ 'Original Pi Zero / Zero W / Pi 1' if en else 'Ursprünglicher Pi Zero / Zero W / Pi 1' }}</dt>
-      <dd>{{ 'No tested image in this setup. Do not select either ARM64 build.' if en else 'Hier gibt es kein geprüftes Image. Wähle keinen der beiden ARM64-Builds.' }}</dd>
+      <dt>{{ 'Original Pi Zero / Zero W / Zero WH' if en else 'Ursprünglicher Pi Zero / Zero W / Zero WH' }}</dt>
+      <dd>{{ 'Debian 13 ARMv6 SD test image:' if en else 'Debian-13-ARMv6-SD-Testabbild:' }} <code>trixie-armel-zero</code></dd>
+      <dt>Pi 1 Model B / B+</dt>
+      <dd>{{ 'No SD image has been verified for Pi 1. Do not use the Zero or ARM64 image.' if en else 'Für Pi 1 ist kein SD-Abbild geprüft. Verwende weder das Zero- noch ein ARM64-Abbild.' }}</dd>
       <dt>x64 PC / VM</dt>
       <dd>{{ 'Debian 13 UEFI test image:' if en else 'Debian-13-UEFI-Testimage:' }} <code>trixie-amd64-test</code></dd>
     </dl>
@@ -29,7 +31,8 @@
       <option value="trixie">Pi Zero 2 W / Pi 3 B / B+</option>
       <option value="forky">Pi 5</option>
       <option value="amd64">x64 PC / VM (UEFI)</option>
-      <option value="legacy">Pi Zero / Zero W / Pi 1 B</option>
+      <option value="armel-zero">Pi Zero / Zero W / Zero WH</option>
+      <option value="legacy">Pi 1 Model B / B+</option>
       <option value="pico-rp2040">Pico / Pico W (RP2040)</option>
       <option value="pico-rp2350">Pico 2 / Pico 2 W (RP2350)</option>
       <option value="xiao-esp32s3">Seeed XIAO ESP32S3 / Plus</option>
@@ -41,11 +44,15 @@
     <template data-board-profile="trixie">{{ 'Debian 13 ARM64 SD image test build. Not physically boot-tested.' if en else 'Debian-13-ARM64-SD-Testabbild. Start auf echtem Gerät noch nicht geprüft.' }}</template>
     <template data-board-profile="forky">{{ 'Debian 14 ARM64 SD image preview. Not for production use.' if en else 'Debian-14-ARM64-SD-Vorschau. Nicht für den Produktiveinsatz.' }}</template>
     <template data-board-profile="amd64">{{ 'Use trixie-amd64-test in a UEFI VM. It is not a Raspberry Pi image or a live USB installer.' if en else 'Verwende trixie-amd64-test in einer UEFI-VM. Das ist kein Raspberry-Pi-Abbild und kein Live-USB-Installer.' }}</template>
-    <template data-board-profile="legacy">{{ 'Debian 13 armel and MicroPython verified in an emulator. No SD image here; do not use either ARM64 build.' if en else 'Debian 13 armel und MicroPython im Emulator geprüft. Kein SD-Abbild hier; keines der beiden ARM64-Abbilder verwenden.' }}</template>
+    <template data-board-profile="armel-zero">{{ 'Use trixie-armel-zero for the original Zero, Zero W or WH. The SD boot was tested in an emulator, not on physical hardware. Use the ARM64 image for Zero 2 W.' if en else 'Verwende trixie-armel-zero für den ursprünglichen Zero, Zero W oder WH. Der SD-Start wurde im Emulator geprüft, nicht auf echter Hardware. Der Zero 2 W braucht das ARM64-Abbild.' }}</template>
+    <template data-board-profile="legacy">{{ 'No verified SD image for Pi 1. Do not flash the Zero image or either ARM64 image.' if en else 'Kein geprüftes SD-Abbild für Pi 1. Flashe weder das Zero-Abbild noch eines der ARM64-Abbilder.' }}</template>
     <template data-board-profile="pico-rp2040">{{ 'Needs a matching RP2040 UF2; distinguish Pico from Pico W. No SimpleOffice firmware package in this setup.' if en else 'Benötigt eine passende RP2040-UF2. Pico und Pico W unterscheiden. Kein SimpleOffice-Firmwarepaket in dieser Einrichtung.' }}</template>
     <template data-board-profile="pico-rp2350">{{ 'Needs a matching RP2350 UF2; distinguish Pico 2 from Pico 2 W. Do not use an RP2040 package.' if en else 'Benötigt eine passende RP2350-UF2. Pico 2 und Pico 2 W unterscheiden. Kein RP2040-Paket verwenden.' }}</template>
     <template data-board-profile="xiao-esp32s3">{{ 'Upstream MicroPython lists this board, but no verified SimpleOffice package is available here.' if en else 'MicroPython führt dieses Board. Hier steht dafür noch kein geprüftes SimpleOffice-Paket bereit.' }}</template>
     <template data-board-profile="xiao-esp32s3-sense">{{ 'Check the Sense camera label separately: OV2640, OV3660 or OV5640. SimpleOffice camera support and firmware are not verified. Do not replace a working setup.' if en else 'Das Sense-Kameramodul separat prüfen: OV2640, OV3660 oder OV5640. Kameraunterstützung und Firmware für SimpleOffice sind nicht geprüft. Eine funktionierende Einrichtung nicht überschreiben.' }}</template>
+    {% for board, artifact in [('armel-zero', 'trixie-armel-zero-sd-test'), ('amd64', 'mini-station-trixie-amd64-test'), ('trixie', 'mini-station-trixie-arm64'), ('forky', 'mini-station-forky-arm64-preview')] %}
+    <p class="small mt-2 mb-0" data-board-reference="{{ board }}" hidden><a href="https://github.com/JensKapitza/SimpleOffice4Me/actions/workflows/pi-ministation-image.yml" rel="noreferrer">{{ 'Open GitHub builds' if en else 'GitHub-Builds öffnen' }}</a>{{ ' and look for the artifact ' if en else ' und nach dem Artefakt suchen: ' }}<code>{{ artifact }}</code>. {{ 'Test artifacts expire.' if en else 'Testartefakte sind zeitlich begrenzt.' }}</p>
+    {% endfor %}
     <p class="small mt-2 mb-0" data-board-reference="xiao-esp32s3" hidden><a href="https://micropython.org/download/SEEED_XIAO_ESP32S3/" rel="noreferrer">{{ 'Official MicroPython board reference (not a SimpleOffice package)' if en else 'Offizielle MicroPython-Boardseite (kein SimpleOffice-Paket)' }}</a></p>
     <p class="small mt-2 mb-0" data-board-reference="xiao-esp32s3-sense" hidden><a href="https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/" rel="noreferrer">{{ 'Seeed hardware and camera identification' if en else 'Seeed: Board und Kameramodul identifizieren' }}</a></p>
     <template data-board-profile="esp32">{{ 'Check the exact ESP32 chip and board first. These variants need different firmware; the setup provides no generic image.' if en else 'Prüfe zuerst den genauen ESP32-Chip und die Platine. Die Varianten brauchen unterschiedliche Firmware; hier gibt es kein allgemeines Abbild.' }}</template>

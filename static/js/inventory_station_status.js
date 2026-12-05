@@ -1,11 +1,12 @@
 (() => {
   "use strict";
   const targets = new Map([
+    ["trixie-armel-zero", ["Raspberry Pi Zero", "Raspberry Pi Zero W"]],
     ["trixie-arm64", ["Raspberry Pi Zero 2 W", "Raspberry Pi 3 Model B", "Raspberry Pi 3 Model B Plus"]],
     ["forky-arm64-preview", ["Raspberry Pi 5 Model B"]],
     ["trixie-amd64-test", ["x64 PC/VM"]],
   ]);
-  const boards = ["Raspberry Pi Zero", "Raspberry Pi Zero W", "Raspberry Pi Model B",
+  const boards = ["Raspberry Pi Model B",
     "Raspberry Pi Model B Plus", ...Array.from(targets.values()).flat(), "unverified"];
   const baseKeys = ["arch", "hardware", "image_model_match", "image_profile", "local_store",
     "network_join", "setup_plan", "state"];
@@ -28,7 +29,9 @@
     const list = targets.get(report.image_profile);
     const match = !list || report.hardware === "unverified" ? "unknown"
       : list.includes(report.hardware) ? "target" : "different";
-    if (report.image_model_match !== match) throw new Error("invalid report");
+    if (report.image_model_match !== match
+        || (match === "target" && report.image_profile === "trixie-armel-zero" && report.arch !== "armv6l"))
+      throw new Error("invalid report");
     return {board: report.hardware, image: report.image_profile, match, plan: report.setup_plan};
   };
 

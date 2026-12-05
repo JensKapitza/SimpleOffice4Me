@@ -60,3 +60,12 @@ test("network viewer rejects non-redacted, wrong-format and contradictory snapsh
   ]) assert.throws(() => readNetwork(data), /invalid report/);
   assert.throws(() => projectNetwork(" ".repeat(4097)), /invalid report/);
 });
+
+test("ARMv6 SD reports distinguish original Zero, Pi 1 and Zero 2 W", () => {
+  const zero = {...base, hardware: "Raspberry Pi Zero W", image_profile: "trixie-armel-zero", arch: "armv6l"};
+  assert.deepEqual(view(zero), {board: "Raspberry Pi Zero W", image: "trixie-armel-zero", match: "target", plan: "not_provided"});
+  assert.throws(() => view({...zero, arch: "aarch64"}), /invalid report/);
+  assert.throws(() => view({...zero, hardware: "Raspberry Pi Zero 2 W"}), /invalid report/);
+  assert.deepEqual(view({...zero, hardware: "Raspberry Pi Model B", image_model_match: "different"}),
+    {board: "Raspberry Pi Model B", image: "trixie-armel-zero", match: "different", plan: "not_provided"});
+});
