@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import ssl
 import tempfile
 import unittest
@@ -18,6 +19,7 @@ from app.fritzbox_contacts import (
     _is_local_host,
     _NoRedirectHandler,
     FritzBoxClient,
+    FritzBoxError,
     _safe_base_url,
     discover,
     contact_entry_xml,
@@ -38,6 +40,52 @@ class FritzBoxContactTests(unittest.TestCase):
             _safe_base_url("https://user:secret@fritz.box:49443")
         with self.assertRaises(ValueError):
             _safe_base_url("https://fritz.box:49443/path")
+
+    def test_base_authority_rejects_empty_userinfo(self):
+        for url in (
+            "https://@router.example:10443",
+            "https://:@router.example:10443",
+            "https://user@router.example:10443",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                _safe_base_url(url)
+
+    def test_request_authority_rejected_before_dns(self):
+        client = object.__new__(FritzBoxClient)
+        for base, url in (
+            ("https://router.example:10443", "https://@router.example:10443/tr64desc.xml"),
+            ("https://router.example:10443", "https://user:secret@router.example:10443/tr64desc.xml"),
+            ("https://router.example", "https://router.example:0/tr64desc.xml"),
+            ("https://router.example", "https://router.example:65536/tr64desc.xml"),
+            ("https://router.example:10443", "https://router.example:443/tr64desc.xml"),
+            ("https://router.example:10443", "https://other.example:10443/tr64desc.xml"),
+        ):
+            client.base_url = base
+            with self.subTest(url=url), patch(
+                "app.fritzbox_contacts.socket.getaddrinfo", side_effect=AssertionError("unexpected DNS")
+            ) as dns, patch("app.fritzbox_contacts.urllib.request.build_opener") as opener:
+                with self.assertRaises(FritzBoxError):
+                    client._read(url)
+                dns.assert_not_called()
+                opener.assert_not_called()
+
+    def test_valid_authorities(self):
+        for url in (
+            "https://router.example:10443",
+            "https://router.example",
+            "https://[fd00::1]:10443",
+            "http://fritz.box:49000",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(_safe_base_url(url), url)
+        client = object.__new__(FritzBoxClient)
+        client.base_url = "https://router.example"
+        with patch(
+            "app.fritzbox_contacts.socket.getaddrinfo", side_effect=RuntimeError("DNS reached")
+        ) as dns:
+            with self.assertRaisesRegex(RuntimeError, "DNS reached"):
+                client._read("https://router.example:443/tr64desc.xml")
+            dns.assert_called_once_with("router.example", 443, type=socket.SOCK_STREAM)
 
     def test_https_custom_nat_port_is_pinned_to_the_resolved_router(self):
         client = object.__new__(FritzBoxClient)

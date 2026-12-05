@@ -20,7 +20,10 @@ the server process (or its container).
 ## HTTPS port translation
 
 An explicitly configured HTTPS port is supported, including nonstandard ports
-used by port translation. If a translation is used, every NAT layer must have
+used by port translation. Ports must be between 1 and 65535; URLs must not
+contain user information, even empty user information. Requests are checked
+against the configured scheme, hostname and effective port before DNS resolution.
+If a translation is used, every NAT layer must have
 a route/forward to the next layer and the certificate must be valid for the
 hostname entered in SimpleOffice. Plain HTTP remains restricted to private
 addresses and the standard local TR-064 ports.

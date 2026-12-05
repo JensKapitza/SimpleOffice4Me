@@ -97,20 +97,30 @@ def _is_local_host(hostname: str) -> bool:
     return address in ipaddress.ip_network("fc00::/7")
 
 
+def _router_endpoint(parsed: urllib.parse.SplitResult) -> tuple[str, str, int]:
+    if (
+        parsed.scheme not in {"http", "https"} or not parsed.hostname or "%" in parsed.hostname
+        or parsed.username is not None or parsed.password is not None
+    ):
+        raise ValueError("FRITZ!Box-Adresse muss HTTP/HTTPS ohne Zugangsdaten verwenden")
+    port = parsed.port
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
+    if not 1 <= port <= 65535:
+        raise ValueError("ungültiger FRITZ!Box-Port")
+    return parsed.scheme, parsed.hostname, port
+
+
 def _safe_base_url(value: str) -> str:
     raw = value.strip().rstrip("/")
     parsed = urllib.parse.urlsplit(raw)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or "%" in parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("FRITZ!Box-Adresse muss HTTP/HTTPS ohne Zugangsdaten verwenden")
-    if parsed.scheme == "http" and not _is_local_host(parsed.hostname):
+    _, hostname, effective_port = _router_endpoint(parsed)
+    if parsed.scheme == "http" and not _is_local_host(hostname):
         raise ValueError("Unverschlüsseltes TR-064 ist nur für fritz.box oder lokale/private IP-Adressen erlaubt")
     if parsed.query or parsed.fragment:
         raise ValueError("FRITZ!Box-Adresse darf keine Query oder Fragment enthalten")
     if parsed.path not in {"", "/"}:
         raise ValueError("FRITZ!Box-Adresse bitte nur als Basis-URL angeben")
-    if parsed.port is not None and not 1 <= parsed.port <= 65535:
-        raise ValueError("ungültiger FRITZ!Box-Port")
-    effective_port = parsed.port or (443 if parsed.scheme == "https" else 80)
     if effective_port not in ALLOWED_ROUTER_PORTS and parsed.scheme != "https":
         raise ValueError(
             "Benutzerdefinierte FRITZ!Box-Ports sind nur mit HTTPS und gültigem Zertifikat erlaubt"
@@ -279,12 +289,15 @@ class FritzBoxClient:
 
     def _read(self, request_or_url: urllib.request.Request | str) -> bytes:
         url = request_or_url.full_url if isinstance(request_or_url, urllib.request.Request) else str(request_or_url)
-        parsed = urllib.parse.urlsplit(url)
-        base = urllib.parse.urlsplit(self.base_url)
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        base_port = base.port or (443 if base.scheme == "https" else 80)
-        if parsed.scheme != base.scheme or parsed.hostname != base.hostname or port != base_port:
+        try:
+            parsed = urllib.parse.urlsplit(url)
+            endpoint = _router_endpoint(parsed)
+            base_endpoint = _router_endpoint(urllib.parse.urlsplit(self.base_url))
+        except ValueError as exc:
+            raise FritzBoxError("Ungültige FRITZ!Box-Zieladresse") from exc
+        if endpoint != base_endpoint:
             raise FritzBoxError("FRITZ!Box-Zieladresse muss der freigegebenen Basisadresse entsprechen")
+        _, _, port = endpoint
         try:
             rows = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
         except OSError as exc:
