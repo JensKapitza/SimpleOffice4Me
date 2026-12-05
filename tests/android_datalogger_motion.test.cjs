@@ -52,6 +52,7 @@ function fixture() {
   const requests = [];
   let immediate = true;
   let saveStatus = 204;
+  let slowChannelBody = false;
   const window = node({
     setTimeout(callback, ms) { const key = ++timerId; timers.set(key, [callback, now + ms]); return key; },
     clearTimeout(key) { timers.delete(key); },
@@ -68,7 +69,12 @@ function fixture() {
     fetch: async (url, options) => {
       sent.push({url, fields: Object.fromEntries(options.body)});
       return url.endsWith('/channel')
-        ? {status: 201, json: async () => ({channel_id: id, name: 'Umgebungslicht', unit: 'lx'})}
+        ? {status: 201, json: async () => {
+          if (slowChannelBody) await new Promise((resolve, reject) => {
+            options.signal.addEventListener('abort', () => reject(new Error('aborted')), {once: true});
+          });
+          return {channel_id: id, name: 'Umgebungslicht', unit: 'lx'};
+        }}
         : {status: saveStatus};
     },
   });
@@ -84,6 +90,7 @@ function fixture() {
     },
     delayReading() { immediate = false; },
     failWrites() { saveStatus = 403; },
+    stallChannelBody() { slowChannelBody = true; },
   };
 }
 
@@ -187,4 +194,37 @@ test('cached on-change state neither saves fake samples nor stops an otherwise a
   await f.advance(60000);
   assert.equal(f.requests.length, attempts, 'a real timeout still stops the series');
   assert.match(f.element('[data-motion-series-status]').textContent, /Gestoppt/);
+});
+
+test('slow channel response body times out without retry or loss of the measurement preview', async () => {
+  const f = fixture();
+  f.button.fire('click');
+  f.stallChannelBody();
+  const create = f.element('[data-motion-create]');
+  const request = create.fire('click');
+  await f.drain();
+  assert.equal(create.disabled, true);
+  await f.advance(8999);
+  assert.equal(create.disabled, true);
+  await f.advance(1);
+  assert.equal(create.disabled, false);
+  await request;
+  assert.equal(f.channel.value, '');
+  assert.equal(f.fields.value.value, '13.5');
+  assert.match(f.element('[data-motion-series-status]').textContent, /nicht bestätigt/);
+  assert.equal(f.sent.length, 1);
+});
+
+test('leaving the page aborts a pending channel body and discards the old preview', async () => {
+  const f = fixture();
+  f.button.fire('click');
+  f.stallChannelBody();
+  const request = f.element('[data-motion-create]').fire('click');
+  await f.drain();
+  f.document.hidden = true;
+  f.document.fire('visibilitychange');
+  await request;
+  assert.equal(f.channel.value, '');
+  assert.equal(f.fields.value.value, '');
+  assert.equal(f.sent.length, 1);
 });

@@ -141,14 +141,16 @@
     requestReading(selected);
   });
 
-  async function submitFields(url, fields, controller) {
+  async function submitFields(url, fields, controller, expectedStatus) {
     const timer = window.setTimeout(() => controller.abort(), 9000);
     try {
-      return await fetch(url, {
+      const response = await fetch(url, {
         method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal,
         headers: {'Accept': 'application/json'},
         body: new URLSearchParams({...fields, _csrf_token: csrf}),
       });
+      if (response.status !== expectedStatus) throw new Error('request not confirmed');
+      return expectedStatus === 201 ? await response.json() : undefined;
     } finally {
       window.clearTimeout(timer);
     }
@@ -162,9 +164,7 @@
     createInFlight = controller;
     updateControls();
     try {
-      const response = await submitFields(root.dataset.createChannelUrl, {kind, name: name.value}, controller);
-      if (response.status !== 201) throw new Error('channel unavailable');
-      const added = await response.json();
+      const added = await submitFields(root.dataset.createChannelUrl, {kind, name: name.value}, controller, 201);
       if (binding !== owner || selected !== kind || document.hidden) return;
       if (!isChannelId(added.channel_id) || added.unit !== definitions.get(kind).unit || typeof added.name !== 'string')
         throw new Error('invalid channel');
@@ -193,11 +193,10 @@
     const controller = new AbortController();
     run.write = writeInFlight = controller;
     try {
-      const response = await submitFields(form.action, {
+      await submitFields(form.action, {
         channel_id: run.channel, kind: run.kind, value: String(value),
         ...(capturedAt ? {captured_at_ms: String(capturedAt)} : {}),
-      }, run.write);
-      if (response.status !== 204) throw new Error('sample rejected');
+      }, run.write, 204);
       run.count += 1;
     } catch (_failed) {
       if (series === run) stopSeries('Gestoppt: Speichern nicht bestätigt. Prüfe den Messverlauf.');
