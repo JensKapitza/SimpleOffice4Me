@@ -38,7 +38,7 @@ class SftpReadRangeTests(unittest.TestCase):
             self.assertEqual(b'o', handle.read(0, 1))
             self.assertEqual(_fixture.paramiko.SFTP_OK, handle.write(3, b'x'))
         finally:
-            self.assertEqual(_fixture.paramiko.SFTP_OK, handle.close())
+            self.assertEqual(_fixture.paramiko.SFTP_OK, handle.commit())
         self.assertEqual(b'onex', (self.root / 'shared/notes.txt').read_bytes())
 
     def test_invalid_ranges_are_status_errors_without_poisoning_handle(self):

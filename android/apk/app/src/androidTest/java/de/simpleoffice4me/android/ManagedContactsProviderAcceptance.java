@@ -35,6 +35,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     private static final String SOURCE = "so4me-provider-acceptance";
     private static final String LOCAL_NAME = "Local Fixture Outside SimpleOffice";
 
+    private boolean sftpAcceptance;
+
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         if (arguments == null || !"yes".equals(arguments.getString("disposable"))
@@ -42,12 +44,19 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             finish(Activity.RESULT_CANCELED, report("Refused: fresh disposable Android emulator required"));
             return;
         }
+        sftpAcceptance = "yes".equals(arguments.getString("sftp"));
         start();
     }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (sftpAcceptance) {
+                AndroidSftpAcceptance.verify(this);
+                result.putString("simpleoffice_sftp_apk", "pass");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             verify(getTargetContext());
             result.putString("simpleoffice_contacts_provider", "pass");
             result.putString("simpleoffice_contacts_bulk_resume", "pass");
@@ -56,7 +65,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             result.putString("simpleoffice_calendar_provider", "pass");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
-            String stage = result.containsKey("simpleoffice_contacts_provider") ? "calendar" : "contacts";
+            String stage = sftpAcceptance ? "SFTP" : result.containsKey("simpleoffice_contacts_provider") ? "calendar" : "contacts";
             result.putAll(report("Android " + stage + " provider acceptance failed: " + describe(failure)));
             finish(Activity.RESULT_CANCELED, result);
         } finally {

@@ -6,8 +6,16 @@ set -euo pipefail
 apk=${1:?path to the debug APK required}
 test_apk=${2:?path to the instrumentation APK required}
 serial=${3:-}
+sftp_acceptance=${SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE:-0}
 test -f "$apk"
 test -f "$test_apk"
+if [[ "$sftp_acceptance" == 1 ]]; then
+  fixture="$(dirname -- "${BASH_SOURCE[0]}")/../tests/test_android_sftp_integration.py"
+  if ! cmp -s "$fixture" <(unzip -p "$test_apk" assets/test_android_sftp_integration.py 2>/dev/null); then
+    echo 'Instrumentation APK is missing the exact repository SFTP fixture.' >&2
+    exit 2
+  fi
+fi
 
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 adb_bin=""
@@ -22,14 +30,22 @@ if [[ -z "$serial" ]]; then
   fi
   test -n "${sdk:?Android SDK not installed}"
   image='system-images;android-30;google_apis;x86_64'
+  avd='simpleoffice-provider-acceptance'
   serial=emulator-5560
+  if [[ "$sftp_acceptance" == 1 ]]; then
+    # The API 30 ARM translator raised SIGILL before the bundled backend
+    # started. The real APK already runs its WebView/backend checks on API 35.
+    # Keep provider tests on API 30; don't change the app's minimum SDK.
+    image='system-images;android-35;google_apis;x86_64'
+    avd='simpleoffice-sftp-acceptance'
+    serial=emulator-5566
+  fi
   if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
     sudo chown "$(id -u):$(id -g)" /dev/kvm
   fi
   timeout 480 "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' "$image"
   test -x "$adb_bin" || { echo 'SDK platform-tools installed without usable adb' >&2; exit 2; }
   timeout 30 "$adb_bin" start-server
-  avd='simpleoffice-provider-acceptance'
   # The CLI and emulator may look at different homes on CI unless both are set.
   export ANDROID_USER_HOME
   ANDROID_USER_HOME="$(mktemp -d "${RUNNER_TEMP:?}/contacts-android.XXXXXX")"
@@ -43,7 +59,7 @@ if [[ -z "$serial" ]]; then
     exit 2
   fi
   emulator_log="$ANDROID_USER_HOME/emulator.log"
-  "$sdk/emulator/emulator" -avd "$avd" -port 5560 -no-window -no-audio -no-boot-anim \
+  "$sdk/emulator/emulator" -avd "$avd" -port "${serial#emulator-}" -no-window -no-audio -no-boot-anim \
     -no-snapshot -wipe-data -gpu swiftshader_indirect >"$emulator_log" 2>&1 &
   emulator_pid=$!
   trap 'status=$?; kill "$emulator_pid" 2>/dev/null || true; if ((status != 0)); then tail -n 60 "$emulator_log" >&2; fi' EXIT
@@ -69,15 +85,51 @@ done
 [[ "$booted" == true ]] || { echo 'Emulator did not complete Android boot' >&2; exit 2; }
 hardware="$(adb_for_test shell getprop ro.hardware | tr -d '\r')"
 [[ "$hardware" == ranchu || "$hardware" == goldfish ]] || { echo 'Not a disposable Android AVD' >&2; exit 2; }
+if [[ "$sftp_acceptance" == 1 && -n "${emulator_pid:-}" ]]; then
+  target="$(adb_for_test shell getprop ro.boot.qemu.avd_name | tr -d '\r')"
+  [[ "$target" == "$avd" ]] || { echo 'Not the newly created SFTP test AVD' >&2; exit 2; }
+fi
 abis="$(adb_for_test shell getprop ro.product.cpu.abilist | tr -d '\r')"
 [[ ",$abis," == *,arm64-v8a,* ]] || { echo 'Emulator does not support the APK ARM64 ABI' >&2; exit 2; }
 installed="$(adb_for_test shell pm list packages de.simpleoffice4me.android | tr -d '\r')"
 [[ -z "$installed" ]] || { echo 'Use a fresh AVD without SimpleOffice already installed' >&2; exit 2; }
 adb_for_test install "$apk"
 adb_for_test install -t "$test_apk"
-result="$(adb_for_test shell am instrument -w -r -e disposable yes \
-  de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance | tr -d '\r')"
+extra=()
+instrumentation_timeout=120
+if [[ "$sftp_acceptance" == 1 ]]; then
+  extra=(-e sftp yes)
+  instrumentation_timeout=240
+  adb_for_test shell input keyevent KEYCODE_WAKEUP
+  adb_for_test shell wm dismiss-keyguard
+fi
+instrumentation_status=0
+result="$(timeout "$instrumentation_timeout" "$adb_bin" -s "$serial" shell am instrument -w -r -e disposable yes "${extra[@]}" \
+  de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance | tr -d '\r')" || instrumentation_status=$?
 printf '%s\n' "$result"
+if [[ "$sftp_acceptance" == 1 ]]; then
+  if [[ "$instrumentation_status" == 0 ]] &&
+      grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_sftp_apk=pass' <<<"$result" &&
+      grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"; then
+    exit 0
+  fi
+  # The AVD is fresh and uses only synthetic data. Report test milestones and
+  # the crash buffer, not the general application/HTTP log or emulator state.
+  echo 'SFTP acceptance milestones:'
+  adb_for_test logcat -b main -d -s 'SftpApkAcceptance:I' '*:S' | tail -n 25 || true
+  echo 'App launcher milestones:'
+  adb_for_test logcat -b main -d -s 'SO4MEStartup:I' '*:S' |
+    grep -Eo '(launcher-created|python-ready|before-python-start|python-start-returned|http-ready|bootstrap-failed|open-navigation|navigation-created)$' |
+    tail -n 16 || true
+  echo 'Bundled backend startup milestones:'
+  adb_for_test logcat -b main -d -s 'python.stdout:I' '*:S' |
+    grep -Eo 'SO4ME_PY_START (python-entry|environment-ready|symbols-ready|rust-ready|flask-imported|routes-ready|backend-listening)\b' |
+    tail -n 12 || true
+  echo 'SFTP acceptance Android crash buffer:'
+  adb_for_test logcat -b crash -d -t 90 || true
+  exit 1
+fi
+[[ "$instrumentation_status" == 0 ]] || exit "$instrumentation_status"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_provider=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=pass' <<<"$result"
