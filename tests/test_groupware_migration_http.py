@@ -120,6 +120,46 @@ class GroupwareMigrationHttpTests(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         self.assertEqual([], TodoStore(app.config["DOCUMENT_ROOT"]).items("bob", list_id=foreign_list))
 
+    def test_migration_forms_require_an_explicit_owned_target(self):
+        root = app.config["DOCUMENT_ROOT"]
+        actor = "alice"
+        calendars = CalendarCollections(root)
+        owned_calendar = calendars.create("Migration Calendar", actor)["calendar_id"]
+        other_calendar = calendars.create("Private Calendar", "bob")["calendar_id"]
+        todos = TodoStore(root)
+        owned_list = todos.create_list({"name": "Migration Tasks"}, actor)["list_id"]
+        other_list = todos.create_list({"name": "Private Tasks"}, "bob")["list_id"]
+        for page_url, select_id, owner_id, other_id in (
+            ("/documents/calendar", "calendar-import-target", owned_calendar, other_calendar),
+            ("/documents/tasks", "task-import-list", owned_list, other_list),
+            ("/documents/tasks?view=kanban", "task-import-list", owned_list, other_list),
+        ):
+            with self.subTest(page=page_url):
+                page = self.client.get(page_url)
+                self.assertEqual(200, page.status_code)
+                dom = BeautifulSoup(page.data, "html.parser")
+                target = dom.find("select", id=select_id)
+                self.assertIsNotNone(target)
+                self.assertTrue(target.has_attr("required"))
+                options = target.find_all("option", recursive=False)
+                self.assertEqual("", options[0]["value"])
+                self.assertTrue(options[0].has_attr("selected"))
+                self.assertTrue(options[0].has_attr("disabled"))
+                self.assertEqual([options[0]], [option for option in options if option.has_attr("selected")])
+                self.assertIn(owner_id, [option["value"] for option in options[1:]])
+                self.assertNotIn(other_id, [option["value"] for option in options[1:]])
+        for endpoint in ("/documents/calendar/import", "/documents/calendar/import/preview"):
+            result = self.client.post(endpoint, data={
+                "calendar_id": "", "calendar_file": (io.BytesIO(VEVENT), "calendar.ics"),
+            }, content_type="multipart/form-data")
+            self.assertEqual(302, result.status_code)
+        self.assertEqual([], CalendarStore(root).events(actor))
+        result = self.client.post("/documents/tasks/import/vtodo", data={
+            "list_id": "", "mode": "import", "task_file": (io.BytesIO(VTODO), "tasks.ics"),
+        }, content_type="multipart/form-data")
+        self.assertEqual(302, result.status_code)
+        self.assertEqual([], todos.items(actor))
+
     def test_calendar_preview_validates_target_ownership_without_writing(self):
         collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
         target = collections.create("Migration calendar", "alice")
