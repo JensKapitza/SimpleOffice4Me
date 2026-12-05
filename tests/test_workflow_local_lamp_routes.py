@@ -151,6 +151,7 @@ class LocalLampRouteTests(PublicHttpTestCase):
         from bs4 import BeautifulSoup
         from app import workflow_local_lamp as lamp
         from app.v3_activity import ActivityStore
+        from app.v3_jobs import JobStore
 
         origin = datetime.fromisoformat("2026-10-25T00:59:30+00:00")
         after = datetime.fromisoformat("2026-10-25T01:01:31+00:00")
@@ -178,6 +179,15 @@ class LocalLampRouteTests(PublicHttpTestCase):
             self.assertRegex(row.text, r"Zeitfenster verpasst|Missed time window")
             self.assertEqual(120, (datetime.fromisoformat(second["datetime"]) -
                                    datetime.fromisoformat(first["datetime"])).total_seconds())
+            # A projected missed window is not a recorded worker completion.
+            self.assertIsNone(row.select_one("time[data-lamp-finished]"))
+            queue = JobStore(self.root)
+            job, = queue.recent_for_principal("owner", lamp.KIND, limit=12)
+            queue.fail(job.job_id, "lamp_window_missed", retryable=False, now=int(after.timestamp()))
+            completed = BeautifulSoup(self.client.get(INDEX).data, "html.parser")
+            finish_time = completed.select_one("#local-lamp-receipts time[data-lamp-finished]")
+            self.assertEqual("2026-10-25 02:01:31 (UTC+01:00)", finish_time.get_text(strip=True))
+            self.assertEqual(after, datetime.fromisoformat(finish_time["datetime"]))
         gateway.assert_not_called()
 
     def test_explicit_enable_pause_peer_exclusion_and_stale_revision(self):

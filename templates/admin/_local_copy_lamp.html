@@ -126,6 +126,10 @@
         <strong>{{ actions[receipt.action][0 if en else 1] }}</strong> · {{ labels[receipt.state][0 if en else 1] }}<br>
         <span>{{ 'Triggered:' if en else 'Ausgelöst:' }} <time datetime="{{ receipt.when }}">{{ receipt.when_label }}</time></span> ·
         <span>{{ 'Deadline:' if en else 'Frist:' }} <time datetime="{{ receipt.expires }}">{{ receipt.expires_label }}</time> ({{ receipt.zone }})</span>
+        {% if receipt.finished %}
+          <br><span>{{ 'Background job completed:' if en else 'Hintergrundjob beendet:' }}
+            <time data-lamp-finished datetime="{{ receipt.finished }}">{{ receipt.finished_label }}</time></span>
+        {% endif %}
         {% if receipt.required_off_countdown is not none %}
           <br><span>{{ 'Required switch-off countdown for this attempt:' if en else 'Für diesen Versuch vorausgesetzter Abschalt-Countdown:' }} {{ receipt.required_off_countdown }} {{ 'min' if en else 'Min.' }}</span>
         {% endif %}

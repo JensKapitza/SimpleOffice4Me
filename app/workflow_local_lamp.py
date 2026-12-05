@@ -327,6 +327,8 @@ def management_view(root, principal, account_id):
             active = job.payload.get("active")
             triggered = utc_instant(window["requested_at"]).astimezone(zone)
             deadline = utc_instant(window["expires_at"]).astimezone(zone)
+            finished = (datetime.fromtimestamp(job.finished_at, timezone.utc).astimezone(zone)
+                        if job.finished_at > 0 else None)
             minutes = job.payload.get("required_off_countdown")
             info["receipts"].append({
                 "state": state, "zone": zone.key,
@@ -334,5 +336,7 @@ def management_view(root, principal, account_id):
                 "action": "on" if active is True else "off" if active is False else "unknown",
                 "when": triggered.isoformat(), "when_label": _receipt_time_label(triggered),
                 "expires": deadline.isoformat(), "expires_label": _receipt_time_label(deadline),
+                "finished": finished.isoformat() if finished else None,
+                "finished_label": _receipt_time_label(finished) if finished else None,
             })
     return info
