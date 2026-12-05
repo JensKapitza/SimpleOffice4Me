@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+from datetime import datetime
 import math
 import re
 import subprocess
 import time
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 
@@ -23,8 +25,13 @@ def open_motion(page):
     # intentionally refuses any cookie change while checking authorization.
     page.goto(PAGE, wait_until="load")
     status = page.locator("[data-motion-status]")
-    expect(status).to_contain_text("Beschleunigung: verfügbar", timeout=20000)
-    expect(status).to_contain_text("Drehgeschwindigkeit:")
+    # The summary now counts all supported sensors. Verify the actual
+    # per-sensor controls, not wording that no longer describes the page.
+    for sensor in ("acceleration", "angular_speed"):
+        control = page.locator(f'[data-motion-kind="{sensor}"]')
+        availability = page.locator(f'[data-motion-availability="{sensor}"]')
+        expect(control).to_be_enabled(timeout=20000)
+        expect(availability).to_have_text("Verfügbar")
     return status
 
 
@@ -166,6 +173,23 @@ def verify_pause(page, lab, serial):
     return channel
 
 
+def verify_history_navigation(page, lab, channel):
+    status = open_motion(page)
+    capture(page, status)
+    page.locator("#motion-channel").select_option(channel)
+    history = page.locator("[data-motion-open-channel] button[type=submit]")
+    expect(history).to_be_visible()
+    with page.expect_response(
+        lambda response: urlsplit(response.url).path == "/datalogger/android-motion/history"
+        and response.request.method == "GET"
+    ) as opened:
+        history.click()
+    assert opened.value.status == 303, "The measurement history did not use the fixed navigation endpoint"
+    page.wait_for_url(f"{ORIGIN}/datalogger/channels/{channel}", wait_until="load")
+    assert samples(page, lab, channel) == [], "Opening measurement history saved an unapproved sample"
+    print("Android motion: history opens the selected channel without saving the sensor preview", flush=True)
+
+
 def verify_save(page, lab, channel):
     status = open_motion(page)
     assert samples(page, lab, channel) == [], "Background cancellation wrote a sample"
@@ -188,8 +212,33 @@ def verify_save(page, lab, channel):
 
 def verify_saved_sample(page, lab, channel, magnitude):
     row, = samples(page, lab, channel)
-    assert row["value"] == magnitude and row["source_kind"] == "manual", "Wrong saved observation"
-    assert row["metadata"] == {"observation": "acceleration"}, "Unexpected stored motion metadata"
+    assert row["value"] == magnitude and row["source_kind"] == "android_sensor", "Wrong saved observation"
+    assert row["metadata"].get("observation") == "acceleration", "Unexpected stored motion metadata"
+    assert row["time_basis"] == "device_reported" and row["saved_at"] == row["metadata"]["saved_at"], (
+        "Actual Android capture time was not preserved separately from save time"
+    )
+    capture = datetime.fromisoformat(row["measured_at"])
+    saved = datetime.fromisoformat(row["saved_at"])
+    assert -5 <= (saved - capture).total_seconds() <= 3600, "Invalid saved Android capture timestamp"
+
+
+def verify_foreground_screen_hold(page, lab):
+    open_motion(page)
+    channel = fixture(page, lab)
+    # The channel list is rendered on navigation; the fixture POST does not
+    # change the current WebView. Reload before selecting the new channel.
+    status = open_motion(page)
+    capture(page, status)
+    page.locator("#motion-channel").select_option(channel)
+    choice = page.locator("#motion-keep-awake")
+    expect(choice).to_be_enabled()
+    expect(choice).not_to_be_checked()
+    choice.check()
+    page.locator("[data-motion-run]").click()
+    expect(page.locator("[data-motion-awake-status]")).to_contain_text("Bildschirm bleibt", timeout=12000)
+    page.locator("[data-motion-stop]").click()
+    expect(page.locator("[data-motion-awake-status]")).to_have_text("")
+    print("Android motion: native foreground screen hold acknowledged during opted-in recording", flush=True)
 
 
 def main():
@@ -205,6 +254,7 @@ def main():
             channel = verify_pause(page, lab, serial)
         launch(serial)
         with android_page(serial) as page:
+            verify_history_navigation(page, lab, channel)
             magnitude = verify_save(page, lab, channel)
             status = open_motion(page)
             capture(page, status)
@@ -218,6 +268,7 @@ def main():
             expect(page.locator('[data-motion-save] button[type="submit"]')).to_be_disabled()
             expect(page.locator('[data-motion-save] [name="value"]')).to_have_value("")
             verify_saved_sample(page, lab, channel, magnitude)
+            verify_foreground_screen_hold(page, lab)
     print("Android motion: cold restart keeps exactly one committed sample and discards the unsaved preview", flush=True)
     print("simpleoffice_android_motion_native=pass", flush=True)
 

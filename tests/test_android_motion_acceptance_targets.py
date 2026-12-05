@@ -79,11 +79,18 @@ class MotionTargetSelectionTest(unittest.TestCase):
         from tools.android_motion_acceptance import PAGE, open_motion
 
         page = Mock()
-        with patch("tools.android_motion_acceptance.expect") as expect:
-            self.assertIs(page.locator.return_value, open_motion(page))
+        locators = {}
+        checks = {}
+        page.locator.side_effect = lambda selector: locators.setdefault(selector, Mock())
+        with patch("tools.android_motion_acceptance.expect",
+                   side_effect=lambda locator: checks.setdefault(locator, Mock())):
+            locators_after = open_motion(page)
+        self.assertIs(locators_after, locators["[data-motion-status]"])
         page.goto.assert_called_once_with(PAGE, wait_until="load")
         self.assertEqual("goto", page.method_calls[0][0])
-        expect.assert_called_with(page.locator.return_value)
+        for sensor in ("acceleration", "angular_speed"):
+            checks[locators[f'[data-motion-kind="{sensor}"]']].to_be_enabled.assert_called_once()
+            checks[locators[f'[data-motion-availability="{sensor}"]']].to_have_text.assert_called_once_with("Verfügbar")
 
     def test_motion_capture_diagnostics_count_headers_without_logging_values(self):
         import contextlib

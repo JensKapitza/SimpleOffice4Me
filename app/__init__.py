@@ -598,6 +598,11 @@ PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
 
 @app.before_request
 def verify_browser_request():
+    if request.method == "POST" and request.endpoint in {
+        "datalogger.android_motion", "datalogger.create_android_motion_channel",
+    }:
+        if request.headers.get("Transfer-Encoding") or (request.content_length or 0) > 1024:
+            abort(413)
     sms_archive_routes.limit_request()
     library.book_scan_routes.limit_upload()
     fakturama_admin.limit_preview_upload()

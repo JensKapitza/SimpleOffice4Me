@@ -333,8 +333,105 @@ class DataLoggerWebTest(unittest.TestCase):
         self.assertNotIn("Bewegungsmesswert gespeichert.", self.owner.get(url).get_data(as_text=True))
         saved, = DataLoggerStore(app.config["DOCUMENT_ROOT"]).samples(motion)
         self.assertEqual(13.0, saved["value"])
-        self.assertEqual("manual", saved["source_kind"])
+        self.assertEqual("android_sensor", saved["source_kind"])
+        self.assertEqual("received", saved["time_basis"])
+        self.assertNotIn("saved_at", saved)
         self.assertEqual({"observation": "acceleration"}, saved["metadata"])
+
+    def test_motion_history_uses_fixed_route_and_checks_channel_access(self):
+        store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
+        private = store.create_channel("Privater Messkanal", "owner", unit="lx")
+        path = "/datalogger/android-motion/history"
+        form = BeautifulSoup(self.owner.get("/datalogger/android-motion").data, "html.parser")
+        self.assertEqual(path, form.select_one("form[data-motion-open-channel]")["action"])
+        self.assertNotIn(b"data-channel-url", self.owner.get("/datalogger/android-motion").data)
+        opened = self.owner.get(path, query_string={"channel_id": private})
+        self.assertEqual(303, opened.status_code)
+        self.assertEqual("/datalogger/channels/" + private, opened.headers["Location"])
+        self.assertEqual("private, no-store", opened.headers["Cache-Control"])
+        self.assertEqual(404, self.reader.get(path, query_string={"channel_id": private}).status_code)
+        self.assertEqual(400, self.owner.get(path, query_string={"channel_id": "unbekannt"}).status_code)
+        self.assertEqual(400, self.owner.get(path, query_string=[("channel_id", private), ("channel_id", private)]).status_code)
+        self.assertEqual(403, self.owner.get(path, query_string={"channel_id": private},
+                                            headers={"X-Forwarded-For": "192.0.2.9"}).status_code)
+        self.assertEqual([], store.samples(private))
+
+    def test_android_sample_separates_capture_time_from_save_time_in_channel_and_exports(self):
+        store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
+        channel = store.create_channel("Lichttest", "owner", unit="lx")
+        url = "/datalogger/android-motion"
+        observed = "2026-12-04T08:17:01.123+00:00"
+        recorded = datetime.fromisoformat("2026-12-04T08:20:00.600+00:00")
+        millis = str(int(datetime.fromisoformat(observed).timestamp() * 1000))
+        data = {"channel_id": channel, "kind": "light", "value": "23.5"}
+        with patch("app.datalogger_store.datetime", wraps=datetime) as clock:
+            clock.now.return_value = recorded
+            for invalid in ("-1", "9" * 13, str(int(recorded.timestamp() * 1000) + 6000),
+                            str(int(recorded.timestamp() * 1000) - 3_600_001)):
+                self.assertEqual(422, self.owner.post(url, data={**data, "captured_at_ms": invalid}).status_code)
+            self.assertEqual([], store.samples(channel))
+            self.assertEqual(204, self.owner.post(url, data={**data, "captured_at_ms": millis},
+                                                headers={"Accept": "application/json"}).status_code)
+        row, = store.samples(channel)
+        self.assertEqual((observed, recorded.isoformat(timespec="milliseconds"), "device_reported"),
+                         (row["measured_at"], row["saved_at"], row["time_basis"]))
+        page = self.owner.get(f"/datalogger/channels/{channel}").get_data(as_text=True)
+        self.assertIn("Android-Sensor (übermittelt)", page)
+        self.assertIn("Gerätezeit · gespeichert:", page)
+        report = self.owner.get(
+            f"/datalogger/channels/{channel}/data.json?start_day=2026-12-04&end_day=2026-12-04").json
+        decoded, = report["samples"]
+        self.assertEqual((observed, "android_sensor", "Umgebungslicht"),
+                         (decoded["measured_at"], decoded["source_kind"], decoded["source_metric"]))
+        self.assertEqual(recorded.isoformat(timespec="milliseconds"), decoded["saved_at"])
+        self.assertNotIn("metadata", decoded)
+        from app.datalogger_reporting import csv_content
+        cells = list(csv.DictReader(io.StringIO(csv_content(store.channel(channel), [row]))))
+        self.assertEqual(datetime.fromisoformat(observed), datetime.fromisoformat(cells[0]["time_utc"]))
+        self.assertEqual("android_sensor", cells[0]["source_kind"])
+
+    def test_android_environment_observations_use_their_own_bounds_and_channel_units(self):
+        store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
+        temp = store.create_channel("Umgebung", "owner", unit="°C", readers=["reader"])
+        light = store.create_channel("Beleuchtung", "owner", unit="lx")
+        url = "/datalogger/android-motion"
+        html = BeautifulSoup(self.owner.get(url).data, "html.parser")
+        self.assertEqual("°C", html.select_one('[data-motion-kind="ambient_temperature"]')["data-unit"])
+        self.assertEqual("lx", html.select_one('[data-motion-kind="light"]')["data-unit"])
+        body = {"channel_id": temp, "kind": "ambient_temperature", "value": "-4.5"}
+        self.assertEqual(403, self.reader.post(url, data=body).status_code)
+        self.assertEqual(422, self.owner.post(url, data={**body, "channel_id": light}).status_code)
+        for value in ("-101", "151", "nan"):
+            self.assertEqual(422, self.owner.post(url, data={**body, "value": value}).status_code)
+        self.assertEqual([], store.samples(temp))
+        self.assertEqual(303, self.owner.post(url, data=body).status_code)
+        saved, = store.samples(temp)
+        self.assertEqual(-4.5, saved["value"])
+        self.assertEqual({"observation": "ambient_temperature"}, saved["metadata"])
+
+    def test_android_sensor_quick_channel_derives_unit_and_preserves_explicit_save(self):
+        store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
+        url = "/datalogger/android-motion"
+        app.config["TEST_CSRF_PROTECTION"] = True
+        token = BeautifulSoup(self.owner.get(url).data, "html.parser").select_one("[data-motion-csrf]")["value"]
+        request = {"kind": "light", "name": "", "_csrf_token": token}
+        self.assertEqual(403, self.owner.post(url + "/channel", data={"kind": "light"}).status_code)
+        self.assertEqual(403, self.owner.post(url + "/channel", data=request,
+                                             headers={"X-Forwarded-For": "192.0.2.9"}).status_code)
+        self.assertEqual(400, self.owner.post(url + "/channel", data={**request, "unit": "hPa"}).status_code)
+        self.assertEqual(422, self.owner.post(url + "/channel", data={**request, "kind": "unknown"}).status_code)
+        self.assertEqual([], store.channels_for("owner"))
+        created = self.owner.post(url + "/channel", data=request)
+        self.assertEqual(201, created.status_code)
+        self.assertEqual("lx", created.json["unit"])
+        self.assertEqual("Umgebungslicht", created.json["name"])
+        channel = created.json["channel_id"]
+        data = {"channel_id": channel, "kind": "light", "value": "12.5", "_csrf_token": token}
+        self.assertEqual([], store.samples(channel))
+        self.assertEqual([], store.channels_for("reader"))
+        streamed = self.owner.post(url, data=data, headers={"Accept": "application/json"})
+        self.assertEqual(204, streamed.status_code)
+        self.assertEqual([12.5], [sample["value"] for sample in store.samples(channel)])
 
     def test_android_motion_save_uses_existing_csrf_and_current_unit(self):
         store = DataLoggerStore(app.config["DOCUMENT_ROOT"])

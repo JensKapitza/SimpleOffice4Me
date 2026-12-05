@@ -32,7 +32,7 @@
 
     <div class="table-responsive"><table class="table table-sm align-middle">
       <thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Quelle</th><th scope="col">Messgröße</th><th scope="col">Wert</th><th scope="col">Qualität</th></tr></thead>
-      <tbody>{% for x in samples|reverse %}<tr><td>{{ x.measured_at }}</td><td><strong>{{ x.source_name }}</strong><br><small class="text-secondary">{{ x.source_kind }}</small></td><td><code>{{ x.source_metric or '—' }}</code></td><td>{{ x.value }} {{ channel.unit }}</td><td>{{ x.quality }}</td></tr>{% else %}<tr><td colspan="5">Noch keine Messwerte.</td></tr>{% endfor %}</tbody>
+      <tbody>{% for x in samples|reverse %}<tr><td>{{ x.measured_at }}{% if x.time_basis == 'device_reported' %}<br><small class="text-secondary">Gerätezeit · gespeichert: {{ x.saved_at }}</small>{% elif x.time_basis == 'received' %}<br><small class="text-secondary">Speicherzeit</small>{% endif %}</td><td><strong>{{ x.source_name }}</strong><br><small class="text-secondary">{{ x.source_kind }}</small></td><td><code>{{ x.source_metric or '—' }}</code></td><td>{{ x.value }} {{ channel.unit }}</td><td>{{ x.quality }}</td></tr>{% else %}<tr><td colspan="5">Noch keine Messwerte.</td></tr>{% endfor %}</tbody>
     </table></div>
 
     {% if pages > 1 %}
