@@ -34,13 +34,22 @@ compatible="$(fdtget -t s "$work/qemu-zero.dtb" "$pm" compatible)"
 fdtput -t s "$work/qemu-zero.dtb" "$pm" status disabled
 [[ "$(fdtget -t s "$work/qemu-zero.dtb" "$pm" status)" == disabled ]]
 
+# Mirror the known-good emulator setup without reserving real GPU/video
+# CMA memory in the SD-controller test. Keep all other Debian arguments.
+test_args=()
+read -r -a disk_args <<<"$cmdline"
+for arg in "${disk_args[@]}"; do
+  if [[ "$arg" != cma=* ]]; then test_args+=("$arg"); fi
+done
+printf 'raspi0_test_only: cma=0; kernel/initramfs bytes: %s/%s\n' \
+  "$(stat -c %s "$work/$kernel")" "$(stat -c %s "$work/$initrd")"
 before="$(sha256sum -- "$disk")"
 rc=0
 timeout --kill-after=5s 160s qemu-system-arm -M raspi0 -display none -monitor none \
   -serial "file:$work/pl011.log" -serial "file:$work/mini-uart.log" -nic none -no-reboot \
   -drive "file=$disk,if=sd,format=raw,snapshot=on" \
   -kernel "$work/$kernel" -initrd "$work/$initrd" -dtb "$work/qemu-zero.dtb" \
-  -append "$cmdline earlycon=pl011,mmio32,0x20201000,115200 console=ttyAMA0,115200 systemd.show_status=1 systemd.log_target=console" \
+  -append "${test_args[*]} cma=0 loglevel=8 initcall_debug earlycon=pl011,mmio32,0x20201000,115200 console=ttyAMA0,115200 systemd.show_status=1 systemd.log_target=console" \
   >"$work/qemu.log" 2>&1 || rc=$?
 for log in pl011.log mini-uart.log qemu.log; do
   if [[ -f "$work/$log" ]]; then
