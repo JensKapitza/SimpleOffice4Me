@@ -49,6 +49,10 @@ final class AndroidDeviceImportClient {
     record Receipt(int created, int unchanged) {}
     record EditApproval(String token, List<String> fields, boolean contacts) {}
     record BirthdayApproval(String token, String birthday) {}
+    record ContactAdditionsApproval(String token, Map<String, String> additions) {
+        String phone() { return additions.getOrDefault("phone", ""); }
+        String email() { return additions.getOrDefault("email", ""); }
+    }
     record BirthdayImportApproval(EditApproval edit, String officeBirthday) {}
     record CalendarExportApproval(String token, Map<String, String> changes) {}
     record Batch(String json, int count, Kind kind) {}
@@ -184,7 +188,7 @@ final class AndroidDeviceImportClient {
 
     static BirthdayApproval reviewBirthday(Batch batch, boolean conflict, String cookie, String csrf, String userAgent)
             throws IOException, JSONException {
-        requireLocalBirthday(batch);
+        requireLocalContact(batch);
         return parseBirthdayApproval(post(birthdayPath(conflict, "review"), batch.json(), cookie, csrf, userAgent));
     }
 
@@ -214,7 +218,7 @@ final class AndroidDeviceImportClient {
 
     static void acknowledgeBirthday(Batch original, BirthdayApproval approval, Batch observed, boolean conflict,
                                     String cookie, String csrf, String userAgent) throws IOException, JSONException {
-        requireLocalBirthday(observed);
+        requireLocalContact(observed);
         var request = birthdayRequest(original, approval);
         var observedRow = new JSONObject(observed.json()).getJSONArray("rows").getJSONObject(0);
         request.put("observed", observedRow);
@@ -250,16 +254,80 @@ final class AndroidDeviceImportClient {
     }
 
     private static JSONObject birthdayRequest(Batch batch, BirthdayApproval approval) throws JSONException {
-        requireLocalBirthday(batch);
+        requireLocalContact(batch);
         if (approval == null || !validToken(approval.token())) throw new IllegalArgumentException("Invalid approval");
         return new JSONObject().put("review", approval.token()).put("batch", new JSONObject(batch.json()));
     }
 
-    private static void requireLocalBirthday(Batch batch) throws JSONException {
+    private static void requireLocalContact(Batch batch) throws JSONException {
         requireSingleRecord(batch);
         if (batch.kind() != Kind.CONTACTS || !AndroidLocalBirthdayWriter.LOCAL_SCOPE.equals(
                 new JSONObject(batch.json()).getString("android_scope")))
             throw new IllegalArgumentException("Not a local Android contact");
+    }
+
+    static ContactAdditionsApproval reviewContactAdditions(Batch batch, List<String> expected, String cookie,
+                                                             String csrf, String userAgent) throws IOException, JSONException {
+        requireLocalContact(batch);
+        return parseContactAdditions(post("contact-details-export/review", batch.json(), cookie, csrf, userAgent), expected);
+    }
+
+    static ContactAdditionsApproval parseContactAdditions(JSONObject answer, List<String> expected) throws JSONException {
+        Object token = answer.get("review");
+        if (!(token instanceof String approval) || !validToken(approval) || answer.length() != 2)
+            throw new JSONException("Invalid Android contact additions approval");
+        var keys = new HashSet<String>();
+        for (String field : expected) {
+            String key = switch (field) {
+                case "phones" -> "phone";
+                case "emails" -> "email";
+                default -> throw new JSONException("Unexpected contact addition field");
+            };
+            if (!keys.add(key)) throw new JSONException("Duplicate contact addition field");
+        }
+        return new ContactAdditionsApproval(approval, additionValues(answer, keys));
+    }
+
+    private static Map<String, String> additionValues(JSONObject answer, Set<String> keys) throws JSONException {
+        var changes = answer.getJSONObject("additions");
+        if (changes.length() != keys.size() || keys.isEmpty() || keys.size() > 2)
+            throw new JSONException("Invalid Android contact addition fields");
+        var result = new LinkedHashMap<String, String>();
+        for (String key : keys) {
+            int max = "phone".equals(key) ? 256 : "email".equals(key) ? 320 : 0;
+            if (!(changes.get(key) instanceof String value) || value.isBlank()
+                    || value.codePointCount(0, value.length()) > max || value.codePoints().anyMatch(cp ->
+                            Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT
+                            || Character.getType(cp) == Character.LINE_SEPARATOR
+                            || Character.getType(cp) == Character.PARAGRAPH_SEPARATOR))
+                throw new JSONException("Invalid Android contact addition value");
+            result.put(key, value);
+        }
+        return Collections.unmodifiableMap(result);
+    }
+
+    static void authorizeContactAdditions(Batch batch, ContactAdditionsApproval approval, String cookie,
+                                          String csrf, String userAgent) throws IOException, JSONException {
+        var request = additionsRequest(batch, approval);
+        var answer = post("contact-details-export/authorize", request.toString(), cookie, csrf, userAgent);
+        if (answer.length() != 1 || !approval.additions().equals(additionValues(answer, approval.additions().keySet())))
+            throw new JSONException("Android contact addition approval changed");
+    }
+
+    static void acknowledgeContactAdditions(Batch batch, ContactAdditionsApproval approval, Batch observed,
+                                            String cookie, String csrf, String userAgent) throws IOException, JSONException {
+        requireLocalContact(observed);
+        var request = additionsRequest(batch, approval);
+        request.put("observed", new JSONObject(observed.json()).getJSONArray("rows").getJSONObject(0));
+        var answer = post("contact-details-export/acknowledge", request.toString(), cookie, csrf, userAgent);
+        if (answer.length() != 1 || count(answer, "acknowledged", 1) != 1)
+            throw new JSONException("Android contact additions were not acknowledged");
+    }
+
+    private static JSONObject additionsRequest(Batch batch, ContactAdditionsApproval approval) throws JSONException {
+        requireLocalContact(batch);
+        if (approval == null || !validToken(approval.token())) throw new IllegalArgumentException("Invalid approval");
+        return new JSONObject().put("review", approval.token()).put("batch", new JSONObject(batch.json()));
     }
 
     static CalendarExportApproval reviewCalendarExport(Batch batch, List<String> expected, String cookie, String csrf,

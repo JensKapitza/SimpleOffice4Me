@@ -49,3 +49,14 @@ Gruppen bleiben bestehen. Fehlt im Android-Snapshot ein bisheriger Wert oder
 wurde er ersetzt, zeigt der Vergleich einen Konflikt; auch gleichzeitig
 angezeigte Änderungen werden nicht übernommen. Ein geänderter Kontaktstand
 macht die alte Freigabe ungültig. Diese Ergänzung schreibt nicht nach Android.
+
+### Telefonnummern und E-Mail-Adressen auf Android ergänzen
+
+Unter **Gerätequellen → Kontakte → Änderungen prüfen → SimpleOffice → Android**
+zeigt die App zuerst die neue Nummer und/oder Adresse des verknüpften lokalen
+Gerätekontakts. Pro Bestätigung kann je Feld höchstens ein Wert ergänzt werden.
+Android-Schreibzugriff und die Bestätigung sind getrennt. Bestehende Werte,
+Bezeichnungen und Kontakte anderer Konten werden nicht überschrieben. Nach dem
+Speichern liest die App denselben Datensatz zurück; erst wenn er genau mit der
+Vorschau übereinstimmt, wird der gemeinsame Abgleichstand aktualisiert. Ist die
+Bestätigung unterbrochen worden, zuerst neu vergleichen statt blind wiederholen.

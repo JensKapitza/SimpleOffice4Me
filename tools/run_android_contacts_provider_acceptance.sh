@@ -82,6 +82,7 @@ grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_provider=pass' <<<"$res
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_import_provider=pass' <<<"$result"
+grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_local_additions=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_calendar_provider=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_calendar_import_provider=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_calendar_import_protocol=pass' <<<"$result"

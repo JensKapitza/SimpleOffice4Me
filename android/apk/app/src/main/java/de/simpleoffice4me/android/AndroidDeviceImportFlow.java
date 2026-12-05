@@ -55,12 +55,14 @@ final class AndroidDeviceImportFlow {
     private record ContactConfirmation(AndroidContactImportProvider.Page page, AndroidDeviceImportClient.Batch batch,
                                        Reviewed reviewed, String enrollment) {}
 
-
     private record DeviceEdit<T>(T row, String enrollment, AndroidDeviceImportClient.Batch batch,
                                  AndroidDeviceImportClient.EditApproval approval) {}
 
     private record BirthdayEdit(AndroidContactImportRecord.Row row, String enrollment,
                                 AndroidDeviceImportClient.Batch batch, AndroidDeviceImportClient.BirthdayApproval approval, boolean conflict) {}
+    private record ContactAdditionsEdit(AndroidContactImportRecord.Row row, String enrollment,
+            AndroidDeviceImportClient.Batch batch, AndroidDeviceImportClient.ContactAdditionsApproval approval) {}
+
     private record BirthdayConflictEdit(AndroidContactImportRecord.Row row, String enrollment,
             AndroidDeviceImportClient.Batch batch, AndroidDeviceImportClient.BirthdayImportApproval approval) {}
 
@@ -171,7 +173,8 @@ final class AndroidDeviceImportFlow {
             for (var row : page.rows()) {
                 var comparison = result.reviewed.comparison.get(row.id());
                 if (AndroidDeviceComparison.canUpdate(comparison, true)) eligible.add(row);
-                if (canExportBirthday(selection, row, comparison)) onAndroid.add(row);
+                if (canExportBirthday(selection, row, comparison) || AndroidLocalContactAdditions.canOffer(selection.source.scope(), comparison))
+                    onAndroid.add(row);
                 if (needsCommon(comparison)) common.add(row);
                 if (comparison != null && "birthday-conflict".equals(comparison.state())) conflicts.add(row);
             }
@@ -180,7 +183,7 @@ final class AndroidDeviceImportFlow {
                 msg(journey, "Review updates", "Änderungen prüfen"),
                 (ignored, which) -> chooseDirection(journey,
                         eligible.isEmpty() ? null : () -> chooseContactUpdate(journey, selection, result, eligible),
-                        onAndroid.isEmpty() ? null : () -> chooseBirthday(journey, selection, result, onAndroid),
+                        onAndroid.isEmpty() ? null : () -> chooseLocalContactWrite(journey, selection, result, onAndroid),
                         common.isEmpty() ? null : () -> chooseCommonContact(journey, selection, result, common),
                         conflicts.isEmpty() ? null : () -> chooseBirthdayConflict(journey, selection, result, conflicts)));
         show(journey, preview);
@@ -321,13 +324,18 @@ final class AndroidDeviceImportFlow {
         }, approved -> showBirthdayEdit(journey, selection, approved));
     }
 
-    private void chooseBirthday(Journey journey, ContactSelection selection, ContactConfirmation page,
+    private void chooseLocalContactWrite(Journey journey, ContactSelection selection, ContactConfirmation page,
                                 List<AndroidContactImportRecord.Row> rows) {
         String[] names = new String[rows.size()];
         for (int i = 0; i < names.length; i++) names[i] = contactLabel(journey, rows.get(i));
         choose(journey, msg(journey, "Select a local device contact", "Lokalen Gerätekontakt auswählen"),
                 names, index -> {
             var row = rows.get(index);
+            var comparison = page.reviewed.comparison.get(row.id());
+            if (AndroidLocalContactAdditions.canOffer(selection.source.scope(), comparison)) {
+                reviewContactAdditions(journey, selection, row, page.enrollment, comparison.toAndroid());
+                return;
+            }
             Session s = journey.session;
             load(journey, false, signal -> {
                 var batch = contactEditBatch(journey, signal, selection, row, page.enrollment);
@@ -339,20 +347,74 @@ final class AndroidDeviceImportFlow {
         });
     }
 
+    private void reviewContactAdditions(Journey journey, ContactSelection selection, AndroidContactImportRecord.Row row,
+                                        String enrollment, List<String> fields) {
+        Session s = journey.session;
+        load(journey, false, signal -> {
+            var batch = contactEditBatch(journey, signal, selection, row, enrollment);
+            var approval = AndroidDeviceImportClient.reviewContactAdditions(batch, fields, s.cookie, s.csrf, s.userAgent);
+            AndroidLocalContactAdditions.after(row, approval.phone(), approval.email());
+            checkWorker(journey, signal);
+            return new ContactAdditionsEdit(row, enrollment, batch, approval);
+        }, edit -> showContactAdditions(journey, selection, edit));
+    }
+
+    private void showContactAdditions(Journey journey, ContactSelection selection, ContactAdditionsEdit edit) {
+        String text = contactLabel(journey, edit.row) + "\n\n";
+        if (!edit.approval.phone().isEmpty()) text += msg(journey, "Add phone: ", "Telefonnummer ergänzen: ") + edit.approval.phone() + "\n";
+        if (!edit.approval.email().isEmpty()) text += msg(journey, "Add email: ", "E-Mail-Adresse ergänzen: ") + edit.approval.email() + "\n";
+        localContactWriteDialog(journey, msg(journey, "Add contact details on Android", "Kontaktdaten auf Android ergänzen"),
+                text + msg(journey, "Existing details stay unchanged.", "Vorhandene Angaben bleiben unverändert."),
+                () -> commitContactAdditions(journey, selection, edit));
+    }
+
+    private void commitContactAdditions(Journey journey, ContactSelection selection, ContactAdditionsEdit edit) {
+        Session s = journey.session;
+        load(journey, true, signal -> {
+            var batch = contactEditBatch(journey, signal, selection, edit.row, edit.enrollment);
+            if (!batch.equals(edit.batch) || !deviceWriteCurrent(journey, signal))
+                throw new AndroidDeviceImportClient.Rejected(409);
+            AndroidDeviceImportClient.authorizeContactAdditions(batch, edit.approval, s.cookie, s.csrf, s.userAgent);
+            if (!contactEditBatch(journey, signal, selection, edit.row, edit.enrollment).equals(batch)
+                    || !deviceWriteCurrent(journey, signal)) throw new AndroidDeviceImportClient.Rejected(409);
+            try {
+                var intended = AndroidLocalContactAdditions.after(edit.row, edit.approval.phone(), edit.approval.email());
+                AndroidLocalContactAdditions.write(activity.getContentResolver(), selection.source.scope(), edit.row,
+                        edit.approval.phone(), edit.approval.email(), signal, () -> deviceWriteCurrent(journey, signal));
+                var observed = contactEditBatch(journey, signal, selection, intended, edit.enrollment);
+                if (!deviceWriteCurrent(journey, signal)) throw new SecurityException("Android approval changed");
+                AndroidDeviceImportClient.acknowledgeContactAdditions(batch, edit.approval, observed,
+                        s.cookie, s.csrf, s.userAgent);
+            } catch (Exception uncertain) {
+                throw new AndroidWriteUnconfirmed(uncertain);
+            }
+            return true;
+        }, accepted -> show(journey, builder(journey)
+                .setTitle(msg(journey, "Contact details added", "Kontaktdaten ergänzt"))
+                .setMessage(msg(journey, "The confirmed details were added to this Android contact.",
+                        "Die bestätigten Angaben wurden in diesem Android-Kontakt ergänzt."))
+                .setPositiveButton(msg(journey, "Compare again", "Erneut vergleichen"),
+                        (ignored, which) -> contactPreview(journey, selection))));
+    }
+
     private void showBirthdayEdit(Journey journey, ContactSelection selection, BirthdayEdit edit) {
-        boolean granted = activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED;
         String text = contactLabel(journey, edit.row) + "\n\n"
                 + msg(journey, "Birthday on Android: ", "Geburtstag auf Android: ") + edit.row.birthday() + "\n"
                 + msg(journey, "Birthday in SimpleOffice: ", "Geburtstag in SimpleOffice: ") + edit.approval.birthday() + "\n\n"
-                + msg(journey, "Only this existing local birthday will change.", "Nur dieser bestehende lokale Geburtstag wird geändert.")
-                + (granted ? "" : "\n" + msg(journey, "Allow write access and then select the contact again.",
-                        "Erlaube den Schreibzugriff und wähle den Kontakt danach erneut aus."));
-        show(journey, builder(journey).setTitle(msg(journey, "Update birthday on Android", "Geburtstag auf Android ändern"))
-                .setMessage(text).setPositiveButton(granted ? msg(journey, "Apply to Android", "Auf Android übernehmen")
-                                : msg(journey, "Allow write access", "Schreibzugriff erlauben"),
-                        (ignored, which) -> {
+                + msg(journey, "Only this existing local birthday will change.", "Nur dieser bestehende lokale Geburtstag wird geändert.");
+        localContactWriteDialog(journey, msg(journey, "Update birthday on Android", "Geburtstag auf Android ändern"),
+                text, () -> commitBirthday(journey, selection, edit));
+    }
+
+    private void localContactWriteDialog(Journey journey, String title, String text, Runnable commit) {
+        boolean granted = activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        if (!granted) text += "\n" + msg(journey, "Allow write access and then select the contact again.",
+                "Erlaube den Schreibzugriff und wähle den Kontakt danach erneut aus.");
+        show(journey, builder(journey).setTitle(title).setMessage(text)
+                .setPositiveButton(granted ? msg(journey, "Apply to Android", "Auf Android übernehmen")
+                        : msg(journey, "Allow write access", "Schreibzugriff erlauben"), (ignored, which) -> {
                     if (!current(journey)) return;
-                    if (granted) commitBirthday(journey, selection, edit);
+                    if (granted) commit.run();
                     else journey.session.requestSourceWrite.run();
                 }));
     }

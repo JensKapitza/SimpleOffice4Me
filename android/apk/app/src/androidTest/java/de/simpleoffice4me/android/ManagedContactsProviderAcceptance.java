@@ -61,6 +61,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             verifyContactImport(getTargetContext().getContentResolver(), unrelatedId);
             verifyLocalBirthdayWrite(getTargetContext().getContentResolver(), unrelatedId);
             verifyReadOnlyBirthday(getTargetContext().getContentResolver());
+            verifyLocalContactAdditions(getTargetContext().getContentResolver(), unrelatedId);
+            result.putString("simpleoffice_contacts_local_additions", "pass");
             result.putString("simpleoffice_contacts_import_provider", "pass");
             ManagedCalendarProviderAcceptance.verify(getTargetContext(), getUiAutomation());
             result.putString("simpleoffice_calendar_provider", "pass");
@@ -289,6 +291,47 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             throw new AssertionError("Android accepted a read-only birthday update");
         } catch (OperationApplicationException expected) {
             require("--03-10".equals(providerBirthday(resolver, rawId)), "Read-only birthday was modified");
+        }
+    }
+
+    private static void verifyLocalContactAdditions(ContentResolver resolver, long otherId) throws Exception {
+        long id = localContact(resolver);
+        contactDetail(resolver, id, Phone.CONTENT_ITEM_TYPE, "5551234", Phone.TYPE_HOME);
+        String scope = AndroidLocalBirthdayWriter.LOCAL_SCOPE;
+        var provider = new AndroidContactImportProvider(resolver);
+        var original = provider.readForAddition(id, 2, new CancellationSignal());
+        var neighbor = provider.readForAddition(otherId, 1, new CancellationSignal());
+        var intended = AndroidLocalContactAdditions.after(original, "5551235", "new@example.test");
+        try {
+            AndroidLocalContactAdditions.write(resolver, scope, original, "5551235", "new@example.test",
+                    new CancellationSignal(), () -> false);
+            throw new AssertionError("Android accepted revoked approval for a contact addition");
+        } catch (SecurityException expected) {
+            require(original.equals(provider.readForAddition(id, 2, new CancellationSignal())), "Revoked request wrote data");
+        }
+        try {
+            AndroidLocalContactAdditions.write(resolver, AndroidContactImportProvider.scope("fixture", "foreign", null),
+                    original, "5551235", "new@example.test", new CancellationSignal(), () -> true);
+            throw new AssertionError("Android accepted a foreign account scope");
+        } catch (IllegalArgumentException expected) {
+            require(original.equals(provider.readForAddition(id, 2, new CancellationSignal())), "Foreign scope wrote data");
+        }
+        AndroidLocalContactAdditions.write(resolver, scope, original, "5551235", "new@example.test",
+                new CancellationSignal(), () -> true);
+        require(intended.equals(provider.readForAddition(id, 1, new CancellationSignal())), "Provider did not preserve the exact contact");
+        try {
+            AndroidLocalContactAdditions.write(resolver, scope, original, "5551235", "new@example.test",
+                    new CancellationSignal(), () -> true);
+            throw new AssertionError("Android accepted a repeated or stale contact addition");
+        } catch (IllegalStateException expected) {
+            require(intended.equals(provider.readForAddition(id, 1, new CancellationSignal())), "Stale request modified the contact");
+        }
+        require(neighbor.equals(provider.readForAddition(otherId, 1, new CancellationSignal())), "Addition modified a separate same-name contact");
+        try (Cursor rows = resolver.query(Data.CONTENT_URI, new String[]{Phone.TYPE},
+                Data.RAW_CONTACT_ID + "=? AND " + Data.MIMETYPE + "=? AND " + Phone.NUMBER + "=?",
+                new String[]{Long.toString(id), Phone.CONTENT_ITEM_TYPE, "5551234"}, null)) {
+            require(rows != null && rows.moveToFirst() && rows.getInt(0) == Phone.TYPE_HOME && !rows.moveToNext(),
+                    "Addition changed the label of an existing phone number");
         }
     }
 

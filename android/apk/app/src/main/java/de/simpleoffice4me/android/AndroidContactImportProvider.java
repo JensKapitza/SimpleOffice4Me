@@ -92,6 +92,15 @@ final class AndroidContactImportProvider {
                 first.ids.isEmpty() ? after : first.ids.get(first.ids.size() - 1), first.more);
     }
 
+    AndroidContactImportRecord.Row readForAddition(long id, int additions, CancellationSignal signal) {
+        if (id <= 0 || additions < 1 || additions > 2) throw new IllegalArgumentException("Invalid contact edit");
+        var fields = new Fields();
+        readDetails(Map.of(id, fields), signal);
+        if (fields.scanned > MAX_DATA_ROWS_PER_CONTACT - additions)
+            throw new IllegalStateException("Local contact has too many detail rows");
+        return AndroidContactImportRecord.project(id, fields.names, fields.phones, fields.emails, fields.birthdays).row();
+    }
+
     private Map<Account, Source> accounts(CancellationSignal signal) {
         Map<Account, Source> found = new LinkedHashMap<>();
         String where = RawContacts.DELETED + "=? AND (" + RawContacts.ACCOUNT_TYPE

@@ -18,6 +18,9 @@ from .android_sync_calendar_export import (
 )
 from .android_sync_calendar_import import apply_new_calendar_events
 from .android_sync_calendar_update import apply_calendar_update, review_calendar_update
+from .android_sync_contact_details_export import (
+    acknowledge_contact_details, authorize_contact_details, review_contact_details,
+)
 from .android_sync_contact_export import (
     acknowledge_contact_export, authorize_contact_export, review_contact_export,
 )
@@ -356,6 +359,28 @@ def device_contact_birthday_export(step, resolve):
         abort(503)
     return _device_update_response(acknowledged=1)
 
+
+
+@bp.post("/contact-details-export/<step>")
+@login_required
+def device_contact_details_export(step):
+    if step not in ("review", "authorize", "acknowledge"):
+        abort(404)
+    args, token, receipt = _device_update_request("contact", commit=step != "review", observed=step == "acknowledge")
+    try:
+        if step == "review":
+            token, additions = review_contact_details(*args)
+            return _device_update_response(review=token, additions=additions)
+        if step == "authorize":
+            return _device_update_response(additions=authorize_contact_details(*args, token))
+        acknowledge_contact_details(*args, token, receipt)
+    except PermissionError:
+        abort(403)
+    except (KeyError, ValueError):
+        abort(409)
+    except OSError:
+        abort(503)
+    return _device_update_response(acknowledged=1)
 
 
 @bp.post("/contact-birthday-conflict-import/<step>")

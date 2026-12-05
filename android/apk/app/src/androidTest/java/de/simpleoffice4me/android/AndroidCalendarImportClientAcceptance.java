@@ -19,6 +19,7 @@ final class AndroidCalendarImportClientAcceptance {
         contactPayloadPreservesSeparateValues();
         comparisonBindsRowsAndLabelsBothValues();
         contactEditApprovalAndReceiptBindExplicitFields();
+        reverseContactAdditionsApprovalIsExact();
         calendarEditApprovalPreservesDateAndScope();
         birthdayExportReviewRejectsEmptyOrInvalidDate();
         calendarExportReviewOnlyAcceptsSelectedText();
@@ -210,6 +211,29 @@ final class AndroidCalendarImportClientAcceptance {
                 () -> AndroidDeviceImportClient.parseEdit(response, List.of("account_name"), true));
         response.put("fields", new JSONArray().put("name").put("name"));
         assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseEdit(response, List.of("name", "name"), true));
+    }
+
+    private static void reverseContactAdditionsApprovalIsExact() throws Exception {
+        var values = new JSONObject().put("phone", "555-9876").put("email", "new@example.test");
+        var wire = new JSONObject().put("review", TOKEN).put("additions", values);
+        var fields = List.of("emails", "phones");
+        var confirmed = AndroidDeviceImportClient.parseContactAdditions(wire, fields);
+        assertEquals("555-9876", confirmed.phone());
+        assertEquals("new@example.test", confirmed.email());
+        var row = new AndroidContactImportRecord.Row("11", "Fixture", "", "", List.of("555-1234"),
+                List.of("old@example.test"), "--02-29");
+        var projected = AndroidLocalContactAdditions.after(row, confirmed.phone(), confirmed.email());
+        assertEquals(List.of("555-1234", "555-9876"), projected.phones());
+        assertEquals(List.of("new@example.test", "old@example.test"), projected.emails());
+        assertEquals(row.birthday(), projected.birthday());
+        assertThrows(JSONException.class,
+                () -> AndroidDeviceImportClient.parseContactAdditions(wire, List.of("phones")));
+        assertThrows(JSONException.class,
+                () -> AndroidDeviceImportClient.parseContactAdditions(wire, List.of("emails", "phones", "birthday")));
+        assertThrows(JSONException.class,
+                () -> AndroidDeviceImportClient.parseContactAdditions(wire, List.of("phones", "phones")));
+        values.put("phone", "555-9876\n");
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseContactAdditions(wire, fields));
     }
 
     private static void calendarEditApprovalPreservesDateAndScope() throws Exception {
