@@ -90,7 +90,9 @@ Es werden weder Originaldokument noch gespeicherter OCR-Text verändert.
 Die Textanzeige liest höchstens 20.000 UTF-8-Bytes (passend zu maximal 5.000
 Unicode-Zeichen der Serverantwort). Auch ohne verlässlichen Content-Length-Header
 wird eine größere Antwort beim Lesen abgebrochen, ungültiges UTF-8 wird abgelehnt.
-Es erscheint kein Teiltext. Bei Fehlern kann die Seite erneut erkannt werden.
+Nach dem Dekodieren gilt zusätzlich dieselbe Grenze von 5.000 Unicode-Codepoints
+wie auf dem Server, auch für ASCII, BMP-Zeichen und gemischten Text. Ein Unicode-
+Codepoint außerhalb der BMP wird nicht doppelt gezählt. Es erscheint kein Teiltext. Bei Fehlern kann die Seite erneut erkannt werden.
 Die gleiche begrenzte Stream-Lesefunktion schützt jetzt auch WAV-Antworten
 (maximal 8 MiB) und Fehlerantworten (maximal 4 KiB). Bei Überschreitung wird
 der Stream abgebrochen, es wird kein Audio-Objekt für Teilbytes erzeugt und

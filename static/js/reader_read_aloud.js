@@ -3,7 +3,8 @@
 
   const wavMime = 'audio/wav';
   const maxWavBytes = 8 * 1024 * 1024;
-  const maxOcrTextBytes = 20000; // 5000 Unicode code points, up to four UTF-8 bytes each.
+  const maxOcrTextCharacters = 5000; // Same Unicode code-point limit as the server.
+  const maxOcrTextBytes = maxOcrTextCharacters * 4;
   const maxProblemBytes = 4096; // Only a small application error code is expected.
   const maxPagesPerRun = 5;
 
@@ -55,7 +56,9 @@
 
   async function readOcrText(response) {
     const bytes = await readBoundedBytes(response, maxOcrTextBytes);
-    return new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+    const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+    if (!text.trim() || Array.from(text).length > maxOcrTextCharacters) throw new Error('Invalid OCR text');
+    return text;
   }
 
   async function readProblem(response) {
@@ -341,7 +344,6 @@
           }
           const text = await readOcrText(response);
           if (!isCurrent(request)) return;
-          if (!text.trim() || text.length > 10000) throw new Error('Invalid OCR text');
           release('idle', forPage('speechOcrTextReady', 'Recognized text on page {page}.', request.page));
           ocrOutput.value = text;
           ocrResult.hidden = false;

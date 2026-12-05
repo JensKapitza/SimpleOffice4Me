@@ -776,6 +776,26 @@ test('OCR text accepts the maximum UTF-8 size across chunk boundaries', async ()
   assert.equal(stream.reply.body.locked, false);
 });
 
+test('OCR text enforces the server Unicode code-point limit independently of bytes', async () => {
+  for (const text of ['a'.repeat(5000), '漢'.repeat(5000), 'a😀'.repeat(2500)]) {
+    const f = fixture({textUrl: '/reader/book/pdf/ocr-text', hasAudio: false});
+    await respond(f, f['ocr-text'].fire('click'), response(text, 'text/plain'));
+    assert.equal(f['ocr-result'].hidden, false);
+    assert.equal(f['ocr-output'].value, text);
+  }
+  for (const text of ['a'.repeat(5001), '漢'.repeat(5001), 'a😀'.repeat(2500) + 'b']) {
+    const f = fixture({textUrl: '/reader/book/pdf/ocr-text', hasAudio: false});
+    await respond(f, f['ocr-text'].fire('click'), response(text, 'text/plain'));
+    assert.equal(f['ocr-result'].hidden, true);
+    assert.equal(f['ocr-output'].value, '');
+    assert.equal(f.requests[0].opts.signal.aborted, true);
+    assert.equal(f['ocr-text'].disabled, false);
+    await respond(f, f['ocr-text'].fire('click'), response('retry', 'text/plain'));
+    assert.equal(f['ocr-result'].hidden, false);
+    assert.equal(f['ocr-output'].value, 'retry');
+  }
+});
+
 test('OCR text cancels oversized streams even without an accurate Content-Length', async () => {
   for (const declared of [undefined, '1']) {
     const f = fixture({textUrl: '/reader/book/pdf/ocr-text', hasAudio: false});
