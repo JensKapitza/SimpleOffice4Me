@@ -1,0 +1,105 @@
+# Verified folder import recovery
+
+First independently reviewable part of #1421. The existing authenticated
+folder upload, document store and storage adapter remain the single entry
+point. A retry of an interrupted multipart import is confirmed only when
+the actor-scoped destination and both SHA-256 and byte count agree with the
+stored copy and catalog metadata. Legacy V1 document metadata does not contain
+an explicit size: the byte count is checked against the verified StoragePort
+copy result, and any present catalog size must also agree. The verified size
+is returned for inbox completion without changing legacy metadata. The required source-folder provenance must
+also be present in persistent metadata. An identical replay does not rewrite
+already confirmed provenance or discard additional metadata. Incompatible
+source identities are conflicts, not new imports.
+
+If bytes were saved but provenance could not be written or read back, the
+batch reports an incomplete, retryable import rather than a false success.
+The stored bytes are retained. The client can retry with the same import ID
+and same files; the existing verified copy is reused and its missing origin
+repaired. A different file is not substituted or overwritten. A batch without
+a stable client import ID cannot automatically resume at the previous
+destination; inspect the saved documents before repeating it.
+
+Each folder-import document now also retains its validated source-relative
+file path and original basename in `folder_import_origin`. The time of
+first indexing, where available and timezone-aware, is recorded as
+`imported_at`; a retry preserves the recorded time, even if the current
+document's first-seen field changes. Missing/invalid legacy times are not
+invented. Flat imports retain the file provenance but do not acquire a
+Smart View folder identity. A conflicting recorded filename or source
+file path is not silently rewritten. No absolute host path is collected.
+
+Browser folder imports additionally send an optional, bounded per-file
+`source_modified_ms` manifest in the same order as the uploaded files.
+The server accepts integer Unix milliseconds (UTC years 0001 through
+9999) or null; missing manifests remain compatible with older clients.
+These are client-reported modification times, not verified server times,
+and are stored only as provenance, never used to set storage timestamps,
+authorize operations or replace content hashes. A replay can backfill a
+previously missing value, but a different reported value for the same
+import ID and path is a conflict, not an overwrite. A new import ID
+records a separate occurrence. The native Android SAF client does not yet
+send the manifest; unknown values are not fabricated.
+
+The catalog is read again after verifying the stored and incoming bytes.
+A changed document identity, destination, hash, or known byte count prevents
+replay confirmation, even when the previous snapshot already contained the
+correct origin. The persistent provenance readback must still describe the
+same document and content; a newly present size must also agree with the
+verified byte count on replay. Unrelated metadata edits are retained.
+These checks detect changed catalog snapshots; they do not make catalog
+updates and storage operations a single transaction.
+
+This is not yet a full folder migration or watched-directory service.
+The plain and encrypted V2 blob stores currently allocate separate physical
+chunk IDs, and V1 retains separate files; hashing is not physical
+deduplication. Reusing the existing storage authority safely across import
+occurrences remains open, as do native Android source times, aggregated
+occurrence history, OCR/metadata conflict resolution, preview and the
+four verified post-processing strategies in #1421. No source file is
+moved, renamed or deleted by this change.
+
+Malformed JSON path and source-identity manifests, including integer parsing
+limits or excessive nesting rejected by the JSON decoder, return the existing
+validation error before any document is stored. The batch is not retryable
+until its manifest is corrected; valid and omitted optional identities retain
+their previous behavior.
+
+A batch cannot use a file destination as an ancestor directory of another
+file. This is checked before inbox or storage operations, in either upload
+order, using the same case-insensitive, slash-normalized path identity as
+duplicate-path validation. Shared directories and similarly named siblings
+remain valid. This preflight covers a single multipart batch, not collisions
+with paths committed by an earlier batch.
+
+Folder-import paths with trailing Unicode whitespace in a segment are rejected
+before storage. The shared storage location strips surrounding whitespace;
+accepting such paths could otherwise change the destination while retaining a
+different original name in the provenance, breaking replay. Interior whitespace
+and ordinary Unicode characters are preserved. Legacy non-folder upload
+validation is unchanged. No source path is renamed or modified.
+
+Case-equivalent directory prefixes must have identical spelling within a
+batch, even if their child filenames differ. Otherwise case-sensitive
+storage can split the tree while case-insensitive storage merges it,
+and source-folder IDs can disagree. The existing Unicode casefold identity
+is reused; the batch is rejected before storage rather than silently
+renaming source directories. Distinct parent paths and consistently spelled
+shared directories remain valid. Cross-batch reconciliation is still open.
+
+The first successful storage operation is also checked against the exact
+requested destination and the catalog document ID, content SHA-256 and
+any present size before provenance is written. The same check is repeated
+after provenance readback, including a newly introduced size. A mismatch
+is an incomplete, retryable import, not an accepted inbox item. This uses
+the existing web compatibility adapters' SHA-256 version contract (V1,
+shadow and authoritative V2), not the raw V2 catalog version identifier.
+Legacy metadata without a size remains supported. The stored bytes are
+retained; these snapshot checks do not make concurrent operations atomic.
+
+Matching values alone are insufficient when the storage result is malformed.
+First-import verification also requires a lowercase 64-digit hexadecimal
+SHA-256 and a nonnegative integer byte count; a present catalog size must
+be an integer, not a boolean or floating-point value. Legacy catalog entries
+without a size are still supported. The partial-failure HTTP fixture models
+the same storage/catalog contract as the real adapters.
