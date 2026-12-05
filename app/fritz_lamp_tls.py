@@ -106,6 +106,29 @@ def _session_xml(raw: bytes):
     return root
 
 
+def _session_text(root, tag: str) -> str:
+    fields = root.findall(tag)
+    if len(fields) > 1 or (fields and len(fields[0])):
+        raise GatewayError("gateway login response is ambiguous")
+    return (fields[0].text or "") if fields else ""
+
+
+def _has_home_write_right(root) -> bool:
+    containers = root.findall("Rights")
+    if len(containers) != 1:
+        return False
+    rights = list(containers[0])
+    if len(rights) % 2:
+        return False
+    seen = {}
+    for name, access in zip(rights[::2], rights[1::2]):
+        if (name.tag != "Name" or access.tag != "Access" or len(name) or len(access)
+                or not name.text or name.text in seen or access.text is None):
+            return False
+        seen[name.text] = access.text
+    return seen.get("HomeAuto") == "2"
+
+
 class _LocalHttpsConnection(http.client.HTTPSConnection):
     def __init__(self, hostname: str, address: str, context: ssl.SSLContext):
         super().__init__(hostname, port=443, timeout=3, context=context)
@@ -142,19 +165,14 @@ class LampGateway:
         if not username or not password or len(username) > 128 or len(password) > 256:
             raise ValueError("invalid gateway credentials")
         first = _session_xml(self._send("GET", _LOGIN, None, {"Accept": "application/xml"}, may_dispatch))
-        if first.findtext("BlockTime") != "0":
+        if _session_text(first, "BlockTime") != "0":
             raise GatewayLoginCooldown("gateway login temporarily unavailable")
-        response = _response(first.findtext("Challenge", ""), password)
+        response = _response(_session_text(first, "Challenge"), password)
         payload = urlencode({"username": username, "response": response}).encode("ascii")
         headers = {"Accept": "application/xml", "Content-Type": "application/x-www-form-urlencoded"}
         session = _session_xml(self._send("POST", _LOGIN, payload, headers, may_dispatch))
-        sid = session.findtext("SID", "")
-        rights = session.findall("Rights/*")
-        home_write = any(
-            name.tag == "Name" and name.text == "HomeAuto" and access.tag == "Access" and access.text == "2"
-            for name, access in zip(rights[::2], rights[1::2])
-        )
-        if not _SID.fullmatch(sid) or sid == _ZERO or not home_write:
+        sid = _session_text(session, "SID")
+        if not _SID.fullmatch(sid) or sid == _ZERO or not _has_home_write_right(session):
             raise GatewayLoginDenied("gateway login did not grant Smart Home write access")
         return sid
 

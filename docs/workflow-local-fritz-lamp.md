@@ -16,6 +16,7 @@ aktiviert werden.
 
 Die Verbindungsprüfung unterscheidet fehlende oder nicht erreichbare Lampen,
 Zertifikatsprüfung, abgelehnten Kontozugriff und vorübergehend gesperrte Anmeldung.
+Mehrdeutige Login-XML-Antworten (mehrfacher Challenge-, Sperrzeit- oder SID-Wert, widersprüchliche oder unvollständige Rechtepaare) werden abgelehnt. Nur ein eindeutiges Smart-Home-Schreibrecht erlaubt eine Sitzung.
 Sie ändert weder die Regel noch den Lampenzustand. Bei einem
 Zertifikatsfehler prüfe den hinterlegten Namen und die Vertrauenskette;
 die Prüfung lässt sich nicht durch diese Aktion abschalten.

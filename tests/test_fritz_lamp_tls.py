@@ -389,3 +389,43 @@ class TestLampTLS(unittest.TestCase):
             self.client().open_session("tester", "1example!", may_dispatch=lambda: True)
         self.assertEqual(self.server.requests, [("GET", LOGIN, None)])
         self.assertEqual(self.server.auth, [])
+
+    def test_ambiguous_challenge_stops_before_post(self):
+        baseline = self.server.challenge_reply
+        for extra in (b"<BlockTime>60</BlockTime>", b"<Challenge>legacy</Challenge>"):
+            with self.subTest(extra=extra):
+                self.server.requests = []
+                self.server.challenge_reply = baseline.replace(b"</SessionInfo>", extra + b"</SessionInfo>")
+                with self.assertRaises(GatewayError):
+                    self.client().open_session("tester", "1example!", may_dispatch=lambda: True)
+                self.assertEqual(self.server.requests, [("GET", LOGIN, None)])
+                self.assertEqual(self.server.auth, [])
+
+    def test_ambiguous_session_never_grants_write_access(self):
+        baseline = self.server.session_reply
+        pair = b"<Name>HomeAuto</Name><Access>2</Access>"
+        cases = (
+            baseline.replace(b"</SID>", b"</SID><SID>0000000000000000</SID>"),
+            baseline.replace(pair, pair + b"<Name>HomeAuto</Name><Access>1</Access>"),
+            baseline.replace(pair, pair + pair),
+            baseline.replace(b"</Rights>", b"</Rights><Rights><Name>HomeAuto</Name><Access>1</Access></Rights>"),
+            baseline.replace(pair, pair + b"<Name>Other</Name>"),
+            baseline.replace(b"<Access>2</Access>", b"<Access>2<Extra/></Access>"),
+        )
+        for raw in cases:
+            with self.subTest(raw=raw):
+                self.assertNotEqual(raw, baseline)
+                self.server.requests = []
+                self.server.session_reply = raw
+                with self.assertRaises(GatewayError):
+                    self.client().open_session("tester", "1example!", may_dispatch=lambda: True)
+                self.assertEqual([row[0] for row in self.server.requests], ["GET", "POST"])
+                self.assertEqual(self.server.auth, [])
+
+    def test_distinct_additional_rights_are_accepted(self):
+        self.server.session_reply = self.server.session_reply.replace(
+            b"<Rights>", b"<Rights><Name>Dial</Name><Access>0</Access>"
+        )
+        self.assertEqual(self.client().open_session("tester", "1example!", may_dispatch=lambda: True), SID)
+        self.assertEqual([row[0] for row in self.server.requests], ["GET", "POST"])
+        self.assertEqual(self.server.auth, [])
