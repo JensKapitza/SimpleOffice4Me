@@ -54,6 +54,19 @@ class DispatchCancelled(GatewayError):
     """No HTTP request was sent after the last eligibility check."""
 
 
+def _validate_response_framing(response: http.client.HTTPResponse) -> None:
+    lengths = response.headers.get_all("Content-Length", [])
+    encodings = response.headers.get_all("Transfer-Encoding", [])
+    if lengths and (
+        len(lengths) != 1 or not re.fullmatch(r"[0-9]+", lengths[0].strip(" \t")) or response.length is None
+    ):
+        raise GatewayError("gateway returned ambiguous response framing")
+    if encodings and (
+        lengths or len(encodings) != 1 or encodings[0].strip(" \t").lower() != "chunked" or not response.chunked
+    ):
+        raise GatewayError("gateway returned ambiguous response framing")
+
+
 def _response(challenge: str, password: str) -> str:
     m = _CHALLENGE.fullmatch(challenge)
     if not m:
@@ -207,6 +220,7 @@ class LampGateway:
                     raise GatewayError("gateway did not accept the lamp request")
                 if json_response and response.headers.get_content_type() != "application/json":
                     raise GatewayError("gateway returned an unsupported response")
+                _validate_response_framing(response)
                 data = response.read(max_body + 1)
                 if time.monotonic() >= deadline:
                     raise GatewayError("gateway request timed out")
