@@ -56,6 +56,19 @@ class InventoryStationSetupTests(PublicHttpTestCase):
         self.assertTrue(section.select_one("[data-status-details]").has_attr("hidden"))
         self.assertIsNotNone(page.select_one('script[src$="/js/inventory_station_status.js"]'))
 
+    def test_wifi_capability_report_is_a_local_file_picker_not_a_form(self):
+        from bs4 import BeautifulSoup
+        response = self.client.get(SETUP)
+        self.assertEqual(200, response.status_code)
+        page = BeautifulSoup(response.data, "html.parser")
+        section = page.select_one("[data-station-wifi-capabilities]")
+        field = section.select_one("[data-capabilities-file]")
+        self.assertEqual("file", field["type"])
+        self.assertNotIn("name", field.attrs)
+        self.assertIsNone(field.find_parent("form"))
+        self.assertTrue(section.select_one("[data-capabilities-details]").has_attr("hidden"))
+        self.assertIn("wifi_capabilities.py", section.code.text)
+
     def test_authenticated_export_matches_the_station_reader(self):
         intake = self.client.get("/inventory/capture/intake")
         self.assertEqual(200, intake.status_code)

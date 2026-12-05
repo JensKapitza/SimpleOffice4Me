@@ -54,6 +54,28 @@
     return {observed, wifi: report.wifi, ethernet: report.ethernet};
   };
 
+  const wifiReasons = ["iw_missing", "probe_timeout", "probe_failed", "output_too_large", "no_radio_reported"];
+  const projectWifiCapabilities = (raw) => {
+    if (typeof raw !== "string" || !raw.length || raw.length > 4096) throw new Error("invalid report");
+    const report = JSON.parse(raw);
+    if (exactKeys(report, ["wifi_capabilities", "reason", "radios"])
+        && report.wifi_capabilities === "unavailable" && wifiReasons.includes(report.reason)
+        && Array.isArray(report.radios) && report.radios.length === 0) {
+      return {reason: report.reason, radios: []};
+    }
+    if (!exactKeys(report, ["wifi_capabilities", "radios"]) || report.wifi_capabilities !== "observed"
+        || !Array.isArray(report.radios) || !report.radios.length || report.radios.length > 16) {
+      throw new Error("invalid report");
+    }
+    for (const radio of report.radios) {
+      if (!exactKeys(radio, ["mesh_point_declared", "ap_client_channels"])
+          || typeof radio.mesh_point_declared !== "boolean"
+          || (radio.ap_client_channels !== null && (!Number.isInteger(radio.ap_client_channels)
+            || radio.ap_client_channels < 1 || radio.ap_client_channels > 64))) throw new Error("invalid radio");
+    }
+    return {reason: null, radios: report.radios};
+  };
+
   function bindFile(input, clear, read, reject) {
     let revision = 0;
     input.addEventListener("change", async () => {
@@ -73,7 +95,7 @@
     });
   }
 
-  if (typeof module !== "undefined" && module.exports) module.exports = {project, projectNetwork};
+  if (typeof module !== "undefined" && module.exports) module.exports = {project, projectNetwork, projectWifiCapabilities};
   if (typeof document === "undefined") return;
   const panel = document.querySelector("[data-station-status]");
   if (panel) {
@@ -119,5 +141,38 @@
       }
       table.hidden = false;
     }, () => { message.textContent = network.dataset.invalid; });
+  }
+  const capabilities = document.querySelector("[data-station-wifi-capabilities]");
+  if (capabilities) {
+    const message = capabilities.querySelector("[data-capabilities-message]");
+    const table = capabilities.querySelector("[data-capabilities-details]");
+    const rows = table.querySelector("tbody");
+    const reasonMessages = new Map(Array.from(capabilities.querySelectorAll("[data-capabilities-reason]"),
+      reason => [reason.dataset.capabilitiesReason, reason.content.textContent.trim()]));
+    bindFile(capabilities.querySelector("[data-capabilities-file]"), () => {
+      table.hidden = true;
+      rows.replaceChildren();
+      message.textContent = "";
+    }, raw => {
+      const report = projectWifiCapabilities(raw);
+      if (report.reason) {
+        message.textContent = reasonMessages.get(report.reason);
+        return;
+      }
+      message.textContent = capabilities.dataset.observed;
+      report.radios.forEach((radio, index) => {
+        const row = rows.insertRow();
+        const radioNumber = document.createElement("th");
+        radioNumber.scope = "row";
+        radioNumber.textContent = String(index + 1);
+        row.append(radioNumber);
+        row.insertCell().textContent = radio.mesh_point_declared ? capabilities.dataset.declared
+          : capabilities.dataset.notDeclared;
+        const channels = radio.ap_client_channels;
+        row.insertCell().textContent = channels === null ? capabilities.dataset.notDeclared
+          : channels === 1 ? capabilities.dataset.oneChannel : `${capabilities.dataset.upTo} ${channels}`;
+      });
+      table.hidden = false;
+    }, () => { message.textContent = capabilities.dataset.invalid; });
   }
 })();

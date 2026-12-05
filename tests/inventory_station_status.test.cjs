@@ -1,6 +1,6 @@
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {project, projectNetwork} = require("../static/js/inventory_station_status");
+const {project, projectNetwork, projectWifiCapabilities} = require("../static/js/inventory_station_status");
 
 const base = {
   state: "unpaired", hardware: "Raspberry Pi Zero 2 W", arch: "aarch64",
@@ -68,4 +68,29 @@ test("ARMv6 SD reports distinguish original Zero, Pi 1 and Zero 2 W", () => {
   assert.throws(() => view({...zero, hardware: "Raspberry Pi Zero 2 W"}), /invalid report/);
   assert.deepEqual(view({...zero, hardware: "Raspberry Pi Model B", image_model_match: "different"}),
     {board: "Raspberry Pi Model B", image: "trixie-armel-zero", match: "different", plan: "not_provided"});
+});
+
+test("Wi-Fi capabilities preserve per-radio combinations, without inferring actual mesh", () => {
+  const viewWifi = value => projectWifiCapabilities(JSON.stringify(value));
+  const radios = [{mesh_point_declared: true, ap_client_channels: null},
+    {mesh_point_declared: false, ap_client_channels: 1}, {mesh_point_declared: false, ap_client_channels: 2}];
+  assert.deepEqual(viewWifi({wifi_capabilities: "observed", radios}), {reason: null, radios});
+  for (const reason of ["iw_missing", "probe_timeout", "probe_failed", "output_too_large", "no_radio_reported"]) {
+    assert.deepEqual(viewWifi({wifi_capabilities: "unavailable", reason, radios: []}), {reason, radios: []});
+  }
+});
+
+test("Wi-Fi capabilities reject identities, raw errors, mismatched and out-of-bounds reports", () => {
+  const radio = {mesh_point_declared: false, ap_client_channels: 1};
+  const observed = radios => ({wifi_capabilities: "observed", radios});
+  const bad = [
+    observed([{...radio, phy: "do-not-display"}]), observed([{...radio, ap_client_channels: 0}]),
+    observed([{...radio, ap_client_channels: 65}]), observed([{...radio, ap_client_channels: "1"}]),
+    observed([{...radio, mesh_point_declared: 1}]), observed([]), observed(Array(17).fill(radio)),
+    {wifi_capabilities: "unavailable", reason: "probe_failed", radios: [radio]},
+    {wifi_capabilities: "unavailable", reason: "sensitive-driver-output", radios: []},
+    {...observed([radio]), ssid: "do-not-display"},
+  ];
+  for (const report of bad) assert.throws(() => projectWifiCapabilities(JSON.stringify(report)));
+  assert.throws(() => projectWifiCapabilities(" ".repeat(4097)));
 });

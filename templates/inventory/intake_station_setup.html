@@ -122,6 +122,30 @@
     </table>
     <noscript><p>{{ 'Reading a local report requires JavaScript.' if en else 'Zum lokalen Lesen ist JavaScript nötig.' }}</p></noscript>
   </details>
+  <details class="card card-body mb-3" data-station-wifi-capabilities
+           data-observed="{{ 'Driver declarations read. Wi-Fi forwarding was not tested.' if en else 'Treiberangaben gelesen. WLAN-Weiterleitung wurde nicht getestet.' }}"
+           data-invalid="{{ 'Unrecognized Wi-Fi report. Choose the redacted JSON, at most 4 KB.' if en else 'WLAN-Bericht nicht erkannt. Wähle die bereinigte JSON-Datei mit höchstens 4 KB.' }}"
+           data-declared="{{ 'Declared' if en else 'Gemeldet' }}" data-not-declared="{{ 'Not declared' if en else 'Nicht gemeldet' }}"
+           data-one-channel="{{ 'One shared channel' if en else 'Ein gemeinsamer Kanal' }}"
+           data-up-to="{{ 'Number of channels up to:' if en else 'Anzahl Kanäle bis zu:' }}">
+    <summary class="fw-semibold">{{ 'Check USB Wi-Fi stick and built-in radio' if en else 'USB-WLAN-Stick und eingebauten Funk prüfen' }}</summary>
+    <p id="station-wifi-capabilities-help" class="mt-2">{{ 'On the station, generate the redacted report. Read it here without uploading it. To compare a stick, run the check once with it and once without it, when disconnecting it will not interrupt your access.' if en else 'Erzeuge auf der Station den bereinigten Bericht und lies ihn hier ohne Upload. Für einen Vergleich prüfe einmal mit und einmal ohne Stick, sofern das Abziehen deinen Zugang nicht unterbricht.' }}</p>
+    <p class="small"><code>python3 -I /usr/lib/simpleoffice-scanstation/wifi_capabilities.py &gt; wifi-capabilities.json</code></p>
+    <label class="form-label" for="station-wifi-capabilities-file">{{ 'Choose wifi-capabilities.json' if en else 'wifi-capabilities.json auswählen' }}</label>
+    <input id="station-wifi-capabilities-file" class="form-control" type="file" accept=".json,application/json" aria-describedby="station-wifi-capabilities-help" data-capabilities-file>
+    <p class="small mt-2 mb-0" role="status" data-capabilities-message></p>
+    <table class="table table-sm mt-2 mb-0" data-capabilities-details hidden>
+      <caption>{{ 'Per-radio driver declaration, without device identifiers' if en else 'Treiberangaben pro Funkmodul, ohne Gerätekennungen' }}</caption>
+      <thead><tr><th scope="col">{{ 'Radio' if en else 'Funkmodul' }}</th><th scope="col">802.11s Mesh</th><th scope="col">{{ 'Wi-Fi client and hotspot together' if en else 'WLAN-Client und Hotspot gleichzeitig' }}</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <template data-capabilities-reason="iw_missing">{{ 'The station is missing the Debian package iw.' if en else 'Auf der Station fehlt das Debian-Paket iw.' }}</template>
+    <template data-capabilities-reason="no_radio_reported">{{ 'The driver reported no Wi-Fi radio. Check the stick, port and driver.' if en else 'Der Treiber meldet kein Funkmodul. Prüfe Stick, Anschluss und Treiber.' }}</template>
+    <template data-capabilities-reason="probe_timeout">{{ 'The driver did not respond in time.' if en else 'Der Treiber hat nicht rechtzeitig geantwortet.' }}</template>
+    <template data-capabilities-reason="probe_failed">{{ 'The driver query did not succeed.' if en else 'Die Treiberabfrage ist fehlgeschlagen.' }}</template>
+    <template data-capabilities-reason="output_too_large">{{ 'The station discarded an oversized driver response.' if en else 'Die Station hat eine zu große Treiberantwort verworfen.' }}</template>
+    <noscript><p>{{ 'Reading a local report requires JavaScript.' if en else 'Zum lokalen Lesen ist JavaScript nötig.' }}</p></noscript>
+  </details>
   <section class="card card-body mt-4" data-usb-scanner-test aria-labelledby="scanner-test-heading"
            data-expected-ean="9780140328721" data-expected-box="BOX-YZ-07"
            data-match="{{ 'Exact match.' if en else 'Stimmt genau überein.' }}"

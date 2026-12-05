@@ -351,10 +351,12 @@ des Build-Rechners, kein Debian-Kernelstart oder Neustart.
 Auf dem gestarteten Debian-Gerät, wenn das Debian-Paket `iw` vorhanden ist:
 
 ```bash
-python3 -I /usr/lib/simpleoffice-scanstation/wifi_capabilities.py
+python3 -I /usr/lib/simpleoffice-scanstation/wifi_capabilities.py > wifi-capabilities.json
 ```
 
-Der Befehl liest nur die Fähigkeiten des WLAN-Treibers. Er verbindet kein
+Öffne in der Mini-Station-Einrichtung „USB-WLAN-Stick und eingebauten Funk
+prüfen“ und wähle die Datei. Sie wird nur im Browser gelesen, nicht
+hochgeladen. Der Befehl liest nur die Fähigkeiten des WLAN-Treibers. Er verbindet kein
 Netz und gibt keine SSIDs, Adressen oder Funkgerätenamen aus. Pro Funkgerät
 meldet `ap_client_channels: 1`, dass der Treiber WLAN-Client und Hotspot
 gleichzeitig auf einem Kanal erlaubt. `null` bedeutet, dass diese Kombination

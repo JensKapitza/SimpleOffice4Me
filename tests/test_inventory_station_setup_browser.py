@@ -196,6 +196,34 @@ class InventoryStationSetupBrowserTests(PublicHttpTestCase):
                 read_network({**network_status, "network_probe": "unavailable", "wifi": unknown, "ethernet": unknown})
                 expect(network_message).to_have_text(network.get_attribute("data-unavailable"))
                 expect(network_details).to_be_hidden()
+                wifi = page.locator("[data-station-wifi-capabilities]")
+                wifi.locator("summary").click()
+                wifi_picker = wifi.locator("[data-capabilities-file]")
+                wifi_message = wifi.locator("[data-capabilities-message]")
+                wifi_table = wifi.locator("[data-capabilities-details]")
+                radios = [
+                    {"mesh_point_declared": True, "ap_client_channels": None},
+                    {"mesh_point_declared": False, "ap_client_channels": 1},
+                ]
+
+                def read_wifi(report):
+                    wifi_picker.set_input_files({
+                        "name": "wifi-capabilities.json", "mimeType": "application/json",
+                        "buffer": json.dumps(report).encode(),
+                    })
+
+                read_wifi({"wifi_capabilities": "observed", "radios": radios})
+                expect(wifi_message).to_have_text(wifi.get_attribute("data-observed"))
+                expect(wifi_table.locator("tbody tr")).to_have_count(2)
+                expect(wifi_table.locator("tbody tr").nth(0)).to_contain_text(wifi.get_attribute("data-declared"))
+                expect(wifi_table.locator("tbody tr").nth(1)).to_contain_text(wifi.get_attribute("data-one-channel"))
+                read_wifi({"wifi_capabilities": "observed", "radios": [{**radios[0], "phy": "never-display-this"}]})
+                expect(wifi_message).to_have_text(wifi.get_attribute("data-invalid"))
+                expect(wifi_table).to_be_hidden()
+                self.assertNotIn("never-display-this", wifi.inner_text())
+                read_wifi({"wifi_capabilities": "unavailable", "reason": "no_radio_reported", "radios": []})
+                expect(wifi_message).to_contain_text(re.compile(r"no Wi-Fi radio|kein Funkmodul"))
+                expect(wifi_table).to_be_hidden()
                 page.context.set_offline(False)
                 self.assertEqual([], scanner_posts)
                 form = page.locator('form[action="/inventory/capture/intake/station-setup"]')
