@@ -26,6 +26,9 @@ class FakeImap:
     def logout(self):
         self.calls.append(("logout",))
 
+    def shutdown(self):
+        self.calls.append(("shutdown",))
+
 
 class MailMigrationInventoryTest(unittest.TestCase):
     def test_inventory_uses_only_read_commands_and_quotes_folder(self):
@@ -43,6 +46,49 @@ class MailMigrationInventoryTest(unittest.TestCase):
             self.assertEqual(17, report["messages"])
             self.assertEqual(["list", "status", "status", "logout"], [call[0] for call in fake.calls])
             self.assertEqual('"Sent Mail"', fake.calls[2][1])
+
+    def test_interrupted_status_closes_without_logout_or_more_queries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            fake = FakeImap([b'() "/" INBOX', b'() "/" Sent', b'() "/" Trash'],
+                            {'"INBOX"': 12})
+            original_status = fake.status
+
+            def status(folder, fields):
+                if folder == '"Sent"':
+                    fake.calls.append(("status", folder, fields))
+                    raise TimeoutError("synthetic")
+                return original_status(folder, fields)
+
+            with patch.object(fake, "status", side_effect=status), \
+                    patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                report = inventory_account(store, {})
+            self.assertFalse(report["complete"])
+            self.assertEqual(12, report["messages"])
+            self.assertEqual(["", "connection_interrupted", "not_checked"],
+                             [row["error"] for row in report["folders"]])
+            self.assertEqual(["list", "status", "status", "shutdown"], [call[0] for call in fake.calls])
+
+    def test_interrupted_list_closes_without_logout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            fake = FakeImap([], {})
+            with patch.object(fake, "list", side_effect=TimeoutError("synthetic")), \
+                    patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake):
+                with self.assertRaises(TimeoutError):
+                    inventory_account(store, {})
+            self.assertEqual([("shutdown",)], fake.calls)
+
+    def test_failed_logout_falls_back_to_transport_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MailStore(directory, b"x" * 32)
+            fake = FakeImap([b'() "/" INBOX'], {'"INBOX"': 12})
+            with patch.object(fake, "logout", side_effect=OSError("synthetic")), \
+                    patch("app.mail_migration_inventory.ImapArchive._connect", return_value=fake), \
+                    self.assertLogs("app.mail_migration_inventory", level="WARNING"):
+                report = inventory_account(store, {})
+            self.assertTrue(report["complete"])
+            self.assertEqual(["list", "status", "shutdown"], [call[0] for call in fake.calls])
 
     def test_failed_counter_not_treated_as_zero(self):
         with tempfile.TemporaryDirectory() as directory:

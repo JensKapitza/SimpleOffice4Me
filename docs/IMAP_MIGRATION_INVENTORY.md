@@ -29,7 +29,10 @@ malformed names (including non-ASCII wire bytes) are rejected. Only ASCII INBOX
 is case-insensitive. Standard STATUS message counters are unsigned 32-bit;
 UID counters must additionally be nonzero. Limit: 250 folders per account, 30 seconds for the STATUS phase
 per account; a failed connection may still take the existing login timeout.
-Counts can change while mail arrives. No periodic polling is started.
+After a failed LIST or interrupted STATUS command the connection is closed
+locally without issuing another IMAP command. If normal LOGOUT fails, the
+transport is also closed locally. Previously checked counters remain visible;
+remaining folders are explicitly unchecked. Counts can change while mail arrives. No periodic polling is started.
 
 Exact names (case-insensitive INBOX only) are matched first. A unique advertised
 SPECIAL-USE folder role is merely a mapping suggestion, not an automatic move.

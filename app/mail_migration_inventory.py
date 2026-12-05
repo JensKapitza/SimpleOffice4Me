@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections import Counter
@@ -129,11 +130,26 @@ def _role(name: str, flags: set[str]) -> str:
     return roles[0] if len(roles) == 1 else ""
 
 
+def _close_inventory_connection(connection: Any, *, interrupted: bool) -> None:
+    if not interrupted:
+        try:
+            connection.logout()
+            return
+        except Exception:
+            logging.getLogger(__name__).warning("IMAP inventory logout failed; closing transport")
+    try:
+        connection.shutdown()
+    except Exception:
+        logging.getLogger(__name__).warning("IMAP inventory transport close failed")
+
+
 def inventory_account(store: MailStore, account: dict[str, Any]) -> dict[str, Any]:
     """Only TLS login, LIST, STATUS and logout; never select or mutate mail."""
     connection = ImapArchive(store)._connect(account)
+    interrupted = True
     try:
         status, response = connection.list()
+        interrupted = False
         if status != "OK":
             raise RuntimeError("IMAP LIST failed")
         raw_rows = list(_response_rows(response, status=False))
@@ -159,7 +175,6 @@ def inventory_account(store: MailStore, account: dict[str, Any]) -> dict[str, An
         if not any(row["selectable"] for row in folders):
             raise ValueError("no selectable IMAP folders returned")
         deadline = time.monotonic() + STATUS_BUDGET_SECONDS
-        interrupted = False
         for row in folders:
             if not row["selectable"]:
                 continue
@@ -190,10 +205,7 @@ def inventory_account(store: MailStore, account: dict[str, Any]) -> dict[str, An
                 "complete": len(checked) == selectable,
                 "messages": sum(row["counts"]["messages"] for row in checked)}
     finally:
-        try:
-            connection.logout()
-        except Exception:
-            pass
+        _close_inventory_connection(connection, interrupted=interrupted)
 
 
 def compare_inventories(source: dict, target: dict | None = None) -> dict:
