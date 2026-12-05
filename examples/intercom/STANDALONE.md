@@ -300,3 +300,21 @@ vier Sekunden, speichert kein Bild und wechselt nicht auf eine andere Kamera.
 Das Debian-ARM64-Softwarefixture prüft Plugin und JPEG-Encoding mit einer
 künstlichen Quelle; Kernel, CSI-Sensor, erste Aufnahmezeit und den
 spezifischen Pi bestätigt nur ein Test am Gerät.
+
+Hat die Türstation keinen CSI-Anschluss (etwa Zero bis Rev. 1.2), kann eine
+UVC-USB-Kamera anstelle der CSI-Kamera ausdrücklich ausgewählt werden.
+Einen stabilen Videopfad aus `/dev/v4l/by-id/` oder
+`/dev/v4l/by-path/` mit Endung `-video-index0` verwenden. Die Kamera
+muss ein Rohbild in 640 × 480 anbieten. Kein automatischer Wechsel auf
+`/dev/video0` oder ein anderes Gerät. Beispiel in der privaten Tür-TOML:
+
+```toml
+camera-backend = "debian-uvc"
+camera-id = "/dev/v4l/by-id/usb-Beispiel-Kamera-video-index0"
+```
+
+Der lokale Prüfbefehl `python3 examples/intercom/csi_snapshot.py` nimmt
+denselben Backend-Namen und Gerätepfad per `--camera-backend` und
+`--camera-id`. Das Bild bleibt im Speicher. Wenn USB-WLAN und Webcam
+dieselbe OTG-Buchse nutzen, einen passenden, bei Bedarf aktiv versorgten
+Hub verwenden. Echte Webcam und ARMv6-Gerät separat testen.

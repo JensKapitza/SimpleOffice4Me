@@ -85,18 +85,37 @@ os.write(1, bytes.fromhex("ffd8ffd9"))
                     csi_snapshot.capture_snapshot(backend, camera)
                 popen.assert_not_called()
 
+    def test_uvc_accepts_only_stable_explicit_camera_device(self):
+        for path in ("/dev/v4l/by-id/usb-Example_Camera-video-index0",
+                     "/dev/v4l/by-path/platform-3f980000.usb-usb-0:1:1.0-video-index0"):
+            with self.subTest(path=path):
+                command = csi_snapshot.capture_command("debian-uvc", path)
+                self.assertEqual(("v4l2src", "num-buffers=1", f"device={path}"), command[2:5])
+                self.assertIn("video/x-raw,width=640,height=480", command)
+                self.assertEqual(("fdsink", "fd=1", "sync=false"), command[-3:])
+        for path in (None, "/dev/video0", "/dev/v4l/by-id/../video0",
+                     "/dev/v4l/by-id/usb-example-video-index1",
+                     "/dev/v4l/by-id/usb-example ! fakesink-video-index0"):
+            with self.subTest(path=path), patch.object(csi_snapshot.subprocess, "Popen") as popen:
+                with self.assertRaises(ValueError):
+                    csi_snapshot.capture_snapshot("debian-uvc", path)
+                popen.assert_not_called()
+
     @unittest.skipUnless(os.environ.get("SO4ME_INTERCOM_TEST_REAL_GSTREAMER") == "1", "native GStreamer fixture required")
     def test_real_debian_pipeline_encodes_one_decodable_frame_without_camera(self):
         from io import BytesIO
         import subprocess
         from PIL import Image
 
-        subprocess.run(["/usr/bin/gst-inspect-1.0", "libcamerasrc"], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-        image = csi_snapshot._capture(csi_snapshot._gstreamer_command(("videotestsrc", "num-buffers=1")))
-        with Image.open(BytesIO(image), formats=["JPEG"]) as jpeg:
-            jpeg.load()
-            self.assertEqual((640, 480), jpeg.size)
+        for plugin, caps in (("libcamerasrc", csi_snapshot._CSI_CAPS), ("v4l2src", csi_snapshot._UVC_CAPS)):
+            with self.subTest(plugin=plugin):
+                subprocess.run(["/usr/bin/gst-inspect-1.0", plugin], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                command = csi_snapshot._gstreamer_command(("videotestsrc", "num-buffers=1"), caps)
+                image = csi_snapshot._capture(command)
+                with Image.open(BytesIO(image), formats=["JPEG"]) as jpeg:
+                    jpeg.load()
+                    self.assertEqual((640, 480), jpeg.size)
 
 
 if __name__ == "__main__":

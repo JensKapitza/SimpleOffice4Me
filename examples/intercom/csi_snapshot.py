@@ -1,4 +1,4 @@
-"""One local, bounded CSI still; never triggered by a network input."""
+"""One local, bounded camera still; never triggered by a network input."""
 import os
 import re
 import selectors
@@ -7,7 +7,9 @@ from time import monotonic
 
 _CAMERA = "/usr/bin/rpicam-still"
 _GSTREAMER = "/usr/bin/gst-launch-1.0"
-BACKENDS = ("rpicam", "debian-libcamera")
+BACKENDS = ("rpicam", "debian-libcamera", "debian-uvc")
+_CSI_CAPS = "video/x-raw,format=NV12,colorimetry=bt709,width=640,height=480,framerate=15/1"
+_UVC_CAPS = "video/x-raw,width=640,height=480"
 _MAX_BYTES = 384 * 1024
 _TIMEOUT_SECONDS = 4
 _ARGS = ("--nopreview", "--timeout", "750", "--encoding", "jpg",
@@ -19,9 +21,8 @@ def _looks_like_jpeg(data):
     return len(data) >= 4 and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")
 
 
-def _gstreamer_command(source):
-    return (_GSTREAMER, "-q", *source, "!", "queue", "max-size-buffers=1", "!",
-            "video/x-raw,format=NV12,colorimetry=bt709,width=640,height=480,framerate=15/1",
+def _gstreamer_command(source, caps=_CSI_CAPS):
+    return (_GSTREAMER, "-q", *source, "!", "queue", "max-size-buffers=1", "!", caps,
             "!", "videoconvert", "!", "jpegenc", "snapshot=true", "quality=75",
             "!", "fdsink", "fd=1", "sync=false")
 
@@ -34,7 +35,11 @@ def capture_command(backend, camera_id):
         # gst-launch parses a pipeline language. The camera identifier is
         # deliberately one token and cannot contain quoting, whitespace or operators.
         return _gstreamer_command(("libcamerasrc", f"camera-name={camera_id}"))
-    raise ValueError("invalid CSI camera backend or local camera identifier")
+    if (backend == "debian-uvc" and isinstance(camera_id, str)
+            and re.fullmatch(r"/dev/v4l/by-(?:id|path)/[a-zA-Z0-9][a-zA-Z0-9._:+-]{0,192}-video-index0", camera_id)):
+        # Bind to a stable udev identity or physical port; never auto-select /dev/video0.
+        return _gstreamer_command(("v4l2src", "num-buffers=1", f"device={camera_id}"), _UVC_CAPS)
+    raise ValueError("invalid local camera backend or device identifier")
 
 
 def capture_snapshot(backend="rpicam", camera_id=None):
@@ -85,16 +90,16 @@ def main():
     from argparse import ArgumentParser
     import sys
 
-    parser = ArgumentParser(description="Capture one temporary CSI image to check this station")
+    parser = ArgumentParser(description="Capture one temporary camera image to check this station")
     parser.add_argument("--camera-backend", choices=BACKENDS, default="rpicam")
-    parser.add_argument("--camera-id", help="explicit local camera identifier for Debian libcamera")
+    parser.add_argument("--camera-id", help="explicit local libcamera ID or stable UVC device path")
     args = parser.parse_args()
     try:
         capture_snapshot(args.camera_backend, args.camera_id)
     except (OSError, ValueError):
-        print("CSI: kein JPEG. Kamerazugriff und den gewählten lokalen Kameratreiber prüfen.", file=sys.stderr)
+        print("Kamera: kein JPEG. Kamerazugriff und den gewählten lokalen Kameratreiber prüfen.", file=sys.stderr)
         return 1
-    print("CSI: ein JPEG erfasst, kein Bild gespeichert.")
+    print("Kamera: ein JPEG erfasst, kein Bild gespeichert.")
     return 0
 
 
