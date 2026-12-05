@@ -104,3 +104,30 @@ class MailMigrationInventoryHttpTests(unittest.TestCase):
             })
         self.assertEqual(302, response.status_code)
         connect.assert_not_called()
+
+    def test_incomplete_target_is_not_reported_as_an_empty_mailbox(self):
+        class IncompleteTarget(FakeInventoryImap):
+            def status(self, folder, fields):
+                self.calls.append(("STATUS", folder, fields))
+                return "OK", [b'"INBOX" (MESSAGES 0 UNSEEN 0 UIDVALIDITY 123)']
+
+        fields = {"source_account_id": self.source["id"], "target_account_id": self.target["id"]}
+        clients = [client() for client in (FakeInventoryImap, IncompleteTarget) * 2]
+        with patch("app.mail_migration_inventory.ImapArchive._connect", side_effect=clients):
+            response = self.client.post("/documents/mail/migration/inventory", data=fields)
+            download = self.client.post(
+                "/documents/mail/migration/inventory", data={**fields, "format": "json"},
+            )
+        self.assertEqual(200, response.status_code)
+        self.assertIn(b"alert-warning", response.data)
+        self.assertTrue(b"Inventory incomplete" in response.data or b"Bestand unvollst" in response.data)
+        self.assertEqual(200, download.status_code)
+        report = download.get_json()
+        self.assertTrue(report["source"]["complete"])
+        self.assertFalse(report["target"]["complete"])
+        self.assertEqual(0, report["target"]["checked"])
+        self.assertEqual(4, report["rows"][0]["source_counts"]["messages"])
+        self.assertIsNone(report["rows"][0]["target_counts"])
+        self.assertIsNone(report["rows"][0]["difference"])
+        for client in clients:
+            self.assertEqual(["LIST", "STATUS", "LOGOUT"], [verb for verb, *_ in client.calls])
