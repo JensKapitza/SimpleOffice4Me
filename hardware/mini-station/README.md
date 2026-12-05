@@ -505,3 +505,11 @@ Audio-Werkzeuge und Cockpit. WLAN ist nicht vorkonfiguriert, SSH und
 Cockpit sind bis zur bewussten Einrichtung gesperrt. Es werden weder
 Kontodaten noch persönliche Schlüssel mitgeliefert. Der Kandidat wird
 ohne nachgewiesenen Systemstart noch nicht zum Download angeboten.
+
+Die zusätzliche QEMU-Abnahme liest Kernel, Initramfs und Gerätebaum
+direkt aus der FAT-Partition des Kandidaten und startet Debian von seiner
+ext4-SD-Partition. Sie verlangt eine eingehängte Firmware-Partition,
+einen erfolgreichen Stationsdienst und das Mehrbenutzer-Ziel. Ein
+temporärer emulator-spezifischer Gerätebaum umgeht eine Abweichung im
+QEMU-Power-Controller; der Gerätebaum auf dem Abbild bleibt unverändert.
+GPU-Startfirmware, echtes USB/WLAN und Kamera werden dadurch nicht geprüft.

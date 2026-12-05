@@ -59,5 +59,10 @@ sfdisk --json "$work/candidate.img"
 mtype -i "$work/boot.fat" ::cmdline.txt | grep -Fw "root=PARTUUID=$disk_id-02"
 debugfs -R 'cat /etc/fstab' "$work/root.ext4" | grep -Fx "PARTUUID=$disk_id-02 / ext4 defaults 0 1"
 debugfs -R 'cat /usr/share/simpleoffice-scanstation/image-profile' "$work/root.ext4" | grep -Fx trixie-armel-zero
+# QEMU's SD model requires a power-of-two backing file. Reserve trailing
+# unpartitioned space; neither partition nor its PARTUUID is modified.
+[[ "$(stat -c %s "$work/candidate.img")" -lt 2147483648 ]]
+truncate -s 2G "$work/candidate.img"
 sha256sum "$work/candidate.img"
+bash "$here/check_armel_sd_boot.sh" "$work/candidate.img" "$work/firmware" "$disk_id"
 echo 'trixie_armel_sd_candidate=pass; native_kernel_and_rootfs=yes; board_boot=no; published=no'
