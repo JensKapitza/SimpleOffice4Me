@@ -9,6 +9,10 @@ RUN test "$(dpkg --print-architecture)" = arm64 \
         imagemagick plymouth-themes plymouth-x11 python3-pil x11-apps x11-utils xvfb \
     && rm -rf /var/lib/apt/lists/*
 COPY boot-theme/simpleoffice-forky/ /usr/share/plymouth/themes/simpleoffice-forky/
-COPY check_forky_render.sh /usr/local/lib/mini-station/check_forky_render.sh
+COPY check_forky_render.sh check_forky_assets.py /usr/local/lib/mini-station/
 RUN printf '[Daemon]\nTheme=simpleoffice-forky\nShowDelay=0\n' > /etc/plymouth/plymouthd.conf
-CMD ["script", "-qec", "bash /usr/local/lib/mini-station/check_forky_render.sh", "/dev/null"]
+# The default only checks packaged assets as an unprivileged user. The
+# isolated CI renderer explicitly selects UID 0 because Plymouth requires it.
+USER 10001:10001
+HEALTHCHECK --interval=10s --timeout=5s --retries=2 CMD ["/usr/bin/python3", "-B", "/usr/local/lib/mini-station/check_forky_assets.py"]
+CMD ["/usr/bin/python3", "-B", "/usr/local/lib/mini-station/check_forky_assets.py"]

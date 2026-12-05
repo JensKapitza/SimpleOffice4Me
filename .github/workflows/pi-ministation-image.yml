@@ -152,14 +152,19 @@ jobs:
           set -euo pipefail
           git archive --format=tar HEAD:hardware/mini-station | docker build --platform linux/arm64 \
             -f Dockerfile.forky-render-smoke -t simpleoffice-forky-render-smoke -
+      - name: Check the theme image without privileges
+        run: docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges simpleoffice-forky-render-smoke
       - name: Check that the selected theme actually paints the approved image
         shell: bash
         run: |
           set -euo pipefail
           container=simpleoffice-forky-render-check
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          timeout -k 5s 45s docker run --name "$container" --network none --cap-drop ALL \
-            --security-opt no-new-privileges simpleoffice-forky-render-smoke
+          # Upstream plymouthd requires UID 0 even for its private X11 renderer.
+          # No network, host display/device mounts, capabilities or privilege escalation.
+          timeout -k 5s 45s docker run --name "$container" --user 0:0 --network none --cap-drop ALL \
+            --security-opt no-new-privileges simpleoffice-forky-render-smoke \
+            script -qec 'bash /usr/local/lib/mini-station/check_forky_render.sh' /dev/null
 
   verify-artifact:
     name: Download and verify images

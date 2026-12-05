@@ -9,4 +9,5 @@ RUN test "$(dpkg --print-architecture)" = arm64 \
     && rm -rf /var/lib/apt/lists/*
 COPY check_wifi_client_packages.sh /usr/local/lib/mini-station/check_wifi_client_packages.sh
 USER 10001:10001
+HEALTHCHECK --interval=10s --timeout=5s --retries=2 CMD ["sh", "/usr/local/lib/mini-station/check_wifi_client_packages.sh"]
 CMD ["sh", "/usr/local/lib/mini-station/check_wifi_client_packages.sh"]
