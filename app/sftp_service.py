@@ -112,8 +112,9 @@ def system_service():
 def status():
     config = settings()
     if on_android():
-        from .android_sftp_server import status as embedded_status
-        running, fingerprint = embedded_status()
+        from .android_sftp_server import connection_status
+        connection = connection_status()
+        running = connection is not None
         try:
             available = sftp_setup.dependency() is not None
         except RuntimeError:
@@ -122,7 +123,9 @@ def status():
                 "state": "running" if running else ("stopped" if available else "unavailable"),
                 "health": {"ok": running, "message": "Android: manueller Start, nur registrierte SSH-Schlüssel, keine Shell."},
                 "system_service": {"available": False, "running": False, "unit": ""},
-                "owner": "android-in-process", "android": True, "host_fingerprint": fingerprint,
+                "owner": "android-in-process", "android": True,
+                "host_fingerprint": connection["fingerprint"] if connection else "",
+                "connection": {"uri": connection["uri"], "loopback": connection["loopback"]} if connection else None,
                 "capabilities": ["start", "stop", "restart", "scan", "settings"], "last_error": None}
     try:
         system = system_service()

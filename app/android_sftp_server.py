@@ -119,11 +119,28 @@ def start(config, app):
             raise
 
 
-def status():
+def connection_status():
+    """Describe the live socket, not a saved draft that may never have bound."""
     with _LOCK:
-        if _instance is None or _instance.closed:
-            return False, ""
-        return True, fingerprint(_instance.host_key)
+        instance = _instance
+        if instance is None:
+            return None
+        with instance.lock:
+            if instance.closed:
+                return None
+            try:
+                host, port, *_ = instance.socket.getsockname()
+            except OSError:
+                return None
+            address = ipaddress.ip_address(host)
+            display_host = f"[{address}]" if address.version == 6 else str(address)
+            return {"uri": f"sftp://{display_host}:{port}", "loopback": address.is_loopback,
+                    "fingerprint": fingerprint(instance.host_key)}
+
+
+def status():
+    details = connection_status()
+    return (True, details["fingerprint"]) if details else (False, "")
 
 
 def stop():

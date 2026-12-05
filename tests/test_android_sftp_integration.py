@@ -307,10 +307,16 @@ class ApkSftpLifecycle:
         assert response.status_code == 200, "starting through Mini Services failed"
         data = response.get_json()
         assert data["state"] == "running" and data["host_fingerprint"].startswith("SHA256:")
+        uri = f"sftp://127.0.0.1:{self.port}"
+        assert data["connection"] == {"uri": uri, "loopback": True}
+        page = self.client.get("/admin/mini-services/sftp")
+        assert page.status_code == 200 and uri in page.get_data(as_text=True)
         return data["host_fingerprint"]
 
     def _assert_stopped(self):
-        assert sftp_service.status()["state"] == "stopped", "unexpected background SFTP listener"
+        status = sftp_service.status()
+        assert status["state"] == "stopped", "unexpected background SFTP listener"
+        assert status["connection"] is None and not status["host_fingerprint"]
         try:
             opened = socket.create_connection(("127.0.0.1", self.port), timeout=.5)
         except ConnectionRefusedError:

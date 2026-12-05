@@ -8,7 +8,16 @@
   <div class="alert alert-secondary">{{ service.health.message }}</div>
   {% if service.android %}
   <p>{{ 'The Android listener stops when the app is no longer visible. For LAN access use the phone’s current private IP. No internet port is opened automatically.' if g.language == 'en' else 'Der Android-Dienst stoppt, sobald die App nicht mehr sichtbar ist. Für das lokale Netz die aktuelle private IP des Telefons verwenden. Es wird kein Internet-Port automatisch geöffnet.' }}</p>
-  {% if service.host_fingerprint %}<p>{{ 'Server fingerprint:' if g.language == 'en' else 'Server-Fingerabdruck:' }} <code>{{ service.host_fingerprint }}</code></p>{% endif %}
+  {% if service.connection %}
+  <section class="card card-body mb-3" aria-labelledby="sftp-connection-heading">
+    <h2 class="h5" id="sftp-connection-heading">{{ 'Current connection' if g.language == 'en' else 'Aktuelle Verbindung' }}</h2>
+    <p>{{ 'Local test only. Other devices cannot use this loopback address.' if service.connection.loopback and g.language == 'en' else 'Nur lokaler Test. Andere Geräte können diese Loopback-Adresse nicht verwenden.' if service.connection.loopback else 'Use this address from another device on the local network. Reachability still depends on the network.' if g.language == 'en' else 'Verwende diese Adresse von einem anderen Gerät im lokalen Netz. Die Erreichbarkeit hängt weiterhin vom Netz ab.' }}</p>
+    <p>{{ 'SFTP address:' if g.language == 'en' else 'SFTP-Adresse:' }} <code id="sftp-live-uri">{{ service.connection.uri }}</code>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-target="#sftp-live-uri">{{ 'Copy address' if g.language == 'en' else 'Adresse kopieren' }}</button></p>
+    <p class="mb-0">{{ 'Server fingerprint:' if g.language == 'en' else 'Server-Fingerabdruck:' }} <code id="sftp-live-fingerprint">{{ service.host_fingerprint }}</code>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-target="#sftp-live-fingerprint">{{ 'Copy fingerprint' if g.language == 'en' else 'Fingerabdruck kopieren' }}</button></p>
+  </section>
+  {% endif %}
   {% endif %}
   <form class="card card-body" method="post">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
