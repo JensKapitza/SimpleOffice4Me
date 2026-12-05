@@ -1,0 +1,5 @@
+# Optional drop-in for simpleoffice-intercom.service.
+# Install only on a floor station that has its own private display key.
+[Service]
+ExecStart=
+ExecStart=/opt/simpleoffice-intercom/venv/bin/python -I -m tools.launcher start --server-profile intercom --station-config /etc/simpleoffice-intercom/floor.toml --station-display-key /etc/simpleoffice-intercom/floor-display.key

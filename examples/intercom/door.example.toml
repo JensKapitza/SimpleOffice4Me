@@ -1,0 +1,13 @@
+# Copy to a private 0600 file and replace the example values.
+host = "127.0.0.1"
+port = 4740
+ca = "ca.pem"
+cert = "haustuer.pem"
+key = "haustuer.key"
+state-dir = "state"
+server-name = "etage1"
+floor-fingerprint = "replace-with-the-64-character-hex-fingerprint"
+input = "ring"
+# Optional for "watch"; use your board's chip and GPIO line offset, not a header pin number.
+# gpio-chip = "/dev/gpiochip0"
+# gpio-line = 17
