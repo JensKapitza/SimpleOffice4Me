@@ -15,6 +15,13 @@ check_payload() {
   for entry in bootcode.bin start.elf fixup.dat; do
     [[ -s "$files/usr/lib/raspi-firmware/$entry" ]]
   done
+  # These are built-in Linux USB classes, not out-of-tree DKMS claims.
+  local module modules="$files/usr/lib/modules/$abi/kernel"
+  for module in rtl8xxxu rt2800usb ath9k_htc uvcvideo; do
+    [[ -n "$(find "$modules" -type f -name "$module.ko*" -print -quit)" ]]
+    printf 'trixie_armel_usb_module=present; module=%s
+' "$module"
+  done
 }
 
 [[ $# -eq 0 && "$(dpkg --print-architecture)" == armel ]]

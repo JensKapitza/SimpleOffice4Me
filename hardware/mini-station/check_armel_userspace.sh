@@ -27,6 +27,15 @@ docker run --rm --platform linux/arm/v5 --network none --read-only \
   --entrypoint /simpleoffice-qemu "$image" -cpu arm1176 \
   /usr/bin/python3 -B /opt/simpleoffice/test_armel_userspace.py
 
+# Use ARM1176 for every child too. In-process plugin scanning avoids an
+# implicit binfmt fallback to a newer virtual CPU for GStreamer's helper.
+docker run --rm --platform linux/arm/v5 --network none --read-only \
+  --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m \
+  --mount "type=bind,source=$qemu,target=/simpleoffice-qemu,readonly" \
+  --entrypoint /simpleoffice-qemu "$image" -cpu arm1176 \
+  /usr/bin/python3 -B /opt/simpleoffice/check_armel_local_io.py
+
 # Copy only the staged test inputs, not the container root or vendor firmware.
 container="$(docker create --platform linux/arm/v5 --network none "$image")"
 docker cp "$container:/opt/simpleoffice-kernel/." "$work"

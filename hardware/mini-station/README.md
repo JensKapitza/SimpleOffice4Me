@@ -466,3 +466,25 @@ das Image installiert nicht automatisch SimpleOffice4Me, die Kopplung oder
 einen Kameraempfänger. Bootdateien und Gerätebaum bleiben unverändert. Ein
 originaler Zero/Zero W ohne „2“ ist kein ARM64-Ziel dieser Variante. Kamera,
 Kabel, Kernel und Bildanzeige auf echter Hardware separat prüfen.
+
+### Originaler Zero / Zero W / WH: ARMv6 statt ARM64
+
+Diese Geräte nutzen eine gemeinsame Debian-13-`armel`-Basis. Das
+ARM64-Abbild für den Zero 2 W (auch das CSI-Testimage) ist für sie
+nicht geeignet. Die Paket- und QEMU-Prüfungen unterscheiden den Kernel,
+die USB-WLAN-Software und die Kamera-Software von echter Geräteabnahme.
+
+- **Zero bis Revision 1.2:** Kein CSI-Anschluss. Als Bildquelle kommt eine
+  UVC-USB-Kamera infrage. Originale Zero ohne „W“ brauchen fürs Funknetz
+  einen unterstützten USB-WLAN-Adapter.
+- **Zero Revision 1.3, Zero W und WH:** CSI vorhanden; Zero W/WH haben
+  zusätzlich eingebautes WLAN. USB-WLAN bleibt möglich, sofern Linux den
+  jeweiligen USB-Chipsatz unterstützt.
+- **Zero 2 W, mit oder ohne bestückte Leiste:** Eigenes ARM64-Testimage.
+
+WLAN-Stick und USB-Kamera benötigen zusammen einen USB-OTG-Hub, bei Bedarf
+mit eigener Stromversorgung. Ein Funkstick ist keine automatische
+Mesh-Freigabe. Die Erkennung und WLAN-Anmeldung des konkreten Geräts sowie
+die Aufnahme mit echter Kamera bleiben gesonderte Hardwaretests. QEMU
+prüft hier keine USB- oder Funkhardware. Das ARMv6-Testfixture ist noch
+kein flashbares SD-Abbild.
