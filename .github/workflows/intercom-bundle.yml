@@ -11,6 +11,8 @@ on:
       - 'tests/test_intercom_server_profile.py'
       - 'setup.py'
       - 'pyproject.toml'
+      - 'requirements-ci-browser.txt'
+      - 'requirements-ci-pip.txt'
       - 'MANIFEST.in'
       - '.github/workflows/intercom-bundle.yml'
       - 'LICENSE'
@@ -88,3 +90,28 @@ jobs:
         run: |
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
             simpleoffice-intercom-arm-smoke
+  browser:
+    name: Verify the private floor display in Chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Choose browser runner Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install checked browser tooling and local test application
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci-browser.txt
+          python -m pip install --editable .
+          python -m playwright install --with-deps chromium
+      - name: Render a synthetic still and verify it goes away
+        env:
+          SO4ME_INTERCOM_TEST_CHROMIUM: playwright
+        run: python -m unittest -v tests.test_intercom_server_profile.PrivateDisplayTest

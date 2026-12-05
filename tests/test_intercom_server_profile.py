@@ -643,13 +643,21 @@ class PrivateDisplayTest(unittest.TestCase):
                     if chromium:
                         from playwright.sync_api import sync_playwright
                         with sync_playwright() as pw:
-                            browser = pw.chromium.launch(executable_path=chromium)
-                            page = browser.new_page(http_credentials={"username": "etage", "password": secret})
-                            page.goto(f"http://{address}:{port}/etage", timeout=7000)
-                            page.wait_for_function("document.querySelector('#frame').naturalWidth === 160", timeout=7000)
-                            press(2)
-                            page.locator("#frame").wait_for(state="hidden", timeout=5000)
-                            browser.close()
+                            browser = pw.chromium.launch(executable_path=None if chromium == "playwright" else chromium)
+                            context = browser.new_context(http_credentials={"username": "etage", "password": secret})
+                            page = context.new_page()
+                            try:
+                                page.goto(f"http://{address}:{port}/etage", timeout=7000)
+                                loaded = "document.querySelector('#frame').naturalWidth === 160"
+                                page.wait_for_function(loaded, timeout=7000)
+                                context.set_offline(True)
+                                page.locator("#frame").wait_for(state="hidden", timeout=5000)
+                                context.set_offline(False)
+                                page.wait_for_function(loaded, timeout=7000)
+                                press(2)
+                                page.locator("#frame").wait_for(state="hidden", timeout=5000)
+                            finally:
+                                browser.close()
                     else:
                         press(2)
                     self.assertEqual(204, get("/etage/bild", secret)[0])
