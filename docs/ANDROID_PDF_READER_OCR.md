@@ -1,10 +1,16 @@
 # PDF-Seiten im Android-Reader offline vorlesen
 
-In der Android-APK liest **Vorlesen** die vorhandene Textschicht der
-ausgewählten PDF-Seite. Bei einem Scan stattdessen **OCR und vorlesen**
-verwenden. Diese Aktion erkennt nur die aktuelle Seite. Eine bereits
-auswählbare Überschrift oder Fußzeile bleibt erhalten, wenn dieselbe Zeile
-auch in der OCR-Ausgabe gefunden wird. Für das Vorlesen muss weiterhin
+**Vorlesen** liest die vorhandene Textschicht der ausgewählten PDF-Seite,
+sofern ein separater Text-Extraktor verfügbar ist. Bei einem Scan stattdessen
+**OCR und vorlesen** verwenden. Diese Aktion erkennt nur die aktuelle Seite.
+Wenn die Textschicht separat extrahiert werden kann, bleibt sie erhalten;
+doppelt erkannte Zeilen werden zusammengeführt. In der eingebetteten
+Android-APK ohne Poppler oder eigenständig startbaren Python-Interpreter
+nutzt die explizite OCR direkt den isolierten Android-Renderer. In diesem
+Fall stammt auch der Text auswählbarer Bereiche ausschließlich aus OCR und
+kann Erkennungsfehler enthalten. Reines Textschicht-Vorlesen bleibt in diesem
+Fall ausdrücklich nicht verfügbar; es startet keine automatische OCR.
+Ein sicherer nativer Text-Extraktor ist dafür noch erforderlich. Für das Vorlesen muss weiterhin
 eine lokal verfügbare Stimme eingerichtet sein. Die Funktion **Bis zu fünf Seiten
 vorlesen** bleibt im Textmodus und stoppt an der ersten Seite ohne Textschicht.
 Bei weiteren Scanseiten muss **OCR und vorlesen** erneut gewählt werden.
@@ -30,7 +36,7 @@ abgelehnt. Die vorhandene Reader-Grenze von 64 MiB gilt weiter.
 ## Prüfung (synthetische Daten)
 
 ```bash
-python -m unittest -v tests.test_android_pdf_ocr tests.test_reader_read_aloud
+python -m unittest -v tests.test_android_pdf_ocr tests.test_reader_read_aloud tests.test_reader_embedded_android
 cd android/apk
 gradle --no-daemon testDebugUnitTest assembleDebug
 gradle --no-daemon -PsimpleofficeAndroidPdfOcrAcceptance=true assembleDebugAndroidTest
@@ -52,11 +58,12 @@ Mit einem Test-PDF aus einer Textseite, einer reinen Scanseite und einer
 Mischseite testen. Eine installierte Offline-Stimme auswählen, Flugmodus
 aktivieren, WLAN ausschalten und zunächst den Gerätelautsprecher verwenden.
 
-1. Auf der Textseite **Vorlesen** wählen und auf den Text dieser Seite achten.
+1. Auf der Textseite **Vorlesen** wählen. Ist kein separater Text-Extraktor verfügbar, muss der Reader dies melden, ohne OCR automatisch zu starten. Dann ausdrücklich **OCR und vorlesen** wählen.
 2. Auf der Scanseite **OCR und vorlesen** wählen. Der Text der gewählten
    Seite muss hörbar sein, nicht der einer Nachbarseite.
-3. Auf der Mischseite **OCR und vorlesen** wählen. Text aus Scan und
-   Textschicht muss hörbar sein, eine gemeinsame Zeile nur einmal.
+3. Auf der Mischseite **OCR und vorlesen** wählen. Mit separatem Extraktor
+   müssen Scan und Textschicht zusammengeführt werden. Ohne Extraktor gilt
+   die OCR-Ausgabe der gesamten gewählten Seite ohne Textschicht-Garantie.
 4. Falls der WebView **Fortsetzen** anzeigt, damit die vorbereitete Ausgabe
    starten. **Bis zu fünf Seiten vorlesen** muss an der ersten reinen Scanseite
    anhalten, statt eine spätere Seite zu überspringen oder still abzubrechen.

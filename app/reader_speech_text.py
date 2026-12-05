@@ -279,9 +279,12 @@ def _python_pdf_page_text(source: Path, page: int) -> str:
         raise ReadAloudError("pdf_text_unavailable", 422) from exc
 
 
-def pdf_page_text(source: Path, page: int) -> str:
+def pdf_page_text(source: Path, page: int, *, embedded_android: bool = False) -> str:
     tool = shutil.which("pdftotext")
     if not tool:
+        # Chaquopy embeds CPython; sys.executable is not a standalone interpreter.
+        if embedded_android or not sys.executable:
+            raise ReadAloudError("pdf_extractor_unavailable", 503)
         return _python_pdf_page_text(source, page)
     text = bounded_tool_output(
         [tool, "-f", str(page), "-l", str(page), "-enc", "UTF-8", str(source), "-"],

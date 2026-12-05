@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import io
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -439,10 +440,18 @@ def _read_aloud(document_id: str, *, allow_ocr: bool, text_only: bool = False):
 def _speech_pdf_page(
     source: Path, page: int, language: str, *, allow_ocr: bool, clockwise: int = 0,
 ) -> str:
-    text = pdf_page_text(source, page)
+    native = android_pdf_ocr.configured()
+    embedded_android = native and hasattr(sys, "getandroidapilevel")
+    try:
+        text = (pdf_page_text(source, page, embedded_android=True) if embedded_android
+                else pdf_page_text(source, page))
+    except ReadAloudError as exc:
+        if not (embedded_android and allow_ocr and exc.code == "pdf_extractor_unavailable"):
+            raise
+        # Explicit OCR can use the isolated native renderer even without a text extractor.
+        return android_pdf_ocr.recognize(source, page, clockwise=clockwise)
     if not allow_ocr:
         return text
-    native = android_pdf_ocr.configured()
     if not native and text.strip() and not pdf_page_has_images(source, page):
         return text
     try:
