@@ -307,6 +307,26 @@ class RunStationTest(unittest.TestCase):
         self.assertEqual(0, send("check-config").returncode)
         self.assertEqual(pending_bytes, status_file.read_bytes())
         self.assertEqual(1, send("ring").returncode)  # Cannot overwrite the pending event.
+
+        # A real TLS handshake rejects a floor certificate whose validity has
+        # not begun. The door retains its original pin and exact pending frame.
+        future_floor = fixtures.reissue_not_yet_valid("floor")
+        profile.write_text(original.replace(floor_cert.name, future_floor.name), encoding="utf-8")
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+            try:
+                self.assertTrue(select.select([process.stdout], [], [], 5)[0], "station did not become ready")
+                self.assertEqual(b"Station bereit.\n", process.stdout.readline())
+                rejected = send("retry")
+                self.assertEqual(1, rejected.returncode)
+                self.assertIn("TLS-Zertifikat noch nicht gültig", rejected.stderr)
+                self.assertNotIn(future_floor.name, rejected.stderr)
+                self.assertEqual(pending_bytes, status_file.read_bytes())
+                with closing(sqlite3.connect(floor_state / "ring-ledger.sqlite3")) as ledger:
+                    self.assertEqual(0, ledger.execute("SELECT COUNT(*) FROM device_receipts").fetchone()[0])
+            finally:
+                process.terminate()
+                self.assertEqual(0, process.wait(timeout=5))
+        profile.write_text(original, encoding="utf-8")
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
             try:
                 self.assertTrue(select.select([process.stdout], [], [], 5)[0], "station did not become ready")
@@ -319,6 +339,8 @@ class RunStationTest(unittest.TestCase):
                 self.assertIn("Ruf bestätigt.", restored.stdout)
                 self.assertIn("Kein ausstehender Ruf.", send("retry").stdout)
                 self.assertIn("Bereit.", send("status").stdout)
+                with closing(sqlite3.connect(floor_state / "ring-ledger.sqlite3")) as ledger:
+                    self.assertEqual([(1,)], ledger.execute("SELECT counter FROM device_receipts").fetchall())
                 self.assertEqual(0, send("ring").returncode)
                 # Replace only the board input. The public watch command, pairing,
                 # outbox, authenticated exchange and floor are the real ones.

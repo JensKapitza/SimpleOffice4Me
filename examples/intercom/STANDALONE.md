@@ -330,3 +330,9 @@ wenn die Anlage kein Internet hat. Ist die Uhrzeit korrekt und das
 Zertifikat tatsächlich abgelaufen, erneuere die Kopplung. Die Prüfung
 bleibt aktiv. Nach Korrektur neu klingeln: Ein GPIO-Tastendruck prüft
 den alten Stand leise und sendet dann einen frischen Ruf.
+
+Der automatisierte Test verwendet eine Gegenstelle mit einem erst später
+gültigen Testzertifikat. Die TLS-Verbindung scheitert, der ausstehende Ruf
+bleibt unverändert und die Etage verbucht nichts. Sobald die bekannte,
+gültige Testgegenstelle wieder erreichbar ist, wird der Ruf genau einmal
+bestätigt. Das ist kein Test der Uhrzeitversorgung auf echter Pi-Hardware.

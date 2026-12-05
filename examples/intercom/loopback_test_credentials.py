@@ -1,4 +1,5 @@
 """Short-lived synthetic TLS fixtures for local intercom self-tests only."""
+from datetime import datetime, timedelta, timezone
 import hashlib
 import ssl
 import subprocess
@@ -17,7 +18,7 @@ class EndpointFixtures:
                 "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
                 "-addext", "keyUsage=critical,keyCertSign,cRLSign",
                 "-addext", "subjectKeyIdentifier=hash", "-out", ca_cert, "-keyout", ca_key)
-        self.ca, self.pairs = ca_cert, {}
+        self.ca, self.ca_key, self.pairs = ca_cert, ca_key, {}
         for n, label in enumerate(("door", "floor", "relay", "other"), 1):
             cert, key, csr = (path / f"{label}.{ext}" for ext in ("pem", "key", "csr"))
             openssl("req", "-new", "-newkey", "ec",
@@ -37,6 +38,30 @@ class EndpointFixtures:
                     "-extfile", extensions,
                     "-set_serial", str(n), "-days", "1", "-out", cert)
             self.pairs[label] = cert, key
+
+    def reissue_not_yet_valid(self, label):
+        """Same test peer and key, but validity starts an hour after this run."""
+        root = self.ca.parent
+        target = root / f"{label}-future.pem"
+        config = root / "future-ca.cnf"
+        index, serial = root / "future-index", root / "future-serial"
+        index.write_text("", encoding="ascii")
+        serial.write_text("0100\n", encoding="ascii")
+        config.write_text((
+            "[ca]\ndefault_ca=fixture\n[fixture]\n"
+            f'database="{index}"\nserial="{serial}"\nnew_certs_dir="{root}"\n'
+            "default_md=sha256\npolicy=ident\n[ident]\ncommonName=supplied\n[leaf]\n"
+            + (root / f"{label}.cnf").read_text(encoding="ascii")
+        ), encoding="ascii")
+        now = datetime.now(timezone.utc)
+        valid_from, valid_until = (
+            (now + timedelta(hours=hours)).strftime("%Y%m%d%H%M%SZ") for hours in (1, 2)
+        )
+        openssl("ca", "-batch", "-notext", "-config", config, "-cert", self.ca,
+                "-keyfile", self.ca_key, "-in", root / f"{label}.csr",
+                "-startdate", valid_from, "-enddate", valid_until,
+                "-extensions", "leaf", "-out", target)
+        return target
 
     def context(self, label, server):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER if server else ssl.PROTOCOL_TLS_CLIENT)
