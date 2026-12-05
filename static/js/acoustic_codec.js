@@ -5,7 +5,9 @@
   const MAX_PAYLOAD_BYTES = 128;
   const PREAMBLE_BITS = 24;
   const SYNC = [1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1];
-  const DEFAULT_SYMBOL_MS = 6;
+  // Existing federation sound callers still speak the original 12 ms wire tempo.
+  const DEFAULT_SYMBOL_MS = 12;
+  const FAST_SYMBOL_MS = 6;
   const FRAME_VERSION = 1;
   const FEC_IDS = Object.freeze({ none: 0, hamming: 1, repetition: 2, repeat3: 2 });
 
@@ -79,10 +81,10 @@
     bits.push(...SYNC, ...bitsFromBytes(header), ...bitsFromBytes(coded));
     return bits;
   }
-  function measure(text, fec) {
+  function measure(text, fec, symbolMs = DEFAULT_SYMBOL_MS) {
     const payload = bytesOf(text);
     const fits = payload.length <= MAX_PAYLOAD_BYTES;
-    const durationMs = fits ? frameBits(payload, { fec }).length * DEFAULT_SYMBOL_MS : null;
+    const durationMs = fits ? frameBits(payload, { fec }).length * symbolMs : null;
     return { bytes: payload.length, fits, durationMs };
   }
 
@@ -187,6 +189,6 @@
     }
   }
 
-  root.AcousticCodec = Object.freeze({ encode, measure, Decoder, crc16, MAX_PAYLOAD_BYTES, MAX_BYTES: MAX_PAYLOAD_BYTES, DEFAULT_SYMBOL_MS, FEC_MODES: Object.freeze(['hamming', 'repeat3', 'none']) });
+  root.AcousticCodec = Object.freeze({ encode, measure, Decoder, crc16, MAX_PAYLOAD_BYTES, MAX_BYTES: MAX_PAYLOAD_BYTES, DEFAULT_SYMBOL_MS, FAST_SYMBOL_MS, FEC_MODES: Object.freeze(['hamming', 'repeat3', 'none']) });
   if (typeof module !== 'undefined' && module.exports) module.exports = root.AcousticCodec;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

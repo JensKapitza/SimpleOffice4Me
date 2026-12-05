@@ -14,9 +14,10 @@ function harness({ decoded = null, permission = null } = {}) {
     removeAttribute(name) { delete this[name]; }
     focus() { this.focused = true; }
   }
-  const nodes = Object.fromEntries(['send', 'receive', 'stop', 'status', 'text', 'result', 'link', 'band', 'fec'].map((key) => [key, new Element()]));
+  const nodes = Object.fromEntries(['send', 'receive', 'stop', 'status', 'text', 'result', 'link', 'band', 'fec', 'speed'].map((key) => [key, new Element()]));
   nodes.band.value = 'audible';
   nodes.fec.value = 'hamming';
+  nodes.speed.value = 'fast';
   const root = { querySelector: (selector) => ({
     '[data-acoustic-send]': nodes.send,
     '[data-acoustic-receive]': nodes.receive,
@@ -27,6 +28,7 @@ function harness({ decoded = null, permission = null } = {}) {
     '[data-acoustic-link]': nodes.link,
     '[data-acoustic-band]': nodes.band,
     '[data-acoustic-fec]': nodes.fec,
+    '[data-acoustic-speed]': nodes.speed,
   })[selector] || null };
   let micRequests = 0;
   let lastOptions;
@@ -51,6 +53,8 @@ function harness({ decoded = null, permission = null } = {}) {
   const window = {
     AudioContext: FakeContext,
     AcousticCodec: {
+      DEFAULT_SYMBOL_MS: 12,
+      FAST_SYMBOL_MS: 6,
       encode(text, options) { lastOptions = options; return new Float32Array(text.length); },
       Decoder: class { constructor(options) { lastOptions = options; } push() { return decoded; } },
     },
@@ -77,7 +81,7 @@ test('plays encoded PCM from the acoustic textarea and reports completion', asyn
   h.nodes.text.value = 'draft text';
   await h.nodes.send.click();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(JSON.stringify(h.lastOptions()), JSON.stringify({ sampleRate: 48000, band: 'audible', fec: 'hamming' }));
+  assert.equal(JSON.stringify(h.lastOptions()), JSON.stringify({ sampleRate: 48000, band: 'audible', fec: 'hamming', symbolMs: 6 }));
   assert.equal(h.nodes.status.textContent, 'Sending complete.');
   assert.equal(h.contexts[0].state, 'closed');
 });
@@ -126,4 +130,17 @@ test('received HTTP links can be opened explicitly and ordinary text stays inert
     assert.equal(h.nodes.link.hidden, !value.startsWith('https://'));
     assert.equal(h.nodes.link.href, value.startsWith('https://') ? value : undefined);
   }
+});
+
+test('compatibility setting is passed to the encoder and decoder; settings are frozen while listening', async () => {
+  const h = harness();
+  h.nodes.speed.value = 'legacy';
+  h.nodes.text.value = 'legacy draft';
+  await h.nodes.send.click();
+  assert.equal(h.lastOptions().symbolMs, 12);
+  await h.nodes.receive.click();
+  assert.equal(h.lastOptions().symbolMs, 12);
+  assert.equal(h.nodes.speed.disabled, true);
+  await h.nodes.stop.click();
+  assert.equal(h.nodes.speed.disabled, false);
 });

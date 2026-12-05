@@ -59,14 +59,14 @@ test('Hamming FEC corrects a corrupted coded bit before CRC validation', () => {
 test('resampled maximum-length messages survive both sample-rate directions', () => {
   for (const [from, to, band, fec] of [[44100, 48000, 'ultrasound', 'repeat3'], [48000, 44100, 'audible', 'hamming']]) {
     const message = 'ä'.repeat(64);
-    const pcm = Codec.encode(message, { sampleRate: from, band, fec });
+    const pcm = Codec.encode(message, { sampleRate: from, band, fec, symbolMs: Codec.FAST_SYMBOL_MS });
     const lead = 5371;
     const signal = new Float32Array(lead + Math.ceil(pcm.length * to / from) + 4096);
     for (let i = 0; i < pcm.length * to / from; i++) {
       const at = i * from / to, left = Math.floor(at), fraction = at - left;
       signal[lead + i] = pcm[left] * (1 - fraction) + (pcm[left + 1] || 0) * fraction + 0.008 * Math.sin(i);
     }
-    const decoder = new Codec.Decoder({ sampleRate: to, band, fec });
+    const decoder = new Codec.Decoder({ sampleRate: to, band, fec, symbolMs: Codec.FAST_SYMBOL_MS });
     let decoded = null;
     for (let i = 0; i < signal.length && decoded === null; i += 4096) {
       decoded = decoder.push(signal.subarray(i, i + 4096));
@@ -90,13 +90,13 @@ test('transfer budget matches the encoded duration for every correction mode', (
   assert.equal(Codec.measure('ä'.repeat(65), 'none').fits, false);
 });
 
-test('faster default symbols shorten transfers while retaining acoustic round trips', () => {
-  assert.equal(Codec.DEFAULT_SYMBOL_MS, 6);
+test('explicit fast symbols shorten transfers while retaining acoustic round trips', () => {
+  assert.equal(Codec.FAST_SYMBOL_MS, 6);
   const message = 'Android to laptop: Grüße';
-  const options = { sampleRate: 48000, band: 'audible', fec: 'hamming' };
+  const options = { sampleRate: 48000, band: 'audible', fec: 'hamming', symbolMs: Codec.FAST_SYMBOL_MS };
   const pcm = Codec.encode(message, options);
   assert.equal(new Codec.Decoder(options).push(pcm), message);
-  assert.equal(pcm.length / 48, Codec.measure(message, 'hamming').durationMs);
+  assert.equal(pcm.length / 48, Codec.measure(message, 'hamming', Codec.FAST_SYMBOL_MS).durationMs);
   const lead = 777;
   const noisy = new Float32Array(lead + pcm.length + 2048);
   let seed = 1;
@@ -110,4 +110,19 @@ test('faster default symbols shorten transfers while retaining acoustic round tr
     decoded = decoder.push(noisy.subarray(at, Math.min(noisy.length, at + 2048)));
   }
   assert.equal(decoded, message);
+});
+
+test('legacy default stays 12 ms for shared modem callers and offers a correct duration', () => {
+  const message = 'Cross-version café';
+  const options = { sampleRate: 44100, band: 'audible', fec: 'hamming' };
+  assert.equal(Codec.DEFAULT_SYMBOL_MS, 12);
+  const legacy = { ...options, symbolMs: Codec.DEFAULT_SYMBOL_MS };
+  const fast = { ...options, symbolMs: Codec.FAST_SYMBOL_MS };
+  const legacyPcm = Codec.encode(message, legacy);
+  assert.equal(new Codec.Decoder(legacy).push(legacyPcm), message);
+  assert.equal(new Codec.Decoder(fast).push(legacyPcm), null);
+  const oldDuration = Codec.measure(message, options.fec, Codec.DEFAULT_SYMBOL_MS).durationMs;
+  const fastDuration = Codec.measure(message, options.fec, Codec.FAST_SYMBOL_MS).durationMs;
+  assert.equal(oldDuration, fastDuration * 2);
+  assert.equal(legacyPcm.length, Math.round(oldDuration * options.sampleRate / 1000));
 });

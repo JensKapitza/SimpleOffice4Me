@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import shutil
 import tempfile
@@ -60,10 +61,16 @@ class AcousticShareBrowserTests(unittest.TestCase):
         self.server_thread.join(timeout=5)
 
     def test_mobile_send_and_receive_generated_acoustic_signal(self):
+        self._round_trip('fast', 6)
+
+    def test_mobile_send_and_receive_with_legacy_tempo(self):
+        self._round_trip('legacy', 12)
+
+    def _round_trip(self, selected_speed, symbol_ms):
         from playwright.sync_api import sync_playwright
         from playwright.sync_api import expect
 
-        executable = shutil.which("chromium")
+        executable = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or shutil.which("chromium")
         if not executable:
             self.skipTest("System Chromium is required")
         payload = "Mobile send: Grüße 🌍"
@@ -96,6 +103,7 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 status = page.locator("[data-acoustic-status]")
                 band = page.locator("[data-acoustic-band]")
                 fec = page.locator("[data-acoustic-fec]")
+                speed = page.locator("[data-acoustic-speed]")
                 send = page.locator("[data-acoustic-send]")
                 receive = page.locator("[data-acoustic-receive]")
 
@@ -104,7 +112,9 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 self.assertTrue(receive.is_visible())
                 self.assertEqual("audible", band.input_value())
                 self.assertEqual("hamming", fec.input_value())
+                self.assertEqual("fast", speed.input_value())
                 text_input.fill(payload)
+                speed.select_option(selected_speed)
                 fec.select_option("repeat3")
                 send.tap()
                 expect(status).to_contain_text(
@@ -115,10 +125,10 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 # Feed a genuine modem waveform into the real receiver through a
                 # Web Audio MediaStreamDestination, replacing only getUserMedia.
                 # The page's decoder, framing, FEC, and output UI remain real.
-                page.evaluate("""incoming => {
+                page.evaluate("""({incoming, symbolMs}) => {
                   const sampleRate = 48000;
                   const context = new AudioContext({sampleRate});
-                  const pcm = window.AcousticCodec.encode(incoming, {sampleRate, band: 'audible', fec: 'repeat3'});
+                  const pcm = window.AcousticCodec.encode(incoming, {sampleRate, band: 'audible', fec: 'repeat3', symbolMs});
                   const leadSilence = 24000;
                   const buffer = context.createBuffer(1, leadSilence + pcm.length + 4096, sampleRate);
                   const channel = buffer.getChannelData(0);
@@ -137,7 +147,7 @@ class AcousticShareBrowserTests(unittest.TestCase):
                     }
                   });
                   window.__acousticTestAudio = {context, source, destination};
-                }""", incoming)
+                }""", {"incoming": incoming, "symbolMs": symbol_ms})
                 receive.tap()
                 expect(result).to_have_value(incoming, timeout=15000)
                 self.assertEqual(incoming, result.input_value())

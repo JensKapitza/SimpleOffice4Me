@@ -16,6 +16,7 @@
     const receivedLink = root.querySelector('[data-acoustic-link]');
     const bandSelect = root.querySelector('[data-acoustic-band]');
     const fecSelect = root.querySelector('[data-acoustic-fec]');
+    const speedSelect = root.querySelector('[data-acoustic-speed]');
     if (!sendButton || !receiveButton || !stopButton || !status || !input || !output) return;
 
     const isGerman = (document.documentElement.lang || '').toLowerCase().startsWith('de');
@@ -27,7 +28,7 @@
     const budget = root.querySelector('[data-acoustic-budget]');
     function updateBudget() {
       if (!budget || !window.AcousticCodec) return;
-      const size = window.AcousticCodec.measure(input.value, selectedFec());
+      const size = window.AcousticCodec.measure(input.value, selectedFec(), selectedSymbolMs());
       const limit = window.AcousticCodec.MAX_BYTES;
       const seconds = Math.ceil(size.durationMs / 1000);
       const hint = size.fits
@@ -38,6 +39,7 @@
     }
     input.addEventListener('input', updateBudget);
     fecSelect.addEventListener('change', updateBudget);
+    speedSelect?.addEventListener('change', updateBudget);
     function setStatus(message) { status.textContent = message; }
     function setBusy(busy) {
       sendButton.disabled = busy;
@@ -45,6 +47,7 @@
       stopButton.disabled = !busy;
       bandSelect.disabled = busy;
       fecSelect.disabled = busy;
+      if (speedSelect) speedSelect.disabled = busy;
       updateBudget();
     }
     function selectedBand() {
@@ -53,6 +56,12 @@
     function selectedFec() {
       const value = fecSelect?.value;
       return ['hamming', 'repeat3', 'none'].includes(value) ? value : 'hamming';
+    }
+    function selectedSymbolMs() {
+      return speedSelect?.value === 'legacy' ? window.AcousticCodec.DEFAULT_SYMBOL_MS : window.AcousticCodec.FAST_SYMBOL_MS;
+    }
+    function modemOptions(sampleRate, band) {
+      return { sampleRate, band, fec: selectedFec(), symbolMs: selectedSymbolMs() };
     }
     function contextConstructor() { return window.AudioContext || window.webkitAudioContext; }
 
@@ -121,7 +130,7 @@
           return;
         }
         let samples;
-        try { samples = window.AcousticCodec.encode(text, { sampleRate: rate, band, fec: selectedFec() }); }
+        try { samples = window.AcousticCodec.encode(text, modemOptions(rate, band)); }
         catch (error) {
           if (error instanceof RangeError && /payload|exceed|bytes/i.test(error.message)) { finish(operation, words.badText); return; }
           throw error;
@@ -165,7 +174,7 @@
           finish(operation, isGerman ? 'Bitte auf beiden Geräten das hörbare Band wählen.' : 'Choose the audible band on both devices.');
           return;
         }
-        const decoder = new window.AcousticCodec.Decoder({ sampleRate: rate, band, fec: selectedFec() });
+        const decoder = new window.AcousticCodec.Decoder(modemOptions(rate, band));
         operation.inputNode = operation.context.createMediaStreamSource(operation.stream);
         operation.processor = operation.context.createScriptProcessor(2048, 1, 1);
         operation.processor.onaudioprocess = (event) => {

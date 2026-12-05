@@ -1,7 +1,7 @@
   <details class="card mb-4" data-acoustic-share>
     <summary class="card-header py-3">{{ 'Send or receive by sound' if en else 'Per Ton senden oder empfangen' }}</summary>
     <div class="card-body">
-      <p>{{ 'Open this page on both devices and choose the same frequency band and error correction. Audible is recommended for phone-to-laptop transfers. Start receiving first, then send.' if en else 'Öffne diese Seite auf beiden Geräten und wähle dasselbe Frequenzband und dieselbe Fehlerkorrektur. Für Übertragungen vom Handy zum Laptop wird „Hörbar“ empfohlen. Starte zuerst den Empfang und sende dann.' }}</p>
+      <p>{{ 'Open this page on both devices and choose the same frequency band, error correction and speed. Audible is recommended for phone-to-laptop transfers. Start receiving first, then send.' if en else 'Öffne diese Seite auf beiden Geräten und wähle dasselbe Frequenzband, dieselbe Fehlerkorrektur und dasselbe Tempo. Für Übertragungen vom Handy zum Laptop wird „Hörbar“ empfohlen. Starte zuerst den Empfang und sende dann.' }}</p>
       <div class="row g-3 mb-3">
         <div class="col-sm-6"><label class="form-label" for="acoustic-band">{{ 'Frequency band' if en else 'Frequenzband' }}</label>
           <select class="form-select" id="acoustic-band" data-acoustic-band>
@@ -17,6 +17,13 @@
             <option value="none">{{ 'Checksum only' if en else 'Nur Prüfsumme' }}</option>
           </select>
           <div class="form-text">{{ 'Hamming corrects single bit errors. Triple repetition takes longer and uses a majority vote. Checksum only is fastest.' if en else 'Hamming korrigiert einzelne Bitfehler. Dreifache Wiederholung dauert länger und entscheidet per Mehrheitsvergleich. Nur die Prüfsumme zu verwenden geht am schnellsten.' }}</div>
+        </div>
+        <div class="col-sm-6"><label class="form-label" for="acoustic-speed">{{ 'Speed' if en else 'Tempo' }}</label>
+          <select class="form-select" id="acoustic-speed" data-acoustic-speed aria-describedby="acoustic-speed-hint">
+            <option value="fast" selected>{{ 'Fast (both devices updated)' if en else 'Schnell (beide Geräte aktuell)' }}</option>
+            <option value="legacy">{{ 'Compatible with older versions' if en else 'Kompatibel mit älteren Versionen' }}</option>
+          </select>
+          <div class="form-text" id="acoustic-speed-hint">{{ 'If one device does not offer a speed setting, choose the compatible speed on the updated device. Still match the frequency band and error correction.' if en else 'Fehlt auf einem Gerät die Tempo-Auswahl, wähle auf dem aktualisierten Gerät das kompatible Tempo. Frequenzband und Fehlerkorrektur müssen weiterhin übereinstimmen.' }}</div>
         </div>
       </div>
       <label for="acoustic-text" class="form-label">{{ 'Message to send' if en else 'Nachricht zum Senden' }}</label>
