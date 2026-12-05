@@ -212,8 +212,26 @@ Für Start ohne Desktop-Anmeldung muss der Benutzer-Dienstmanager bereits
 beim Boot starten. Auf einem dafür vorgesehenen Debian-Gerät kann der
 Betreiber das für genau das Stationskonto mit `loginctl enable-linger`
 freigeben. Die Einheit installiert keine Komponenten, erzeugt keine
-Zertifikate und ändert keine Audiorechte. Kontrolliere im Journal, dass
-„Station bereit.“ erscheint. Nach einem laufenden Prozess allein ist der
+Zertifikate und ändert keine Audiorechte. Teste den in der TOML gewählten
+ALSA-Ausgang vor der Inbetriebnahme unter genau diesem Stationskonto,
+nicht als Root und nicht aus einer anderen Desktop-Sitzung:
+
+```sh
+sudo -u simpleoffice-intercom -- /usr/bin/python3 -E /pfad/zu/alsa_chime.py \
+  'plughw:CARD=USB,DEV=0' /pfad/zur/klingel.wav
+```
+
+Der Befehl spielt einmal den angegebenen lokalen Ton. Ersetze Beispielkonto,
+Gerät und Pfade durch die tatsächlichen Werte. Der Ausgang muss auch
+nach einem Start ohne Login für das Stationskonto zugänglich sein. Wenn
+ein Geräte-ACL nötig ist, nur den gewählten Ausgang freigeben. Die Gruppe
+`audio` erlaubt systemweit mehr als diesen einzelnen Ausgang und ist nur
+eine bewusste Option auf einer dedizierten, vertrauenswürdigen Station.
+Keinen Ton als Root abspielen und keine globalen Schreibrechte auf
+`/dev/snd` vergeben. Nach einer Änderung der Gruppenrechte den
+Benutzer-Dienstmanager neu starten, damit er die neue Gruppe übernimmt.
+
+Kontrolliere im Journal, dass „Station bereit.“ erscheint. Nach einem laufenden Prozess allein ist der
 Port noch nicht als bereit bestätigt. Fehlt beim Boot nur die konfigurierte
 IP-Adresse, bleibt der Empfänger aktiv und versucht exakt diese Adresse
 alle fünf Sekunden erneut. Er öffnet keinen Ersatz-Port und bindet nicht

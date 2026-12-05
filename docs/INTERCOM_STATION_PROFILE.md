@@ -81,7 +81,10 @@ Konfiguration liegt unter `/etc/simpleoffice-intercom/floor.toml`, gehört
 dem Stationskonto (Modus `0600`) und setzt `state-dir` auf
 `/var/lib/simpleoffice-intercom`. Zertifikate, Schlüssel und Klangdatei
 liegen außerhalb von Benutzer-Home-Verzeichnissen; Zugriff nur für das
-Stationskonto. Die Unit vergibt keine zusätzlichen Audiorechte.
+Stationskonto. Die Unit vergibt keine zusätzlichen Audiorechte. Prüfe den
+ausgewählten ALSA-Ausgang mit dem [lokalen Tontest unter dem Stationskonto](../examples/intercom/STANDALONE.md#etagenempfänger-nach-neustart-starten).
+Das gilt auch für das Systemkonto dieser Einheit; Root oder eine
+Desktop-Sitzung können andere Audiorechte haben.
 
 Der Administrator kann die geprüfte Einheit nach der Einrichtung nach
 `/etc/systemd/system/` übernehmen und mit
