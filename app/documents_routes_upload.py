@@ -5,7 +5,12 @@ from uuid import UUID, uuid4, uuid5
 from .documents_core import *  # noqa: F401,F403
 from .v3_inbox_web import begin_web_inbox_upload, complete_web_inbox_upload, fail_web_inbox_upload
 from .v2.contracts import ErrorCode, StorageLocation
-from .folder_import_recovery import existing_matching_folder_import, folder_import_origin
+from .folder_import_recovery import (
+    FolderImportProvenanceError,
+    existing_matching_folder_import,
+    folder_import_origin,
+    confirm_new_folder_import,
+)
 
 
 @bp.post("/upload")
@@ -29,12 +34,14 @@ def upload():
     from .folder_import_validation import (
         decode_relative_path_manifest,
         decode_source_identity_manifest,
+        decode_source_modified_manifest,
         validate_source_identity_groups,
         validate_upload_batch,
     )
     folder_import = request.form.get("folder_import") == "1"
     relative_paths = []
     source_identities = [""] * len(files)
+    source_modified_times = [None] * len(files)
     if folder_import:
         relative_paths, error = decode_relative_path_manifest(
             request.form.get("relative_paths", ""), len(files)
@@ -43,6 +50,11 @@ def upload():
             return failure(error)
         source_identities, error = decode_source_identity_manifest(
             request.form.get("source_ids", ""), len(files)
+        )
+        if error:
+            return failure(error)
+        source_modified_times, error = decode_source_modified_manifest(
+            request.form.get("source_modified_ms"), len(files)
         )
         if error:
             return failure(error)
@@ -84,11 +96,18 @@ def upload():
         relative_path = relative_paths[item_index].replace(chr(92), "/") if folder_import else ""
         existing = None
         if resumable_import:
-            existing = existing_matching_folder_import(
-                document_store, storage,
-                import_root + "/" + relative_path, relative_path, import_id,
-                actor, source_identities[item_index], item.stream, current_app.logger,
-            )
+            try:
+                existing = existing_matching_folder_import(
+                    document_store, storage,
+                    import_root + "/" + relative_path, relative_path, import_id,
+                    actor, source_identities[item_index], item.stream, current_app.logger,
+                    source_modified_ms=source_modified_times[item_index],
+                )
+            except FolderImportProvenanceError:
+                message = f"{upload_name}: Herkunft konnte nicht bestätigt werden. Bitte erneut versuchen."
+                errors.append(message)
+                flash(message)
+                continue
         if existing is not None:
             source_key = (
                 "folder-import:" + import_id + ":"
@@ -140,6 +159,7 @@ def upload():
                         document_store, storage,
                         import_root + "/" + relative_path, relative_path, import_id,
                         actor, source_identities[item_index], item.stream, current_app.logger,
+                        source_modified_ms=source_modified_times[item_index],
                     )
                     if existing is not None:
                         complete_web_inbox_upload(
@@ -171,27 +191,16 @@ def upload():
                 if defaults["default_state"] != "new":
                     document_store.set_state(metadata["document_id"], defaults["default_state"], actor)
             document_id = result.value.object_id.value
+            imported_metadata = document_store.get_document(document_id)
             if folder_import:
                 source_origin = folder_import_origin(
                     import_id, relative_path, actor, source_identities[item_index],
+                    source_modified_ms=source_modified_times[item_index],
                 )
-                if source_origin:
-                    try:
-                        document_store.update_metadata(
-                            document_id,
-                            attributes={"folder_import_origin": source_origin},
-                            author=actor,
-                        )
-                    except (OSError, RuntimeError, ValueError) as exc:
-                        current_app.logger.warning(
-                            "Folder import provenance could not be stored for document %s (%s)",
-                            document_id,
-                            type(exc).__name__,
-                        )
-                        flash(
-                            f"{upload_name}: Datei gespeichert, Herkunftsordner konnte nicht protokolliert werden."
-                        )
-            imported_metadata = document_store.get_document(document_id)
+                imported_metadata = confirm_new_folder_import(
+                    document_store, imported_metadata, result.value,
+                    import_root + "/" + relative_path, source_origin, actor, current_app.logger,
+                )
             complete_web_inbox_upload(
                 current_app.config["DOCUMENT_ROOT"],
                 inbox,
@@ -204,6 +213,13 @@ def upload():
                 mime_type=item.mimetype or "",
             )
             stored += 1
+        except FolderImportProvenanceError:
+            fail_web_inbox_upload(
+                current_app.config["DOCUMENT_ROOT"], inbox["item"], "folder import provenance not confirmed",
+            )
+            message = f"{upload_name}: Herkunft konnte nicht bestätigt werden. Bitte erneut versuchen."
+            errors.append(message)
+            flash(message)
         except (OSError, ValueError) as exc:
             is_storage_error = isinstance(exc, OSError)
             failure_reason = "storage failure" if is_storage_error else "file import failure"
