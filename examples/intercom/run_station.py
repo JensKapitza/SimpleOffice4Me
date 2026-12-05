@@ -78,9 +78,24 @@ def server_context(ca, cert, key):
     return context
 
 
+def report_certificate_time(error):
+    # OpenSSL verify codes for not-yet-valid and expired peer certificates.
+    # Do not log raw exceptions, peer identities or certificate contents.
+    code = getattr(error, "verify_code", None)
+    if code == 9:
+        message = "TLS-Zertifikat noch nicht gültig. Uhrzeit beider Stationen prüfen."
+    elif code == 10:
+        message = "TLS-Zertifikat abgelaufen. Uhrzeit prüfen und bei korrekter Uhrzeit neu koppeln."
+    else:
+        return False
+    print(message, file=sys.stderr, flush=True)
+    return True
+
+
 def serve(listener, context, receiver, stopped):
     """Serve sequentially with bounded handshake/frame deadlines and no open worker queue."""
     listener.settimeout(0.25)
+    next_time_report = 0.0
     while not stopped():
         try:
             connection, _ = listener.accept()
@@ -93,6 +108,11 @@ def serve(listener, context, receiver, stopped):
                     receiver.exchange(channel, int(time.time()))
             except sqlite3.Error:
                 print("Ruf konnte nicht dauerhaft gespeichert werden.", file=sys.stderr)
+            except ssl.SSLCertVerificationError as error:
+                # A peer can cause handshake failures. Limit even the fixed local hint.
+                now = time.monotonic()
+                if now >= next_time_report and report_certificate_time(error):
+                    next_time_report = now + 60
             except OSError:
                 # Rejected or interrupted network connections never receive a positive acknowledgement.
                 continue

@@ -42,6 +42,9 @@ jobs:
         run: |
           python -m unittest discover -s examples/intercom -p test_station_bundle.py -v
           python -m unittest discover -s examples/intercom -p test_csi_snapshot.py -v
+      - name: Check certificate time diagnostics without changing the runner clock
+        working-directory: examples/intercom
+        run: python -m unittest -v test_run_station.ClockDiagnosticTest
       - name: Build ZIP and verify its checksum
         shell: bash
         run: |

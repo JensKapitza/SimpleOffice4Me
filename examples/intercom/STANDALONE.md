@@ -318,3 +318,15 @@ denselben Backend-Namen und Gerätepfad per `--camera-backend` und
 `--camera-id`. Das Bild bleibt im Speicher. Wenn USB-WLAN und Webcam
 dieselbe OTG-Buchse nutzen, einen passenden, bei Bedarf aktiv versorgten
 Hub verwenden. Echte Webcam und ARMv6-Gerät separat testen.
+
+### Uhrzeit nach Stromausfall
+
+Ein Pi ohne gepufferte Uhr kann bereits eine IP-Adresse haben und dennoch
+ein frisches Gegenstellen-Zertifikat als noch nicht gültig ablehnen. Bei
+einem entsprechenden TLS-Fehler nennt das lokale Protokoll die Uhrzeit als
+Prüfpunkt. Prüfe beide Stationen. Nutze als Zeitquelle eine bewusst
+eingerichtete vertrauenswürdige LAN-Zeitquelle oder eine gepufferte Uhr,
+wenn die Anlage kein Internet hat. Ist die Uhrzeit korrekt und das
+Zertifikat tatsächlich abgelaufen, erneuere die Kopplung. Die Prüfung
+bleibt aktiv. Nach Korrektur neu klingeln: Ein GPIO-Tastendruck prüft
+den alten Stand leise und sendet dann einen frischen Ruf.

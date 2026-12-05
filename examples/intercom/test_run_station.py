@@ -1,5 +1,8 @@
 """Start the real standalone entry point with temporary TLS and no hardware."""
+from argparse import Namespace
+from contextlib import closing, redirect_stderr
 import errno
+import io
 import hashlib
 import json
 from pathlib import Path
@@ -17,7 +20,7 @@ from unittest.mock import patch, Mock
 
 from device_event_codec import DeviceOutbox, decode_ack, encode_press
 from door_gpio import poll, validate_line, watch
-from run_station import open_listener, wait_for_listener
+from run_station import open_listener, report_certificate_time, serve, wait_for_listener
 from loopback_test_credentials import EndpointFixtures
 
 
@@ -103,6 +106,71 @@ class DoorGpioTest(unittest.TestCase):
                      ("/dev/gpiochip0", -1), ("/dev/gpiochip0", True)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 validate_line(*args)
+
+
+class ClockDiagnosticTest(unittest.TestCase):
+    @staticmethod
+    def failure(code):
+        error = ssl.SSLCertVerificationError(1, "test-fixture-private-data")
+        error.verify_code = code
+        return error
+
+    def test_expiry_codes_come_from_real_openssl_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fixtures = EndpointFixtures(Path(temp))
+            now = int(time.time())
+            cert, _ = fixtures.pairs["floor"]
+            for delta, code, hint in ((-172800, 9, "noch nicht gültig"),
+                                      (172800, 10, "abgelaufen")):
+                args = ["openssl", "verify", "-CAfile", fixtures.ca, "-attime", str(now + delta), cert]
+                result = subprocess.run(args, capture_output=True, timeout=10)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(f"error {code} at ".encode(), result.stderr)
+                output = io.StringIO()
+                with redirect_stderr(output):
+                    self.assertTrue(report_certificate_time(self.failure(code)))
+                    self.assertFalse(report_certificate_time(self.failure(62)))
+                self.assertIn(hint, output.getvalue())
+                self.assertIn("Uhrzeit", output.getvalue())
+                self.assertNotIn("test-fixture-private-data", output.getvalue())
+            self.assertEqual(0, subprocess.run(
+                ["openssl", "verify", "-CAfile", fixtures.ca, cert], capture_output=True, timeout=10,
+            ).returncode)
+
+    def test_floor_rate_limits_failed_handshakes_and_does_not_invoke_receiver(self):
+        from unittest.mock import MagicMock
+        listener, conn, context, receiver = Mock(), MagicMock(), Mock(), Mock()
+        listener.accept.return_value = (conn, None)
+        context.wrap_socket.side_effect = [self.failure(c) for c in (9, 9, 62, 10)]
+        output = io.StringIO()
+        stop = iter((False, False, False, False, True)).__next__
+        with redirect_stderr(output), patch("run_station.time.monotonic", side_effect=[0, 1, 60, 61]):
+            serve(listener, context, receiver, stop)
+        self.assertEqual(2, len(output.getvalue().splitlines()))
+        self.assertNotIn("test-fixture-private-data", output.getvalue())
+        receiver.exchange.assert_not_called()
+
+    def test_door_retains_pending_counter_and_does_not_trigger_camera(self):
+        from send_door_ring import operate, outbox_path
+        with tempfile.TemporaryDirectory() as temp:
+            fixtures = EndpointFixtures(Path(temp))
+            door, key = fixtures.pairs["door"]
+            args = Namespace(command="init", cert=str(door), key=str(key),
+                             floor_fingerprint="f" * 64, server_name="floor", input="ring")
+            db = outbox_path(temp)
+            snapshot = Mock()
+            output = io.StringIO()
+            with patch("builtins.print"):
+                self.assertEqual(0, operate(args, db))
+            args.command = "ring"
+            with redirect_stderr(output), patch("send_door_ring.exchange", side_effect=self.failure(9)):
+                self.assertEqual(1, operate(args, db, snapshot=snapshot))
+            snapshot.assert_not_called()
+            self.assertIn("noch nicht gültig", output.getvalue())
+            self.assertIn("denselben Ruf", output.getvalue())
+            with closing(sqlite3.connect(db)) as connection:
+                payload, = connection.execute("SELECT payload FROM door WHERE id=1").fetchone()
+            self.assertEqual(encode_press(1, "ring"), DeviceOutbox(lambda: payload, lambda _: None).pending())
 
 
 class RunStationTest(unittest.TestCase):

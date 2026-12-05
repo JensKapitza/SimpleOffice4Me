@@ -18,7 +18,7 @@ import time
 from csi_snapshot import BACKENDS, capture_command
 from device_event_codec import DeviceOutbox, MAX_FRAME, NEW_OUTBOX, decode_press, encode_press, encode_reconcile
 from door_gpio import validate_line, watch
-from run_station import local_endpoint
+from run_station import local_endpoint, report_certificate_time
 from station_config_file import config_args
 
 
@@ -217,7 +217,9 @@ def operate(args, db, *, physical=False, snapshot=None):
                 if args.command == "ring" and snapshot is not None:
                     snapshot(event)
         return 0
-    except (OSError, sqlite3.Error, ValueError):
+    except (OSError, sqlite3.Error, ValueError) as error:
+        if isinstance(error, ssl.SSLCertVerificationError):
+            report_certificate_time(error)
         message = "Aktion nicht ausgeführt. Lokalen Ausgang und Kopplung prüfen."
         if physical and stage in ("reconcile", "pending"):
             message = "Ruf nicht bestätigt. Beim nächsten Tastendruck wird der alte Stand leise geprüft."
