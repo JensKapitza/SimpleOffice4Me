@@ -27,7 +27,8 @@ class LocationLabelHttpTests(unittest.TestCase):
         self.client = app.test_client()
         self.client.post("/auth/register", data={"username": "labeler", "password": "labeler-password-123"})
         self.client.post("/auth/login", data={"username": "labeler", "password": "labeler-password-123"})
-        self.location = LibraryStore(base / "documents").create_location("Regal 1", "labeler")
+        self.store = LibraryStore(base / "documents")
+        self.location = self.store.create_location("Regal 1", "labeler")
 
     def tearDown(self):
         app.config.update(self.saved)
@@ -54,6 +55,21 @@ class LocationLabelHttpTests(unittest.TestCase):
             "/library/locations/00000000-0000-0000-0000-000000000000/labels.preview",
             data={"label_style": "qr"})
         self.assertEqual(404, missing.status_code)
+
+    def test_preview_requests_explicit_selection_for_multiple_printable_codes(self):
+        target = self.location["location_id"]
+        change = self.store.plan_location_code_change("LABEL-TWO", "create", target, "labeler")
+        self.store.apply_location_code_change("LABEL-TWO", "create", target, "labeler",
+                                              expected=change["revision"])
+        response = self.preview("qr")
+        self.assertEqual(409, response.status_code)
+        self.assertEqual({
+            "ok": False, "error": "Bitte einen eindeutigen Code für diesen Standort auswählen.",
+        }, response.get_json())
+        explicit = self.client.post(f"/library/locations/{target}/labels.preview",
+                                    data={"label_style": "qr", "label_code": "LABEL-TWO"})
+        self.assertEqual(200, explicit.status_code)
+        self.assertTrue(explicit.data.startswith(PNG_MAGIC))
 
     def test_preview_requires_login(self):
         anonymous = app.test_client()
