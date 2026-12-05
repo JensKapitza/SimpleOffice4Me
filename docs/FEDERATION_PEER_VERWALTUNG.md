@@ -173,3 +173,15 @@ Seiten passend neu hinterlegt werden. Keine automatische Rotation oder
 Entschlüsselungsumgehung. Die mobile Peer-Liste zeigt Identität, Status,
 Priorität und Aktionen untereinander, ohne die Tabellenform auf großen
 Bildschirmen zu ändern.
+
+### Browser-Prüfung und Android
+
+Die Anwendungs-CSP erlaubt Netzwerkabfragen des Browsers nur zum eigenen
+Origin (`connect-src 'self'`). Eine fremde Peer-Adresse kann deshalb nicht
+per JavaScript-Fetch geprüft werden. Der Browser-Test meldet diesen Umstand
+ohne einen aussichtslosen Request; eine Sperre ist kein Offline-Nachweis.
+Zum Öffnen einer externen Peer-Seite nutzt die Android-WebView den bestehenden
+Navigationspfad zum Systembrowser. Ein angefordertes Öffnen bestätigt weder
+Erreichbarkeit noch Peer-Identität. Manuelle Bestätigung und Browser-Ergebnis
+bleiben getrennt. Für den technischen Nachweis den signierten ausgehenden
+Servertest verwenden; die Sicherheitsrichtlinie wird nicht gelockert.
