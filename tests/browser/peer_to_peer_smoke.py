@@ -509,6 +509,12 @@ def run_peer_to_peer(
                             });
                 }"""):
                     raise RuntimeError(f"Peer controls overflow the mobile list at {width}px")
+                priority = peer_b_row.get_by_role("spinbutton", name=re.compile(r"^Server-Priorität"))
+                label = peer_b_row.locator("label").filter(has_text="Server-Priorität")
+                if not priority.is_visible() or not label.is_visible():
+                    raise RuntimeError(f"Peer priority is not visibly labelled at {width}px")
+                if label.get_attribute("for") != priority.get_attribute("id"):
+                    raise RuntimeError("The priority label does not identify this peer's input.")
         finally:
             if desktop_viewport:
                 page_a.set_viewport_size(desktop_viewport)

@@ -562,11 +562,14 @@
                       {% if manual_confirmation %}<br><small>{{ 'User confirmation' if g.language == 'en' else 'Benutzerbestätigung' }} ({{ manual_confirmation.status_label }}): {{ ('Page opened' if manual_confirmation.outcome == 'reachable' else 'unreachable') if g.language == 'en' else ('Seite geöffnet' if manual_confirmation.outcome == 'reachable' else 'nicht erreichbar') }} · {{ manual_confirmation.confirmed_at_label }} · {{ manual_confirmation.actor|e }} · {{ 'not technically verified' if g.language == 'en' else 'nicht technisch verifiziert' }}</small>{% endif %}
                     </td>
                     <td>
-                      <form method="post" action="{{ url_for('federation_admin.set_server_priority', peer_id=peer.peer_id) }}" class="input-group input-group-sm">
+                      <form method="post" action="{{ url_for('federation_admin.set_server_priority', peer_id=peer.peer_id) }}">
                         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="_return_view" value="peers">
-                        <input class="form-control" type="number" name="priority" min="-1000" max="1000" value="{{ state.server_priority or 0 }}" aria-label="{{ 'Server priority' if g.language == 'en' else 'Server-Priorität' }}">
-                        <button class="btn btn-outline-secondary" type="submit">{{ 'Set' if g.language == 'en' else 'Setzen' }}</button>
+                        <label class="form-label small mb-1" for="fed-server-priority-{{ loop.index }}">{{ 'Server priority' if g.language == 'en' else 'Server-Priorität' }}</label>
+                        <div class="input-group input-group-sm">
+                          <input class="form-control" id="fed-server-priority-{{ loop.index }}" type="number" name="priority" min="-1000" max="1000" value="{{ state.server_priority or 0 }}">
+                          <button class="btn btn-outline-secondary" type="submit">{{ 'Set' if g.language == 'en' else 'Setzen' }}</button>
+                        </div>
                       </form>
                     </td>
                     <td>
