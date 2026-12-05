@@ -12,6 +12,8 @@ from tools import sftp_setup
 
 MAX_BYTES = 16 * 1024 * 1024
 MAX_CLIENTS = 4
+MAX_OPEN_HANDLES = 4
+MAX_BUFFERED_BYTES = 16 * 1024 * 1024
 _LOCK = threading.RLock()
 _foreground_owner = ""
 _instance = None
@@ -54,7 +56,9 @@ class _Listener:
             try:
                 connection.settimeout(30)
                 _serve_client(connection, self.host_key, self.app, key_only=True,
-                              max_bytes=self.config["max_bytes"])
+                          max_bytes=self.config["max_bytes"],
+                          max_open_handles=self.config["max_open_handles"],
+                          max_buffer_bytes=self.config["max_buffer_bytes"])
             except (OSError, EOFError, _require_paramiko().SSHException) as exc:
                 self.app.logger.info("Embedded SFTP connection closed (%s)", type(exc).__name__)
             finally:
@@ -90,7 +94,8 @@ def restrict(config):
     if config["port"] < 1024 or config["mode"] != "integrated":
         raise ValueError("Android: Integriertes SFTP und Port 1024–65535 wählen.")
     return {**config, "autostart": False, "rsync_enabled": False, "password_auth_enabled": False,
-            "max_bytes": min(config["max_bytes"], MAX_BYTES), "max_clients": min(config["max_clients"], MAX_CLIENTS)}
+            "max_bytes": min(config["max_bytes"], MAX_BYTES), "max_clients": min(config["max_clients"], MAX_CLIENTS),
+            "max_open_handles": MAX_OPEN_HANDLES, "max_buffer_bytes": MAX_BUFFERED_BYTES}
 
 
 def start(config, app):

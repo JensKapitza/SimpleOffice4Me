@@ -99,9 +99,9 @@ class SftpVirtualFilesystemTest(unittest.TestCase):
             self.vfs, "sftp:editor", "/shared/notes.txt", os.O_WRONLY | os.O_TRUNC,
         )
         self.assertEqual(paramiko.SFTP_OK, first.write(0, b"two"))
-        self.assertEqual(paramiko.SFTP_OK, first.close())
+        self.assertEqual(paramiko.SFTP_OK, first.commit())
         self.assertEqual(paramiko.SFTP_OK, second.write(0, b"stale"))
-        self.assertEqual(paramiko.SFTP_FAILURE, second.close())
+        self.assertEqual(paramiko.SFTP_FAILURE, second.commit())
         self.assertEqual(b"two", (self.root / "shared" / "notes.txt").read_bytes())
 
     def test_truncate_is_versioned_and_zero_extends(self):
@@ -116,7 +116,7 @@ class SftpVirtualFilesystemTest(unittest.TestCase):
         temporary = "/shared/report.txt.ffs_tmp"
         handle = adapter.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, None)
         self.assertEqual(paramiko.SFTP_OK, handle.write(0, b"office"))
-        self.assertEqual(paramiko.SFTP_OK, handle.close())
+        self.assertEqual(paramiko.SFTP_OK, handle.commit())
         timestamp = 1_700_000_000
         self.assertEqual(
             paramiko.SFTP_OK,
@@ -133,7 +133,7 @@ class SftpVirtualFilesystemTest(unittest.TestCase):
             "/shared/_gsdata_/job-state.tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, None,
         )
         self.assertEqual(paramiko.SFTP_OK, state.write(0, b"state"))
-        self.assertEqual(paramiko.SFTP_OK, state.close())
+        self.assertEqual(paramiko.SFTP_OK, state.commit())
         self.assertEqual(
             paramiko.SFTP_OK,
             adapter.posix_rename("/shared/_gsdata_/job-state.tmp", "/shared/notes.txt"),

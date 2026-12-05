@@ -40,7 +40,8 @@ final class AndroidMotionPage {
     private Request active;
 
     private record Request(String nonce, String kind, AndroidMotionSample.Kind observation, String csrf,
-                           AndroidMotionCookie cookie, String agent, int screenSeries) {}
+                           AndroidMotionCookie cookie, String agent, int screenSeries,
+                           boolean allowRefresh, boolean allowRetry) {}
 
     AndroidMotionPage(Activity activity, BooleanSupplier enabled) {
         capture = new AndroidMotionCapture(activity);
@@ -71,38 +72,39 @@ final class AndroidMotionPage {
         if (!current(selectedNonce) || !AndroidDeviceSourcePreview.isCsrf(csrf)) return;
         AndroidMotionSample.Kind kind = AndroidMotionSample.Kind.byKey(key);
         if (kind == null || active != null) return;
-        String cookie = CookieManager.getInstance().getCookie(URL);
+        String cookie = AndroidMotionSessionCookie.fromHeader(CookieManager.getInstance().getCookie(URL));
         if (cookie == null || cookie.isEmpty()) {
             trace("cookie_missing");
             publish(key, "blocked", null);
             return;
         }
         submit(new Request(nonce, key, kind, csrf, new AndroidMotionCookie(cookie, false),
-                view.getSettings().getUserAgentString(), screenSeries));
+                view.getSettings().getUserAgentString(), screenSeries, true, true));
     }
 
     private void submit(Request req) {
-        preflight(req, true, true);
+        preflight(req);
     }
 
-    private void preflight(Request req, boolean allowRefresh, boolean allowRetry) {
+    private void preflight(Request req) {
         active = req;
         try {
             checks.execute(() -> {
                 AndroidMotionPreflight.Check check = authorized(req);
                 main.post(() -> {
                     if (!current(req)) return;
-                    String currentCookie = CookieManager.getInstance().getCookie(URL);
+                    String currentCookie = AndroidMotionSessionCookie.fromHeader(CookieManager.getInstance().getCookie(URL));
                     switch (AndroidMotionPreflight.afterCheck(check, req.cookie().value(), currentCookie,
-                            allowRefresh, allowRetry)) {
+                            req.allowRefresh(), req.allowRetry())) {
                         case BLOCK -> block(req);
                         case UNAVAILABLE -> finish(req, "unavailable", null);
-                        case RETRY_TRANSPORT -> preflight(req, allowRefresh, false);
+                        case RETRY_TRANSPORT -> preflight(new Request(req.nonce(), req.kind(), req.observation(),
+                                req.csrf(), req.cookie(), req.agent(), req.screenSeries(), req.allowRefresh(), false));
                         case RECHECK_COOKIE -> {
                             trace("preflight_recheck");
                             preflight(new Request(req.nonce(), req.kind(), req.observation(), req.csrf(),
-                                    new AndroidMotionCookie(currentCookie, true), req.agent(), req.screenSeries()),
-                                    false, allowRetry);
+                                    new AndroidMotionCookie(currentCookie, true), req.agent(), req.screenSeries(),
+                                    false, req.allowRetry()));
                         }
                         case CAPTURE -> {
                             if (!authorizedOnCurrentPage(req)) return;
@@ -166,15 +168,16 @@ final class AndroidMotionPage {
 
     private boolean authorizedOnCurrentPage(Request req) {
         if (!current(req)) return false;
-        String cookie = CookieManager.getInstance().getCookie(URL);
+        String cookie = AndroidMotionSessionCookie.fromHeader(CookieManager.getInstance().getCookie(URL));
         if (req.cookie().matches(cookie)) return true;
-        var replacement = req.cookie().replacement(cookie);
+        var replacement = req.allowRefresh() ? req.cookie().replacement(cookie) : null;
         if (replacement != null) {
             // Discard the previous acquisition. A new authorization must match
             // the unchanged page CSRF token; a different login has a new token.
             trace("cookie_reauthorize");
             screenHold.suspend(req.screenSeries());
-            submit(new Request(req.nonce(), req.kind(), req.observation(), req.csrf(), replacement, req.agent(), req.screenSeries()));
+            submit(new Request(req.nonce(), req.kind(), req.observation(), req.csrf(), replacement, req.agent(),
+                    req.screenSeries(), false, req.allowRetry()));
         } else {
             trace("cookie_changed");
             block(req);

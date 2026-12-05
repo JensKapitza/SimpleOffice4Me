@@ -181,14 +181,16 @@ class VirtualFileSystem:
             raise PermissionError(f"{required} access denied")
         return resource
 
-    def entries(self, actor: str, path: str | Path = ".") -> list[VirtualEntry]:
+    def entries(self, actor: str, path: str | Path = ".", *, max_entries: int | None = None) -> list[VirtualEntry]:
         directory = self.require(actor, path, "read")
         if not directory.is_dir() or directory.is_symlink():
             raise NotADirectoryError(self.relative(directory))
+        if max_entries is not None and max_entries < 1:
+            raise ValueError("max_entries must be positive")
 
         authoritative = self._authoritative_v2()
         result: dict[str, VirtualEntry] = {}
-        for child in sorted(directory.iterdir(), key=lambda item: item.name.casefold()):
+        for child in directory.iterdir():
             if (
                 child.name in {CONTROL_DIR, HISTORY_DIR, POLICY_FILE}
                 or child.name.startswith(f"{POLICY_FILE}.")
@@ -215,6 +217,8 @@ class VirtualFileSystem:
                 stat_result.st_mtime_ns,
             )
             result[entry.name] = entry
+            if max_entries is not None and len(result) > max_entries:
+                raise OSError("Directory exceeds configured entry limit")
 
         if authoritative:
             parent = self.relative(directory)
@@ -235,6 +239,8 @@ class VirtualFileSystem:
                     catalog_entry.size,
                     int(catalog_entry.updated_at) * 1_000_000_000,
                 )
+                if max_entries is not None and len(result) > max_entries:
+                    raise OSError("Directory exceeds configured entry limit")
 
         return sorted(result.values(), key=lambda item: item.name.casefold())
 

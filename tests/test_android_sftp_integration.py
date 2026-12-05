@@ -5,14 +5,20 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from flask import Flask
 
-from app import android_sftp_import as importer, android_sftp_server as server, sftp_service
+from app import android_sftp_import as importer, android_sftp_server as server, sftp_server, sftp_service
 from app.document_store import DocumentStore
 from app.ssh_keys import add_key
 from app.virtual_filesystem import VirtualFileSystem
+from app.v2.catalog import ObjectCatalog
+from app.v2.contracts import StorageLocation
+from app.v2.cutover import activate_v2, prepare_shadow
+from app.v2.migration import create_migration_backup, transfer_legacy_documents
+from app.v2.storage_runtime import storage_for
 
 try:
     import paramiko
@@ -41,6 +47,7 @@ class AndroidSftpIntegrationTest(unittest.TestCase):
                                              "max_bytes": 64, "max_clients": 2})
         key = importer.public_key(self.instance)
         add_key(self.root, "reader", key, label="Android fixture", scope="read", expires_days=1, actor="reader")
+        self.store = DocumentStore(self.root)
 
     def pick_port(self):
         with socket.socket() as candidate:
@@ -125,9 +132,115 @@ class AndroidSftpIntegrationTest(unittest.TestCase):
                 self.assertFalse(clean[name])
             self.assertEqual(clean["max_clients"], server.MAX_CLIENTS)
             self.assertEqual(clean["max_bytes"], server.MAX_BYTES)
+            self.assertEqual(clean["max_open_handles"], server.MAX_OPEN_HANDLES)
+            self.assertEqual(clean["max_buffer_bytes"], server.MAX_BUFFERED_BYTES)
             for unsafe in ({"bind": "0.0.0.0"}, {"bind": "::"}, {"mode": "system"}, {"port": 22}):
                 with self.subTest(unsafe=unsafe), self.assertRaises(ValueError):
                     sftp_service.validate({**sftp_service.DEFAULTS, **unsafe})
+
+    def test_android_transport_accepts_only_one_sftp_subsystem(self):
+        authentication = sftp_server._AuthenticationServer(self.app, key_only=True)
+        with patch.object(paramiko.ServerInterface, "check_channel_subsystem_request", return_value=True) as parent:
+            self.assertTrue(authentication.check_channel_subsystem_request(object(), "sftp"))
+            self.assertFalse(authentication.check_channel_subsystem_request(object(), "sftp"))
+            self.assertFalse(authentication.check_channel_subsystem_request(object(), "exec"))
+        parent.assert_called_once()
+
+    def test_android_session_releases_aggregate_buffer_capacity_on_close(self):
+        (self.root / "shared" / "small-a.txt").write_bytes(b"aa")
+        (self.root / "shared" / "small-b.txt").write_bytes(b"bb")
+        self.store.scan()
+        vfs = VirtualFileSystem(self.root, {"admin"})
+        adapter = sftp_server.RestrictedSFTP(SimpleNamespace(
+            vfs=vfs, username="reader", identity={"scope": "read"}, app=self.app,
+            max_bytes=3, max_open_handles=4, max_buffer_bytes=3,
+        ))
+        first = adapter.open("/shared/small-a.txt", 0, None)
+        self.assertNotIsInstance(first, int)
+        self.assertEqual(paramiko.SFTP_FAILURE, adapter.open("/shared/small-b.txt", 0, None))
+        self.assertEqual(paramiko.SFTP_OK, first.close())
+        second = adapter.open("/shared/small-b.txt", 0, None)
+        self.assertNotIsInstance(second, int)
+        self.assertEqual(b"bb", second.read(0, 2))
+        self.assertEqual(paramiko.SFTP_OK, second.close())
+
+    def test_android_directory_listing_is_bounded_and_releases_budget(self):
+        vfs = VirtualFileSystem(self.root, {"admin"})
+        adapter = sftp_server.RestrictedSFTP(SimpleNamespace(
+            vfs=vfs, username="reader", identity={"scope": "read"}, app=self.app,
+            max_bytes=16, max_open_handles=1, max_buffer_bytes=256 * 512,
+        ))
+        listing = adapter.list_folder("/shared")
+        self.assertIsInstance(listing, sftp_server._FolderListing)
+        self.assertEqual(1, adapter._open_handles)
+        self.assertIsInstance(adapter.list_folder("/shared"), int)
+        listing.close()
+        self.assertEqual(0, adapter._open_handles)
+        self.assertEqual(0, adapter._buffered_bytes)
+
+        for index in range(257):
+            (self.root / "shared" / f"entry-{index:03}.txt").touch()
+        self.store.scan()
+        self.assertEqual(paramiko.SFTP_FAILURE, adapter.list_folder("/shared"))
+        self.assertEqual(0, adapter._open_handles)
+
+    def test_transport_interruption_discards_android_upload_buffers(self):
+        pin = self.start()
+        device_key = importer._key(self.instance)
+        add_key(self.root, "editor", importer.public_key(self.instance), label="Android editor",
+                scope="write", expires_days=1, actor="editor")
+        VirtualFileSystem(self.root, {"admin"}).set_grants("shared", {"editor": "write"}, "admin")
+
+        with paramiko.Transport(("127.0.0.1", self.port)) as session:
+            session.start_client()
+            session.auth_publickey("editor", device_key)
+            with paramiko.SFTPClient.from_transport(session) as client:
+                with client.open("/shared/completed.txt", "wb", bufsize=0) as opened:
+                    opened.write(b"completed upload")
+        self.assertEqual(b"completed upload", (self.root / "shared" / "completed.txt").read_bytes())
+
+        def interrupt_upload(path):
+            with paramiko.Transport(("127.0.0.1", self.port)) as session:
+                session.start_client()
+                self.assertEqual(server.fingerprint(session.get_remote_server_key()), pin)
+                session.auth_publickey("editor", device_key)
+                client = paramiko.SFTPClient.from_transport(session)
+                client.get_channel().settimeout(5)
+                opened = client.open(path, "wb", bufsize=0)
+                opened.write(b"partial upload")
+                client.close()
+
+        original = (self.root / "shared" / "fixture.txt").read_bytes()
+        interrupt_upload("/shared/fixture.txt")
+        self.wait_for_disconnected_client()
+        self.assertEqual(original, (self.root / "shared" / "fixture.txt").read_bytes())
+        new_path = self.root / "shared" / "interrupted.txt"
+        interrupt_upload("/shared/interrupted.txt")
+        self.wait_for_disconnected_client()
+        self.assertFalse(new_path.exists())
+
+    def test_android_import_commits_through_authoritative_v2_storage(self):
+        backup = Path(self.temp.name) / "legacy-backup"
+        create_migration_backup(self.root, backup)
+        transfer_legacy_documents(self.root, backup)
+        prepare_shadow(self.root, apply=True, acknowledge_local_plaintext=True)
+        activate_v2(self.root, apply=True, acknowledge_local_plaintext=True)
+        pin = self.start()
+        source = self.store.register_ssh_source(
+            "Phone peer", "127.0.0.1", "reader", "/shared", "", "admin",
+            sftp_options={"port": self.port, "host_fingerprint": pin},
+        )
+        with patch("app.admin_lists.document_admins", return_value=["admin"]):
+            imported = self.store.sync_ssh_source(source["source_id"], "admin", android_instance=self.instance)
+            unchanged = self.store.sync_ssh_source(source["source_id"], "admin", android_instance=self.instance)
+        self.assertEqual(1, imported)
+        self.assertEqual(0, unchanged)
+        location = f"imports/SSH-Phone-peer-{source['source_id'][:8]}/fixture.txt"
+        entry = ObjectCatalog(self.root).get_by_location(StorageLocation(location))
+        self.assertTrue(entry.ok)
+        self.assertEqual(b"synthetic Android SFTP fixture",
+                         storage_for(self.root, "admin").read_bytes(entry.value.object_id).value)
+        self.assertIsNotNone(self.store.ssh_sources()[0]["last_sync_at"])
 
 
 if __name__ == "__main__":

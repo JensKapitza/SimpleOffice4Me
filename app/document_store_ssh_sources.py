@@ -6,6 +6,8 @@ import shlex
 import shutil
 import subprocess
 import uuid
+import hashlib
+import io
 from pathlib import Path
 from typing import Any
 
@@ -78,8 +80,9 @@ class _DocumentStoreSshSources:
                 with TemporaryDirectory(prefix="sftp-import-", dir=self.control) as temp:
                     staging = Path(temp)
                     download_source(source, staging, android_instance)
-                    result = self.import_directory(staging, f"SSH-{source['name']}-{source_id[:8]}", actor,
-                                                   guard_destination=True)
+                    result = self._import_android_ssh_directory(
+                        staging, f"SSH-{source['name']}-{source_id[:8]}", actor,
+                    )
                     if result["errors"]:
                         raise RuntimeError(f"SFTP-Import unvollständig: {result['copied']} übernommen, {result['errors']} fehlgeschlagen.")
                     imported = int(result["copied"])
@@ -97,6 +100,105 @@ class _DocumentStoreSshSources:
         if synced is not None:
             self._record_revision("ssh_source_synced", actor, "ssh-sources", source_id, synced)
         return imported
+
+    def _import_android_ssh_directory(self, source_root: Path, label: str, actor: str):
+        """Import Android SFTP files through the active document StoragePort."""
+        from .android_sftp_import import MAX_BYTES
+        from .virtual_filesystem import VirtualFileSystem
+
+        supplied_root = Path(source_root)
+        if supplied_root.is_symlink() or not supplied_root.is_dir():
+            raise ValueError("source directory must be a regular directory")
+        root = supplied_root.resolve()
+        safe_label = re.sub(r"[^A-Za-z0-9._-]+", "-", label.strip()).strip(".-") or "storage"
+        vfs = VirtualFileSystem.from_store(self.root)
+        destination_root = Path("imports") / safe_label
+        copied = unchanged = skipped = errors = 0
+
+        def ensure_directory(relative: Path):
+            current = Path()
+            for part in relative.parts:
+                current /= part
+                physical = self.root / current
+                self._verify_import_destination(physical)
+                if not physical.exists():
+                    try:
+                        vfs.mkdir(actor, current.as_posix())
+                    except FileExistsError:
+                        if not physical.is_dir() or physical.is_symlink():
+                            raise
+                if physical.is_symlink() or not physical.is_dir():
+                    raise PermissionError("Android-SFTP-Importziel ist kein regulärer Ordner")
+
+        def existing_digest(path: Path, expected_size: int):
+            """Hash an existing VFS object in bounded ranges, never by full read."""
+            digest = hashlib.sha256()
+            offset = 0
+            while offset < expected_size:
+                chunk = io.BytesIO()
+                length = min(1024 * 1024, expected_size - offset)
+                vfs.copy_verified_range_to(
+                    actor, path.as_posix(), chunk, start=offset, length=length,
+                )
+                data = chunk.getvalue()
+                if not data:
+                    return None
+                digest.update(data)
+                offset += len(data)
+            return digest.hexdigest() if offset == expected_size else None
+
+        for source_path in sorted(root.rglob("*"), key=lambda item: str(item).casefold()):
+            try:
+                if not source_path.is_file() or source_path.is_symlink():
+                    skipped += 1
+                    continue
+                size = source_path.stat(follow_symlinks=False).st_size
+                if size > MAX_BYTES:
+                    raise ValueError("Android-SFTP-Datei überschreitet das Größenlimit")
+                relative = source_path.relative_to(root)
+                target = destination_root / relative
+                ensure_directory(target.parent)
+                content = source_path.read_bytes()
+                digest = hashlib.sha256(content).hexdigest()
+                try:
+                    existing = vfs.file_entry(actor, target.as_posix())
+                except FileNotFoundError:
+                    existing = None
+                if existing is not None and existing.size == size and existing_digest(target, size) == digest:
+                    unchanged += 1
+                    continue
+                if existing is not None:
+                    target = target.with_name(f"{target.stem}-{digest[:12]}{target.suffix}")
+                    try:
+                        existing = vfs.file_entry(actor, target.as_posix())
+                    except FileNotFoundError:
+                        existing = None
+                    if existing is not None and existing.size == size and existing_digest(target, size) == digest:
+                        unchanged += 1
+                        continue
+                    if existing is not None:
+                        raise FileExistsError("hash-suffixed Android-SFTP destination differs")
+                metadata = vfs.write_bytes(
+                    actor, target.as_posix(), content, create_only=True, max_bytes=MAX_BYTES,
+                )
+                self._event("file_imported", {
+                    "source": "android-sftp", "path": target.as_posix(), "actor": actor,
+                })
+                self._record_revision("document_imported", actor, "documents", metadata["document_id"], metadata)
+                copied += 1
+            except (OSError, RuntimeError, ValueError) as exc:
+                errors += 1
+                self._event("directory_import_file_skipped", {
+                    "source": str(source_path), "error": str(exc), "actor": actor,
+                })
+
+        result = {
+            "source": "android-sftp", "destination": destination_root.as_posix(),
+            "copied": copied, "unchanged": unchanged, "skipped": skipped, "errors": errors,
+        }
+        self._event("directory_imported", {**result, "actor": actor})
+        self._record_revision("directory_imported", actor, "documents", safe_label, result)
+        return result
 
     def _sync_rsync_source(self, source, actor):
         source_id = source["source_id"]
