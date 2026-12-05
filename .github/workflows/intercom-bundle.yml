@@ -36,7 +36,9 @@ jobs:
         with:
           python-version: '3.14'
       - name: Check runtime archive and portable launches
-        run: python -m unittest discover -s examples/intercom -p test_station_bundle.py -v
+        run: |
+          python -m unittest discover -s examples/intercom -p test_station_bundle.py -v
+          python -m unittest discover -s examples/intercom -p test_csi_snapshot.py -v
       - name: Build ZIP and verify its checksum
         shell: bash
         run: |
