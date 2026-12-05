@@ -511,9 +511,10 @@ final class ManagedCalendarProviderAcceptance {
         calendar.put(Calendars.OWNER_ACCOUNT, LOCAL_NAME);
         calendar.put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER);
         calendar.put(Calendars.VISIBLE, 1);
-        // Seed an independent, local-only fixture in an asserted-empty provider.
+        // The CalendarProvider expands only calendars with SYNC_EVENTS enabled.
+        // Set this at creation: no follow-up calendar UPDATE or remote account is needed.
         // A reserved row ID plus readback avoids relying on the insert URI alone.
-        calendar.put(Calendars.SYNC_EVENTS, 0);
+        calendar.put(Calendars.SYNC_EVENTS, 1);
         Uri calendarUri = resolver.insert(localFixtureScope(Calendars.CONTENT_URI), calendar);
         require(calendarUri != null, "Android refused to insert the independent LOCAL test calendar");
         long returnedId = ContentUris.parseId(calendarUri);
@@ -522,15 +523,6 @@ final class ManagedCalendarProviderAcceptance {
         long calendarId = LOCAL_FIXTURE_ID;
         awaitLocalCalendarFixture(resolver, calendarId);
 
-        // AOSP CalendarInstancesHelper excludes SYNC_EVENTS=0 from the expansion.
-        // Enable it only on our confirmed LOCAL row, with no external account or service.
-        ContentValues instancesEnabled = new ContentValues();
-        instancesEnabled.put(Calendars.SYNC_EVENTS, 1);
-        Uri fixtureCalendar = localFixtureScope(ContentUris.withAppendedId(Calendars.CONTENT_URI, calendarId));
-        require(resolver.update(fixtureCalendar, instancesEnabled,
-                        Calendars.ACCOUNT_NAME + "=? AND " + Calendars.ACCOUNT_TYPE + "=?",
-                        new String[]{LOCAL_NAME, CalendarContract.ACCOUNT_TYPE_LOCAL}) == 1,
-                "Android did not enable occurrences on the independent LOCAL test calendar");
         try (Cursor readback = resolver.query(ContentUris.withAppendedId(Calendars.CONTENT_URI, calendarId),
                 new String[]{Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.SYNC_EVENTS},
                 null, null, null)) {
