@@ -188,6 +188,18 @@ class InventoryStationSetupBrowserTests(PublicHttpTestCase):
                 for transport, value in (("wifi", "missing"), ("ethernet", "present")):
                     expect(network.locator(f'[data-transport="{transport}"][data-stage="ip"]')).to_have_text(
                         network.get_attribute(f"data-{value}"))
+                expect(network.locator('[data-transport="ethernet"][data-stage="ipv4"]')).to_have_text(
+                    network.get_attribute("data-unknown"))
+                detailed_network = {
+                    **network_status,
+                    "wifi": {"link": "up", "ip": "present", "ipv4": "none_observed", "ipv6": "present"},
+                    "ethernet": {**network_status["ethernet"], "ipv4": "present", "ipv6": "none_observed"},
+                }
+                read_network(detailed_network)
+                expect(network.locator('[data-transport="wifi"][data-stage="ipv4"]')).to_have_text(
+                    network.get_attribute("data-missing"))
+                expect(network.locator('[data-transport="wifi"][data-stage="ipv6"]')).to_have_text(
+                    network.get_attribute("data-present"))
                 read_network({**network_status, "ssid": "never-display-this"})
                 expect(network_message).to_have_text(network.get_attribute("data-invalid"))
                 expect(network_details).to_be_hidden()

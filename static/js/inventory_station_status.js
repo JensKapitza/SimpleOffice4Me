@@ -44,12 +44,18 @@
         || !["observed", "unavailable"].includes(report.network_probe)
         || report.pairing !== "not_implemented") throw new Error("invalid report");
     const observed = report.network_probe === "observed";
+    const perFamily = ["link", "ip", "ipv4", "ipv6"];
+    const detailed = exactKeys(report.wifi, perFamily);
     for (const transport of [report.wifi, report.ethernet]) {
-      if (!exactKeys(transport, ["link", "ip"])) throw new Error("invalid report");
+      if (!exactKeys(transport, detailed ? perFamily : ["link", "ip"])) throw new Error("invalid report");
+      const addresses = detailed ? [transport.ip, transport.ipv4, transport.ipv6] : [transport.ip];
       if (observed ? (!["not_detected", "down", "waiting", "unknown", "up"].includes(transport.link)
-          || !["present", "none_observed"].includes(transport.ip)
-          || (transport.link === "not_detected" && transport.ip !== "none_observed"))
-        : (transport.link !== "unknown" || transport.ip !== "unknown")) throw new Error("invalid report");
+          || addresses.some(value => !["present", "none_observed"].includes(value))
+          || (transport.link === "not_detected" && transport.ip !== "none_observed")
+          || (detailed && (transport.ip === "present") !== addresses.slice(1).includes("present")))
+        : (transport.link !== "unknown" || addresses.some(value => value !== "unknown"))) {
+        throw new Error("invalid report");
+      }
     }
     return {observed, wifi: report.wifi, ethernet: report.ethernet};
   };
@@ -137,7 +143,8 @@
       if (!report.observed) return;
       for (const cell of cells) {
         const status = report[cell.dataset.transport];
-        cell.textContent = cell.dataset.stage === "link" ? link[status.link] : address[status.ip];
+        const stage = cell.dataset.stage;
+        cell.textContent = stage === "link" ? link[status.link] : address[status[stage] ?? "unknown"];
       }
       table.hidden = false;
     }, () => { message.textContent = network.dataset.invalid; });

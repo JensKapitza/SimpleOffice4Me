@@ -123,7 +123,8 @@ def _usable_address(entry) -> bool:
         addr = ip_address(raw)
     except ValueError:
         return False
-    return (entry.get("scope") in {"global", "site"} and not addr.is_loopback and not addr.is_link_local
+    return (addr.version == (4 if entry["family"] == "inet" else 6)
+            and entry.get("scope") in {"global", "site"} and not addr.is_loopback and not addr.is_link_local
             and not addr.is_unspecified and not addr.is_multicast)
 
 
@@ -158,8 +159,12 @@ def classify_network(rows, sys_net: Path) -> dict:
         else:
             link = "unknown"
         entries = (row["addr_info"] for row in interfaces if isinstance(row.get("addr_info"), list))
-        address = any(_usable_address(entry) for addresses in entries for entry in addresses)
-        status[transport] = {"link": link, "ip": "present" if address else "none_observed"}
+        families = {entry["family"] for addresses in entries for entry in addresses if _usable_address(entry)}
+        status[transport] = {
+            "link": link, "ip": "present" if families else "none_observed",
+            "ipv4": "present" if "inet" in families else "none_observed",
+            "ipv6": "present" if "inet6" in families else "none_observed",
+        }
     return {"network_probe": "observed", "pairing": "not_implemented", **status}
 
 
@@ -174,8 +179,8 @@ def local_network_status(sys_net: Path = Path("/sys/class/net")) -> dict:
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
     return {"network_probe": "unavailable", "pairing": "not_implemented",
-            "wifi": {"link": "unknown", "ip": "unknown"},
-            "ethernet": {"link": "unknown", "ip": "unknown"}}
+            **{transport: dict.fromkeys(("link", "ip", "ipv4", "ipv6"), "unknown")
+               for transport in ("wifi", "ethernet")}}
 
 
 def write_status(path: Path, status: dict) -> None:

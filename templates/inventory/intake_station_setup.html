@@ -110,14 +110,15 @@
     <summary class="fw-semibold">{{ 'Check Wi-Fi and Ethernet status' if en else 'WLAN- und Ethernet-Status prüfen' }}</summary>
     <p id="station-network-help" class="mt-2">{{ 'Select the station’s separate redacted network.json. Nothing leaves this browser. This tool neither connects to Wi-Fi nor pairs the station.' if en else 'Wähle die separate, bereinigte network.json der Station. Nichts verlässt diesen Browser. Das verbindet kein WLAN und koppelt keine Station.' }}</p>
     <p class="small text-secondary">{{ 'New images save one report about 70 seconds after boot. An administrator can copy it from:' if en else 'Neue Abbilder speichern etwa 70 Sekunden nach dem Start einen Bericht. Ein Administrator kann ihn hier kopieren:' }} <code>/run/simpleoffice-scanstation-network/network.json</code></p>
+    <p class="small">{{ 'For a fresh check after reconnecting, run this on the station. IPv4 and IPv6 are reported separately. An address alone does not prove DHCP worked; older reports show neither address family.' if en else 'Für einen frischen Bericht nach dem Wiederverbinden führe den Befehl auf der Station aus. IPv4 und IPv6 werden getrennt angezeigt. Eine Adresse allein bestätigt kein DHCP; ältere Berichte unterscheiden die Adressfamilien nicht.' }} <code>python3 -I /usr/lib/simpleoffice-scanstation/station_health.py --network-status &gt; network.json</code></p>
     <label class="form-label" for="station-network-file">{{ 'Choose network.json' if en else 'network.json auswählen' }}</label>
     <input id="station-network-file" class="form-control" type="file" accept=".json,application/json" aria-describedby="station-network-help" data-network-file>
     <p class="small mt-2 mb-0" role="status" data-network-message></p>
     <table class="table table-sm mt-2 mb-0" data-network-details hidden>
       <caption>{{ 'Local network observations' if en else 'Lokal beobachteter Netzwerkzustand' }}</caption>
-      <thead><tr><th scope="col">{{ 'Connection' if en else 'Verbindung' }}</th><th scope="col">Link</th><th scope="col">{{ 'IP address assigned' if en else 'IP-Adresse vorhanden' }}</th></tr></thead>
+      <thead><tr><th scope="col">{{ 'Connection' if en else 'Verbindung' }}</th><th scope="col">Link</th><th scope="col">{{ 'Any IP address' if en else 'IP-Adresse vorhanden' }}</th><th scope="col">IPv4</th><th scope="col">IPv6</th></tr></thead>
       <tbody>{% for transport, name in [('wifi', 'Wi-Fi' if en else 'WLAN'), ('ethernet', 'Ethernet')] %}
-        <tr><th scope="row">{{ name }}</th><td data-transport="{{ transport }}" data-stage="link"></td><td data-transport="{{ transport }}" data-stage="ip"></td></tr>
+        <tr><th scope="row">{{ name }}</th><td data-transport="{{ transport }}" data-stage="link"></td><td data-transport="{{ transport }}" data-stage="ip"></td><td data-transport="{{ transport }}" data-stage="ipv4"></td><td data-transport="{{ transport }}" data-stage="ipv6"></td></tr>
       {% endfor %}</tbody>
     </table>
     <noscript><p>{{ 'Reading a local report requires JavaScript.' if en else 'Zum lokalen Lesen ist JavaScript nötig.' }}</p></noscript>

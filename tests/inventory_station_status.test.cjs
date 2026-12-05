@@ -94,3 +94,15 @@ test("Wi-Fi capabilities reject identities, raw errors, mismatched and out-of-bo
   for (const report of bad) assert.throws(() => projectWifiCapabilities(JSON.stringify(report)));
   assert.throws(() => projectWifiCapabilities(" ".repeat(4097)));
 });
+
+test("network viewer distinguishes IPv6-only links from IPv4 and checks aggregate consistency", () => {
+  const viewNetwork = data => projectNetwork(JSON.stringify(data));
+  const wireless = {link: "up", ip: "present", ipv4: "none_observed", ipv6: "present"};
+  const wired = {link: "not_detected", ip: "none_observed", ipv4: "none_observed", ipv6: "none_observed"};
+  const current = {network_probe: "observed", pairing: "not_implemented", wifi: wireless, ethernet: wired};
+  assert.deepEqual(viewNetwork(current), {observed: true, wifi: wireless, ethernet: wired});
+  for (const [transport, report] of [
+    ["wifi", {...wireless, ip: "none_observed"}], ["wifi", {...wireless, ipv6: "unknown"}],
+    ["wifi", {...wireless, ipv4: "192.0.2.25"}], ["ethernet", {link: "up", ip: "present"}],
+  ]) assert.throws(() => viewNetwork({...current, [transport]: report}));
+});

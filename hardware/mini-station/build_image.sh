@@ -200,7 +200,7 @@ fi
 sudo timeout 30s unshare --net chroot "$work/root" "${guest_python[@]}" \
   /usr/lib/simpleoffice-scanstation/station_health.py --network-report /tmp/simpleoffice-network.json
 sudo cat "$work/root/tmp/simpleoffice-network.json" | python3 -c \
-  'import json,sys;r=json.load(sys.stdin);assert set(r)=={"network_probe","pairing","wifi","ethernet"};assert r["pairing"]=="not_implemented";expected={"link":"not_detected","ip":"none_observed"} if r["network_probe"]=="observed" else {"link":"unknown","ip":"unknown"};assert r["network_probe"] in {"observed","unavailable"} and r["wifi"]==r["ethernet"]==expected'
+  'import json,sys;r=json.load(sys.stdin);assert set(r)=={"network_probe","pairing","wifi","ethernet"};assert r["pairing"]=="not_implemented";expected={"link":"not_detected",**dict.fromkeys(("ip","ipv4","ipv6"),"none_observed")} if r["network_probe"]=="observed" else dict.fromkeys(("link","ip","ipv4","ipv6"),"unknown");assert r["network_probe"] in {"observed","unavailable"} and r["wifi"]==r["ethernet"]==expected'
 sudo test "$(sudo stat -c '%a' "$work/root/tmp/simpleoffice-network.json")" = 600
 sudo rm -- "$work/root/tmp/simpleoffice-network.json"
 bash "$here/check_image_event_storage.sh" "$work/root" "$arch"

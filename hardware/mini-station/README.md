@@ -280,6 +280,11 @@ folgende Statusausgabe erzeugen:
 python3 -I /usr/lib/simpleoffice-scanstation/station_health.py --network-status > network.json
 ```
 
+Erzeuge nach einer Änderung von Kabel, Stick oder Router einen neuen Bericht.
+Neuere Berichte unterscheiden IPv4 und IPv6; ein IPv6-only-Link wird nicht
+als vorhandene IPv4-Adresse ausgegeben. Der Bericht bestätigt weder die
+Vergabe per DHCP noch die Erreichbarkeit einer anderen Station.
+
 Die Datei lässt sich in **Mini-Station vorbereiten → WLAN- und Ethernet-Status prüfen**
 lokal im Browser anzeigen. Es findet kein Upload, Verbindungsversuch oder
 Anmeldetest statt. Der Zeitpunkt und die Zuordnung dieses Schnappschusses

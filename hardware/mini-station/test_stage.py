@@ -205,16 +205,23 @@ class StagingTests(unittest.TestCase):
 
             base = [link("bridge0", "UP", [addr("192.0.2.1")]), link("enxabcdef", "DOWN"),
                     link("../unexpected", "UP", [addr("192.0.2.2")])]
+            absent = dict.fromkeys(("ip", "ipv4", "ipv6"), "none_observed")
             down = classify_network([*base, link("wlan0", "DOWN")], fake)
-            self.assertEqual({"link": "down", "ip": "none_observed"}, down["wifi"])
-            self.assertEqual({"link": "down", "ip": "none_observed"}, down["ethernet"])
+            self.assertEqual({"link": "down", **absent}, down["wifi"])
+            self.assertEqual({"link": "down", **absent}, down["ethernet"])
             waiting = classify_network([*base, link("wlan0", "DORMANT", [
                 addr("fe80::a", "link"), addr("2001:db8::1", tentative=True)])], fake)
-            self.assertEqual({"link": "waiting", "ip": "none_observed"}, waiting["wifi"])
+            self.assertEqual({"link": "waiting", **absent}, waiting["wifi"])
             up = classify_network([*base, link("wlan0", "UP", [])], fake)
-            self.assertEqual({"link": "up", "ip": "none_observed"}, up["wifi"])
+            self.assertEqual({"link": "up", **absent}, up["wifi"])
             ready = classify_network([*base, link("wlan0", "UP", [addr("192.0.2.25")])], fake)
-            self.assertEqual({"link": "up", "ip": "present"}, ready["wifi"])
+            self.assertEqual({"link": "up", **absent, "ip": "present", "ipv4": "present"}, ready["wifi"])
+            only_ipv6 = classify_network([*base, link("wlan0", "UP", [
+                addr("2001:db8::35"), addr("192.0.2.25", family="inet6"),
+                addr("169.254.45.12", "link"),
+            ])], fake)
+            self.assertEqual({"link": "up", **absent, "ip": "present", "ipv6": "present"}, only_ipv6["wifi"])
+            self.assertNotIn("2001:db8::35", json.dumps(only_ipv6))
             self.assertEqual("not_implemented", ready["pairing"])
             for data in ("192.0.2.25", "test-interface-id", "wlan0"):
                 self.assertNotIn(data, json.dumps(ready))
