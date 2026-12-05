@@ -67,6 +67,19 @@ def _validate_response_framing(response: http.client.HTTPResponse) -> None:
         raise GatewayError("gateway returned ambiguous response framing")
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate gateway JSON member")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value):
+    raise ValueError("non-finite gateway JSON value")
+
+
 def _response(challenge: str, password: str) -> str:
     m = _CHALLENGE.fullmatch(challenge)
     if not m:
@@ -161,7 +174,7 @@ class LampGateway:
         raw = self._send("GET", path, None, headers, may_dispatch,
                          json_response=True, max_body=max_body)
         try:
-            return json.loads(raw)
+            return json.loads(raw, object_pairs_hook=_unique_json_object, parse_constant=_reject_json_constant)
         except (ValueError, RecursionError):
             raise GatewayError("gateway unit response is invalid") from None
 

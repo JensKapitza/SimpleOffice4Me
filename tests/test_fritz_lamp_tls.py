@@ -262,6 +262,46 @@ class TestLampTLS(unittest.TestCase):
                     self.assertEqual("unconfirmed", dispatch_lamp(attempts, 1, event, UID, True, **kwargs))
                     self.assertEqual(["GET", "PUT"], [row[0] for row in self.server.requests])
 
+    def test_ambiguous_gateway_json_never_dispatches_a_write(self):
+        from app.fritz_lamp_attempts import LampAttempts, dispatch_lamp
+
+        valid = json.dumps(BULB).encode()
+        cases = (
+            b'{"isConnected":false,' + valid[1:],
+            valid.replace(b'"isLockedDeviceApi": false',
+                          b'"isLockedDeviceApi": true, "isLockedDeviceApi": false'),
+            b'{"extra":NaN,' + valid[1:],
+            b'{"extra":Infinity,' + valid[1:],
+            b'{"extra":-Infinity,' + valid[1:],
+        )
+        with tempfile.TemporaryDirectory() as root:
+            attempts = LampAttempts(Path(root) / "attempts.db")
+            gateway = self.client()
+            kwargs = {"gateway": gateway, "session": SID, "may_dispatch": lambda: True}
+            for index, raw in enumerate(cases):
+                with self.subTest(index=index):
+                    self.assertNotEqual(valid, raw)
+                    self.server.requests = []
+                    self.server.get_reply = (200, raw)
+                    event = f"ambiguous-json-{index}"
+                    self.assertEqual("lamp_unavailable", dispatch_lamp(attempts, 1, event, UID, True, **kwargs))
+                    self.assertIsNone(attempts.status(1, event))
+                    self.assertEqual([("GET", PATH, None)], self.server.requests)
+
+    def test_ambiguous_discovery_and_countdown_json_are_rejected(self):
+        valid = json.dumps(BULB).encode()
+        gateway = self.client()
+        kwargs = {"session": SID, "may_dispatch": lambda: True}
+        self.server.get_reply = (200, b'[{"UID":"other",' + valid[1:] + b']')
+        with self.assertRaises(GatewayError):
+            gateway.read_units(**kwargs)
+        unit = {**BULB, "timer": {"timerMode": "countdown", "countdown": {"mode": "turnOff", "time": 10}}}
+        raw = json.dumps(unit).encode().replace(b'"time": 10', b'"time": 2, "time": 10')
+        self.server.get_reply = (200, raw)
+        with self.assertRaises(GatewayError):
+            gateway.read_unit_configuration(UID, **kwargs)
+        self.assertEqual(["GET", "GET"], [row[0] for row in self.server.requests])
+
     def test_ambiguous_read_framing_is_rejected(self):
         self.server.framing_headers["GET"] = [("Content-Length", str(len(self.server.get_reply[1]))),
                                               ("Content-Length", "0")]
