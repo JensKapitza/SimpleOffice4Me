@@ -488,3 +488,11 @@ Mesh-Freigabe. Die Erkennung und WLAN-Anmeldung des konkreten Geräts sowie
 die Aufnahme mit echter Kamera bleiben gesonderte Hardwaretests. QEMU
 prüft hier keine USB- oder Funkhardware. Das ARMv6-Testfixture ist noch
 kein flashbares SD-Abbild.
+
+Die getrennte Layout-Prüfung baut aus zwei regulären Dateien eine
+partitionierte SD-Testdatei (FAT32 für Firmware, ext4 für Debian). Sie
+liest die Partitionstabelle mit `sfdisk` zurück, prüft beide Volumes und
+vergleicht ihre Inhalte. Die Assemblierung lehnt vorhandene Ausgabepfade,
+Symlink-Eingaben und unpassende Volumes ab. Es werden keine Blockgeräte
+geöffnet und nichts gemountet. Dieser Test prüft noch keinen Start eines
+vollständigen Debian-Systems von SD.

@@ -98,6 +98,23 @@ jobs:
           grep -Fx enabled /proc/sys/fs/binfmt_misc/qemu-arm
       - name: Check Debian ARM1176 userspace and direct Zero kernel boot
         run: bash hardware/mini-station/check_armel_userspace.sh
+  legacy-sd-layout:
+    name: Verify the ARMv6 SD disk layout without block devices
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install filesystem fixture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dosfstools e2fsprogs fdisk mtools
+      - name: Check assembly safety, MBR metadata and both real filesystems
+        run: |
+          cd hardware/mini-station
+          python3 -m unittest -v test_assemble_armel_sd
+          bash check_armel_sd_layout.sh
   wifi-client-userspace:
     name: Verify Debian WLAN client packages on ARM64
     runs-on: ubuntu-24.04-arm
