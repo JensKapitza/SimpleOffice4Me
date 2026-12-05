@@ -88,6 +88,19 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             self.assertIn(f"grep -F 'assets/simpleoffice/{path}' /tmp/apk-files.txt", workflow)
             self.assertTrue(Path(path).is_file())
 
+    def test_native_camera_routing_changes_run_android_capture_acceptance(self):
+        workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
+        photo_gate = workflow.split('photo_capture_changed="$(git diff', 1)[1].split(')"', 1)[0]
+        for path in (
+            "android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java",
+            "android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidPhotoCapture.java",
+            "android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidPhotoCaptureTest.java",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(path, photo_gate)
+        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE", workflow)
+        self.assertIn("tools/android_photo_capture_acceptance.py", workflow)
+
     def test_apk_job_downloads_and_hash_verifies_all_native_python_wheels(self):
         for workflow_name in ("android-apk-build.yml", "ubuntu-26-compat.yml"):
             text = (Path(".github/workflows") / workflow_name).read_text(encoding="utf-8")

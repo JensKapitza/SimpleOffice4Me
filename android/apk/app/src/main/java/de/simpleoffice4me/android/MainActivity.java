@@ -34,6 +34,7 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
@@ -263,7 +264,8 @@ public class MainActivity extends Activity {
         motionPage = new AndroidMotionPage(this, () -> motionResumed && bundledBackendReady
                 && !mainFrameLoadFailed && localPageVisible);
         webView.addJavascriptInterface(new NativeBridge(), "SimpleOfficeAndroid");
-        photoCapture = new AndroidPhotoCapture(this, message -> showStatus(message, false));
+        photoCapture = new AndroidPhotoCapture(this, message -> mainHandler.post(() ->
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show()));
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
@@ -288,7 +290,7 @@ public class MainActivity extends Activity {
                     fileChooserCallback.onReceiveValue(null);
                     fileChooserCallback = null;
                 }
-                if (AndroidPhotoCapture.requested(params.isCaptureEnabled(),
+                if (AndroidPhotoCapture.requestedForInventory(view.getUrl(), params.isCaptureEnabled(),
                         params.getMode() == FileChooserParams.MODE_OPEN, params.getAcceptTypes())) {
                     photoCapture.open(callback);
                     return true;
@@ -822,7 +824,8 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == AndroidPhotoCapture.PERMISSION_REQUEST) {
-            photoCapture.onPermissionResult(localPageVisible && webView != null && isLocalUrl(webView.getUrl()));
+            photoCapture.onPermissionResult(localPageVisible && webView != null
+                    && AndroidPhotoCapture.isInventoryCapturePage(webView.getUrl()));
             return;
         }
         if (requestCode == AndroidSmsImportController.PERMISSION_REQUEST) {
@@ -995,7 +998,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (requestCode == AndroidPhotoCapture.CAPTURE_REQUEST) {
-            photoCapture.onActivityResult(resultCode, localPageVisible && webView != null && isLocalUrl(webView.getUrl()));
+            photoCapture.onActivityResult(resultCode, localPageVisible && webView != null
+                    && AndroidPhotoCapture.isInventoryCapturePage(webView.getUrl()));
             return;
         }
         if (requestCode == FILE_CHOOSER_REQUEST) {

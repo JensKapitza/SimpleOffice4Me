@@ -14,6 +14,8 @@ import androidx.core.content.FileProvider;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.function.Consumer;
 
 /** One explicitly requested still image; the gallery remains a separate chooser. */
@@ -39,7 +41,25 @@ final class AndroidPhotoCapture {
         this.status = status;
     }
 
-    static boolean requested(boolean capture, boolean single, String[] types) {
+    static boolean requestedForInventory(String pageUrl, boolean capture, boolean single, String[] types) {
+        if (!isInventoryCapturePage(pageUrl)) return false;
+        return requested(capture, single, types);
+    }
+
+    static boolean isInventoryCapturePage(String pageUrl) {
+        try {
+            URI uri = new URI(pageUrl);
+            return "http".equalsIgnoreCase(uri.getScheme())
+                    && "127.0.0.1".equals(uri.getHost())
+                    && uri.getPort() == 8765
+                    && uri.getRawUserInfo() == null
+                    && "/inventory/capture".equals(uri.getRawPath());
+        } catch (URISyntaxException | RuntimeException malformed) {
+            return false;
+        }
+    }
+
+    private static boolean requested(boolean capture, boolean single, String[] types) {
         if (!capture || !single || types == null || types.length == 0) return false;
         for (String type : types) {
             if (type == null || !type.matches("(?i)image/(?:\\*|jpeg|jpg|png|webp|heic|heif)")) return false;
