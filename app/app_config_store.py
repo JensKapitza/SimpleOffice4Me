@@ -18,6 +18,8 @@ import os
 from pathlib import Path
 from typing import Any, Mapping
 
+from cryptography.exceptions import InvalidTag
+
 from simpleoffice_mini_core import _atomic_write
 
 from .security_controls import protect_value, unprotect_value
@@ -99,15 +101,23 @@ def put_secret(section_name: str, key: str, value: str) -> None:
     put(section_name, {key + "_enc": protect_value(value, f"appconfig-{section_name}-{key}")})
 
 
+class SecretDecryptionError(ValueError):
+    """A configured secret cannot be read; it must not be treated as unset."""
+
+
 def secret(section_name: str, key: str) -> str:
-    values = section(section_name)
-    encrypted = values.get(key + "_enc", "")
-    if not encrypted:
-        return ""
     try:
+        values = _load().get(section_name, {})
+        if not isinstance(values, dict):
+            raise ValueError("Invalid config section")
+        encrypted = values.get(key + "_enc", "")
+        if not isinstance(encrypted, str):
+            raise ValueError("Invalid stored secret")
+        if not encrypted:
+            return ""
         return unprotect_value(encrypted, f"appconfig-{section_name}-{key}")
-    except (ValueError, KeyError) as exc:
-        raise ValueError("Secret nicht entschlüsselbar.") from exc
+    except (InvalidTag, OSError, ValueError, KeyError) as exc:
+        raise SecretDecryptionError("Secret nicht entschlüsselbar.") from exc
 
 
 def secret_configured(section_name: str, key: str) -> bool:

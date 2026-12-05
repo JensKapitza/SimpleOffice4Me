@@ -152,3 +152,24 @@ verwenden den lokalen Token; Bearer-Zugriffe verwenden den Token des Ziels.
 Ohne lokalen Federation-Token kann die Moderationsverbindung ein ausdrücklich
 beidseitig hinterlegtes, eindeutiges Peer-Geheimnis verwenden. Gleiche globale
 Tokens auf mehreren Instanzen sind für Peer-Identitätsnachweise ungeeignet.
+
+### Wiederherstellung eines nicht entschlüsselbaren Federation-Server-Tokens
+
+Ist ein verschlüsselter Zugang nach einem Schlüsselwechsel oder beschädigter
+Speicherung nicht lesbar, ist er **nicht** mit einem fehlenden Token
+gleichzusetzen. Der ausgehende signierte Test meldet die lokale
+Konfiguration als fehlerhaft, ohne eine Netzwerkverbindung aufzubauen.
+Die eingehende V1-Authentifizierung verweigert Anfragen mit HTTP 503,
+statt einen internen Entschlüsselungsfehler auszugeben. HTTP 500/503 am
+Gegenüber allein beweist jedoch keinen Tokenfehler.
+
+Unter Peer-Verwaltung → Eigene Identität das gültige Server-Token erneut
+speichern, passend zur vorhandenen Föderationskonfiguration. Ein leeres
+Feld in dieser Admin-Maske bewahrt das hinterlegte Geheimnis, auch beim
+Speichern des anderen Tokens. Bei Verlust des Installationsschlüssels
+dessen Sicherung prüfen; keine Schlüsseldatei oder Datenbank löschen.
+Ein nicht wiederherstellbares Peer-Token muss separat und auf beiden
+Seiten passend neu hinterlegt werden. Keine automatische Rotation oder
+Entschlüsselungsumgehung. Die mobile Peer-Liste zeigt Identität, Status,
+Priorität und Aktionen untereinander, ohne die Tabellenform auf großen
+Bildschirmen zu ändern.

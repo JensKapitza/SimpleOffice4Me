@@ -59,6 +59,30 @@ class AppConfigStoreTests(unittest.TestCase):
         with app.app_context():
             self.assertEqual("sk-test-only", store.secret("vision", "meta_api_key"))
 
+    def test_unreadable_secret_is_not_empty_and_reentry_recovers(self):
+        from flask import Flask
+
+        fixture = Flask(__name__)
+        fixture.config["SECRET_KEY"] = "fixture-original-key"
+        with fixture.app_context():
+            store.put_secret("federation", "token", "synthetic-token")
+            before = store.settings_path().read_bytes()
+            fixture.config["SECRET_KEY"] = "fixture-replacement-key"
+            with self.assertRaises(store.SecretDecryptionError):
+                store.secret("federation", "token")
+            self.assertEqual(before, store.settings_path().read_bytes())
+            store.put_secret("federation", "token", "synthetic-token")
+            self.assertEqual("synthetic-token", store.secret("federation", "token"))
+
+    def test_corrupt_secret_store_cannot_be_treated_as_unconfigured(self):
+        path = store.settings_path()
+        for content in ('{"federation":', '{"federation": {"token_enc": false}}', '{"federation": []}'):
+            with self.subTest(content=content):
+                path.write_text(content, encoding="utf-8")
+                with self.assertRaises(store.SecretDecryptionError):
+                    store.secret("federation", "token")
+                self.assertEqual(content, path.read_text(encoding="utf-8"))
+
     def test_rejects_non_jsonable_and_bad_keys(self):
         with self.assertRaises(ValueError):
             store.put("vision", {"key": object()})

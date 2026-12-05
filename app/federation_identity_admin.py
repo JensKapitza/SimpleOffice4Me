@@ -40,7 +40,7 @@ def save_identity():
             "fingerprint": request.form.get("fingerprint", ""),
             "token": request.form.get("token", ""),
             "directory_token": request.form.get("directory_token", ""),
-        }, g.language)
+        }, g.language, preserve_empty_tokens=True)
         flash(translate(g.language, "fedpeer.identity.saved"))
     except ValueError as exc:
         flash(translate(g.language, "fedpeer.identity.failed").format(exc=exc))

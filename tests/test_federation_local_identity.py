@@ -208,6 +208,19 @@ class LocalIdentityAdminTests(unittest.TestCase):
         self.assertIn(session_name, parse_cookie(revisit.headers["Set-Cookie"]))
         self.assertNotIn("Eigene Federation-Identität gespeichert.", revisit.get_data(as_text=True))
 
+    def test_reenter_server_token_preserves_blank_directory_token(self):
+        with app.app_context():
+            identity.save({"peer_id": "office-a", "token": "old-token", "directory_token": "directory-fixture"})
+            old_directory = app_config_store.section("federation")["directory_token_enc"]
+        response = self.client.post("/admin/federation/peer-discovery/identity", data={
+            "peer_id": "office-a", "token": "replacement-token", "directory_token": "",
+        })
+        self.assertEqual(302, response.status_code)
+        with app.app_context():
+            self.assertEqual("replacement-token", identity.shared_token())
+            self.assertEqual("directory-fixture", identity.directory_token())
+            self.assertEqual(old_directory, app_config_store.section("federation")["directory_token_enc"])
+
     def test_save_identity_rejects_bad_country(self):
         response = self.client.post(
             "/admin/federation/peer-discovery/identity",

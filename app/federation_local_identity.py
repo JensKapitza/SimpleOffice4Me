@@ -134,8 +134,8 @@ def validate(values: Mapping[str, Any], language: str = "de") -> dict[str, str]:
     return cleaned
 
 
-def save(values: Mapping[str, Any], language: str = "de") -> dict[str, Any]:
-    """Persist identity; empty tokens delete the stored secret, empty peer id resets to hostname."""
+def save(values: Mapping[str, Any], language: str = "de", *, preserve_empty_tokens: bool = False) -> dict[str, Any]:
+    """Persist identity; the admin form preserves blank secrets, explicit callers may clear them."""
     cleaned = validate(values, language)
     _store.put(SECTION, {
         "peer_id": cleaned["peer_id"],
@@ -148,7 +148,7 @@ def save(values: Mapping[str, Any], language: str = "de") -> dict[str, Any]:
     for key in ("token", "directory_token"):
         if cleaned[key]:
             _store.put_secret(SECTION, key, cleaned[key])
-        else:
+        elif not preserve_empty_tokens:
             _store.discard_secret(SECTION, key)
     return status()
 
