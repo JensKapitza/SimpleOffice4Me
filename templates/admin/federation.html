@@ -501,8 +501,8 @@
           </div>
           <div class="table-responsive federation-peer-list">
             <table class="table align-middle mb-0" role="table">
-              <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Peer</th><th role="columnheader" scope="col">Status</th><th role="columnheader" scope="col">{{ 'Priority' if g.language == 'en' else 'Priorität' }}</th><th role="columnheader" scope="col">{{ 'Actions' if g.language == 'en' else 'Aktionen' }}</th></tr></thead>
-              <tbody role="rowgroup">
+              <thead><tr><th scope="col">Peer</th><th scope="col">Status</th><th scope="col">{{ 'Priority' if g.language == 'en' else 'Priorität' }}</th><th scope="col">{{ 'Actions' if g.language == 'en' else 'Aktionen' }}</th></tr></thead>
+              <tbody>
                 {% for peer in peers %}
                   {% set state = catalog_peer_states.get(peer.peer_id, {}) %}
                   {% set diagnostics = diagnostic_states.get(peer.peer_id, {}) %}
@@ -510,8 +510,8 @@
                   {% set inbound = diagnostics.get('inbound', {}) %}
                   {% set manual_confirmation = manual_confirmations.get(peer.peer_id, {}) %}
                   {% set peer_relay_policy = peer.get('policy', {}).get('rendezvous_relay', {}) %}
-                  <tr role="row">
-                    <td role="cell">
+                  <tr>
+                    <td>
                       <strong>{{ peer.label }}</strong>
                       <br><code>{{ peer.peer_id }}</code>
                       <br><small class="text-secondary text-break">{{ peer.base_url }}</small>
@@ -530,7 +530,7 @@
                         <a href="{{ url_for('federation_admin.dashboard', view='peers', edit_peer=peer.peer_id, _anchor='fed-document-permissions') }}">{{ 'Compare document permissions' if g.language == 'en' else 'Dokument-Berechtigungen abgleichen' }}</a>
                       </div>
                     </td>
-                    <td role="cell">
+                    <td>
                       <span class="badge {{ 'text-bg-success' if peer.enabled else 'text-bg-secondary' }}">{{ ('blocked' if peer.banned else ('active' if peer.enabled else 'deactivated')) if g.language == 'en' else ('gesperrt' if peer.banned else ('aktiv' if peer.enabled else 'deaktiviert')) }}</span>
                       <span class="badge {{ 'text-bg-info' if peer_relay_policy.get('enabled', false) is sameas true else 'text-bg-secondary' }}">Relay {{ ('allowed' if peer_relay_policy.get('enabled', false) is sameas true else 'off') if g.language == 'en' else ('freigegeben' if peer_relay_policy.get('enabled', false) is sameas true else 'aus') }}</span>
                       <br><small>{{ 'File index' if g.language == 'en' else 'Dateiindex' }}: {{ state.last_index_at or ('never' if g.language == 'en' else 'noch nie') }}</small>
@@ -561,7 +561,7 @@
                       {% if inbound.get('history') %}<details class="small"><summary>{{ 'Recent incoming checks' if g.language == 'en' else 'Letzte eingehende Prüfungen' }}</summary><ul class="mb-0">{% for attempt in inbound.history %}<li>{{ attempt.checked_at_label }} · {{ attempt.status_label }}{% if attempt.category %} · {{ attempt.category|e }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
                       {% if manual_confirmation %}<br><small>{{ 'User confirmation' if g.language == 'en' else 'Benutzerbestätigung' }} ({{ manual_confirmation.status_label }}): {{ ('Page opened' if manual_confirmation.outcome == 'reachable' else 'unreachable') if g.language == 'en' else ('Seite geöffnet' if manual_confirmation.outcome == 'reachable' else 'nicht erreichbar') }} · {{ manual_confirmation.confirmed_at_label }} · {{ manual_confirmation.actor|e }} · {{ 'not technically verified' if g.language == 'en' else 'nicht technisch verifiziert' }}</small>{% endif %}
                     </td>
-                    <td role="cell">
+                    <td>
                       <form method="post" action="{{ url_for('federation_admin.set_server_priority', peer_id=peer.peer_id) }}" class="input-group input-group-sm">
                         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="_return_view" value="peers">
@@ -569,7 +569,7 @@
                         <button class="btn btn-outline-secondary" type="submit">{{ 'Set' if g.language == 'en' else 'Setzen' }}</button>
                       </form>
                     </td>
-                    <td role="cell">
+                    <td>
                       <div class="d-flex flex-wrap gap-1">
                         <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('federation_admin.dashboard', view='peers', edit_peer=peer.peer_id) }}">{{ 'Edit' if g.language == 'en' else 'Bearbeiten' }}</a>
                         <form method="post" action="{{ url_for('federation_admin.sync_peer_index', peer_id=peer.peer_id) }}">
@@ -640,7 +640,7 @@
                     </td>
                   </tr>
                 {% else %}
-                  <tr role="row"><td role="cell" colspan="4" class="text-secondary text-center py-4">{{ 'No peers configured yet.' if g.language == 'en' else 'Noch keine Peers konfiguriert.' }}</td></tr>
+                  <tr><td colspan="4" class="text-secondary text-center py-4">{{ 'No peers configured yet.' if g.language == 'en' else 'Noch keine Peers konfiguriert.' }}</td></tr>
                 {% endfor %}
               </tbody>
             </table>
