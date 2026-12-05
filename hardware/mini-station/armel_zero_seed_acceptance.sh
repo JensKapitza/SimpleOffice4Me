@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# Runs only inside the disposable offline ARMv6 CI guest, via the test seed.
+# Runs only inside a disposable offline CI guest, via the test seed.
 set -euo pipefail
+case "${1:-zero}" in
+  zero) marker=simpleoffice_armel_cidata_public_key_login; serial=/dev/ttyAMA0 ;;
+  amd64) marker=simpleoffice_x64_cidata_public_key_login; serial=/dev/ttyS0 ;;
+  *) exit 2 ;;
+esac
 known=/run/simpleoffice-test-known-hosts
 cleanup() { rm -f /run/simpleoffice-test-{accepted,rejected,known-hosts}; }
 trap cleanup EXIT
@@ -22,4 +27,4 @@ login="$(ssh "${opts[@]}" -i /run/simpleoffice-test-accepted so4me-ci@127.0.0.1 
 if ssh "${opts[@]}" -i /run/simpleoffice-test-rejected so4me-ci@127.0.0.1 'exit 0' >/dev/null 2>&1; then
   exit 1
 fi
-printf '\nsimpleoffice_armel_cidata_public_key_login=pass\n' >/dev/ttyAMA0
+printf '\n%s=pass\n' "$marker" >"$serial"

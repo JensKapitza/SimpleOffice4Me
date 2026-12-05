@@ -58,16 +58,22 @@ def render(user, key):
     }
 
 
-def prepare(destination, username, public_key, *, enable_ssh):
+def prepare(destination, username, public_key, *, enable_ssh, profile="zero"):
+    hostnames = {"zero": "simpleoffice-zero", "amd64": "simpleoffice-x64"}
+    if profile not in hostnames:
+        raise ValueError("unsupported seed profile")
+    hostname = hostnames[profile]
     if not enable_ssh:
         raise ValueError("explicit SSH opt-in is required")
     config = render(username, read_public_key(public_key))
+    if profile == "amd64":
+        config["runcmd"].insert(0, ["systemctl", "mask", "--now", "ssh.socket"])
     destination.mkdir(mode=0o700)
     try:
         payload = {
             "user-data": "#cloud-config\n" + json.dumps(config, ensure_ascii=True) + "\n",
-            "meta-data": json.dumps({"instance-id": "simpleoffice-zero-" + secrets.token_hex(16),
-                                    "local-hostname": "simpleoffice-zero"}) + "\n",
+            "meta-data": json.dumps({"instance-id": hostname + "-" + secrets.token_hex(16),
+                                    "local-hostname": hostname}) + "\n",
         }
         for name, contents in payload.items():
             fd = os.open(destination / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -86,9 +92,10 @@ def main():
     parser.add_argument("--public-key", type=Path, required=True)
     parser.add_argument("--user", required=True)
     parser.add_argument("--enable-ssh", action="store_true")
+    parser.add_argument("--profile", choices=("zero", "amd64"), default="zero")
     args = parser.parse_args()
     try:
-        prepare(args.output, args.user, args.public_key, enable_ssh=args.enable_ssh)
+        prepare(args.output, args.user, args.public_key, enable_ssh=args.enable_ssh, profile=args.profile)
     except (OSError, ValueError):
         parser.exit(2, "Seed nicht erstellt: neue Ausgabe, Ed25519-Public-Key, Nutzername und --enable-ssh prüfen.\n")
     print("Privater Einrichtungsordner vorbereitet. Kein Netzwerk verbunden, kein Gerät verändert.")

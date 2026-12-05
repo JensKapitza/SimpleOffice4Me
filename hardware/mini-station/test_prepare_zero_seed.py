@@ -45,6 +45,19 @@ class ZeroSeedTest(unittest.TestCase):
             prepare(self.output, "so4me-test", self.key, enable_ssh=True)
         self.assertFalse(self.output.exists())
 
+    def test_amd64_profile_is_explicit_and_never_uses_socket_activation(self):
+        with self.assertRaises(ValueError):
+            prepare(self.output, "so4me-test", self.key, enable_ssh=True, profile="anything-else")
+        self.assertFalse(self.output.exists())
+        prepare(self.output, "so4me-test", self.key, enable_ssh=True, profile="amd64")
+        meta = json.loads((self.output / "meta-data").read_text())
+        self.assertEqual(meta["local-hostname"], "simpleoffice-x64")
+        self.assertTrue(meta["instance-id"].startswith("simpleoffice-x64-"))
+        config = json.loads((self.output / "user-data").read_text().split("\n", 1)[1])
+        self.assertFalse(config["ssh_pwauth"])
+        self.assertEqual(config["runcmd"][0], ["systemctl", "mask", "--now", "ssh.socket"])
+        self.assertEqual(config["runcmd"][-1], ["systemctl", "enable", "--now", "ssh.service"])
+
     def test_existing_destination_or_symlink_input_preserves_files(self):
         self.output.mkdir()
         (self.output / "user-data").write_text("leave intact")

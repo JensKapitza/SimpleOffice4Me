@@ -130,18 +130,32 @@ Virtualisierer, die nur QCOW2 akzeptieren, können das entpackte Abbild mit
 `qemu-img convert -f raw -O qcow2 quelle.img test.qcow2` umwandeln.
 Nicht auf eine bestehende PC-Platte schreiben.
 
-Debian Cloud liefert kein allgemein nutzbares Standardpasswort.
-Für SSH ein eigenes NoCloud-Seed mit dem **öffentlichen** SSH-Schlüssel
-anhängen; das Seed ist nicht Bestandteil des Downloads. Der Testlauf von
-GitHub nutzt ein getrenntes, passwortloses Seed ohne Nutzerkonten und
-startet eine vergängliche Kopie ohne Netzwerkkarte in QEMUs UEFI-VM.
-Die Freigabe des Downloads verlangt einen tatsächlichen Gaststart,
-den lokalen Bereitschaftsbericht und einen geschlossenen Port 9090
-bei installiertem Cockpit. Nur in der vergänglichen Kopie wird Cockpit
-danach kurz gestartet: Der HTTPS-Status wird am Gast-Loopback mit einem
-einmaligen, ausdrücklich vertrauten Testzertifikat geprüft. Danach sind Socket
-und Port wieder geschlossen. Kein Benutzerkonto, Cockpit-Login oder physischer
-PC-Boot wird damit geprüft.
+Debian Cloud liefert kein allgemein nutzbares Standardpasswort. Unter Linux
+mit Python und `genisoimage` kannst du ein getrenntes CIDATA-Abbild für den
+ersten SSH-Zugang erstellen. Verwende nur deinen **öffentlichen** Ed25519-Schlüssel:
+
+```sh
+python3 hardware/mini-station/prepare_zero_seed.py ./x64-seed --profile amd64 \
+  --user so4me-test --public-key "$HOME/.ssh/id_ed25519.pub" --enable-ssh
+genisoimage -quiet -o ./x64-seed/cidata.iso -volid CIDATA -J -R \
+  ./x64-seed/user-data ./x64-seed/meta-data
+```
+
+Hänge die ISO zusätzlich zur Testplatte als schreibgeschütztes Laufwerk an
+eine frische VM. Prüfe deinen Gast-Hostschlüssel, bevor du dich als
+`so4me-test` in einem privaten Testnetz anmeldest. Das Konto darf
+administrieren; Root-Login, SSH-Passwort und Weiterleitung bleiben gesperrt.
+Das Seed ist nicht Bestandteil des Downloads. Der private Schlüssel bleibt
+auf deinem Rechner.
+
+Die GitHub-Prüfung startet eine vergängliche Kopie der Platte in QEMUs
+UEFI-VM **ohne Netzwerkkarte**. Sie prüft den Bereitschaftsbericht, eine
+SSH-Anmeldung mit vorab geprüftem Gast-Hostschlüssel und die Ablehnung eines
+zweiten Schlüssels am Gast-Loopback. Cockpit wird nur im Test kurz gestartet:
+Der HTTPS-Status wird am Gast-Loopback über ein einmaliges, ausdrücklich
+vertrautes Testzertifikat geprüft. Danach sind Socket und Port wieder
+geschlossen. Ein Cockpit-Login, Netzwerkzugang aus dem LAN und Start auf
+einem echten PC sind damit nicht geprüft.
 [Debian Cloud Images](https://wiki.debian.org/Cloud).
 
 ## Cockpit für die Systemverwaltung

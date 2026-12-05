@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2
           if [[ "$PROFILE" == trixie-amd64-test ]]; then
-            sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf genisoimage
+            sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf genisoimage openssh-client
           else
             sudo apt-get install -y --no-install-recommends qemu-user-static
           fi
@@ -49,9 +49,10 @@ jobs:
           bash -n build_image.sh
           bash -n add_image_packages.sh
           bash -n check_x64_boot.sh
+          bash -n armel_zero_seed_acceptance.sh
           bash -n unmount_image.sh
           bash test_unmount_image.sh
-          python3 -m unittest -v test_stage test_debian_source test_debian_event_storage test_wifi_capabilities test_image_wifi_packages test_prepare_wifi_client
+          python3 -m unittest -v test_stage test_debian_source test_debian_event_storage test_wifi_capabilities test_image_wifi_packages test_prepare_wifi_client test_prepare_zero_seed
           python3 portable_codec_fixture.py
       - name: Build image and exercise actual Debian user space
         env:
