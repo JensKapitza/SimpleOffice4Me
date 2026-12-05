@@ -14,6 +14,7 @@ from threading import Event
 import time
 import unittest
 from unittest.mock import patch
+import wave
 from zipfile import ZipFile
 
 from tools import intercom_profile, launcher
@@ -165,6 +166,46 @@ def request_ring(test, endpoint, address, port):
         channel.sendall(encode_press(1, "ring"))
         with channel.makefile("rb") as stream:
             test.assertRegex(stream.readline(96), rb"^SO1-ACK 1 [0-9a-f]{32}\n$")
+
+
+def virtual_chime_fixture(root, station_config, env):
+    """Use a real Debian aplay with a private file PCM, never a host audio device."""
+    audio = root / "virtual-chime.raw"
+    wav = root / "chime.wav"
+    samples = bytes.fromhex("002000e0") * 1800
+    with wave.open(str(wav), "wb") as target:
+        target.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        target.writeframes(samples)
+    alsa = root / "alsa-fixture.conf"
+    alsa.write_text(
+        "pcm.null { type null }\n"
+        "pcm.plughw {\n"
+        "    @args [ CARD DEV ]\n"
+        "    @args.CARD { type string }\n"
+        "    @args.DEV { type integer }\n"
+        "    type file\n"
+        '    slave.pcm "null"\n'
+        f"    file {json.dumps(str(audio))}\n"
+        '    format "raw"\n'
+        "}\n", encoding="utf-8",
+    )
+    text = station_config.read_text(encoding="utf-8").replace(
+        "without-audio = true\n", 'pcm = "plughw:CARD=VIRTUAL,DEV=0"\nwav = "chime.wav"\n',
+    )
+    station_config.write_text(text, encoding="utf-8")
+    env["ALSA_CONFIG_PATH"] = str(alsa)
+    return audio, samples
+
+
+def expect_virtual_chime(test, audio, samples):
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        if audio.is_file() and audio.stat().st_size >= len(samples):
+            with audio.open("rb") as stream:
+                test.assertEqual(samples, stream.read(len(samples)))
+            return
+        time.sleep(0.05)
+    test.fail("Real aplay did not write the synthetic chime into the isolated virtual ALSA device")
 
 
 def install_local_test_wheel(root, wheel):
@@ -379,9 +420,10 @@ class LoopbackProfileTest(unittest.TestCase):
         wheel = Path(os.environ["SO4ME_INTERCOM_TEST_WHEEL"]).resolve()
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            self.check_combined_launcher(root, install_local_test_wheel(root, wheel))
+            self.check_combined_launcher(root, install_local_test_wheel(root, wheel),
+                                         verify_alsa=os.environ.get("SO4ME_INTERCOM_TEST_REAL_APLAY") == "1")
 
-    def check_combined_launcher(self, cwd, installed=None):
+    def check_combined_launcher(self, cwd, installed=None, *, verify_alsa=False):
         script = NO_OFFICE
         env = None
         if installed is not None:
@@ -398,6 +440,7 @@ launcher.main()
             address, http_port = http.getsockname()
             _, floor_port = floor.getsockname()
             endpoint, config, _ = floor_fixture(Path(work), address, floor_port)
+            chime = virtual_chime_fixture(Path(work), config, env) if verify_alsa else None
             http.close()
             floor.close()
             command = [sys.executable, "-c", script]
@@ -409,6 +452,8 @@ launcher.main()
                                   stderr=subprocess.PIPE) as process:
                 try:
                     request_ring(self, endpoint, address, floor_port)
+                    if chime is not None:
+                        expect_virtual_chime(self, *chime)
                     with self.subTest("HTTP while the receiver is available"):
                         connection = HTTPConnection(address, http_port, timeout=3)
                         try:

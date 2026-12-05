@@ -20,6 +20,9 @@
   eigenes Zeitlimit; nicht auf einen Bildabruf warten, bevor es klingelt.
   Ohne Kamera zeigt das Display Bild nicht verfügbar; Klingeln und
   Gegensprechen bleiben getrennt. ONVIF-Zugriff ist noch nicht implementiert.
+- Der Debian-13-ARM64-Container prüft zusätzlich den quittierten Klingelruf
+  bis zu echtem `aplay` und einer privaten virtuellen ALSA-Dateiausgabe.
+  Dabei wird kein Lautsprechergerät geöffnet; ein Hörtest bleibt separat.
 - Lokaler Prüfstand: ohne Kamera mit synthetischer WAV-Datei; mit blockiertem
   Bildanbieter; Audioadapterfehler getrennt vom akzeptierten Ruf. Keine
   Verbindung zu einer echten Kamera und keine Änderungen am Netz.
