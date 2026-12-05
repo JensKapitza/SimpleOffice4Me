@@ -33,7 +33,9 @@ def _zone(tzid: str) -> ZoneInfo:
         raise RecurrenceError(f"unknown TZID: {tzid}") from exc
 
 
-def parse_ical_datetime(left: str, value: str, default_tzid: str = "") -> tuple[str, str, bool]:
+def parse_ical_datetime(
+    left: str, value: str, default_tzid: str = "", *, preserve_seconds: bool = False,
+) -> tuple[str, str, bool]:
     """Return an ISO value, effective TZID and whether the value is DATE-only."""
     value = value.strip()
     parameters: dict[str, str] = {}
@@ -61,7 +63,7 @@ def parse_ical_datetime(left: str, value: str, default_tzid: str = "") -> tuple[
         tzid = "UTC"
     elif tzid:
         parsed = parsed.replace(tzinfo=_zone(tzid))
-    return parsed.isoformat(timespec="minutes"), tzid, False
+    return parsed.isoformat(timespec="seconds" if preserve_seconds and parsed.second else "minutes"), tzid, False
 
 
 def parse_ical_list(left: str, value: str, default_tzid: str = "") -> tuple[list[str], str]:
@@ -277,9 +279,12 @@ def expand_event(event: dict[str, Any], lower: datetime, upper: datetime, max_in
     tzid = recurrence.get("timezone", "") if recurrence else str(event.get("timezone", ""))
     start = _datetime(event["start"], tzid)
     raw_end = _datetime(event.get("end") or event["start"], tzid)
-    duration = max(raw_end - start, timedelta(0)) if event.get("end") else timedelta(hours=1)
     if not recurrence:
-        return [_occurrence(event, start, start, start + duration, False)] if _overlaps(start, start + duration, lower, upper, tzid) else []
+        end = raw_end if event.get("end") else start + timedelta(hours=1)
+        if _utc(end, tzid or "UTC") < _utc(start, tzid or "UTC"):
+            end = start
+        return [_occurrence(event, start, start, end, False)] if _overlaps(start, end, lower, upper, tzid) else []
+    duration = max(raw_end - start, timedelta(0)) if event.get("end") else timedelta(hours=1)
     rule = parse_rrule(recurrence.get("rrule", ""), event["start"], tzid) if recurrence.get("rrule") else {}
     candidate_starts: list[datetime] = []
     if rule:

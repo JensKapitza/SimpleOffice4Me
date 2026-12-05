@@ -19,6 +19,11 @@ All-day VEVENTs retain their calendar dates on import, edit and export, without
 becoming midnight appointments. A DATE event without an end or duration is one
 day; explicit end dates are exclusive, and day/week durations are respected.
 See [RFC 5545 §3.6.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.6.1).
+Timed VEVENT imports preserve an explicit duration as an end time. Weeks and
+days use the calendar's local dates; hours, minutes and seconds are elapsed
+time, including across daylight-saving changes. Conflicting DTEND and DURATION
+are rejected. This does not imply full round-trip fidelity for recurring series
+or custom VTIMEZONE definitions.
 
 The preview is a compatibility hint, not a simulation of every import operation.
 The existing 1 MiB / 200-series / 1000-component limits remain in place. Tasks,

@@ -5,6 +5,7 @@ import base64
 import io
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 from bs4 import BeautifulSoup
@@ -176,6 +177,63 @@ class GroupwareMigrationHttpTests(unittest.TestCase):
             "calendar_file": (io.BytesIO(VEVENT), "calendar.ics"),
         }, content_type="multipart/form-data")
         self.assertEqual(302, rejected.status_code)
+
+    def test_timed_ics_duration_import_preserves_end_and_export(self):
+        root = app.config["DOCUMENT_ROOT"]
+        actor = "alice"
+        calendars = CalendarCollections(root)
+        calendar_id = calendars.create("SOGo migration", actor)["calendar_id"]
+        fixtures = (
+            ("absolute", "20270103T100005Z", "", "PT45M2S", "20270103T104507Z"),
+            ("floating", "20270103T100000", "", "PT36H", "20270104T220000"),
+            ("spring", "20270328T014500", ";TZID=Europe/Berlin", "PT30M", "20270328T011500Z"),
+            ("nominal", "20270327T100000", ";TZID=Europe/Berlin", "P1DT2H", "20270328T100000Z"),
+            ("autumn", "20271031T024500", ";TZID=Europe/Berlin", "PT30M", "20271031T011500Z"),
+        )
+        lines = ["BEGIN:VCALENDAR", "VERSION:2.0"]
+        for title, start, zone, duration, _ in fixtures:
+            lines += ["BEGIN:VEVENT", f"UID:{title}@test.invalid", f"SUMMARY:{title}",
+                      f"DTSTART{zone}:{start}", f"DURATION:{duration}", "END:VEVENT"]
+        payload = "\r\n".join([*lines, "END:VCALENDAR", ""]).encode("utf-8")
+        imported = self.client.post("/documents/calendar/import", data={
+            "calendar_id": calendar_id, "calendar_file": (io.BytesIO(payload), "sogo.ics"),
+        }, content_type="multipart/form-data")
+        self.assertEqual(302, imported.status_code)
+        self.assertEqual(len(fixtures), len(CalendarStore(root).events(actor, calendar_id)))
+        export = self.client.get("/documents/calendar/export.ics")
+        self.assertEqual(200, export.status_code)
+        by_title = {row["title"]: row for row in CalendarStore(root).events(actor, calendar_id)}
+        for title, _start, _zone, _duration, end in fixtures:
+            with self.subTest(title=title):
+                stored = by_title[title]
+                self.assertNotEqual(stored["start"], stored["end"])
+                self.assertIn(f"DTEND:{end}\r\nSUMMARY:{title}", export.text)
+        self.assertIn("DTSTART:20270103T100005Z", export.text)
+        starts_before_fold = datetime.fromisoformat("2027-10-31T00:40+00:00")
+        ends_after_fold = datetime.fromisoformat("2027-10-31T01:20+00:00")
+        rows = CalendarStore(root).occurrences(actor, starts_before_fold, ends_after_fold, calendar_id)
+        self.assertEqual(["autumn"], [row["title"] for row in rows])
+        self.assertEqual("2027-10-31T02:45+02:00", rows[0]["start"])
+        self.assertEqual("2027-10-31T02:15+01:00", rows[0]["end"])
+
+    def test_conflicting_timed_ics_duration_does_not_replace_existing_event(self):
+        root = app.config["DOCUMENT_ROOT"]
+        actor = "alice"
+        calendar_id = CalendarCollections(root).create("Migration", actor)["calendar_id"]
+        store = CalendarStore(root)
+        for payload in (
+            VEVENT,
+            VEVENT.replace(b"Migration appointment", b"Incorrect replacement").replace(
+                b"END:VEVENT", b"DURATION:PT10M\nEND:VEVENT",
+            ),
+        ):
+            self.client.post("/documents/calendar/import", data={
+                "calendar_id": calendar_id, "calendar_file": (io.BytesIO(payload), "sogo.ics"),
+            }, content_type="multipart/form-data")
+        events = store.events(actor, calendar_id)
+        self.assertEqual(1, len(events))
+        self.assertEqual("Migration appointment", events[0]["title"])
+        self.assertEqual("2027-01-03T11:00+00:00", events[0]["end"])
 
     def test_sogo_all_day_import_round_trips_through_export_and_web_edit(self):
         root = app.config["DOCUMENT_ROOT"]
