@@ -111,6 +111,30 @@ class RunStationTest(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 open_listener(*args)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux TCP TIME_WAIT semantics")
+    def test_station_restarts_after_active_close_without_sharing_a_live_port(self):
+        with socket.socket() as reserve:
+            reserve.bind(("127.0.0.1", 0))
+            endpoint = reserve.getsockname()
+        with open_listener(*endpoint) as first:
+            with self.assertRaises(OSError) as competing:
+                open_listener(*endpoint)
+            self.assertEqual(errno.EADDRINUSE, competing.exception.errno)
+            with socket.create_connection(endpoint, timeout=1) as door:
+                accepted, _ = first.accept()
+                with accepted:
+                    accepted.sendall(b"receipt")
+                    # The floor actively closes this accepted connection first.
+                    accepted.shutdown(socket.SHUT_WR)
+                    self.assertEqual(b"receipt", door.recv(32))
+                    self.assertEqual(b"", door.recv(32))
+                    door.shutdown(socket.SHUT_WR)
+                    accepted.settimeout(1)
+                    self.assertEqual(b"", accepted.recv(32))
+        with open_listener(*endpoint):
+            with socket.create_connection(endpoint, timeout=1):
+                pass
+
     def test_address_wait_stops_and_does_not_retry_other_errors(self):
         stop = Event()
         with patch("run_station.open_listener", side_effect=OSError(errno.EADDRNOTAVAIL, "waiting")) as bind, patch(

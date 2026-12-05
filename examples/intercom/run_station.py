@@ -37,6 +37,11 @@ def open_listener(address, port):
     endpoint = local_endpoint(address, port)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
+        # Debian may retain an already closed intercom TCP connection in TIME_WAIT.
+        # Reclaim that local port after restart without sharing an active listener.
+        # Do not use SO_REUSEPORT, or Windows' different SO_REUSEADDR semantics.
+        if sys.platform.startswith("linux"):
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(endpoint)
         listener.listen(4)
     except OSError:
