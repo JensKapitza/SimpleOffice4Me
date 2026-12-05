@@ -1,0 +1,32 @@
+# FRITZ!Box connection across routed networks
+
+SimpleOffice opens TR-064 connections from the application server. The browser
+does not contact the router. The saved URL must resolve and be reachable from
+the server process (or its container).
+
+## Recommended setup
+
+1. Keep the FRITZ!Box reachable through a private network route. If the server
+   and router are separated by several NAT routers, use a routed VPN such as a
+   site-to-site WireGuard connection and enter the FRITZ!Box's private address
+   as seen from the server. `fritz.box` can resolve to a different, nearer
+   router in cascaded networks; use the intended router's address explicitly.
+2. In the FRITZ!Box, enable **Zugriff für Anwendungen im Heimnetz**. The account
+   used for phone-book sync also needs the **Telefonie** permission.
+3. Use `http://fritz.box:49000` only on a trusted private route. HTTPS endpoints
+   require a certificate trusted by the server and matching the configured
+   hostname.
+
+## HTTPS port translation
+
+An explicitly configured HTTPS port is supported, including nonstandard ports
+used by port translation. If a translation is used, every NAT layer must have
+a route/forward to the next layer and the certificate must be valid for the
+hostname entered in SimpleOffice. Plain HTTP remains restricted to private
+addresses and the standard local TR-064 ports.
+
+Directly publishing TR-064 to the public Internet is not recommended. Prefer a
+VPN route; carrier-grade NAT cannot be solved with port forwarding alone. This
+integration does not discover routers across routed boundaries or perform NAT
+traversal. All router HTTPS requests retain certificate verification, pin the
+resolved destination IP for the request, and reject redirects.

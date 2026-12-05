@@ -111,8 +111,10 @@ def _safe_base_url(value: str) -> str:
     if parsed.port is not None and not 1 <= parsed.port <= 65535:
         raise ValueError("ungültiger FRITZ!Box-Port")
     effective_port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    if effective_port not in ALLOWED_ROUTER_PORTS:
-        raise ValueError("FRITZ!Box-Port ist nicht freigegeben")
+    if effective_port not in ALLOWED_ROUTER_PORTS and parsed.scheme != "https":
+        raise ValueError(
+            "Benutzerdefinierte FRITZ!Box-Ports sind nur mit HTTPS und gültigem Zertifikat erlaubt"
+        )
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
 
 
@@ -414,7 +416,9 @@ class FritzBoxClient:
             raise FritzBoxError(
                 "FRITZ!Box-TR-064-Endpunkt nicht gefunden (HTTP 404). "
                 "Im Heimnetz Port 49000 (HTTP) oder 49443 (HTTPS) verwenden; bei Remote-HTTPS "
-                "wird /tr064 automatisch versucht. Außerdem 'Zugriff für Anwendungen zulassen' aktivieren."
+                "wird /tr064 automatisch versucht. Bei einer Portübersetzung den HTTPS-Port "
+                "verwenden, der vom SimpleOffice-Server aus erreichbar ist. Außerdem "
+                "'Zugriff für Anwendungen zulassen' aktivieren."
             ) from last_error
         try:
             root = safe_xml_fromstring(raw)

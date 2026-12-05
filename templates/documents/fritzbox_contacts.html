@@ -14,7 +14,8 @@
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
 
   <div class="alert alert-secondary">
-    <strong>{{ 'Requirement:' if g.language == 'en' else 'Voraussetzung:' }}</strong> {{ 'In the FRITZ!Box, <strong>access for applications in the home network</strong> must be enabled. For phone-book sync the user needs the <strong>telephony</strong> permission.' if g.language == 'en' else 'In der FRITZ!Box muss <strong>Zugriff für Anwendungen im Heimnetz</strong> aktiviert sein. Für den Telefonbuch-Sync benötigt der Benutzer die Berechtigung <strong>Telefonie</strong>.' }}
+    <strong>{{ 'Requirement:' if g.language == 'en' else 'Voraussetzung:' }}</strong>
+    {% if g.language == 'en' %}In the FRITZ!Box, <strong>access for applications in the home network</strong> must be enabled. For phone-book sync, the user needs the <strong>telephony</strong> permission.{% else %}In der FRITZ!Box muss <strong>Zugriff für Anwendungen im Heimnetz</strong> aktiviert sein. Für den Telefonbuch-Sync benötigt der Benutzer die Berechtigung <strong>Telefonie</strong>.{% endif %}
   </div>
 
   <section class="card mb-4">
@@ -24,7 +25,7 @@
         <div class="col-lg-5">
           <label class="form-label" for="fritz-url">{{ 'FRITZ!Box address' if g.language == 'en' else 'FRITZ!Box-Adresse' }}</label>
           <input id="fritz-url" required class="form-control font-monospace" name="url" value="{{ config.url }}" placeholder="http://fritz.box:49000" autocomplete="url">
-          <div class="form-text">{{ 'Recommended in the home network: <code>http://fritz.box:49000</code>. HTTPS stays fully certificate-checked; the check is not disabled.' if g.language == 'en' else 'Empfohlen im Heimnetz: <code>http://fritz.box:49000</code>. HTTPS bleibt vollständig zertifikatsgeprüft; die Prüfung wird nicht deaktiviert.' }}</div>
+          <div class="form-text">{% if g.language == 'en' %}Recommended in the home network: <code>http://fritz.box:49000</code>. HTTPS, including a custom forwarded port, is always certificate-checked.{% else %}Empfohlen im Heimnetz: <code>http://fritz.box:49000</code>. HTTPS, auch mit weitergeleitetem Sonderport, wird immer vollständig zertifikatsgeprüft.{% endif %}</div>
         </div>
         <div class="col-lg-3">
           <label class="form-label" for="fritz-user">{{ 'Username' if g.language == 'en' else 'Benutzername' }}</label>
@@ -43,7 +44,11 @@
         </div>
         <div class="col-12">
           <div class="alert alert-light border py-2 mb-0">
-            {{ 'Local HTTP is only accepted for <code>fritz.box</code> and private/local IP addresses. For public or remote hosts only HTTPS is allowed.' if g.language == 'en' else 'Lokales HTTP wird nur für <code>fritz.box</code> und private/lokale IP-Adressen akzeptiert. Für öffentliche oder entfernte Hosts ist ausschließlich HTTPS erlaubt.' }}
+            {% if g.language == 'en' %}Local HTTP is limited to <code>fritz.box</code> and private addresses. HTTPS always verifies its certificate.{% else %}Lokales HTTP ist auf <code>fritz.box</code> und private Adressen begrenzt. HTTPS prüft immer das Zertifikat.{% endif %}
+            <details class="mt-2">
+              <summary>{{ 'Using several NAT routers' if g.language == 'en' else 'Mehrere NAT-Router verwenden' }}</summary>
+              <p class="small mt-2 mb-0">{% if g.language == 'en' %}The connection starts on the SimpleOffice server. Enter the FRITZ!Box address reachable from that server; prefer a private route or VPN. The app cannot traverse NAT automatically. If HTTPS port forwarding is used, configure every NAT layer and use a trusted certificate for the hostname. Do not expose TR-064 directly to the Internet. {% else %}Die Verbindung startet auf dem SimpleOffice-Server. Trage die FRITZ!Box-Adresse ein, die von diesem Server erreichbar ist; bevorzuge eine private Route oder ein VPN. Die App durchdringt NAT nicht automatisch. Bei HTTPS-Portweiterleitung müssen alle NAT-Stufen eingerichtet sein und das Zertifikat zum Hostnamen passen. TR-064 nicht direkt im Internet freigeben. {% endif %}</p>
+            </details>
           </div>
         </div>
         <div class="col-12 d-flex flex-wrap gap-2 align-items-center">

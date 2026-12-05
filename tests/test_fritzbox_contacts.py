@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import ssl
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -27,15 +28,36 @@ class FritzBoxContactTests(unittest.TestCase):
     def test_local_http_and_https_urls_are_supported(self):
         self.assertEqual(_safe_base_url("http://fritz.box:49000/"), "http://fritz.box:49000")
         self.assertEqual(_safe_base_url("https://fritz.box:49443/"), "https://fritz.box:49443")
+        self.assertEqual(_safe_base_url("https://router.example:10443"), "https://router.example:10443")
         self.assertEqual(_safe_base_url("http://192.168.178.1:49000"), "http://192.168.178.1:49000")
         with self.assertRaises(ValueError):
             _safe_base_url("http://example.com:49000")
+        with self.assertRaisesRegex(ValueError, "nur mit HTTPS"):
+            _safe_base_url("http://192.168.178.1:10443")
         with self.assertRaises(ValueError):
             _safe_base_url("https://user:secret@fritz.box:49443")
         with self.assertRaises(ValueError):
             _safe_base_url("https://fritz.box:49443/path")
-        with self.assertRaises(ValueError):
-            _safe_base_url("https://fritz.box:8443")
+
+    def test_https_custom_nat_port_is_pinned_to_the_resolved_router(self):
+        client = object.__new__(FritzBoxClient)
+        client.base_url = _safe_base_url("https://router.example:10443")
+        client.timeout = 2
+        client._password_manager = None
+        client._tls_context = ssl.create_default_context()
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b"router-response"
+        opener = MagicMock()
+        opener.open.return_value = response
+        with patch("app.fritzbox_contacts.socket.getaddrinfo", return_value=[
+            (2, 1, 6, "", ("1.1.1.1", 10443)),
+        ]), patch("app.fritzbox_contacts.urllib.request.build_opener", return_value=opener) as build_opener:
+            self.assertEqual(client._read("https://router.example:10443/tr64desc.xml"), b"router-response")
+        pinned = next(handler for handler in build_opener.call_args.args if hasattr(handler, "connect_host"))
+        self.assertEqual(pinned.port, 10443)
+        self.assertEqual(pinned.connect_host, "1.1.1.1")
+        self.assertEqual(pinned._context.verify_mode, ssl.CERT_REQUIRED)
 
     def test_router_requests_never_follow_redirects(self):
         handler = _NoRedirectHandler()
