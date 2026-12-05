@@ -222,6 +222,22 @@ def verify_saved_sample(page, lab, channel, magnitude):
     assert -5 <= (saved - capture).total_seconds() <= 3600, "Invalid saved Android capture timestamp"
 
 
+def verify_foreground_screen_hold(page, lab):
+    status = open_motion(page)
+    channel = fixture(page, lab)
+    capture(page, status)
+    page.locator("#motion-channel").select_option(channel)
+    choice = page.locator("#motion-keep-awake")
+    expect(choice).to_be_enabled()
+    expect(choice).not_to_be_checked()
+    choice.check()
+    page.locator("[data-motion-run]").click()
+    expect(page.locator("[data-motion-awake-status]")).to_contain_text("Bildschirm bleibt", timeout=12000)
+    page.locator("[data-motion-stop]").click()
+    expect(page.locator("[data-motion-awake-status]")).to_have_text("")
+    print("Android motion: native foreground screen hold acknowledged during opted-in recording", flush=True)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--serial", required=True)
@@ -249,6 +265,7 @@ def main():
             expect(page.locator('[data-motion-save] button[type="submit"]')).to_be_disabled()
             expect(page.locator('[data-motion-save] [name="value"]')).to_have_value("")
             verify_saved_sample(page, lab, channel, magnitude)
+            verify_foreground_screen_hold(page, lab)
     print("Android motion: cold restart keeps exactly one committed sample and discards the unsaved preview", flush=True)
     print("simpleoffice_android_motion_native=pass", flush=True)
 

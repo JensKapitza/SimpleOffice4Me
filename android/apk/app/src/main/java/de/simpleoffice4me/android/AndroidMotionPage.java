@@ -25,6 +25,11 @@ final class AndroidMotionPage {
     private final AndroidMotionCapture capture;
     private final BooleanSupplier enabled;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final AndroidMotionScreenHold screenHold = new AndroidMotionScreenHold(new AndroidMotionScreenHold.Timer() {
+        @Override public boolean later(Runnable action, long millis) { return main.postDelayed(action, millis); }
+        @Override public void cancel(Runnable action) { main.removeCallbacks(action); }
+    });
+    private AndroidMotionScreenHold.Surface screenSurface;
     private final ThreadPoolExecutor checks =
             new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1));
     private WebView view;
@@ -32,7 +37,7 @@ final class AndroidMotionPage {
     private Request active;
 
     private record Request(String nonce, String kind, AndroidMotionSample.Kind observation, String csrf,
-                           AndroidMotionCookie cookie, String agent) {}
+                           AndroidMotionCookie cookie, String agent, int screenSeries) {}
 
     AndroidMotionPage(Activity activity, BooleanSupplier enabled) {
         capture = new AndroidMotionCapture(activity);
@@ -43,6 +48,10 @@ final class AndroidMotionPage {
         if (!URL.equals(current) || !URL.equals(web.getUrl()) || !enabled.getAsBoolean()) return;
         clear();
         view = web;
+        screenSurface = new AndroidMotionScreenHold.Surface() {
+            @Override public boolean isKeptOn() { return web.getKeepScreenOn(); }
+            @Override public void keepOn(boolean enabled) { web.setKeepScreenOn(enabled); }
+        };
         nonce = UUID.randomUUID().toString();
         var available = new org.json.JSONArray();
         for (AndroidMotionSample.Kind kind : AndroidMotionSample.Kind.values()) {
@@ -55,7 +64,7 @@ final class AndroidMotionPage {
                 + "," + available + ");");
     }
 
-    void requested(String selectedNonce, String key, String csrf) {
+    void requested(String selectedNonce, String key, String csrf, int screenSeries) {
         if (!current(selectedNonce) || !AndroidDeviceSourcePreview.isCsrf(csrf)) return;
         AndroidMotionSample.Kind kind = AndroidMotionSample.Kind.byKey(key);
         if (kind == null || active != null) return;
@@ -66,7 +75,7 @@ final class AndroidMotionPage {
             return;
         }
         submit(new Request(nonce, key, kind, csrf, new AndroidMotionCookie(cookie, false),
-                view.getSettings().getUserAgentString()));
+                view.getSettings().getUserAgentString(), screenSeries));
     }
 
     private void submit(Request req) {
@@ -78,6 +87,7 @@ final class AndroidMotionPage {
                     if (!current(req)) return;
                     if (!ok) { block(req); return; }
                     if (!authorizedOnCurrentPage(req)) return;
+                    holdScreen(req);
                     capture.capture(req.observation(), () -> authorizedOnCurrentPage(req), result -> finish(req,
                             result.status().name().toLowerCase(java.util.Locale.ROOT), result.sample()));
                 });
@@ -138,7 +148,8 @@ final class AndroidMotionPage {
             // Discard the previous acquisition. A new authorization must match
             // the unchanged page CSRF token; a different login has a new token.
             trace("cookie_reauthorize");
-            submit(new Request(req.nonce(), req.kind(), req.observation(), req.csrf(), replacement, req.agent()));
+            screenHold.suspend(req.screenSeries());
+            submit(new Request(req.nonce(), req.kind(), req.observation(), req.csrf(), replacement, req.agent(), req.screenSeries()));
         } else {
             trace("cookie_changed");
             block(req);
@@ -146,9 +157,26 @@ final class AndroidMotionPage {
         return false;
     }
 
+    void releaseScreen(String selectedNonce, int series) {
+        if (current(selectedNonce)) screenHold.stop(series);
+    }
+
+    private void holdScreen(Request req) {
+        int series = req.screenSeries();
+        if (series <= 0 || screenSurface == null) return;
+        boolean held = screenHold.hold(series, screenSurface, () -> publishScreen(req.nonce(), series, false));
+        publishScreen(req.nonce(), series, held);
+    }
+
+    private void publishScreen(String pageNonce, int series, boolean held) {
+        if (current(pageNonce)) script("window.SimpleOfficeAndroidMotion?.screenState("
+                + JSONObject.quote(pageNonce) + "," + series + "," + held + ");");
+    }
+
     private void block(Request req) {
         if (!current(req)) return;
         active = null;
+        screenHold.stop(req.screenSeries());
         publish(req.kind(), "blocked", null);
     }
 
@@ -178,6 +206,8 @@ final class AndroidMotionPage {
     }
 
     void clear() {
+        screenHold.clear();
+        screenSurface = null;
         if (!nonce.isEmpty()) script("window.SimpleOfficeAndroidMotion?.clear();");
         nonce = "";
         active = null;

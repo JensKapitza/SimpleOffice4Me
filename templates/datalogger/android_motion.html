@@ -48,6 +48,13 @@
         <option value="15">Etwa alle 15 Sekunden</option>
         <option value="60">Etwa jede Minute</option>
       </select>
+      <div class="form-check mb-2">
+        <input type="checkbox" class="form-check-input" id="motion-keep-awake" data-motion-keep-awake
+               aria-describedby="motion-awake-hint motion-awake-status" disabled>
+        <label class="form-check-label" for="motion-keep-awake">Bildschirm während der Dauermessung anlassen</label>
+        <p id="motion-awake-hint" class="form-text mb-0">Kann mehr Akku verbrauchen. Keine Messung im Hintergrund oder bei gesperrtem Display.</p>
+        <p id="motion-awake-status" class="small mb-0" data-motion-awake-status role="status"></p>
+      </div>
       <button type="button" class="btn btn-outline-primary" data-motion-run disabled>Dauermessung starten</button>
       <button type="button" class="btn btn-outline-secondary" data-motion-stop disabled>Stoppen</button>
       <form method="get" action="{{ url_for('datalogger.open_android_motion_history') }}" data-motion-open-channel hidden>

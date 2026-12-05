@@ -25,6 +25,11 @@
   const stopButton = find('[data-motion-stop]');
   const interval = find('[data-motion-interval]');
   const seriesStatus = find('[data-motion-series-status]');
+  const keepAwake = find('[data-motion-keep-awake]');
+  const awakeStatus = find('[data-motion-awake-status]');
+  const screenSupported = () => typeof window.SimpleOfficeAndroid?.requestMotionHoldingScreen === 'function'
+    && typeof window.SimpleOfficeAndroid?.releaseMotionScreen === 'function';
+  let nextScreenSeries = 0;
   const openChannel = find('[data-motion-open-channel]');
   const historyChannel = find('[data-motion-history-channel]');
   const defaultText = status.textContent;
@@ -61,6 +66,7 @@
     interval.disabled = !chosen || busy;
     runButton.disabled = !chosen || busy || !matchingChannel();
     stopButton.disabled = !series;
+    keepAwake.disabled = !screenSupported() || !chosen || busy;
     openChannel.hidden = !matchingChannel() || Boolean(series || pending);
     historyChannel.disabled = openChannel.hidden;
     historyChannel.value = openChannel.hidden ? '' : channel.value;
@@ -72,10 +78,21 @@
     pending = undefined;
   }
 
+  function releaseScreen(run) {
+    if (!binding || !run.screenId) return;
+    try {
+      window.SimpleOfficeAndroid.releaseMotionScreen(binding.token, binding.nonce, run.screenId);
+    } catch (_closed) {
+      // The native page drops its bounded screen lease on pause or navigation.
+    }
+  }
+
   function stopSeries(message, {abortWrite = false} = {}) {
     const stopped = series;
     if (!stopped) return;
     series = undefined;
+    releaseScreen(stopped);
+    awakeStatus.textContent = '';
     window.clearTimeout(stopped.timer);
     if (abortWrite) stopped.write?.abort();
     seriesStatus.textContent = message;
@@ -86,6 +103,8 @@
     stopSeries('Dauermessung wurde beim Verlassen der Ansicht gestoppt.', {abortWrite: true});
     binding = undefined;
     selected = undefined;
+    keepAwake.checked = false;
+    awakeStatus.textContent = screenSupported() ? '' : 'Bildschirm-Wachhalten braucht eine aktuelle Android-APK.';
     createInFlight?.abort();
     createInFlight = undefined;
     writeInFlight?.abort();
@@ -123,7 +142,11 @@
       show('Keine Antwort von Android. Lade die Messseite neu.');
     }, 9000);
     try {
-      if (window.SimpleOfficeAndroid.requestMotion(binding.token, binding.nonce, kind, csrf) === 'pending') return;
+      const bridge = window.SimpleOfficeAndroid;
+      const result = run?.screenId
+        ? bridge.requestMotionHoldingScreen(binding.token, binding.nonce, kind, csrf, run.screenId)
+        : bridge.requestMotion(binding.token, binding.nonce, kind, csrf);
+      if (result === 'pending') return;
     } catch (_unavailable) {
       // The WebView callback is optional outside the APK.
     }
@@ -223,6 +246,10 @@
     resetValue();
     series = {kind: selected, channel: channel.value, ms: intervalSeconds * 1000, count: 0};
     seriesStatus.textContent = 'Dauermessung läuft. Gespeichert: 0.';
+    if (keepAwake.checked && screenSupported()) {
+      series.screenId = ++nextScreenSeries;
+      awakeStatus.textContent = 'Bildschirm-Wachhalten wird angefragt …';
+    }
     tick(series);
   });
 
@@ -255,6 +282,11 @@
         : 'Keiner der unterstützten Sensoren ist auf diesem Gerät verfügbar.');
     },
     clear,
+    screenState(nonce, screenId, held) {
+      if (document.hidden || binding?.nonce !== nonce || !series?.screenId || series.screenId !== screenId) return;
+      awakeStatus.textContent = held === true ? 'Bildschirm bleibt während dieser sichtbaren Messung an.'
+        : 'Bildschirm kann wieder ausgehen. Die Messung läuft nur bei sichtbarer Ansicht.';
+    },
     result(nonce, kind, outcome, value, capturedAt) {
       if (!binding || binding.nonce !== nonce || kind !== pending?.kind || document.hidden) return;
       const run = pending.run;

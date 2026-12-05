@@ -19,7 +19,7 @@ function node(extra = {}) {
   };
 }
 
-function fixture() {
+function fixture(screenBridge = {}) {
   const nodes = new Map();
   const element = key => {
     if (!nodes.has(key)) nodes.set(key, node());
@@ -56,7 +56,7 @@ function fixture() {
   const window = node({
     setTimeout(callback, ms) { const key = ++timerId; timers.set(key, [callback, now + ms]); return key; },
     clearTimeout(key) { timers.delete(key); },
-    SimpleOfficeAndroid: {requestMotion(_token, nonce, kind) {
+    SimpleOfficeAndroid: {...screenBridge, requestMotion(_token, nonce, kind) {
       requests.push(kind);
       if (immediate) window.SimpleOfficeAndroidMotion.result(nonce, kind, 'captured', 13.5, stamp + now);
       return 'pending';
@@ -227,4 +227,74 @@ test('leaving the page aborts a pending channel body and discards the old previe
   assert.equal(f.channel.value, '');
   assert.equal(f.fields.value.value, '');
   assert.equal(f.sent.length, 1);
+});
+
+async function configureScreenTest(f) {
+  f.button.fire('click');
+  await f.element('[data-motion-create]').fire('click');
+  return f.element('[data-motion-keep-awake]');
+}
+
+test('a screen hold is opt-in and stops with the right series after navigation', async () => {
+  const calls = [];
+  const f = fixture({
+    requestMotionHoldingScreen(token, nonce, kind, csrf, series) {
+      calls.push(['hold', token, nonce, kind, series]);
+      f.window.SimpleOfficeAndroidMotion.screenState(nonce, series, true);
+      f.window.SimpleOfficeAndroidMotion.result(nonce, kind, 'captured', 13.5);
+      return 'pending';
+    },
+    releaseMotionScreen(token, nonce, series) { calls.push(['release', token, nonce, series]); },
+  });
+  const box = await configureScreenTest(f);
+  assert.equal(box.checked, false);
+  f.element('[data-motion-run]').fire('click');
+  await f.drain();
+  assert.deepEqual(calls, []);
+  f.element('[data-motion-stop]').fire('click');
+  box.checked = true;
+  f.element('[data-motion-run]').fire('click');
+  await f.drain();
+  assert.deepEqual(calls, [['hold', 'token', 'nonce', 'light', 1]]);
+  assert.match(f.element('[data-motion-awake-status]').textContent, /bleibt/);
+  f.document.hidden = true;
+  f.document.fire('visibilitychange');
+  assert.deepEqual(calls.at(-1), ['release', 'token', 'nonce', 1]);
+  assert.equal(box.checked, false);
+  f.window.SimpleOfficeAndroidMotion.screenState('nonce', 1, true);
+  assert.equal(f.element('[data-motion-awake-status]').textContent, '');
+});
+
+test('older APK leaves the screen option disabled without stopping recording', async () => {
+  const f = fixture();
+  const box = await configureScreenTest(f);
+  assert.equal(box.disabled, true);
+  assert.match(f.element('[data-motion-awake-status]').textContent, /aktuelle Android-APK/);
+  f.element('[data-motion-run]').fire('click');
+  await f.drain();
+  assert.match(f.element('[data-motion-series-status]').textContent, /Gespeichert: 1/);
+});
+
+test('a stale display callback cannot change the status of the next recording', async () => {
+  const ids = [];
+  const f = fixture({
+    requestMotionHoldingScreen(token, nonce, kind, csrf, series) {
+      ids.push(series);
+      f.window.SimpleOfficeAndroidMotion.result(nonce, kind, 'captured', 13.5);
+      return 'pending';
+    },
+    releaseMotionScreen() {},
+  });
+  const box = await configureScreenTest(f);
+  box.checked = true;
+  f.element('[data-motion-run]').fire('click');
+  await f.drain();
+  f.element('[data-motion-stop]').fire('click');
+  f.element('[data-motion-run]').fire('click');
+  await f.drain();
+  assert.deepEqual(ids, [1, 2]);
+  f.window.SimpleOfficeAndroidMotion.screenState('nonce', 1, true);
+  assert.match(f.element('[data-motion-awake-status]').textContent, /angefragt/);
+  f.window.SimpleOfficeAndroidMotion.screenState('nonce', 2, false);
+  assert.match(f.element('[data-motion-awake-status]').textContent, /wieder ausgehen/);
 });
