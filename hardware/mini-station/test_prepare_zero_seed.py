@@ -29,7 +29,9 @@ class ZeroSeedTest(unittest.TestCase):
         self.assertTrue(config["disable_root"])
         self.assertTrue(config["users"][0]["lock_passwd"])
         self.assertIn("AllowUsers so4me-test\n", config["write_files"][0]["content"])
-        self.assertIn("DisableForwarding yes\n", config["write_files"][0]["content"])
+        for directive in ("PermitRootLogin no", "PasswordAuthentication no",
+                          "KbdInteractiveAuthentication no", "DisableForwarding yes"):
+            self.assertIn(directive + "\n", config["write_files"][0]["content"])
         self.assertEqual(config["runcmd"], [["systemctl", "unmask", "ssh.service"],
                                            ["systemctl", "enable", "--now", "ssh.service"]])
         self.assertEqual(len(json.loads((self.output / "meta-data").read_text())["instance-id"].split("-")[-1]), 32)

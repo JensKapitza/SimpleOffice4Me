@@ -49,6 +49,7 @@ def render(user, key):
             "path": "/etc/ssh/sshd_config.d/01-simpleoffice-first-login.conf",
             "owner": "root:root", "permissions": "0600",
             "content": (f"AllowUsers {user}\nAuthenticationMethods publickey\n"
+                        "PermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n"
                         "DisableForwarding yes\nPermitTunnel no\n"),
         }],
         # Leave ssh.socket and Cockpit masked. Explicitly activate only the

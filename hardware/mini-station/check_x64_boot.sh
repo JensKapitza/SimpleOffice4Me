@@ -111,6 +111,9 @@ for _ in {1..230}; do
     echo 'Debian x64 UEFI boot: Mini-Station ready; selected SSH key verified; Cockpit HTTPS works after opt-in and is closed again'
     exit 0
   fi
+  if [[ -f "$work/serial.log" ]] && grep -q '^simpleoffice_x64_cidata_public_key_login_error=' "$work/serial.log"; then
+    break
+  fi
   kill -0 "$vm" 2>/dev/null || break
   sleep 1
 done
