@@ -14,7 +14,7 @@ import java.util.function.Consumer;
 
 /** One-shot foreground acquisition; the Activity must cancel on pause or navigation. */
 final class AndroidMotionCapture {
-    enum Status { CAPTURED, BLOCKED, BUSY, UNSUPPORTED, UNAVAILABLE, TIMEOUT }
+    enum Status { CAPTURED, BLOCKED, BUSY, UNSUPPORTED, UNAVAILABLE, TIMEOUT, WAITING_CHANGE }
     record Result(Status status, AndroidMotionSample sample) {}
 
     private static final long TIMEOUT_MS = 3_000L;
@@ -69,8 +69,18 @@ final class AndroidMotionCapture {
 
     private Sensor sensor(AndroidMotionSample.Kind kind) {
         if (sensors == null) return null;
-        return sensors.getDefaultSensor(kind == AndroidMotionSample.Kind.ACCELERATION
-                ? Sensor.TYPE_ACCELEROMETER : Sensor.TYPE_GYROSCOPE);
+        return sensors.getDefaultSensor(switch (kind) {
+            case ACCELERATION -> Sensor.TYPE_ACCELEROMETER;
+            case ANGULAR_SPEED -> Sensor.TYPE_GYROSCOPE;
+            case LINEAR_ACCELERATION -> Sensor.TYPE_LINEAR_ACCELERATION;
+            case GRAVITY -> Sensor.TYPE_GRAVITY;
+            case MAGNETIC_FIELD -> Sensor.TYPE_MAGNETIC_FIELD;
+            case LIGHT -> Sensor.TYPE_LIGHT;
+            case PRESSURE -> Sensor.TYPE_PRESSURE;
+            case PROXIMITY -> Sensor.TYPE_PROXIMITY;
+            case AMBIENT_TEMPERATURE -> Sensor.TYPE_AMBIENT_TEMPERATURE;
+            case HUMIDITY -> Sensor.TYPE_RELATIVE_HUMIDITY;
+        });
     }
 
     private void finish(Session own, Status status, AndroidMotionSample sample) {
@@ -95,7 +105,8 @@ final class AndroidMotionCapture {
         final BooleanSupplier authorized;
         final Consumer<Result> result;
         final long startedAt = SystemClock.elapsedRealtimeNanos();
-        final Runnable timeout = () -> finish(this, Status.TIMEOUT, null);
+        private boolean sawCachedState;
+        final Runnable timeout = () -> finish(this, sawCachedState ? Status.WAITING_CHANGE : Status.TIMEOUT, null);
 
         Session(AndroidMotionSample.Kind kind, Sensor sensor, BooleanSupplier authorized, Consumer<Result> result) {
             this.kind = kind;
@@ -114,8 +125,14 @@ final class AndroidMotionCapture {
             }
             long now = SystemClock.elapsedRealtimeNanos();
             if (now - startedAt >= TIMEOUT_MS * 1_000_000L) {
-                finish(this, Status.TIMEOUT, null);
+                timeout.run();
                 return;
+            }
+            // On-change sensors may replay their last state on registration. It
+            // proves the sensor responded, but is not a new observation to save.
+            if (AndroidMotionSample.isCachedState(sensor.getReportingMode() == Sensor.REPORTING_MODE_ON_CHANGE,
+                    kind, event.values, startedAt, event.timestamp)) {
+                sawCachedState = true;
             }
             AndroidMotionSample sample = AndroidMotionSample.from(kind, event.values, startedAt, event.timestamp, now);
             if (sample != null) finish(this, Status.CAPTURED, sample);
