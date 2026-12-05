@@ -1,0 +1,92 @@
+"""Fail closed if the release payload contains anything but the signed standard APK."""
+
+import argparse
+import hashlib
+import hmac
+from pathlib import Path
+import re
+import subprocess
+
+
+SIGNED_ARTIFACT = "simpleoffice4me-android-release-signed"
+RELEASE_NAME = re.compile(r"SimpleOffice4Me-Android-arm64-RELEASE-[0-9]{8}-[0-9]+\.apk")
+PACKAGE = "de.simpleoffice4me.android"
+SIGNER_LINE = r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})\s*$"
+BLOCKED_PERMISSION = re.compile(r"android\.permission\.[A-Z_]*(?:SMS|MMS|WAP_PUSH)\b")
+
+
+def run_tool(args: list[str]) -> str:
+    try:
+        return subprocess.run(
+            args, check=True, capture_output=True, text=True, timeout=120
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("Android SDK could not verify the release APK") from exc
+
+
+def check_release_apk(root: Path, run_id: str, apksigner: str, aapt: str, signer: str) -> Path:
+    expected_fingerprint = signer.replace(":", "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_fingerprint):
+        raise ValueError("Invalid trusted Android release certificate fingerprint")
+    if not re.fullmatch(r"[1-9][0-9]{0,20}", run_id):
+        raise ValueError("Invalid signed Android release run ID")
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Missing or invalid prepared release directory")
+    root = root.resolve()
+    approved = root / f"run-{run_id}" / SIGNED_ARTIFACT
+    if approved.resolve() != approved or not approved.is_dir():
+        raise ValueError("Missing or invalid standard Android release artifact")
+    candidates = []
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError("Prepared release must not contain symlinks")
+        if path.suffix.casefold() == ".apk":
+            candidates.append(path)
+    if len(candidates) != 1:
+        raise ValueError("Prepared release must contain exactly one Android APK")
+    apk, = candidates
+    if apk.parent != approved or not apk.is_file() or not RELEASE_NAME.fullmatch(apk.name):
+        raise ValueError("Prepared Android APK is not the standard signed release variant")
+    checksum = apk.with_name(apk.name + ".sha256")
+    if not checksum.is_file() or checksum.stat().st_size > 512:
+        raise ValueError("Missing or invalid Android APK SHA-256 sidecar")
+    digest = re.fullmatch(
+        r"([0-9a-f]{64})  " + re.escape(apk.name) + r"\n?", checksum.read_text(encoding="ascii")
+    )
+    with apk.open("rb") as file:
+        actual_digest = hashlib.file_digest(file, "sha256").hexdigest()
+    if not digest or not hmac.compare_digest(digest[1], actual_digest):
+        raise ValueError("Prepared Android APK checksum does not match signed artifact")
+
+    proof = run_tool([apksigner, "verify", "--verbose", "--print-certs", str(apk)])
+    fingerprints = re.findall(SIGNER_LINE, proof, re.MULTILINE | re.IGNORECASE)
+    if (len(fingerprints) != 1 or not hmac.compare_digest(fingerprints[0].lower(), expected_fingerprint)
+            or "Verified using v2 scheme (APK Signature Scheme v2): true" not in proof.splitlines()):
+        raise ValueError("Prepared Android APK is not signed with the approved update certificate")
+    badging = run_tool([aapt, "dump", "badging", str(apk)])
+    identity = re.findall(r"^package: name='([^']+)'", badging, re.MULTILINE)
+    if identity != [PACKAGE] or re.search(r"^application-debuggable\b", badging, re.MULTILINE):
+        raise ValueError("Unexpected package ID or debuggable APK in prepared release")
+    permissions = run_tool([aapt, "dump", "permissions", str(apk)])
+    if BLOCKED_PERMISSION.search(permissions):
+        raise ValueError("Standard release APK must not request SMS or MMS permissions")
+    return apk
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--apksigner", required=True)
+    parser.add_argument("--aapt", required=True)
+    parser.add_argument("--fingerprint", required=True)
+    args = parser.parse_args()
+    try:
+        check_release_apk(args.root, args.run_id, args.apksigner, args.aapt, args.fingerprint)
+    except (ValueError, OSError) as exc:
+        parser.exit(1, f"Android release validation failed: {exc}\n")
+    print("Verified exactly one standard Android APK signed with the approved update certificate.")
+
+
+if __name__ == "__main__":
+    main()
