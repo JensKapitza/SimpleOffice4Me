@@ -172,6 +172,42 @@ class LocalIdentityAdminTests(unittest.TestCase):
             self.assertEqual("saved-shared", identity.shared_token())
             self.assertFalse(identity.directory_token_configured())
 
+    def test_background_read_only_assets_cannot_overwrite_saved_identity_feedback(self):
+        from werkzeug.http import parse_cookie
+
+        path = "/admin/federation/peer-discovery"
+        session_name = app.config["SESSION_COOKIE_NAME"]
+        before = self.client.get_cookie(session_name).value
+        assets = ("/static/css/app.css", "/static/js/pwa.js", "/service-worker.js")
+        # Capture read-only responses using the cookie that was current before
+        # form submit; apply responses as if the browser received them late.
+        background = app.test_client()
+        background.set_cookie(session_name, before)
+        in_flight = [background.get(asset) for asset in assets]
+        for asset, reply in zip(assets, in_flight):
+            self.assertEqual(200, reply.status_code, asset)
+
+        posted = self.client.post(path + "/identity", data={"peer_id": "updated-peer", "token": "synthetic-token"})
+        self.assertEqual(302, posted.status_code)
+        self.assertIn(session_name, parse_cookie(posted.headers["Set-Cookie"]))
+        for reply in in_flight:
+            for header in reply.headers.getlist("Set-Cookie"):
+                if session_name in (parsed := parse_cookie(header)):
+                    self.client.set_cookie(session_name, parsed[session_name])
+        landing = self.client.get(posted.headers["Location"])
+        self.assertEqual(200, landing.status_code)
+        page = landing.get_data(as_text=True)
+        self.assertIn('value="updated-peer"', page)
+        self.assertIn("Eigene Federation-Identität gespeichert.", page)
+        self.assertNotIn("synthetic-token", page)
+        self.assertEqual([], [header for reply in in_flight for header in reply.headers.getlist("Set-Cookie")])
+        for reply in in_flight:
+            reply.close()
+        # Ordinary authenticated navigation still refreshes the session.
+        revisit = self.client.get(path)
+        self.assertIn(session_name, parse_cookie(revisit.headers["Set-Cookie"]))
+        self.assertNotIn("Eigene Federation-Identität gespeichert.", revisit.get_data(as_text=True))
+
     def test_save_identity_rejects_bad_country(self):
         response = self.client.post(
             "/admin/federation/peer-discovery/identity",
