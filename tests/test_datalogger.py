@@ -439,13 +439,18 @@ class DataLoggerWebTest(unittest.TestCase):
         self.owner.get(motion_url)  # Keep a real initialized session.
         with self.owner.session_transaction() as browser_session:
             browser_session.permanent = True
-        with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}):
-            for url in (motion_url, static_url):
-                with self.subTest(url=url):
-                    result = self.owner.get(url)
-                    self.assertEqual(200, result.status_code)
-                    self.assertEqual([], result.headers.getlist("Set-Cookie"))
-                    result.close()
+        for platform in ("0", "1"):
+            with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": platform}):
+                urls = (static_url, "/service-worker.js")
+                if platform == "1":
+                    urls += (motion_url,)
+                for url in urls:
+                    for method in ("GET", "HEAD"):
+                        with self.subTest(platform=platform, url=url, method=method):
+                            result = self.owner.open(url, method=method)
+                            self.assertEqual(200, result.status_code)
+                            self.assertEqual([], result.headers.getlist("Set-Cookie"))
+                            result.close()
         with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "0"}):
             self.assertTrue(self.owner.get(motion_url).headers.getlist("Set-Cookie"))
 

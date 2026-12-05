@@ -198,12 +198,12 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
         return request.is_secure or app.config.get("SESSION_COOKIE_SECURE", False)
 
     def should_set_cookie(self, app, session):
-        # QR images are read-only subrequests commonly still in flight when an
-        # administrator submits the form on the same page. Refreshing the
-        # permanent session cookie on those responses can overwrite a newer
-        # cookie containing a POST/redirect flash. Let genuine session changes
-        # through, while keeping normal page requests on Flask's sliding expiry.
+        # Read-only assets and QR images can finish after a form submission.
+        # Do not let an older session-refresh response replace a newer login,
+        # CSRF token or POST/redirect flash. Real modifications and sliding
+        # expiry on normal application pages continue to use Flask's rules.
         no_periodic_refresh = request.endpoint in {
+            "static", "staticfile", "service_worker",
             "federation_peer_admin.qr_svg",
             "federation_peer_admin.lan_qr_svg",
             "datalogger.authorize_android_motion",
@@ -213,11 +213,10 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
         # active. A genuine session change (login, logout, CSRF, flashes) writes
         # the cookie as before, and native capture discards the old result.
         if os.environ.get("SIMPLEOFFICE_ANDROID") == "1" and request.method in {"GET", "HEAD"}:
-            no_periodic_refresh |= request.endpoint in {"static", "staticfile", "datalogger.android_motion"}
+            no_periodic_refresh |= request.endpoint == "datalogger.android_motion"
         if no_periodic_refresh and not session.modified:
             return False
         return super().should_set_cookie(app, session)
-
 
 if sys.version_info < (3,):
     raise BaseException("Wrong Python Version")
