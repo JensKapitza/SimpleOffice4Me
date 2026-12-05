@@ -90,6 +90,13 @@ jobs:
         run: |
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
             simpleoffice-intercom-arm-smoke
+      - name: Encode a synthetic CSI still using Debian GStreamer without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            -e SO4ME_INTERCOM_TEST_REAL_GSTREAMER=1 simpleoffice-intercom-arm-smoke \
+            /opt/intercom-test-venv/bin/python -m unittest discover -s examples/intercom -p test_csi_snapshot.py -v
   browser:
     name: Verify the private floor display in Chromium
     runs-on: ubuntu-24.04

@@ -1,10 +1,13 @@
 """One local, bounded CSI still; never triggered by a network input."""
 import os
+import re
 import selectors
 import subprocess
 from time import monotonic
 
 _CAMERA = "/usr/bin/rpicam-still"
+_GSTREAMER = "/usr/bin/gst-launch-1.0"
+BACKENDS = ("rpicam", "debian-libcamera")
 _MAX_BYTES = 384 * 1024
 _TIMEOUT_SECONDS = 4
 _ARGS = ("--nopreview", "--timeout", "750", "--encoding", "jpg",
@@ -16,13 +19,36 @@ def _looks_like_jpeg(data):
     return len(data) >= 4 and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")
 
 
-def capture_snapshot():
+def _gstreamer_command(source):
+    return (_GSTREAMER, "-q", *source, "!", "queue", "max-size-buffers=1", "!",
+            "video/x-raw,format=NV12,colorimetry=bt709,width=640,height=480,framerate=15/1",
+            "!", "videoconvert", "!", "jpegenc", "snapshot=true", "quality=75",
+            "!", "fdsink", "fd=1", "sync=false")
+
+
+def capture_command(backend, camera_id):
+    if backend == "rpicam" and camera_id is None:
+        return (_CAMERA, *_ARGS)
+    if (backend == "debian-libcamera" and isinstance(camera_id, str)
+            and re.fullmatch(r"[a-zA-Z0-9/][a-zA-Z0-9/._@-]{0,255}", camera_id)):
+        # gst-launch parses a pipeline language. The camera identifier is
+        # deliberately one token and cannot contain quoting, whitespace or operators.
+        return _gstreamer_command(("libcamerasrc", f"camera-name={camera_id}"))
+    raise ValueError("invalid CSI camera backend or local camera identifier")
+
+
+def capture_snapshot(backend="rpicam", camera_id=None):
+    """Use exactly one explicitly selected local camera backend, never a fallback."""
+    return _capture(capture_command(backend, camera_id))
+
+
+def _capture(command):
     """Return one JPEG in memory or fail without preserving any image or logs."""
     deadline = monotonic() + _TIMEOUT_SECONDS
     try:
         # Fixed operator-installed executable, no shell, and no variable options from a request.
         with subprocess.Popen(
-            (_CAMERA, *_ARGS), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         ) as process:
             try:
@@ -59,11 +85,14 @@ def main():
     from argparse import ArgumentParser
     import sys
 
-    ArgumentParser(description="Capture one temporary CSI image to check this station").parse_args()
+    parser = ArgumentParser(description="Capture one temporary CSI image to check this station")
+    parser.add_argument("--camera-backend", choices=BACKENDS, default="rpicam")
+    parser.add_argument("--camera-id", help="explicit local camera identifier for Debian libcamera")
+    args = parser.parse_args()
     try:
-        capture_snapshot()
-    except OSError:
-        print("CSI: kein JPEG. Kamerazugriff und rpicam-still auf der Station prüfen.", file=sys.stderr)
+        capture_snapshot(args.camera_backend, args.camera_id)
+    except (OSError, ValueError):
+        print("CSI: kein JPEG. Kamerazugriff und den gewählten lokalen Kameratreiber prüfen.", file=sys.stderr)
         return 1
     print("CSI: ein JPEG erfasst, kein Bild gespeichert.")
     return 0

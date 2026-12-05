@@ -62,5 +62,42 @@ os.write(1, bytes.fromhex("fffed9ffd9"))
                     csi_snapshot.capture_snapshot()
 
 
+class DebianBackendTest(unittest.TestCase):
+    def test_explicit_native_backend_uses_fixed_pipeline_and_keeps_jpeg_in_memory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = CsiSnapshotTest().make_capture(directory, """
+assert sys.argv[1:4] == ["-q", "libcamerasrc", "camera-name=/base/i2c@1/imx708@1a"]
+assert "snapshot=true" in sys.argv
+assert sys.argv[-3:] == ["fdsink", "fd=1", "sync=false"]
+os.write(1, bytes.fromhex("ffd8ffd9"))
+""")
+            with patch.object(csi_snapshot, "_GSTREAMER", str(path)):
+                image = csi_snapshot.capture_snapshot("debian-libcamera", "/base/i2c@1/imx708@1a")
+            self.assertEqual(bytes.fromhex("ffd8ffd9"), image)
+            self.assertEqual([path], list(Path(directory).iterdir()))
+
+    def test_camera_id_cannot_be_a_pipeline_or_fall_back_to_another_camera(self):
+        for backend, camera in [("debian-libcamera", None), ("debian-libcamera", "a ! fakesink"),
+                                ("debian-libcamera", 'a"'), ("debian-libcamera", "x\ny"),
+                                ("rpicam", "/a"), ("unknown", "/a")]:
+            with self.subTest(backend=backend, camera=camera), patch.object(csi_snapshot.subprocess, "Popen") as popen:
+                with self.assertRaises(ValueError):
+                    csi_snapshot.capture_snapshot(backend, camera)
+                popen.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("SO4ME_INTERCOM_TEST_REAL_GSTREAMER") == "1", "native GStreamer fixture required")
+    def test_real_debian_pipeline_encodes_one_decodable_frame_without_camera(self):
+        from io import BytesIO
+        import subprocess
+        from PIL import Image
+
+        subprocess.run(["/usr/bin/gst-inspect-1.0", "libcamerasrc"], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        image = csi_snapshot._capture(csi_snapshot._gstreamer_command(("videotestsrc", "num-buffers=1")))
+        with Image.open(BytesIO(image), formats=["JPEG"]) as jpeg:
+            jpeg.load()
+            self.assertEqual((640, 480), jpeg.size)
+
+
 if __name__ == "__main__":
     unittest.main()

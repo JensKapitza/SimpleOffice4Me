@@ -15,6 +15,7 @@ import sys
 from threading import Event, Lock
 import time
 
+from csi_snapshot import BACKENDS, capture_command
 from device_event_codec import DeviceOutbox, MAX_FRAME, NEW_OUTBOX, decode_press, encode_press, encode_reconcile
 from door_gpio import validate_line, watch
 from run_station import local_endpoint
@@ -167,7 +168,8 @@ class DoorSnapshotWorker:
         try:
             if time.monotonic() - started > 1:
                 return
-            image = capture_snapshot()
+            backend = getattr(args, "camera_backend", None)
+            image = capture_snapshot() if backend is None else capture_snapshot(backend, args.camera_id)
             if time.monotonic() - started <= 5 and send_snapshot(
                 (args.host, args.snapshot_port), client_context(args),
                 args.server_name, args.floor_fingerprint, event, image,
@@ -252,13 +254,15 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--snapshot-port", type=int, help="optionaler separater Bildport derselben Etage")
+    parser.add_argument("--camera-backend", choices=BACKENDS)
+    parser.add_argument("--camera-id")
     parser.add_argument("--gpio-chip")
     parser.add_argument("--gpio-line", type=int)
     required = ("ca", "cert", "key", "state-dir", "server-name", "floor-fingerprint", "input")
     for name in required:
         parser.add_argument("--" + name, required=True)
     args = config_args(parser, {**dict.fromkeys((*required, "host", "gpio-chip"), str),
-                                "port": int, "gpio-line": int, "snapshot-port": int}, actions=actions)
+                                "port": int, "gpio-line": int, "snapshot-port": int, "camera-backend": str, "camera-id": str}, actions=actions)
     try:
         if not re.fullmatch(r"[a-f0-9]{64}", args.floor_fingerprint):
             raise ValueError("invalid paired floor certificate fingerprint")
@@ -267,6 +271,9 @@ def main():
             local_endpoint(args.host, args.snapshot_port)
             if args.snapshot_port == args.port:
                 raise ValueError("ring and snapshot ports must be different")
+            capture_command(args.camera_backend or "rpicam", args.camera_id)
+        elif args.camera_backend is not None or args.camera_id is not None:
+            raise ValueError("choose a snapshot port before configuring a camera")
         encode_press(1, args.input)
         db = outbox_path(args.state_dir)
         if args.command == "watch" or args.gpio_chip is not None or args.gpio_line is not None:

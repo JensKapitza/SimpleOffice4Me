@@ -164,7 +164,8 @@ class SnapshotTLS(unittest.TestCase):
             image_port = reserve.getsockname()[1]
         args = Namespace(command="init", ca=str(self.tls.ca), cert=str(door), key=str(door_key),
                          floor_fingerprint=self.pin("floor"), server_name="floor", input="ring",
-                         host="127.0.0.1", snapshot_port=image_port)
+                         host="127.0.0.1", snapshot_port=image_port,
+                         camera_backend="debian-libcamera", camera_id="/base/imx708@1a")
         with optional_snapshot_receiver("127.0.0.1", image_port, self.tls.context("floor", True),
                                         self.ledger, self.binding, self.pin("door")) as images:
             self.assertIsNotNone(images)
@@ -177,7 +178,7 @@ class SnapshotTLS(unittest.TestCase):
                     with patch("csi_snapshot.capture_snapshot", return_value=self.jpeg()) as camera:
                         self.assertEqual(0, operate(args, db, physical=True, snapshot=worker.submit))
                         worker.close()
-                        camera.assert_called_once_with()
+                        camera.assert_called_once_with("debian-libcamera", "/base/imx708@1a")
                 finally:
                     worker.close()
                 event = receipt.result(timeout=2).receipt.event

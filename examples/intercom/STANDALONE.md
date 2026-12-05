@@ -274,3 +274,29 @@ Debian-Image noch eine Übertragung. Die verschlüsselte Übertragung, Anzeige
 an der berechtigten Etage und ein Test auf einem echten Pi stehen separat aus.
 Siehe die [Raspberry-Pi-Kameradokumentation](https://www.raspberrypi.com/documentation/accessories/camera-software.html)
 für die zum Board und Kameramodul passende Installation.
+
+Für **natives Debian 13**, wenn `rpicam-still` fehlt, steht ein bewusst
+ausgewählter libcamera-Weg zur Verfügung. Benötigt werden
+`libcamera-tools`, `libcamera-ipa`, `gstreamer1.0-tools`,
+`gstreamer1.0-libcamera`, `gstreamer1.0-plugins-base`
+und `gstreamer1.0-plugins-good`. Mit `cam -l` unter dem Stationskonto die
+Kamera-ID auflisten. Die ID aus der Liste verwenden, keine Pipeline oder
+URL. Beispiel:
+
+```sh
+python3 examples/intercom/csi_snapshot.py --camera-backend debian-libcamera \
+  --camera-id /base/pfad/zur/eigenen/kamera
+```
+
+Für den Klingelbetrieb zusätzlich zum Bildport in der privaten **Tür**-TOML:
+
+```toml
+camera-backend = "debian-libcamera"
+camera-id = "/base/pfad/zur/eigenen/kamera"
+```
+
+Das GStreamer-Verfahren begrenzt die Aufnahme wie der rpicam-Weg auf
+vier Sekunden, speichert kein Bild und wechselt nicht auf eine andere Kamera.
+Das Debian-ARM64-Softwarefixture prüft Plugin und JPEG-Encoding mit einer
+künstlichen Quelle; Kernel, CSI-Sensor, erste Aufnahmezeit und den
+spezifischen Pi bestätigt nur ein Test am Gerät.

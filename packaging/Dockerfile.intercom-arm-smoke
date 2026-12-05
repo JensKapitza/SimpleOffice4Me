@@ -4,6 +4,7 @@ RUN test "$(dpkg --print-architecture)" = arm64 \
     && grep -Fx 'VERSION_CODENAME=trixie' /etc/os-release \
     && apt-get update -o APT::Update::Error-Mode=any \
     && apt-get install -y --no-install-recommends alsa-utils ca-certificates openssl python3-venv \
+        gstreamer1.0-tools gstreamer1.0-libcamera gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/intercom-test-venv \
     && /opt/intercom-test-venv/bin/python -c 'import sys; assert sys.version_info[:2] == (3, 13); print(sys.version)'
