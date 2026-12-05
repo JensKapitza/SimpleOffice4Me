@@ -119,6 +119,8 @@ jobs:
           exit "$failed"
       - name: Test the foreground workflow notice feed
         run: node --test tests/v3_copy_notices.test.cjs
+      - name: Test Android sensor measurement and channel flows
+        run: node --test tests/android_datalogger_motion.test.cjs
       - name: Mini Services software acceptance smoke
         shell: bash
         run: |
