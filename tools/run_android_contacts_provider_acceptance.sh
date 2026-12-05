@@ -75,7 +75,14 @@ installed="$(adb_for_test shell pm list packages de.simpleoffice4me.android | tr
 [[ -z "$installed" ]] || { echo 'Use a fresh AVD without SimpleOffice already installed' >&2; exit 2; }
 adb_for_test install "$apk"
 adb_for_test install -t "$test_apk"
-result="$(adb_for_test shell am instrument -w -r -e disposable yes \
+args=()
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP:-}" == true ]]; then
+  args+=(-e audio_rtp yes)
+fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED:-}" == true ]]; then
+  args+=(-e audio_protected yes)
+fi
+result="$(adb_for_test shell am instrument -w -r -e disposable yes "${args[@]}" \
   de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance | tr -d '\r')"
 printf '%s\n' "$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_provider=pass' <<<"$result"
@@ -83,3 +90,9 @@ grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=pass' <<<"$
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_calendar_provider=pass' <<<"$result"
 grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP:-}" == true ]]; then
+  grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_audio_rtp_restart=pass' <<<"$result"
+fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED:-}" == true ]]; then
+  grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_audio_protected_policy_pcm=pass' <<<"$result"
+fi

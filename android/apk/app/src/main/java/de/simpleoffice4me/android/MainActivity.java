@@ -82,6 +82,8 @@ public class MainActivity extends Activity {
     private volatile boolean offlineSpeechResumed;
     private volatile String offlineSpeechSettingsNonce = "";
     private final AndroidAudioStreamer audioStreamer = new AndroidAudioStreamer();
+    private volatile long broadcastAudioPageEpoch;
+    private AndroidBroadcastSetup broadcastAudioSetup;
     private final AndroidIntentRouter intentRouter = new AndroidIntentRouter();
     private AlertDialog smsShareDialog;
     private final AndroidSmsImportController smsImport = new AndroidSmsImportController(this, mainHandler);
@@ -162,8 +164,10 @@ public class MainActivity extends Activity {
     private AndroidMotionPage motionPage;
     private String pendingBarcodeResult;
     private String pendingBarcodeStatus;
-    private String pendingAudioTargets;
-    private int pendingAudioBitrate = 64;
+    private record PendingAudio(String targets, int bitrate) {}
+    private volatile PendingAudio pendingAudio;
+    private android.media.ToneGenerator audioTestTone;
+    private static final String AUDIO_STREAM_PAGE = LOCAL_URL + "admin/mini-services/audio/streamer";
     private boolean screenCapturePermissionPending;
 
     @Override
@@ -338,6 +342,14 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                pendingAudio = null;
+                broadcastAudioPageEpoch++;
+                if (broadcastAudioSetup != null) broadcastAudioSetup.cancel();
+                broadcastAudioSetup = null;
+                if (isLocalUrl(url) && "/auth/logout".equals(Uri.parse(url).getPath())) {
+                    AndroidBroadcastOwnerGate.PROCESS.clear();
+                    AndroidBroadcastReceiveService.stopLocally(MainActivity.this);
+                }
                 motionPage.clear();
                 if (smsShareDialog != null) smsShareDialog.dismiss();
                 intakeBarcode.onLoadStarted();
@@ -674,7 +686,10 @@ public class MainActivity extends Activity {
                 + "startSender:(targets,bitrate)=>String(window.SimpleOfficeAndroid.startAudioSender(bridgeToken,JSON.stringify(targets||[]),Number(bitrate||64))),"
                 + "stopSender:()=>String(window.SimpleOfficeAndroid.stopAudioSender(bridgeToken)),"
                 + "startReceiver:(port)=>String(window.SimpleOfficeAndroid.startAudioReceiver(bridgeToken,Number(port||5004))),"
-                + "stopReceiver:()=>String(window.SimpleOfficeAndroid.stopAudioReceiver(bridgeToken))};"
+                + "stopReceiver:()=>String(window.SimpleOfficeAndroid.stopAudioReceiver(bridgeToken)),"
+                + "protectedSupported:()=>Boolean(window.SimpleOfficeAndroid.protectedAudioReceiverAvailable(bridgeToken)),"
+                + "protectedReceiver:csrf=>String(window.SimpleOfficeAndroid.openProtectedAudioReceiver(bridgeToken,String(csrf||''))),"
+                + "testTone:()=>String(window.SimpleOfficeAndroid.playLocalAudioTest(bridgeToken))};"
                 + "window.SimpleOfficeNativeScreen=(function(){let pending=null,canvas=null,context=null,track=null;"
                 + "const ensureCanvas=(width,height)=>{if(!canvas){canvas=document.createElement('canvas');context=canvas.getContext('2d',{alpha:false});}canvas.width=width;canvas.height=height;return canvas;};"
                 + "window.addEventListener('simpleoffice:native-screen',event=>{const detail=event.detail||{};"
@@ -757,32 +772,7 @@ public class MainActivity extends Activity {
     }
 
     private static String audioUiShim() {
-        return "const audioRoot=document.getElementById('audio-streamer-app');"
-                + "if(audioRoot){const nativeAudio=window.SimpleOfficeNativeAudio;const status=document.getElementById('stream-status');"
-                + "const show=(text,kind)=>{if(status){status.className='alert alert-'+(kind||'secondary');status.textContent=text;}};"
-                + "const render=()=>{const state=nativeAudio.status();const sender=state.sender&&state.sender.running?'Sender läuft':'Sender aus';"
-                + "const receiver=state.receiver&&state.receiver.running?'Receiver läuft auf Port '+state.receiver.port:'Receiver aus';"
-                + "if(state.last_error)show(state.last_error,'danger');else show(sender+' · '+receiver+' · Android nativ','secondary');};"
-                + "const backend=document.getElementById('capture-backend');if(backend){let option=Array.from(backend.options).find(o=>o.value==='android');"
-                + "if(!option){option=new Option('Android · automatisch','android',true,true);backend.prepend(option);}backend.value='android';backend.disabled=true;}"
-                + "const source=document.getElementById('capture-source');if(source){source.value='Android Systemmikrofon';source.readOnly=true;}"
-                + "const speaker=document.getElementById('speaker-device');if(speaker){speaker.value='Android Systemausgabe';speaker.readOnly=true;}"
-                + "const virtualMic=document.getElementById('virtual-microphone');if(virtualMic){virtualMic.checked=false;virtualMic.disabled=true;}"
-                + "const bitrate=document.getElementById('stream-bitrate');if(bitrate)bitrate.value='64';"
-                + "const receiverPort=document.getElementById('receiver-port');if(receiverPort)receiverPort.value='5004';"
-                + "const explain=(result)=>result==='permission'?['Mikrofonzugriff bitte einmal erlauben. Der Sender startet danach automatisch.','primary']:"
-                + "result==='unsupported'?['Dieses Android-Gerät stellt keinen Opus-Encoder bereit.','warning']:"
-                + "result==='invalid-target'?['Bitte ein Ziel wie 192.168.1.50:5004 angeben.','warning']:"
-                + "result==='invalid-port'?['RTP-Port muss zwischen 1024 und 65535 liegen.','warning']:['Audio-Aktion fehlgeschlagen: '+result,'danger'];"
-                + "document.addEventListener('click',function(event){const button=event.target&&event.target.closest?event.target.closest('#sender-start,#sender-stop,#receiver-start,#receiver-stop'):null;"
-                + "if(!button)return;event.preventDefault();event.stopImmediatePropagation();try{let result='ok';"
-                + "if(button.id==='sender-start'){const box=document.getElementById('stream-targets');const targets=String(box?box.value:'').split(/\\r?\\n/).map(line=>line.trim()).filter(Boolean).map(line=>{const match=line.match(/^(.+):(\\d+)$/);if(!match)throw new Error('Ungültiges Ziel: '+line);return {host:match[1],port:Number(match[2])};});"
-                + "result=nativeAudio.startSender(targets,Number(bitrate&&bitrate.value||64));}"
-                + "else if(button.id==='sender-stop')result=nativeAudio.stopSender();"
-                + "else if(button.id==='receiver-start')result=nativeAudio.startReceiver(Number(receiverPort&&receiverPort.value||5004));"
-                + "else if(button.id==='receiver-stop')result=nativeAudio.stopReceiver();"
-                + "if(result==='ok')render();else{const info=explain(result);show(info[0],info[1]);}}catch(error){show(String(error&&error.message||'Android-Audio konnte nicht gestartet werden.'),'danger');}},true);"
-                + "window.addEventListener('simpleoffice:native-audio-status',event=>{if(event.detail&&event.detail.message)show(String(event.detail.message),'danger');else render();});render();}";
+        return "window.SimpleOfficeAndroidLiveAudio?.bind(window.SimpleOfficeNativeAudio);";
     }
 
     private static String webCapturePermission(String resource) {
@@ -813,6 +803,14 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == AndroidBroadcastSetup.NOTIFICATION_PERMISSION) {
+            if (broadcastAudioSetup != null) broadcastAudioSetup.onNotificationPermission();
+            return;
+        }
+        if (requestCode == AndroidBroadcastSetup.MICROPHONE_PERMISSION) {
+            if (broadcastAudioSetup != null) broadcastAudioSetup.onMicrophonePermission();
+            return;
+        }
         if (requestCode == AndroidSmsImportController.PERMISSION_REQUEST) {
             smsImport.onPermissionResult();
             return;
@@ -838,20 +836,49 @@ public class MainActivity extends Activity {
     }
 
     private void handleAudioPermissionResult(int[] grantResults) {
-        String targets = pendingAudioTargets;
-        pendingAudioTargets = null;
+        PendingAudio requested = pendingAudio;
+        pendingAudio = null;
+        if (requested == null || webView == null || !AUDIO_STREAM_PAGE.equals(webView.getUrl())) return;
         boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-        if (granted && targets != null && webView != null && isLocalUrl(webView.getUrl())) {
-            String result = audioStreamer.startSender(targets, pendingAudioBitrate);
-            dispatchNativeAudioStatus(
-                    "ok".equals(result) ? "" : "Android-Audiosender konnte nicht gestartet werden.");
+        if (granted) {
+            String result = audioStreamer.startSender(requested.targets(), requested.bitrate());
+            dispatchNativeAudioStatus(AndroidAudioStreamer.senderHint(result));
         } else {
-            dispatchNativeAudioStatus("Mikrofonberechtigung wurde nicht erteilt.");
+            dispatchNativeAudioStatus("Mikrofonzugriff nicht erlaubt. Du kannst ihn in den Android-App-Einstellungen freigeben.");
+        }
+    }
+
+    private void testLocalAudio() {
+        if (webView == null || !localPageVisible || !AUDIO_STREAM_PAGE.equals(webView.getUrl())) return;
+        if (audioTestTone != null) return;
+        android.media.ToneGenerator tone = null;
+        try {
+            tone = new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 35);
+            if (!tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 350)) {
+                tone.release();
+                dispatchNativeAudioStatus("Der lokale Testton konnte nicht abgespielt werden.");
+                return;
+            }
+            audioTestTone = tone;
+            android.media.ToneGenerator playing = tone;
+            mainHandler.postDelayed(() -> {
+                if (audioTestTone == playing) {
+                    audioTestTone = null;
+                    playing.release();
+                }
+            }, 550);
+        } catch (RuntimeException failed) {
+            if (tone != null) tone.release();
+            dispatchNativeAudioStatus("Der lokale Testton konnte nicht abgespielt werden.");
         }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == AndroidBroadcastSetup.PICK_CERT) {
+            if (broadcastAudioSetup != null) broadcastAudioSetup.onCertificateResult(resultCode, data);
+            return;
+        }
         if (googleAuthorization != null && googleAuthorization.onActivityResult(requestCode, resultCode, data)) return;
         if (downloadHandler != null && downloadHandler.onActivityResult(requestCode, resultCode, data)) return;
         if (requestCode == LOCAL_FOLDER_REQUEST) {
@@ -1676,6 +1703,8 @@ public class MainActivity extends Activity {
             boolean identityCleared = getSharedPreferences(
                     "simpleoffice-android-identity", MODE_PRIVATE).edit().clear().commit();
             if (!identityCleared) return "identity-error";
+            AndroidBroadcastOwnerGate.PROCESS.clear();
+            AndroidBroadcastReceiveService.stopLocally(MainActivity.this);
             mainHandler.post(() -> {
                 CookieManager cookies = CookieManager.getInstance();
                 cookies.removeAllCookies(removed -> {
@@ -1695,31 +1724,69 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean protectedAudioReceiverAvailable(String token) {
+            return Build.VERSION.SDK_INT >= 29 && audioBridgeAllowed(token)
+                    && AndroidBroadcastOwnerGate.PROCESS.available();
+        }
+
+        @JavascriptInterface
+        public String openProtectedAudioReceiver(String token, String csrf) {
+            if (!protectedAudioReceiverAvailable(token) || !AndroidDeviceSourcePreview.isCsrf(csrf)) return "blocked";
+            if (audioStreamer.manualModeActive() || pendingAudio != null) return "manual-active";
+            long epoch = broadcastAudioPageEpoch;
+            mainHandler.post(() -> {
+                if (!audioBridgeAllowed(token) || broadcastAudioPageEpoch != epoch || audioStreamer.manualModeActive()
+                        || !hasWindowFocus() || isFinishing() || isDestroyed()) return;
+                if (broadcastAudioSetup != null) broadcastAudioSetup.cancel();
+                broadcastAudioSetup = new AndroidBroadcastSetup(MainActivity.this,
+                        () -> broadcastAudioPageEpoch == epoch && nativeBridgeToken.equals(token)
+                                && AUDIO_STREAM_PAGE.equals(currentWebViewUrl) && !audioStreamer.manualModeActive(),
+                        () -> audioBridgeAllowed(token), csrf);
+                broadcastAudioSetup.open();
+            });
+            return "ok";
+        }
+
+        @JavascriptInterface
         public String startAudioSender(String token, String targetsJson, int bitrateKbps) {
-            if (!bridgeAllowed(token)) return "blocked";
+            if (!audioBridgeAllowed(token)) return "blocked";
+            if (AndroidBroadcastReceiveService.activeLocally() || AndroidBroadcastTalk.activeLocally()) return "protected-active";
             try {
                 if (!AndroidAudioStreamer.opusEncoderAvailable()) return "unsupported";
+                if (!AndroidAudioStreamer.hasValidTargets(targetsJson)) return "invalid-target";
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    pendingAudioTargets = targetsJson;
-                    pendingAudioBitrate = Math.max(16, Math.min(bitrateKbps, 256));
-                    mainHandler.post(() -> requestPermissions(
-                            new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_PERMISSION_REQUEST));
+                    if (pendingAudio != null) return "permission";
+                    PendingAudio requested = new PendingAudio(targetsJson, Math.max(16, Math.min(bitrateKbps, 256)));
+                    pendingAudio = requested;
+                    mainHandler.post(() -> {
+                        if (pendingAudio != requested) return;
+                        if (!audioBridgeAllowed(token)) { pendingAudio = null; return; }
+                        try {
+                            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_PERMISSION_REQUEST);
+                        } catch (RuntimeException unavailable) {
+                            pendingAudio = null;
+                            dispatchNativeAudioStatus("Android konnte die Mikrofonfreigabe nicht öffnen.");
+                        }
+                    });
                     return "permission";
                 }
-                String result = audioStreamer.startSender(targetsJson, bitrateKbps);
-                dispatchNativeAudioStatus(
-                        "ok".equals(result) ? "" : "Android-Audiosender konnte nicht gestartet werden.");
-                return result;
+                return audioStreamer.startSender(targetsJson, bitrateKbps);
             } catch (RuntimeException error) {
-                dispatchNativeAudioStatus("Android-Audiosender konnte nicht gestartet werden.");
                 return "runtime-error";
             }
         }
 
         @JavascriptInterface
+        public String playLocalAudioTest(String token) {
+            if (!audioBridgeAllowed(token)) return "blocked";
+            mainHandler.post(() -> testLocalAudio());
+            return "ok";
+        }
+
+        @JavascriptInterface
         public String stopAudioSender(String token) {
-            if (!bridgeAllowed(token)) return "blocked";
-            pendingAudioTargets = null;
+            if (!audioBridgeAllowed(token)) return "blocked";
+            pendingAudio = null;
             audioStreamer.stopSender();
             dispatchNativeAudioStatus("");
             return "ok";
@@ -1727,12 +1794,10 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String startAudioReceiver(String token, int port) {
-            if (!bridgeAllowed(token)) return "blocked";
+            if (!audioBridgeAllowed(token)) return "blocked";
+            if (AndroidBroadcastReceiveService.activeLocally() || AndroidBroadcastTalk.activeLocally()) return "protected-active";
             try {
-                String result = audioStreamer.startReceiver(port);
-                dispatchNativeAudioStatus(
-                        "ok".equals(result) ? "" : "Android-Audioempfang konnte nicht gestartet werden.");
-                return result;
+                return audioStreamer.startReceiver(port);
             } catch (RuntimeException error) {
                 dispatchNativeAudioStatus("Android-Audioempfang konnte nicht gestartet werden.");
                 return "runtime-error";
@@ -1741,11 +1806,15 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String stopAudioReceiver(String token) {
-            if (!bridgeAllowed(token)) return "blocked";
+            if (!audioBridgeAllowed(token)) return "blocked";
             audioStreamer.stopReceiver();
             dispatchNativeAudioStatus("");
             return "ok";
         }
+    }
+
+    private boolean audioBridgeAllowed(String token) {
+        return bridgeAllowed(token) && AUDIO_STREAM_PAGE.equals(currentWebViewUrl);
     }
 
     private boolean bridgeAllowed(String token) {
@@ -2133,6 +2202,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (broadcastAudioSetup != null) broadcastAudioSetup.pauseTransmission();
         motionResumed = false;
         if (motionPage != null) motionPage.clear();
         if (webView != null && bundledBackendReady && !mainFrameLoadFailed && isLocalUrl(webView.getUrl())) {
@@ -2192,10 +2262,18 @@ public class MainActivity extends Activity {
         webPermissionFlow.setResumed(true);
         if (deviceSourcePreview != null) deviceSourcePreview.onResume();
         if (managedSync != null) managedSync.onResume();
+        if (broadcastAudioSetup != null) broadcastAudioSetup.foregroundReturned();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && broadcastAudioSetup != null) broadcastAudioSetup.foregroundReturned();
     }
 
     @Override
     protected void onStop() {
+        if (broadcastAudioSetup != null) broadcastAudioSetup.pauseTransmission();
         AndroidOfflineSpeech.onStop(offlineSpeechOwner);
         webPermissionFlow.denyPending();
         super.onStop();
@@ -2215,6 +2293,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        broadcastAudioPageEpoch++;
+        if (broadcastAudioSetup != null) broadcastAudioSetup.cancel();
+        broadcastAudioSetup = null;
         motionResumed = false;
         if (motionPage != null) motionPage.close();
         if (smsShareDialog != null) smsShareDialog.dismiss();
@@ -2240,7 +2321,8 @@ public class MainActivity extends Activity {
         localPageVisible = false;
         stopNfcReader();
         webPermissionFlow.denyPending();
-        pendingAudioTargets = null;
+        pendingAudio = null;
+        if (audioTestTone != null) { audioTestTone.release(); audioTestTone = null; }
         audioStreamer.stopAll();
         pendingBarcodeResult = null;
         pendingBarcodeStatus = null;

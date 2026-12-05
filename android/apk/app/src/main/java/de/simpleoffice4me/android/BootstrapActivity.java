@@ -170,6 +170,7 @@ public final class BootstrapActivity extends Activity {
     }
 
     private void beginNativeStartup(String accountEmail) {
+        var audioAttempt = AndroidBroadcastOwnerGate.PROCESS.begin();
         startupStage("clearing-session");
         clearPreviousWebSession();
         startupStage("cleared-session");
@@ -200,15 +201,17 @@ public final class BootstrapActivity extends Activity {
                 startupStage("python-start-returned");
                 waitForBackend();
                 startupStage("http-ready");
-                establishNativeSession(bootstrapToken);
+                establishNativeSession(bootstrapToken, audioAttempt);
             } catch (Exception error) {
+                AndroidBroadcastOwnerGate.PROCESS.abandon(audioAttempt);
                 startupStage("bootstrap-failed");
                 showFatal(error);
             }
         });
     }
 
-    private void establishNativeSession(String bootstrapToken) throws Exception {
+    private void establishNativeSession(String bootstrapToken, AndroidBroadcastOwnerGate.Bootstrap audioAttempt)
+            throws Exception {
         NativeResponse challenge = requestLocal(
                 "GET", "/auth/android/challenge", null, bootstrapToken, "", "");
         if (challenge.status != 200 || !challenge.json.optBoolean("ok")) {
@@ -227,17 +230,18 @@ public final class BootstrapActivity extends Activity {
             throw new IOException("Lokales Android-Konto konnte nicht geöffnet werden: " + error);
         }
         if (bootstrap.json.optBoolean("password_required")) {
-            mainHandler.post(() -> showPasswordDialog(bootstrapToken, csrf, challengeCookie, cookies));
+            mainHandler.post(() -> showPasswordDialog(bootstrapToken, csrf, challengeCookie, cookies, audioAttempt));
             return;
         }
-        applyCookiesAndOpen(cookies);
+        applyCookiesAndOpen(cookies, audioAttempt, bootstrapToken);
     }
 
     private void showPasswordDialog(
             String bootstrapToken,
             String csrf,
             String sessionCookie,
-            List<String> existingCookies) {
+            List<String> existingCookies,
+            AndroidBroadcastOwnerGate.Bootstrap audioAttempt) {
         if (destroyed) return;
         EditText password = new EditText(this);
         password.setSingleLine(true);
@@ -272,7 +276,7 @@ public final class BootstrapActivity extends Activity {
                         cookies.addAll(unlocked.setCookies);
                         mainHandler.post(() -> {
                             if (dialog.isShowing()) dialog.dismiss();
-                            applyCookiesAndOpen(cookies);
+                            applyCookiesAndOpen(cookies, audioAttempt, bootstrapToken);
                         });
                         return;
                     }
@@ -307,15 +311,20 @@ public final class BootstrapActivity extends Activity {
         cookies.flush();
     }
 
-    private void applyCookiesAndOpen(List<String> cookies) {
+    private void applyCookiesAndOpen(List<String> cookies, AndroidBroadcastOwnerGate.Bootstrap audioAttempt,
+                                     String bootstrapToken) {
         mainHandler.post(() -> {
-            if (destroyed) return;
+            if (destroyed) {
+                AndroidBroadcastOwnerGate.PROCESS.abandon(audioAttempt);
+                return;
+            }
             CookieManager manager = CookieManager.getInstance();
             manager.setAcceptCookie(true);
             for (String cookie : cookies) {
                 if (cookie != null && !cookie.trim().isEmpty()) manager.setCookie(LOCAL_URL, cookie);
             }
             manager.flush();
+            AndroidBroadcastOwnerGate.PROCESS.activate(audioAttempt, bootstrapToken);
             startupStage("open-navigation");
             startActivity(forwardedIntent());
             finish();
