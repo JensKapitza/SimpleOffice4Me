@@ -4,8 +4,16 @@ set -euo pipefail
 disk="${1:?expected a private regular SD image}"
 firmware="${2:?expected the packaged files staged for the FAT volume}"
 disk_id="${3:?expected the disk PARTUUID prefix}"
-[[ $# -eq 3 && -f "$disk" && ! -L "$disk" && "$disk_id" =~ ^[0-9a-f]{8}$ ]]
+seed="${4:-}"
+[[ $# -ge 3 && $# -le 4 && -f "$disk" && ! -L "$disk" && "$disk_id" =~ ^[0-9a-f]{8}$ ]]
 [[ "$(stat -c %s -- "$disk")" == 2147483648 ]]
+extra=()
+limit=160
+if [[ -n "$seed" ]]; then
+  [[ -f "$seed" && ! -L "$seed" && "$(stat -c %s -- "$seed")" == 16777216 ]]
+  extra=(-drive "file=$seed,if=none,id=cidata,format=raw,readonly=on" -device usb-storage,drive=cidata)
+  limit=260
+fi
 work="$(mktemp -d -t simpleoffice-zero-boot.XXXXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
 umask 077
@@ -40,10 +48,10 @@ printf 'raspi0_test_only: kernel/initramfs bytes: %s/%s\n' \
   "$(stat -c %s "$work/$kernel")" "$(stat -c %s "$work/$initrd")"
 before="$(sha256sum -- "$disk")"
 rc=0
-timeout --kill-after=5s 160s qemu-system-arm -M raspi0 -display none -monitor none \
+timeout --kill-after=5s "${limit}s" qemu-system-arm -M raspi0 -display none -monitor none \
   -qmp "unix:$work/qmp,server=on,wait=off" \
   -serial "file:$work/pl011.log" -serial "file:$work/mini-uart.log" -nic none -no-reboot \
-  -drive "file=$disk,if=sd,format=raw,snapshot=on" \
+  -drive "file=$disk,if=sd,format=raw,snapshot=on" "${extra[@]}" \
   -kernel "$work/$kernel" -initrd "$work/$initrd" -dtb "$work/qemu-zero.dtb" \
   -append "earlycon=pl011,mmio32,0x20201000,115200 console=ttyS0,115200 console=ttyAMA0,115200 root=PARTUUID=$disk_id-02 rootfstype=ext4 rootwait ro loglevel=8 systemd.show_status=1 systemd.status_unit_format=name systemd.log_color=0 systemd.log_target=console systemd.journald.forward_to_console=1 systemd.journald.max_level_console=warning" \
   >"$work/qemu.log" 2>&1 &
@@ -119,4 +127,7 @@ require_marker 'Finished simpleoffice-scanstation-health[.]service([.]|$)' 'Stat
 require_marker 'Started dbus[.]service([.]|$)' 'D-Bus started'
 require_marker 'Started NetworkManager[.]service([.]|$)' 'NetworkManager started'
 require_marker 'Reached target multi-user[.]target([.]|$)' 'Debian reached the multi-user target'
+if [[ -n "$seed" ]]; then
+  require_marker '^simpleoffice_armel_cidata_public_key_login=pass$' 'SSH public-key login over guest loopback'
+fi
 printf 'trixie_armel_sd_system_boot=pass; medium=emulated_sd; debian_systemd=yes; native_dtb_unchanged=yes; gpu_loader_tested=no; hardware_tested=no\n'
