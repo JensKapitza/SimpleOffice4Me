@@ -309,8 +309,45 @@ class TestLampTLS(unittest.TestCase):
             self.client().read_unit(PATH, session=SID, may_dispatch=lambda: True)
         self.assertEqual([("GET", PATH, None)], self.server.requests)
 
+    def test_incomplete_chunked_write_reply_stays_unconfirmed_without_retry(self):
+        from app.fritz_lamp_attempts import LampAttempts, dispatch_lamp
+
+        self.server.framing_headers["PUT"] = [("Transfer-Encoding", "chunked")]
+        cases = (
+            b"0\r\n", b"0\r\n\n", b"0\r\nX-Test: ok\r\n",
+            b"0\r\nX-Test: ok", b"0\r\n" + b"X-Test: a\r\n" * 6000 + b"\r\n",
+        )
+        with tempfile.TemporaryDirectory() as root:
+            attempts = LampAttempts(Path(root) / "attempts.db")
+            gateway = self.client()
+            kwargs = {"gateway": gateway, "session": SID, "may_dispatch": lambda: True}
+            for index, raw in enumerate(cases):
+                with self.subTest(index=index):
+                    self.server.requests = []
+                    self.server.write_reply = raw
+                    event = f"incomplete-chunk-{index}"
+                    self.assertEqual("unconfirmed", dispatch_lamp(attempts, 1, event, UID, True, **kwargs))
+                    self.assertEqual("unconfirmed", attempts.status(1, event))
+                    self.assertEqual("unconfirmed", dispatch_lamp(attempts, 1, event, UID, True, **kwargs))
+                    self.assertEqual(["GET", "PUT"], [row[0] for row in self.server.requests])
+
+    def test_incomplete_chunked_read_reply_is_rejected(self):
+        payload = json.dumps(BULB).encode()
+        self.server.framing_headers["GET"] = [("Transfer-Encoding", "chunked")]
+        chunk = f"{len(payload):x}\r\n".encode() + payload + b"\r\n0\r\n"
+        self.server.get_reply = (200, chunk)
+        with self.assertRaises(GatewayError):
+            self.client().read_unit(PATH, session=SID, may_dispatch=lambda: True)
+        self.assertEqual([("GET", PATH, None)], self.server.requests)
+        self.server.get_reply = (200, chunk + b"\r\n")
+        self.assertEqual(BULB, self.client().read_unit(PATH, session=SID, may_dispatch=lambda: True))
+
     def test_valid_close_delimited_and_chunked_empty_replies(self):
-        for headers, body in (([], b""), ([("Transfer-Encoding", "chunked")], b"0\r\n\r\n")):
+        for headers, body in (
+            ([], b""),
+            ([("Transfer-Encoding", "chunked")], b"0\r\n\r\n"),
+            ([("Transfer-Encoding", "chunked")], b"0\r\nX-Test: ok\r\n\r\n"),
+        ):
             with self.subTest(headers=headers):
                 self.server.requests = []
                 self.server.framing_headers["PUT"] = headers

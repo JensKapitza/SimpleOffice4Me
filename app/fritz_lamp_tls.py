@@ -129,7 +129,24 @@ def _has_home_write_right(root) -> bool:
     return seen.get("HomeAuto") == "2"
 
 
+class _StrictChunkedResponse(http.client.HTTPResponse):
+    def _read_and_discard_trailer(self):
+        # http.client tolerates EOF and bare LF here. An incomplete final chunk
+        # must not turn a sent lamp command into an accepted receipt.
+        remaining = _MAX_BODY
+        while remaining:
+            line = self.fp.readline(remaining + 1)
+            if len(line) > remaining or not line.endswith(b"\r\n"):
+                raise http.client.IncompleteRead(b"")
+            if line == b"\r\n":
+                return
+            remaining -= len(line)
+        raise http.client.IncompleteRead(b"")
+
+
 class _LocalHttpsConnection(http.client.HTTPSConnection):
+    response_class = _StrictChunkedResponse
+
     def __init__(self, hostname: str, address: str, context: ssl.SSLContext):
         super().__init__(hostname, port=443, timeout=3, context=context)
         self._approved_address = address
