@@ -43,11 +43,15 @@ final class AndroidManagedContacts {
     private static final String DATA_SCOPE = Data._ID + "=? AND " + Data.RAW_CONTACT_ID + "=? AND "
             + Data.MIMETYPE + "=? AND " + Data.SYNC1 + "=?";
     private static final String[] RAW_PROJECTION = {
-            RawContacts._ID, RawContacts.VERSION, RawContacts.DELETED, RawContacts.SYNC1
+            RawContacts._ID, RawContacts.VERSION, RawContacts.DELETED, RawContacts.SYNC1, RawContacts.DIRTY
     };
     private static final String[] DATA_PROJECTION = {
             Data._ID, Data.MIMETYPE, Data.DATA1, Data.DATA2, Data.DATA3, Data.SYNC2
     };
+
+    static final class PendingDeviceChanges extends Exception {
+        PendingDeviceChanges() { super("Managed contacts have pending Android changes"); }
+    }
 
     private AndroidManagedContacts() {}
 
@@ -89,14 +93,13 @@ final class AndroidManagedContacts {
             if (!active.getAsBoolean()) {
                 throw new java.io.IOException("Contact sync cancelled");
             }
-            if (writeContact(resolver, account, contact)) {
-                exported++;
-            }
+            writeContact(resolver, account, contact);
+            exported++;
         }
         return exported;
     }
 
-    private static boolean writeContact(ContentResolver resolver, Account account, Contact contact)
+    private static void writeContact(ContentResolver resolver, Account account, Contact contact)
             throws Exception {
         String[] scopeArgs = {account.name, account.type, contact.id};
         Uri rawContacts = syncUri(RawContacts.CONTENT_URI, account);
@@ -108,13 +111,11 @@ final class AndroidManagedContacts {
             if (cursor.moveToFirst()) {
                 rawId = cursor.getLong(0);
                 rawVersion = cursor.getInt(1);
-                boolean deleted = cursor.getInt(2) != 0;
+                boolean pending = cursor.isNull(2) || cursor.isNull(4) || cursor.getInt(2) != 0 || cursor.getInt(4) != 0;
                 if (!MANAGED.equals(cursor.getString(3)) || cursor.moveToNext()) {
                     throw new IllegalStateException("Ambiguous SimpleOffice contact ownership");
                 }
-                if (deleted) {
-                    return false;
-                }
+                if (pending) throw new PendingDeviceChanges();
             }
         }
 
@@ -132,6 +133,7 @@ final class AndroidManagedContacts {
                     .withValue(RawContacts.ACCOUNT_TYPE, account.type)
                     .withValue(RawContacts.SOURCE_ID, contact.id)
                     .withValue(RawContacts.SYNC1, MANAGED)
+                    .withValue(RawContacts.DIRTY, 0)
                     .withValue(RawContacts.RAW_CONTACT_IS_READ_ONLY, 1)
                     .build());
         } else {
@@ -140,6 +142,7 @@ final class AndroidManagedContacts {
                     .withSelection(SOURCE_SCOPE, scopeArgs)
                     .withValue(RawContacts.SYNC1, MANAGED)
                     .withValue(RawContacts.DELETED, 0)
+                    .withValue(RawContacts.DIRTY, 0)
                     .withValue(RawContacts.VERSION, rawVersion)
                     .withExpectedCount(1)
                     .build());
@@ -178,7 +181,6 @@ final class AndroidManagedContacts {
         if (batch.size() > 1) {
             resolver.applyBatch(ContactsContract.AUTHORITY, batch);
         }
-        return true;
     }
 
     private static Map<String, Detail> details(ContentResolver resolver, Uri data, long rawId) {

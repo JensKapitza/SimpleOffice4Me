@@ -331,7 +331,11 @@ def archive_page(device):
             # management. The default Playwright override would fail to attach and
             # must never replace the actual Android DownloadListener/picker.
             browser = playwright.chromium.connect_over_cdp(url, no_defaults=True, timeout=15000)
-            page, = browser.contexts[0].pages
+            # The launcher WebView can close between the /json/list probe
+            # and attach. Wait for the foreground bundled page, not list order.
+            from tools.android_motion_acceptance import foreground_page
+
+            page = foreground_page(browser, seconds=60)
             print("Android WebView CDP attached without download overrides", flush=True)
             page.set_default_timeout(20000)
             page.wait_for_url(f"{LOCAL}/**", timeout=150000)

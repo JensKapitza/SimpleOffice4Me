@@ -208,6 +208,13 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
                 "federation_peer_admin.qr_svg",
                 "federation_peer_admin.lan_qr_svg",
                 "datalogger.authorize_android_motion",  # Read-only native preflight must not roll the WebView cookie.
+                "android_device_sources.import_review",  # Read-only import preview.
+                "android_device_sources.calendar_import_targets",
+                "android_device_sources.compare_import",
+                "android_device_sources.device_update_review",
+                "android_device_sources.device_contact_birthday_export",
+                "android_device_sources.device_calendar_local_export",
+                "android_device_sources.device_confirm_common",
             }
             and not session.modified
         ):

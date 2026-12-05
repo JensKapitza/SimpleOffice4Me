@@ -9,6 +9,8 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.CancellationSignal;
+import android.os.OperationCanceledException;
 import android.os.SystemClock;
 import android.provider.CalendarContract;
 import android.provider.CalendarContract.Calendars;
@@ -27,6 +29,7 @@ final class ManagedCalendarProviderAcceptance {
     private static final String ZONE = "Europe/Berlin";
     private static final String SERIES = "provider-test-series";
     private static final String BIRTHDAYS = "provider-test-birthdays";
+    private static final long LOCAL_FIXTURE_ID = 40L;
     private static final String LOCAL_NAME = "Unrelated local calendar";
     private static final String LOCAL_TITLE = "Unrelated local event";
     private record Occurrence(long begin, long eventId, String title) {}
@@ -84,6 +87,180 @@ final class ManagedCalendarProviderAcceptance {
         }
         verifyBirthdaySourceIdentity(context, resolver, account, local);
         verifyDistinctCalendarLabels(context, resolver, account, local);
+        verifyPendingDeviceEditsAndDeletions(context, resolver, account, local);
+        verifyImportRead(resolver, local);
+        verifyLocalAppointmentWrite(resolver, local);
+        verifyReviewedSeries(resolver, local);
+    }
+
+    private static void verifyImportRead(ContentResolver resolver, LocalFixture local) {
+        AndroidCalendarImportProvider importer = new AndroidCalendarImportProvider(resolver);
+        CancellationSignal signal = new CancellationSignal();
+        List<AndroidCalendarImportProvider.Source> visible = importer.sources(signal);
+        require(visible.size() == 1 && visible.get(0).id() == local.calendarId(),
+                "The Android import source picker exposed a managed calendar or missed the local calendar");
+        var selected = visible.get(0);
+        verifyLocalFixture(resolver, local, "before import reads");
+        long allDay = importFixture(resolver, local.calendarId(), "DST all day", "2027-03-28T00:00:00Z",
+                "2027-03-29T00:00:00Z", true, false);
+        importFixture(resolver, local.calendarId(), "Do not flatten", "2027-03-28T12:00:00Z", null, false, true);
+        for (int i = 0; i < 25; i++) {
+            importFixture(resolver, local.calendarId(), LOCAL_TITLE, "2027-03-29T12:30:00Z",
+                    "2027-03-29T13:30:00Z", false, false);
+        }
+        long start = ms("2027-03-20T00:00:00Z"), end = ms("2027-03-30T00:00:00Z");
+        var first = importer.read(selected, 0, start, end, signal);
+        require(first.rows().size() == 25 && first.more() && first.skipped() == 1,
+                "Import first page or series exclusion is wrong");
+        var timed = first.rows().get(0);
+        require(timed.id().equals(Long.toString(local.eventId())) && timed.start().equals(LOCAL_START)
+                && timed.end().equals(LOCAL_END) && !timed.allDay(), "Timed event changed during import projection");
+        var wholeDay = first.rows().get(1);
+        require(wholeDay.id().equals(Long.toString(allDay)) && wholeDay.allDay()
+                && wholeDay.start().equals("2027-03-28") && wholeDay.end().equals("2027-03-29"),
+                "Import did not retain the UTC exclusive all-day boundary across DST");
+        var remaining = importer.read(selected, first.after(), start, end, signal);
+        require(remaining.rows().size() == 2 && !remaining.more() && remaining.skipped() == 0,
+                "Import pagination lost or duplicated rows");
+        require(!remaining.rows().get(0).id().equals(remaining.rows().get(1).id())
+                        && remaining.rows().get(1).title().equals(timed.title()),
+                "Equal device event titles lost provider identity");
+        require(first.equals(importer.read(selected, 0, start, end, signal)),
+                "Import preview changed source rows or identities");
+        signal.cancel();
+        try {
+            importer.read(selected, 0, start, end, signal);
+            throw new AssertionError("Cancelled Android provider read continued");
+        } catch (OperationCanceledException expected) {
+            // Expected: no Android provider rows leave the cancelled read.
+        }
+        verifyLocalFixture(resolver, local, "after import reads");
+    }
+
+    private static void verifyLocalAppointmentWrite(ContentResolver resolver, LocalFixture fixture) throws Exception {
+        CancellationSignal signal = new CancellationSignal();
+        var provider = new AndroidCalendarImportProvider(resolver);
+        var source = provider.sources(signal).stream().filter(s -> s.id() == fixture.calendarId()).findFirst().orElseThrow();
+        long from = ms("2027-03-20T00:00:00Z");
+        long to = ms("2027-03-22T00:00:00Z");
+        var expected = provider.read(source, 0, from, to, signal).rows().get(0);
+        require(expected.id().equals(Long.toString(fixture.eventId())), "Local export has wrong fixture");
+        require(AndroidLocalAppointmentWriter.isLocalOwner(resolver, source, signal), "Local calendar was not recognized");
+        var unrelatedScope = new AndroidCalendarImportProvider.Source(source.id(), source.label(),
+                AndroidCalendarImportProvider.scope(source.id(), "third-party", LOCAL_NAME, LOCAL_NAME));
+        try {
+            AndroidLocalAppointmentWriter.replace(resolver, unrelatedScope, expected,
+                    java.util.Map.of("title", "Unapproved change"), signal, () -> true);
+            throw new AssertionError("Mismatching Android calendar identity was accepted");
+        } catch (SecurityException wanted) {
+            require(expected.equals(provider.read(source, 0, from, to, signal).rows().get(0)),
+                    "Denied export still mutated the appointment");
+        }
+        try {
+            AndroidLocalAppointmentWriter.replace(resolver, source, expected,
+                    java.util.Map.of("title", "Unapproved change"), signal, () -> false);
+            throw new AssertionError("Revoked calendar permission was accepted");
+        } catch (SecurityException wanted) {
+            require(expected.equals(provider.read(source, 0, from, to, signal).rows().get(0)),
+                    "Revoked export still mutated the appointment");
+        }
+        AndroidLocalAppointmentWriter.replace(resolver, source, expected,
+                java.util.Map.of("title", "Reviewed local appointment", "location", "Reviewed room"),
+                signal, () -> true);
+        var actual = provider.read(source, 0, from, to, signal).rows().get(0);
+        require(actual.equals(new AndroidCalendarImportRecord.Row(expected.id(), "Reviewed local appointment",
+                        expected.start(), expected.end(), expected.allDay(), expected.timezone(), "Reviewed room")),
+                "Provider did not preserve the old event identity/time or exact accepted fields");
+        try {
+            AndroidLocalAppointmentWriter.replace(resolver, source, expected,
+                    java.util.Map.of("title", "Late change"), signal, () -> true);
+            throw new AssertionError("Stale calendar export overwrote a newer appointment");
+        } catch (IllegalStateException wanted) {
+            require(actual.equals(provider.read(source, 0, from, to, signal).rows().get(0)),
+                    "Stale export changed provider values");
+        }
+        // The reused provider ID remains discoverable even when the new time
+        // puts that event outside the already-reviewed listing period.
+        String movedStart = "2027-10-31T01:30:00Z", movedEnd = "2027-10-31T02:30:00Z";
+        AndroidLocalAppointmentWriter.replace(resolver, source, actual,
+                java.util.Map.of("start", movedStart, "end", movedEnd), signal, () -> true);
+        require(provider.read(source, 0, from, to, signal).rows().isEmpty(), "Rescheduled event remained in the old range");
+        var moved = provider.readOne(source, actual.id(), signal);
+        require(moved.start().equals(movedStart) && moved.end().equals(movedEnd)
+                && moved.timezone().equals(actual.timezone()) && moved.title().equals(actual.title())
+                && moved.location().equals(actual.location()), "Calendar provider changed unexpected appointment values");
+        long allDay = importFixture(resolver, source.id(), "Local all-day fixture",
+                "2027-03-28T00:00:00Z", "2027-03-29T00:00:00Z", true, false);
+        var date = provider.readOne(source, Long.toString(allDay), signal);
+        AndroidLocalAppointmentWriter.replace(resolver, source, date,
+                java.util.Map.of("start", "2027-03-29", "end", "2027-03-30"), signal, () -> true);
+        var movedDate = provider.readOne(source, date.id(), signal);
+        require(movedDate.start().equals("2027-03-29") && movedDate.end().equals("2027-03-30")
+                && movedDate.allDay() && "UTC".equals(movedDate.timezone()), "Provider shifted a date-only value");
+    }
+
+    private static void verifyReviewedSeries(ContentResolver resolver, LocalFixture fixture) throws Exception {
+        var signal = new CancellationSignal();
+        var importer = new AndroidCalendarImportProvider(resolver);
+        var source = importer.sources(signal).stream().filter(s -> s.id() == fixture.calendarId()).findFirst().orElseThrow();
+        long from = ms("2027-06-02T00:00:00Z");
+        long to = ms("2027-06-03T00:00:00Z");
+        long original = from + 7 * 86_400_000L;
+        var master = new ContentValues();
+        master.put(Events.CALENDAR_ID, fixture.calendarId());
+        master.put(Events.TITLE, "Finite series fixture");
+        master.put(Events.DTSTART, from);
+        master.put(Events.ALL_DAY, 1);
+        master.put(Events.EVENT_TIMEZONE, "UTC");
+        master.put(Events.STATUS, Events.STATUS_CONFIRMED);
+        master.put(Events.RRULE, "FREQ=WEEKLY;COUNT=4");
+        master.put(Events.DURATION, "P1D");
+        master.put(Events.EXDATE, "20270616");
+        Uri saved = resolver.insert(Events.CONTENT_URI, master);
+        require(saved != null, "Could not seed a local series with an omitted day");
+        long seriesId = ContentUris.parseId(saved);
+        var reviewed = importer.read(source, 0, from, to, signal);
+        require(reviewed.rows().size() == 1 && reviewed.skipped() == 0, "Local series was not available");
+        var series = reviewed.rows().get(0);
+        require(series.id().equals(Long.toString(seriesId)) && series.allDay()
+                && series.end().equals("2027-06-03") && series.series().count() == 4
+                && series.series().exdates().equals(List.of("2027-06-16")), "Series details were lost");
+        var moved = new ContentValues();
+        moved.put(Events.CALENDAR_ID, fixture.calendarId());
+        moved.put(Events.TITLE, "Occurrence moved outside the preview window");
+        moved.put(Events.EVENT_TIMEZONE, "UTC");
+        moved.put(Events.ALL_DAY, 1);
+        moved.put(Events.ORIGINAL_ALL_DAY, 1);
+        moved.put(Events.DTSTART, original + 86_400_000L);
+        moved.put(Events.DTEND, original + 2 * 86_400_000L);
+        moved.put(Events.ORIGINAL_ID, seriesId);
+        moved.put(Events.ORIGINAL_INSTANCE_TIME, original);
+        moved.put(Events.STATUS, Events.STATUS_CONFIRMED);
+        require(resolver.insert(localFixtureScope(Events.CONTENT_URI), moved) != null,
+                "Could not seed a moved individual occurrence");
+        var fresh = importer.read(source, 0, from, to, signal);
+        require(fresh.rows().isEmpty() && fresh.skipped() == 1,
+                "An out-of-window exception was lost when re-reading approval");
+    }
+
+    private static long importFixture(ContentResolver resolver, long id, String title, String start,
+                                      String end, boolean allDay, boolean recurring) {
+        ContentValues row = new ContentValues();
+        row.put(Events.CALENDAR_ID, id);
+        row.put(Events.TITLE, title);
+        row.put(Events.DTSTART, ms(start));
+        row.put(Events.EVENT_TIMEZONE, allDay ? "UTC" : ZONE);
+        row.put(Events.ALL_DAY, allDay ? 1 : 0);
+        row.put(Events.STATUS, Events.STATUS_CONFIRMED);
+        if (recurring) {
+            row.put(Events.RRULE, "FREQ=WEEKLY;COUNT=2");
+            row.put(Events.DURATION, "PT3600S");
+        } else {
+            row.put(Events.DTEND, ms(end));
+        }
+        Uri inserted = resolver.insert(Events.CONTENT_URI, row);
+        require(inserted != null && ContentUris.parseId(inserted) > 0, "Could not seed the calendar import fixture");
+        return ContentUris.parseId(inserted);
     }
 
     private static void verifyDistinctCalendarLabels(Context context, ContentResolver resolver,
@@ -109,6 +286,63 @@ final class ManagedCalendarProviderAcceptance {
         checkStarts(instances(resolver, firstId, "2027-03-21T00:00:00Z", "2027-03-22T00:00:00Z"), LOCAL_START);
         checkStarts(instances(resolver, secondId, "2027-03-21T00:00:00Z", "2027-03-22T00:00:00Z"), LOCAL_START);
         verifyLocalFixture(resolver, local, "after same-name calendar export");
+    }
+
+    private static void verifyPendingDeviceEditsAndDeletions(Context context, ContentResolver resolver,
+            Account account, LocalFixture local) throws Exception {
+        String calendar = "provider-test-pending";
+        JSONObject first = row("edit", calendar, "Old office title", LOCAL_START, LOCAL_END);
+        var original = AndroidManagedCalendarRows.prepare(List.of(new JSONArray().put(first))).get(0);
+        require(AndroidManagedCalendar.sync(context, original) == 1, "Managed event not seeded");
+        long id = calendarId(resolver, account, calendar);
+        long event = birthdayEventId(resolver, account, id, calendar, "edit");
+        Uri sync = Events.CONTENT_URI.buildUpon()
+                .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+                .appendQueryParameter(Calendars.ACCOUNT_NAME, account.name)
+                .appendQueryParameter(Calendars.ACCOUNT_TYPE, account.type).build();
+        var changed = new ContentValues();
+        changed.put(Events.TITLE, "Android local edit");
+        changed.put(Events.DIRTY, 1);
+        require(resolver.update(sync, changed, Events._ID + "=?", new String[]{Long.toString(event)}) == 1,
+                "Could not seed managed Android edit");
+        JSONObject extra = row("independent", calendar, "Should not be inserted", LOCAL_START, LOCAL_END);
+        var rejected = AndroidManagedCalendarRows.prepare(List.of(new JSONArray().put(extra).put(first))).get(0);
+        expectPendingCalendarChange(context, rejected);
+        requirePendingProviderEvent(resolver, sync, event, 0);
+        expectSingleEventInCalendar(resolver, sync, id);
+        changed.put(Events.DELETED, 1);
+        require(resolver.update(sync, changed, Events._ID + "=?", new String[]{Long.toString(event)}) == 1,
+                "Could not seed managed Android tombstone");
+        expectPendingCalendarChange(context, rejected);
+        requirePendingProviderEvent(resolver, sync, event, 1);
+        expectSingleEventInCalendar(resolver, sync, id);
+        verifyLocalFixture(resolver, local, "after pending managed changes");
+    }
+
+    private static void expectPendingCalendarChange(Context context, List<AndroidManagedCalendarRows.Event> page)
+            throws Exception {
+        try {
+            AndroidManagedCalendar.sync(context, page);
+            throw new AssertionError("Export accepted a provider-side calendar change");
+        } catch (AndroidManagedCalendar.PendingDeviceChanges expected) {
+            // Expected: the entire page remains untouched.
+        }
+    }
+
+    private static void requirePendingProviderEvent(ContentResolver resolver, Uri uri, long id, int deleted) {
+        try (Cursor rows = resolver.query(uri, new String[]{Events.TITLE, Events.DIRTY, Events.DELETED},
+                Events._ID + "=?", new String[]{Long.toString(id)}, null)) {
+            require(rows != null && rows.moveToFirst() && "Android local edit".equals(rows.getString(0))
+                    && rows.getInt(1) == 1 && rows.getInt(2) == deleted && !rows.moveToNext(),
+                    "Export overwrote or resurrected a provider-side event");
+        }
+    }
+
+    private static void expectSingleEventInCalendar(ContentResolver resolver, Uri uri, long id) {
+        try (Cursor rows = resolver.query(uri, new String[]{Events._ID},
+                Events.CALENDAR_ID + "=?", new String[]{Long.toString(id)}, null)) {
+            require(rows != null && rows.getCount() == 1, "A rejected export partially inserted its page");
+        }
     }
 
     private static void checkCalendarLabel(ContentResolver resolver, long id, String expected) {
@@ -268,6 +502,7 @@ final class ManagedCalendarProviderAcceptance {
 
     private static LocalFixture createUnrelatedEvent(ContentResolver resolver) {
         ContentValues calendar = new ContentValues();
+        calendar.put(Calendars._ID, LOCAL_FIXTURE_ID);
         calendar.put(Calendars.ACCOUNT_NAME, LOCAL_NAME);
         calendar.put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL);
         calendar.put(Calendars.NAME, LOCAL_NAME);
@@ -276,14 +511,26 @@ final class ManagedCalendarProviderAcceptance {
         calendar.put(Calendars.OWNER_ACCOUNT, LOCAL_NAME);
         calendar.put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER);
         calendar.put(Calendars.VISIBLE, 1);
+        // The CalendarProvider expands only calendars with SYNC_EVENTS enabled.
+        // Set this at creation: no follow-up calendar UPDATE or remote account is needed.
+        // A reserved row ID plus readback avoids relying on the insert URI alone.
         calendar.put(Calendars.SYNC_EVENTS, 1);
-        // Calendar creation needs its explicit LOCAL scope. Wait until the committed
-        // calendar is visible, then create an ordinary user event, not a sync row.
         Uri calendarUri = resolver.insert(localFixtureScope(Calendars.CONTENT_URI), calendar);
-        require(calendarUri != null, "Android refused the independent LOCAL test calendar");
-        long calendarId = ContentUris.parseId(calendarUri);
-        require(calendarId > 0, "Android returned an invalid LOCAL test calendar ID");
+        require(calendarUri != null, "Android refused to insert the independent LOCAL test calendar");
+        long returnedId = ContentUris.parseId(calendarUri);
+        require(returnedId == 0 || returnedId == LOCAL_FIXTURE_ID,
+                "Android returned an unexpected LOCAL fixture calendar ID: " + returnedId);
+        long calendarId = LOCAL_FIXTURE_ID;
         awaitLocalCalendarFixture(resolver, calendarId);
+
+        try (Cursor readback = resolver.query(ContentUris.withAppendedId(Calendars.CONTENT_URI, calendarId),
+                new String[]{Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.SYNC_EVENTS},
+                null, null, null)) {
+            require(readback != null && readback.moveToFirst() && LOCAL_NAME.equals(readback.getString(0))
+                            && CalendarContract.ACCOUNT_TYPE_LOCAL.equals(readback.getString(1))
+                            && readback.getInt(2) == 1 && !readback.moveToNext(),
+                    "Android did not persist occurrence expansion on the independent LOCAL calendar");
+        }
 
         ContentValues event = new ContentValues();
         event.put(Events.CALENDAR_ID, calendarId);

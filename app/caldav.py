@@ -448,10 +448,16 @@ def _event_ics(event: dict) -> str:
         if parsed.tzinfo:
             return parsed.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         return parsed.strftime("%Y%m%dT%H%M%S")
+    def date_line(field: str, value: str) -> str:
+        # Keep a date-only calendar event independent of any system timezone.
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return f"{field};VALUE=DATE:{value.replace('-', '')}"
+        return f"{field}:{stamp(value)}"
+
     esc = lambda value: str(value).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
     uid = event.get("source_uid") or event["event_id"] + "@simpleoffice.local"
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SimpleOffice4Me//CalDAV//EN", "CALSCALE:GREGORIAN", "BEGIN:VEVENT", f"UID:{esc(uid)}", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"SEQUENCE:{int(event.get('sequence', 0))}", f"DTSTART:{stamp(event['start'])}"]
-    if event.get("end"): lines.append(f"DTEND:{stamp(event['end'])}")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SimpleOffice4Me//CalDAV//EN", "CALSCALE:GREGORIAN", "BEGIN:VEVENT", f"UID:{esc(uid)}", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"SEQUENCE:{int(event.get('sequence', 0))}", date_line("DTSTART", event["start"])]
+    if event.get("end"): lines.append(date_line("DTEND", event["end"]))
     lines.extend([f"SUMMARY:{esc(event['title'])}", f"DESCRIPTION:{esc(event.get('reason', ''))}"])
     if event.get("description_html"):
         lines.append(f"X-ALT-DESC;FMTTYPE=text/html:{esc(event['description_html'])}")
@@ -471,8 +477,14 @@ def _event_ics(event: dict) -> str:
         lines.append("ATTENDEE;" + ";".join(parameters) + ":mailto:" + attendee["email"])
     recurrence = event.get("recurrence", {})
     if recurrence.get("rrule"): lines.append("RRULE:" + recurrence["rrule"])
-    if recurrence.get("rdates"): lines.append("RDATE:" + ",".join(stamp(value) for value in recurrence["rdates"]))
-    if recurrence.get("exdates"): lines.append("EXDATE:" + ",".join(stamp(value) for value in recurrence["exdates"]))
+    for field, key in (("RDATE", "rdates"), ("EXDATE", "exdates")):
+        dates = recurrence.get(key, [])
+        if not dates:
+            continue
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", event["start"]):
+            lines.append(f"{field};VALUE=DATE:" + ",".join(value[:10].replace("-", "") for value in dates))
+        else:
+            lines.append(field + ":" + ",".join(stamp(value) for value in dates))
     for alarm in event.get("alarms", []):
         lines.extend(serialize_alarm(alarm))
     lines.append("END:VEVENT")
@@ -926,6 +938,7 @@ def endpoint(path: str):
             token = (root.findtext(f"{{{DAV}}}sync-token") or "").strip()
             try: changes, new_token = store.sync_changes(calendar_id, actor, token)
             except ValueError: return Response(f'<d:error xmlns:d="{DAV}"><d:valid-sync-token/></d:error>', 403, {"Content-Type": "application/xml"})
+            except OSError: return Response("calendar sync temporarily unavailable", 503, {"Retry-After": "30"})
             items = []
             current = {e.get("caldav_resource") or e["event_id"] + ".ics": e for e in store.resource_events(calendar_id, actor)}
             for change in changes:
