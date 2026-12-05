@@ -258,3 +258,19 @@ Mit `python3 examples/intercom/send_door_ring.py status --config /pfad/zur/tuer.
 siehst du, ob noch ein Ruf auf Bestätigung wartet. Der Status liest nur den
 lokalen Ausgang. Er sendet nichts, auch wenn die Etage inzwischen wieder
 online ist, und legt keinen neuen Ausgang an.
+
+### Pi-Türstation: CSI-Kamera einzeln prüfen
+
+Wenn `/usr/bin/rpicam-still` für die Kamera lokal installiert und unter dem
+vorgesehenen Stationskonto zugänglich ist, prüft
+`python3 examples/intercom/csi_snapshot.py` ein einzelnes JPEG (640 × 480).
+Das Werkzeug startet keine Vorschau, speichert kein Bild, sendet nichts und
+beendet eine hängende Kameraaufnahme nach spätestens vier Sekunden
+Prozessbudget. Bei Fehler endet es mit Exitcode 1. Der Aufruf ist ausschließlich
+lokal und hat keine Wirkung auf den laufenden Klingelprozess.
+
+Diese Prüfung belegt weder die Unterstützung eines bestimmten Pi-Modells im
+Debian-Image noch eine Übertragung. Die verschlüsselte Übertragung, Anzeige
+an der berechtigten Etage und ein Test auf einem echten Pi stehen separat aus.
+Siehe die [Raspberry-Pi-Kameradokumentation](https://www.raspberrypi.com/documentation/accessories/camera-software.html)
+für die zum Board und Kameramodul passende Installation.

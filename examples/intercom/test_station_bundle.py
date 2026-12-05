@@ -22,7 +22,7 @@ class StationBundleTest(unittest.TestCase):
                 self.assertIsNone(bundle.testzip())
                 bundle.extractall(root / "extract")  # Verified allowlist from this build.
             launched = root / "extract" / PREFIX
-            for command in ("run_station.py", "send_door_ring.py", "import_camera_plan.py"):
+            for command in ("run_station.py", "send_door_ring.py", "import_camera_plan.py", "csi_snapshot.py"):
                 with self.subTest(command=command):
                     result = subprocess.run(
                         [sys.executable, "-E", str(launched / command), "--help"],
