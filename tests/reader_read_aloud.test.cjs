@@ -115,7 +115,7 @@ function fixture({
       querySelectorAll: selector => selector === '[data-reader-read-aloud]' ? [root] : [],
       querySelector: selector => selector === 'meta[name="csrf-token"]' ? {content: token} : null,
     },
-    window, URL: BrowserUrl, fetch, AbortController, Event, Audio: hasAudio ? Audio : undefined,
+    window, URL: BrowserUrl, fetch, AbortController, Event, TextDecoder, Audio: hasAudio ? Audio : undefined,
   });
   return {
     ...controls, window, requests, audios, created, revoked, position,
@@ -701,4 +701,59 @@ test('missing or disabled local voice leaves the current OCR preview readable', 
   await stale;
   assert.equal(f['ocr-result'].hidden, true);
   assert.equal(f['ocr-output'].value, '');
+});
+
+function streamedOcrResponse(chunks, declared) {
+  let index = 0, cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (index < chunks.length) controller.enqueue(chunks[index++]);
+      else controller.close();
+    },
+    cancel() { cancelled = true; },
+  }, {highWaterMark: 0});
+  const headers = {'Content-Type': 'text/plain; charset=utf-8'};
+  if (declared !== undefined) headers['Content-Length'] = declared;
+  return {reply: new Response(body, {headers}), get reads() { return index; }, get cancelled() { return cancelled; }};
+}
+
+test('OCR text accepts the maximum UTF-8 size across chunk boundaries', async () => {
+  const f = fixture({textUrl: '/reader/book/pdf/ocr-text', hasAudio: false});
+  const text = '😀'.repeat(5000);
+  const bytes = new TextEncoder().encode(text);
+  const stream = streamedOcrResponse([bytes.slice(0, 3), bytes.slice(3)]);
+  await respond(f, f['ocr-text'].fire('click'), stream.reply);
+  assert.equal(f['ocr-result'].hidden, false);
+  assert.equal(f['ocr-output'].value, text);
+  assert.equal(stream.reply.body.locked, false);
+});
+
+test('OCR text cancels oversized streams even without an accurate Content-Length', async () => {
+  for (const declared of [undefined, '1']) {
+    const f = fixture({textUrl: '/reader/book/pdf/ocr-text', hasAudio: false});
+    const bytes = new TextEncoder().encode('😀'.repeat(5000));
+    const stream = streamedOcrResponse([bytes, Uint8Array.of(65), Uint8Array.of(66)], declared);
+    await respond(f, f['ocr-text'].fire('click'), stream.reply);
+    assert.equal(stream.reads, 2);
+    assert.equal(stream.cancelled, true);
+    assert.equal(stream.reply.body.locked, false);
+    assert.equal(f.requests[0].opts.signal.aborted, true);
+    assert.equal(f['ocr-result'].hidden, true);
+    assert.equal(f['ocr-output'].value, '');
+    assert.equal(f['ocr-text'].disabled, false);
+  }
+});
+
+test('OCR text rejects an excessive declared length and invalid UTF-8', async () => {
+  for (const [stream, expectedReads] of [
+    [streamedOcrResponse([Uint8Array.of(65)], '20001'), 0],
+    [streamedOcrResponse([Uint8Array.of(0xc3, 0x28)]), 1],
+  ]) {
+    const f = fixture({textUrl: '/reader/book/pdf/ocr-text', hasAudio: false});
+    await respond(f, f['ocr-text'].fire('click'), stream.reply);
+    assert.equal(stream.reads, expectedReads);
+    assert.equal(f['ocr-result'].hidden, true);
+    assert.equal(f['ocr-output'].value, '');
+    assert.equal(f.requests[0].opts.signal.aborted, true);
+  }
 });

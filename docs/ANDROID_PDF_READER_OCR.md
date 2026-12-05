@@ -84,3 +84,11 @@ Der Text stammt aus der Freigabe und der exakten aktuellen Datei. Der Browser
 sendet nur Abschnitt und Versionsnachweis, keinen frei eingegebenen Text.
 Die Datei und der gespeicherte OCR-Text werden beim Vorlesen erneut geprüft.
 Es werden weder Originaldokument noch gespeicherter OCR-Text verändert.
+
+## Antwortgrenze der OCR-Textanzeige
+
+Die Textanzeige liest höchstens 20.000 UTF-8-Bytes (passend zu maximal 5.000
+Unicode-Zeichen der Serverantwort). Auch ohne verlässlichen Content-Length-Header
+wird eine größere Antwort beim Lesen abgebrochen, ungültiges UTF-8 wird abgelehnt.
+Es erscheint kein Teiltext. Bei Fehlern kann die Seite erneut erkannt werden.
+Der Audio-Pfad und die serverseitigen Zugriffsprüfungen bleiben unverändert.

@@ -3,6 +3,7 @@
 
   const wavMime = 'audio/wav';
   const maxWavBytes = 8 * 1024 * 1024;
+  const maxOcrTextBytes = 20000; // 5000 Unicode code points, up to four UTF-8 bytes each.
   const maxPagesPerRun = 5;
 
   function sameOriginUrl(value) {
@@ -27,6 +28,31 @@
     const signature = String.fromCharCode(...header);
     if (!signature.startsWith('RIFF') || signature.slice(8) !== 'WAVE') throw new Error('Invalid WAV');
     return blob;
+  }
+
+  async function readOcrText(response) {
+    const bytes = Number(response.headers.get('Content-Length'));
+    if (Number.isFinite(bytes) && bytes > maxOcrTextBytes) throw new Error('Oversized OCR text');
+    if (!response.body?.getReader) throw new Error('Missing OCR response stream');
+    const reader = response.body.getReader();
+    const buffer = new Uint8Array(maxOcrTextBytes);
+    let size = 0;
+    try {
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        if (value.byteLength > maxOcrTextBytes - size) throw new Error('Oversized OCR text');
+        buffer.set(value, size);
+        size += value.byteLength;
+      }
+      return new TextDecoder('utf-8', {fatal: true}).decode(buffer.subarray(0, size));
+    } catch (error) {
+      // Do not wait for cancellation of a potentially stalled upstream stream.
+      reader.cancel().catch(() => {});
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
   }
 
   function initialize(root) {
@@ -70,7 +96,8 @@
     const requestsAvailable = Boolean(version && csrf() && typeof AbortController === 'function');
     const available = Boolean(requestsAvailable && url && typeof Audio === 'function' &&
       typeof URL.createObjectURL === 'function' && typeof URL.revokeObjectURL === 'function');
-    const textAvailable = Boolean(requestsAvailable && ocrTextUrl && ocrText && ocrResult && ocrOutput);
+    const textAvailable = Boolean(requestsAvailable && ocrTextUrl && ocrText && ocrResult && ocrOutput &&
+      typeof TextDecoder === 'function');
     let active = null;
     let state = 'idle';
     let displayedPage = pageNumber();
@@ -300,9 +327,7 @@
           if (response.headers.get('Content-Type')?.split(';', 1)[0].toLowerCase() !== 'text/plain') {
             throw new Error('Unexpected OCR response');
           }
-          const bytes = Number(response.headers.get('Content-Length'));
-          if (Number.isFinite(bytes) && bytes > 20000) throw new Error('Oversized OCR text');
-          const text = await response.text();
+          const text = await readOcrText(response);
           if (!isCurrent(request)) return;
           if (!text.trim() || text.length > 10000) throw new Error('Invalid OCR text');
           release('idle', forPage('speechOcrTextReady', 'Recognized text on page {page}.', request.page));
