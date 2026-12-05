@@ -16,6 +16,10 @@
   <div class="border rounded p-3 mb-3" id="android-protected-audio-pane" hidden>
     <strong>{{ 'Protected live audio' if g.language == 'en' else 'Geschütztes Live-Audio' }}</strong>
     <p class="mb-2">{{ 'Send to paired devices. Only the receiver chooses whose voice to play. Not compatible with plain RTP.' if g.language == 'en' else 'Sende an gekoppelte Geräte. Nur der Empfänger entscheidet, wen er hörbar macht. Nicht mit unverschlüsseltem RTP kompatibel.' }}</p>
+    <p id="android-protected-audio-status" class="small mb-2" role="status"
+      data-enabled="{{ 'Protected reception is enabled. You can stop it from the Android notification.' if g.language == 'en' else 'Geschützter Empfang freigegeben. Du kannst ihn in der Android-Meldung stoppen.' }}"
+      data-disabled="{{ 'Protected reception is off.' if g.language == 'en' else 'Geschützter Empfang aus.' }}"
+      data-unavailable="{{ 'Reception status unavailable.' if g.language == 'en' else 'Empfangsstatus nicht verfügbar.' }}"></p>
     <button class="btn btn-outline-primary" id="android-protected-audio" type="button">{{ 'Set up protected live audio' if g.language == 'en' else 'Geschütztes Live-Audio einrichten' }}</button>
   </div>
   <div class="border rounded p-3 mb-3">

@@ -1719,7 +1719,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String audioStatus(String token) {
             return bridgeAllowed(token)
-                    ? audioStreamer.statusJson()
+                    ? audioStreamer.statusJson(audioBridgeAllowed(token))
                     : "{\"platform\":\"blocked\"}";
         }
 
@@ -1860,7 +1860,7 @@ public class MainActivity extends Activity {
     private void dispatchNativeAudioStatus(String message) {
         mainHandler.post(() -> {
             if (webView == null || !isLocalUrl(webView.getUrl())) return;
-            String statusJson = JSONObject.quote(audioStreamer.statusJson());
+            String statusJson = JSONObject.quote(audioStreamer.statusJson(AUDIO_STREAM_PAGE.equals(webView.getUrl())));
             String messageJson = JSONObject.quote(message == null ? "" : message);
             webView.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('simpleoffice:native-audio-status',{detail:{status:JSON.parse("

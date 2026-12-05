@@ -42,6 +42,12 @@
 
     const protectedPane = get('android-protected-audio-pane');
     const protectedButton = get('android-protected-audio');
+    const protectedStatus = get('android-protected-audio-status');
+    function showProtectedReceiver(armed) {
+      if (!protectedPane || protectedPane.hidden || !protectedStatus) return;
+      const key = armed === true ? 'enabled' : armed === false ? 'disabled' : 'unavailable';
+      updateText(protectedStatus, protectedStatus.dataset[key] || '');
+    }
     if (protectedPane && protectedButton && typeof native.protectedReceiver === 'function'
         && typeof native.protectedSupported === 'function' && native.protectedSupported()) {
       protectedPane.hidden = false;
@@ -126,11 +132,22 @@
     });
 
     function render() {
-      if (document.hidden || waitingForPermission) return;
+      if (document.hidden) return;
       let state;
       try { state = native.status(); }
-      catch (_) { updateCopyTools([]); show('Android-Audiostatus ist nicht verfügbar.', 'warning'); return; }
-      if (!state || state.platform !== 'android') { updateCopyTools([]); return; }
+      catch (_) {
+        showProtectedReceiver(null);
+        updateCopyTools([]);
+        if (!waitingForPermission) show('Android-Audiostatus ist nicht verfügbar.', 'warning');
+        return;
+      }
+      if (!state || state.platform !== 'android') {
+        showProtectedReceiver(null);
+        updateCopyTools([]);
+        return;
+      }
+      showProtectedReceiver(state.protected_receiver_armed);
+      if (waitingForPermission) return;
       const rx = state.receiver;
       const tx = state.sender;
       if (address) {
@@ -149,7 +166,7 @@
         : rx?.decoding ? 'Audio dekodiert. Ausgabe noch nicht bestätigt.'
           : rx?.receiving ? 'RTP-Pakete kommen an. Noch kein dekodiertes Audio.'
             : rx?.ready ? 'Empfänger wartet auf Audio' : rx?.running ? 'Empfänger startet …' : 'Empfänger aus';
-      show(sender + ' · ' + receiver);
+      show((state.protected_receiver_armed === true ? 'RTP: ' : '') + sender + ' · ' + receiver);
     }
 
     const backend = get('capture-backend');

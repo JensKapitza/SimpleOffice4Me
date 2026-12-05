@@ -100,11 +100,14 @@ final class AndroidAudioStreamer {
         }
     }
 
-    String statusJson() {
+    String statusJson(boolean includeProtectedReceiver) {
         synchronized (lock) {
             try {
                 JSONObject result = new JSONObject();
                 result.put("platform", "android");
+                if (includeProtectedReceiver) {
+                    result.put("protected_receiver_armed", AndroidBroadcastReceiveService.activeLocally());
+                }
                 result.put("opus_encoder", opusEncoderAvailable());
                 result.put("last_error", currentError());
                 result.put("local_ipv4", AndroidLanNetwork.localIpv4Addresses());

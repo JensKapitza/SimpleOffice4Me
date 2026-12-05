@@ -211,3 +211,26 @@ test('protected receiver disclosure opens only the native dialog from a trusted 
   supported.element('android-protected-audio').handlers.click({isTrusted: true});
   assert.deepEqual(supported.calls, [['protected', 'test-csrf']]);
 });
+
+
+test('protected receiver reports its own state without starting RTP or repeating announcements', () => {
+  const f = fixture({protectedBridge: true});
+  const notice = f.element('android-protected-audio-status');
+  notice.dataset.enabled = 'Geschützter Empfang freigegeben.';
+  notice.dataset.disabled = 'Geschützter Empfang aus.';
+  notice.dataset.unavailable = 'Empfangsstatus nicht verfügbar.';
+  f.state({platform: 'android', protected_receiver_armed: false});
+  f.tick();
+  assert.equal(notice.textContent, notice.dataset.disabled);
+  f.state({platform: 'android', protected_receiver_armed: true});
+  f.tick();
+  assert.equal(notice.textContent, notice.dataset.enabled);
+  const updates = notice.textUpdates;
+  f.tick();
+  assert.equal(notice.textUpdates, updates);
+  assert.match(f.element('stream-status').textContent, /RTP.*Sender aus/);
+  f.state({platform: 'blocked'});
+  f.tick();
+  assert.equal(notice.textContent, notice.dataset.unavailable);
+  assert.deepEqual(f.calls, []);
+});

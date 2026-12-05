@@ -16,7 +16,9 @@ ausgewichen. Vor dem Wechsel den alten Modus stoppen.
   bzw. Senden passende Rolle des Zertifikats anbieten.
 - **Empfangen:** Das Gerät wählt seine eigene private IPv4-Adresse (TCP 5443)
   und die Personen aus, die hörbar sein sollen. Erst dann den Empfang starten.
-  Eine sichtbare Android-Meldung stoppt ihn jederzeit. Danach kann die
+  Die WebView zeigt die Freigabe getrennt vom RTP-Status an. Sie bestätigt
+  nicht, dass bereits Audio ankommt. Über die sichtbare Android-Meldung
+  kannst du den Empfang jederzeit stoppen. Danach kann die
   Empfängerliste neu bestätigt werden. Standard ist aus; es gibt keinen
   Autostart oder Rückstand für verpasste Ansagen.
 - **Senden:** Bis zu acht Geräte mit eigener SHA-256-Bestätigung und privater
