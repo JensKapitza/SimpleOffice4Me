@@ -45,7 +45,7 @@ timeout --kill-after=5s 160s qemu-system-arm -M raspi0 -display none -monitor no
   -serial "file:$work/pl011.log" -serial "file:$work/mini-uart.log" -nic none -no-reboot \
   -drive "file=$disk,if=sd,format=raw,snapshot=on" \
   -kernel "$work/$kernel" -initrd "$work/$initrd" -dtb "$work/qemu-zero.dtb" \
-  -append "earlycon=pl011,mmio32,0x20201000,115200 console=ttyS0,115200 console=ttyAMA0,115200 root=PARTUUID=$disk_id-02 rootfstype=ext4 rootwait ro loglevel=8 systemd.show_status=1 systemd.log_target=console systemd.journald.forward_to_console=1 systemd.journald.max_level_console=warning" \
+  -append "earlycon=pl011,mmio32,0x20201000,115200 console=ttyS0,115200 console=ttyAMA0,115200 root=PARTUUID=$disk_id-02 rootfstype=ext4 rootwait ro loglevel=8 systemd.show_status=1 systemd.status_unit_format=name systemd.log_color=0 systemd.log_target=console systemd.journald.forward_to_console=1 systemd.journald.max_level_console=warning" \
   >"$work/qemu.log" 2>&1 &
 emulator=$!
 # Read-only diagnostic in a private local QMP socket. Sample only the
@@ -104,10 +104,19 @@ if grep -Eiq 'Kernel panic|Failed to (mount (boot-firmware[.]mount|/boot/firmwar
   echo 'Debian did not reach a clean boot' >&2
   exit 1
 fi
-grep -Eq 'mmcblk0:.*p1 p2' "$work/consolidated.log"
-grep -Eiq 'Mounted (boot-firmware.mount|/boot/firmware)' "$work/consolidated.log"
-grep -Eiq 'Finished (simpleoffice-scanstation-health.service|SimpleOffice Scan Station local boot check)' "$work/consolidated.log"
-grep -Eiq 'Started (dbus.service|D-Bus System Message Bus)' "$work/consolidated.log"
-grep -Eiq 'Started (NetworkManager.service|Network Manager)' "$work/consolidated.log"
-grep -Eiq 'Reached target (multi-user.target|Multi-User System)' "$work/consolidated.log"
+require_marker() {
+  if ! grep -Eq -- "$1" "$work/consolidated.log"; then
+    printf 'Missing SD boot evidence: %s\n' "$2" >&2
+    exit 1
+  fi
+}
+# Name-only status lines prevent systemd from shortening long unit names
+# to fit the 80-column Raspberry Pi serial console.
+require_marker 'mmcblk0:.*p1 p2' 'SD controller discovered the two partitions'
+require_marker 'EXT4-fs [(]mmcblk0p2[)]: mounted filesystem' 'Debian mounted the SD root'
+require_marker 'Mounted boot-firmware[.]mount([.]|$)' 'Debian mounted the FAT firmware volume'
+require_marker 'Finished simpleoffice-scanstation-health[.]service([.]|$)' 'Station health service finished'
+require_marker 'Started dbus[.]service([.]|$)' 'D-Bus started'
+require_marker 'Started NetworkManager[.]service([.]|$)' 'NetworkManager started'
+require_marker 'Reached target multi-user[.]target([.]|$)' 'Debian reached the multi-user target'
 printf 'trixie_armel_sd_system_boot=pass; medium=emulated_sd; debian_systemd=yes; native_dtb_unchanged=yes; gpu_loader_tested=no; hardware_tested=no\n'
