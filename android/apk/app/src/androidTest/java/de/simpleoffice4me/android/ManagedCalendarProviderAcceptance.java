@@ -272,6 +272,7 @@ final class ManagedCalendarProviderAcceptance {
         calendar.put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL);
         calendar.put(Calendars.NAME, LOCAL_NAME);
         calendar.put(Calendars.CALENDAR_DISPLAY_NAME, LOCAL_NAME);
+        calendar.put(Calendars.CALENDAR_COLOR, 0xff336699);
         calendar.put(Calendars.CALENDAR_TIME_ZONE, "UTC");
         calendar.put(Calendars.OWNER_ACCOUNT, LOCAL_NAME);
         calendar.put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER);
@@ -282,7 +283,7 @@ final class ManagedCalendarProviderAcceptance {
         Uri calendarUri = resolver.insert(localFixtureScope(Calendars.CONTENT_URI), calendar);
         require(calendarUri != null, "Android refused the independent LOCAL test calendar");
         long calendarId = ContentUris.parseId(calendarUri);
-        require(calendarId > 0, "Android returned an invalid LOCAL test calendar ID");
+        require(calendarId > 0, "Android returned an invalid LOCAL test calendar ID: " + calendarId);
         awaitLocalCalendarFixture(resolver, calendarId);
 
         ContentValues event = new ContentValues();
