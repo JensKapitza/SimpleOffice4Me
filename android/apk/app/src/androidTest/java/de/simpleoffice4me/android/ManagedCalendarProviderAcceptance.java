@@ -27,6 +27,7 @@ final class ManagedCalendarProviderAcceptance {
     private static final String ZONE = "Europe/Berlin";
     private static final String SERIES = "provider-test-series";
     private static final String BIRTHDAYS = "provider-test-birthdays";
+    private static final long LOCAL_FIXTURE_ID = 40L;
     private static final String LOCAL_NAME = "Unrelated local calendar";
     private static final String LOCAL_TITLE = "Unrelated local event";
     private record Occurrence(long begin, long eventId, String title) {}
@@ -268,6 +269,7 @@ final class ManagedCalendarProviderAcceptance {
 
     private static LocalFixture createUnrelatedEvent(ContentResolver resolver) {
         ContentValues calendar = new ContentValues();
+        calendar.put(Calendars._ID, LOCAL_FIXTURE_ID);
         calendar.put(Calendars.ACCOUNT_NAME, LOCAL_NAME);
         calendar.put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL);
         calendar.put(Calendars.NAME, LOCAL_NAME);
@@ -279,13 +281,23 @@ final class ManagedCalendarProviderAcceptance {
         calendar.put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER);
         calendar.put(Calendars.VISIBLE, 1);
         calendar.put(Calendars.SYNC_EVENTS, 1);
-        // Calendar creation needs its explicit LOCAL scope. Wait until the committed
-        // calendar is visible, then create an ordinary user event, not a sync row.
+        // In the asserted-empty emulator, reserve an explicit positive row ID.
+        // A zero insert-result ID is not proof of success: require the exact persisted row.
         Uri calendarUri = resolver.insert(localFixtureScope(Calendars.CONTENT_URI), calendar);
         require(calendarUri != null, "Android refused the independent LOCAL test calendar");
-        long calendarId = ContentUris.parseId(calendarUri);
-        require(calendarId > 0, "Android returned an invalid LOCAL test calendar ID: " + calendarId);
+        long returnedId = ContentUris.parseId(calendarUri);
+        require(returnedId == 0 || returnedId == LOCAL_FIXTURE_ID,
+                "Android returned an unexpected LOCAL fixture calendar ID: " + returnedId);
+        long calendarId = LOCAL_FIXTURE_ID;
         awaitLocalCalendarFixture(resolver, calendarId);
+        try (Cursor readback = resolver.query(ContentUris.withAppendedId(Calendars.CONTENT_URI, calendarId),
+                new String[]{Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.SYNC_EVENTS},
+                null, null, null)) {
+            require(readback != null && readback.moveToFirst() && LOCAL_NAME.equals(readback.getString(0))
+                            && CalendarContract.ACCOUNT_TYPE_LOCAL.equals(readback.getString(1))
+                            && readback.getInt(2) == 1 && !readback.moveToNext(),
+                    "Android did not persist occurrence expansion on the independent LOCAL calendar");
+        }
 
         ContentValues event = new ContentValues();
         event.put(Events.CALENDAR_ID, calendarId);
