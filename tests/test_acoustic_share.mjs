@@ -15,7 +15,7 @@ function harness({ decoded = null, permission = null } = {}) {
     focus() { this.focused = true; }
   }
   const nodes = Object.fromEntries(['send', 'receive', 'stop', 'status', 'text', 'result', 'link', 'band', 'fec'].map((key) => [key, new Element()]));
-  nodes.band.value = 'high';
+  nodes.band.value = 'audible';
   nodes.fec.value = 'hamming';
   const root = { querySelector: (selector) => ({
     '[data-acoustic-send]': nodes.send,
@@ -77,7 +77,7 @@ test('plays encoded PCM from the acoustic textarea and reports completion', asyn
   h.nodes.text.value = 'draft text';
   await h.nodes.send.click();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(JSON.stringify(h.lastOptions()), JSON.stringify({ sampleRate: 48000, band: 'ultrasound', fec: 'hamming' }));
+  assert.equal(JSON.stringify(h.lastOptions()), JSON.stringify({ sampleRate: 48000, band: 'audible', fec: 'hamming' }));
   assert.equal(h.nodes.status.textContent, 'Sending complete.');
   assert.equal(h.contexts[0].state, 'closed');
 });

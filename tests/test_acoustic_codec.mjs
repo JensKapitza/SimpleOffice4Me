@@ -89,3 +89,25 @@ test('transfer budget matches the encoded duration for every correction mode', (
   }
   assert.equal(Codec.measure('ä'.repeat(65), 'none').fits, false);
 });
+
+test('faster default symbols shorten transfers while retaining acoustic round trips', () => {
+  assert.equal(Codec.DEFAULT_SYMBOL_MS, 6);
+  const message = 'Android to laptop: Grüße';
+  const options = { sampleRate: 48000, band: 'audible', fec: 'hamming' };
+  const pcm = Codec.encode(message, options);
+  assert.equal(new Codec.Decoder(options).push(pcm), message);
+  assert.equal(pcm.length / 48, Codec.measure(message, 'hamming').durationMs);
+  const lead = 777;
+  const noisy = new Float32Array(lead + pcm.length + 2048);
+  let seed = 1;
+  for (let i = 0; i < pcm.length; i++) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    noisy[lead + i] = pcm[i] + ((seed / 0x100000000) * 2 - 1) * 0.1;
+  }
+  const decoder = new Codec.Decoder(options);
+  let decoded = null;
+  for (let at = 0; at < noisy.length && decoded === null; at += 2048) {
+    decoded = decoder.push(noisy.subarray(at, Math.min(noisy.length, at + 2048)));
+  }
+  assert.equal(decoded, message);
+});

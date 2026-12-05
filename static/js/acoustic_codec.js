@@ -5,7 +5,7 @@
   const MAX_PAYLOAD_BYTES = 128;
   const PREAMBLE_BITS = 24;
   const SYNC = [1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1];
-  const DEFAULT_SYMBOL_MS = 12;
+  const DEFAULT_SYMBOL_MS = 6;
   const FRAME_VERSION = 1;
   const FEC_IDS = Object.freeze({ none: 0, hamming: 1, repetition: 2, repeat3: 2 });
 

@@ -102,7 +102,7 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 self.assertTrue(text_input.is_visible())
                 self.assertTrue(send.is_visible())
                 self.assertTrue(receive.is_visible())
-                self.assertEqual("high", band.input_value())
+                self.assertEqual("audible", band.input_value())
                 self.assertEqual("hamming", fec.input_value())
                 text_input.fill(payload)
                 fec.select_option("repeat3")
@@ -118,7 +118,7 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 page.evaluate("""incoming => {
                   const sampleRate = 48000;
                   const context = new AudioContext({sampleRate});
-                  const pcm = window.AcousticCodec.encode(incoming, {sampleRate, band: 'ultrasound', fec: 'repeat3'});
+                  const pcm = window.AcousticCodec.encode(incoming, {sampleRate, band: 'audible', fec: 'repeat3'});
                   const leadSilence = 24000;
                   const buffer = context.createBuffer(1, leadSilence + pcm.length + 4096, sampleRate);
                   const channel = buffer.getChannelData(0);

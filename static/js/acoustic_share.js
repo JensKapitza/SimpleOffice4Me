@@ -167,7 +167,7 @@
         }
         const decoder = new window.AcousticCodec.Decoder({ sampleRate: rate, band, fec: selectedFec() });
         operation.inputNode = operation.context.createMediaStreamSource(operation.stream);
-        operation.processor = operation.context.createScriptProcessor(4096, 1, 1);
+        operation.processor = operation.context.createScriptProcessor(2048, 1, 1);
         operation.processor.onaudioprocess = (event) => {
           if (operation.closed) return;
           try {

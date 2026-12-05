@@ -1,14 +1,14 @@
   <details class="card mb-4" data-acoustic-share>
     <summary class="card-header py-3">{{ 'Send or receive by sound' if en else 'Per Ton senden oder empfangen' }}</summary>
     <div class="card-body">
-      <p>{{ 'Open this page on both devices and choose the same frequency band and error correction. Start receiving first, then send.' if en else 'Öffne diese Seite auf beiden Geräten und wähle dasselbe Frequenzband und dieselbe Fehlerkorrektur. Starte zuerst den Empfang und sende dann.' }}</p>
+      <p>{{ 'Open this page on both devices and choose the same frequency band and error correction. Audible is recommended for phone-to-laptop transfers. Start receiving first, then send.' if en else 'Öffne diese Seite auf beiden Geräten und wähle dasselbe Frequenzband und dieselbe Fehlerkorrektur. Für Übertragungen vom Handy zum Laptop wird „Hörbar“ empfohlen. Starte zuerst den Empfang und sende dann.' }}</p>
       <div class="row g-3 mb-3">
         <div class="col-sm-6"><label class="form-label" for="acoustic-band">{{ 'Frequency band' if en else 'Frequenzband' }}</label>
           <select class="form-select" id="acoustic-band" data-acoustic-band>
+            <option value="audible" selected>{{ 'Audible (recommended)' if en else 'Hörbar (empfohlen)' }}</option>
             <option value="high">{{ 'High frequency (18 / 19.5 kHz)' if en else 'Hochfrequent (18 / 19,5 kHz)' }}</option>
-            <option value="audible">{{ 'Audible' if en else 'Hörbar' }}</option>
           </select>
-          <div class="form-text">{{ 'Some people can hear high frequencies. If your speaker or microphone filters them out, try the audible band.' if en else 'Manche Menschen hören auch die hohen Töne. Filtert dein Lautsprecher oder Mikrofon sie heraus, probiere das hörbare Band.' }}</div>
+          <div class="form-text">{{ 'Audible tones are more compatible with phone and laptop speakers. High tones may be filtered by some devices.' if en else 'Hörbare Töne funktionieren zuverlässiger mit Handy- und Laptop-Lautsprechern. Hohe Töne werden von manchen Geräten herausgefiltert.' }}</div>
         </div>
         <div class="col-sm-6"><label class="form-label" for="acoustic-fec">{{ 'Error correction' if en else 'Fehlerkorrektur' }}</label>
           <select class="form-select" id="acoustic-fec" data-acoustic-fec>
