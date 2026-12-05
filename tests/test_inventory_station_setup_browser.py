@@ -61,6 +61,9 @@ class InventoryStationSetupBrowserTests(PublicHttpTestCase):
                 board_result = device.locator("[data-board-result]")
                 picker.select_option("amd64")
                 expect(board_result).to_contain_text("trixie-amd64-test")
+                expect(board_result).to_contain_text("SHA256SUMS")
+                expect(board_result).to_contain_text("NoCloud")
+                expect(board_result).to_contain_text(re.compile(r"No default password|Kein Standardpasswort"))
                 x64_link = device.locator('[data-board-reference="amd64"]')
                 zero_link = device.locator('[data-board-reference="armel-zero"]')
                 expect(x64_link).to_be_visible()
@@ -143,6 +146,13 @@ class InventoryStationSetupBrowserTests(PublicHttpTestCase):
                 read_report(state)
                 expect(status_message).to_have_text(status_panel.get_attribute("data-target"))
                 expect(status_panel.locator("[data-status-board]")).to_have_text("Raspberry Pi Zero 2 W")
+                x64_report = {**state, "hardware": "x64 PC/VM", "arch": "x86_64", "image_profile": "trixie-amd64-test"}
+                read_report(x64_report)
+                expect(status_message).to_have_text(status_panel.get_attribute("data-target"))
+                expect(status_panel.locator("[data-status-image]")).to_have_text("trixie-amd64-test")
+                read_report({**x64_report, "arch": "armv6l"})
+                expect(status_message).to_have_text(status_panel.get_attribute("data-invalid"))
+                expect(status_panel.locator("[data-status-details]")).to_be_hidden()
                 read_report({**state, "hardware": "Raspberry Pi Zero W", "arch": "armv6l",
                              "image_profile": "trixie-armel-zero"})
                 expect(status_message).to_have_text(status_panel.get_attribute("data-target"))
