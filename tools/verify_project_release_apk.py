@@ -50,17 +50,24 @@ def check_release_apk(root: Path, run_id: str, apksigner: str, aapt: str, signer
     checksum = apk.with_name(apk.name + ".sha256")
     if not checksum.is_file() or checksum.stat().st_size > 512:
         raise ValueError("Missing or invalid Android APK SHA-256 sidecar")
+    # The signing workflow writes the path relative to its checkout; the
+    # artifact download flattens that directory. Accept only the known literal
+    # prefix or the basename, never resolve a filename from the sidecar.
     digest = re.fullmatch(
-        r"([0-9a-f]{64})  " + re.escape(apk.name) + r"\n?", checksum.read_text(encoding="ascii")
+        r"([0-9a-f]{64})  (?:artifacts/android/)?" + re.escape(apk.name) + r"\n?",
+        checksum.read_text(encoding="ascii"),
     )
     with apk.open("rb") as file:
         actual_digest = hashlib.file_digest(file, "sha256").hexdigest()
     if not digest or not hmac.compare_digest(digest[1], actual_digest):
         raise ValueError("Prepared Android APK checksum does not match signed artifact")
 
-    proof = run_tool([apksigner, "verify", "--verbose", "--print-certs", str(apk)])
+    # Match the producer's v1/v2 verification contract, including API 23
+    # so apksigner actually exercises the v1 signature of this minSdk 24 APK.
+    proof = run_tool([apksigner, "verify", "--verbose", "--print-certs", "--min-sdk-version", "23", str(apk)])
     fingerprints = re.findall(SIGNER_LINE, proof, re.MULTILINE | re.IGNORECASE)
     if (len(fingerprints) != 1 or not hmac.compare_digest(fingerprints[0].lower(), expected_fingerprint)
+            or "Verified using v1 scheme (JAR signing): true" not in proof.splitlines()
             or "Verified using v2 scheme (APK Signature Scheme v2): true" not in proof.splitlines()):
         raise ValueError("Prepared Android APK is not signed with the approved update certificate")
     badging = run_tool([aapt, "dump", "badging", str(apk)])

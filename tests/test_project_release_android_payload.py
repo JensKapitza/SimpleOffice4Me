@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github/workflows/project-release.yml").read_text(encoding="utf-8")
 SIGNER = "4a" * 32
 GOOD_APK = "SimpleOffice4Me-Android-arm64-RELEASE-20261205-42.apk"
-GOOD_PROOF = f"""Verified using v2 scheme (APK Signature Scheme v2): true
+GOOD_PROOF = f"""Verified using v1 scheme (JAR signing): true
+Verified using v2 scheme (APK Signature Scheme v2): true
 Signer #1 certificate SHA-256 digest: {SIGNER}
 """
 APK_BADGING = f"package: name='{PACKAGE}' versionCode='42' versionName='20261205-42'\n"
@@ -81,6 +82,39 @@ class AndroidReleasePayloadTests(unittest.TestCase):
         self.approved.rename(destination)
         with self.assertRaisesRegex(ValueError, "invalid standard Android release artifact"):
             self.verify()
+
+    @unittest.skipUnless(shutil.which("sha256sum"), "GNU checksum tool required")
+    def test_signing_workflow_sidecar_survives_flattened_artifact_download(self):
+        # Execute the producer's actual checksum command, then model the
+        # artifact download by copying only the sidecar into the flat folder.
+        with tempfile.TemporaryDirectory() as checkout:
+            producer = Path(checkout) / "artifacts" / "android"
+            producer.mkdir(parents=True)
+            shutil.copyfile(self.apk, producer / self.apk.name)
+            output = subprocess.check_output(
+                ["sha256sum", f"artifacts/android/{self.apk.name}"], cwd=checkout,
+            )
+        self.checksum.write_bytes(output)
+        self.assertEqual(self.apk, self.verify())
+
+    def test_sidecar_accepts_only_the_expected_literal_paths(self):
+        digest = hashlib.sha256(self.apk.read_bytes()).hexdigest()
+        for path in (f"../{self.apk.name}", f"/artifacts/android/{self.apk.name}",
+                     f"artifacts/android/../{self.apk.name}", "artifacts/android/other.apk"):
+            with self.subTest(path=path):
+                self.checksum.write_text(f"{digest}  {path}\n")
+                with self.assertRaisesRegex(ValueError, "checksum does not match"):
+                    self.verify()
+
+    def test_both_signature_schemes_are_verified_at_publication(self):
+        for proof in (GOOD_PROOF.replace("Verified using v1 scheme (JAR signing): true\n", ""),
+                      GOOD_PROOF.replace("v1 scheme (JAR signing): true", "v1 scheme (JAR signing): false")):
+            with self.subTest(proof=proof), self.assertRaisesRegex(ValueError, "approved update certificate"):
+                self.verify(proof=proof)
+        with patch("tools.verify_project_release_apk.run_tool", side_effect=[GOOD_PROOF, APK_BADGING, ""]) as run:
+            self.assertEqual(self.apk, check_release_apk(self.root, "22", "apksigner", "aapt", SIGNER))
+        self.assertEqual(["apksigner", "verify", "--verbose", "--print-certs", "--min-sdk-version", "23", str(self.apk)],
+                         run.call_args_list[0].args[0])
 
     def test_tampering_is_rejected(self):
         self.apk.write_bytes(b"other bytes")
