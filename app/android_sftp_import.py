@@ -19,6 +19,7 @@ MAX_BYTES = 64 * 1024 * 1024
 MAX_DEPTH = 8
 MAX_DURATION = 90
 IMPORT_LOCK = threading.Lock()
+_KEY_LOCK = threading.Lock()
 
 
 def source_options(port, host_fingerprint):
@@ -38,8 +39,11 @@ def source_options(port, host_fingerprint):
 
 def _key(root):
     path = Path(root) / "android-sftp-client-key"
-    sftp_setup.initialize(path)
-    return sftp_setup.dependency().PKey.from_path(str(path))
+    # The key file is created exclusively, but its contents are not atomic.
+    # Serialize both creation and loading in the Android app process.
+    with _KEY_LOCK:
+        sftp_setup.initialize(path)
+        return sftp_setup.dependency().PKey.from_path(str(path))
 
 
 def public_key(root):

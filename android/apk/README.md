@@ -237,7 +237,9 @@ höchstens 16 MiB, pro Dienst höchstens vier parallele Clients.
 
 Für ausgehende Importe als Administrator **Dokumente → SSH-Systeme** öffnen.
 Den Geräteschlüssel erstellen und seinen öffentlichen Teil im Zielkonto
-freigeben. Dann Host, Port, Zielbenutzer, Ordner und den vom Zielsystem geprüften
+freigeben. Gleichzeitige Aufrufe innerhalb der App warten auf die vollständige
+Erstellung des Geräteschlüssels, statt eine teilweise geschriebene Datei zu lesen.
+Dann Host, Port, Zielbenutzer, Ordner und den vom Zielsystem geprüften
 SHA256-Fingerabdruck hinterlegen und **Jetzt importieren** wählen. Dabei wird der
 Host vor der Anmeldung geprüft. Der Import verändert oder löscht keine
 Remote-Dateien. Versteckte Dateien, symbolische Links und Spezialdateien werden
