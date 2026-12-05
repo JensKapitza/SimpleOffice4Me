@@ -85,27 +85,9 @@ mkdir -p initramfs/{usr/bin,usr/lib,opt/simpleoffice,run/station-test}
 ln -s usr/lib initramfs/lib
 install -m 0755 "$interpreter" initramfs/usr/bin/python3
 install -m 0755 /usr/bin/micropython initramfs/usr/bin/micropython
-cp -a "$stdlib" initramfs/usr/lib/
-# Keep this RAM smoke independent of the GStreamer and camera package stack.
-# Copy only linked libraries required by the two runtimes and stdlib extensions.
-mapfile -d '' -t extensions < <(find "$stdlib" -type f -name '*.so' -print0)
-ldd "$interpreter" /usr/bin/micropython "${extensions[@]}" | awk '
-  $2 == "=>" && $3 == "not" { print $0 > "/dev/stderr"; missing=1 }
-  $2 == "=>" && $3 ~ /^\// { print $3 }
-  $1 ~ /^\// && $2 ~ /^\(/ { print $1 }
-  END { if (missing) exit 1 }
-' | LC_ALL=C sort -u >runtime-libs
-[[ -s runtime-libs ]]
-while IFS= read -r lib; do
-  case "$lib" in
-    /lib/arm-linux-gnueabi/*|/usr/lib/arm-linux-gnueabi/*)
-      install -D -m 0644 "$lib" "initramfs/usr/lib/arm-linux-gnueabi/${lib##*/}" ;;
-    /lib/ld-linux.so.3|/usr/lib/ld-linux.so.3)
-      install -D -m 0755 "$lib" initramfs/usr/lib/ld-linux.so.3 ;;
-    *) printf 'Unexpected ARM library path: %s\n' "$lib" >&2; exit 1 ;;
-  esac
-done <runtime-libs
-[[ -s initramfs/usr/lib/ld-linux.so.3 ]]
+# Called before optional media packages are installed; keep the RAM
+# guest's dependency closure independent of GStreamer and libcamera.
+cp -a "$stdlib" /usr/lib/arm-linux-gnueabi /usr/lib/ld-linux.so.3 initramfs/usr/lib/
 install -m 0644 /opt/simpleoffice/{station_health.py,check_armel_station_guest.py,device_event_codec.py,portable_codec_fixture.py} \
   initramfs/opt/simpleoffice/
 printf '%s\n' '{"schema":1,"station_id":"ci-zero","scanner":"usb-hid"}' >initramfs/opt/simpleoffice/station-test.json

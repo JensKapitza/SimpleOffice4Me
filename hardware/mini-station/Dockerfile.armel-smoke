@@ -7,12 +7,12 @@ RUN test "$(dpkg --print-architecture)" = armel \
     && sed -i 's/^Components: main$/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
     && apt-get update -o APT::Update::Error-Mode=any \
     && apt-get install -y --no-install-recommends python3 device-tree-compiler busybox-static cpio micropython \
-       iw wpasupplicant firmware-brcm80211 firmware-realtek firmware-atheros firmware-ath9k-htc firmware-mediatek \
+    && bash /tmp/check_armel_boot_packages.sh \
+    && apt-get install -y --no-install-recommends iw wpasupplicant firmware-brcm80211 firmware-realtek firmware-atheros firmware-ath9k-htc firmware-mediatek \
        libcamera-tools libcamera-ipa gstreamer1.0-tools gstreamer1.0-libcamera \
        gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     && test -s /usr/lib/firmware/ath9k_htc/htc_9271-1.4.0.fw \
     && test -s /usr/lib/firmware/ath9k_htc/htc_7010-1.4.0.fw \
-    && bash /tmp/check_armel_boot_packages.sh \
     && dpkg-query -W python3 micropython \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /tmp/check_armel_boot_packages.sh /tmp/armel_kernel_init.sh
