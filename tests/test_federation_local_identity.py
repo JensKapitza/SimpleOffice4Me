@@ -201,6 +201,8 @@ class LocalIdentityAdminTests(unittest.TestCase):
         self.assertIn("Eigene Federation-Identität gespeichert.", page)
         self.assertNotIn("synthetic-token", page)
         self.assertEqual([], [header for reply in in_flight for header in reply.headers.getlist("Set-Cookie")])
+        for reply in in_flight:
+            reply.close()
         # Ordinary authenticated navigation still refreshes the session.
         revisit = self.client.get(path)
         self.assertIn(session_name, parse_cookie(revisit.headers["Set-Cookie"]))
