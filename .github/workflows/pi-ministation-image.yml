@@ -49,6 +49,7 @@ jobs:
           bash -n build_image.sh
           bash -n add_image_packages.sh
           bash -n check_x64_boot.sh
+          bash -n check_x64_dhcp.sh
           bash -n armel_zero_seed_acceptance.sh
           bash -n unmount_image.sh
           bash test_unmount_image.sh
@@ -66,6 +67,9 @@ jobs:
       - name: Boot the exact x64 test image in an isolated UEFI virtual machine
         if: matrix.profile == 'trixie-amd64-test'
         run: bash hardware/mini-station/check_x64_boot.sh "$RUNNER_TEMP/ministation-image/simpleoffice-ministation-trixie-amd64-test.img.xz"
+      - name: Check IPv4 DHCP and the redacted report over isolated virtual Ethernet
+        if: matrix.profile == 'trixie-amd64-test'
+        run: bash hardware/mini-station/check_x64_dhcp.sh "$RUNNER_TEMP/ministation-image/simpleoffice-ministation-trixie-amd64-test.img.xz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mini-station-${{ matrix.profile }}${{ matrix.suffix }}

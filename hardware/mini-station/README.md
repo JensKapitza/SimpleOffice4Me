@@ -156,6 +156,11 @@ Der HTTPS-Status wird am Gast-Loopback über ein einmaliges, ausdrücklich
 vertrautes Testzertifikat geprüft. Danach sind Socket und Port wieder
 geschlossen. Ein Cockpit-Login, Netzwerkzugang aus dem LAN und Start auf
 einem echten PC sind damit nicht geprüft.
+Eine zweite UEFI-VM nutzt ein isoliertes virtuelles Ethernet mit internem
+DHCP-Dienst. Das unveränderte Abbild muss ohne statische Konfiguration
+eine IPv4-Adresse beziehen; Timerbericht und frisch erzeugter Bericht
+müssen IPv4 ohne IPv6 melden, ohne Adressen zu enthalten. Das prüft
+virtuelles Ethernet, nicht WLAN-DHCP, Router oder Funkhardware.
 [Debian Cloud Images](https://wiki.debian.org/Cloud).
 
 ## Cockpit für die Systemverwaltung
