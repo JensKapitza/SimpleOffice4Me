@@ -35,13 +35,15 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
         app.config.update(self.saved)
         self.temp.cleanup()
 
-    def upload(self, import_id, paths, source_ids=None, contents=None):
+    def upload(self, import_id, paths, source_ids=None, contents=None, source_modified_ms=None):
         data = {"folder_import": "1", "import_id": import_id,
                 "relative_paths": json.dumps(paths),
                 "files": [(io.BytesIO((contents or {}).get(path, path.encode())),
                            path.rsplit("/", 1)[-1]) for path in paths]}
         if source_ids is not None:
             data["source_ids"] = json.dumps(source_ids)
+        if source_modified_ms is not None:
+            data["source_modified_ms"] = json.dumps(source_modified_ms)
         return self.client.post("/documents/upload", data=data)
 
     def test_multiple_batches_share_one_import_directory(self):
@@ -160,6 +162,166 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
         self.assertEqual("accepted", inbox_items[0].status)
         self.assertEqual("recovered.txt", inbox_items[0].original_name)
         self.assertEqual(1, len(list(self.root.rglob("recovered.txt"))))
+
+    def test_provenance_failure_does_not_confirm_import_and_replay_repairs_it(self):
+        original_update = DocumentStore.update_metadata
+
+        def reject_provenance(store, reference, **kwargs):
+            if "folder_import_origin" in (kwargs.get("attributes") or {}):
+                raise OSError("synthetic provenance failure")
+            return original_update(store, reference, **kwargs)
+
+        token = "7" * 32
+        paths = ["root/provenance.txt"]
+        identities = ["a" * 64]
+        with patch.object(DocumentStore, "update_metadata", new=reject_provenance):
+            interrupted = self.upload(token, paths, identities)
+            repeated = self.upload(token, paths, identities)
+        for response in (interrupted, repeated):
+            self.assertEqual(409, response.status_code, response.get_data(as_text=True))
+            self.assertEqual(0, response.get_json()["stored"])
+            self.assertTrue(response.get_json()["retryable"])
+        files = list(self.root.rglob("provenance.txt"))
+        self.assertEqual(1, len(files))
+        self.assertEqual(b"root/provenance.txt", files[0].read_bytes())
+        resumed = self.upload(token, paths, identities)
+        self.assertEqual(200, resumed.status_code, resumed.get_data(as_text=True))
+        self.assertEqual({"ok": True, "stored": 1}, resumed.get_json())
+        self.assertEqual(1, len(list(self.root.rglob("provenance.txt"))))
+        document = DocumentStore(self.root).get_document(files[0])
+        self.assertEqual(identities[0], document["attributes"]["folder_import_origin"]["source_identity"])
+
+    def test_new_import_rejects_mismatched_storage_version_and_can_retry(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+
+        import app.documents_routes_upload as upload_routes
+        from app.v2.contracts import OperationResult
+
+        original_storage = upload_routes._storage
+
+        def inconsistent_storage(actor):
+            adapter = original_storage(actor)
+            proxy = Mock(wraps=adapter)
+
+            def import_with_mismatched_version(*args, **kwargs):
+                result = adapter.import_stream_at(*args, **kwargs)
+                self.assertTrue(result.ok)
+                return OperationResult.success(replace(result.value, version="0" * 64))
+
+            proxy.import_stream_at.side_effect = import_with_mismatched_version
+            return proxy
+
+        token, paths = "8" * 32, ["root/snapshot.txt"]
+        with patch.object(upload_routes, "_storage", side_effect=inconsistent_storage):
+            rejected = self.upload(token, paths)
+        self.assertEqual(409, rejected.status_code)
+        self.assertEqual(0, rejected.get_json()["stored"])
+        self.assertTrue(rejected.get_json()["retryable"])
+        files = list(self.root.rglob("snapshot.txt"))
+        self.assertEqual(1, len(files))
+        self.assertEqual(b"root/snapshot.txt", files[0].read_bytes())
+        metadata = DocumentStore(self.root).get_document(files[0])
+        self.assertNotIn("folder_import_origin", metadata.get("attributes", {}))
+        self.assertEqual(200, self.upload(token, paths).status_code)
+        self.assertEqual(1, len(list(self.root.rglob("snapshot.txt"))))
+
+    def test_distinct_import_occurrences_preserve_original_file_provenance(self):
+        paths = ["root/first.txt", "root/nested/second.txt", "loose.txt"]
+        payloads = {path: b"identical content" for path in paths}
+        self.assertEqual(200, self.upload("2" * 32, paths, contents=payloads).status_code)
+        self.assertEqual(200, self.upload("3" * 32, paths, contents=payloads).status_code)
+        store = DocumentStore(self.root)
+        store.initialize()
+        occurrences = {}
+        for path in paths:
+            files = list(self.root.rglob(path.rsplit("/", 1)[-1]))
+            self.assertEqual(2, len(files))
+            for file in files:
+                metadata = store.get_document(file)
+                origin = metadata["attributes"]["folder_import_origin"]
+                self.assertEqual(path, origin["source_file_path"])
+                self.assertEqual(file.name, origin["source_file_name"])
+                self.assertEqual(metadata["first_seen_at"], origin["imported_at"])
+                self.assertEqual(b"identical content", file.read_bytes())
+                occurrences[metadata["document_id"]] = origin
+        self.assertEqual(6, len(occurrences))
+        self.assertEqual(200, self.upload("2" * 32, paths, contents=payloads).status_code)
+        for document_id, origin in occurrences.items():
+            self.assertEqual(origin, store.get_document(document_id)["attributes"]["folder_import_origin"])
+
+    def test_source_modification_times_are_aligned_and_not_overwritten_on_retry(self):
+        token = "6" * 32
+        paths = ["root/dated.txt", "root/unknown.txt"]
+        self.assertEqual(200, self.upload(token, paths, source_modified_ms=[0, None]).status_code)
+        store = DocumentStore(self.root)
+        store.initialize()
+        dated = next(self.root.rglob("dated.txt"))
+        unknown = next(self.root.rglob("unknown.txt"))
+        def origin(file):
+            return store.get_document(file)["attributes"]["folder_import_origin"]
+        self.assertEqual(0, origin(dated)["source_modified_ms"])
+        self.assertNotIn("source_modified_ms", origin(unknown))
+        self.assertEqual(200, self.upload(token, paths).status_code)
+        self.assertEqual(200, self.upload(token, paths, source_modified_ms=[0, None]).status_code)
+        rejected = self.upload(token, paths, source_modified_ms=[1, None])
+        self.assertEqual(409, rejected.status_code)
+        self.assertFalse(rejected.get_json()["retryable"])
+        self.assertEqual(0, origin(dated)["source_modified_ms"])
+        self.assertEqual(1, len(list(self.root.rglob("dated.txt"))))
+        self.assertEqual(b"root/dated.txt", dated.read_bytes())
+        self.assertEqual(200, self.upload("5" * 32, paths, source_modified_ms=[1, None]).status_code)
+        self.assertEqual({0, 1}, {origin(file)["source_modified_ms"] for file in self.root.rglob("dated.txt")})
+
+    def test_invalid_timestamp_manifest_leaves_entire_batch_untouched(self):
+        paths = ["root/a.txt", "root/b.txt"]
+        for values in ([1], [1, True], [1, 253402300800000], [1, "2"]):
+            with self.subTest(values=values):
+                response = self.upload("4" * 32, paths, source_modified_ms=values)
+                self.assertEqual(400, response.status_code)
+                self.assertEqual(0, response.get_json()["stored"])
+                self.assertEqual([], list(self.root.rglob("a.txt")))
+                self.assertEqual([], list(self.root.rglob("b.txt")))
+
+    def test_malformed_string_manifests_reject_entire_batch(self):
+        for field in ("relative_paths", "source_ids"):
+            for malformed in ("[" + "9" * 5000 + "]", "[" * 2000 + "]" * 2000):
+                with self.subTest(field=field, payload=malformed[:10]):
+                    data = {
+                        "folder_import": "1", "import_id": "4" * 32,
+                        "relative_paths": json.dumps(["root/a.txt", "root/b.txt"]),
+                        "files": [(io.BytesIO(b"a"), "a.txt"), (io.BytesIO(b"b"), "b.txt")],
+                    }
+                    data[field] = malformed
+                    response = self.client.post("/documents/upload", data=data)
+                    self.assertEqual(400, response.status_code)
+                    self.assertEqual(0, response.get_json()["stored"])
+                    self.assertFalse(response.get_json()["retryable"])
+                    self.assertEqual([], list(self.root.rglob("a.txt")))
+                    self.assertEqual([], list(self.root.rglob("b.txt")))
+
+    def test_file_directory_collision_rejects_batch_before_storage(self):
+        for paths in (["root/a", "root/a/b.txt"], ["root/a/b.txt", "root/a"],
+                      ["root/A", "ROOT/a/b.txt"]):
+            with self.subTest(paths=paths):
+                with patch("app.documents_routes_upload.begin_web_inbox_upload") as begin:
+                    response = self.upload("4" * 32, paths)
+                self.assertEqual(400, response.status_code)
+                self.assertEqual(0, response.get_json()["stored"])
+                self.assertFalse(response.get_json()["retryable"])
+                begin.assert_not_called()
+                self.assertEqual([], list(self.root.rglob("b.txt")))
+
+    def test_trailing_unicode_whitespace_rejects_batch_before_storage(self):
+        for path in ("root/file.txt\u00a0", "root/folder\u2003/file.txt"):
+            with self.subTest(path=path):
+                with patch("app.documents_routes_upload.begin_web_inbox_upload") as begin:
+                    response = self.upload("4" * 32, ["root/safe.txt", path])
+                self.assertEqual(400, response.status_code)
+                self.assertEqual(0, response.get_json()["stored"])
+                self.assertFalse(response.get_json()["retryable"])
+                begin.assert_not_called()
+                self.assertEqual([], list(self.root.rglob("safe.txt")))
 
     def test_invalid_batch_id_is_rejected(self):
         response = self.upload("../other", ["root/file.txt"])

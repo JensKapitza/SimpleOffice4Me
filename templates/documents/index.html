@@ -487,6 +487,12 @@
           data.set('import_id', checkpoint.importId);
           data.set('relative_paths', JSON.stringify(batchPaths));
           data.set('source_ids', JSON.stringify(Array(batch.length).fill(sourceIdentity)));
+          // Client-reported source time; it never replaces the server import time.
+          data.set('source_modified_ms', JSON.stringify(batch.map((file) => {
+            const value = file.lastModified;
+            return Number.isSafeInteger(value) && value >= -62135596800000 &&
+              value <= 253402300799999 ? value : null;
+          })));
         }
         batch.forEach((file) => data.append('files', file, file.name));
         status.textContent = importLabel + STR.preparedMid1 + checkpoint.nextIndex + STR.preparedMid2 + totalFiles +
