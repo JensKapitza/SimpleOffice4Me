@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const script = readFileSync(process.env.TEST_ANDROID_LIVE_AUDIO_JS || join(__dirname, '../static/js/android_live_audio.js'), 'utf8');
 
-function fixture({denyClipboard = false} = {}) {
+function fixture({denyClipboard = false, writeClipboard} = {}) {
   const elements = {};
   const docEvents = {};
   const winEvents = {};
@@ -38,6 +38,7 @@ function fixture({denyClipboard = false} = {}) {
   window.top = window;
   vm.runInNewContext(script, {window, Option: function(text, value) { this.text = text; this.value = value; },
     navigator: {clipboard: {async writeText(value) {
+      if (writeClipboard) await writeClipboard(value);
       if (denyClipboard) throw Error('Clipboard unavailable');
       clipboard.push(value);
     }}}, document: {
@@ -162,4 +163,34 @@ test('clipboard denial leaves just the selected address ready for manual copying
   f.tick();
   assert.equal(manual.value, '');
   assert.equal(manual.hidden, true);
+});
+
+test('pending clipboard failure never restores a stopped receiver address before the next poll', async () => {
+  let rejectWrite;
+  const f = fixture({writeClipboard: () => new Promise((_, reject) => { rejectWrite = reject; })});
+  f.state({platform: 'android', local_ipv4: '192.168.20.2', receiver: {ready: true, port: 5010}});
+  f.tick();
+  const pending = f.element('android-receiver-copy').handlers.click({isTrusted: true});
+  f.state({platform: 'android', receiver: {ready: false}});
+  rejectWrite(Error('Clipboard unavailable'));
+  await pending;
+  assert.equal(f.element('android-receiver-copy-manual').hidden, true);
+  assert.equal(f.element('android-receiver-copy-manual').value, '');
+  assert.equal(f.element('android-receiver-copy-tools').hidden, true);
+  assert.equal(f.element('android-receiver-copy-status').textContent, '');
+});
+
+test('pending clipboard success does not confirm an obsolete address after a network change', async () => {
+  let finishWrite;
+  const f = fixture({writeClipboard: () => new Promise(resolve => { finishWrite = resolve; })});
+  const state = {platform: 'android', local_ipv4: '192.168.20.2', receiver: {ready: true, port: 5010}};
+  f.state(state);
+  f.tick();
+  const pending = f.element('android-receiver-copy').handlers.click({isTrusted: true});
+  f.state({...state, local_ipv4: '192.168.20.3'});
+  finishWrite();
+  await pending;
+  assert.deepEqual(f.clipboard, ['192.168.20.2:5010']);
+  assert.equal(f.element('android-receiver-choice').value, '192.168.20.3:5010');
+  assert.equal(f.element('android-receiver-copy-status').textContent, '');
 });

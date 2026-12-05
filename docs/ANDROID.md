@@ -211,7 +211,11 @@ unverschlüsselt; nur für ein vertrauenswürdiges lokales Netz.
 Nach dem Start lässt sich die Empfängeradresse samt Port kopieren. Stehen
 mehrere lokale Adressen zur Wahl, bleibt die gewählte Adresse erhalten,
 solange sie noch verfügbar ist. Erlaubt die WebView kein direktes Kopieren,
-wird dieselbe Adresse zum manuellen Kopieren markiert.
+wird dieselbe Adresse zum manuellen Kopieren markiert. Nach Abschluss der
+Zwischenablage-Anfrage wird die aktuelle Empfängeradresse erneut geprüft.
+Bei einem Netzwechsel oder Empfängerstopp erscheint keine veraltete
+Bestätigung oder manuelle Kopierhilfe. Eine bereits vom Betriebssystem
+kopierte Adresse kann dadurch nicht zurückgerufen werden.
 
 Der Empfänger spielt einen Sender zurzeit ab. Wird der Sender neu
 gestartet, kann der Empfänger geöffnet bleiben: Nach etwa 1,25 Sekunden

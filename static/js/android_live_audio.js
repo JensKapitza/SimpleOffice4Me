@@ -40,6 +40,7 @@
     };
 
     function receiverEndpoints(state) {
+      if (state.platform !== 'android') return [];
       const port = state.receiver?.port;
       if (!state.receiver?.ready || !Number.isInteger(port) || port < 1024 || port > 65535) return [];
       const ips = [...new Set(String(state.local_ipv4 || '').split(',')
@@ -61,6 +62,18 @@
       updateText(copyStatus, '');
     }
 
+    function currentEndpoints() {
+      try { return receiverEndpoints(native.status() || {}); }
+      catch (_) { return []; }
+    }
+
+    function copyStillCurrent(request, selected) {
+      if (request !== copyRequest || document.hidden) return false;
+      const endpoints = currentEndpoints();
+      updateCopyTools(endpoints);
+      return request === copyRequest && endpoints.includes(selected) && receiverChoice.value === selected;
+    }
+
     if (receiverChoice && copyManual && copyStatus) receiverChoice.addEventListener('change', () => {
       copyRequest += 1;
       copyManual.hidden = true;
@@ -70,21 +83,17 @@
     if (copyButton && receiverChoice && copyManual && copyStatus) copyButton.addEventListener('click', async event => {
       if (!event.isTrusted || document.hidden) return;
       const selected = receiverChoice.value;
-      let endpoints;
-      try { endpoints = receiverEndpoints(native.status() || {}); }
-      catch (_) { endpoints = []; }
-      if (!selected || !endpoints.includes(selected)) {
-        updateCopyTools(endpoints);
-        return;
-      }
+      const endpoints = currentEndpoints();
+      updateCopyTools(endpoints);
+      if (!selected || !endpoints.includes(selected)) return;
       const request = ++copyRequest;
       copyManual.hidden = true;
       copyManual.value = '';
       try {
         await navigator.clipboard.writeText(selected);
-        if (request === copyRequest && !document.hidden) updateText(copyStatus, copyStatus.dataset.copied);
+        if (copyStillCurrent(request, selected)) updateText(copyStatus, copyStatus.dataset.copied);
       } catch (_) {
-        if (request !== copyRequest || document.hidden) return;
+        if (!copyStillCurrent(request, selected)) return;
         copyManual.value = selected;
         copyManual.hidden = false;
         copyManual.focus();
