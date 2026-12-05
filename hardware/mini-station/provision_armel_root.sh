@@ -51,7 +51,7 @@ grep -Fw "root=PARTUUID=$disk_id-02" /boot/firmware/cmdline.txt
 install -d /etc/ssh/sshd_config.d /etc/cloud/cloud.cfg.d
 printf 'PermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n' \
   >/etc/ssh/sshd_config.d/00-simpleoffice-local.conf
-printf 'datasource_list: [NoCloud, None]\nnetwork: {config: disabled}\nssh_pwauth: false\ndisable_root: true\n' \
+printf 'datasource_list: [NoCloud, None]\nnetwork: {config: disabled}\nssh_pwauth: false\ndisable_root: true\nssh_quiet_keygen: true\nno_ssh_fingerprints: true\nssh: {emit_keys_to_console: false}\n' \
   >/etc/cloud/cloud.cfg.d/90-simpleoffice-local.cfg
 systemctl mask cockpit.socket ssh.socket ssh.service
 passwd -l root

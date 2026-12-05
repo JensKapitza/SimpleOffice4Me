@@ -45,7 +45,7 @@ timeout --kill-after=5s 160s qemu-system-arm -M raspi0 -display none -monitor no
   -serial "file:$work/pl011.log" -serial "file:$work/mini-uart.log" -nic none -no-reboot \
   -drive "file=$disk,if=sd,format=raw,snapshot=on" \
   -kernel "$work/$kernel" -initrd "$work/$initrd" -dtb "$work/qemu-zero.dtb" \
-  -append "earlycon=pl011,mmio32,0x20201000,115200 console=ttyS0,115200 console=ttyAMA0,115200 root=PARTUUID=$disk_id-02 rootfstype=ext4 rootwait ro loglevel=8 systemd.show_status=1 systemd.log_target=console" \
+  -append "earlycon=pl011,mmio32,0x20201000,115200 console=ttyS0,115200 console=ttyAMA0,115200 root=PARTUUID=$disk_id-02 rootfstype=ext4 rootwait ro loglevel=8 systemd.show_status=1 systemd.log_target=console systemd.journald.forward_to_console=1 systemd.journald.max_level_console=warning" \
   >"$work/qemu.log" 2>&1 &
 emulator=$!
 # Read-only diagnostic in a private local QMP socket. Sample only the
@@ -92,18 +92,22 @@ cat "$work/cpu.log"
 for log in pl011.log mini-uart.log qemu.log; do
   if [[ -f "$work/$log" ]]; then
     tail -n 100 "$work/$log"
+    # Early failures and essential milestones may be above the output tail.
+    grep -Ei 'mmcblk|EXT4-fs|boot-firmware|/boot/firmware|scanstation-health|Scan Station local|dbus.service|wpa_supplicant|networkmanager.service|permission denied|emergency' "$work/$log" | tail -n 40 || true
     # Drop terminal line endings/escape sequences for positive/negative checks.
     tr -d '\r' <"$work/$log" | sed -E $'s/\033\\[[0-9;?]*[a-zA-Z]//g' >>"$work/consolidated.log"
   fi
 done
 [[ "$rc" == 0 || "$rc" == 124 ]]
 [[ "$before" == "$(sha256sum -- "$disk")" ]]
-if grep -Eiq 'Kernel panic|Failed to (mount /boot/firmware|start (simpleoffice-scanstation-health|SimpleOffice Scan Station local boot check))|You are in emergency mode' "$work/consolidated.log"; then
+if grep -Eiq 'Kernel panic|Failed to (mount (boot-firmware[.]mount|/boot/firmware)|start (simpleoffice-scanstation-health|SimpleOffice Scan Station local boot check|dbus[.]service|wpa_supplicant[.]service|NetworkManager[.]service))|You are in emergency mode' "$work/consolidated.log"; then
   echo 'Debian did not reach a clean boot' >&2
   exit 1
 fi
 grep -Eq 'mmcblk0:.*p1 p2' "$work/consolidated.log"
 grep -Eiq 'Mounted (boot-firmware.mount|/boot/firmware)' "$work/consolidated.log"
 grep -Eiq 'Finished (simpleoffice-scanstation-health.service|SimpleOffice Scan Station local boot check)' "$work/consolidated.log"
+grep -Eiq 'Started (dbus.service|D-Bus System Message Bus)' "$work/consolidated.log"
+grep -Eiq 'Started (NetworkManager.service|Network Manager)' "$work/consolidated.log"
 grep -Eiq 'Reached target (multi-user.target|Multi-User System)' "$work/consolidated.log"
 printf 'trixie_armel_sd_system_boot=pass; medium=emulated_sd; debian_systemd=yes; native_dtb_unchanged=yes; gpu_loader_tested=no; hardware_tested=no\n'

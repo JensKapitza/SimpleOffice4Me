@@ -25,10 +25,15 @@ mkdir -p "$work/root"
 # Export a root built above from the pinned base and signed Debian packages.
 # Preserve package ownership and metadata; do not extract container mounts.
 docker export "$container" | sudo tar -xpf - --numeric-owner \
-  --exclude=dev --exclude=proc --exclude=sys --exclude=etc/hosts \
-  --exclude=etc/hostname --exclude=etc/resolv.conf -C "$work/root"
+  --exclude=dev --exclude=proc --exclude=sys --exclude=run --exclude=.dockerenv --exclude=.dockerinit \
+  --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf -C "$work/root"
 root="$work/root"
-sudo mkdir -p "$root/"{dev,proc,sys,run}
+# The workspace stays private (0700), but the guest's filesystem root
+# and volatile mountpoints must be traversable by unprivileged services.
+sudo chown 0:0 "$root"
+sudo chmod 0755 "$root"
+sudo install -d -m 0755 "$root/"{dev,proc,sys,run}
+sudo test ! -e "$root/.dockerenv"
 printf 'simpleoffice-zero\n' | sudo tee "$root/etc/hostname" >/dev/null
 printf '127.0.0.1 localhost\n127.0.1.1 simpleoffice-zero\n' | sudo tee "$root/etc/hosts" >/dev/null
 sudo test ! -s "$root/etc/machine-id"
@@ -41,8 +46,10 @@ sudo test -z "$(sudo find "$root/etc/NetworkManager/system-connections" -type f 
 
 # Reuse the same service/settings overlay as the other Mini-Station images.
 python3 "$here/stage_overlay.py" "$work/overlay" --image-profile trixie-armel-zero
-sudo cp -a --no-preserve=ownership "$work/overlay/usr/." "$root/usr/"
-sudo cp -a --no-preserve=ownership "$work/overlay/etc/." "$root/etc/"
+# Never copy the private staging directory's modes onto Debian's /etc
+# or /usr. A previous archive copy made them inaccessible to D-Bus and
+# the unprivileged Station health service.
+sudo bash "$here/install_armel_overlay.sh" "$work/overlay" "$root"
 sudo install -D -m 0644 "$work/overlay/simpleoffice-scanstation.manifest.json" \
   "$root/usr/share/simpleoffice-scanstation/overlay-manifest.json"
 sudo mv -- "$root/boot/firmware" "$work/firmware"
@@ -54,6 +61,9 @@ truncate -s 1536M "$work/root.ext4"
 sudo mkfs.ext4 -q -F -L SO4ME_ROOT -d "$root" "$work/root.ext4"
 fsck.vfat -n "$work/boot.fat"
 e2fsck -fn "$work/root.ext4"
+for directory in / /etc /usr /usr/lib/simpleoffice-scanstation; do
+  debugfs -R "stat $directory" "$work/root.ext4" | grep -Eq 'Type: directory +Mode: +0755'
+done
 python3 "$here/assemble_armel_sd.py" "$work/boot.fat" "$work/root.ext4" "$work/candidate.img" --disk-id "$disk_id"
 sfdisk --json "$work/candidate.img"
 mtype -i "$work/boot.fat" ::cmdline.txt | grep -Fw "root=PARTUUID=$disk_id-02"

@@ -115,6 +115,7 @@ jobs:
           cd hardware/mini-station
           python3 -m unittest -v test_assemble_armel_sd
           bash check_armel_sd_layout.sh
+          bash test_install_armel_overlay.sh
   legacy-sd-candidate:
     name: Assemble native Debian 13 ARMv6 on a disposable disk file
     needs: legacy-sd-layout
