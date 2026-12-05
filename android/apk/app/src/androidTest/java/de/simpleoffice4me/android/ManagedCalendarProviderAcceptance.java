@@ -511,9 +511,8 @@ final class ManagedCalendarProviderAcceptance {
         calendar.put(Calendars.OWNER_ACCOUNT, LOCAL_NAME);
         calendar.put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER);
         calendar.put(Calendars.VISIBLE, 1);
-        // This is an independent, offline fixture in an asserted-empty provider.
-        // Do not schedule a remote sync for synthetic data. Use a reserved positive
-        // row ID and verify the persisted calendar, never infer setup from a URI alone.
+        // Seed an independent, local-only fixture in an asserted-empty provider.
+        // A reserved row ID plus readback avoids relying on the insert URI alone.
         calendar.put(Calendars.SYNC_EVENTS, 0);
         Uri calendarUri = resolver.insert(localFixtureScope(Calendars.CONTENT_URI), calendar);
         require(calendarUri != null, "Android refused to insert the independent LOCAL test calendar");
@@ -522,6 +521,24 @@ final class ManagedCalendarProviderAcceptance {
                 "Android returned an unexpected LOCAL fixture calendar ID: " + returnedId);
         long calendarId = LOCAL_FIXTURE_ID;
         awaitLocalCalendarFixture(resolver, calendarId);
+
+        // AOSP CalendarInstancesHelper excludes SYNC_EVENTS=0 from the expansion.
+        // Enable it only on our confirmed LOCAL row, with no external account or service.
+        ContentValues instancesEnabled = new ContentValues();
+        instancesEnabled.put(Calendars.SYNC_EVENTS, 1);
+        Uri fixtureCalendar = localFixtureScope(ContentUris.withAppendedId(Calendars.CONTENT_URI, calendarId));
+        require(resolver.update(fixtureCalendar, instancesEnabled,
+                        Calendars.ACCOUNT_NAME + "=? AND " + Calendars.ACCOUNT_TYPE + "=?",
+                        new String[]{LOCAL_NAME, CalendarContract.ACCOUNT_TYPE_LOCAL}) == 1,
+                "Android did not enable occurrences on the independent LOCAL test calendar");
+        try (Cursor readback = resolver.query(ContentUris.withAppendedId(Calendars.CONTENT_URI, calendarId),
+                new String[]{Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.SYNC_EVENTS},
+                null, null, null)) {
+            require(readback != null && readback.moveToFirst() && LOCAL_NAME.equals(readback.getString(0))
+                            && CalendarContract.ACCOUNT_TYPE_LOCAL.equals(readback.getString(1))
+                            && readback.getInt(2) == 1 && !readback.moveToNext(),
+                    "Android did not persist occurrence expansion on the independent LOCAL calendar");
+        }
 
         ContentValues event = new ContentValues();
         event.put(Events.CALENDAR_ID, calendarId);
