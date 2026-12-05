@@ -83,10 +83,12 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
         directory = Path(".github/workflows")
         workflow = (directory / "android-apk-build.yml").read_text(encoding="utf-8")
         group, cancel = workflow.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-        self.assertIn("${{ github.workflow }}-${{ github.event_name }}-", group)
-        self.assertIn("github.event.pull_request.number", group)
-        self.assertIn("github.event_name == 'workflow_dispatch' && github.run_id", group)
-        self.assertTrue(group.endswith("|| github.ref }}"))
+        self.assertEqual(
+            group,
+            "  group: ${{ github.workflow }}-${{ github.event_name }}-"
+            "${{ github.event.pull_request.number || "
+            "(github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}",
+        )
         self.assertEqual(
             cancel,
             "  cancel-in-progress: ${{ github.event_name == 'pull_request' || "
