@@ -327,6 +327,16 @@ class SystemStationUnitTest(unittest.TestCase):
             preview = Path(work) / unit.name
             # Only replace the production interpreter path for static verification.
             preview.write_text(unit.read_text().replace("/opt/simpleoffice-intercom/venv/bin/python", "/usr/bin/python3"))
+            drop_in = preview.with_suffix(".service.d")
+            drop_in.mkdir()
+            example = ROOT / "packaging" / "simpleoffice-intercom-display.conf.example"
+            content = example.read_text()
+            self.assertIn("\nExecStart=\nExecStart=", content)
+            self.assertIn("--station-config /etc/simpleoffice-intercom/floor.toml", content)
+            self.assertIn("--station-display-key /etc/simpleoffice-intercom/floor-display.key", content)
+            self.assertNotIn("--station-display-key", preview.read_text())
+            (drop_in / "10-floor-display.conf").write_text(content.replace(
+                "/opt/simpleoffice-intercom/venv/bin/python", "/usr/bin/python3"))
             # A sandbox without /run/systemd can still check syntax in user scope.
             scope = [] if Path("/run/systemd").is_dir() else ["--user"]
             result = subprocess.run(["systemd-analyze", *scope, "verify", str(preview)],
@@ -668,3 +678,39 @@ class PrivateDisplayTest(unittest.TestCase):
                         process.terminate()
                     _, errors = process.communicate(timeout=10)
                 self.assertEqual(0, process.returncode, errors.decode())
+
+    def test_insecure_display_key_never_blocks_a_cold_ring(self):
+        import secrets
+
+        with tempfile.TemporaryDirectory() as work, socket.socket() as http, socket.socket() as ring:
+            root = Path(work)
+            http.bind(("127.0.0.1", 0))
+            ring.bind(("127.0.0.1", 0))
+            address, port = http.getsockname()
+            floor_port = ring.getsockname()[1]
+            endpoint, config, _ = floor_fixture(root, address, floor_port)
+            key = root / "display-key"
+            key.write_text(secrets.token_urlsafe(32), encoding="ascii")
+            key.chmod(0o644)
+            http.close()
+            ring.close()
+            command = [sys.executable, "-c", NO_OFFICE, "start", "--server-profile", "intercom",
+                       "--station-port", str(port), "--station-config", str(config),
+                       "--station-display-key", str(key)]
+            with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+                try:
+                    expect_console_status(self, address, port, process, b"Rufempf\xc3\xa4nger bereit.")
+                    request_ring(self, endpoint, address, floor_port)
+                    connection = HTTPConnection(address, port, timeout=2)
+                    try:
+                        connection.request("GET", "/etage")
+                        self.assertEqual(404, connection.getresponse().status)
+                    finally:
+                        connection.close()
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                    _, errors = process.communicate(timeout=10)
+                self.assertEqual(0, process.returncode, errors.decode())
+                self.assertIn(b"Etagenbild nicht freigeschaltet", errors)
+                self.assertNotIn(key.read_bytes(), errors)

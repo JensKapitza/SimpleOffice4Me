@@ -204,3 +204,23 @@ Die Bildübertragung wurde mit synthetischen JPEGs geprüft, nicht auf einem
 physischen Pi. Das Vorhandensein von `rpicam-still` muss am jeweiligen
 Debian-Image und Kameramodul geprüft werden. Der Kameraplan aus dem optionalen
 ONVIF-Teil ist unabhängig; dieser Pfad verwendet keine ONVIF-Netzwerkkamera.
+
+**Etagenbild beim Systemstart:** Die mitgelieferte systemd-Unit startet
+standardmäßig nur die Klingel. Wer die Anzeige beim Booten braucht, kann
+[`simpleoffice-intercom-display.conf.example`](../packaging/simpleoffice-intercom-display.conf.example)
+als `/etc/systemd/system/simpleoffice-intercom.service.d/10-floor-display.conf`
+übernehmen. Die separat erzeugte Schlüsseldatei
+`/etc/simpleoffice-intercom/floor-display.key` gehört dem Stationskonto
+`simpleoffice-intercom` und hat Modus `0600`. Nach lokalem Neuladen und
+Neustart des Dienstes ist nur diese Etagenansicht freigegeben. Ein
+fehlender oder zu weit lesbarer Schlüssel lässt die Klingel beim Start
+weiterlaufen, aber die Anzeige bleibt aus. Den Fehler meldet die Station
+ohne Schlüsselinhalt in ihrem Journal.
+
+**Physische CSI-Abnahme:** Image-Prüfsumme und laufenden Kernel festhalten.
+Am Stationskonto erst die Media-Geräte und `cam -l` prüfen, dann eine
+erkennbare Aufnahme mit der gewählten Kamera. Falls `cam -l` keinen Sensor
+meldet, zuerst CSI-Kabel, Treiber und Mediengraph prüfen, nicht an der
+Bildübertragung drehen. Erst danach beim Kaltstart die Etage klingeln
+lassen und das Bild am lokalen Bildschirm prüfen. Ein grüner Browser- oder
+Encoder-Test mit synthetischer Quelle ersetzt keine dieser drei Prüfungen.

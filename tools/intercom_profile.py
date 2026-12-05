@@ -187,14 +187,17 @@ def serve_station_profile(port, config=None, *, display_key=None):
     from waitress import create_server
 
     command = None if config is None else receiver_command(config)
+    display_socket = child_socket = display = None
     if display_key is not None:
         if command is None:
             raise ValueError("Etagenbild benötigt eine konfigurierte Etagenstation.")
-        read_display_key(display_key)
-        display_socket, child_socket = socket.socketpair()
-        display = (display_key, LocalDisplayChannel(display_socket).picture)
-    else:
-        display_socket = child_socket = display = None
+        try:
+            read_display_key(display_key)
+            display_socket, child_socket = socket.socketpair()
+        except (OSError, ValueError):
+            print("Etagenbild nicht freigeschaltet. Klingel bleibt aktiv.", file=sys.stderr, flush=True)
+        else:
+            display = (display_key, LocalDisplayChannel(display_socket).picture)
     ready = Event()
     worker = None
     receiver_ready = None if command is None else lambda: ready.is_set() and worker is not None and worker.poll() is None
