@@ -212,6 +212,9 @@ class LampGateway:
                     raise GatewayError("gateway request timed out")
                 if len(data) > max_body:
                     raise GatewayError("gateway response does not match the expected size")
+                # Bounded reads can return early at EOF without raising IncompleteRead.
+                if response.length not in (None, 0):
+                    raise GatewayError("gateway response ended before the declared size")
                 return data
         except ssl.SSLCertVerificationError:
             raise GatewayCertificateError("gateway TLS verification failed") from None

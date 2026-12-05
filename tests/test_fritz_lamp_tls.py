@@ -64,7 +64,7 @@ class TestLampTLS(unittest.TestCase):
             def reply(self, status, body):
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Length", str(len(body) + self.server.length_extra.get(self.command, 0)))
                 if status == 302:
                     self.send_header("Location", "/login")
                 self.end_headers()
@@ -108,6 +108,7 @@ class TestLampTLS(unittest.TestCase):
         )
         self.server.write_reply = b""
         self.server.slow_body = False
+        self.server.length_extra = {}
         self.server.get_reply = (200, json.dumps(BULB).encode())
         original = socket.create_connection
 
@@ -205,6 +206,27 @@ class TestLampTLS(unittest.TestCase):
             self.client().write_state(PATH, False, session=SID, may_dispatch=lambda: True)
         self.assertEqual([r[0] for r in self.server.requests], ["PUT"])
         self.dial.assert_called_once()
+
+    def test_truncated_json_reply_is_rejected(self):
+        self.server.length_extra["GET"] = 1
+        with self.assertRaises(GatewayError):
+            self.client().read_unit(PATH, session=SID, may_dispatch=lambda: True)
+        self.assertEqual(self.server.requests, [("GET", PATH, None)])
+        self.dial.assert_called_once()
+
+    def test_truncated_empty_write_reply_stays_unconfirmed_without_retry(self):
+        from app.fritz_lamp_attempts import LampAttempts, dispatch_lamp
+
+        self.server.length_extra["PUT"] = 1
+        gateway = self.client()
+        with tempfile.TemporaryDirectory() as root:
+            attempts = LampAttempts(Path(root) / "attempts.db")
+            kwargs = {"gateway": gateway, "session": SID, "may_dispatch": lambda: True}
+            self.assertEqual("unconfirmed", dispatch_lamp(attempts, 1, "truncated", UID, True, **kwargs))
+            self.assertEqual("unconfirmed", attempts.status(1, "truncated"))
+            self.assertEqual("unconfirmed", dispatch_lamp(attempts, 1, "truncated", UID, True, **kwargs))
+        self.assertEqual([("GET", PATH, None), ("PUT", PATH, {"interfaces": {"onOffInterface": {"active": True}}})],
+                         self.server.requests)
 
     def test_countdown_reads_only_selected_configuration_over_tls(self):
         unit = {**BULB, "timer": {"timerMode": "countdown", "countdown": {"mode": "turnOff", "time": 10}}}

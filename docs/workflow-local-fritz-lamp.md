@@ -20,7 +20,7 @@ Sie ändert weder die Regel noch den Lampenzustand. Bei einem
 Zertifikatsfehler prüfe den hinterlegten Namen und die Vertrauenskette;
 die Prüfung lässt sich nicht durch diese Aktion abschalten.
 
-Die Frist begrenzt den Start der Aktion, nicht die Leuchtdauer. Ein automatisches Ausschalten nach Dauer, eine föderierte Lampensteuerung und eine Bestätigung durch physische Zustandsmessung sind nicht Teil des Piloten. „Vom Gateway angenommen“ ist keine Bestätigung, dass die Lampe tatsächlich leuchtet. Bleibt die Antwort eines versendeten Schaltbefehls unklar, wird dieser nicht nochmals geschickt. Abgelaufene Ereignisse schalten nicht nachträglich. Die Kontaktintegration und ihre Anmeldedaten werden nicht verwendet.
+Die Frist begrenzt den Start der Aktion, nicht die Leuchtdauer. Ein automatisches Ausschalten nach Dauer, eine föderierte Lampensteuerung und eine Bestätigung durch physische Zustandsmessung sind nicht Teil des Piloten. „Vom Gateway angenommen“ ist keine Bestätigung, dass die Lampe tatsächlich leuchtet. Bleibt die Antwort eines versendeten Schaltbefehls unklar, wird dieser nicht nochmals geschickt. Bricht die HTTPS-Antwort vor der angegebenen Inhaltslänge ab, gilt auch eine scheinbar leere Schaltantwort als unbestätigt; eine unvollständige Leseantwort wird verworfen. Abgelaufene Ereignisse schalten nicht nachträglich. Die Kontaktintegration und ihre Anmeldedaten werden nicht verwendet.
 
 [FRITZ! Smart Home REST API](https://fritz.support/resources/SmarthomeRestApiFRITZOS85.html) · [FRITZ! Session-ID-Referenz](https://fritz.support/resources/HTTP_Session-ID_EN.pdf)
 
