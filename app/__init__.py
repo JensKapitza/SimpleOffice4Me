@@ -783,6 +783,12 @@ def format_datetime(value, format='%Y-%m-%d'):
     return value.strftime(format)
 
 
+@app.template_filter("calendar_is_date")
+def calendar_is_date(value):
+    from .calendar_event_dates import is_calendar_date
+    return is_calendar_date(value)
+
+
 @app.template_filter("calendar_input_datetime")
 def calendar_input_datetime(value):
     """Format an ISO instant for datetime-local without changing wall time."""
@@ -799,6 +805,8 @@ def calendar_display_datetime(value):
     if not value:
         return ""
     try:
+        if calendar_is_date(value):
+            return datetime.date.fromisoformat(value).strftime("%d.%m.%Y")
         parsed = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         suffix = parsed.strftime(" %Z") if parsed.tzname() else ""
         return parsed.strftime("%d.%m.%Y, %H:%M") + suffix

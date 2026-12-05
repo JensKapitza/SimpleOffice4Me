@@ -1,13 +1,17 @@
 """Authenticated browser-route coverage for LDIF and VTODO migration imports."""
 from __future__ import annotations
 
+import base64
 import io
 import tempfile
 import unittest
 from pathlib import Path
 
+from bs4 import BeautifulSoup
+
 from app import app, db as database
 from app.calendar_collections import CalendarCollections
+from app.calendar_store import CalendarStore
 from app.contact_store import ContactStore
 from app.todo_store import TodoStore
 
@@ -132,3 +136,65 @@ class GroupwareMigrationHttpTests(unittest.TestCase):
             "calendar_file": (io.BytesIO(VEVENT), "calendar.ics"),
         }, content_type="multipart/form-data")
         self.assertEqual(302, rejected.status_code)
+
+    def test_sogo_all_day_import_round_trips_through_export_and_web_edit(self):
+        root = app.config["DOCUMENT_ROOT"]
+        actor = "alice"
+        calendars = CalendarCollections(root)
+        calendar_id = calendars.create("SOGo migration", actor)["calendar_id"]
+        calendars.activate(actor, "synthetic-dav-password", actor)
+        token = base64.b64encode(b"alice:synthetic-dav-password").decode("ascii")
+        auth = {"Authorization": f"Basic {token}"}
+        store = CalendarStore(root)
+        events = (
+            ("birthday", "20270328", "20270329", "RRULE:FREQ=YEARLY;COUNT=4\r\nEXDATE;VALUE=DATE:20280328"),
+            ("workshop", "20271030", "20271101", "DTEND;VALUE=DATE:20271101"),
+            ("holiday", "20271222", "20271225", "DURATION:P3D"),
+        )
+        lines = ["BEGIN:VCALENDAR", "VERSION:2.0"]
+        for title, start, _end, extra in events:
+            lines += ["BEGIN:VEVENT", f"UID:{title}@test.invalid", f"SUMMARY:{title}",
+                      f"DTSTART;VALUE=DATE:{start}", extra, "END:VEVENT"]
+        payload = "\r\n".join([*lines, "END:VCALENDAR", ""]).encode("utf-8")
+        for _ in range(2):
+            imported = self.client.post("/documents/calendar/import", data={
+                "calendar_id": calendar_id, "calendar_file": (io.BytesIO(payload), "sogo.ics"),
+            }, content_type="multipart/form-data")
+            self.assertEqual(302, imported.status_code)
+        by_title = {row["title"]: row for row in store.events(actor, calendar_id)}
+        self.assertEqual(3, len(by_title))
+        page = self.client.get("/documents/calendar?month=2027-03")
+        self.assertEqual(200, page.status_code)
+        dom = BeautifulSoup(page.data, "html.parser")
+        export = self.client.get("/documents/calendar/export.ics")
+        self.assertEqual(200, export.status_code)
+        iso_date = lambda v: f"{v[:4]}-{v[4:6]}-{v[6:]}"
+        for title, begin, end, _extra in events:
+            with self.subTest(title=title):
+                stored = by_title[title]
+                self.assertEqual(iso_date(begin), stored["start"])
+                self.assertEqual(iso_date(end), stored["end"])
+                self.assertIn(f"DTSTART;VALUE=DATE:{begin}", export.text)
+                self.assertIn(f"DTEND;VALUE=DATE:{end}", export.text)
+                edit_url = f'/documents/calendar/{stored["event_id"]}'
+                form = dom.select_one(f'form[action="{edit_url}"]')
+                self.assertIsNotNone(form)
+                start_input = form.select_one('[name="start"]')
+                end_input = form.select_one('[name="end"]')
+                self.assertEqual("date", start_input["type"])
+                self.assertEqual("date", end_input["type"])
+                changed = self.client.post(edit_url, data={
+                    "title": f"Edited {title}", "reason": stored["reason"], "start": start_input["value"],
+                    "end": end_input["value"], "calendar_id": calendar_id,
+                })
+                self.assertEqual(302, changed.status_code)
+                resource = f'/caldav/calendars/alice/{calendar_id}/{stored["event_id"]}.ics'
+                dav = self.client.get(resource, headers=auth)
+                self.assertEqual(200, dav.status_code)
+                self.assertIn(f"SUMMARY:Edited {title}", dav.text)
+                self.assertIn(f"UID:{title}@test.invalid", dav.text)
+                self.assertIn(f"DTSTART;VALUE=DATE:{begin}", dav.text)
+                self.assertIn(f"DTEND;VALUE=DATE:{end}", dav.text)
+                if title == "birthday":
+                    self.assertIn("RRULE:FREQ=YEARLY;COUNT=4", dav.text)
+                    self.assertIn("EXDATE;VALUE=DATE:20280328", dav.text)

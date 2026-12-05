@@ -41,6 +41,22 @@ xCustomAttribute: custom
 
 
 class MigrationImportsTest(unittest.TestCase):
+    def test_all_day_duration_validation_leaves_calendar_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            collections = CalendarCollections(directory)
+            calendar_id = collections.create("DATE events", "alice")["calendar_id"]
+            store = CalendarStore(directory)
+            base = ICS.replace("DTSTART:20270103T100000Z", "DTSTART;VALUE=DATE:20270103")
+            end = "DTEND:20270103T110000Z"
+            for bad in (end, "DTEND;VALUE=DATE:20270103", "DTEND;VALUE=DATE:20270102",
+                        "DURATION:PT24H", "DURATION:P0D", "DURATION:P999999999W",
+                        "DURATION:P1D\nDTEND;VALUE=DATE:20270104"):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    store.import_ics(base.replace(end, bad), "alice", calendar_id)
+                self.assertEqual([], store.events("alice", calendar_id))
+            store.import_ics(base.replace(end, "DURATION:P1W"), "alice", calendar_id)
+            self.assertEqual("2027-01-10", store.events("alice", calendar_id)[0]["end"])
+
     def test_calendar_uid_is_scoped_and_sync_journal_updated(self):
         with tempfile.TemporaryDirectory() as directory:
             collections = CalendarCollections(directory)

@@ -183,8 +183,9 @@ def validate_recurrence(recurrence: dict[str, Any], start: str) -> dict[str, Any
     def normalize(values: Iterable[Any], label: str) -> list[str]:
         result: list[str] = []
         for value in values:
-            parsed = _datetime(str(value), tzid)
-            key = _utc(parsed, tzid or "UTC").isoformat(timespec="minutes")
+            raw = str(value).strip()
+            parsed = _datetime(raw, tzid)
+            key = parsed.date().isoformat() if len(start) == len(raw) == 10 else _utc(parsed, tzid or "UTC").isoformat(timespec="minutes")
             if key not in result:
                 result.append(key)
         if len(result) > 500:

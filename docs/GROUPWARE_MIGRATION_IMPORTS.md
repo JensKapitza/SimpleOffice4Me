@@ -15,6 +15,11 @@ same previously imported UID are intentional. The DAV sync journal is updated
 using the existing collection mechanism. Invitations are not sent. Existing
 programmatic callers without an explicit target retain their previous behavior.
 
+All-day VEVENTs retain their calendar dates on import, edit and export, without
+becoming midnight appointments. A DATE event without an end or duration is one
+day; explicit end dates are exclusive, and day/week durations are respected.
+See [RFC 5545 §3.6.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.6.1).
+
 The preview is a compatibility hint, not a simulation of every import operation.
 The existing 1 MiB / 200-series / 1000-component limits remain in place. Tasks,
 custom VTIMEZONE definitions and complex recurrence data need separate validation.

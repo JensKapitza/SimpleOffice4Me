@@ -20,6 +20,7 @@ from .revision_history import RevisionHistory
 from .file_lock import exclusive_file_lock
 from .recurrence import RecurrenceError, expand_event, recurrence_key, validate_recurrence
 from .calendar_alarms import MAX_OFFSET_SECONDS, alarm_instances, normalize_alarms, serialize_alarm
+from .calendar_event_dates import all_day_end, ical_temporal, ical_temporal_list, is_calendar_date
 from .calendar_metadata import metadata_lines, normalize_metadata
 from .calendar_description import description_fields
 
@@ -62,11 +63,11 @@ class CalendarStore:
         for event in self.events(actor, calendar_id):
             if event.get("status") in {"cancelled", "deleted", "moved"}:
                 continue
-            start = self._ics_datetime(event["start"])
-            end = self._ics_datetime(event.get("end") or event["start"])
+            start = ical_temporal("DTSTART", event["start"], self._ics_datetime)
+            end = ical_temporal("DTEND", event.get("end") or event["start"], self._ics_datetime)
             uid = event.get("source_uid") or f'{event["event_id"]}@simpleoffice.local'
             stamp = self._ics_dtstamp(event.get("updated_at") or event.get("created_at") or event["start"])
-            lines.extend(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{stamp}", f"SEQUENCE:{int(event.get('sequence', 0))}", f"DTSTART:{start}", f"DTEND:{end}", f"SUMMARY:{self._ics_escape(event['title'])}", f"DESCRIPTION:{self._ics_escape(event.get('reason', ''))}"])
+            lines.extend(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{stamp}", f"SEQUENCE:{int(event.get('sequence', 0))}", start, end, f"SUMMARY:{self._ics_escape(event['title'])}", f"DESCRIPTION:{self._ics_escape(event.get('reason', ''))}"])
             if event.get("description_html"):
                 lines.append(f"X-ALT-DESC;FMTTYPE=text/html:{self._ics_escape(event['description_html'])}")
             tags = [tag["name"] for tag in event.get("tags", []) if tag.get("name")]
@@ -86,22 +87,20 @@ class CalendarStore:
             recurrence = event.get("recurrence", {})
             if recurrence.get("rrule"):
                 lines.append(f"RRULE:{recurrence['rrule']}")
-            if recurrence.get("rdates"):
-                lines.append("RDATE:" + ",".join(self._ics_datetime(value) for value in recurrence["rdates"]))
-            if recurrence.get("exdates"):
-                lines.append("EXDATE:" + ",".join(self._ics_datetime(value) for value in recurrence["exdates"]))
+            lines.extend(ical_temporal_list("RDATE", recurrence.get("rdates", []), self._ics_datetime))
+            lines.extend(ical_temporal_list("EXDATE", recurrence.get("exdates", []), self._ics_datetime))
             for alarm in event.get("alarms", []):
                 lines.extend(serialize_alarm(alarm))
             lines.append("END:VEVENT")
             for override in event.get("recurrence_overrides", []):
                 override_stamp = self._ics_dtstamp(override.get("updated_at") or event.get("updated_at") or event.get("created_at") or event["start"])
-                lines.extend(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{override_stamp}", f"SEQUENCE:{int(event.get('sequence', 0))}", f"RECURRENCE-ID:{self._ics_datetime(override['recurrence_id'])}"])
+                lines.extend(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{override_stamp}", f"SEQUENCE:{int(event.get('sequence', 0))}", ical_temporal("RECURRENCE-ID", override["recurrence_id"], self._ics_datetime)])
                 if override.get("status") == "cancelled":
                     lines.append("STATUS:CANCELLED")
                 else:
                     override_start = override.get("start") or override["recurrence_id"]
                     override_end = override.get("end") or override_start
-                    lines.extend([f"DTSTART:{self._ics_datetime(override_start)}", f"DTEND:{self._ics_datetime(override_end)}", f"SUMMARY:{self._ics_escape(override.get('title') or event['title'])}", f"DESCRIPTION:{self._ics_escape(override.get('reason') or event.get('reason', ''))}"])
+                    lines.extend([ical_temporal("DTSTART", override_start, self._ics_datetime), ical_temporal("DTEND", override_end, self._ics_datetime), f"SUMMARY:{self._ics_escape(override.get('title') or event['title'])}", f"DESCRIPTION:{self._ics_escape(override.get('reason') or event.get('reason', ''))}"])
                 lines.append("END:VEVENT")
         return "\r\n".join([*lines, "END:VCALENDAR", ""])
 
@@ -901,6 +900,8 @@ class CalendarStore:
             raise ValueError("calendar project id exceeds 128 characters")
         description = description_fields(reason, str(metadata_values.get("description_html", "")), str(metadata_values.get("description_format", "")), existing)
         appointment = CalendarStore._appointment_metadata(metadata, existing)
+        if is_calendar_date(start.strip()):
+            end = all_day_end(start.strip(), end.strip())
         values = {"title": title.strip(), **description, "start": start.strip(), "end": end.strip(), "contact_id": contact_id.strip() or None, "project_id": project_id, "visibility": visibility, "public_notice": public_notice.strip(), "tags": valid_tags, **normalize_metadata(metadata, existing), **appointment}
         changes = list(existing.get("changes", [])) if existing else []
         for field, new_value in values.items():
