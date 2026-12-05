@@ -113,7 +113,7 @@ jobs:
       - name: Check assembly safety, MBR metadata and both real filesystems
         run: |
           cd hardware/mini-station
-          python3 -m unittest -v test_assemble_armel_sd
+          python3 -m unittest -v test_assemble_armel_sd test_prepare_zero_seed
           bash check_armel_sd_layout.sh
           bash test_install_armel_overlay.sh
   legacy-sd-candidate:

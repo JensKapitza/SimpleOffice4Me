@@ -517,3 +517,23 @@ wie die RAM-Prüfung. Bei einem Startabbruch protokolliert der Test
 zusätzlich die Position des emulierten Prozessors. Gerätebaum und
 Startargumente auf SD bleiben unverändert.
 GPU-Startfirmware, echtes USB/WLAN und Kamera werden dadurch nicht geprüft.
+
+### Optionaler schlüsselbasierter Testzugang für den ursprünglichen Zero
+
+Der lokale Helfer erzeugt ein NoCloud-Seed mit **genau einem öffentlichen
+Ed25519-Schlüssel**. Er verändert die SD-Datei nicht und verbindet nichts.
+Nur wenn du diesen Administrationszugang bewusst möchtest:
+
+```bash
+python3 hardware/mini-station/prepare_zero_seed.py ./zero-seed \
+  --user so4me-test --public-key "$HOME/.ssh/id_ed25519.pub" --enable-ssh
+```
+
+Der frische Ordner enthält `user-data` und `meta-data` für ein separat
+bereitgestelltes NoCloud-Volume namens `CIDATA`. Dies erlaubt einen
+Administrations-Login ohne Passwort; SSH-Tunnel und Weiterleitungen werden
+nicht erlaubt. Verwende den Test nur in einem abgegrenzten lokalen Netz,
+ohne Router-Portweiterleitung. Der private SSH-Schlüssel bleibt am PC.
+Das Seed speichert kein WLAN-Passwort, aktiviert Cockpit nicht und ersetzt
+keine Netzwerkeinrichtung. Den Seed-Zugang auf dem echten Zero mit USB und
+Netzwerk noch prüfen.
