@@ -641,19 +641,20 @@ class PrivateDisplayTest(unittest.TestCase):
 
                     chromium = os.environ.get("SO4ME_INTERCOM_TEST_CHROMIUM")
                     if chromium:
-                        from playwright.sync_api import sync_playwright
+                        from playwright.sync_api import expect, sync_playwright
                         with sync_playwright() as pw:
                             browser = pw.chromium.launch(executable_path=None if chromium == "playwright" else chromium)
                             context = browser.new_context(http_credentials={"username": "etage", "password": secret})
                             page = context.new_page()
                             try:
                                 page.goto(f"http://{address}:{port}/etage", timeout=7000)
-                                loaded = "document.querySelector('#frame').naturalWidth === 160"
-                                page.wait_for_function(loaded, timeout=7000)
+                                frame = page.locator("#frame")
+                                # Match the DOM property without string evaluation under the station's CSP.
+                                expect(frame).to_have_js_property("naturalWidth", 160, timeout=7000)
                                 context.set_offline(True)
                                 page.locator("#frame").wait_for(state="hidden", timeout=5000)
                                 context.set_offline(False)
-                                page.wait_for_function(loaded, timeout=7000)
+                                expect(frame).to_have_js_property("naturalWidth", 160, timeout=7000)
                                 press(2)
                                 page.locator("#frame").wait_for(state="hidden", timeout=5000)
                             finally:
