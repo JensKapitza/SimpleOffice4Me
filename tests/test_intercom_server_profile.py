@@ -20,6 +20,11 @@ from zipfile import ZipFile
 from tools import intercom_profile, launcher
 
 ROOT = Path(__file__).resolve().parents[1]
+FLOOR_RUNTIME_FILES = frozenset({
+    "alsa_chime.py", "device_event_codec.py", "floor_access.py", "floor_display_pipe.py",
+    "ring_ledger.py", "ring_snapshot.py", "run_station.py", "standalone_chime.py",
+    "station_config_file.py", "station_receiver.py",
+})
 NO_OFFICE = """
 import sys
 from tools import launcher
@@ -33,6 +38,12 @@ launcher.main()
 
 
 class ProfileSelectionTest(unittest.TestCase):
+    def test_floor_receiver_source_manifest_is_explicit(self):
+        prefix = "include examples/intercom/"
+        manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
+        directives = {line.removeprefix(prefix) for line in manifest.splitlines() if line.startswith(prefix)}
+        self.assertEqual(FLOOR_RUNTIME_FILES, directives)
+
     def test_existing_start_still_selects_the_full_server(self):
         with patch.object(sys, "argv", ["launcher", "start"]), patch.object(launcher, "start") as full:
             launcher.main()
@@ -268,14 +279,10 @@ with profile.local_receiver(profile.receiver_command(sys.argv[1])) as worker:
     @unittest.skipUnless(os.environ.get("SO4ME_INTERCOM_TEST_WHEEL"), "no built wheel supplied")
     def test_installed_wheel_starts_receiver_outside_checkout_without_test_files(self):
         wheel = Path(os.environ["SO4ME_INTERCOM_TEST_WHEEL"]).resolve()
-        expected = {
-            "alsa_chime.py", "device_event_codec.py", "floor_access.py", "ring_ledger.py",
-            "run_station.py", "standalone_chime.py", "station_config_file.py", "station_receiver.py",
-        }
         prefix = "tools/_intercom_runtime/"
         with ZipFile(wheel) as archive:
             runtime_files = {name.removeprefix(prefix) for name in archive.namelist() if name.startswith(prefix)}
-            self.assertEqual(expected, runtime_files)
+            self.assertEqual(FLOOR_RUNTIME_FILES, runtime_files)
             for name in runtime_files:
                 self.assertEqual((ROOT / "examples" / "intercom" / name).read_bytes(), archive.read(prefix + name))
         with tempfile.TemporaryDirectory() as work:
@@ -290,6 +297,12 @@ from tools import intercom_profile as profile
 command = profile.receiver_command(sys.argv[1])
 expected = Path(sys.argv[2]) / "tools" / "_intercom_runtime" / "run_station.py"
 assert Path(command[2]) == expected
+# Import both display modules from the installed receiver, not the checkout.
+sys.path.insert(0, str(expected.parent))
+import floor_display_pipe
+import ring_snapshot
+assert Path(floor_display_pipe.__file__).resolve() == expected.with_name("floor_display_pipe.py").resolve()
+assert Path(ring_snapshot.__file__).resolve() == expected.with_name("ring_snapshot.py").resolve()
 with profile.local_receiver(command):
     assert input() == "stop"
 """
