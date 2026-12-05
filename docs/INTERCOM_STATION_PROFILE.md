@@ -169,3 +169,38 @@ Leseschlüssel einer Etage. ONVIF-Kameras bleiben optional.
    begrenzte Klingel-Ereignisfreigabe prüfen, inklusive Widerruf, Ablauf,
    Wiederholung und getrennter Etagen. Mesh-Hardwaretest separat mit
    vorhandenen Etagenstationen, nicht als Ersatz für die App-Tests.
+
+### Optionales Standbild auf dem lokalen Etagen-Display
+
+Im privaten TOML der gekoppelten Tür und der zugehörigen Etage denselben
+zusätzlichen `snapshot-port` (z. B. 9444) eintragen. Der Bildport muss vom
+Rufport verschieden sein. Kein zusätzlicher oder abweichender Zielhost.
+Die Tür nutzt die lokal installierte CSI-Kamera mit `/usr/bin/rpicam-still`
+und nimmt ein Bild erst auf, wenn ein neuer Ruf bestätigt ist. Kameraausfall,
+fehlende Bibliothek, alter Ruf oder belegter Bildport lassen den Klingelruf
+unverändert. Kein Dauerstream und keine Aufzeichnung.
+
+Für das lokale Etagen-Display den folgenden Schlüssel einmal **als Benutzer
+der Station** in einem privaten Verzeichnis erzeugen und nur dem zuständigen
+Etagen-Display geben. Nicht den SimpleOffice-Adminzugang wiederverwenden.
+Bestehende Datei wird nicht überschrieben:
+
+```sh
+(umask 077; set -C; python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > ./etagenbild.key)
+python3 -m tools.launcher start --server-profile intercom \
+  --station-config /pfad/zur/etage.toml --station-display-key /pfad/zu/etagenbild.key
+```
+
+Am Monitor der Etage `http://127.0.0.1:8080/etage` öffnen und für den
+Benutzer **etage** den Inhalt dieser Schlüsseldatei als Passwort verwenden.
+Die Seite ist nur lokal; nicht über einen Reverse Proxy freigeben. Andere
+Etagen und die normale Admin-Rolle erhalten darüber keinen Zugriff. Ein
+Betriebssystemadministrator des Displays ist keine getrennte Sicherheitsgrenze.
+Eine frische Anfrage zeigt das Bild nur während des aktiven Rufs, höchstens
+fünf Minuten. Ein neuer Ruf, Verbindungsabbruch oder Wechsel in den Hintergrund
+blendet es aus. Fotos landen nicht auf Platte, auch nicht im Rufprotokoll.
+
+Die Bildübertragung wurde mit synthetischen JPEGs geprüft, nicht auf einem
+physischen Pi. Das Vorhandensein von `rpicam-still` muss am jeweiligen
+Debian-Image und Kameramodul geprüft werden. Der Kameraplan aus dem optionalen
+ONVIF-Teil ist unabhängig; dieser Pfad verwendet keine ONVIF-Netzwerkkamera.

@@ -1,5 +1,6 @@
 """One standalone ring from a manually enrolled door, with a durable outbox."""
 from argparse import ArgumentParser, Namespace
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import hashlib
 import hmac
@@ -11,7 +12,7 @@ import socket
 import sqlite3
 import ssl
 import sys
-from threading import Event
+from threading import Event, Lock
 import time
 
 from device_event_codec import DeviceOutbox, MAX_FRAME, NEW_OUTBOX, decode_press, encode_press, encode_reconcile
@@ -141,7 +142,48 @@ def reconcile_pending(args, conn, deadline):
             acknowledge(conn, pending, reply, reconcile=True)
 
 
-def operate(args, db, *, physical=False):
+class DoorSnapshotWorker:
+    """One best-effort still after a fresh, durably acknowledged local ring."""
+
+    def __init__(self, args):
+        self._args = args
+        self._lock = Lock()
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="door-still")
+        self._pending = None
+        self._closed = False
+
+    def submit(self, event):
+        with self._lock:
+            if self._closed or (self._pending is not None and not self._pending.done()):
+                return
+            self._pending = self._pool.submit(self._deliver, event, time.monotonic())
+
+    def _deliver(self, event, started):
+        from csi_snapshot import capture_snapshot
+        from ring_snapshot import send_snapshot
+
+        # No retry, queue, upload to a fallback host, or read of a previous image.
+        args = self._args
+        try:
+            if time.monotonic() - started > 1:
+                return
+            image = capture_snapshot()
+            if time.monotonic() - started <= 5 and send_snapshot(
+                (args.host, args.snapshot_port), client_context(args),
+                args.server_name, args.floor_fingerprint, event, image,
+            ):
+                return
+        except (OSError, ValueError):
+            pass
+        print("Klingelruf bestätigt; Standbild nicht übertragen.", file=sys.stderr, flush=True)
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+        self._pool.shutdown(wait=True, cancel_futures=True)
+
+
+def operate(args, db, *, physical=False, snapshot=None):
     stage = "local"
     deadline = time.monotonic() + 4 if physical else None
     try:
@@ -168,8 +210,10 @@ def operate(args, db, *, physical=False):
                 stage = "pending"
                 reply = exchange(args, frame, deadline)
                 with conn:
-                    acknowledge(conn, frame, reply)
+                    event = acknowledge(conn, frame, reply)
                 print("Ruf bestätigt.", flush=True)
+                if args.command == "ring" and snapshot is not None:
+                    snapshot(event)
         return 0
     except (OSError, sqlite3.Error, ValueError):
         message = "Aktion nicht ausgeführt. Lokalen Ausgang und Kopplung prüfen."
@@ -181,7 +225,7 @@ def operate(args, db, *, physical=False):
         return 1
 
 
-def watch_enrolled(args, db):
+def watch_enrolled(args, db, snapshot=None):
     status_args = Namespace(**{**vars(args), "command": "status"})
     with closing(open_outbox(db, "status")) as conn:
         state = prepare(status_args, conn)
@@ -194,7 +238,8 @@ def watch_enrolled(args, db):
     stopped = Event()
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     try:
-        watch(args.gpio_chip, args.gpio_line, lambda: operate(ring_args, db, physical=True), stopped)
+        watch(args.gpio_chip, args.gpio_line,
+              lambda: operate(ring_args, db, physical=True, snapshot=snapshot), stopped)
     except KeyboardInterrupt:
         pass
     return 0
@@ -206,17 +251,22 @@ def main():
     parser.add_argument("command", choices=actions)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--snapshot-port", type=int, help="optionaler separater Bildport derselben Etage")
     parser.add_argument("--gpio-chip")
     parser.add_argument("--gpio-line", type=int)
     required = ("ca", "cert", "key", "state-dir", "server-name", "floor-fingerprint", "input")
     for name in required:
         parser.add_argument("--" + name, required=True)
     args = config_args(parser, {**dict.fromkeys((*required, "host", "gpio-chip"), str),
-                                "port": int, "gpio-line": int}, actions=actions)
+                                "port": int, "gpio-line": int, "snapshot-port": int}, actions=actions)
     try:
         if not re.fullmatch(r"[a-f0-9]{64}", args.floor_fingerprint):
             raise ValueError("invalid paired floor certificate fingerprint")
         local_endpoint(args.host, args.port)
+        if args.snapshot_port is not None:
+            local_endpoint(args.host, args.snapshot_port)
+            if args.snapshot_port == args.port:
+                raise ValueError("ring and snapshot ports must be different")
         encode_press(1, args.input)
         db = outbox_path(args.state_dir)
         if args.command == "watch" or args.gpio_chip is not None or args.gpio_line is not None:
@@ -227,9 +277,15 @@ def main():
         if args.command == "check-config":
             print("Lokale Dateien und Einstellungen lesbar. Keine Verbindung geprüft, nichts gesendet.")
             return 0
-        if args.command == "watch":
-            return watch_enrolled(args, db)
-        return operate(args, db)
+        worker = DoorSnapshotWorker(args) if args.snapshot_port and args.command in ("watch", "ring") else None
+        submit = None if worker is None else worker.submit
+        try:
+            if args.command == "watch":
+                return watch_enrolled(args, db, submit)
+            return operate(args, db, snapshot=submit)
+        finally:
+            if worker is not None:
+                worker.close()
     except (OSError, sqlite3.Error, ValueError):
         message = ("GPIO nicht gestartet oder beendet. libgpiod 2, GPIO-Zugriff und Kopplung prüfen."
                    if args.command == "watch" else "Aktion nicht ausgeführt. Lokalen Ausgang und Kopplung prüfen.")

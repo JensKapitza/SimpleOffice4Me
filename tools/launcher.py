@@ -439,6 +439,7 @@ def main() -> None:
     parser.add_argument("--server-profile", choices=("office", "intercom"), default="office")
     parser.add_argument("--station-port", type=int)
     parser.add_argument("--station-config", metavar="DATEI")
+    parser.add_argument("--station-display-key", metavar="DATEI")
     args = parser.parse_args()
     if args.server_profile == "intercom":
         if args.command != "start":
@@ -446,13 +447,14 @@ def main() -> None:
         from tools.intercom_profile import DEFAULT_PORT, serve_station_profile
         port = DEFAULT_PORT if args.station_port is None else args.station_port
         try:
-            serve_station_profile(port, args.station_config)
+            display = {} if args.station_display_key is None else {"display_key": args.station_display_key}
+            serve_station_profile(port, args.station_config, **display)
         except (OSError, RuntimeError, ValueError):
             print("Klingelprofil konnte nicht starten. Port und lokale Stationskonfiguration prüfen.", file=sys.stderr)
             raise SystemExit(78) from None
         return
-    if args.station_port is not None or args.station_config is not None:
-        parser.error("--station-port und --station-config gelten nur für das Profil Klingelstation.")
+    if any(value is not None for value in (args.station_port, args.station_config, args.station_display_key)):
+        parser.error("--station-port, --station-config und --station-display-key gelten nur für das Profil Klingelstation.")
     if args.command in {"start", "restart", "setup"}:
         from simpleoffice_runtime_support import require_supported_runtime
         try:

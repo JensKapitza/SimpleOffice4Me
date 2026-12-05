@@ -2,6 +2,8 @@
 include examples/intercom/alsa_chime.py
 include examples/intercom/device_event_codec.py
 include examples/intercom/floor_access.py
+include examples/intercom/floor_display_pipe.py
+include examples/intercom/ring_snapshot.py
 include examples/intercom/ring_ledger.py
 include examples/intercom/run_station.py
 include examples/intercom/standalone_chime.py

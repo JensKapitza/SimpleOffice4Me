@@ -6,6 +6,7 @@ on:
       - 'examples/intercom/**'
       - 'packaging/Dockerfile.intercom-arm-smoke'
       - 'tools/intercom_profile.py'
+      - 'tools/intercom_display.py'
       - 'tools/launcher.py'
       - 'tests/test_intercom_server_profile.py'
       - 'setup.py'

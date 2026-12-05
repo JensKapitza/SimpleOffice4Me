@@ -96,6 +96,20 @@ class RingLedger:
             "FROM device_receipts WHERE device = ?", (device,),
         ).fetchone()
 
+    def active_event_time(self, binding: ButtonBinding, event: str, now: int, lifetime: int) -> int | None:
+        """Read the newest receipt only; never create one from a media request."""
+        if binding.enabled:
+            with self._connect() as conn:
+                row = self._last_receipt(conn, binding.device)
+            if row and (
+                event, binding.scope.installation, binding.scope.floor, binding.revision, binding.local_input
+            ) == (row[1], *row[2:5], row[6]) and row[5] <= now < row[5] + lifetime:
+                return row[5]
+        return None
+
+    def active_event(self, binding: ButtonBinding, event: str, now: int, lifetime: int) -> bool:
+        return self.active_event_time(binding, event, now, lifetime) is not None
+
     def reconcile_after_disconnect(
         self, binding: ButtonBinding, authenticated_device: str, counter: int,
     ) -> Reconciliation | None:

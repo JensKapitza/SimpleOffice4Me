@@ -1,5 +1,6 @@
 """Start one standalone floor receiver for a manually enrolled door."""
 from argparse import ArgumentParser
+from contextlib import contextmanager
 from errno import EADDRNOTAVAIL
 from ipaddress import IPv4Address, IPv4Network
 import os
@@ -10,12 +11,13 @@ import socket
 import sqlite3
 import ssl
 import sys
-from threading import Event
+from threading import Event, Thread
 import time
 
 from alsa_chime import AlsaChime
 from device_event_codec import encode_press
 from floor_access import ButtonBinding, Scope
+from floor_display_pipe import private_display_pipe
 from ring_ledger import RingLedger
 from station_config_file import config_args
 from station_receiver import StationReceiver, valid_fingerprint
@@ -104,10 +106,54 @@ def report_audio(available):
     print(message, file=sys.stderr, flush=True)
 
 
+@contextmanager
+def optional_snapshot_receiver(address, port, context, ledger, binding, door_pin):
+    """The media socket cannot delay or disable the already bound ring socket."""
+    if port is None:
+        yield None
+        return
+    from ring_snapshot import RingSnapshotReceiver
+
+    try:
+        # Keep the optional decoder out of the default ring-only install.
+        from PIL import Image
+        if not hasattr(Image, "open"):
+            raise ImportError("missing image decoder")
+        listener = open_listener(address, port)
+    except (ImportError, OSError):
+        print("Standbildempfang nicht verfügbar. Klingel bleibt aktiv.", file=sys.stderr, flush=True)
+        yield None
+        return
+    receiver = RingSnapshotReceiver(ledger, binding, door_pin)
+    stopped = Event()
+    def receive():
+        try:
+            serve(listener, context, receiver, stopped.is_set)
+        except OSError:
+            if not stopped.is_set():
+                print("Standbildempfang beendet. Klingel bleibt aktiv.", file=sys.stderr, flush=True)
+    with listener:
+        worker = Thread(target=receive, name="floor-still", daemon=True)
+        worker.start()
+        try:
+            yield receiver
+        finally:
+            stopped.set()
+            worker.join(timeout=5)
+            receiver.clear()
+
+
+def _display_fd():
+    value = os.environ.pop("SIMPLEOFFICE_INTERCOM_DISPLAY_FD", "")
+    return int(value) if re.fullmatch(r"[1-9][0-9]{0,5}", value) and int(value) > 2 else None
+
+
 def main():
+    display_fd = _display_fd()
     parser = ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--snapshot-port", type=int, help="optionaler separater Bildport")
     required = ("ca", "cert", "key", "state-dir", "installation", "floor", "door", "door-fingerprint", "input")
     for name in required:
         parser.add_argument("--" + name, required=True)
@@ -116,7 +162,7 @@ def main():
     parser.add_argument("--without-audio", action="store_true", help="network diagnostic only")
     parser.add_argument("--check-config", action="store_true", help="check local files without starting the station")
     args = config_args(parser, {**dict.fromkeys((*required, "bind", "pcm", "wav"), str),
-                                "port": int, "without-audio": bool}, flags=("--check-config",))
+                                "port": int, "snapshot-port": int, "without-audio": bool}, flags=("--check-config",))
     if (args.without_audio and (args.pcm or args.wav)) or (not args.without_audio and not (args.pcm and args.wav)):
         parser.error("choose --pcm and --wav, or explicitly select --without-audio")
     state = Path(args.state_dir).absolute()
@@ -136,6 +182,10 @@ def main():
         if not valid_fingerprint(args.door_fingerprint):
             raise ValueError("invalid station pairing")
         local_endpoint(args.bind, args.port)
+        if args.snapshot_port is not None:
+            local_endpoint(args.bind, args.snapshot_port)
+            if args.snapshot_port == args.port:
+                raise ValueError("ring and snapshot ports must be different")
         encode_press(1, args.input)  # Same input constraints as the wire codec.
         context = server_context(args.ca, args.cert, args.key)
         audio = None if args.without_audio else AlsaChime(args.pcm, args.wav, report=report_audio)
@@ -150,11 +200,15 @@ def main():
         with listener:
             if stopped.is_set():
                 return 0
-            chime = StandaloneChime(RingLedger(state / "ring-ledger.sqlite3"), audio)
+            ledger = RingLedger(state / "ring-ledger.sqlite3")
+            chime = StandaloneChime(ledger, audio)
             try:
                 receiver = StationReceiver(scope, [(args.door_fingerprint, binding)], chime)
                 print("Station bereit.", flush=True)
-                serve(listener, context, receiver, stopped.is_set)
+                with optional_snapshot_receiver(
+                    args.bind, args.snapshot_port, context, ledger, binding, args.door_fingerprint,
+                ) as images, private_display_pipe(display_fd, images, scope):
+                    serve(listener, context, receiver, stopped.is_set)
             finally:
                 chime.close()
     except KeyboardInterrupt:

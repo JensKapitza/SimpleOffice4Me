@@ -32,7 +32,7 @@ RUNTIME_DEPENDENCIES = [
 
 
 _FLOOR_RECEIVER_SOURCES = (
-    "alsa_chime.py", "device_event_codec.py", "floor_access.py", "ring_ledger.py",
+    "alsa_chime.py", "device_event_codec.py", "floor_access.py", "floor_display_pipe.py", "ring_snapshot.py", "ring_ledger.py",
     "run_station.py", "standalone_chime.py", "station_config_file.py", "station_receiver.py",
 )
 

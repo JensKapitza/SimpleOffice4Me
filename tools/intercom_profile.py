@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 import select
 import signal
+import socket
 import subprocess
 import sys
 from threading import Event, Thread
 
 from simpleoffice_runtime_support import require_supported_runtime
+from tools.intercom_display import LocalDisplayChannel, read_display_key, register_display
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
@@ -22,7 +24,7 @@ _HOME = """<!doctype html>
 <body><main><h1>Klingelstation</h1>
 <p>SimpleOffice4Me läuft im Profil Klingelstation. Office-Module sind hier nicht geladen.</p>
 <p>{receiver_status}</p>
-<p><a href="/">Status neu laden</a></p>
+<p><a href="/">Status neu laden</a>{display_link}</p>
 <p>Vorschau: Diese Seite steuert noch keine Klingel, Kamera oder Kopplung.</p>
 </main></body></html>"""
 
@@ -33,7 +35,7 @@ def station_port(port):
     return port
 
 
-def create_app(port, receiver_ready=None):
+def create_app(port, receiver_ready=None, *, display=None):
     """Assemble only the neutral start view; never import the full Office app."""
     port = station_port(port)
     from flask import Flask, Response, abort, request
@@ -51,6 +53,9 @@ def create_app(port, receiver_ready=None):
     def limit_browser_access(response):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        if display is not None and request.path.startswith("/etage"):
+            response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+            response.headers["Content-Security-Policy"] += "; script-src 'self'; style-src 'self'; img-src blob:; connect-src 'self'"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
@@ -61,7 +66,11 @@ def create_app(port, receiver_ready=None):
         if receiver_ready is not None:
             status = ("Rufempfänger bereit. Kamera und Ton sind damit nicht geprüft."
                       if receiver_ready() else "Rufempfänger wird gestartet oder wartet auf die lokale Adresse.")
-        return Response(_HOME.format(receiver_status=status), mimetype="text/html")
+        link = ' <a href="/etage">Etagenbild öffnen</a>' if display is not None else ""
+        return Response(_HOME.format(receiver_status=status, display_link=link), mimetype="text/html")
+
+    if display is not None:
+        register_display(app, *display)
 
     return app
 
@@ -79,16 +88,21 @@ def receiver_command(config):
 
 
 @contextmanager
-def local_receiver(command, *, capture_status=False):
+def local_receiver(command, *, capture_status=False, display_fd=None):
     if command is None:
         yield
         return
+    env = os.environ.copy()
+    env.pop("SIMPLEOFFICE_INTERCOM_DISPLAY_FD", None)
     checked = subprocess.run([*command, "--check-config"], stdin=subprocess.DEVNULL,
-                             capture_output=True, timeout=10)
+                             capture_output=True, timeout=10, env=env)
     if checked.returncode:
         raise ValueError("Lokale Stationskonfiguration ungültig.")
+    inherited = () if display_fd is None else (display_fd,)
+    if display_fd is not None:
+        env["SIMPLEOFFICE_INTERCOM_DISPLAY_FD"] = str(display_fd)
     worker = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True,
-                              stdout=subprocess.PIPE if capture_status else None)
+                              stdout=subprocess.PIPE if capture_status else None, env=env, pass_fds=inherited)
     try:
         yield worker
     finally:
@@ -167,21 +181,32 @@ def _stop_profile(_signum, _frame):
     raise KeyboardInterrupt
 
 
-def serve_station_profile(port, config=None):
+def serve_station_profile(port, config=None, *, display_key=None):
     require_supported_runtime()
     port = station_port(port)
     from waitress import create_server
 
     command = None if config is None else receiver_command(config)
+    if display_key is not None:
+        if command is None:
+            raise ValueError("Etagenbild benötigt eine konfigurierte Etagenstation.")
+        read_display_key(display_key)
+        display_socket, child_socket = socket.socketpair()
+        display = (display_key, LocalDisplayChannel(display_socket).picture)
+    else:
+        display_socket = child_socket = display = None
     ready = Event()
     worker = None
     receiver_ready = None if command is None else lambda: ready.is_set() and worker is not None and worker.poll() is None
-    server = create_server(create_app(port, receiver_ready), host=HOST, port=port, threads=2, connection_limit=16,
+    server = create_server(create_app(port, receiver_ready, display=display), host=HOST, port=port, threads=2, connection_limit=16,
                            max_request_header_size=8192, max_request_body_size=1024,
                            clear_untrusted_proxy_headers=True)
     previous = signal.signal(signal.SIGTERM, _stop_profile)
     try:
-        with local_receiver(command, capture_status=True) as worker:
+        display_fd = child_socket.fileno() if child_socket is not None else None
+        with local_receiver(command, capture_status=True, display_fd=display_fd) as worker:
+            if child_socket is not None:
+                child_socket.close()
             print(f"SimpleOffice4Me: Klingelstation unter http://{HOST}:{port} (lokale Vorschau).", flush=True)
             run_with_receiver(server, worker, ready)
     except KeyboardInterrupt:
@@ -192,3 +217,6 @@ def serve_station_profile(port, config=None):
         signal.signal(signal.SIGTERM, previous)
         server.close()
         server.task_dispatcher.shutdown()
+        if display_socket is not None:
+            display_socket.close()
+            child_socket.close()

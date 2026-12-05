@@ -558,3 +558,104 @@ launcher.main()
             self.assertEqual([], list(rooms.iterdir()))
             with self.assertRaises(ConnectionRefusedError):
                 socket.create_connection((address, http_port), timeout=1)
+
+
+@unittest.skipUnless(LINUX_RECEIVER, "unprivileged Linux only")
+class PrivateDisplayTest(unittest.TestCase):
+    def test_paired_door_image_reaches_only_authenticated_floor_display(self):
+        from base64 import b64encode
+        from io import BytesIO
+        import secrets
+
+        from PIL import Image
+
+        with patch.object(sys, "path", [str(ROOT / "examples" / "intercom"), *sys.path]):
+            from device_event_codec import decode_ack, encode_press
+            from ring_snapshot import send_snapshot
+            from send_door_ring import fingerprint
+
+        with tempfile.TemporaryDirectory() as work, socket.socket() as http, socket.socket() as ring, socket.socket() as media:
+            root = Path(work)
+            for listener in (http, ring, media):
+                listener.bind(("127.0.0.1", 0))
+            address, port = http.getsockname()
+            floor_port, img_port = ring.getsockname()[1], media.getsockname()[1]
+            endpoint, config, rooms = floor_fixture(root, address, floor_port)
+            with config.open("a", encoding="utf-8") as settings:
+                settings.write(f"snapshot-port = {img_port}\n")
+            view_key = root / "display-key"
+            secret = secrets.token_urlsafe(32)
+            view_key.write_text(secret, encoding="ascii")
+            view_key.chmod(0o600)
+            http.close()
+            ring.close()
+            media.close()
+            command = [sys.executable, "-c", NO_OFFICE, "start", "--server-profile", "intercom",
+                       "--station-port", str(port), "--station-config", str(config),
+                       "--station-display-key", str(view_key)]
+            with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+                try:
+                    expect_console_status(self, address, port, process, b"Rufempf\xc3\xa4nger bereit.")
+
+                    def get(path, key=None, **extra):
+                        connection = HTTPConnection(address, port, timeout=3)
+                        headers = dict(extra)
+                        if key is not None:
+                            headers["Authorization"] = "Basic " + b64encode(f"etage:{key}".encode()).decode()
+                        try:
+                            connection.request("GET", path, headers=headers)
+                            response = connection.getresponse()
+                            return response.status, dict(response.getheaders()), response.read()
+                        finally:
+                            connection.close()
+
+                    self.assertNotIn(b"/etage/bild", get("/")[2])
+                    self.assertEqual(401, get("/etage/bild")[0])
+                    self.assertEqual(401, get("/etage/bild", "another-floor")[0])
+                    self.assertEqual(204, get("/etage/bild", secret)[0])
+                    client = endpoint.context("door", False)
+                    client.check_hostname = True
+
+                    def press(counter):
+                        with socket.create_connection((address, floor_port), timeout=2) as raw:
+                            with client.wrap_socket(raw, server_hostname="floor") as channel:
+                                channel.sendall(encode_press(counter, "ring"))
+                                with channel.makefile("rb") as stream:
+                                    return decode_ack(stream.readline(96), counter)
+
+                    event = press(1)
+                    jpeg = BytesIO()
+                    Image.new("RGB", (160, 120), (180, 51, 34)).save(jpeg, format="JPEG")
+                    self.assertTrue(send_snapshot((address, img_port), client, "floor",
+                                                  fingerprint(endpoint.pairs["floor"][0]), event, jpeg.getvalue()))
+                    self.assertEqual(401, get("/etage/bild")[0])
+                    self.assertEqual(404, get("/etage/bild", secret, **{"Sec-Fetch-Site": "cross-site"})[0])
+                    status, headers, body = get("/etage/bild", secret)
+                    self.assertEqual((200, "no-store", "image/jpeg"),
+                                     (status, headers["Cache-Control"], headers["Content-Type"]))
+                    self.assertTrue(0 < int(headers["X-Intercom-View-Millis"]) <= 2000)
+                    with Image.open(BytesIO(body)) as frame:
+                        frame.load()
+                        self.assertEqual((160, 120), frame.size)
+                    self.assertNotIn(secret.encode(), get("/etage", secret)[2])
+
+                    chromium = os.environ.get("SO4ME_INTERCOM_TEST_CHROMIUM")
+                    if chromium:
+                        from playwright.sync_api import sync_playwright
+                        with sync_playwright() as pw:
+                            browser = pw.chromium.launch(executable_path=chromium)
+                            page = browser.new_page(http_credentials={"username": "etage", "password": secret})
+                            page.goto(f"http://{address}:{port}/etage", timeout=7000)
+                            page.wait_for_function("document.querySelector('#frame').naturalWidth === 160", timeout=7000)
+                            press(2)
+                            page.locator("#frame").wait_for(state="hidden", timeout=5000)
+                            browser.close()
+                    else:
+                        press(2)
+                    self.assertEqual(204, get("/etage/bild", secret)[0])
+                    self.assertTrue(all(path.name.startswith("ring-ledger.sqlite3") for path in rooms.iterdir()))
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                    _, errors = process.communicate(timeout=10)
+                self.assertEqual(0, process.returncode, errors.decode())
