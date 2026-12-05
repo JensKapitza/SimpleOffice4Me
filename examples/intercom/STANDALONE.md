@@ -243,8 +243,12 @@ Geräteabnahme: Debian ohne Anmeldung und ohne Office-Hauptserver starten,
 die konfigurierte Adresse erst nach 75 Sekunden bereitstellen und danach
 prüfen, dass ein frischer Tastendruck genau einen lokalen Ton auslöst.
 Ohne frischen Druck muss der Empfänger stumm bleiben. Der Ablauf mit
-verspäteter Adresse und synthetischem Ton wurde im Prozessprüfstand
-ausgeführt; ein echter Pi-Start mit WLAN und USB-Audio ist nicht geprüft.
+verspäteter Adresse wurde im Prozessprüfstand ausgeführt. In einer
+isolierten Debian-x64-VM startete die fertig eingerichtete Benutzereinheit
+nach sauberem Herunterfahren und erneutem Start ohne Anmeldung. Ein alter
+Ruf blieb stumm; ein neuer Ruf ergab genau einen virtuellen ALSA-Ton.
+Ein ungeplanter Stromausfall oder ein Pi-Start mit WLAN und USB-Audio
+wurde damit nicht geprüft.
 
 ### Prüfstand als ZIP laden
 
