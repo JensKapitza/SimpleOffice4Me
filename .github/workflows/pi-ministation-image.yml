@@ -1,0 +1,297 @@
+name: Debian Mini-Station image
+on:
+  pull_request:
+    paths:
+      - 'hardware/mini-station/**'
+      - '.github/workflows/pi-ministation-image.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: debian-mini-station-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  image:
+    name: Build ${{ matrix.profile }}${{ matrix.suffix }} image
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: trixie-arm64
+            runner: ubuntu-24.04-arm
+          - profile: trixie-arm64
+            suffix: -csi-camera
+            runner: ubuntu-24.04-arm
+          - profile: forky-arm64-preview
+            runner: ubuntu-24.04-arm
+          - profile: trixie-amd64-test
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install image tools on disposable runner
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2
+          if [[ "$PROFILE" == trixie-amd64-test ]]; then
+            sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf genisoimage openssh-client
+          else
+            sudo apt-get install -y --no-install-recommends qemu-user-static
+          fi
+      - name: Validate the overlay and reject bad downloads
+        working-directory: hardware/mini-station
+        run: |
+          bash -n build_image.sh
+          bash -n add_image_packages.sh
+          bash -n check_x64_boot.sh
+          bash -n check_x64_dhcp.sh
+          bash -n armel_zero_seed_acceptance.sh
+          bash -n unmount_image.sh
+          bash test_unmount_image.sh
+          python3 -m unittest -v test_stage test_debian_source test_debian_event_storage test_wifi_capabilities test_image_wifi_packages test_prepare_wifi_client test_prepare_zero_seed
+          python3 portable_codec_fixture.py
+      - name: Build image and exercise actual Debian user space
+        env:
+          PROFILE: ${{ matrix.profile }}
+          IMAGE_SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$IMAGE_SUFFIX" == -csi-camera ]]; then args+=(--csi-camera); fi
+          bash hardware/mini-station/build_image.sh "$PROFILE" "$RUNNER_TEMP/ministation-image" "${args[@]}"
+      - name: Boot the exact x64 test image in an isolated UEFI virtual machine
+        if: matrix.profile == 'trixie-amd64-test'
+        run: bash hardware/mini-station/check_x64_boot.sh "$RUNNER_TEMP/ministation-image/simpleoffice-ministation-trixie-amd64-test.img.xz"
+      - name: Check IPv4 DHCP and the redacted report over isolated virtual Ethernet
+        if: matrix.profile == 'trixie-amd64-test'
+        run: bash hardware/mini-station/check_x64_dhcp.sh "$RUNNER_TEMP/ministation-image/simpleoffice-ministation-trixie-amd64-test.img.xz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mini-station-${{ matrix.profile }}${{ matrix.suffix }}
+          path: ${{ runner.temp }}/ministation-image/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Build and validate a configured image locally without publishing it
+        if: matrix.profile == 'trixie-arm64' && matrix.suffix != '-csi-camera'
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/scanstation-plan.json"
+          printf '%s\n' '{"schema":1,"station_id":"ci-configured-station","scanner":"none"}' > "$fixture"
+          bash hardware/mini-station/build_image.sh trixie-arm64 "$RUNNER_TEMP/ministation-configured" --plan "$fixture"
+          cd "$RUNNER_TEMP/ministation-configured"
+          test -f simpleoffice-ministation-trixie-arm64-configured.img.xz
+          sha256sum --check --strict SHA256SUMS
+  legacy-userspace:
+    name: Test Debian armel on ARM1176 (no board image)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ARM user-space and system emulators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static qemu-system-arm binfmt-support
+          sudo update-binfmts --enable qemu-arm
+          grep -Fx enabled /proc/sys/fs/binfmt_misc/qemu-arm
+      - name: Check Debian ARM1176 userspace and direct Zero kernel boot
+        run: bash hardware/mini-station/check_armel_userspace.sh
+  legacy-sd-layout:
+    name: Verify the ARMv6 SD disk layout without block devices
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install filesystem fixture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dosfstools e2fsprogs fdisk mtools
+      - name: Check assembly safety, MBR metadata and both real filesystems
+        run: |
+          cd hardware/mini-station
+          python3 -m unittest -v test_assemble_armel_sd test_prepare_zero_seed
+          bash check_armel_sd_layout.sh
+          bash test_install_armel_overlay.sh
+  legacy-sd-candidate:
+    name: Assemble native Debian 13 ARMv6 on a disposable disk file
+    needs: legacy-sd-layout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ARM emulator and filesystem build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static qemu-system-arm device-tree-compiler binfmt-support dosfstools e2fsprogs fdisk mtools
+          sudo update-binfmts --enable qemu-arm
+          grep -Fx enabled /proc/sys/fs/binfmt_misc/qemu-arm
+      - name: Assemble, boot and package the tested SD image
+        run: bash hardware/mini-station/check_armel_sd_candidate.sh "$RUNNER_TEMP/ministation-armel-zero"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trixie-armel-zero-sd-test
+          path: ${{ runner.temp }}/ministation-armel-zero/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  legacy-verify-download:
+    name: Independently download and verify the ARMv6 SD image
+    needs: legacy-sd-candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trixie-armel-zero-sd-test
+          path: ${{ runner.temp }}/downloaded-zero-image/
+      - name: Verify compressed and raw checksums, MBR and image profile
+        run: python3 hardware/mini-station/verify_armel_sd_download.py "$RUNNER_TEMP/downloaded-zero-image"
+      - name: Install isolated emulator tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm device-tree-compiler dosfstools mtools openssh-client
+      - name: Prove explicit CIDATA SSH opt-in using a separate disposable USB seed
+        run: bash hardware/mini-station/check_armel_zero_seed_guest.sh "$RUNNER_TEMP/downloaded-zero-image"
+  wifi-client-userspace:
+    name: Verify Debian WLAN client packages on ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install only iw and wpa_supplicant into a disposable Debian container
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          git archive --format=tar HEAD:hardware/mini-station | docker build --platform linux/arm64 \
+            -f Dockerfile.wifi-client-smoke -t simpleoffice-wifi-client-smoke -
+      - name: Check both binaries without a radio or external network
+        run: docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges simpleoffice-wifi-client-smoke
+
+  wifi-client-image:
+    name: Build opt-in Trixie ARM64 client tools image
+    needs: wifi-client-userspace
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install image tools on disposable runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static
+      - name: Build and verify optional image
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ministation-wifi-client"
+          bash hardware/mini-station/build_image.sh trixie-arm64 "$out" --wifi-client
+          cd "$out"
+          test -f simpleoffice-ministation-trixie-arm64-wifi-client.img.xz
+          sha256sum --check --strict SHA256SUMS
+          python3 -c 'import json; p=json.load(open("wifi-packages.json"))["packages"]; assert p["iw"] and p["wpasupplicant"]'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trixie-ministation-wifi-client-test
+          path: ${{ runner.temp }}/ministation-wifi-client/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  forky-render:
+    name: Render the Forky Plymouth theme on an isolated display
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build a disposable Plymouth rendering container
+        shell: bash
+        run: |
+          set -euo pipefail
+          git archive --format=tar HEAD:hardware/mini-station | docker build --platform linux/arm64 \
+            -f Dockerfile.forky-render-smoke -t simpleoffice-forky-render-smoke -
+      - name: Check the theme image without privileges
+        run: docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges simpleoffice-forky-render-smoke
+      - name: Check that the selected theme actually paints the approved image
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=simpleoffice-forky-render-check
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          # Upstream plymouthd requires UID 0 even for its private X11 renderer.
+          # No network, host display/device mounts, capabilities or privilege escalation.
+          timeout -k 5s 45s docker run --name "$container" --user 0:0 --network none --cap-drop ALL \
+            --security-opt no-new-privileges simpleoffice-forky-render-smoke \
+            script -qec 'bash /usr/local/lib/mini-station/check_forky_render.sh' /dev/null
+
+  verify-artifact:
+    name: Download and verify images
+    needs: [image, wifi-client-image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mini-station-*
+          path: images
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trixie-ministation-wifi-client-test
+          path: images/wifi-client
+      - name: Verify standard, WLAN and CSI test image downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify_image() (
+            cd "$1"
+            image="$2"
+            test -s debian-base.json
+            test -s upstream.SHA512SUMS
+            test -s upstream.txt
+            test -s wifi-packages.json
+            test -s cockpit-packages.json
+            expected=3
+            if [[ "$image" == *-csi-camera.img.xz ]]; then expected=4; fi
+            mapfile -tn 5 checksums < SHA256SUMS
+            if ! [[ ${#checksums[@]} -eq $expected &&
+                    ${checksums[0]:0:64} =~ ^[0-9a-f]{64}$ &&
+                    ${checksums[0]:64} == "  $image" &&
+                    ${checksums[1]:0:64} =~ ^[0-9a-f]{64}$ &&
+                    ${checksums[1]:64} == "  wifi-packages.json" &&
+                    ${checksums[2]:0:64} =~ ^[0-9a-f]{64}$ &&
+                    ${checksums[2]:64} == "  cockpit-packages.json" ]]; then
+              echo "Missing or unexpected image/package checksum entries" >&2
+              exit 1
+            fi
+            if [[ "$expected" == 4 ]]; then
+              [[ ${checksums[3]:0:64} =~ ^[0-9a-f]{64}$ && ${checksums[3]:64} == "  camera-packages.json" ]]
+              python3 -c 'import json; d=json.load(open("camera-packages.json")); p=d["packages"]; assert d["schema"]==1 and d["source"]=="image-dpkg-status" and set(p)=={"gstreamer1.0-libcamera","gstreamer1.0-plugins-base","gstreamer1.0-plugins-good","gstreamer1.0-tools","libcamera-ipa","libcamera-tools"} and all(isinstance(v,str) and v for v in p.values())'
+            fi
+            sha256sum --check --strict SHA256SUMS
+            python3 -c 'import json; d=json.load(open("cockpit-packages.json")); p=d["packages"]; assert d["socket"] == "masked" and set(p) == {"cockpit", "cockpit-bridge", "cockpit-system", "cockpit-ws"} and all(isinstance(v, str) and v for v in p.values())'
+            xz --test "$image"
+          )
+          for profile in trixie-arm64 forky-arm64-preview trixie-amd64-test; do
+            verify_image "images/mini-station-$profile" "simpleoffice-ministation-$profile.img.xz"
+          done
+          verify_image "images/wifi-client" "simpleoffice-ministation-trixie-arm64-wifi-client.img.xz"
+          verify_image "images/mini-station-trixie-arm64-csi-camera" "simpleoffice-ministation-trixie-arm64-csi-camera.img.xz"

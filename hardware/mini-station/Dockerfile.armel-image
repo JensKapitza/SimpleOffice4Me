@@ -1,0 +1,5 @@
+# Native Debian root, not Raspberry Pi OS or the RAM-only smoke fixture.
+FROM debian@sha256:ccf17a434e754c788ed3ecfcb8f3343144283a31fd01d6a22985968b9fb21ca5
+ARG DISK_ID
+COPY provision_armel_root.sh /tmp/
+RUN touch /.simpleoffice-image-build && bash /tmp/provision_armel_root.sh "$DISK_ID" && rm /tmp/provision_armel_root.sh /.simpleoffice-image-build
