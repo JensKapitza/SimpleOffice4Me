@@ -1,0 +1,110 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% macro euros(value) -%}
+  {%- if value is none -%}Offen{%- else -%}
+    {{- '−' if value.cents < 0 else '' -}}{{- (value.cents|abs) // 100 -}},{{- '%02d'|format((value.cents|abs) % 100) }} €
+  {%- endif -%}
+{%- endmacro %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">Belege für zwei Inventarobjekte vergleichen</h1>
+  <p>Nur vorhandene, prüfbare Nachweise. Unbekannte Beträge sind nicht 0 €. Ohne vollständige Belege ist weder eine Marge noch ein Zahlungseingang belegt.</p>
+  {% if error %}<p role="alert" class="alert alert-warning">{{ error }}</p>{% endif %}
+  <form method="post" class="row g-2 mb-3">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="col-12">
+      <label class="form-label" for="lot-compare-query">Name oder Objekt-ID</label>
+      <div class="input-group">
+        <input id="lot-compare-query" class="form-control" name="q" maxlength="96" value="{{ query }}">
+        <button class="btn btn-outline-secondary" type="submit" name="action" value="search" formnovalidate>Suchen</button>
+      </div>
+      {% if limited %}<p class="form-text">Nur die ersten 60 Treffer. Grenze die Suche ein; ausgewählte Objekte bleiben erhalten.</p>{% endif %}
+    </div>
+    {% for ordinal in range(2) %}
+    <div class="col-md-6">
+      <label class="form-label" for="lot-compare-{{ ordinal }}">Inventarobjekt {{ ordinal + 1 }}</label>
+      <select class="form-select" name="lot" id="lot-compare-{{ ordinal }}" required>
+        <option value="">Bitte auswählen</option>
+        {% for item in choices %}
+        <option value="{{ item.object_id }}"{% if selected|length > ordinal and selected[ordinal] == item.object_id %} selected{% endif %}>
+          {{ item.name }} · {{ item.display_id }}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endfor %}
+    <div class="col-12">
+      <label class="form-label" for="lot-compare-recipient">Rechnungsempfänger filtern (optional)</label>
+      <input id="lot-compare-recipient" class="form-control" name="recipient" maxlength="96" value="{{ recipient_filter }}" aria-describedby="lot-compare-recipient-help">
+      <p class="form-text" id="lot-compare-recipient-help">Rechnungsname oder vollständige Kontakt-ID. Filtert nur die Empfängerliste, nicht die Beträge je Objekt.</p>
+      <div class="form-check">
+        <input id="lot-compare-group-contacts" class="form-check-input" type="checkbox" name="group_contacts" value="yes"{% if group_contacts %} checked{% endif %}>
+        <label for="lot-compare-group-contacts" class="form-check-label">Frühere Rechnungsnamen je Kontakt zusammenfassen</label>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <label class="form-label" for="lot-compare-invoice-from">Rechnungsdatum ab (optional)</label>
+      <input type="date" id="lot-compare-invoice-from" class="form-control" name="invoice_from" value="{{ invoice_from }}" aria-describedby="lot-compare-invoice-period-help">
+    </div>
+    <div class="col-md-6">
+      <label class="form-label" for="lot-compare-invoice-until">Rechnungsdatum bis (optional)</label>
+      <input type="date" id="lot-compare-invoice-until" class="form-control" name="invoice_until" value="{{ invoice_until }}" aria-describedby="lot-compare-invoice-period-help">
+    </div>
+    <p class="form-text" id="lot-compare-invoice-period-help">Beide Tage zählen mit. Der Zeitraum gilt nur für die Empfängerliste und ändert die Beträge je Objekt nicht.</p>
+    <div class="col-12"><button class="btn btn-primary" type="submit" name="action" value="compare">Vergleichen</button></div>
+  </form>
+  {% if reports %}
+  <div class="table-responsive">
+    <table class="table">
+      <caption>Nachgewiesene Beträge je Objekt, ohne Summe über mehrere Objekte</caption>
+      <thead><tr><th scope="col">Nachweis</th>{% for report in reports %}
+        <th scope="col"><a href="{{ url_for('library.lot_financial_evidence', lot_id=report.lot.object_id) }}">{{ report.lot.name }} · {{ report.lot.display_id }}</a></th>
+      {% endfor %}</tr></thead>
+      <tbody>
+        <tr id="compare-invoiced"><th scope="row">Netto-Rechnungsbetrag vor Korrekturen</th>{% for report in reports %}<td>{{ euros(report.known.revenue if report.has_invoices else none) }}</td>{% endfor %}</tr>
+        <tr id="compare-labor"><th scope="row">Bestätigter interner Zeitaufwand</th>{% for report in reports %}<td>{{ euros(report.known.labor if report.has_labor else none) }}</td>{% endfor %}</tr>
+        <tr id="compare-evidence"><th scope="row">Belegter Zwischensaldo</th>{% for report in reports %}<td>{{ euros(report.covered_balance) }}</td>{% endfor %}</tr>
+        <tr id="compare-costs"><th scope="row">Bestätigte externe Kosten</th>{% for report in reports %}<td>{{ euros(report.known_costs) }}</td>{% endfor %}</tr>
+        <tr id="compare-proceeds"><th scope="row">Verwertererlös separat</th>{% for report in reports %}<td>{{ euros(report.proceeds_total) }}</td>{% endfor %}</tr>
+        <tr id="compare-recycler-balance"><th scope="row">Belegsaldo Verwertung (ohne Rechnungsumsatz)</th>{% for report in reports %}
+          <td><span>{{ euros(report.recycler_balance) }}</span>{% if report.recycler_gaps %}<br><small>{{ report.recycler_gaps|join("; ") }}</small>{% endif %}</td>
+        {% endfor %}</tr>
+        <tr id="compare-evidence-open"><th scope="row">Offene oder geänderte Nachweise</th>{% for report in reports %}
+          <td>{% if report.covered_balance is none or report.cost_open or report.labor_open
+            or report.proceeds|rejectattr('status', 'equalto', 'confirmed')|list
+            or report.evidence|selectattr('unassigned_adjustments')|list
+            or report.evidence|rejectattr('status', 'equalto', 'verified')|list %}Einzelnachweise prüfen{% else %}Keine zusätzlichen Hinweise aus den geprüften Quellen{% endif %}</td>
+        {% endfor %}</tr>
+      </tbody>
+    </table>
+  </div>
+  {% if recipient_rows or recipient_filter or date_filtered %}
+  <details class="card card-body mt-3"{% if recipient_filter or date_filtered %} open{% endif %}>
+    <summary class="fw-semibold">Netto fakturiert je Rechnungsempfänger</summary>
+    <p class="mt-2">Nur geprüfte Rechnungspositionen vor Korrekturen. Der Name stammt aus der Rechnung. Gleiche Namen bei verschiedenen Kontakten bleiben getrennt. {% if group_contacts %}Historische Namen derselben Kontakt-ID stehen zusammen, die belegten Beträge werden je Objekt addiert.{% else %}Unterschiedliche Rechnungsnamen bleiben getrennt.{% endif %} Das sind keine Zahlungen oder Margen.</p>
+    {% if recipients_limited %}
+    <p>Hier erscheinen die ersten 50 passenden Empfängerzeilen. Grenze nach Rechnungsname oder genauer Kontakt-ID ein.</p>
+    {% endif %}
+    {% if recipient_rows %}
+    <div class="table-responsive">
+      <table class="table" id="compare-recipients">
+        <caption>Fakturierte Netto-Beträge {% if group_contacts %}je Kontakt{% else %}je Kontakt und Rechnungsname{% endif %}, ohne Summe über Objekte</caption>
+        <thead><tr><th scope="col">Rechnungsempfänger</th>{% for report in reports %}
+          <th scope="col">{{ report.lot.name }} · {{ report.lot.display_id }}</th>
+        {% endfor %}</tr></thead>
+        <tbody>
+          {% for contact_id, buyer_name, amounts in recipient_rows %}
+          <tr><th scope="row" class="text-break">{{ buyer_name or 'Rechnungsname nicht hinterlegt' }}<br><small>Kontakt-ID <code>{{ contact_id }}</code></small></th>
+          {% for amount in amounts %}<td>{{ euros(amount) }}</td>{% endfor %}</tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p id="compare-recipient-empty" role="status">Für diesen Filter sind keine prüfbaren Rechnungspositionen vorhanden.</p>
+    {% endif %}
+  </details>
+  {% endif %}
+  {% endif %}
+</main>
+{% endblock %}
