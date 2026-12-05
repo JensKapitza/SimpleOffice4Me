@@ -8,10 +8,12 @@ import secrets
 import sqlite3
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+from unicodedata import category
 from flask import Blueprint, abort, current_app, flash, g, jsonify, make_response, redirect, render_template, request, url_for
 
-from .access_control import has_feature
+from .access_control import has_feature, is_admin
 from .auth import login_required
+from .kids_reaction_pico_workflow_arm import EVENT as PICO_EVENT
 from .todo_store import TodoPrivateListRequired, TodoStore
 from .v3_activity import ActivityStore
 from .v3_automation import AutomationEngine, AutomationStore, default_action_registry
@@ -171,6 +173,7 @@ def _render_index(actor: str, *, preview=None, peer_preview=None):
         copy_notices=rows,
         read_notices=seen,
         manual_check_rule_ids=manual_check_rule_ids,
+        pico_task_authoring=is_admin() and has_feature(g.user, "projects"),
     )
 
 
@@ -442,6 +445,31 @@ def create_copy_notice():
         current_app.logger.warning("Could not save copy notification preset: %s", type(exc).__name__)
         flash("Could not save notifications." if language == "en" else "Kopiermeldungen konnten nicht gespeichert werden.")
     return redirect(url_for("v3_automation.index"))
+
+
+@bp.post("/pico-task")
+@login_required
+def create_pico_task():
+    """Configure a personal Pico action; never execute it from the authoring form."""
+    if not enabled("v3.automation"):
+        abort(404)
+    if not is_admin() or not has_feature(g.user, "projects"):
+        abort(403)
+    if request.mimetype != "application/x-www-form-urlencoded" or not 1 <= (request.content_length or 0) <= 2048:
+        abort(400)
+    titles = request.form.getlist("title")
+    if set(request.form) - {"_csrf_token", "title"} or len(titles) != 1:
+        abort(400)
+    title = titles[0].strip()
+    if not 1 <= len(title) <= 160 or any(category(char).startswith("C") for char in title):
+        abort(400)
+    _store().create(str(g.user["username"]), {
+        "name": title, "enabled": True, "trigger": PICO_EVENT,
+        "actions": [{"type": "task.create", "payload": {"title": title, "values": {}}}],
+    })
+    flash("Pico task saved. Assign it to a button in the station profile." if g.language == "en"
+          else "Pico-Aufgabe gespeichert. Ordne sie jetzt im Stationsprofil einer Taste zu.")
+    return redirect(url_for("v3_automation.index", _anchor="pico-task-setup"), code=303)
 
 
 @bp.post("")
