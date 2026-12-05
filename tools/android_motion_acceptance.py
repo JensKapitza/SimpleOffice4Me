@@ -223,8 +223,11 @@ def verify_saved_sample(page, lab, channel, magnitude):
 
 
 def verify_foreground_screen_hold(page, lab):
-    status = open_motion(page)
+    open_motion(page)
     channel = fixture(page, lab)
+    # The channel list is rendered on navigation; the fixture POST does not
+    # change the current WebView. Reload before selecting the new channel.
+    status = open_motion(page)
     capture(page, status)
     page.locator("#motion-channel").select_option(channel)
     choice = page.locator("#motion-keep-awake")

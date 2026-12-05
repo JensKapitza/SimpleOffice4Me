@@ -24,7 +24,20 @@ class AndroidSensorContractTests(unittest.TestCase):
         self.assertEqual({row[0] for row in declarations}, set(re.findall(r"case ([A-Z_]+) -> Sensor.TYPE_", capture)))
         self.assertEqual(10, len(expected))
         activity = (JAVA / "MainActivity.java").read_text()
-        bridge = activity.split("public String requestMotion(", 1)[1].split("@JavascriptInterface", 1)[0]
-        self.assertIn("AndroidMotionSample.Kind.byKey(kind) == null", bridge)
-        self.assertIn("AndroidMotionPage.URL.equals(currentWebViewUrl)", bridge)
-        self.assertIn("AndroidDeviceSourcePreview.isCsrf(csrf)", bridge)
+        single = activity.split("public String requestMotion(", 1)[1].split("@JavascriptInterface", 1)[0]
+        awake = activity.split("public String requestMotionHoldingScreen(", 1)[1].split("@JavascriptInterface", 1)[0]
+        bridge = activity.split("private String requestMotionInternal(", 1)[1].split("@JavascriptInterface", 1)[0]
+        self.assertIn("return requestMotionInternal(bridgeToken, nonce, kind, csrf, 0);", single)
+        self.assertIn('if (series <= 0) return "blocked";', awake)
+        self.assertIn("return requestMotionInternal(token, nonce, kind, csrf, series);", awake)
+        for condition in ("bridgeAllowed(bridgeToken)", "AndroidMotionPage.URL.equals(currentWebViewUrl)",
+                          "AndroidMotionSample.Kind.byKey(kind) == null", "AndroidDeviceSourcePreview.isCsrf(csrf)"):
+            self.assertIn(condition, bridge)
+        self.assertIn("motionPage.requested(nonce, kind, csrf, series)", bridge)
+
+    def test_screen_hold_starts_only_after_sensor_preflight_and_clears_with_page(self):
+        motion = (JAVA / "AndroidMotionPage.java").read_text()
+        callback = motion.split("main.post(() -> {", 1)[1].split("capture.capture(", 1)[0]
+        self.assertLess(callback.index("if (!ok) { block(req); return; }"), callback.index("holdScreen(req);"))
+        self.assertLess(callback.index("if (!authorizedOnCurrentPage(req)) return;"), callback.index("holdScreen(req);"))
+        self.assertIn("screenHold.clear();", motion.split("void clear() {", 1)[1])
