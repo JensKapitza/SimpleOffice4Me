@@ -62,14 +62,13 @@ def lot_economics_estimate():
             scenarios = []
             for key, de, en in ROUTES:
                 data = {field: parsed[f"{key}_{field}"] for field, _, _ in FIELDS}
-                rate = Eur(0) if data["minutes"] == 0 and data["rate"] is None else data["rate"]
                 incomplete[key] = [
                     (en_label if english else de_label) for field, de_label, en_label in FIELDS
                     if data[field] is None and not (field == "rate" and data["minutes"] == 0)
                 ]
                 scenarios.append(Scenario(label=en if english else de, future_revenue=data["revenue"],
                                           future_credits=data["credits"], avoidable_costs=data["cost"],
-                                          future_work=BookedWork(data["minutes"], rate)))
+                                          future_work=BookedWork(data["minutes"], data["rate"])))
             result = compare_scenarios(*scenarios, shared_sunk_cost=parsed["sunk"])
     response = make_response(render_template(
         "library/lot_economics.html", fields=FIELDS, routes=ROUTES, values=values, errors=errors,

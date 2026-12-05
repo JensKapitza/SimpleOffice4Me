@@ -7,6 +7,7 @@
 <main id="main-content" class="container-xl py-4">
   <h1 class="h2">Verwerter über mehrere Lose vergleichen</h1>
   <p>Maßgeblich ist der Tag der Übergabe (UTC). Rücknahmen bleiben in der Historie sichtbar. Die Summe vergleicht nur vollständige Belegsalden und ist weder Gesamtmarge noch Zahlungseingang.</p>
+  <p><a href="{{ url_for('library.lot_economics_estimate') }}">Restarbeitszeit gegen Plan B abschätzen</a> (keine Beträge aus der Historie übernommen).</p>
   <form method="get" class="row g-2 align-items-end mb-4">
     <div class="col-sm-3"><label for="recycler-from" class="form-label">Übergaben ab</label><input id="recycler-from" name="first" type="date" class="form-control" value="{{ first }}" required></div>
     <div class="col-sm-3"><label for="recycler-until" class="form-label">Übergaben bis</label><input id="recycler-until" name="last" type="date" class="form-control" value="{{ last }}" required></div>

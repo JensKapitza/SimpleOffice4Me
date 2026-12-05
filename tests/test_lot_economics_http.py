@@ -43,6 +43,25 @@ class LotEconomicsHttpTests(PublicHttpTestCase):
         self.assertIn(b'aria-describedby="current_rate-error"', response.data)
         self.assertNotIn(b'id="estimate-delta"', response.data)
 
+    def test_shows_time_limit_without_guessing_remaining_minutes(self):
+        data = self.values()
+        data.update(current_revenue="65", current_cost="0", current_minutes="", current_rate="30",
+                    alternative_revenue="35", alternative_cost="0", alternative_minutes="0")
+        html = BeautifulSoup(self.estimate(data).data, "html.parser")
+        self.assertEqual("60", html.select_one("#estimate-max-minutes").text)
+        self.assertIn("61", html.select_one("#estimate-work-limit").text)
+        self.assertRegex(html.select_one("#estimate-work-limit").text, r"gleichauf|equal")
+
+        data.update(current_minutes="0", current_rate="")
+        html = BeautifulSoup(self.estimate(data).data, "html.parser")
+        self.assertEqual("unknown", html.select_one("#estimate-work-limit")["data-state"])
+        self.assertRegex(html.select_one("#estimate-current").text, r"^65[,.]00")
+        self.assertIsNone(html.select_one("#estimate-max-minutes"))
+
+        data.update(current_revenue="30", current_rate="0")
+        html = BeautifulSoup(self.estimate(data).data, "html.parser")
+        self.assertEqual("alternative-ahead", html.select_one("#estimate-work-limit")["data-state"])
+
     def test_admin_discovers_estimate_and_stock_on_library_landing(self):
         library = self.client.get("/library")
         self.assertEqual(200, library.status_code)

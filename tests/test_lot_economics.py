@@ -140,6 +140,48 @@ class LotEconomicsTests(unittest.TestCase):
                            avoidable_costs=None, future_work=BookedWork(30, Eur(4000)))
         self.assertIsNone(MODEL.compare_scenarios(sort, unknown, shared_sunk_cost=None).alternative_difference)
 
+    def test_plan_b_time_limit_is_the_last_whole_minute_at_the_current_rate(self):
+        def scenario(value, minutes, rate):
+            return Scenario(label="Plan", future_revenue=Eur(value), future_credits=Eur(0),
+                            avoidable_costs=Eur(0), future_work=BookedWork(minutes, rate))
+
+        plan_b = scenario(3500, 0, None)
+        current = scenario(6500, None, Eur(3000))
+        result = MODEL.compare_scenarios(current, plan_b, shared_sunk_cost=Eur(123))
+        self.assertIsNone(result.current_contribution)
+        self.assertEqual(MODEL.WorkLimit(MODEL.WorkLimitState.BOUNDED, 60, True), result.current_work_limit)
+        self.assertEqual(result.current_work_limit,
+                         MODEL.compare_scenarios(current, plan_b, shared_sunk_cost=Eur(900000)).current_work_limit)
+        for minutes, expected in ((59, -50), (60, 0), (61, 50)):
+            comparison = MODEL.compare_scenarios(scenario(6500, minutes, Eur(3000)), plan_b, shared_sunk_cost=None)
+            self.assertEqual(Eur(expected), comparison.alternative_difference)
+        shift = MODEL.compare_scenarios(scenario(6500, 0, Eur(3001)), plan_b, shared_sunk_cost=None)
+        self.assertEqual(MODEL.WorkLimit(MODEL.WorkLimitState.BOUNDED, 59, False), shift.current_work_limit)
+        slow_rate = MODEL.compare_scenarios(scenario(3500, 0, Eur(1)), plan_b, shared_sunk_cost=None)
+        self.assertEqual(MODEL.WorkLimit(MODEL.WorkLimitState.BOUNDED, 29, True), slow_rate.current_work_limit)
+        self.assertEqual(Eur(1), scenario(3500, 30, Eur(1)).future_work.cost())
+
+    def test_plan_b_distinguishes_empty_rate_free_time_and_a_losing_route(self):
+        def scenario(revenue, minutes, rate):
+            return Scenario(label="Plan", future_revenue=revenue, future_credits=Eur(0),
+                            avoidable_costs=Eur(0), future_work=BookedWork(minutes, rate))
+
+        plan_b = scenario(Eur(3500), 0, None)
+        cases = (
+            (scenario(Eur(6500), 0, None), plan_b, MODEL.WorkLimitState.UNKNOWN, False),
+            (scenario(Eur(6500), 15, Eur(0)), plan_b, MODEL.WorkLimitState.TIME_INDEPENDENT, False),
+            (scenario(Eur(3500), 15, Eur(0)), plan_b, MODEL.WorkLimitState.TIME_INDEPENDENT, True),
+            (scenario(Eur(3499), None, None), plan_b, MODEL.WorkLimitState.ALTERNATIVE_AHEAD, False),
+            (scenario(Eur(3499), 15, Eur(0)), plan_b, MODEL.WorkLimitState.ALTERNATIVE_AHEAD, False),
+            (scenario(Eur(6500), 0, Eur(3000)), scenario(Eur(3500), None, Eur(0)), MODEL.WorkLimitState.UNKNOWN, False),
+            (scenario(None, 0, Eur(3000)), plan_b, MODEL.WorkLimitState.UNKNOWN, False),
+        )
+        for current, alternative, state, tie in cases:
+            with self.subTest(state=state, current=current, alternative=alternative):
+                result = MODEL.compare_scenarios(current, alternative, shared_sunk_cost=None)
+                self.assertEqual(MODEL.WorkLimit(state, None, tie), result.current_work_limit)
+        self.assertEqual(Eur(6500), scenario(Eur(6500), 0, None).contribution())
+
 
 if __name__ == "__main__":
     unittest.main()

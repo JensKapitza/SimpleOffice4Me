@@ -255,11 +255,51 @@ class Scenario:
         if not isinstance(self.future_work, BookedWork):
             raise ValueError("Estimated minutes and internal hourly rate are required")
 
-    def contribution(self) -> Eur | None:
-        labor = self.future_work.cost()
-        if any(value is None for value in (self.future_revenue, self.future_credits, self.avoidable_costs, labor)):
+    def contribution_before_labor(self) -> Eur | None:
+        if self.future_revenue is None or self.future_credits is None or self.avoidable_costs is None:
             return None
-        return self.future_revenue - self.future_credits - self.avoidable_costs - labor
+        return self.future_revenue - self.future_credits - self.avoidable_costs
+
+    def contribution(self) -> Eur | None:
+        before_work = self.contribution_before_labor()
+        # Explicitly zero work costs nothing without assuming a rate for later work.
+        labor = Eur(0) if self.future_work.minutes == 0 else self.future_work.cost()
+        if before_work is None or labor is None:
+            return None
+        return before_work - labor
+
+
+class WorkLimitState(str, Enum):
+    UNKNOWN = "unknown"
+    ALTERNATIVE_AHEAD = "alternative-ahead"
+    TIME_INDEPENDENT = "time-independent"
+    BOUNDED = "bounded"
+
+
+@dataclass(frozen=True, slots=True)
+class WorkLimit:
+    state: WorkLimitState
+    max_minutes: int | None = None
+    tied_at_limit: bool = False
+
+
+def _work_limit(current: Scenario, alternative_contribution: Eur | None) -> WorkLimit:
+    """Vary only the minutes still to work on the current route; keep Plan B fixed."""
+    before_work = current.contribution_before_labor()
+    if before_work is None or alternative_contribution is None:
+        return WorkLimit(WorkLimitState.UNKNOWN)
+    headroom = (before_work - alternative_contribution).cents
+    if headroom < 0:
+        return WorkLimit(WorkLimitState.ALTERNATIVE_AHEAD)
+    rate = current.future_work.hourly_rate
+    if rate is None:
+        return WorkLimit(WorkLimitState.UNKNOWN)
+    if rate.cents == 0:
+        return WorkLimit(WorkLimitState.TIME_INDEPENDENT, tied_at_limit=headroom == 0)
+    # Round half up as BookedWork does: floor((minutes * rate + 30) / 60) <= headroom.
+    maximum = (60 * headroom + 29) // rate.cents
+    return WorkLimit(WorkLimitState.BOUNDED, maximum,
+                     tied_at_limit=(maximum * rate.cents + 30) // 60 == headroom)
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +309,7 @@ class ScenarioComparison:
     current_contribution: Eur | None
     alternative_contribution: Eur | None
     shared_sunk_cost_excluded: Eur | None
+    current_work_limit: WorkLimit
 
     @property
     def alternative_difference(self) -> Eur | None:
@@ -283,6 +324,8 @@ def compare_scenarios(
     """Compare only future contributions. Echo sunk cost for disclosure only."""
     if shared_sunk_cost is not None:
         _nonnegative(shared_sunk_cost)
+    alternative_contribution = alternative.contribution()
     return ScenarioComparison(
-        current.label, alternative.label, current.contribution(), alternative.contribution(), shared_sunk_cost,
+        current.label, alternative.label, current.contribution(), alternative_contribution, shared_sunk_cost,
+        _work_limit(current, alternative_contribution),
     )

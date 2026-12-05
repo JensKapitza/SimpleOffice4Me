@@ -56,6 +56,30 @@
         <dt>{{ 'Plan B minus current route' if english else 'Plan B abzüglich bisheriger Weg' }}</dt><dd id="estimate-delta">{{ euros(result.alternative_difference) }}</dd>
         <dt>{{ 'Already incurred, not included' if english else 'Bereits angefallen, nicht eingerechnet' }}</dt><dd id="estimate-sunk">{{ euros(result.shared_sunk_cost_excluded) }}</dd>
       </dl>
+      {% set limit = result.current_work_limit %}
+      <div id="estimate-work-limit" data-state="{{ limit.state.value }}">
+        <h3 class="h6">{{ 'How much time is left for the current route?' if english else 'Wie viel Arbeitszeit lohnt sich noch?' }}</h3>
+        {% if limit.state.value == 'bounded' %}
+          <p>
+            {{ 'Up to and including' if english else 'Bis einschließlich' }}
+            <strong id="estimate-max-minutes">{{ limit.max_minutes }}</strong> {{ 'minutes' if english else 'Minuten' }}
+            {{ 'of remaining work, the current route is at least as favorable as Plan B.' if english else 'Restarbeit ist der bisherige Weg mindestens so wirtschaftlich wie Plan B.' }}
+            {% if limit.tied_at_limit %}{{ 'At the limit, both routes are equal.' if english else 'An dieser Grenze sind beide Wege gleichauf.' }}{% endif %}
+            {{ 'From' if english else 'Ab' }} {{ limit.max_minutes + 1 }}
+            {{ 'minutes, Plan B is more favorable.' if english else 'Minuten ist Plan B wirtschaftlich besser.' }}
+          </p>
+        {% elif limit.state.value == 'alternative-ahead' %}
+          <p>{{ 'Plan B is already more favorable before any more work on the current route.' if english else 'Plan B ist schon ohne weitere Arbeit am bisherigen Weg wirtschaftlich besser.' }}</p>
+        {% elif limit.state.value == 'time-independent' %}
+          <p>{{ 'At the entered hourly rate of zero, extra work does not change the estimate.' if english else 'Beim eingegebenen Kostensatz von 0 € pro Stunde ändert weitere Arbeit die Schätzung nicht.' }}
+            {% if limit.tied_at_limit %}{{ 'The routes tie.' if english else 'Beide Wege sind gleichauf.' }}
+            {% else %}{{ 'The current route stays ahead.' if english else 'Der bisherige Weg bleibt wirtschaftlich besser.' }}{% endif %}
+          </p>
+        {% else %}
+          <p>{{ 'Time limit unknown. Enter the expected amounts, the hourly rate for the current route and the work estimate for Plan B.' if english else 'Zeitgrenze offen. Ergänze die erwarteten Beträge, den Kostensatz des bisherigen Wegs und den geschätzten Aufwand für Plan B.' }}</p>
+        {% endif %}
+        <p class="form-text">{{ 'This is a forecast at unchanged Plan B, not a booking. Costs already incurred do not change the limit.' if english else 'Das ist eine Schätzung bei unverändertem Plan B, keine Buchung. Bereits angefallene Kosten ändern die Grenze nicht.' }}</p>
+      </div>
     </section>
   {% endif %}
 </main>
