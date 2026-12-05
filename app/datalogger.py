@@ -129,7 +129,7 @@ def android_motion():
         if request.content_length > 1024:
             abort(413)
         fields = {"channel_id", "kind", "value"}
-        if set(request.form) - (fields | {"_csrf_token"}) or not fields <= set(request.form):
+        if set(request.form) - (fields | {"_csrf_token", "captured_at_ms"}) or not fields <= set(request.form):
             abort(400)
         if any(len(request.form.getlist(key)) != 1 for key in request.form):
             abort(400)
@@ -137,21 +137,77 @@ def android_motion():
         try:
             if len(channel_id) != 36 or str(UUID(channel_id)) != channel_id or not 1 <= len(value) <= 48:
                 abort(400)
-            store.add_motion_observation(channel_id, kind, value, actor, admin=admin)
+            store.add_motion_observation(channel_id, kind, value, actor, admin=admin,
+                                         captured_at_ms=request.form.get("captured_at_ms") or None)
         except PermissionError:
             abort(403)
         except (TypeError, ValueError, OverflowError):
-            abort(422, "Der Messwert oder die Kanaleinheit passt nicht.")
-        flash("Bewegungsmesswert gespeichert.")
-        response = redirect(url_for("datalogger.channel", channel_id=channel_id), code=303)
+            abort(422, "Messwert, Gerätezeit oder Kanaleinheit passt nicht. Bei Bedarf neu messen.")
+        if request.headers.get("Accept") == "application/json":
+            response = make_response("", 204)
+        else:
+            flash("Bewegungsmesswert gespeichert." if kind in {"acceleration", "angular_speed"}
+                  else "Sensormesswert gespeichert.")
+            response = redirect(url_for("datalogger.channel", channel_id=channel_id), code=303)
     else:
-        units = {unit for unit, _ in MOTION_OBSERVATIONS.values()}
+        units = {unit for _, unit, _, _ in MOTION_OBSERVATIONS.values()}
         channels = [channel for channel in store.channels_for(actor, admin)
                     if channel["unit"] in units and store.can_edit(channel, actor, admin)]
-        response = make_response(render_template("datalogger/android_motion.html", channels=channels))
+        response = make_response(render_template(
+            "datalogger/android_motion.html", channels=channels, observations=MOTION_OBSERVATIONS,
+        ))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+@bp.get("/android-motion/history")
+@login_required
+def open_android_motion_history():
+    """Navigate from the sensor screen without interpreting browser data as a URL."""
+    if not direct_loopback_request():
+        abort(403)
+    values = request.args.getlist("channel_id")
+    if set(request.args) != {"channel_id"} or len(values) != 1:
+        abort(400)
+    channel_id = values[0]
+    try:
+        if len(channel_id) != 36 or str(UUID(channel_id)) != channel_id:
+            abort(400)
+    except ValueError:
+        abort(400)
+    _read_channel(channel_id)
+    response = redirect(url_for("datalogger.channel", channel_id=channel_id), code=303)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@bp.post("/android-motion/channel")
+@login_required
+def create_android_motion_channel():
+    """Create a private channel in the sensor's canonical unit without leaving the measurement."""
+    if not direct_loopback_request():
+        abort(403)
+    if request.mimetype != "application/x-www-form-urlencoded" or not request.content_length:
+        abort(400)
+    if request.content_length > 1024:
+        abort(413)
+    names = {"kind", "name", "_csrf_token"}
+    if set(request.form) - names or any(len(request.form.getlist(key)) != 1 for key in request.form):
+        abort(400)
+    kind = request.form.get("kind", "")
+    if kind not in MOTION_OBSERVATIONS:
+        abort(422)
+    label, unit, _, _ = MOTION_OBSERVATIONS[kind]
+    name = request.form.get("name", "").strip() or label
+    if len(name) > 160 or any(ord(char) < 32 or ord(char) == 127 for char in name):
+        abort(422)
+    channel = _store().create_channel(name, g.user["username"], unit=unit)
+    response = jsonify(channel_id=channel, name=name, unit=unit)
+    response.status_code = 201
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
