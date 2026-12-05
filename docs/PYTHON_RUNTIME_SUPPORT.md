@@ -54,6 +54,11 @@ nicht angeboten. Der CI-Nachweis ersetzt keinen Laufzeit-/Gerätetest.
 
 ## Prüfung
 
+Pull Requests führen die blockierende, fokussierte Regression auf CPython 3.11
+und 3.14 aus, einschließlich Datenlogger-, Android-Sensor- und bestehender
+Laufzeitprüfungen. Beide Matrix-Läufe müssen erfolgreich sein; 3.15 bleibt
+experimentell. Die vollständige stabile Testmatrix auf `main` bleibt erhalten.
+
 ```bash
 python3.14 simpleoffice_runtime_support.py
 ./start.sh --check-system

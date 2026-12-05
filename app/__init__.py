@@ -198,13 +198,13 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
         return request.is_secure or app.config.get("SESSION_COOKIE_SECURE", False)
 
     def should_set_cookie(self, app, session):
-        # QR images are read-only subrequests commonly still in flight when an
-        # administrator submits the form on the same page. Refreshing the
-        # permanent session cookie on those responses can overwrite a newer
-        # cookie containing a POST/redirect flash. Let genuine session changes
-        # through, while keeping normal page requests on Flask's sliding expiry.
+        # Read-only assets and QR images can finish after a form submission.
+        # Do not let an older session-refresh response replace a newer login,
+        # CSRF token or POST/redirect flash. Real modifications and sliding
+        # expiry on normal application pages continue to use Flask's rules.
         if (
             request.endpoint in {
+                "static", "staticfile", "service_worker",
                 "federation_peer_admin.qr_svg",
                 "federation_peer_admin.lan_qr_svg",
                 "datalogger.authorize_android_motion",  # Read-only native preflight must not roll the WebView cookie.
@@ -591,6 +591,11 @@ PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
 
 @app.before_request
 def verify_browser_request():
+    if request.method == "POST" and request.endpoint in {
+        "datalogger.android_motion", "datalogger.create_android_motion_channel",
+    }:
+        if request.headers.get("Transfer-Encoding") or (request.content_length or 0) > 1024:
+            abort(413)
     sms_archive_routes.limit_request()
     library.book_scan_routes.limit_upload()
     fakturama_admin.limit_preview_upload()
