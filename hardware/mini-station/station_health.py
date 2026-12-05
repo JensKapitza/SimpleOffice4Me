@@ -19,6 +19,7 @@ SUPPORTED = ("Raspberry Pi Zero 2 W", "Raspberry Pi Zero W", "Raspberry Pi Zero"
 
 
 IMAGE_TARGETS = {
+    "trixie-armel-zero": ("Raspberry Pi Zero", "Raspberry Pi Zero W"),
     "trixie-arm64": ("Raspberry Pi Zero 2 W", "Raspberry Pi 3 Model B", "Raspberry Pi 3 Model B Plus"),
     "forky-arm64-preview": ("Raspberry Pi 5 Model B",),
     "trixie-amd64-test": ("x64 PC/VM",),

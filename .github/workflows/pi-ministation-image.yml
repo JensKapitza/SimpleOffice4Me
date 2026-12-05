@@ -115,6 +115,23 @@ jobs:
           cd hardware/mini-station
           python3 -m unittest -v test_assemble_armel_sd
           bash check_armel_sd_layout.sh
+  legacy-sd-candidate:
+    name: Assemble native Debian 13 ARMv6 on a disposable disk file
+    needs: legacy-sd-layout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ARM emulator and filesystem build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static binfmt-support dosfstools e2fsprogs fdisk mtools
+          sudo update-binfmts --enable qemu-arm
+          grep -Fx enabled /proc/sys/fs/binfmt_misc/qemu-arm
+      - name: Assemble and inspect package-derived SD candidate without publishing it
+        run: bash hardware/mini-station/check_armel_sd_candidate.sh
   wifi-client-userspace:
     name: Verify Debian WLAN client packages on ARM64
     runs-on: ubuntu-24.04-arm

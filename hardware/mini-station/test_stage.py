@@ -73,6 +73,23 @@ class StagingTests(unittest.TestCase):
                 self.assertEqual("unknown", json.loads(status.read_text())["image_profile"])
                 self.assertNotIn("invalid-profile-secret", status.read_text())
 
+    def test_native_legacy_profile_distinguishes_zero_from_zero_2_w(self):
+        from station_health import boot_status, image_model_status
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            out = path / "overlay"
+            stage(SOURCE, out, "trixie-armel-zero")
+            marker = out / "usr/share/simpleoffice-scanstation/image-profile"
+            model = path / "model"
+            for name, expected in (("Raspberry Pi Zero Rev 1.2", "target"),
+                                   ("Raspberry Pi Zero Rev 1.3", "target"),
+                                   ("Raspberry Pi Zero W Rev 1.1", "target"),
+                                   ("Raspberry Pi Zero 2 W Rev 1.0", "different")):
+                with self.subTest(model=name):
+                    model.write_bytes(name.encode("ascii") + b"\0")
+                    hw = boot_status(model)["hardware"]
+                    self.assertEqual(expected, image_model_status(marker, hw)["image_model_match"])
+
     def test_x64_missing_device_tree_matches_only_the_x64_test_image(self):
         from unittest.mock import patch
         from station_health import boot_status, image_model_status

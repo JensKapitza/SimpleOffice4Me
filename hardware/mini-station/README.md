@@ -496,3 +496,12 @@ vergleicht ihre Inhalte. Die Assemblierung lehnt vorhandene Ausgabepfade,
 Symlink-Eingaben und unpassende Volumes ab. Es werden keine Blockgeräte
 geöffnet und nichts gemountet. Dieser Test prüft noch keinen Start eines
 vollständigen Debian-Systems von SD.
+
+Der native Debian-13-Kandidat für Zero/Zero W/WH nutzt den gepinnten
+Debian-Root und signierte Debian-Pakete. Der Debian-Firmware-Hook erstellt
+Startdateien und Gerätebäume; die Root- und Boot-Partition werden per
+PARTUUID referenziert. Das Abbild enthält USB-WLAN-Firmware, Kamera- und
+Audio-Werkzeuge und Cockpit. WLAN ist nicht vorkonfiguriert, SSH und
+Cockpit sind bis zur bewussten Einrichtung gesperrt. Es werden weder
+Kontodaten noch persönliche Schlüssel mitgeliefert. Der Kandidat wird
+ohne nachgewiesenen Systemstart noch nicht zum Download angeboten.

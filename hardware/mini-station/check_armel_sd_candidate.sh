@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Disposable CI only. No mounts, block devices, physical flashing or publication.
+set -euo pipefail
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+disk_id="$(python3 -c 'import secrets; v=secrets.randbelow(0xffffffff)+1; print(f"{v:08x}")')"
+work="$(mktemp -d -t simpleoffice-zero-image.XXXXXXXX)"
+tag="simpleoffice-armel-image:${work##*.}"
+tag="${tag,,}"
+container=''
+built=false
+cleanup() {
+  local rc=$?
+  if [[ -n "$container" ]]; then docker rm "$container" >/dev/null || rc=1; fi
+  if "$built"; then docker image rm "$tag" >/dev/null || rc=1; fi
+  sudo rm -rf -- "$work"
+  return "$rc"
+}
+trap cleanup EXIT
+umask 077
+docker build --platform linux/arm/v5 --build-arg "DISK_ID=$disk_id" -t "$tag" \
+  -f "$here/Dockerfile.armel-image" "$here"
+built=true
+container="$(docker create --platform linux/arm/v5 --network none "$tag")"
+mkdir -p "$work/root"
+# Export a root built above from the pinned base and signed Debian packages.
+# Preserve package ownership and metadata; do not extract container mounts.
+docker export "$container" | sudo tar -xpf - --numeric-owner \
+  --exclude=dev --exclude=proc --exclude=sys --exclude=etc/hosts \
+  --exclude=etc/hostname --exclude=etc/resolv.conf -C "$work/root"
+root="$work/root"
+sudo mkdir -p "$root/"{dev,proc,sys,run}
+printf 'simpleoffice-zero\n' | sudo tee "$root/etc/hostname" >/dev/null
+printf '127.0.0.1 localhost\n127.0.1.1 simpleoffice-zero\n' | sudo tee "$root/etc/hosts" >/dev/null
+sudo test ! -s "$root/etc/machine-id"
+sudo test ! -e "$root/usr/sbin/policy-rc.d"
+for unit in cockpit.socket ssh.socket ssh.service; do
+  [[ "$(sudo readlink "$root/etc/systemd/system/$unit")" == /dev/null ]]
+done
+sudo test -z "$(sudo find "$root/etc/ssh" -name 'ssh_host_*' -print -quit)"
+sudo test -z "$(sudo find "$root/etc/NetworkManager/system-connections" -type f -print -quit)"
+
+# Reuse the same service/settings overlay as the other Mini-Station images.
+python3 "$here/stage_overlay.py" "$work/overlay" --image-profile trixie-armel-zero
+sudo cp -a --no-preserve=ownership "$work/overlay/usr/." "$root/usr/"
+sudo cp -a --no-preserve=ownership "$work/overlay/etc/." "$root/etc/"
+sudo install -D -m 0644 "$work/overlay/simpleoffice-scanstation.manifest.json" \
+  "$root/usr/share/simpleoffice-scanstation/overlay-manifest.json"
+sudo mv -- "$root/boot/firmware" "$work/firmware"
+sudo mkdir -m 0755 "$root/boot/firmware"
+truncate -s 256M "$work/boot.fat"
+mkfs.vfat -F 32 -h 2048 -n SO4ME_BOOT "$work/boot.fat" >/dev/null
+sudo mcopy -i "$work/boot.fat" -s "$work/firmware/"* ::
+truncate -s 1536M "$work/root.ext4"
+sudo mkfs.ext4 -q -F -L SO4ME_ROOT -d "$root" "$work/root.ext4"
+fsck.vfat -n "$work/boot.fat"
+e2fsck -fn "$work/root.ext4"
+python3 "$here/assemble_armel_sd.py" "$work/boot.fat" "$work/root.ext4" "$work/candidate.img" --disk-id "$disk_id"
+sfdisk --json "$work/candidate.img"
+mtype -i "$work/boot.fat" ::cmdline.txt | grep -Fw "root=PARTUUID=$disk_id-02"
+debugfs -R 'cat /etc/fstab' "$work/root.ext4" | grep -Fx "PARTUUID=$disk_id-02 / ext4 defaults 0 1"
+debugfs -R 'cat /usr/share/simpleoffice-scanstation/image-profile' "$work/root.ext4" | grep -Fx trixie-armel-zero
+sha256sum "$work/candidate.img"
+echo 'trixie_armel_sd_candidate=pass; native_kernel_and_rootfs=yes; board_boot=no; published=no'
