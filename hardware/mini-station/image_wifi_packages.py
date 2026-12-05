@@ -7,6 +7,10 @@ import sys
 PACKAGES = (
     "firmware-brcm80211", "hostapd", "iw", "iwd", "network-manager", "raspi-firmware", "wpasupplicant",
 )
+CSI_PACKAGES = (
+    "gstreamer1.0-libcamera", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good",
+    "gstreamer1.0-tools", "libcamera-ipa", "libcamera-tools",
+)
 COCKPIT_PACKAGES = ("cockpit", "cockpit-bridge", "cockpit-system", "cockpit-ws")
 _MAX = 8 * 1024 * 1024
 _VERSION = re.compile(r"[0-9A-Za-z.+:~\-]{1,160}")
@@ -53,14 +57,27 @@ def cockpit_inventory(status, socket_mask):
     return {**report, "socket": "masked"}
 
 
+def csi_inventory(status):
+    report = inventory(status, CSI_PACKAGES)
+    if not all(report["packages"].values()):
+        raise ValueError("The opt-in camera image must contain all native CSI packages")
+    return report
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--cockpit-socket-mask")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cockpit-socket-mask")
+    mode.add_argument("--csi-camera", action="store_true")
     args = parser.parse_args()
     data = sys.stdin.buffer.read(_MAX + 1)
     if len(data) > _MAX:
         raise SystemExit("Package database exceeds expected size")
     status = data.decode("utf-8")
-    report = (inventory(status) if args.cockpit_socket_mask is None
-              else cockpit_inventory(status, args.cockpit_socket_mask))
+    if args.csi_camera:
+        report = csi_inventory(status)
+    elif args.cockpit_socket_mask is None:
+        report = inventory(status)
+    else:
+        report = cockpit_inventory(status, args.cockpit_socket_mask)
     print(json.dumps(report, sort_keys=True))

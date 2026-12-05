@@ -7,16 +7,21 @@ mountpoint -q -- "$root"
 [[ "$(findmnt -rnco SOURCE --target "$root")" =~ ^/dev/loop[0-9]+p[0-9]+$ ]]
 profile="${2:?missing Debian image profile}"
 wifi_client="${3:?missing WLAN client flag}"
-case "$profile:$wifi_client" in
-  trixie-arm64:0|trixie-arm64:1) codename=trixie; arch=aarch64 ;;
-  forky-arm64-preview:0) codename=forky; arch=aarch64 ;;
-  trixie-amd64-test:0) codename=trixie; arch=x86_64 ;;
+csi_camera="${4:-0}"
+case "$profile:$wifi_client:$csi_camera" in
+  trixie-arm64:0:0|trixie-arm64:1:0|trixie-arm64:1:1) codename=trixie; arch=aarch64 ;;
+  forky-arm64-preview:0:0) codename=forky; arch=aarch64 ;;
+  trixie-amd64-test:0:0) codename=trixie; arch=x86_64 ;;
   *) exit 2 ;;
 esac
 [[ "$(uname -m)" == "$arch" ]]
 sudo grep -Fx "VERSION_CODENAME=$codename" "$root/etc/os-release"
 packages=(cockpit)
 if [[ "$wifi_client" == 1 ]]; then packages+=(iw wpasupplicant); fi
+if [[ "$csi_camera" == 1 ]]; then
+  packages+=(libcamera-tools libcamera-ipa gstreamer1.0-tools gstreamer1.0-libcamera
+             gstreamer1.0-plugins-base gstreamer1.0-plugins-good)
+fi
 sudo test ! -e "$root/usr/sbin/policy-rc.d"
 sudo test ! -L "$root/usr/sbin/policy-rc.d"
 sudo test ! -e "$root/etc/resolv.conf.simpleoffice-build"
@@ -57,4 +62,19 @@ if [[ "$wifi_client" == 1 ]]; then
   mask_unit wpa_supplicant.service
   sudo timeout 20s unshare --net chroot "$root" /usr/sbin/iw --version
   sudo timeout 20s unshare --net chroot "$root" /usr/sbin/wpa_supplicant -v
+fi
+if [[ "$csi_camera" == 1 ]]; then
+  # The mounted image must itself load the camera plugin and encode a
+  # synthetic frame unprivileged, offline, with no camera opened.
+  guest=(sudo timeout 35s unshare --net chroot --userspec=65534:65534 "$root"
+         /usr/bin/env HOME=/tmp GST_REGISTRY=/tmp/simpleoffice-gst-build-registry.bin)
+  sudo test ! -e "$root/tmp/simpleoffice-gst-build-registry.bin"
+  sudo test ! -L "$root/tmp/simpleoffice-gst-build-registry.bin"
+  sudo test -x "$root/usr/bin/cam"
+  "${guest[@]}" /usr/bin/gst-inspect-1.0 libcamerasrc >/dev/null
+  "${guest[@]}" /usr/bin/gst-launch-1.0 -q videotestsrc num-buffers=1 ! queue max-size-buffers=1 \
+    ! video/x-raw,format=NV12,colorimetry=bt709,width=640,height=480,framerate=15/1 \
+    ! videoconvert ! jpegenc snapshot=true quality=75 ! fdsink fd=1 sync=false | python3 -I -c \
+    'import sys; p=sys.stdin.buffer.read(384*1024+1); assert 4<len(p)<=384*1024 and p.startswith(bytes.fromhex("ffd8")) and p.endswith(bytes.fromhex("ffd9")); print("scanstation_csi_image_gstreamer_fixture=pass")'
+  sudo rm -f -- "$root/tmp/simpleoffice-gst-build-registry.bin"
 fi

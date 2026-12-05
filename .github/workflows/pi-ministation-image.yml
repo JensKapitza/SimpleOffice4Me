@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   image:
-    name: Build ${{ matrix.profile }} image
+    name: Build ${{ matrix.profile }}${{ matrix.suffix }} image
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -20,6 +20,9 @@ jobs:
       matrix:
         include:
           - profile: trixie-arm64
+            runner: ubuntu-24.04-arm
+          - profile: trixie-arm64
+            suffix: -csi-camera
             runner: ubuntu-24.04-arm
           - profile: forky-arm64-preview
             runner: ubuntu-24.04-arm
@@ -53,19 +56,24 @@ jobs:
       - name: Build image and exercise actual Debian user space
         env:
           PROFILE: ${{ matrix.profile }}
-        run: bash hardware/mini-station/build_image.sh "$PROFILE" "$RUNNER_TEMP/ministation-image"
+          IMAGE_SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$IMAGE_SUFFIX" == -csi-camera ]]; then args+=(--csi-camera); fi
+          bash hardware/mini-station/build_image.sh "$PROFILE" "$RUNNER_TEMP/ministation-image" "${args[@]}"
       - name: Boot the exact x64 test image in an isolated UEFI virtual machine
         if: matrix.profile == 'trixie-amd64-test'
         run: bash hardware/mini-station/check_x64_boot.sh "$RUNNER_TEMP/ministation-image/simpleoffice-ministation-trixie-amd64-test.img.xz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mini-station-${{ matrix.profile }}
+          name: mini-station-${{ matrix.profile }}${{ matrix.suffix }}
           path: ${{ runner.temp }}/ministation-image/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
       - name: Build and validate a configured image locally without publishing it
-        if: matrix.profile == 'trixie-arm64'
+        if: matrix.profile == 'trixie-arm64' && matrix.suffix != '-csi-camera'
         run: |
           set -euo pipefail
           fixture="$RUNNER_TEMP/scanstation-plan.json"
@@ -180,7 +188,7 @@ jobs:
         with:
           name: trixie-ministation-wifi-client-test
           path: images/wifi-client
-      - name: Verify the standard downloads and the optional WLAN download
+      - name: Verify standard, WLAN and CSI test image downloads
         shell: bash
         run: |
           set -euo pipefail
@@ -192,8 +200,10 @@ jobs:
             test -s upstream.txt
             test -s wifi-packages.json
             test -s cockpit-packages.json
-            mapfile -tn 4 checksums < SHA256SUMS
-            if ! [[ ${#checksums[@]} -eq 3 &&
+            expected=3
+            if [[ "$image" == *-csi-camera.img.xz ]]; then expected=4; fi
+            mapfile -tn 5 checksums < SHA256SUMS
+            if ! [[ ${#checksums[@]} -eq $expected &&
                     ${checksums[0]:0:64} =~ ^[0-9a-f]{64}$ &&
                     ${checksums[0]:64} == "  $image" &&
                     ${checksums[1]:0:64} =~ ^[0-9a-f]{64}$ &&
@@ -203,6 +213,10 @@ jobs:
               echo "Missing or unexpected image/package checksum entries" >&2
               exit 1
             fi
+            if [[ "$expected" == 4 ]]; then
+              [[ ${checksums[3]:0:64} =~ ^[0-9a-f]{64}$ && ${checksums[3]:64} == "  camera-packages.json" ]]
+              python3 -c 'import json; d=json.load(open("camera-packages.json")); p=d["packages"]; assert d["schema"]==1 and d["source"]=="image-dpkg-status" and set(p)=={"gstreamer1.0-libcamera","gstreamer1.0-plugins-base","gstreamer1.0-plugins-good","gstreamer1.0-tools","libcamera-ipa","libcamera-tools"} and all(isinstance(v,str) and v for v in p.values())'
+            fi
             sha256sum --check --strict SHA256SUMS
             python3 -c 'import json; d=json.load(open("cockpit-packages.json")); p=d["packages"]; assert d["socket"] == "masked" and set(p) == {"cockpit", "cockpit-bridge", "cockpit-system", "cockpit-ws"} and all(isinstance(v, str) and v for v in p.values())'
             xz --test "$image"
@@ -211,3 +225,4 @@ jobs:
             verify_image "images/mini-station-$profile" "simpleoffice-ministation-$profile.img.xz"
           done
           verify_image "images/wifi-client" "simpleoffice-ministation-trixie-arm64-wifi-client.img.xz"
+          verify_image "images/mini-station-trixie-arm64-csi-camera" "simpleoffice-ministation-trixie-arm64-csi-camera.img.xz"

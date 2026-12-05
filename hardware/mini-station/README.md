@@ -447,3 +447,22 @@ Diagnosepfad. Vor produktivem Einsatz Rendern, Bildschirmwechsel und etwaige
 Startabfragen am konkreten Gerät testen. Kein offizielles Debian-Theme.
 
 Siehe [Debians Dokumentation zur Theme-Auswahl und zum Initramfs](https://manpages.debian.org/trixie/plymouth/plymouth-set-default-theme.1.en.html).
+
+### CSI-Vorschau für die Klingelstation (Debian 13 ARM64)
+
+`bash build_image.sh trixie-arm64 ./csi-test --csi-camera` baut ein separates
+Testabbild für den Pi Zero 2 W auf der bisherigen Debian-13-ARM64-Basis. Es
+enthält WLAN-Client-Werkzeuge, native libcamera-/GStreamer-Pakete und Cockpit
+mit weiterhin deaktiviertem Webzugang. Weder ein WLAN noch ein Kameradienst wird
+beim Bauen oder durch diese Option automatisch eingerichtet. Die übrigen
+Images (auch x64 und Forky) ändern ihren Paketumfang nicht. Das optionale
+`camera-packages.json` nennt die eingebauten Paketversionen und wird mit dem
+Abbild prüfsummengeprüft. Ein synthetischer JPEG-Test läuft im Dateisystem
+dieses Abbilds ohne Netzwerk und ohne angeschlossene Kamera.
+
+Vor Ort zuerst `cam -l` unter dem Stationskonto prüfen. Für den eigentlichen
+privaten Bildversand ist der gesonderte Klingel-Stand aus PR #1409 nötig;
+das Image installiert nicht automatisch SimpleOffice4Me, die Kopplung oder
+einen Kameraempfänger. Bootdateien und Gerätebaum bleiben unverändert. Ein
+originaler Zero/Zero W ohne „2“ ist kein ARM64-Ziel dieser Variante. Kamera,
+Kabel, Kernel und Bildanzeige auf echter Hardware separat prüfen.

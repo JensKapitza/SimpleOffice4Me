@@ -5,7 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from image_wifi_packages import COCKPIT_PACKAGES, cockpit_inventory, inventory
+from image_wifi_packages import COCKPIT_PACKAGES, CSI_PACKAGES, cockpit_inventory, csi_inventory, inventory
 
 
 class ImageWifiPackageTests(unittest.TestCase):
@@ -55,3 +55,32 @@ class ImageWifiPackageTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-I", str(script), "--cockpit-socket-mask", "/dev/null"],
                                 input=fixture, text=True, capture_output=True, check=True, timeout=5)
         self.assertEqual(expected, json.loads(result.stdout))
+
+    def test_csi_manifest_checks_only_installed_native_camera_components(self):
+        def entry(name, status="install ok installed"):
+            return f"Package: {name}\nStatus: {status}\nVersion: 0.4.0-7\n"
+        fixture = "\n".join(entry(name) for name in CSI_PACKAGES)
+        fixture += "\n" + entry("unrelated")
+        expected = {"schema": 1, "source": "image-dpkg-status",
+                    "packages": dict.fromkeys(CSI_PACKAGES, "0.4.0-7")}
+        self.assertEqual(expected, csi_inventory(fixture))
+        self.assertTrue(set(CSI_PACKAGES).isdisjoint(inventory(fixture)["packages"]))
+        incomplete = fixture.replace(entry("libcamera-tools"), entry("libcamera-tools", "deinstall ok config-files"))
+        with self.assertRaises(ValueError):
+            csi_inventory(incomplete)
+        script = Path(__file__).resolve().with_name("image_wifi_packages.py")
+        result = subprocess.run([sys.executable, "-I", str(script), "--csi-camera"],
+                                input=fixture, text=True, capture_output=True, check=True, timeout=5)
+        self.assertEqual(expected, json.loads(result.stdout))
+
+    def test_camera_option_cannot_change_x64_or_forky_images(self):
+        script = Path(__file__).resolve().with_name("build_image.sh")
+        with TemporaryDirectory() as workdir:
+            target = Path(workdir) / "must-not-exist"
+            for profile in ("trixie-amd64-test", "forky-arm64-preview"):
+                with self.subTest(profile=profile):
+                    result = subprocess.run(["bash", str(script), profile, str(target), "--csi-camera"],
+                                            text=True, capture_output=True, timeout=3)
+                    self.assertEqual(2, result.returncode)
+                    self.assertIn("require the Trixie ARM64 profile", result.stderr)
+                    self.assertFalse(target.exists())

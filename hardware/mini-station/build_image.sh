@@ -7,16 +7,20 @@ profile="${1:?Use trixie-arm64, forky-arm64-preview or trixie-amd64-test}"
 out="${2:?Provide a new staging/output directory}"
 plan_source=""
 wifi_client=0
+csi_camera=0
 if [[ $# -eq 4 && "$3" == "--plan" && -n "$4" ]]; then
   plan_source="$4"
 elif [[ $# -eq 3 && "$3" == "--wifi-client" ]]; then
   wifi_client=1
+elif [[ $# -eq 3 && "$3" == "--csi-camera" ]]; then
+  wifi_client=1
+  csi_camera=1
 elif [[ $# -ne 2 ]]; then
-  echo 'Usage: build_image.sh PROFILE NEW_OUTPUT_DIRECTORY [--plan LOCAL_PLAN_JSON | --wifi-client]' >&2
+  echo 'Usage: build_image.sh PROFILE NEW_OUTPUT_DIRECTORY [--plan LOCAL_PLAN_JSON | --wifi-client | --csi-camera]' >&2
   exit 2
 fi
 if [[ $wifi_client == 1 && "$profile" != trixie-arm64 ]]; then
-  echo '--wifi-client requires the Trixie ARM64 profile' >&2
+  echo '--wifi-client and --csi-camera require the Trixie ARM64 profile' >&2
   exit 2
 fi
 model=""
@@ -45,6 +49,8 @@ readonly profile os_path model arch
 readonly base_origin='https://cloud.debian.org/images/cloud/'
 if [[ -n "$plan_source" ]]; then
   readonly image_name="simpleoffice-ministation-$profile-configured.img.xz"
+elif [[ $csi_camera == 1 ]]; then
+  readonly image_name="simpleoffice-ministation-$profile-csi-camera.img.xz"
 elif [[ $wifi_client == 1 ]]; then
   readonly image_name="simpleoffice-ministation-$profile-wifi-client.img.xz"
 else
@@ -115,7 +121,7 @@ unmount_image_mount "$work/boot"
 sudo mount -o rw,nosuid,nodev -- "$root_partition" "$work/root"
 test -f "$work/root/etc/debian_version" -a -x "$work/root/usr/bin/python3"
 
-bash "$here/add_image_packages.sh" "$work/root" "$profile" "$wifi_client"
+bash "$here/add_image_packages.sh" "$work/root" "$profile" "$wifi_client" "$csi_camera"
 if [[ $wifi_client == 1 ]]; then
   sudo install -D -m 0644 "$here/prepare_wifi_client.py" \
     "$work/root/usr/lib/simpleoffice-scanstation/prepare_wifi_client.py"
@@ -209,6 +215,12 @@ sudo cat -- "$work/root/var/lib/dpkg/status" | python3 -I "$here/image_wifi_pack
   --cockpit-socket-mask "$socket_mask" > "$work/cockpit-packages.json"
 printf 'scanstation_image_cockpit_packages='
 cat -- "$work/cockpit-packages.json"
+if [[ $csi_camera == 1 ]]; then
+  sudo cat -- "$work/root/var/lib/dpkg/status" | python3 -I "$here/image_wifi_packages.py" \
+    --csi-camera > "$work/camera-packages.json"
+  printf 'scanstation_image_csi_packages='
+  cat -- "$work/camera-packages.json"
+fi
 if [[ "$arch" == aarch64 ]]; then sudo rm -- "$work/root/tmp/simpleoffice-qemu"; fi
 sudo rm -- "$work/root/tmp/simpleoffice-model" "$work/root/tmp/simpleoffice-health.json"
 unmount_image_mount "$work/root"
@@ -222,9 +234,11 @@ xz -T2 -4 --stdout -- "$work/board.img" > "$work/$image_name"
 (
   cd "$work"
   sha256sum -- "$image_name" wifi-packages.json cockpit-packages.json > SHA256SUMS
+  if [[ $csi_camera == 1 ]]; then sha256sum -- camera-packages.json >> SHA256SUMS; fi
   xz --test -- "$image_name"
 )
 mkdir -- "$out"
 mv -- "$work/base.json" "$out/debian-base.json"
 mv -- "$work/upstream.txt" "$work/upstream.SHA512SUMS" "$work/SHA256SUMS" \
   "$work/wifi-packages.json" "$work/cockpit-packages.json" "$work/$image_name" "$out/"
+if [[ $csi_camera == 1 ]]; then mv -- "$work/camera-packages.json" "$out/"; fi
