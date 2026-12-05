@@ -34,23 +34,61 @@ compatible="$(fdtget -t s "$work/qemu-zero.dtb" "$pm" compatible)"
 fdtput -t s "$work/qemu-zero.dtb" "$pm" status disabled
 [[ "$(fdtget -t s "$work/qemu-zero.dtb" "$pm" status)" == disabled ]]
 
-# Mirror the known-good emulator setup without reserving real GPU/video
-# CMA memory in the SD-controller test. Keep all other Debian arguments.
-test_args=()
-read -r -a disk_args <<<"$cmdline"
-for arg in "${disk_args[@]}"; do
-  if [[ "$arg" != cma=* ]]; then test_args+=("$arg"); fi
-done
-printf 'raspi0_test_only: cma=0; kernel/initramfs bytes: %s/%s\n' \
+# Use the known-good ARM1176 RAM guest console configuration; keep the
+# native firmware command line on the image intact.
+printf 'raspi0_test_only: kernel/initramfs bytes: %s/%s\n' \
   "$(stat -c %s "$work/$kernel")" "$(stat -c %s "$work/$initrd")"
 before="$(sha256sum -- "$disk")"
 rc=0
 timeout --kill-after=5s 160s qemu-system-arm -M raspi0 -display none -monitor none \
+  -qmp "unix:$work/qmp,server=on,wait=off" \
   -serial "file:$work/pl011.log" -serial "file:$work/mini-uart.log" -nic none -no-reboot \
   -drive "file=$disk,if=sd,format=raw,snapshot=on" \
   -kernel "$work/$kernel" -initrd "$work/$initrd" -dtb "$work/qemu-zero.dtb" \
-  -append "${test_args[*]} cma=0 loglevel=8 initcall_debug earlycon=pl011,mmio32,0x20201000,115200 console=ttyAMA0,115200 systemd.show_status=1 systemd.log_target=console" \
-  >"$work/qemu.log" 2>&1 || rc=$?
+  -append "earlycon=pl011,mmio32,0x20201000,115200 console=ttyS0,115200 console=ttyAMA0,115200 root=PARTUUID=$disk_id-02 rootfstype=ext4 rootwait ro loglevel=8 systemd.show_status=1 systemd.log_target=console" \
+  >"$work/qemu.log" 2>&1 &
+emulator=$!
+# Read-only diagnostic in a private local QMP socket. Sample only the
+# emulated CPU's program counter to separate a true stall from lost UART.
+python3 - "$work/qmp" <<'PY' >"$work/cpu.log" &
+import json
+import re
+import socket
+import sys
+import time
+
+for delay in (8, 12, 20):
+    time.sleep(delay)
+    try:
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(3)
+            conn.connect(sys.argv[1])
+            with conn.makefile("rb") as stream:
+                if "QMP" not in json.loads(stream.readline()):
+                    raise ValueError("unexpected QMP greeting")
+                for name, args in (
+                    ("qmp_capabilities", {}),
+                    ("human-monitor-command", {"command-line": "info registers"}),
+                ):
+                    request = {"execute": name, "arguments": args, "id": name}
+                    conn.sendall(json.dumps(request).encode() + b"\n")
+                    for _ in range(10):
+                        reply = json.loads(stream.readline())
+                        if reply.get("id") == name:
+                            break
+                    else:
+                        raise ValueError("missing QMP response")
+                    if "return" not in reply:
+                        raise ValueError("QMP command failed")
+                pc = re.search(r"\bR15=([0-9a-f]+)", reply["return"], flags=re.I)
+                print("raspi0_test_only: guest_pc=" + (pc.group(1) if pc else "unavailable"), flush=True)
+    except (OSError, ValueError):
+        print("raspi0_test_only: guest_pc=unavailable", flush=True)
+PY
+diagnostics=$!
+wait "$emulator" || rc=$?
+wait "$diagnostics"
+cat "$work/cpu.log"
 for log in pl011.log mini-uart.log qemu.log; do
   if [[ -f "$work/$log" ]]; then
     tail -n 100 "$work/$log"

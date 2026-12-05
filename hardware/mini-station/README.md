@@ -511,6 +511,8 @@ direkt aus der FAT-Partition des Kandidaten und startet Debian von seiner
 ext4-SD-Partition. Sie verlangt eine eingehängte Firmware-Partition,
 einen erfolgreichen Stationsdienst und das Mehrbenutzer-Ziel. Ein
 temporärer emulator-spezifischer Gerätebaum umgeht eine Abweichung im
-QEMU-Power-Controller. Nur QEMU startet ohne Speicherreservierung für
-Kamera/GPU (CMA); Gerätebaum und Startargumente auf SD bleiben unverändert.
+QEMU-Power-Controller. Für den Test nutzt QEMU dieselbe serielle Konsole
+wie die RAM-Prüfung. Bei einem Startabbruch protokolliert der Test
+zusätzlich die Position des emulierten Prozessors. Gerätebaum und
+Startargumente auf SD bleiben unverändert.
 GPU-Startfirmware, echtes USB/WLAN und Kamera werden dadurch nicht geprüft.
