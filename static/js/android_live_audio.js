@@ -9,6 +9,7 @@
     permission: ['Mikrofonzugriff erlauben. Erst danach startet der Sender.', 'primary'],
     unsupported: ['Dieses Android-Gerät hat keinen passenden Opus-Encoder.', 'warning'],
     'invalid-target': ['Gib zuerst die Empfängeradresse mit Port ein, zum Beispiel 192.168.1.50:5004.', 'warning'],
+    'protected-active': ['Stoppe zuerst den geschützten Live-Audio-Modus.', 'warning'],
     'invalid-port': ['Wähle einen RTP-Port zwischen 1024 und 65535.', 'warning'],
   };
 
@@ -38,6 +39,28 @@
       if (status.className !== classes) status.className = classes;
       updateText(status, message);
     };
+
+    const protectedPane = get('android-protected-audio-pane');
+    const protectedButton = get('android-protected-audio');
+    if (protectedPane && protectedButton && typeof native.protectedReceiver === 'function'
+        && typeof native.protectedSupported === 'function' && native.protectedSupported()) {
+      protectedPane.hidden = false;
+      protectedButton.addEventListener('click', event => {
+        if (!event.isTrusted || document.hidden) return;
+        const csrf = document.querySelector('meta[name=csrf-token]')?.content || '';
+        try {
+          const result = native.protectedReceiver(csrf);
+          if (result === 'ok') return;
+          if (result === 'manual-active') {
+            manualNotice = true;
+            show('Stoppe zuerst den laufenden RTP-Sender bzw. -Empfänger.', 'warning');
+            return;
+          }
+        } catch (_) { /* report only the generic blocked state */ }
+        manualNotice = true;
+        show('Geschützter Empfang nicht verfügbar. Lokale Android-Sitzung erneut öffnen.', 'warning');
+      });
+    }
 
     function receiverEndpoints(state) {
       if (state.platform !== 'android') return [];

@@ -13,6 +13,11 @@
   {% if streamer_hints %}<div class="alert alert-info" role="status" aria-live="polite"><strong>{{ 'AI hint (proposal only, nothing changed)' if g.language == 'en' else 'AI-Hinweis (nur Vorschlag, nichts geändert)' }}:</strong><ul class="mb-0">{% for hint in streamer_hints %}<li>{{ hint.reason }}</li>{% endfor %}</ul></div>{% endif %}
   <div id="stream-status" class="alert alert-secondary" role="status" aria-live="polite">{{ 'Loading status …' if g.language == 'en' else 'Status wird geladen …' }}</div>
   {% if android_audio %}
+  <div class="border rounded p-3 mb-3" id="android-protected-audio-pane" hidden>
+    <strong>{{ 'Protected live audio' if g.language == 'en' else 'Geschütztes Live-Audio' }}</strong>
+    <p class="mb-2">{{ 'Send to paired devices. Only the receiver chooses whose voice to play. Not compatible with plain RTP.' if g.language == 'en' else 'Sende an gekoppelte Geräte. Nur der Empfänger entscheidet, wen er hörbar macht. Nicht mit unverschlüsseltem RTP kompatibel.' }}</p>
+    <button class="btn btn-outline-primary" id="android-protected-audio" type="button">{{ 'Set up protected live audio' if g.language == 'en' else 'Geschütztes Live-Audio einrichten' }}</button>
+  </div>
   <div class="border rounded p-3 mb-3">
     <strong>{{ 'Get started' if g.language == 'en' else 'So startest du' }}</strong>
     <p class="mb-1">{{ '1. Start the receiver on the listening device. 2. Enter its address below on the sending device. 3. Start the microphone there. Both devices must be on the same trusted network; the RTP stream is not encrypted.' if g.language == 'en' else '1. Starte den Empfänger auf dem Gerät, das abspielen soll. 2. Gib dessen Adresse unten auf dem sendenden Gerät ein. 3. Starte dort das Mikrofon. Beide Geräte müssen im selben vertrauenswürdigen Netz sein. RTP ist nicht verschlüsselt.' }}</p>

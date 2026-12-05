@@ -94,6 +94,12 @@ final class AndroidAudioStreamer {
         }
     }
 
+    boolean manualModeActive() {
+        synchronized (lock) {
+            return (sender != null && sender.isRunning()) || (receiver != null && receiver.isRunning());
+        }
+    }
+
     String statusJson() {
         synchronized (lock) {
             try {

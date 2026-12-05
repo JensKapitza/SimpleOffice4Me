@@ -82,6 +82,8 @@ public class MainActivity extends Activity {
     private volatile boolean offlineSpeechResumed;
     private volatile String offlineSpeechSettingsNonce = "";
     private final AndroidAudioStreamer audioStreamer = new AndroidAudioStreamer();
+    private volatile long broadcastAudioPageEpoch;
+    private AndroidBroadcastSetup broadcastAudioSetup;
     private final AndroidIntentRouter intentRouter = new AndroidIntentRouter();
     private AlertDialog smsShareDialog;
     private final AndroidSmsImportController smsImport = new AndroidSmsImportController(this, mainHandler);
@@ -341,6 +343,13 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 pendingAudio = null;
+                broadcastAudioPageEpoch++;
+                if (broadcastAudioSetup != null) broadcastAudioSetup.cancel();
+                broadcastAudioSetup = null;
+                if (isLocalUrl(url) && "/auth/logout".equals(Uri.parse(url).getPath())) {
+                    AndroidBroadcastOwnerGate.PROCESS.clear();
+                    AndroidBroadcastReceiveService.stopLocally(MainActivity.this);
+                }
                 motionPage.clear();
                 if (smsShareDialog != null) smsShareDialog.dismiss();
                 intakeBarcode.onLoadStarted();
@@ -678,6 +687,8 @@ public class MainActivity extends Activity {
                 + "stopSender:()=>String(window.SimpleOfficeAndroid.stopAudioSender(bridgeToken)),"
                 + "startReceiver:(port)=>String(window.SimpleOfficeAndroid.startAudioReceiver(bridgeToken,Number(port||5004))),"
                 + "stopReceiver:()=>String(window.SimpleOfficeAndroid.stopAudioReceiver(bridgeToken)),"
+                + "protectedSupported:()=>Boolean(window.SimpleOfficeAndroid.protectedAudioReceiverAvailable(bridgeToken)),"
+                + "protectedReceiver:csrf=>String(window.SimpleOfficeAndroid.openProtectedAudioReceiver(bridgeToken,String(csrf||''))),"
                 + "testTone:()=>String(window.SimpleOfficeAndroid.playLocalAudioTest(bridgeToken))};"
                 + "window.SimpleOfficeNativeScreen=(function(){let pending=null,canvas=null,context=null,track=null;"
                 + "const ensureCanvas=(width,height)=>{if(!canvas){canvas=document.createElement('canvas');context=canvas.getContext('2d',{alpha:false});}canvas.width=width;canvas.height=height;return canvas;};"
@@ -792,6 +803,14 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == AndroidBroadcastSetup.NOTIFICATION_PERMISSION) {
+            if (broadcastAudioSetup != null) broadcastAudioSetup.onNotificationPermission();
+            return;
+        }
+        if (requestCode == AndroidBroadcastSetup.MICROPHONE_PERMISSION) {
+            if (broadcastAudioSetup != null) broadcastAudioSetup.onMicrophonePermission();
+            return;
+        }
         if (requestCode == AndroidSmsImportController.PERMISSION_REQUEST) {
             smsImport.onPermissionResult();
             return;
@@ -856,6 +875,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == AndroidBroadcastSetup.PICK_CERT) {
+            if (broadcastAudioSetup != null) broadcastAudioSetup.onCertificateResult(resultCode, data);
+            return;
+        }
         if (googleAuthorization != null && googleAuthorization.onActivityResult(requestCode, resultCode, data)) return;
         if (downloadHandler != null && downloadHandler.onActivityResult(requestCode, resultCode, data)) return;
         if (requestCode == LOCAL_FOLDER_REQUEST) {
@@ -1680,6 +1703,8 @@ public class MainActivity extends Activity {
             boolean identityCleared = getSharedPreferences(
                     "simpleoffice-android-identity", MODE_PRIVATE).edit().clear().commit();
             if (!identityCleared) return "identity-error";
+            AndroidBroadcastOwnerGate.PROCESS.clear();
+            AndroidBroadcastReceiveService.stopLocally(MainActivity.this);
             mainHandler.post(() -> {
                 CookieManager cookies = CookieManager.getInstance();
                 cookies.removeAllCookies(removed -> {
@@ -1699,8 +1724,33 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean protectedAudioReceiverAvailable(String token) {
+            return Build.VERSION.SDK_INT >= 29 && audioBridgeAllowed(token)
+                    && AndroidBroadcastOwnerGate.PROCESS.available();
+        }
+
+        @JavascriptInterface
+        public String openProtectedAudioReceiver(String token, String csrf) {
+            if (!protectedAudioReceiverAvailable(token) || !AndroidDeviceSourcePreview.isCsrf(csrf)) return "blocked";
+            if (audioStreamer.manualModeActive() || pendingAudio != null) return "manual-active";
+            long epoch = broadcastAudioPageEpoch;
+            mainHandler.post(() -> {
+                if (!audioBridgeAllowed(token) || broadcastAudioPageEpoch != epoch || audioStreamer.manualModeActive()
+                        || !hasWindowFocus() || isFinishing() || isDestroyed()) return;
+                if (broadcastAudioSetup != null) broadcastAudioSetup.cancel();
+                broadcastAudioSetup = new AndroidBroadcastSetup(MainActivity.this,
+                        () -> broadcastAudioPageEpoch == epoch && nativeBridgeToken.equals(token)
+                                && AUDIO_STREAM_PAGE.equals(currentWebViewUrl) && !audioStreamer.manualModeActive(),
+                        () -> audioBridgeAllowed(token), csrf);
+                broadcastAudioSetup.open();
+            });
+            return "ok";
+        }
+
+        @JavascriptInterface
         public String startAudioSender(String token, String targetsJson, int bitrateKbps) {
             if (!audioBridgeAllowed(token)) return "blocked";
+            if (AndroidBroadcastReceiveService.activeLocally() || AndroidBroadcastTalk.activeLocally()) return "protected-active";
             try {
                 if (!AndroidAudioStreamer.opusEncoderAvailable()) return "unsupported";
                 if (!AndroidAudioStreamer.hasValidTargets(targetsJson)) return "invalid-target";
@@ -1745,6 +1795,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String startAudioReceiver(String token, int port) {
             if (!audioBridgeAllowed(token)) return "blocked";
+            if (AndroidBroadcastReceiveService.activeLocally() || AndroidBroadcastTalk.activeLocally()) return "protected-active";
             try {
                 return audioStreamer.startReceiver(port);
             } catch (RuntimeException error) {
@@ -2151,6 +2202,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (broadcastAudioSetup != null) broadcastAudioSetup.pauseTransmission();
         motionResumed = false;
         if (motionPage != null) motionPage.clear();
         if (webView != null && bundledBackendReady && !mainFrameLoadFailed && isLocalUrl(webView.getUrl())) {
@@ -2210,10 +2262,18 @@ public class MainActivity extends Activity {
         webPermissionFlow.setResumed(true);
         if (deviceSourcePreview != null) deviceSourcePreview.onResume();
         if (managedSync != null) managedSync.onResume();
+        if (broadcastAudioSetup != null) broadcastAudioSetup.foregroundReturned();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && broadcastAudioSetup != null) broadcastAudioSetup.foregroundReturned();
     }
 
     @Override
     protected void onStop() {
+        if (broadcastAudioSetup != null) broadcastAudioSetup.pauseTransmission();
         AndroidOfflineSpeech.onStop(offlineSpeechOwner);
         webPermissionFlow.denyPending();
         super.onStop();
@@ -2233,6 +2293,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        broadcastAudioPageEpoch++;
+        if (broadcastAudioSetup != null) broadcastAudioSetup.cancel();
+        broadcastAudioSetup = null;
         motionResumed = false;
         if (motionPage != null) motionPage.close();
         if (smsShareDialog != null) smsShareDialog.dismiss();

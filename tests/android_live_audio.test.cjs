@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const script = readFileSync(process.env.TEST_ANDROID_LIVE_AUDIO_JS || join(__dirname, '../static/js/android_live_audio.js'), 'utf8');
 
-function fixture({denyClipboard = false, writeClipboard} = {}) {
+function fixture({denyClipboard = false, writeClipboard, protectedBridge = false} = {}) {
   const elements = {};
   const docEvents = {};
   const winEvents = {};
@@ -29,6 +29,10 @@ function fixture({denyClipboard = false, writeClipboard} = {}) {
     startReceiver: port => { calls.push(['receive', port]); return 'ok'; },
     testTone: () => { calls.push(['tone']); return 'ok'; },
   };
+  if (protectedBridge) {
+    native.protectedSupported = () => true;
+    native.protectedReceiver = csrf => { calls.push(['protected', csrf]); return 'ok'; };
+  }
   element('capture-backend').options = [{value: 'android'}];
   const window = {
     SimpleOfficeNativeAudio: native,
@@ -42,7 +46,7 @@ function fixture({denyClipboard = false, writeClipboard} = {}) {
       if (denyClipboard) throw Error('Clipboard unavailable');
       clipboard.push(value);
     }}}, document: {
-    getElementById: element, addEventListener: (key, fn) => { docEvents[key] = fn; },
+    getElementById: element, querySelector: () => ({content: 'test-csrf'}), addEventListener: (key, fn) => { docEvents[key] = fn; },
   }});
   return {element, calls, clipboard, state: value => { state = value; }, tick: () => tick(),
     signal: message => winEvents['simpleoffice:native-audio-status']({detail: {message}}),
@@ -193,4 +197,17 @@ test('pending clipboard success does not confirm an obsolete address after a net
   assert.deepEqual(f.clipboard, ['192.168.20.2:5010']);
   assert.equal(f.element('android-receiver-choice').value, '192.168.20.3:5010');
   assert.equal(f.element('android-receiver-copy-status').textContent, '');
+});
+
+test('protected receiver disclosure opens only the native dialog from a trusted gesture', () => {
+  const absent = fixture();
+  assert.equal(absent.element('android-protected-audio-pane').hidden, true);
+  assert.equal(absent.element('android-protected-audio').handlers.click, undefined);
+  const supported = fixture({protectedBridge: true});
+  assert.equal(supported.element('android-protected-audio-pane').hidden, false);
+  assert.deepEqual(supported.calls, []);
+  supported.element('android-protected-audio').handlers.click({isTrusted: false});
+  assert.deepEqual(supported.calls, []);
+  supported.element('android-protected-audio').handlers.click({isTrusted: true});
+  assert.deepEqual(supported.calls, [['protected', 'test-csrf']]);
 });
