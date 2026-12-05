@@ -1,0 +1,42 @@
+"""Guard the blocking pull-request checks for supported Python runtimes."""
+from pathlib import Path
+import re
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class PullRequestRuntimeMatrixTests(unittest.TestCase):
+    def setUp(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^  pr-regression:\n(.*?)(?=^  \w[\w-]*:|\Z)", workflow)
+        self.assertIsNotNone(match, "PR regression job is missing")
+        self.job = match.group(1)
+
+    def test_both_stable_runtimes_are_blocking_on_pull_requests(self):
+        self.assertIn("if: github.event_name == 'pull_request'", self.job)
+        self.assertRegex(self.job, r"(?m)^      fail-fast: false$")
+        self.assertRegex(self.job, r"(?m)^        python-version: \['3\.11', '3\.14'\]$")
+        self.assertNotIn("continue-on-error:", self.job)
+        self.assertIn("name: PR regression (Python ${{ matrix.python-version }})", self.job)
+        self.assertIn("python-version: ${{ matrix.python-version }}", self.job)
+
+    def test_datalogger_regressions_run_on_both_runtimes(self):
+        step = re.search(r"(?m)^      - name: Run data logger regressions\n(.*)$", self.job)
+        self.assertIsNotNone(step, "Sensor regression step is missing")
+        self.assertIn("run: python -m unittest -v tests.test_datalogger "
+                      "tests.test_android_motion_fixture_http tests.test_android_sensor_contract", step.group(1))
+        self.assertNotIn("if:", step.group(1))
+        self.assertIn("python -m unittest -v tests.test_ci_pr_runtime_matrix", self.job)
+
+    def test_existing_regression_checks_remain_enabled(self):
+        for module in ("test_pico_gateway_startup", "test_pico_sensor_gateway", "test_python_runtime_support.py",
+                       "test_start_script.py", "test_android_apk_build_matrix.py", "test_finance_fints_sync_http",
+                       "test_lot_mass_balance", "test_lot_movements", "test_lot_movements_http",
+                       "test_lot_recycling_http", "test_frontend_route_contract", "test_library_presence_transitions",
+                       "test_library_presence_http"):
+            with self.subTest(module=module):
+                self.assertIn(module, self.job)
+        self.assertIn("python tools/check_project_policy.py .", self.job)
+        self.assertIn("python -m compileall -q app tools", self.job)

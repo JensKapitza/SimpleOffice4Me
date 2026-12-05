@@ -38,9 +38,28 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _android_capture_time(raw, saved_at):
+    if not isinstance(raw, str) or not re.fullmatch(r"[1-9][0-9]{12}", raw):
+        raise ValueError("Invalid Android observation timestamp")
+    seconds, milliseconds = divmod(int(raw), 1000)
+    capture = datetime.fromtimestamp(seconds, timezone.utc) + timedelta(milliseconds=milliseconds)
+    if not saved_at - timedelta(hours=1) <= capture <= saved_at + timedelta(seconds=5):
+        raise ValueError("Android observation timestamp outside the local capture window")
+    return capture.isoformat(timespec="milliseconds")
+
+
 MOTION_OBSERVATIONS = {
-    "acceleration": ("m/s²", 2000.0),
-    "angular_speed": ("rad/s", 100.0),
+    # Label, channel unit, inclusive lower/upper acceptance bounds.
+    "acceleration": ("Beschleunigung mit Schwerkraft", "m/s²", 0, 2000),
+    "angular_speed": ("Drehgeschwindigkeit", "rad/s", 0, 100),
+    "linear_acceleration": ("Beschleunigung ohne Schwerkraft", "m/s²", 0, 2000),
+    "gravity": ("Schwerkraft", "m/s²", 0, 200),
+    "magnetic_field": ("Magnetfeldstärke", "µT", 0, 100000),
+    "light": ("Umgebungslicht", "lx", 0, 1000000),
+    "pressure": ("Luftdruck", "hPa", 0, 2000),
+    "proximity": ("Näherung", "cm", 0, 1000),
+    "ambient_temperature": ("Umgebungstemperatur", "°C", -100, 150),
+    "humidity": ("Relative Luftfeuchte", "%", 0, 100),
 }
 
 
@@ -331,13 +350,13 @@ class DataLoggerStore:
         with self.connect() as db:
             self._write_sample(db, channel_id, source_id, when, number, metadata, actor)
 
-    def add_motion_observation(self, channel_id, kind, value, actor, *, admin=False):
+    def add_motion_observation(self, channel_id, kind, value, actor, *, admin=False, captured_at_ms=None):
         """Record a deliberately submitted observation, not an attested device measurement."""
         if kind not in MOTION_OBSERVATIONS:
-            raise ValueError("Unbekannter Bewegungssensor.")
-        unit, bound = MOTION_OBSERVATIONS[kind]
+            raise ValueError("Unbekannter Android-Sensor.")
+        _, unit, minimum, maximum = MOTION_OBSERVATIONS[kind]
         number = float(value)
-        if not math.isfinite(number) or not 0 <= number <= bound:
+        if not math.isfinite(number) or not minimum <= number <= maximum:
             raise ValueError("Ungültiger Messwert.")
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -346,7 +365,14 @@ class DataLoggerStore:
                 raise PermissionError
             if channel["unit"] != unit:
                 raise ValueError("Die Einheit des Kanals passt nicht zum Messwert.")
-            self._write_sample(db, channel_id, None, utc_now(), number, {"observation": kind}, actor)
+            metadata = {"observation": kind}
+            if captured_at_ms is None:
+                when = utc_now()
+            else:
+                saved_at = datetime.now(timezone.utc)
+                when = _android_capture_time(captured_at_ms, saved_at)
+                metadata["saved_at"] = saved_at.isoformat(timespec="milliseconds")
+            self._write_sample(db, channel_id, None, when, number, metadata, actor)
 
     def _write_sample(self, db, channel_id, source_id, when, number, metadata, actor):
         sample = db.execute(
@@ -466,6 +492,15 @@ class DataLoggerStore:
             item["source_name"] = item.get("source_name") or "Manuelle Eingabe"
             item["source_kind"] = item.get("source_kind") or "manual"
             item["source_metric"] = str(config.get("json_path") or config.get("metric") or config.get("path") or "").strip()
+            observation = item["metadata"].get("observation") if isinstance(item["metadata"], dict) else None
+            if (item["source_id"] is None and isinstance(observation, str)
+                    and observation in MOTION_OBSERVATIONS):
+                item.update(source_name="Android-Sensor (übermittelt)", source_kind="android_sensor",
+                            source_metric=MOTION_OBSERVATIONS[observation][0])
+                saved_at = item["metadata"].get("saved_at")
+                item["time_basis"] = "device_reported" if saved_at else "received"
+                if saved_at:
+                    item["saved_at"] = saved_at
             result.append(item)
         return result
 
