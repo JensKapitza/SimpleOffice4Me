@@ -14,7 +14,10 @@ import re
 # These pages require the app's native, direct-loopback bridge rather than
 # the generic Docker desktop browser. Keep them identified in the inventory;
 # their success and denied contexts are exercised by the Android acceptance.
-NATIVE_ANDROID_PAGES = frozenset({"/datalogger/android-motion"})
+NATIVE_ANDROID_PAGES = frozenset({
+    "/datalogger/android-motion",
+    "/datalogger/android-motion/history",
+})
 
 PROTOCOL_PREFIXES = (
     "/api/",

@@ -54,6 +54,18 @@ class BrowserPageCrawlTests(unittest.TestCase):
         self.assertTrue(browser_page_candidate(base + "/android/device-sources/", base))
         self.assertEqual((True, ""), browser_candidate("/datalogger/", "datalogger.index"))
 
+    def test_android_motion_history_is_covered_by_native_acceptance(self):
+        base = "http://127.0.0.1:8080"
+        route = "/datalogger/android-motion/history"
+        self.assertEqual(
+            (False, "native-android-acceptance"),
+            browser_candidate(route, "datalogger.open_android_motion_history"),
+        )
+        self.assertFalse(browser_page_candidate(base + route, base))
+        self.assertFalse(browser_page_candidate(base + route + "?channel_id=fixture", base))
+        self.assertEqual((True, ""), browser_candidate("/datalogger/", "datalogger.index"))
+        self.assertTrue(browser_page_candidate(base + "/datalogger/channels/fixture", base))
+
     def test_nested_api_routes_are_not_html_inventory_candidates(self):
         base = "http://127.0.0.1:8080"
         routes = (
