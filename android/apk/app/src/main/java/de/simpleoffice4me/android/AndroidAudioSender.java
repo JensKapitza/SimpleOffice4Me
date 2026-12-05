@@ -1,11 +1,5 @@
 package de.simpleoffice4me.android;
 
-import android.media.AudioFormat;
-import android.media.AudioRecord;
-import android.media.MediaCodec;
-import android.media.MediaFormat;
-import android.media.MediaRecorder;
-
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -18,12 +12,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Captures Android microphone audio and sends Opus packets over RTP/UDP. */
 final class AndroidAudioSender {
-    static final int SAMPLE_RATE = 48000;
-    static final int CHANNELS = 2;
+    static final int SAMPLE_RATE = AndroidMicrophoneOpus.SAMPLE_RATE;
+    static final int CHANNELS = AndroidMicrophoneOpus.CHANNELS;
     static final int RTP_PAYLOAD_TYPE = 111;
-    private static final int FRAME_SAMPLES = 960;
-    private static final int MONO_FRAME_BYTES = FRAME_SAMPLES * 2;
-    private static final int STEREO_FRAME_BYTES = FRAME_SAMPLES * CHANNELS * 2;
 
     static final class Target {
         final String host;
@@ -35,7 +26,7 @@ final class AndroidAudioSender {
         }
     }
 
-    private static final class ResolvedTarget {
+    static final class ResolvedTarget {
         final InetAddress address;
         final int port;
 
@@ -85,29 +76,21 @@ final class AndroidAudioSender {
     }
 
     private void run() {
-        AudioRecord recorder = null;
-        MediaCodec encoder = null;
         DatagramSocket datagramSocket = null;
         String stage = "Das Empfängerziel konnte nicht aufgelöst werden.";
         try {
             List<ResolvedTarget> resolvedTargets = resolveTargets(targets);
             if (!running.get()) return;
-            stage = "Das Android-Mikrofon konnte nicht geöffnet werden. Prüfe Mikrofonzugriff und andere aktive Apps.";
-            recorder = createRecorder();
-            stage = "Der Android-Opus-Encoder konnte nicht starten.";
-            encoder = createEncoder();
             stage = "Die UDP-Verbindung konnte nicht vorbereitet werden.";
             datagramSocket = new DatagramSocket();
             socket = datagramSocket;
             if (!running.get()) return;
-            stage = "Das Android-Mikrofon liefert keine Aufnahme. Prüfe Mikrofonzugriff und andere aktive Apps.";
-            recorder.startRecording();
-            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
-                throw new IllegalStateException("audio-record-not-recording");
-            }
-            ready = true;
             stage = "Der Live-Stream wurde unterbrochen. Prüfe Mikrofon, WLAN und Empfänger.";
-            stream(recorder, encoder, datagramSocket, resolvedTargets);
+            DatagramSocket transport = datagramSocket;
+            AndroidMicrophoneOpus.run(bitrateKbps, running::get, () -> ready = true,
+                    new RtpOutput(transport, resolvedTargets)::send);
+        } catch (AndroidMicrophoneOpus.CaptureFailure exception) {
+            if (running.get()) error = exception.getMessage();
         } catch (SecurityException exception) {
             if (running.get()) error = "Mikrofonberechtigung fehlt oder wurde entzogen.";
         } catch (Exception exception) {
@@ -115,108 +98,36 @@ final class AndroidAudioSender {
         } finally {
             ready = false;
             running.set(false);
-            if (recorder != null) {
-                try { recorder.stop(); } catch (IllegalStateException ignored) { }
-                recorder.release();
-            }
-            stopCodec(encoder);
             if (datagramSocket != null) datagramSocket.close();
             socket = null;
             thread = null;
         }
     }
 
-    private static AudioRecord createRecorder() {
-        int minBuffer = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        if (minBuffer <= 0) throw new IllegalStateException("audio-record-buffer");
-        AudioRecord recorder = new AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                Math.max(minBuffer, MONO_FRAME_BYTES * 4));
-        if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-            recorder.release();
-            throw new IllegalStateException("audio-record-init");
+    static final class RtpOutput {
+        private final DatagramSocket socket;
+        private final List<ResolvedTarget> targets;
+        private final int ssrc;
+        private int sequence;
+        private boolean first = true;
+
+        RtpOutput(DatagramSocket socket, List<ResolvedTarget> targets) {
+            this.socket = socket;
+            this.targets = targets;
+            SecureRandom random = new SecureRandom();
+            sequence = random.nextInt(0x10000);
+            ssrc = random.nextInt();
         }
-        return recorder;
-    }
 
-    private MediaCodec createEncoder() throws Exception {
-        MediaFormat format = MediaFormat.createAudioFormat(
-                MediaFormat.MIMETYPE_AUDIO_OPUS, SAMPLE_RATE, CHANNELS);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, bitrateKbps * 1000);
-        format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, STEREO_FRAME_BYTES);
-        MediaCodec encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS);
-        try {
-            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-            encoder.start();
-            return encoder;
-        } catch (RuntimeException error) {
-            encoder.release();
-            throw error;
-        }
-    }
-
-    private void stream(
-            AudioRecord recorder,
-            MediaCodec encoder,
-            DatagramSocket datagramSocket,
-            List<ResolvedTarget> resolvedTargets) throws Exception {
-        byte[] mono = new byte[MONO_FRAME_BYTES];
-        long samplesSubmitted = 0;
-        SecureRandom random = new SecureRandom();
-        int sequence = random.nextInt(0x10000);
-        int ssrc = random.nextInt();
-        boolean firstPacket = true;
-        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-
-        while (running.get() && !Thread.currentThread().isInterrupted()) {
-            int read = recorder.read(mono, 0, mono.length, AudioRecord.READ_BLOCKING);
-            if (read < 0 && running.get()) throw new IllegalStateException("audio-record-read");
-            if (read <= 0) continue;
-            read -= read % 2;
-            samplesSubmitted = queuePcm(encoder, mono, read, samplesSubmitted);
-            int outputIndex;
-            while ((outputIndex = encoder.dequeueOutputBuffer(info, 0)) >= 0) {
-                if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
-                    ByteBuffer output = encoder.getOutputBuffer(outputIndex);
-                    if (output != null) {
-                        byte[] opus = new byte[info.size];
-                        output.position(info.offset);
-                        output.limit(info.offset + info.size);
-                        output.get(opus);
-                        long timestamp = (info.presentationTimeUs * SAMPLE_RATE / 1_000_000L) & 0xffffffffL;
-                        byte[] rtp = rtpPacket(opus, sequence++, timestamp, ssrc, firstPacket);
-                        firstPacket = false;
-                        for (ResolvedTarget target : resolvedTargets) {
-                            datagramSocket.send(new DatagramPacket(rtp, rtp.length, target.address, target.port));
-                        }
-                    }
-                }
-                encoder.releaseOutputBuffer(outputIndex, false);
+        boolean send(byte[] opus, long presentationTimeUs) throws Exception {
+            long timestamp = (presentationTimeUs * SAMPLE_RATE / 1_000_000L) & 0xffffffffL;
+            byte[] rtp = rtpPacket(opus, sequence++, timestamp, ssrc, first);
+            first = false;
+            for (ResolvedTarget target : targets) {
+                socket.send(new DatagramPacket(rtp, rtp.length, target.address, target.port));
             }
+            return true;
         }
-    }
-
-    private static long queuePcm(MediaCodec encoder, byte[] mono, int read, long samplesSubmitted) {
-        int inputIndex = encoder.dequeueInputBuffer(10000);
-        if (inputIndex < 0) return samplesSubmitted;
-        ByteBuffer input = encoder.getInputBuffer(inputIndex);
-        if (input == null) {
-            encoder.queueInputBuffer(inputIndex, 0, 0, 0, 0);
-            return samplesSubmitted;
-        }
-        input.clear();
-        for (int offset = 0; offset < read; offset += 2) {
-            input.put(mono[offset]).put(mono[offset + 1]);
-            input.put(mono[offset]).put(mono[offset + 1]);
-        }
-        long ptsUs = samplesSubmitted * 1_000_000L / SAMPLE_RATE;
-        int monoSamples = read / 2;
-        encoder.queueInputBuffer(inputIndex, 0, monoSamples * 4, ptsUs, 0);
-        return samplesSubmitted + monoSamples;
     }
 
     private static List<ResolvedTarget> resolveTargets(List<Target> targets) throws Exception {
@@ -238,9 +149,4 @@ final class AndroidAudioSender {
         return packet.array();
     }
 
-    private static void stopCodec(MediaCodec codec) {
-        if (codec == null) return;
-        try { codec.stop(); } catch (IllegalStateException ignored) { }
-        codec.release();
-    }
 }
