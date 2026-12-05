@@ -47,8 +47,7 @@ final class AndroidAudioRtpAcceptance {
 
     private static void playTone(DatagramSocket sender, InetAddress target, int port, int ssrc,
                                  int startTimestamp, AndroidAudioReceiver receiver, String label) throws Exception {
-        byte[][] payloads = new byte[TONE.length][];
-        for (int i = 0; i < payloads.length; i++) payloads[i] = decodeHex(TONE[i]);
+        byte[][] payloads = tonePayloads();
         for (int frame = 0; frame < 60 && !receiver.hasOutput(); frame++) {
             byte[] data = payloads[frame % payloads.length];
             byte[] packet = ByteBuffer.allocate(12 + data.length)
@@ -59,6 +58,12 @@ final class AndroidAudioRtpAcceptance {
         }
         await(() -> receiver.isReceiving() && receiver.isDecoding() && receiver.hasOutput(),
                 receiver, label + ": RTP, Opus decode or PCM output missing");
+    }
+
+    static byte[][] tonePayloads() {
+        byte[][] payloads = new byte[TONE.length][];
+        for (int i = 0; i < payloads.length; i++) payloads[i] = decodeHex(TONE[i]);
+        return payloads;
     }
 
     private static byte[] decodeHex(String hex) {

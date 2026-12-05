@@ -32,6 +32,12 @@ final class AndroidBroadcastPlayback {
 
     static AndroidBroadcastStream.Output open(Context context, BooleanSupplier receiverActive,
                                               Runnable endThisStream) throws IOException {
+        return open(context, receiverActive, endThisStream, () -> {});
+    }
+
+    // Package-private observer for verifying actual native PCM writes in the disposable AVD.
+    static AndroidBroadcastStream.Output open(Context context, BooleanSupplier receiverActive,
+                                              Runnable endThisStream, Runnable pcmWritten) throws IOException {
         var manager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
         if (manager == null || !receiverActive.getAsBoolean()) throw new IOException("Audio output not available");
         var focusActive = new AtomicBoolean(true);
@@ -59,7 +65,7 @@ final class AndroidBroadcastPlayback {
             if (!focusActive.get() || !receiverActive.getAsBoolean()) throw new IOException("Audio authorization ended");
             track.play();
             BooleanSupplier canPlay = () -> focusActive.get() && receiverActive.getAsBoolean();
-            var active = new AndroidBroadcastPlayout(new Hardware(codec, track, focus, stopped, canPlay),
+            var active = new AndroidBroadcastPlayout(new Hardware(codec, track, focus, stopped, canPlay, pcmWritten),
                     canPlay, System::currentTimeMillis);
             playout.set(active);
             if (!canPlay.getAsBoolean()) active.close();
@@ -136,14 +142,17 @@ final class AndroidBroadcastPlayback {
         private final Focus focus;
         private final AtomicBoolean stopped;
         private final BooleanSupplier canPlay;
+        private final Runnable pcmWritten;
         private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
-        Hardware(MediaCodec codec, AudioTrack track, Focus focus, AtomicBoolean stopped, BooleanSupplier canPlay) {
+        Hardware(MediaCodec codec, AudioTrack track, Focus focus, AtomicBoolean stopped,
+                 BooleanSupplier canPlay, Runnable pcmWritten) {
             this.codec = codec;
             this.track = track;
             this.focus = focus;
             this.stopped = stopped;
             this.canPlay = canPlay;
+            this.pcmWritten = pcmWritten;
         }
 
         @Override public void decodeAndWrite(byte[] opus, long ptsUs) {
@@ -176,6 +185,7 @@ final class AndroidBroadcastPlayback {
                     if (!canPlay.getAsBoolean()) return;
                     int written = track.write(pcm, info.size, AudioTrack.WRITE_NON_BLOCKING);
                     if (written < 0) throw new IllegalStateException("Audio device stopped accepting PCM");
+                    if (written > 0) pcmWritten.run();
                 } finally {
                     codec.releaseOutputBuffer(outputIndex, false);
                 }
