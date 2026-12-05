@@ -18,6 +18,8 @@ on:
       - templates/optional_setup/index.html
       - tests/browser/peer_to_peer_smoke.py
       - tests/test_federation_admin_ui.py
+      - tests/test_federation_local_identity.py
+      - app/__init__.py
       - tests/federation_admin_ui_fixture.py
       - tests/test_federation_admin_pairing_ui.py
       - tests/test_federation_admin_policy_ui.py

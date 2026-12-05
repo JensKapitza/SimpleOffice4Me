@@ -1131,12 +1131,31 @@ public class MainActivity extends Activity {
     private final class NativeBridge {
         @JavascriptInterface
         public String requestMotion(String bridgeToken, String nonce, String kind, String csrf) {
+            return requestMotionInternal(bridgeToken, nonce, kind, csrf, 0);
+        }
+
+        @JavascriptInterface
+        public String requestMotionHoldingScreen(String token, String nonce, String kind, String csrf, int series) {
+            if (series <= 0) return "blocked";
+            return requestMotionInternal(token, nonce, kind, csrf, series);
+        }
+
+        @JavascriptInterface
+        public void releaseMotionScreen(String token, String nonce, int series) {
+            if (!bridgeAllowed(token) || !AndroidMotionPage.URL.equals(currentWebViewUrl)
+                    || nonce == null || nonce.length() != 36 || series <= 0) return;
+            mainHandler.post(() -> {
+                if (bridgeAllowed(token) && motionPage != null) motionPage.releaseScreen(nonce, series);
+            });
+        }
+
+        private String requestMotionInternal(String bridgeToken, String nonce, String kind, String csrf, int series) {
             if (!bridgeAllowed(bridgeToken) || !AndroidMotionPage.URL.equals(currentWebViewUrl)
                     || nonce == null || nonce.length() != 36
-                    || !("acceleration".equals(kind) || "angular_speed".equals(kind))
+                    || kind == null || kind.length() > 24 || AndroidMotionSample.Kind.byKey(kind) == null
                     || !AndroidDeviceSourcePreview.isCsrf(csrf)) return "blocked";
             mainHandler.post(() -> {
-                if (bridgeAllowed(bridgeToken) && motionPage != null) motionPage.requested(nonce, kind, csrf);
+                if (bridgeAllowed(bridgeToken) && motionPage != null) motionPage.requested(nonce, kind, csrf, series);
             });
             return "pending";
         }
