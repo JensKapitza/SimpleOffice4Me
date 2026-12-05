@@ -1,10 +1,13 @@
 """HTTP authorization and read-only contract for IMAP migration inventory."""
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from bs4 import BeautifulSoup
 
 from app import app, db as database
 from app.mail_client import MailStore
@@ -131,3 +134,34 @@ class MailMigrationInventoryHttpTests(unittest.TestCase):
         self.assertIsNone(report["rows"][0]["difference"])
         for client in clients:
             self.assertEqual(["LIST", "STATUS", "LOGOUT"], [verb for verb, *_ in client.calls])
+
+    def test_inventory_view_embeds_the_already_checked_report_for_download(self):
+        class TargetImap(FakeInventoryImap):
+            def status(self, folder, fields):
+                code, rows = super().status(folder, fields)
+                return code, [row.replace(b"MESSAGES 4", b"MESSAGES 2") for row in rows]
+
+        source, target = FakeInventoryImap(), TargetImap()
+        with patch("app.mail_migration_inventory.ImapArchive._connect", side_effect=[source, target]) as connect:
+            page = self.client.post("/documents/mail/migration/inventory", data={
+                "source_account_id": self.source["id"], "target_account_id": self.target["id"],
+                "source_password": "source-password", "target_password": "target-password",
+            })
+        self.assertEqual(200, page.status_code)
+        self.assertEqual("no-store", page.headers["Cache-Control"])
+        dom = BeautifulSoup(page.data, "html.parser")
+        self.assertEqual("-2", dom.select("tbody tr")[0].find_all("td")[4].get_text(strip=True))
+        embedded = dom.select_one("#imap-migration-report-data")
+        self.assertIsNotNone(embedded)
+        self.assertEqual("application/json", embedded["type"])
+        report = json.loads(embedded.string)
+        self.assertIn(report["generated_at"], dom.get_text())
+        self.assertEqual(4, report["source"]["messages"])
+        self.assertEqual(2, report["target"]["messages"])
+        self.assertEqual(-2, report["rows"][0]["difference"])
+        self.assertFalse(report["content_verified"])
+        self.assertNotIn("source-password", embedded.string)
+        self.assertNotIn("target-password", embedded.string)
+        self.assertEqual(2, connect.call_count)
+        for connection in (source, target):
+            self.assertEqual(["LIST", "STATUS", "LOGOUT"], [verb for verb, *_ in connection.calls])

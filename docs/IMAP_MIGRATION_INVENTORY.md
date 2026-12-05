@@ -4,7 +4,11 @@ The existing IMAP account page has a read-only migration preflight. Configure
 the old mailbox and optionally the new one as owned mail accounts. Explicitly
 select both, check the inventory, or request a JSON report. Re-enter passwords
 only if needed; the existing encrypted secret store and certificate-verified
-IMAP login are reused. The report never includes credentials.
+IMAP login are reused. The report never includes credentials. On the results
+page, “Download this report (JSON)” saves exactly the displayed check, including
+its original timestamp, without contacting either mailbox again. The direct
+JSON action on the account page explicitly performs a fresh check and remains
+available without JavaScript. No server-side report storage is added.
 
 The inventory uses LIST and STATUS (MESSAGES, UNSEEN, UIDVALIDITY, UIDNEXT)
 only. It distinguishes selectable and non-selectable folders and explicitly

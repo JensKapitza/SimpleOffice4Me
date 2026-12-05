@@ -11,6 +11,13 @@
   </tbody></table></div>
   {% if report.target_only %}<h2 class="h6">{{ 'Additional target folders' if g.language == 'en' else 'Weitere Zielordner' }}</h2><p>{{ report.target_only|join(', ') }}</p>{% endif %}
   <p class="form-text">{{ 'Copy messages with a dedicated migration tool (e.g. imapsync), then run the comparison again. Preserve independent backups and verify content.' if g.language == 'en' else 'Nachrichten mit einem geeigneten Migrationswerkzeug (z. B. imapsync) kopieren, anschließend den Vergleich wiederholen. Unabhängige Sicherung und Inhaltsprüfung beibehalten.' }}</p>
-  <a class="btn btn-outline-primary" href="{{ url_for('mail_client.index') }}#imap-migration">{{ 'Back to IMAP' if g.language == 'en' else 'Zurück zu IMAP' }}</a>
+  <script type="application/json" id="imap-migration-report-data">{{ report|tojson }}</script>
+  <div class="d-flex flex-wrap gap-2">
+    <button class="btn btn-primary" type="button" id="imap-migration-report-download" hidden>{{ 'Download this report (JSON)' if g.language == 'en' else 'Diesen Prüfbericht herunterladen (JSON)' }}</button>
+    <a class="btn btn-outline-primary" href="{{ url_for('mail_client.index') }}#imap-migration">{{ 'Back to IMAP' if g.language == 'en' else 'Zurück zu IMAP' }}</a>
+  </div>
 </main>
+{% endblock %}
+{% block script %}
+<script defer src="{{ url_for('static', filename='js/mail_migration_report.js') }}"></script>
 {% endblock %}
