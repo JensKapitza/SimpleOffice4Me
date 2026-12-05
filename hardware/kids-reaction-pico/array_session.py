@@ -39,6 +39,7 @@ class ArraySession:
         self.recent = []
         self._line = bytearray()
         self._drop = False
+        self._cr = False
         self._dark()
 
     def _dark(self):
@@ -51,6 +52,12 @@ class ArraySession:
             self.recent = (self.recent + [self.epoch])[-8:]
         self.epoch = self.active_cue = self.locating = None
         self.inputs.lock()
+        # Never assemble a command across a closed connection. Discard its
+        # remaining bytes up to the next LF, even if they look like HELLO2.
+        if self._line or self._cr:
+            self._drop = True
+        self._line = bytearray()
+        self._cr = False
         self._dark()
 
     def _send(self, *fields):
@@ -137,8 +144,13 @@ class ArraySession:
                     self._command(self._line.decode("ascii").split(" "), self.clock())
                 self._line = bytearray()
                 self._drop = False
-            elif byte != 13 and not self._drop:
-                if byte < 32 or byte > 126 or len(self._line) >= MAX_FRAME:
+                self._cr = False
+            elif not self._drop:
+                if self._cr:
+                    self._drop = True
+                elif byte == 13:
+                    self._cr = True
+                elif byte < 32 or byte > 126 or len(self._line) >= MAX_FRAME:
                     self._drop = True
                 else:
                     self._line.append(byte)

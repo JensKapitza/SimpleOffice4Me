@@ -105,6 +105,10 @@ und Tastenmessungen enthalten die Kennung des bestätigten Raumintervalls.
 und nicht während eines Spiels. Der LED-Ausgang ist optional. Bei
 Verbindungsausfall werden Signale ausgeschaltet und Eingaben gesperrt.
 Die Felder nach der Befehlsnummer fehlen, wenn kein Argument angegeben ist.
+Zeilen enden mit LF oder CRLF. Eingebettete oder doppelte CR-Zeichen machen
+den gesamten Frame ungültig. Nach einem Verbindungsabbruch wird ein bereits
+begonnener Frame bis zum nächsten LF verworfen; erst danach kann ein neuer
+Handshake angenommen werden.
 Für v2 kannst du auf der Spielraumseite gezielt **Taster-Array** wählen
 und den eigenen Adapter
 bestätigen. Die Seite zeigt bestätigte ID, Tastenanzahl, Modus und DIP-Freigabe.

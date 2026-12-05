@@ -105,6 +105,40 @@ class ArraySessionTests(unittest.TestCase):
         a.send("LOCATE2", 5, a.identity)
         self.assertFalse(a.find[-1])
 
+    def test_crlf_is_allowed_only_at_frame_end(self):
+        a = Station()
+        a.step(data=f"HELLO2 {a.epoch}\r".encode())
+        self.assertEqual([], a.frames)
+        a.step(data=b"\n")
+        self.assertTrue(a.frames[-1].startswith(b"READY2 "))
+        before = len(a.frames)
+        for verb, arg in (("MO\rDE2", "shortcut"), ("MODE2", "short\rcut"),
+                          ("MODE2", "shortcut\r\r")):
+            with self.subTest(verb=verb, arg=arg):
+                a.send(verb, 1, arg)
+                self.assertEqual(before, len(a.frames))
+                self.assertEqual("locked", a.mode.mode)
+        a.send("MODE2", 1, "shortcut")
+        self.assertEqual("shortcut", a.mode.mode)
+
+    def test_watchdog_discards_partial_handshake_until_next_lf(self):
+        a = Station()
+        a.handshake()
+        a.send("MODE2", 1, "game")
+        a.send("ROUND2", 2)
+        a.send("ARM2", 3, 1, 4000)
+        new_epoch = "0123456789abcdef"
+        a.step(data=f"HELLO2 {new_epoch[:8]}".encode())
+        before = len(a.frames)
+        a.step(2000, data=(new_epoch[8:] + "\n").encode())
+        self.assertIsNone(a.serial.epoch)
+        self.assertEqual("locked", a.mode.mode)
+        self.assertFalse(a.cue[-1])
+        self.assertEqual(before, len(a.frames))
+        a.step(data=f"HELLO2 {new_epoch}\n".encode())
+        self.assertEqual(new_epoch, a.serial.epoch)
+        self.assertTrue(a.frames[-1].startswith(b"READY2 "))
+
     def test_serial_write_error_locks_and_drops_cues(self):
         a = Station()
         a.handshake()
