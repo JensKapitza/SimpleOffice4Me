@@ -3,6 +3,11 @@
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 disk_id="$(python3 -c 'import secrets; v=secrets.randbelow(0xffffffff)+1; print(f"{v:08x}")')"
+out="${1:-}"
+[[ $# -le 1 ]]
+if [[ -n "$out" ]]; then
+  [[ ! -e "$out" && ! -L "$out" && -d "$(dirname -- "$out")" ]]
+fi
 work="$(mktemp -d -t simpleoffice-zero-image.XXXXXXXX)"
 tag="simpleoffice-armel-image:${work##*.}"
 tag="${tag,,}"
@@ -75,4 +80,30 @@ debugfs -R 'cat /usr/share/simpleoffice-scanstation/image-profile' "$work/root.e
 truncate -s 2G "$work/candidate.img"
 sha256sum "$work/candidate.img"
 bash "$here/check_armel_sd_boot.sh" "$work/candidate.img" "$work/firmware" "$disk_id"
-echo 'trixie_armel_sd_candidate=pass; native_kernel_and_rootfs=yes; board_boot=no; published=no'
+if [[ -n "$out" ]]; then
+  # Only publish the exact proven disk. The QEMU gate uses a snapshot and
+  # already verified that the backing image did not change.
+  mkdir -m 0700 -- "$out"
+  image=simpleoffice-ministation-trixie-armel-zero-test.img.xz
+  xz -T2 -3 --stdout -- "$work/candidate.img" >"$out/$image"
+  xz --test -- "$out/$image"
+  raw_sha="$(sha256sum -- "$work/candidate.img" | cut -d' ' -f1)"
+  python3 - "$disk_id" "$raw_sha" "$out/build.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+disk_id, raw_sha, output = sys.argv[1:]
+data = {"schema": 1, "distribution": "Debian 13", "architecture": "armel",
+        "boards": ["Zero", "Zero W", "Zero WH"], "boot_test": "qemu-raspi0-sd",
+        "physical_hardware_tested": False, "disk_id": disk_id,
+        "uncompressed_size": 2147483648, "uncompressed_sha256": raw_sha}
+Path(output).write_text(json.dumps(data, sort_keys=True) + "\n", encoding="ascii")
+PY
+  install -m 0644 "$here/README.armel-image.md" "$out/README.md"
+  (
+    cd -- "$out"
+    sha256sum -- "$image" build.json README.md >SHA256SUMS
+    sha256sum --check --strict SHA256SUMS
+  )
+fi
+echo 'trixie_armel_sd_candidate=pass; native_kernel_and_rootfs=yes; boot_test=qemu; physical_board_boot=no'

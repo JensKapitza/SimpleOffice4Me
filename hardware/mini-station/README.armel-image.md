@@ -1,0 +1,24 @@
+# Debian-13-Testabbild für ältere Raspberry Pi Zero
+
+Dieses Abbild ist für den ursprünglichen Zero, Zero W und Zero WH
+(ARMv6, Debian `armel`). Der **Zero 2 W** braucht das separate ARM64-Abbild.
+
+- Inhalt: Debian, SimpleOffice Mini-Station, Cockpit, WLAN-Werkzeuge
+  und USB-WLAN-Firmware sowie Kamera- und Audio-Werkzeuge.
+- Im Emulator geprüft: Debian startet aus der SD-Datei; Stations-
+  und Netzwerkdienste starten. Nicht geprüft: Pi-Startfirmware auf
+  echter Hardware, konkreter WLAN-Stick, Funk, echte Kamera und Ton.
+- Kein vorkonfiguriertes WLAN, kein Standardpasswort und kein freier
+  Fernzugriff. SSH und Cockpit bleiben gesperrt. Das ist zunächst ein
+  Starttest, keine vorkonfigurierte oder produktive Klingel.
+
+1. ZIP entpacken und im entpackten Ordner `sha256sum -c SHA256SUMS`
+   ausführen.
+2. Die Datei `simpleoffice-ministation-trixie-armel-zero-test.img.xz`
+   auf eine **leere Test-SD-Karte** schreiben. Das Schreiben löscht
+   die Zielkarte vollständig. Keine produktive Karte überschreiben.
+3. Den ersten Test mit Bildschirm am Pi durchführen. Geräte ohne
+   eingebautes WLAN benötigen zusätzlich einen unterstützten
+   USB-WLAN-Stick. Eine USB-Kamera und ein WLAN-Stick gemeinsam
+   benötigen am Zero einen USB-OTG-Hub, bei Bedarf mit eigener
+   Stromversorgung.

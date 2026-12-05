@@ -503,8 +503,9 @@ Startdateien und Gerätebäume; die Root- und Boot-Partition werden per
 PARTUUID referenziert. Das Abbild enthält USB-WLAN-Firmware, Kamera- und
 Audio-Werkzeuge und Cockpit. WLAN ist nicht vorkonfiguriert, SSH und
 Cockpit sind bis zur bewussten Einrichtung gesperrt. Es werden weder
-Kontodaten noch persönliche Schlüssel mitgeliefert. Der Kandidat wird
-ohne nachgewiesenen Systemstart noch nicht zum Download angeboten.
+Kontodaten noch persönliche Schlüssel mitgeliefert. Der Workflow verpackt den Kandidaten nur nach bestandenem Systemstart.
+Ein separater Lauf lädt das Abbild herunter und verifiziert beide SHA-256-
+Prüfsummen und die Partitionstabelle.
 
 Die zusätzliche QEMU-Abnahme liest Kernel, Initramfs und Gerätebaum
 direkt aus der FAT-Partition des Kandidaten und startet Debian von seiner

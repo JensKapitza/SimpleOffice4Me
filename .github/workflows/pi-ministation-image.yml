@@ -131,8 +131,31 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-user-static qemu-system-arm device-tree-compiler binfmt-support dosfstools e2fsprogs fdisk mtools
           sudo update-binfmts --enable qemu-arm
           grep -Fx enabled /proc/sys/fs/binfmt_misc/qemu-arm
-      - name: Assemble and boot the package-derived SD candidate without publishing it
-        run: bash hardware/mini-station/check_armel_sd_candidate.sh
+      - name: Assemble, boot and package the tested SD image
+        run: bash hardware/mini-station/check_armel_sd_candidate.sh "$RUNNER_TEMP/ministation-armel-zero"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trixie-armel-zero-sd-test
+          path: ${{ runner.temp }}/ministation-armel-zero/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  legacy-verify-download:
+    name: Independently download and verify the ARMv6 SD image
+    needs: legacy-sd-candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trixie-armel-zero-sd-test
+          path: ${{ runner.temp }}/downloaded-zero-image/
+      - name: Verify compressed and raw checksums, MBR and image profile
+        run: python3 hardware/mini-station/verify_armel_sd_download.py "$RUNNER_TEMP/downloaded-zero-image"
   wifi-client-userspace:
     name: Verify Debian WLAN client packages on ARM64
     runs-on: ubuntu-24.04-arm
