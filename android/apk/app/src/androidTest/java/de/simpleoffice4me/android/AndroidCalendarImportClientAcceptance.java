@@ -193,8 +193,21 @@ final class AndroidCalendarImportClientAcceptance {
         assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseEdit(response, List.of("name"), true));
         receipt.put("updated", "1");
         assertThrows(JSONException.class, () -> AndroidDeviceImportClient.verifyEditReceipt(receipt, approval));
-        response.put("fields", new JSONArray().put("phones"));
+        // The contact flow now offers separately confirmed additive phones and emails.
+        // This verifies the wire contract only, not a provider write or a general overwrite.
+        List<String> details = List.of("phones", "emails");
+        response.put("fields", new JSONArray(details));
+        var additions = AndroidDeviceImportClient.parseEdit(response, details, true);
+        assertEquals(details, additions.fields());
+        AndroidDeviceImportClient.verifyEditReceipt(
+                new JSONObject().put("updated", 1).put("fields", new JSONArray(details)), additions);
         assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseEdit(response, List.of("phones"), true));
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseEdit(response, details, false));
+        assertThrows(JSONException.class, () -> AndroidDeviceImportClient.verifyEditReceipt(
+                new JSONObject().put("updated", 1).put("fields", new JSONArray().put("phones")), additions));
+        response.put("fields", new JSONArray().put("account_name"));
+        assertThrows(JSONException.class,
+                () -> AndroidDeviceImportClient.parseEdit(response, List.of("account_name"), true));
         response.put("fields", new JSONArray().put("name").put("name"));
         assertThrows(JSONException.class, () -> AndroidDeviceImportClient.parseEdit(response, List.of("name", "name"), true));
     }
