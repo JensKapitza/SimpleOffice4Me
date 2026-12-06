@@ -1,0 +1,68 @@
+"""Check the inventory's actual Android camera and gallery intents on a fresh AVD."""
+from __future__ import annotations
+
+import re
+import time
+
+from tools.android_emulator_smoke import _adb
+
+APP = "de.simpleoffice4me.android"
+ORIGIN = "http://127.0.0.1:8765"
+CAPTURE = ORIGIN + "/inventory/capture"
+COMPONENT = re.compile(r"\b([\w.]+)/([\w.$]+)\b")
+FOREGROUND = re.compile(r"\b(?:mResumedActivity|topResumedActivity)\b")
+GALLERY_PACKAGES = {
+    "com.android.documentsui", "com.google.android.documentsui",
+    "com.android.providers.media.module", "com.google.android.providers.media.module",
+    "com.android.photopicker", "com.google.android.photopicker", "com.android.intentresolver",
+}
+
+
+def resumed_packages(snapshot):
+    return {match[1] for line in snapshot.splitlines() if FOREGROUND.search(line)
+            for match in COMPONENT.finditer(line)}
+
+
+def wait_for_foreground(serial, expected, description):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        status = _adb("shell", "dumpsys", "activity", "activities", serial=serial, timeout=5)
+        if resumed_packages(status) & expected:
+            return
+        time.sleep(0.25)
+    raise AssertionError(f"Android did not bring {description} to the foreground")
+
+
+def verify(page, serial):
+    handlers = _adb("shell", "cmd", "package", "query-activities", "--brief", "-a",
+                    "android.media.action.IMAGE_CAPTURE", serial=serial, timeout=5)
+    cameras = {match[1] for match in COMPONENT.finditer(handlers)} - (GALLERY_PACKAGES | {APP, "android"})
+    if not cameras:
+        raise AssertionError("The disposable Android image did not provide a camera app")
+    # Permission UX is covered separately; this check discriminates the actual
+    # camera from a document picker after camera access has been granted.
+    _adb("shell", "pm", "grant", APP, "android.permission.CAMERA", serial=serial, timeout=10)
+    page.goto(CAPTURE, wait_until="load")
+    page.wait_for_url(CAPTURE)
+    requests = []
+
+    def record(request):
+        if request.method == "POST" and request.url.startswith(CAPTURE):
+            requests.append(True)
+
+    page.on("request", record)
+    try:
+        # A second launch proves Back cancelled the first request and did not
+        # leave the native bridge or WebView callback busy.
+        for _ in range(2):
+            page.locator("#capture-take").click(timeout=15000)
+            wait_for_foreground(serial, cameras, "its camera app")
+            _adb("shell", "input", "keyevent", "KEYCODE_BACK", serial=serial, timeout=5)
+            wait_for_foreground(serial, {APP}, "SimpleOffice after cancelling the camera")
+        page.locator("#capture-choose").click(timeout=15000)
+        wait_for_foreground(serial, GALLERY_PACKAGES, "a system file or photo picker")
+        _adb("shell", "input", "keyevent", "KEYCODE_BACK", serial=serial, timeout=5)
+        wait_for_foreground(serial, {APP}, "SimpleOffice after cancelling the picker")
+        assert page.url == CAPTURE and not requests, "Cancel uploaded a photo or changed the inventory page"
+    finally:
+        page.remove_listener("request", record)

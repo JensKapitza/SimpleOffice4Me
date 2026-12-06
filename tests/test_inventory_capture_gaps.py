@@ -145,20 +145,26 @@ class CaptureOversizeTests(CaptureGapBase):
         self.assertIn("12 MiB", response.get_json()["error"])
 
     def test_persisting_upload_rejects_oversize_without_entry(self) -> None:
-        big = b"\x89PNG\r\n\x1a\n" + b"\x00" * MAX_PHOTO_BYTES
-        response = self.client.post(
-            "/inventory/capture/upload",
-            data={
-                "photo": (io.BytesIO(big), "gross.png"),
-                "client_request_id": self.next_token(),
-                "_csrf_token": self.csrf(),
-            },
-            content_type="multipart/form-data",
-        )
-        self.assertEqual(400, response.status_code)
-        self.assertIn("12 MiB", response.get_json()["error"])
+        from PIL import Image
+
+        generated = io.BytesIO()
+        Image.new("RGB", (2048, 2048), (31, 127, 219)).save(generated, format="PNG", compress_level=0)
+        big = generated.getvalue()
+        self.assertGreater(len(big), MAX_PHOTO_BYTES)
+        with patch("app.inventory_capture.analyze_photo") as analyze:
+            response = self.upload(big, BATCH_A)
+        self.assertEqual(413, response.status_code)
+        self.assertEqual("photo_too_large", response.get_json()["error_code"])
+        self.assertEqual(MAX_PHOTO_BYTES, response.get_json()["max_bytes"])
+        self.assertEqual("Foto überschreitet 12 MiB.", response.get_json()["error"])
+        analyze.assert_not_called()
         self.assertFalse(self.index_path().exists())
         self.assertEqual([], self.media_files())
+
+    def test_page_exposes_same_limit_as_server(self) -> None:
+        page = self.client.get("/inventory/capture")
+        self.assertIn(f'data-max-photo-bytes="{MAX_PHOTO_BYTES}"'.encode(), page.data)
+        self.assertIn(b"Maximal 12 MiB pro Foto", page.data)
 
 
 class CaptureRoute503Tests(CaptureGapBase):
