@@ -1,5 +1,8 @@
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -101,8 +104,8 @@ class StartScriptTests(unittest.TestCase):
         ):
             self.assertIn(requirement, script)
 
-        # Optional SFTP packages are auto-installed as wheels on normal Linux
-        # starts; Termux still uses start-sftp.sh with native pkg libraries.
+        # Linux setup installs optional SFTP wheels; Termux still uses
+        # start-sftp.sh with native pkg libraries.
         self.assertNotIn("python3-paramiko", script)
         self.assertIn("paramiko>=3.5,<6", script)
         self.assertIn('SIMPLEOFFICE_SFTP_INSTALL:-1', script)
@@ -150,12 +153,50 @@ class StartScriptTests(unittest.TestCase):
         self.assertIn("SIMPLEOFFICE_SFTP_INSTALL:-1", script)
         self.assertIn('[ "$IS_TERMUX" -eq 0 ]', script)
         self.assertIn('export PATH="$PATH:$VENV/bin"', script)
-        self.assertIn('&& ! piper_available; then', script)
         self.assertIn('if piper_available; then', script)
         self.assertIn("Stimmdateien werden separat konfiguriert", script)
         self.assertIn('echo "WARNUNG: Piper konnte nicht installiert werden;', script)
         self.assertIn('echo "WARNUNG: RapidOCR/ONNX Runtime konnten nicht installiert werden;', script)
-        self.assertIn('[ "$START_MODE" = run ] || optional_engines_ready', script)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("bash"), "Linux Bash launcher")
+    def test_prepared_venv_starts_offline_without_optional_packages(self):
+        source = Path(__file__).resolve().parents[1] / "start.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "start.sh"
+            shutil.copyfile(source, script)
+            python = root / "venv" / "bin" / "python"
+            python.parent.mkdir(parents=True)
+            python.write_text("""#!/bin/sh
+printf '%s\n' "$*" >> "$CALLS"
+case "$*" in
+    *"resolve_command"*|*"import rapidocr, onnxruntime"*|*"import invoke, paramiko"*) exit 1;;
+    *"--only-binary=:all:"*) exit 1;;
+esac
+exit 0
+""", encoding="utf-8")
+            python.chmod(0o755)
+            calls = root / "calls"
+            env = {"PATH": "/usr/bin:/bin", "HOME": tmp, "CALLS": str(calls),
+                   "PYTHON": str(python), "SIMPLEOFFICE_VENV": str(python.parents[1]),
+                   "SIMPLEOFFICE_NATIVE_PACKAGES": "0", "SIMPLEOFFICE_WEB_EXPORT_INSTALL": "0"}
+
+            def start(*args):
+                calls.unlink(missing_ok=True)
+                result = subprocess.run(
+                    ["bash", str(script), *args], env=env, text=True, capture_output=True, timeout=10,
+                )
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                return calls.read_text(encoding="utf-8").splitlines()
+
+            for args in ((), (), ("run",)):
+                with self.subTest(args=args):
+                    recorded = start(*args)
+                    self.assertIn("-m tools.launcher start", recorded)
+                    self.assertFalse(any("-m pip install" in call for call in recorded))
+            setup = start("setup")
+            self.assertEqual(3, sum("--only-binary=:all:" in call for call in setup))
+            self.assertFalse(any("tools.launcher start" in call for call in setup))
 
     def test_windows_start_installs_missing_optional_ocr_and_piper_wheels(self):
         root = Path(__file__).resolve().parents[1]

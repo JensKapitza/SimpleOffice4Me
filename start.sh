@@ -70,7 +70,7 @@ Die gefundenen Python-Pakete werden vor dem Dependency-Install gegen die
 SimpleOffice-Versionsanforderungen geprüft. Nur fehlende oder zu alte Pakete
 fallen anschließend auf pip in der lokalen .venv zurück.
 
-Der normale Webstart ergänzt fehlende optionale Wheels in der Projekt-.venv:
+Die Ersteinrichtung oder ./start.sh setup ergänzt fehlende optionale Wheels:
 Piper, RapidOCR/ONNX Runtime und Paramiko/Invoke. Installationen verwenden nur
 fertige Wheels, bauen also keine nativen Pakete aus Quellcode. Nicht passende
 Plattformen überspringen diese Extras mit einer Warnung; Systemfunktionen wie
@@ -81,11 +81,12 @@ Native Paketinstallation kann mit SIMPLEOFFICE_NATIVE_PACKAGES=0 deaktiviert
 werden. Eine vorhandene .venv wird nur dann neu erzeugt, wenn native Pakete
 sonst durch ihre Isolation nicht sichtbar wären.
 
-Optionale Wheels werden beim normalen Setup versucht. Das kann bei fehlender
-Internetverbindung den Start verlängern. Deaktivieren:
-  SIMPLEOFFICE_PIPER_INSTALL=0 ./start.sh
-  SIMPLEOFFICE_OCR_INSTALL=0 ./start.sh
-  SIMPLEOFFICE_SFTP_INSTALL=0 ./start.sh
+Eine startbereite Projekt-.venv startet ohne Prüfung oder Download optionaler
+Wheels. Fehlende Extras später mit ./start.sh setup ergänzen. Beim Setup
+können die optionalen Installationen einzeln deaktiviert werden:
+  SIMPLEOFFICE_PIPER_INSTALL=0 ./start.sh setup
+  SIMPLEOFFICE_OCR_INSTALL=0 ./start.sh setup
+  SIMPLEOFFICE_SFTP_INSTALL=0 ./start.sh setup
 Stimmenmodelle bleiben separat. Termux überspringt Piper/OCR-Wheels. run und
 --check-system installieren keine Pakete.
 
@@ -527,22 +528,6 @@ piper_available() {
     "$VENV/bin/python" -c 'from app.component_runtime import resolve_command; raise SystemExit(not resolve_command("piper"))'
 }
 
-optional_engines_ready() {
-  [ "$IS_TERMUX" -eq 1 ] && return 0
-  if [ "${SIMPLEOFFICE_PIPER_INSTALL:-1}" = "1" ] && ! piper_available; then
-    return 1
-  fi
-  if [ "${SIMPLEOFFICE_OCR_INSTALL:-1}" = "1" ] &&
-     ! "$VENV/bin/python" -c 'import rapidocr, onnxruntime' >/dev/null 2>&1; then
-    return 1
-  fi
-  if [ "${SIMPLEOFFICE_SFTP_INSTALL:-1}" = "1" ] &&
-     ! "$VENV/bin/python" -c 'import invoke, paramiko' >/dev/null 2>&1; then
-    return 1
-  fi
-  return 0
-}
-
 native_dependency_versions_ok() {
   "$VENV/bin/python" - <<'PY'
 from importlib.metadata import PackageNotFoundError, version
@@ -692,8 +677,7 @@ if [ "$STANDALONE" -eq 0 ] && [ "$CHECK_SYSTEM" -eq 0 ] && [ "$START_MODE" != se
   if [ -x "$VENV/bin/python" ] &&
      "$VENV/bin/python" "$ROOT/simpleoffice_runtime_support.py" >/dev/null 2>&1 &&
      "$VENV/bin/python" -c 'from importlib.metadata import version; version("simpleoffice4me")' >/dev/null 2>&1 &&
-     "$VENV/bin/python" -m pip check >/dev/null 2>&1 &&
-     { [ "$START_MODE" = run ] || optional_engines_ready; }; then
+     "$VENV/bin/python" -m pip check >/dev/null 2>&1; then
     export PATH="$PATH:$VENV/bin"
     cd "$ROOT"
     exec "$VENV/bin/python" -m tools.launcher start
