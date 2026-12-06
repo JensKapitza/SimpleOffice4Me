@@ -35,13 +35,15 @@ def trust_certificate():
     if not is_admin(g.user):
         abort(403)
     actor = str(g.user["username"])
-    store = _store()
     url = request.form.get("url", "")
     username = request.form.get("username", "").strip()[:128]
     fingerprint = request.form.get("fingerprint", "").lower()
     password = request.form.get("password", "")
     remember = request.form.get("remember") == "1"
     try:
+        if not password:
+            raise ValueError("Bitte das FRITZ!Box-Passwort für diese Zertifikatsfreigabe erneut eingeben.")
+        store = _store()
         details = probe_router_certificate(url)
         if not re.fullmatch(r"[0-9a-f]{64}", fingerprint) or not hmac.compare_digest(details["fingerprint"], fingerprint):
             raise ValueError("Das FRITZ!Box-Zertifikat hat sich geändert. Bitte erneut anzeigen und vergleichen.")

@@ -7,10 +7,13 @@ import http.client
 import ipaddress
 import socket
 import ssl
+from datetime import datetime, timezone
 from functools import partial
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from cryptography import x509
 
 
 class FritzBoxError(RuntimeError):
@@ -68,12 +71,25 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     def connect(self):
         raw_socket = socket.create_connection((self._connect_host, self.port), self.timeout)
         secured = self._context.wrap_socket(raw_socket, server_hostname=self.host)
-        if self._expected_fingerprint:
-            actual = hashlib.sha256(secured.getpeercert(binary_form=True)).hexdigest()
-            if not hmac.compare_digest(actual, self._expected_fingerprint):
+        try:
+            if self._expected_fingerprint:
+                self._verify_router_certificate(secured.getpeercert(binary_form=True))
+            self.sock = secured
+        finally:
+            # Failed verification never leaves a connected socket for HTTP.
+            if self.sock is not secured:
                 secured.close()
-                raise ssl.SSLCertVerificationError("router certificate fingerprint changed")
-        self.sock = secured
+
+    def _verify_router_certificate(self, der):
+        if not der or not hmac.compare_digest(hashlib.sha256(der).hexdigest(), self._expected_fingerprint):
+            raise ssl.SSLCertVerificationError("router certificate fingerprint changed")
+        try:
+            certificate = x509.load_der_x509_certificate(der)
+        except ValueError as exc:
+            raise ssl.SSLCertVerificationError("router certificate cannot be read") from exc
+        now = datetime.now(timezone.utc)
+        if not certificate.not_valid_before_utc <= now <= certificate.not_valid_after_utc:
+            raise ssl.SSLCertVerificationError("router certificate is outside its validity period")
 
 
 class PinnedHTTPHandler(urllib.request.HTTPHandler):

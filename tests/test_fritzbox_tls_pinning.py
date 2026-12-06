@@ -56,6 +56,8 @@ class FritzBoxTlsPinningTests(unittest.TestCase):
             .add_extension(x509.SubjectAlternativeName([x509.DNSName("fritz.box")]), critical=False)
             .sign(key, hashes.SHA256())
         )
+        self.valid_from = certificate.not_valid_before_utc
+        self.valid_until = certificate.not_valid_after_utc
         self.der = certificate.public_bytes(serialization.Encoding.DER)
         self.cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
         self.key_path.write_bytes(key.private_bytes(
@@ -98,6 +100,18 @@ class FritzBoxTlsPinningTests(unittest.TestCase):
             rejected.request("GET", "/tr64desc.xml")
         rejected.close()
         self.assertEqual(1, self.server.request_count)
+
+    def test_pinned_certificate_outside_validity_period_does_not_send_http(self):
+        for observed in (self.valid_from - timedelta(seconds=1), self.valid_until + timedelta(seconds=1)):
+            with self.subTest(observed=observed), patch("app.fritzbox_transport.datetime") as clock:
+                clock.now.return_value = observed
+                client = self._client(sha256(self.der).hexdigest())
+                try:
+                    with self.assertRaisesRegex(ssl.SSLCertVerificationError, "validity period"):
+                        client.request("GET", "/tr64desc.xml")
+                finally:
+                    client.close()
+        self.assertEqual(0, self.server.request_count)
 
     def test_certificate_inspection_reads_real_peer_metadata_without_http(self):
         address = ipaddress.ip_address("127.0.0.1")

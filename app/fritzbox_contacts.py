@@ -313,8 +313,8 @@ class FritzBoxClient:
             if isinstance(reason, ssl.SSLCertVerificationError):
                 if getattr(self, "certificate_pin", ""):
                     raise FritzBoxError(
-                        "FRITZ!Box-Zertifikat stimmt nicht mehr mit dem gespeicherten Fingerabdruck überein. "
-                        "Bitte Zertifikat erneut anzeigen und ausdrücklich freigeben."
+                        "FRITZ!Box-Zertifikat ist nicht gültig oder stimmt nicht mit dem gespeicherten Fingerabdruck überein. "
+                        "Bitte Router-Uhrzeit und Zertifikat prüfen, dann ein gültiges Zertifikat freigeben."
                     ) from exc
                 raise FritzBoxError(
                     "FRITZ!Box-Zertifikat ist nicht vertrauenswürdig. Die Prüfung bleibt aktiv. "

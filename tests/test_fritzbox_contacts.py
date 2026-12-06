@@ -156,6 +156,20 @@ class FritzBoxContactTests(unittest.TestCase):
             with self.assertRaises(Forbidden):
                 trust_certificate.__wrapped__()
 
+    def test_certificate_trust_requires_password_before_probing_or_loading_settings(self):
+        flask_app = Flask(__name__)
+        with flask_app.test_request_context("/contacts/fritzbox/trust-certificate", method="POST",
+                                           data={"username": "fixture"}):
+            g.user = {"username": "owner", "is_admin": True, "is_disabled": False}
+            with patch("app.fritzbox_certificate_routes.probe_router_certificate") as probe, \
+                    patch("app.fritzbox_certificate_routes._store") as store, \
+                    patch("app.fritzbox_certificate_routes.flash") as flash_message, \
+                    patch("app.fritzbox_certificate_routes.url_for", return_value="/contacts/fritzbox"):
+                self.assertEqual(302, trust_certificate.__wrapped__().status_code)
+            probe.assert_not_called()
+            store.assert_not_called()
+            self.assertIn("erneut eingeben", flash_message.call_args.args[0])
+
     def test_local_host_detection(self):
         self.assertTrue(_is_local_host("fritz.box"))
         self.assertTrue(_is_local_host("192.168.178.1"))
