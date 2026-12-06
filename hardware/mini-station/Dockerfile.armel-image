@@ -3,3 +3,6 @@ FROM debian@sha256:ccf17a434e754c788ed3ecfcb8f3343144283a31fd01d6a22985968b9fb21
 ARG DISK_ID
 COPY provision_armel_root.sh /tmp/
 RUN touch /.simpleoffice-image-build && bash /tmp/provision_armel_root.sh "$DISK_ID" && rm /tmp/provision_armel_root.sh /.simpleoffice-image-build
+COPY check_armel_image_container.sh /tmp/simpleoffice-check-root.sh
+USER 65534:65534
+HEALTHCHECK --interval=10s --timeout=5s --retries=2 CMD ["/bin/sh", "/tmp/simpleoffice-check-root.sh"]

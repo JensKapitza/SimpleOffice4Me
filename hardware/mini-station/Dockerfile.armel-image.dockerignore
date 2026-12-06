@@ -1,3 +1,4 @@
 *
 !Dockerfile.armel-image
 !provision_armel_root.sh
+!check_armel_image_container.sh

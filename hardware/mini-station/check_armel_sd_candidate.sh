@@ -22,15 +22,20 @@ cleanup() {
 }
 trap cleanup EXIT
 umask 077
+bash "$here/test_armel_image_container.sh"
 docker build --platform linux/arm/v5 --build-arg "DISK_ID=$disk_id" -t "$tag" \
   -f "$here/Dockerfile.armel-image" "$here"
 built=true
+# Execute the image's read-only probe with its unprivileged default user.
+[[ "$(docker image inspect --format '{{.Config.User}}' "$tag")" == 65534:65534 ]]
+docker run --rm --platform linux/arm/v5 --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges "$tag" /bin/sh /tmp/simpleoffice-check-root.sh
 container="$(docker create --platform linux/arm/v5 --network none "$tag")"
 mkdir -p "$work/root"
 # Export a root built above from the pinned base and signed Debian packages.
 # Preserve package ownership and metadata; do not extract container mounts.
 docker export "$container" | sudo tar -xpf - --numeric-owner \
-  --exclude=dev --exclude=proc --exclude=sys --exclude=run --exclude=.dockerenv --exclude=.dockerinit \
+  --exclude=dev --exclude=proc --exclude=sys --exclude=run --exclude=.dockerenv --exclude=.dockerinit --exclude=tmp/simpleoffice-check-root.sh \
   --exclude=etc/hosts --exclude=etc/hostname --exclude=etc/resolv.conf -C "$work/root"
 root="$work/root"
 # The workspace stays private (0700), but the guest's filesystem root
@@ -39,6 +44,7 @@ sudo chown 0:0 "$root"
 sudo chmod 0755 "$root"
 sudo install -d -m 0755 "$root/"{dev,proc,sys,run}
 sudo test ! -e "$root/.dockerenv"
+sudo test ! -e "$root/tmp/simpleoffice-check-root.sh"
 printf 'simpleoffice-zero\n' | sudo tee "$root/etc/hostname" >/dev/null
 printf '127.0.0.1 localhost\n127.0.1.1 simpleoffice-zero\n' | sudo tee "$root/etc/hosts" >/dev/null
 sudo test ! -s "$root/etc/machine-id"

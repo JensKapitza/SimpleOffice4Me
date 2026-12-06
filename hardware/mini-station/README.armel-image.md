@@ -15,6 +15,12 @@ Dieses Abbild ist für den ursprünglichen Zero, Zero W und Zero WH
   Stationscheck und `network.target`, nicht auf eine Internetverbindung.
   Die ARMv6-CI verlangt die erfolgreiche Beendigung beider Dienste und
   lehnt auch einen vorherigen Timeout im Bootprotokoll ab.
+- Der reine Build-Container läuft nach der Paketinstallation standardmäßig
+  unprivilegiert. Vor dem Export prüft CI ohne Netzwerk, Schreibzugriff
+  oder Linux-Capabilities die lesbaren Boot- und Mountdateien, die
+  Python-Laufzeit und eine leere Maschinenidentität. Das Prüfskript wird
+  nicht in das SD-Abbild übernommen; die separate QEMU-Bootprüfung bleibt
+  unverändert.
 - Kein vorkonfiguriertes WLAN, kein Standardpasswort und kein freier
   Fernzugriff. SSH und Cockpit bleiben gesperrt. Das ist zunächst ein
   Starttest, keine vorkonfigurierte oder produktive Klingel.
