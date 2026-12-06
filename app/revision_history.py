@@ -83,10 +83,14 @@ def _path_component(value: object) -> str:
     return f"{readable}-{digest}"
 
 
+def _json_payload(value: dict[str, Any]) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+
+
 def _write_json(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + f".{uuid.uuid4().hex}.tmp")
-    payload = json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    payload = _json_payload(value)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     descriptor = os.open(temporary, flags, 0o600)
     try:
@@ -348,6 +352,18 @@ class RevisionHistory:
             event["event_hash"] = _canonical_digest(event)
             event_name = f"{at.replace(':', '-')}-{event_id}.json"
 
+            mirror_pending = self.root / ".git-mirror-pending"
+            incremental = False
+            if git_available:
+                # Leave a marker across interruption of any authoritative write
+                # or optional Git command. It isn't part of the mirror itself.
+                try:
+                    descriptor = os.open(mirror_pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    os.close(descriptor)
+                    incremental = True
+                except OSError:
+                    incremental = False
+
             _write_json(snapshot_path, safe_snapshot)
             _write_json(self.root / "events" / event_name, event)
             _write_json(
@@ -369,19 +385,27 @@ class RevisionHistory:
             # unavailable or locally broken Git executable must therefore not
             # turn an already persisted business mutation into an HTTP 500.
             try:
-                self._git("init", "--quiet")
-                self._git("add", "snapshots", "events", "event-chain.json")
-                changed = subprocess.run(
-                    ["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "diff", "--cached", "--quiet"],
-                    cwd=self.root,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
-                    timeout=GIT_TIMEOUT_SECONDS,
-                    check=False,
-                ).returncode != 0
-                if not changed:
-                    return event_hash
+                if incremental and self._git_mirror_matches(chain):
+                    self._git(
+                        "add", "--", snapshot_path.relative_to(self.root).as_posix(),
+                        f"events/{event_name}", "event-chain.json",
+                    )
+                else:
+                    # On the first write or after a failed optional Git write,
+                    # reconcile earlier authoritative files as well as this one.
+                    self._git("init", "--quiet")
+                    self._git("add", "--", "snapshots", "events", "event-chain.json")
+                    changed = subprocess.run(
+                        ["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "diff", "--cached", "--quiet"],
+                        cwd=self.root,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE,
+                        timeout=GIT_TIMEOUT_SECONDS,
+                        check=False,
+                    ).returncode != 0
+                    if not changed:
+                        return event_hash
                 identity = hashlib.sha256(actor.encode("utf-8")).hexdigest()[:12]
                 environment = {
                     **os.environ,
@@ -392,7 +416,13 @@ class RevisionHistory:
                     "GIT_TERMINAL_PROMPT": "0",
                 }
                 self._git("commit", "--quiet", "-m", f"{action[:160]}: {category_component}/{key_component}", env=environment)
-                return self._git("rev-parse", "HEAD").strip() or event_hash
+                revision = self._git("rev-parse", "HEAD").strip() or event_hash
+                try:
+                    mirror_pending.unlink(missing_ok=True)
+                except OSError:
+                    # An uncleared marker only forces the next full mirror scan.
+                    return revision
+                return revision
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 return event_hash
 
@@ -507,6 +537,29 @@ class RevisionHistory:
                     add_error("event-chain.json: unexpected chain head without v2 events")
 
         return {"valid": not errors, "checked": checked, "legacy": legacy, "errors": errors}
+
+    def _git_mirror_matches(self, previous_chain: dict[str, Any]) -> bool:
+        """Use incremental staging only if Git mirrored the prior audit tip."""
+        if not previous_chain or not (self.root / ".git").exists():
+            return False
+        # Compare Git object identities, not unbounded contents returned by
+        # subprocess. SHA-1 is used only for SHA-1 Git repositories, never
+        # for the SHA-256 checks of the authoritative audit event chain.
+        try:
+            payload = _json_payload(previous_chain).encode("utf-8")
+            blobs = self._git("rev-parse", "HEAD:event-chain.json", ":event-chain.json").splitlines()
+        except (OSError, RuntimeError, UnicodeError, subprocess.SubprocessError):
+            return False
+        if len(blobs) != 2 or blobs[0] != blobs[1] or len(blobs[0]) not in (40, 64):
+            return False
+        mirrored_blob = blobs[0]
+        for line_endings in (payload, payload.replace(b"\n", b"\r\n")):
+            object_bytes = f"blob {len(line_endings)}\0".encode("ascii") + line_endings
+            digest = (hashlib.sha1(object_bytes, usedforsecurity=False) if len(mirrored_blob) == 40
+                      else hashlib.sha256(object_bytes))
+            if digest.hexdigest() == mirrored_blob:
+                return True
+        return False
 
     def _git(self, *arguments: str, env: dict[str, str] | None = None) -> str:
         # These repositories are small application audit trails. Detached auto

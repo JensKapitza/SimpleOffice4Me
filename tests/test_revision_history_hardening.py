@@ -1,10 +1,11 @@
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.revision_history import RevisionHistory, _canonical_digest
+from app.revision_history import RevisionHistory, _canonical_digest, _write_json
 
 
 class RevisionHistoryHardeningTest(unittest.TestCase):
@@ -231,6 +232,85 @@ class RevisionHistoryHardeningTest(unittest.TestCase):
             event_path = next((history.root / "events").glob("*.json"))
             event = json.loads(event_path.read_text(encoding="utf-8"))
             self.assertEqual(event["event_hash"], revision)
+            self.assertTrue(history.verify_event_chain()["valid"])
+
+    @unittest.skipUnless(shutil.which("git"), "real Git required for audit mirror regression")
+    def test_git_mirror_stages_incrementally_and_recovers_unmirrored_audits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            history = RevisionHistory(Path(temp))
+            real_git = history._git
+
+            def record(key):
+                return history.record("document_updated", "fixture", "documents", key,
+                                      {"document_id": key, "status": "saved"})
+
+            record("first")
+            with patch.object(history, "_git", wraps=real_git) as commands:
+                record("second")
+            additions = [call.args for call in commands.call_args_list if call.args[0] == "add"]
+            self.assertEqual(1, len(additions))
+            self.assertEqual(("add", "--", "snapshots/documents/second.json"), additions[0][:3])
+            self.assertTrue(additions[0][3].startswith("events/"))
+            self.assertEqual(("event-chain.json",), additions[0][4:])
+            self.assertEqual("2", real_git("rev-list", "--count", "HEAD").strip())
+
+            def fail_next_staging(*args, **kwargs):
+                if args[0] == "add":
+                    raise RuntimeError("synthetic staging failure")
+                return real_git(*args, **kwargs)
+
+            with patch.object(history, "_git", side_effect=fail_next_staging):
+                missed = record("third")
+            self.assertEqual(64, len(missed))
+            self.assertEqual("2", real_git("rev-list", "--count", "HEAD").strip())
+            with patch.object(history, "_git", wraps=real_git) as commands:
+                record("fourth")
+            commands.assert_any_call("add", "--", "snapshots", "events", "event-chain.json")
+            mirrored = real_git("ls-tree", "-r", "--name-only", "HEAD").splitlines()
+            events = sorted(path.relative_to(history.root).as_posix()
+                            for path in (history.root / "events").glob("*.json"))
+            self.assertEqual(4, len(events))
+            self.assertEqual(events, sorted(path for path in mirrored if path.startswith("events/")))
+            self.assertIn("snapshots/documents/third.json", mirrored)
+            self.assertTrue(history.verify_event_chain()["valid"])
+
+    @unittest.skipUnless(shutil.which("git"), "real Git required for audit mirror regression")
+    def test_git_mirror_reconciles_after_interrupted_snapshot_write(self):
+        with tempfile.TemporaryDirectory() as temp:
+            history = RevisionHistory(Path(temp))
+            history.record("document_updated", "fixture", "documents", "old", {"position": 1})
+            tip = history._git("rev-parse", "HEAD:event-chain.json").strip()
+
+            def fail_before_event(path, value):
+                if path.parent.name == "events":
+                    raise OSError("synthetic event write interruption")
+                _write_json(path, value)
+
+            with patch("app.revision_history._write_json", side_effect=fail_before_event):
+                with self.assertRaises(OSError):
+                    history.record("document_updated", "fixture", "documents", "old", {"position": 2})
+            self.assertEqual(tip, history._git("rev-parse", "HEAD:event-chain.json").strip())
+            self.assertTrue((history.root / ".git-mirror-pending").is_file())
+            with patch.object(history, "_git", wraps=history._git) as commands:
+                history.record("document_updated", "fixture", "documents", "new", {"position": 3})
+            commands.assert_any_call("add", "--", "snapshots", "events", "event-chain.json")
+            mirrored = json.loads(history._git("show", "HEAD:snapshots/documents/old.json"))
+            self.assertEqual(2, mirrored["position"])
+            self.assertFalse((history.root / ".git-mirror-pending").exists())
+            self.assertTrue(history.verify_event_chain()["valid"])
+
+    @unittest.skipUnless(shutil.which("git"), "real Git required for audit mirror regression")
+    def test_git_mirror_reconciles_if_git_index_disappears(self):
+        with tempfile.TemporaryDirectory() as temp:
+            history = RevisionHistory(Path(temp))
+            history.record("document_updated", "fixture", "documents", "first", {"position": 1})
+            (history.root / ".git" / "index").unlink()
+            with patch.object(history, "_git", wraps=history._git) as commands:
+                history.record("document_updated", "fixture", "documents", "second", {"position": 2})
+            commands.assert_any_call("add", "--", "snapshots", "events", "event-chain.json")
+            mirrored = history._git("ls-tree", "-r", "--name-only", "HEAD").splitlines()
+            self.assertIn("snapshots/documents/first.json", mirrored)
+            self.assertEqual(2, sum(path.startswith("events/") for path in mirrored))
             self.assertTrue(history.verify_event_chain()["valid"])
 
     def test_record_persists_hash_chain_when_git_is_not_installed(self):
