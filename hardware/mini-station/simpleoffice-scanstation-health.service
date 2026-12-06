@@ -19,7 +19,8 @@ ProtectClock=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-TimeoutStartSec=10
+# Bound cold-start time, including sandbox setup and slow ARMv6 storage.
+TimeoutStartSec=45
 
 [Install]
 WantedBy=multi-user.target

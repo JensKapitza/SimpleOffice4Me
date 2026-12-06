@@ -10,6 +10,11 @@ Dieses Abbild ist für den ursprünglichen Zero, Zero W und Zero WH
 - Im Emulator geprüft: Debian startet aus der SD-Datei; Stations-
   und Netzwerkdienste starten. Nicht geprüft: Pi-Startfirmware auf
   echter Hardware, konkreter WLAN-Stick, Funk, echte Kamera und Ton.
+- Beide lokalen Startprüfungen bleiben zeitlich begrenzt (45 Sekunden pro
+  Dienst). Die Netzwerkaufnahme wartet bei gemeinsamem Start auf den
+  Stationscheck und `network.target`, nicht auf eine Internetverbindung.
+  Die ARMv6-CI verlangt die erfolgreiche Beendigung beider Dienste und
+  lehnt auch einen vorherigen Timeout im Bootprotokoll ab.
 - Kein vorkonfiguriertes WLAN, kein Standardpasswort und kein freier
   Fernzugriff. SSH und Cockpit bleiben gesperrt. Das ist zunächst ein
   Starttest, keine vorkonfigurierte oder produktive Klingel.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # QEMU boots the real SD filesystem and Debian PID 1; the GPU loader is not emulated.
 set -euo pipefail
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 disk="${1:?expected a private regular SD image}"
 firmware="${2:?expected the packaged files staged for the FAT volume}"
 disk_id="${3:?expected the disk PARTUUID prefix}"
@@ -8,11 +9,12 @@ seed="${4:-}"
 [[ $# -ge 3 && $# -le 4 && -f "$disk" && ! -L "$disk" && "$disk_id" =~ ^[0-9a-f]{8}$ ]]
 [[ "$(stat -c %s -- "$disk")" == 2147483648 ]]
 extra=()
-limit=160
+# Allow bounded service cold starts under ARMv6 emulation, without skipping any marker.
+limit=260
 if [[ -n "$seed" ]]; then
   [[ -f "$seed" && ! -L "$seed" && "$(stat -c %s -- "$seed")" == 16777216 ]]
   extra=(-drive "file=$seed,if=none,id=cidata,format=raw,readonly=on" -device usb-storage,drive=cidata)
-  limit=260
+  limit=360
 fi
 work="$(mktemp -d -t simpleoffice-zero-boot.XXXXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
@@ -101,34 +103,12 @@ for log in pl011.log mini-uart.log qemu.log; do
   if [[ -f "$work/$log" ]]; then
     tail -n 100 "$work/$log"
     # Early failures and essential milestones may be above the output tail.
-    grep -Ei 'mmcblk|EXT4-fs|boot-firmware|/boot/firmware|scanstation-health|Scan Station local|dbus.service|wpa_supplicant|networkmanager.service|permission denied|emergency' "$work/$log" | tail -n 40 || true
+    grep -Ei 'mmcblk|EXT4-fs|boot-firmware|/boot/firmware|scanstation-(health|network)|Scan Station local|dbus.service|wpa_supplicant|networkmanager.service|permission denied|emergency' "$work/$log" | tail -n 40 || true
     # Drop terminal line endings/escape sequences for positive/negative checks.
     tr -d '\r' <"$work/$log" | sed -E $'s/\033\\[[0-9;?]*[a-zA-Z]//g' >>"$work/consolidated.log"
   fi
 done
 [[ "$rc" == 0 || "$rc" == 124 ]]
 [[ "$before" == "$(sha256sum -- "$disk")" ]]
-if grep -Eiq 'Kernel panic|Failed to (mount (boot-firmware[.]mount|/boot/firmware)|start (simpleoffice-scanstation-health|SimpleOffice Scan Station local boot check|dbus[.]service|wpa_supplicant[.]service|NetworkManager[.]service))|You are in emergency mode' "$work/consolidated.log"; then
-  echo 'Debian did not reach a clean boot' >&2
-  exit 1
-fi
-require_marker() {
-  if ! grep -Eq -- "$1" "$work/consolidated.log"; then
-    printf 'Missing SD boot evidence: %s\n' "$2" >&2
-    exit 1
-  fi
-}
-# Name-only status lines prevent systemd from shortening long unit names
-# to fit the 80-column Raspberry Pi serial console.
-require_marker 'mmcblk0:.*p1 p2' 'SD controller discovered the two partitions'
-require_marker 'EXT4-fs [(]mmcblk0p2[)]: mounted filesystem' 'Debian mounted the SD root'
-require_marker 'Mounted boot-firmware[.]mount([.]|$)' 'Debian mounted the FAT firmware volume'
-require_marker 'Finished simpleoffice-scanstation-health[.]service([.]|$)' 'Station health service finished'
-require_marker 'Started dbus[.]service([.]|$)' 'D-Bus started'
-require_marker 'Started NetworkManager[.]service([.]|$)' 'NetworkManager started'
-require_marker 'Reached target multi-user[.]target([.]|$)' 'Debian reached the multi-user target'
-if [[ -n "$seed" ]]; then
-  require_marker '^simpleoffice_armel_cidata_public_key_login=pass$' 'SSH public-key login over guest loopback'
-  require_marker '^simpleoffice_armel_gpio_v2_import=pass$' 'libgpiod v2 via Debian system Python as an unprivileged user'
-fi
+bash "$here/check_armel_sd_boot_evidence.sh" "$work/consolidated.log" "${seed:+--seed}"
 printf 'trixie_armel_sd_system_boot=pass; medium=emulated_sd; debian_systemd=yes; native_dtb_unchanged=yes; gpu_loader_tested=no; hardware_tested=no\n'

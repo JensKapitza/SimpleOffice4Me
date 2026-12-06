@@ -121,6 +121,7 @@ jobs:
           python3 -m unittest -v test_assemble_armel_sd test_prepare_zero_seed
           bash check_armel_sd_layout.sh
           bash test_install_armel_overlay.sh
+          bash test_armel_sd_boot_evidence.sh
   legacy-sd-candidate:
     name: Assemble native Debian 13 ARMv6 on a disposable disk file
     needs: legacy-sd-layout

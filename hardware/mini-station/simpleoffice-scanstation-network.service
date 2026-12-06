@@ -1,5 +1,8 @@
 [Unit]
 Description=SimpleOffice Scan Station local network snapshot
+# Avoid competing with the boot check and read after network setup, without
+# requiring an online connection or activating any network service.
+After=simpleoffice-scanstation-health.service network.target
 
 [Service]
 Type=oneshot
@@ -18,4 +21,5 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-TimeoutStartSec=10
+# Bound cold-start time, including sandbox setup and slow ARMv6 storage.
+TimeoutStartSec=45
