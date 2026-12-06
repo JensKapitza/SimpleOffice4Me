@@ -57,6 +57,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             result.putString("simpleoffice_contacts_provider", "pass");
             result.putString("simpleoffice_contacts_bulk_resume", "pass");
             result.putString("simpleoffice_contacts_birthday_clear", "pass");
+            AndroidPhotoCaptureAcceptance.verify(getTargetContext());
+            result.putString("simpleoffice_photo_provider", "pass");
             ManagedCalendarProviderAcceptance.verify(getTargetContext(), getUiAutomation());
             result.putString("simpleoffice_calendar_provider", "pass");
             if (verifyAudio) {
@@ -69,7 +71,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             }
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
-            String stage = result.containsKey("simpleoffice_contacts_provider") ? "calendar" : "contacts";
+            String stage = result.containsKey("simpleoffice_photo_provider") ? "calendar"
+                    : result.containsKey("simpleoffice_contacts_provider") ? "photo" : "contacts";
             if ((verifyAudio || verifyProtectedAudio) && result.containsKey("simpleoffice_calendar_provider")) {
                 result.putAll(report("Android audio acceptance failed: " + describe(failure)));
             } else {
