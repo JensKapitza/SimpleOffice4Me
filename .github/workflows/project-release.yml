@@ -106,14 +106,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          ANDROID_RELEASE_RUN_ID: ${{ steps.runs.outputs.android_apk_release }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-downloads
           for run_id in \
             '${{ steps.runs.outputs.desktop_build }}' \
-            '${{ steps.runs.outputs.android_apk_build }}' \
-            '${{ steps.runs.outputs.android_apk_release }}' \
             '${{ steps.runs.outputs.server_deb_build }}' \
             '${{ steps.runs.outputs.docker_build }}'; do
             mapfile -t artifacts < <(
@@ -130,12 +129,33 @@ jobs:
                 --dir "release-downloads/run-$run_id/$artifact"
             done
           done
+          # The debug workflow already passed the gate above; its APK is never published.
+          [[ "$ANDROID_RELEASE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          signed_artifact=simpleoffice4me-android-release-signed
+          gh run download "$ANDROID_RELEASE_RUN_ID" --name "$signed_artifact" \
+            --dir "release-downloads/run-$ANDROID_RELEASE_RUN_ID/$signed_artifact"
           find release-downloads -type f -print
           test -n "$(find release-downloads -type f -print -quit)"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
+
+      - name: Verify the Android release payload before archiving
+        env:
+          ANDROID_RELEASE_RUN_ID: ${{ steps.runs.outputs.android_apk_release }}
+          SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256: 4A:53:91:1F:19:6F:8C:A6:C9:1A:6E:C9:26:DB:2C:55:5B:65:EB:8F:5F:58:F0:17:18:A3:0E:53:7F:8A:F4:4C
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"
+          SDK_TOOLS="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$SDK_TOOLS" && test -x "$SDK_TOOLS"
+          AAPT="$(dirname "$SDK_TOOLS")/aapt"
+          test -x "$AAPT"
+          python -m tools.verify_project_release_apk --root release-downloads \
+            --run-id "$ANDROID_RELEASE_RUN_ID" --apksigner "$SDK_TOOLS" --aapt "$AAPT" \
+            --fingerprint "$SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256"
 
       - name: Generate release SBOM
         run: |
