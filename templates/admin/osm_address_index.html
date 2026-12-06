@@ -162,7 +162,7 @@
           {% if osm_report.missing_indexes %}<dt class="col-7">{{ 'Missing indexes' if g.language == 'en' else 'Fehlende Indizes' }}</dt><dd class="col-5">{{ osm_report.missing_indexes|join(', ') }}</dd>{% endif %}
         </dl>
         {% if osm_report.samples %}<h3 class="h6">{{ 'Sample addresses (local)' if g.language == 'en' else 'Beispieladressen (lokal)' }}</h3>
-        <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>{{ 'Street' if g.language == 'en' else 'Straße' }}</th><th>{{ 'No.' if g.language == 'en' else 'Nr.' }}</th><th>{{ 'Postcode' if g.language == 'en' else 'PLZ' }}</th><th>{{ 'City' if g.language == 'en' else 'Ort' }}</th></tr></thead><tbody>
+        <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th scope="col">{{ 'Street' if g.language == 'en' else 'Straße' }}</th><th scope="col">{{ 'No.' if g.language == 'en' else 'Nr.' }}</th><th scope="col">{{ 'Postcode' if g.language == 'en' else 'PLZ' }}</th><th scope="col">{{ 'City' if g.language == 'en' else 'Ort' }}</th></tr></thead><tbody>
           {% for item in osm_report.samples %}<tr><td>{{ item.street }}</td><td>{{ item.house_number }}</td><td>{{ item.postal }}</td><td>{{ item.city }}</td></tr>{% endfor %}
         </tbody></table></div>{% endif %}
         {% endif %}
