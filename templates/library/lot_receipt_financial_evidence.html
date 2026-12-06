@@ -1,0 +1,34 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">Wirtschaftliche Übersicht zur Lieferung: {{ origin.name }}</h1>
+  {% if too_large %}
+  <p role="alert">Diese Lieferung umfasst mehr als 64 Lose. Damit keine unvollständigen Summen erscheinen, wird die Übersicht nicht berechnet. Die Einzelbelege bleiben über die Ereigniskette erreichbar.</p>
+  {% else %}
+  <p>Nur belegte Nettobeträge aus dem Wareneingang und seinen Teillosen. Das sind keine Zahlungseingänge.</p>
+  <dl class="border rounded p-3" id="receipt-known-totals">
+    {% for key, label in [('sales', 'Rechnungspositionen vor Korrekturen'), ('recovery', 'Bestätigte Verwertererlöse'), ('procurement', 'Bestätigter Einkauf'), ('processing', 'Bestätigte externe Kosten'), ('labor', 'Bestätigter interner Aufwand')] %}
+      <dt>{{ label }}</dt>
+      {% set amount = totals[key] %}
+      <dd id="receipt-{{ key }}">{% if amount is none %}Kein Nachweis{% else %}{{ amount.cents // 100 }},{{ '%02d'|format(amount.cents % 100) }} €{% endif %}</dd>
+    {% endfor %}
+    <dt>Marge der Lieferung</dt><dd id="receipt-margin">Offen: Die Vollständigkeit der Erlöse, Korrekturen und Kosten ist nicht belegt.</dd>
+  </dl>
+  {% if gaps %}
+  <ul id="receipt-open-evidence">
+    {% if 'invoice' in gaps %}<li>Mindestens eine Rechnungsposition konnte nicht geprüft oder verrechnet werden.</li>{% endif %}
+    {% if 'adjustments' in gaps %}<li>Gutschriften oder Abschreibungen sind noch nicht den Positionen zugeordnet.</li>{% endif %}
+    {% if 'document' in gaps %}<li>Geänderte oder nicht verfügbare Belege sind nicht enthalten.</li>{% endif %}
+    {% if 'overlap' in gaps %}<li>Derselbe Beleg ist auch einer Rechnung zugeordnet. Sein Gesamtbetrag ist nicht zusätzlich enthalten.</li>{% endif %}
+    {% if 'time' in gaps %}<li>Offene oder geänderte Zeitnachweise sind nicht enthalten.</li>{% endif %}
+  </ul>
+  {% endif %}
+  <h2 class="h4">Wareneingang und Teillose</h2>
+  <ul id="receipt-members">{% for member in members %}
+    <li><a href="{{ url_for('library.lot_financial_evidence', lot_id=member.object_id) }}">{{ member.name }} · {{ member.display_id }}</a></li>
+  {% endfor %}</ul>
+  {% endif %}
+  <p><a href="{{ url_for('library.lot_movements', lot=origin.object_id, timeline=1, _anchor='lot-chain-timeline') }}">Zur Ereigniskette</a></p>
+</main>
+{% endblock %}

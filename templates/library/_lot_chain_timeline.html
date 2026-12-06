@@ -7,6 +7,7 @@
       Ursprung: <a href="{{ url_for('library.lot_movements', lot=found.timeline.root_id, timeline=1, events=event_filter, _anchor='lot-chain-timeline') }}">{{ root.name }}</a> · {{ root.number }}.
     {% endif %}
   </p>
+  {% if root %}<p><a id="open-receipt-financial-evidence" href="{{ url_for('library.lot_receipt_financial_evidence', lot_id=found.timeline.root_id) }}">Wirtschaftliche Übersicht zur gesamten Lieferung</a></p>{% endif %}
   <nav aria-label="Ansicht der Ereigniskette" class="d-flex flex-wrap gap-2 mb-2">
     <a class="btn btn-sm {{ 'btn-primary' if not event_filter else 'btn-outline-primary' }}"
        {% if not event_filter %}aria-current="true"{% endif %}
