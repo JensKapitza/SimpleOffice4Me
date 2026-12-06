@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request, url_for
 
+from .access_control import has_feature
 from .auth import login_required
 from .access_control import audit, is_admin
 from .db import get_db
@@ -813,7 +814,8 @@ def transaction_matches(transaction_id: str):
     try:
         store = _store()
         transaction = store.bank_transaction(transaction_id, actor)
-        proposals = proposals_for_transaction(_root(), store, transaction_id, actor)
+        proposals = proposals_for_transaction(
+            _root(), store, transaction_id, actor, include_eur_receipts=has_feature(g.user, "documents"))
         confirmed = store.transaction_matches(transaction_id, actor)
         allocation = store.transaction_match_allocation(transaction_id, actor)
         return _private_finance_response(make_response(render_template(
@@ -839,9 +841,12 @@ def confirm_transaction_match(transaction_id: str):
             raise ValueError("Ungültiger Zuordnungsbetrag")
         selected_source_type = request.form.get("source_type", "")
         selected_source_id = request.form.get("source_id", "")
+        if selected_source_type == "eur_receipt" and allocated_cents <= 0:
+            raise ValueError("Für den EÜR-Beleg muss ein positiver Zuordnungsbetrag bestätigt werden")
         store = _store()
         proposal = next((
-            item for item in proposals_for_transaction(_root(), store, transaction_id, actor)
+            item for item in proposals_for_transaction(
+                _root(), store, transaction_id, actor, include_eur_receipts=has_feature(g.user, "documents"))
             if item["source_type"] == selected_source_type
             and item["source_id"] == selected_source_id
         ), None)

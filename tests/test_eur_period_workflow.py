@@ -1,0 +1,239 @@
+"""Authenticated local incoming invoice, bank-match and export workflows."""
+from __future__ import annotations
+
+import hashlib
+import io
+import shutil
+import unittest
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
+
+from PIL import Image
+from pypdf import PdfReader
+from reportlab.pdfgen.canvas import Canvas
+from werkzeug.security import generate_password_hash
+
+from app import app, db
+from app.document_store import DocumentStore
+from app.eur_store import EurReceiptStore
+from app.finance_store import FinanceStore
+from tests.http_api_fixture import PublicHttpTestCase
+
+RECEIPTS = "/documents/accounting/receipts"
+MATCHES = "/documents/business/bookkeeping/finances/transactions"
+
+
+class EurPeriodWorkflowTests(PublicHttpTestCase):
+    def setUp(self):
+        super().setUp()
+        self.root = Path(app.config["DOCUMENT_ROOT"])
+        self.receipts = EurReceiptStore(self.root)
+        self.csrf = self._csrf_headers(self.client)
+        with app.app_context():
+            connection = db.get_db()
+            connection.execute(
+                "INSERT INTO user(username,password,is_admin,created_at,updated_at) "
+                "VALUES(?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                ("other", generate_password_hash("test-only-api-password")),
+            )
+            connection.commit()
+        self.other = app.test_client()
+        self._login(self.other, "other")
+        self.other_csrf = self._csrf_headers(self.other)
+
+    def upload(self, payload, day="2026-03-31", paid="", *, client=None, name="invoice.pdf", gross="119"):
+        client = client or self.client
+        response = client.post(RECEIPTS, data={
+            "year": "2026", "direction": "expense", "receipt_date": day,
+            "payment_date": paid, "party": "Synthetic Office Supplies", "receipt_number": "TEST-42",
+            "gross": gross, "category": "Supplies", "business_purpose": "Paper",
+            "payment_method": "bank", "vat_rate": "19", "receipt_file": (io.BytesIO(payload), name),
+        }, headers=self.csrf if client is self.client else self.other_csrf)
+        self.assertEqual(302, response.status_code)
+
+    def test_calendar_boundaries_basis_and_owner_isolation_use_same_data_as_list_and_zip(self):
+        self.upload(b"february", "2026-02-28", "2026-03-01")
+        self.upload(b"march", "2026-03-31")
+        self.upload(b"april", "2026-04-01", "2026-04-10")
+        self.upload(b"other account document", "2026-03-04", "2026-03-04", client=self.other)
+
+        expected = {
+            "period=M3": {b"march", b"other account document"},
+            "month=3&basis=payment": {b"february", b"other account document"},
+            "quarter=1": {b"february", b"march", b"other account document"},
+        }
+        for query, files in expected.items():
+            with self.subTest(query=query):
+                with self.client.get(f"{RECEIPTS}/export.zip?year=2026&{query}") as response:
+                    self.assertEqual(200, response.status_code)
+                    self.assertEqual("private, no-store", response.headers["Cache-Control"])
+                    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                        originals = {archive.read(name) for name in archive.namelist() if name.startswith("Belege/")}
+                        self.assertTrue(all(not name.startswith("/") and ".." not in name.split("/")
+                                            for name in archive.namelist()))
+                        # The first account has the app's administrator receipt visibility.
+                        self.assertEqual(files, originals)
+
+        listing = self.other.get(f"{RECEIPTS}?year=2026&quarter=1")
+        self.assertEqual(200, listing.status_code)
+        self.assertIn(b"2026-03-04", listing.data)
+        self.assertNotIn(b"2026-02-28", listing.data)
+        owner_receipt = self.receipts.list("owner")[0]["receipt_id"]
+        self.assertEqual(404, self.other.get(f"{RECEIPTS}/{owner_receipt}/document").status_code)
+        with self.other.get(f"{RECEIPTS}/export.zip?year=2026&quarter=1") as response:
+            with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                self.assertEqual([b"other account document"],
+                                 [archive.read(name) for name in archive.namelist() if name.startswith("Belege/")])
+
+    def test_existing_export_link_rechecks_revoked_document_permissions(self):
+        self.upload(b"restricted original", client=self.other)
+        target = f"{RECEIPTS}/export.zip?year=2026&month=3"
+        self.assertEqual(200, self.other.get(target).status_code)
+        with app.app_context():
+            connection = db.get_db()
+            connection.execute(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) "
+                "SELECT id,'documents',0,CURRENT_TIMESTAMP FROM user WHERE username='other'"
+            )
+            connection.commit()
+        self.assertEqual(403, self.other.get(target).status_code)
+        self.assertEqual(403, self.other.get(f"{RECEIPTS}/print.pdf?year=2026&month=3").status_code)
+
+    def test_invalid_export_scopes_fail_closed_and_invalid_upload_stores_no_document(self):
+        for query in ("month=4&quarter=2", "month=13", "quarter=0", "basis=unknown",
+                      "year=bad", "year=2026&year=2025", "period=Q5"):
+            with self.subTest(query=query):
+                self.assertEqual(400, self.client.get(f"{RECEIPTS}/export.zip?{query}").status_code)
+        self.upload(b"should not be stored", gross="NaN")
+        self.assertEqual([], self.receipts.list("owner"))
+        self.assertEqual([], DocumentStore(self.root).list_documents())
+
+    def test_archive_rejects_changed_original_instead_of_silently_omitting_it(self):
+        self.upload(b"original")
+        row = self.receipts.list("owner")[0]
+        self.assertEqual(hashlib.sha256(b"original").hexdigest(), row["document_sha256"])
+        path = self.root / str(DocumentStore(self.root).get_document(row["document_id"])["last_path"])
+        path.write_bytes(b"unexpected content change")
+        response = self.client.get(f"{RECEIPTS}/export.zip?year=2026&quarter=1")
+        self.assertEqual(409, response.status_code)
+        self.assertNotEqual("application/zip", response.mimetype)
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "requires Poppler for real PDF rendering")
+    def test_batch_print_flattens_each_page_keeps_image_and_preserves_originals(self):
+        pdf = io.BytesIO()
+        document = Canvas(pdf)
+        document.drawString(40, 750, "Page 1")
+        document.showPage()
+        document.drawString(40, 750, "Page 2")
+        document.showPage()
+        document.save()
+        self.upload(pdf.getvalue())
+        image = io.BytesIO()
+        Image.new("RGB", (240, 300), "white").save(image, format="PNG")
+        self.upload(image.getvalue(), "2026-03-30", name="receipt.png")
+        self.upload(b"<Invoice/>", "2026-04-01", name="other.xml")
+        self.upload(pdf.getvalue(), "2026-05-01")
+        self.upload(b"%PDF-1.4\nnot a PDF document", "2026-05-02", name="broken.pdf")
+
+        with self.client.get(f"{RECEIPTS}/print.pdf?year=2026&month=3") as printed:
+            self.assertEqual(200, printed.status_code)
+            self.assertEqual("application/pdf", printed.mimetype)
+            self.assertEqual("private, no-store", printed.headers["Cache-Control"])
+            reader = PdfReader(io.BytesIO(printed.data))
+            self.assertEqual(3, len(reader.pages))
+            self.assertTrue(all("/Annots" not in page and len(page.images) == 1 for page in reader.pages))
+        unsupported = self.client.get(f"{RECEIPTS}/print.pdf?year=2026&month=4")
+        self.assertEqual(422, unsupported.status_code)
+        self.assertIn(b"ZIP", unsupported.data)
+        broken = self.client.get(f"{RECEIPTS}/print.pdf?year=2026&month=5")
+        self.assertEqual(422, broken.status_code)
+        self.assertNotEqual("application/pdf", broken.mimetype)
+        self.assertNotIn("Content-Disposition", broken.headers)
+        self.assertNotIn(b"%PDF-", broken.data)
+        with patch("app.eur_period_exports.MAX_PRINT_PAGES", 2):
+            # Two originals exist, but together they exceed the selected cap.
+            self.assertEqual(422, self.client.get(f"{RECEIPTS}/print.pdf?year=2026&month=3").status_code)
+        stored = {item["document_sha256"] for item in self.receipts.list("owner")}
+        self.assertIn(hashlib.sha256(pdf.getvalue()).hexdigest(), stored)
+
+    def test_confirmed_receipt_match_is_scoped_bounded_and_included_in_selected_zip(self):
+        self.upload(b"original invoice")
+        self.upload(b"unrelated", client=self.other)
+        receipt_id = self.receipts.list("owner")[0]["receipt_id"]
+        other_id = self.receipts.list("other")[0]["receipt_id"]
+        finance = FinanceStore(self.root)
+        account = finance.create_account({"name": "Synthetic giro"}, "owner")
+
+        def transaction(day, amount):
+            return finance.import_bank_transaction({
+                "account_id": account["account_id"], "booking_date": day,
+                "amount_cents": amount, "counterparty_name": "Synthetic Office Supplies",
+                "purpose": "Invoice TEST-42",
+            }, "owner")[0]
+
+        first = transaction("2026-04-01", -8000)
+        second = transaction("2026-04-02", -8000)
+        income = transaction("2026-04-03", 11900)
+        first_url = f"{MATCHES}/{first['transaction_id']}/matches"
+        self.assertIn(receipt_id.encode(), self.client.get(first_url).data)
+        self.assertNotIn(other_id.encode(), self.client.get(first_url).data)
+        self.assertNotIn(receipt_id.encode(), self.client.get(f"{MATCHES}/{income['transaction_id']}/matches").data)
+        with self.assertRaises(ValueError):
+            finance.confirm_transaction_match(income["transaction_id"], "eur_receipt", receipt_id, "owner")
+        forged = self.client.post(first_url, data={"source_type": "eur_receipt", "source_id": other_id,
+                                                "allocated_amount": "80"}, headers=self.csrf)
+        self.assertEqual(302, forged.status_code)
+        self.assertEqual([], finance.eur_receipt_matches("owner"))
+        direct = self.client.post(first_url, data={"source_type": "eur_receipt", "source_id": receipt_id,
+                                                "allocated_amount": "80"}, headers=self.csrf)
+        self.assertEqual(302, direct.status_code)
+        self.assertEqual(first, finance.bank_transaction(first["transaction_id"], "owner"))
+        with self.assertRaises(ValueError):
+            finance.confirm_transaction_match(second["transaction_id"], "eur_receipt", receipt_id, "owner",
+                                              allocated_cents=3901)
+        finance.confirm_transaction_match(second["transaction_id"], "eur_receipt", receipt_id, "owner",
+                                          allocated_cents=3900)
+        rows = finance.eur_receipt_matches("owner")
+        self.assertEqual([8000, 3900], [row["allocated_cents"] for row in rows])
+        self.assertEqual([], finance.eur_receipt_matches("other"))
+        self.assertEqual("", self.receipts.get(receipt_id, "owner")["payment_date"])
+        page = self.client.get(f"{RECEIPTS}?year=2026&quarter=1")
+        self.assertIn(first_url.encode(), page.data)
+        with self.client.get(f"{RECEIPTS}/export.zip?year=2026&quarter=1") as response:
+            with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                links = archive.read("Kontoabgleich.csv").decode("utf-8-sig")
+                self.assertIn(f"{receipt_id};2026-04-01;80.00;", links)
+                self.assertIn(f"{receipt_id};2026-04-02;39.00;", links)
+
+    def test_two_parallel_transactions_cannot_both_consume_the_same_receipt_amount(self):
+        self.upload(b"same source", gross="100")
+        receipt_id = self.receipts.list("owner")[0]["receipt_id"]
+        finance = FinanceStore(self.root)
+        account = finance.create_account({"name": "Synthetic giro"}, "owner")
+        transactions = [finance.import_bank_transaction({
+            "account_id": account["account_id"], "booking_date": day,
+            "amount_cents": -7000, "counterparty_name": "Synthetic counterparty",
+        }, "owner")[0]["transaction_id"] for day in ("2026-04-01", "2026-04-02")]
+        barrier = Barrier(2)
+
+        def assign(transaction_id):
+            barrier.wait(timeout=10)
+            try:
+                finance.confirm_transaction_match(transaction_id, "eur_receipt", receipt_id, "owner",
+                                                  allocated_cents=7000)
+            except ValueError:
+                return False
+            return True
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            self.assertCountEqual([True, False], workers.map(assign, transactions))
+        matches = finance.eur_receipt_matches("owner")
+        self.assertEqual(1, len(matches))
+        self.assertEqual(7000, matches[0]["allocated_cents"])
+        # Exact same confirmed match is idempotent and does not create another allocation.
+        finance.confirm_transaction_match(matches[0]["transaction_id"], "eur_receipt", receipt_id, "owner",
+                                          allocated_cents=7000)
+        self.assertEqual(matches, finance.eur_receipt_matches("owner"))

@@ -3,23 +3,35 @@
 from __future__ import annotations
 
 import io
-import zipfile
+import subprocess
+import tempfile
 from datetime import date
 from pathlib import Path
 
-from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request, send_file, url_for
 
+from .access_control import has_feature
 from .auth import login_required
-from .document_store import DocumentStore
+from .document_store import CONTROL_DIR
+from .eur_period_exports import (
+    MAX_ORIGINALS_BYTES,
+    ReceiptPeriod,
+    write_archive,
+    write_print_pdf,
+    write_receipt_original,
+)
 from .eur_store import EurReceiptStore
-from .safe_paths import resolve_under, safe_filename
-from .v2.storage_runtime import import_document
+from .finance_store import FinanceStore
+from .safe_paths import safe_filename
+from .v2.storage_runtime import import_document, storage_for
 
 
 bp = Blueprint("eur", __name__, url_prefix="/documents/accounting")
 
 
 def _root() -> Path:
+    if not has_feature(g.user, "documents"):
+        abort(403)
     return Path(current_app.config["DOCUMENT_ROOT"]).expanduser().resolve()
 
 
@@ -32,10 +44,32 @@ def _is_admin() -> bool:
     except (KeyError, TypeError, IndexError): return False
 
 
-def _year() -> int:
-    try: value = int(request.values.get("year", date.today().year))
-    except (TypeError, ValueError): value = date.today().year
-    return min(max(value, 2000), 2100)
+def _period() -> ReceiptPeriod:
+    try:
+        return ReceiptPeriod.from_values(request.values)
+    except ValueError:
+        abort(400, description="Ungültiger Zeitraum. Bitte ein Jahr und entweder einen Monat oder ein Quartal wählen.")
+
+
+def _rows(store: EurReceiptStore, period: ReceiptPeriod) -> list[dict]:
+    return period.select(store.list(_actor(), is_admin=_is_admin()))
+
+
+def _receipt_matches(root: Path, rows: list[dict]) -> list[dict]:
+    actor = _actor()
+    if not (root / CONTROL_DIR / "finance.sqlite3").is_file():
+        return []
+    ids = {row["receipt_id"] for row in rows if row["owner"] == actor}
+    return [match for match in FinanceStore(root).eur_receipt_matches(actor) if match["source_id"] in ids]
+
+
+def _private(response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def _return_receipts():
+    return redirect(url_for("eur.receipts", **_period().query()))
 
 
 @bp.get("/receipts")
@@ -43,87 +77,145 @@ def _year() -> int:
 def receipts():
     from .receipt_review_hints import suggest_receipt_reviews
 
-    year = _year(); store = EurReceiptStore(_root())
-    rows = store.list(_actor(), is_admin=_is_admin(), year=year)
-    return render_template("documents/eur_receipts.html", rows=rows, summary=store.summary(rows), year=year, today=date.today().isoformat(),
-                           review_hints=suggest_receipt_reviews(rows))
+    root, period = _root(), _period()
+    store = EurReceiptStore(root)
+    rows = _rows(store, period)
+    matches: dict[str, list[dict]] = {}
+    for match in _receipt_matches(root, rows):
+        matches.setdefault(match["source_id"], []).append(match)
+    return _private(make_response(render_template(
+        "documents/eur_receipts.html", rows=rows, summary=store.summary(rows), year=period.year,
+        today=date.today().isoformat(), period=period, period_query=period.query(),
+        bank_matches=matches, review_hints=suggest_receipt_reviews(rows),
+    )))
 
 
 @bp.post("/receipts")
 @login_required
 def create_receipt():
+    root, period = _root(), _period()
     upload = request.files.get("receipt_file")
     if upload is None or not upload.filename:
         flash("Bitte den Originalbeleg als Datei auswählen.")
-        return redirect(url_for("eur.receipts", year=_year()))
+        return redirect(url_for("eur.receipts", **period.query()))
     try:
-        document = import_document(_root(), _actor(), upload, upload.filename, archive=True, max_bytes=int(current_app.config["MAX_CONTENT_LENGTH"]))
-        receipt = EurReceiptStore(_root()).create(request.form, document, _actor())
+        store = EurReceiptStore(root)
+        store.validate_create(request.form)
+    except ValueError as exc:
+        flash(str(exc))
+        return redirect(url_for("eur.receipts", **period.query()))
+    try:
+        document = import_document(root, _actor(), upload, upload.filename, archive=True, max_bytes=int(current_app.config["MAX_CONTENT_LENGTH"]))
+        receipt = store.create(request.form, document, _actor())
         flash("Beleg gespeichert." if receipt["complete"] else "Beleg gespeichert; die Prüfung zeigt noch fehlende Angaben.")
-    except (OSError, ValueError) as exc:
-        flash(f"Beleg konnte nicht gespeichert werden: {exc}")
-    return redirect(url_for("eur.receipts", year=_year()))
+    except (OSError, RuntimeError, ValueError) as exc:
+        current_app.logger.warning("Receipt import failed (%s)", type(exc).__name__)
+        flash("Beleg konnte nicht gespeichert werden.")
+    return redirect(url_for("eur.receipts", **period.query()))
 
 
 @bp.post("/receipts/<receipt_id>/review")
 @login_required
 def review_receipt(receipt_id: str):
+    _period()
     try:
         EurReceiptStore(_root()).set_reviewed(receipt_id, request.form.get("reviewed") == "1", _actor(), is_admin=_is_admin())
         flash("Prüfstatus aktualisiert.")
     except ValueError as exc:
         flash(str(exc))
-    return redirect(url_for("eur.receipts", year=_year()))
+    return _return_receipts()
 
 
 @bp.post("/receipts/<receipt_id>/update")
 @login_required
 def update_receipt(receipt_id: str):
+    _period()
     try:
         EurReceiptStore(_root()).update(receipt_id, request.form, _actor(), is_admin=_is_admin())
         flash("Belegdaten aktualisiert.")
     except ValueError as exc:
         flash(str(exc))
-    return redirect(url_for("eur.receipts", year=_year()))
+    return _return_receipts()
 
 
 @bp.get("/receipts/export.csv")
 @login_required
 def export_csv():
-    year = _year(); store = EurReceiptStore(_root()); rows = store.list(_actor(), is_admin=_is_admin(), year=year)
-    return send_file(io.BytesIO(store.csv_bytes(rows)), as_attachment=True, download_name=f"EÜR-Belege-{year}.csv", mimetype="text/csv; charset=utf-8")
+    period, store = _period(), EurReceiptStore(_root())
+    return _private(send_file(io.BytesIO(store.csv_bytes(_rows(store, period))), as_attachment=True,
+                              download_name=f"EÜR-Belege-{period.label}.csv", mimetype="text/csv; charset=utf-8"))
+
+
+def _send_export(target, name, mimetype, *, attachment=True):
+    size = target.tell()
+    target.seek(0)
+    response = send_file(target, as_attachment=attachment, download_name=name,
+                         mimetype=mimetype, conditional=False, etag=False)
+    response.content_length = size
+    response.call_on_close(target.close)
+    return _private(response)
 
 
 @bp.get("/receipts/export.zip")
 @login_required
 def export_zip():
-    year = _year(); root = _root(); store = EurReceiptStore(root); rows = store.list(_actor(), is_admin=_is_admin(), year=year)
-    target = io.BytesIO()
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(f"EÜR-Belege-{year}.csv", store.csv_bytes(rows))
-        for row in rows:
-            try:
-                document = store.documents.get_document(row["document_id"])
-                path = resolve_under(root, str(document.get("last_path", "")), strict=True)
-            except (OSError, ValueError):
-                continue
-            if path.is_file() and not path.is_symlink():
-                archive_name = safe_filename(str(row.get("document_name", "")), fallback="Beleg")
-                archive.write(path, f"Belege/{row['receipt_date']}_{row['receipt_id'][:8]}_{archive_name}")
-    target.seek(0)
-    store.documents.history.record("eur_export_created", _actor(), "eur-export", str(year), {"year": year, "receipt_count": len(rows), "format": "zip"})
-    return send_file(target, as_attachment=True, download_name=f"EÜR-Steuerberater-{year}.zip", mimetype="application/zip")
+    root, period = _root(), _period()
+    store = EurReceiptStore(root)
+    rows = _rows(store, period)
+    target = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b")
+    sent = False
+    try:
+        write_archive(root, _actor(), rows, _receipt_matches(root, rows), period, target)
+        store.documents.history.record("eur_export_created", _actor(), "eur-export", period.label, {
+            **period.query(), "receipt_count": len(rows), "format": "zip",
+        })
+        response = _send_export(target, f"EÜR-Steuerberater-{period.label}.zip", "application/zip")
+        sent = True
+        return response
+    except (OSError, RuntimeError, ValueError) as exc:
+        current_app.logger.warning("Receipt archive rejected (%s)", type(exc).__name__)
+        abort(409, description="Das ZIP konnte nicht vollständig geprüft und erstellt werden. "
+                               "Bitte Originale prüfen und bei größeren Paketen einen kürzeren Zeitraum wählen.")
+    finally:
+        if not sent:
+            target.close()
+
+
+@bp.get("/receipts/print.pdf")
+@login_required
+def print_pdf():
+    root, period = _root(), _period()
+    target = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b")
+    sent = False
+    try:
+        write_print_pdf(root, _actor(), _rows(EurReceiptStore(root), period), target)
+        response = _send_export(target, f"EÜR-Stapeldruck-{period.label}.pdf", "application/pdf", attachment=False)
+        sent = True
+        return response
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        current_app.logger.warning("Receipt print rejected (%s)", type(exc).__name__)
+        abort(422, description="Der Stapeldruck benötigt lesbare PDF-, JPEG- oder PNG-Belege. "
+                               "Bitte einen kürzeren Zeitraum wählen oder das ZIP mit Originaldateien verwenden.")
+    finally:
+        if not sent:
+            target.close()
 
 
 @bp.get("/receipts/<receipt_id>/document")
 @login_required
 def receipt_document(receipt_id: str):
-    store = EurReceiptStore(_root())
+    root, actor = _root(), _actor()
+    store = EurReceiptStore(root)
+    target = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b")
+    sent = False
     try:
-        row = store.get(receipt_id, _actor(), is_admin=_is_admin())
-        document = store.documents.get_document(row["document_id"])
-        path = resolve_under(_root(), str(document.get("last_path", "")), strict=True)
-    except (OSError, ValueError):
+        row = store.get(receipt_id, actor, is_admin=_is_admin())
+        write_receipt_original(storage_for(root, actor), row, target, MAX_ORIGINALS_BYTES)
+        response = _send_export(target, safe_filename(row["document_name"], fallback="Beleg"), "application/octet-stream")
+        sent = True
+        return response
+    except (OSError, RuntimeError, ValueError):
         abort(404)
-    if not path.is_file() or path.is_symlink(): abort(404)
-    return send_file(path, as_attachment=True, download_name=safe_filename(str(row.get("document_name", "")), fallback=path.name))
+    finally:
+        if not sent:
+            target.close()

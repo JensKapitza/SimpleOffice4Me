@@ -1,0 +1,46 @@
+# Eingangsrechnungen, Kontoabgleich und Steuerberater-Pakete
+
+1. **Dokumente → EÜR-Belege:** Eingangsrechnung oder Originalbeleg hochladen,
+   Belegdatum, Lieferant und Betrag eingeben. Ein nicht bekanntes Zahlungsdatum
+   bleibt leer. Die Datei wird mit ihrer SHA-256-Prüfsumme archiviert.
+2. **Bankumsätze abgleichen:** Das eigene Konto auswählen und einen vorhandenen
+   Umsatz öffnen. Vorschläge verwenden Richtung, Währung und verfügbare
+   Restbeträge. Der Beleg wird erst nach Bestätigung mit dem selbst gewählten
+   Teil- oder Gesamtbetrag verknüpft. Es wird weder eine Buchung erzeugt noch
+   der Bankumsatz, das Original oder das Zahlungsdatum geändert. Bereits
+   gebundene Beträge stehen nicht noch einmal zur Zuordnung bereit. Art,
+   Zahlungsart und Brutto eines zugeordneten Belegs sind geschützt; andere
+   Belegdaten lassen sich gemäß dem normalen Prüfstatus weiter bearbeiten.
+3. **Zeitraum anzeigen:** Jahr und bei Bedarf entweder Monat oder Quartal
+   auswählen. Die Auswahl nach Belegdatum oder nach erfasstem Zahlungsdatum
+   wirkt gleichermaßen auf Liste, CSV, ZIP und Stapeldruck. Bei Zahlungsdatum
+   werden Belege ohne erfasstes Datum nicht einbezogen.
+4. **Steuerberater-ZIP:** Das Paket enthält die Belegliste (CSV), die
+   unveränderten Originale sowie eine gesonderte CSV mit bestätigten
+   Zuordnungen zu eigenen Kontoumsätzen. Der Download bricht ab, wenn auch nur
+   ein Original fehlt oder seine Prüfsumme nicht stimmt. Das Paket ist kein
+   offizieller DATEV-Transfer und ersetzt keinen Buchungsabschluss.
+5. **Stapel-PDF zum Drucken:** Ein getrennt erzeugtes, passives Druck-PDF
+   enthält die Seiten der ausgewählten lesbaren PDFs (lokales Poppler) und
+   JPEG-/PNG-Bilder. Wenn ein Beleg nicht druckbar ist (z. B. XML oder EML) oder
+   eine Grenze überschritten wird, wird kein unvollständiges Druck-PDF
+   ausgegeben; das ZIP mit Originalen bleibt der passende Export. Das
+   Druck-PDF ist kein Ersatz für die archivierte E-Rechnung mit XML.
+
+Das ZIP ist auf 500 Originale beziehungsweise 128 MiB unverpackte
+Originaldateien begrenzt. Der Stapeldruck ist auf 100 Seiten und 16 MiB pro
+Original begrenzt. Bei größeren Vorgängen einen kürzeren Zeitraum auswählen.
+Die Rechteprüfung erfolgt für jeden Export neu; Bestätigungen sind
+kontogebunden und werden nicht für andere Benutzer exportiert. Es wird nichts
+automatisch an den Steuerberater übertragen.
+
+## Prüfung im Entwicklungsstand
+
+Die PR-Matrix führt `tests.test_eur_receipts`, `tests.test_finance_matching_http`
+und `tests.test_eur_period_workflow` aus. Die Tests verwenden ausschließlich
+synthetische Originale und lokal eingespielte Umsätze. Sie decken Monats- und
+Quartalsgrenzen, Rechteentzug, nicht vertrauenswürdige Zeitparameter,
+Prüfsummenabweichungen, bestätigte Teilzahlungen und parallele Zuordnungen ab.
+Bei installiertem Poppler werden außerdem tatsächliche PDF-Seiten gerendert
+und ein beschädigtes Original auf vollständiges Abbrechen des Druckexports
+geprüft.

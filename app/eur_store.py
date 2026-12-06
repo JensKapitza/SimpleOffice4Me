@@ -26,7 +26,7 @@ def _money(value: Any, label: str) -> Decimal:
         result = Decimal(str(value).strip().replace(" ", "").replace(",", ".")).quantize(MONEY, rounding=ROUND_HALF_UP)
     except (InvalidOperation, ValueError) as exc:
         raise ValueError(f"{label} ist keine gültige Zahl") from exc
-    if result < 0:
+    if not result.is_finite() or result < 0:
         raise ValueError(f"{label} darf nicht negativ sein")
     return result
 
@@ -86,7 +86,9 @@ class EurReceiptStore:
         result["status"] = "reviewed" if row.get("reviewed_at") else ("ready" if result["complete"] else "incomplete")
         return result
 
-    def create(self, values: dict[str, Any], document: dict[str, Any], actor: str) -> dict[str, Any]:
+    @staticmethod
+    def validate_create(values: dict[str, Any]) -> tuple[str, str, Decimal, Decimal, str, str]:
+        """Validate receipt metadata before the original file is persisted."""
         direction = str(values.get("direction", "")).strip()
         if direction not in DIRECTIONS:
             raise ValueError("Belegart muss Einnahme oder Ausgabe sein")
@@ -97,14 +99,20 @@ class EurReceiptStore:
         vat_rate = _money(values.get("vat_rate", "0"), "Umsatzsteuersatz")
         if vat_rate > Decimal("100"):
             raise ValueError("Umsatzsteuersatz darf höchstens 100 % betragen")
+        receipt_date = _iso_date(values.get("receipt_date"), "Belegdatum")
+        payment_date = _iso_date(values.get("payment_date"), "Zahlungsdatum", required=False)
+        return direction, payment_method, gross, vat_rate, receipt_date, payment_date
+
+    def create(self, values: dict[str, Any], document: dict[str, Any], actor: str) -> dict[str, Any]:
+        direction, payment_method, gross, vat_rate, receipt_date, payment_date = self.validate_create(values)
         tax = (gross * vat_rate / (Decimal("100") + vat_rate)).quantize(MONEY, rounding=ROUND_HALF_UP) if vat_rate else Decimal("0.00")
         now = utc_now()
         row = {
             "receipt_id": uuid.uuid4().hex,
             "owner": actor,
             "direction": direction,
-            "receipt_date": _iso_date(values.get("receipt_date"), "Belegdatum"),
-            "payment_date": _iso_date(values.get("payment_date"), "Zahlungsdatum", required=False),
+            "receipt_date": receipt_date,
+            "payment_date": payment_date,
             "party": str(values.get("party", "")).strip()[:200],
             "receipt_number": str(values.get("receipt_number", "")).strip()[:120],
             "category": str(values.get("category", "")).strip()[:160],
@@ -153,6 +161,13 @@ class EurReceiptStore:
             payload = self._read(); row = next((item for item in payload["receipts"] if item.get("receipt_id") == receipt_id), None)
             if row is None or (not is_admin and row.get("owner") != actor): raise ValueError("Beleg nicht gefunden")
             if row.get("reviewed_at"): raise ValueError("Geprüfte Belege müssen vor einer Änderung wieder geöffnet werden")
+            if ((direction != row["direction"] or f"{gross:.2f}" != row["gross"]
+                 or payment_method != row["payment_method"])
+                    and (self.root / CONTROL_DIR / "finance.sqlite3").is_file()):
+                from .finance_store import FinanceStore
+
+                if FinanceStore(self.root).eur_receipt_matches(row["owner"], receipt_id):
+                    raise ValueError("Betrag, Art und Zahlungsart eines zugeordneten Belegs bleiben unverändert")
             row.update({
                 "direction": direction, "receipt_date": _iso_date(values.get("receipt_date"), "Belegdatum"),
                 "payment_date": _iso_date(values.get("payment_date"), "Zahlungsdatum", required=False),
