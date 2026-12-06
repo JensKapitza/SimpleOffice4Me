@@ -94,6 +94,23 @@ class DocumentMediaPreviewBrowserTests(unittest.TestCase):
         preview = PreviewService(self.root).generate(image_path, image)
         self.assertEqual("ready", preview.get("status"))
         self.store.set_preview_metadata(image["document_id"], preview)
+        inline_photo_path = self.root / "imports" / "photo-with-recognized-text.png"
+        Image.new("RGB", (40, 24), "white").save(inline_photo_path, format="PNG")
+        self.store._scan_file(inline_photo_path, force_hash=True)
+        inline_photo = self.store.get_document(inline_photo_path)
+        inline_photo.update(
+            ocr_text="Recognized words from the test photo.",
+            image_analysis={
+                "source_sha256": inline_photo["sha256"],
+                "format": "PNG",
+                "width": 40,
+                "height": 24,
+                "ocr_status": "completed",
+                "exif": {},
+            },
+            preview={"status": "pending"},
+        )
+        self.store._save_document(inline_photo)
         unknown = self._add_document("imports/archive.unknown", b"opaque payload")
         archive_payload = io.BytesIO()
         with zipfile.ZipFile(archive_payload, "w", zipfile.ZIP_DEFLATED) as archive_file:
@@ -129,6 +146,7 @@ class DocumentMediaPreviewBrowserTests(unittest.TestCase):
             "audio": audio,
             "pdf": pdf,
             "image": image,
+            "inline_photo": inline_photo,
             "unknown": unknown,
             "archive": archive_document,
             "text": text,
@@ -205,6 +223,26 @@ class DocumentMediaPreviewBrowserTests(unittest.TestCase):
             image.evaluate("node => node.decode()")
             self.assertTrue(image.is_visible())
             self.assertGreater(image.evaluate("node => node.naturalWidth"), 0)
+
+            inline_photo = self.documents["inline_photo"]
+            page.goto(f"{self.base_url}/documents/{inline_photo['document_id']}")
+            photo_panel = page.locator("#document-preview")
+            photo = photo_panel.locator("img[src$='/photo-preview']")
+            photo.scroll_into_view_if_needed()
+            photo.evaluate("node => node.decode()")
+            self.assertTrue(photo.is_visible(), f"original photo is hidden at {label}")
+            self.assertGreater(photo.evaluate("node => node.naturalWidth"), 0)
+            self.assertIn(
+                "Recognized words from the test photo",
+                photo_panel.locator("[data-text-preview-body]").inner_text(),
+            )
+            speech = page.locator("[data-reader-read-aloud]")
+            self.assertTrue(speech.is_visible(), f"read-aloud controls are hidden at {label}")
+            self.assertLessEqual(
+                page.locator("main").evaluate("node => node.scrollWidth"),
+                page.locator("main").evaluate("node => node.clientWidth") + 1,
+                f"photo detail content overflows horizontally at {label}",
+            )
 
             unknown_document = self.documents["unknown"]
             page.goto(f"{self.base_url}/documents/{unknown_document['document_id']}")
