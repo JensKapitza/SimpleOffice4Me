@@ -166,7 +166,10 @@ Gegenüber allein beweist jedoch keinen Tokenfehler.
 Unter Peer-Verwaltung → Eigene Identität das gültige Server-Token erneut
 speichern, passend zur vorhandenen Föderationskonfiguration. Ein leeres
 Feld in dieser Admin-Maske bewahrt das hinterlegte Geheimnis, auch beim
-Speichern des anderen Tokens. Bei Verlust des Installationsschlüssels
+Speichern des anderen Tokens. Zum gezielten Entfernen eines Server- oder Directory-Tokens
+in der separaten Aktion das Token auswählen und den möglichen Verbindungsausfall
+bestätigen. Die andere Zugangsinformation und das Profil bleiben unverändert;
+die Aktion wird ohne Geheimnis protokolliert. Bei Verlust des Installationsschlüssels
 dessen Sicherung prüfen; keine Schlüsseldatei oder Datenbank löschen.
 Ein nicht wiederherstellbares Peer-Token muss separat und auf beiden
 Seiten passend neu hinterlegt werden. Keine automatische Rotation oder

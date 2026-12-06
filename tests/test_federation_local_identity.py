@@ -83,6 +83,22 @@ class LocalIdentityStoreTests(unittest.TestCase):
         self.assertFalse(identity.token_configured())
         self.assertEqual("", identity.shared_token())
 
+    def test_clear_token_preserves_other_identity_fields_and_ciphertext(self):
+        identity.save({"peer_id": "office-a", "label": "Office A", "token": "shared-secret", "directory_token": "dir-secret"})
+        before = app_config_store.section("federation")
+        identity.clear_token("directory_token")
+        self.assertEqual("", identity.directory_token())
+        self.assertFalse(identity.directory_token_configured())
+        self.assertEqual("shared-secret", identity.shared_token())
+        self.assertEqual(before["token_enc"], app_config_store.section("federation")["token_enc"])
+        self.assertEqual("Office A", identity.label())
+        self.assertEqual("office-a", identity.peer_id())
+        identity.clear_token("directory_token")
+        self.assertEqual("", identity.directory_token())
+        with self.assertRaises(ValueError):
+            identity.clear_token("peer_id")
+        self.assertEqual("office-a", identity.peer_id())
+
     def test_rotate_token_returns_fresh_secret(self):
         first = identity.rotate_token()
         second = identity.rotate_token()
@@ -220,6 +236,39 @@ class LocalIdentityAdminTests(unittest.TestCase):
             self.assertEqual("replacement-token", identity.shared_token())
             self.assertEqual("directory-fixture", identity.directory_token())
             self.assertEqual(old_directory, app_config_store.section("federation")["directory_token_enc"])
+
+    def test_clear_identity_token_requires_admin_csrf_confirmation_and_known_kind(self):
+        path = "/admin/federation/peer-discovery/identity"
+        with app.app_context():
+            identity.save({"peer_id": "office-a", "label": "Office A", "token": "shared-fixture", "directory_token": "directory-fixture"})
+            before = app_config_store.section("federation")
+        self.assertIn('name="confirm_clear_token"', self.client.get("/admin/federation/peer-discovery").get_data(as_text=True))
+        data = {"identity_action": "clear_token", "token_kind": "token", "confirm_clear_token": "1"}
+        user_client = app.test_client()
+        user_client.post("/auth/login", data={"username": "identity-user", "password": "identity-user-password"})
+        self.assertEqual(403, user_client.post(path, data=data).status_code)
+        app.config["TEST_CSRF_PROTECTION"] = True
+        self.assertEqual(403, self.client.post(path, data=data).status_code)
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "csrf-clear-fixture"
+        data["_csrf_token"] = "csrf-clear-fixture"
+        for changes in ({"confirm_clear_token": ""}, {"token_kind": "peer_id"}, {"identity_action": "unknown"}):
+            self.assertEqual(302, self.client.post(path, data={**data, **changes}).status_code)
+            self.assertEqual(before, app_config_store.section("federation"))
+        response = self.client.post(path, data=data)
+        self.assertEqual(302, response.status_code)
+        with app.app_context():
+            self.assertEqual("", identity.shared_token())
+            self.assertEqual("directory-fixture", identity.directory_token())
+            self.assertEqual("Office A", identity.label())
+        after = app_config_store.section("federation")
+        self.assertEqual(before["directory_token_enc"], after["directory_token_enc"])
+        events = FederationStore(self.root).events(20)
+        cleared = [event for event in events if event["action"] == "identity_token_cleared"]
+        self.assertEqual(1, len(cleared))
+        self.assertEqual("token", cleared[0]["detail"]["token_kind"])
+        self.assertNotIn("shared-fixture", json.dumps(events))
+        self.assertNotIn("directory-fixture", json.dumps(events))
 
     def test_save_identity_rejects_bad_country(self):
         response = self.client.post(

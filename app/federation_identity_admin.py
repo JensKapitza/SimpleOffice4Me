@@ -6,6 +6,8 @@ federation_peer_admin (same DOCUMENT_ROOT / actor semantics).
 """
 from __future__ import annotations
 
+import sqlite3
+
 from flask import current_app, flash, g, make_response, redirect, render_template, request, url_for
 
 from . import federation_local_identity
@@ -30,6 +32,12 @@ def _actor():
 
 
 def save_identity():
+    action = request.form.get("identity_action", "save")
+    if action == "clear_token":
+        return clear_identity_token()
+    if action != "save":
+        flash("Unknown identity action." if g.language == "en" else "Unbekannte Identitätsaktion.")
+        return redirect(url_for("federation_peer_admin.dashboard") + "#local-identity")
     try:
         federation_local_identity.save({
             "peer_id": request.form.get("peer_id", ""),
@@ -44,6 +52,29 @@ def save_identity():
         flash(translate(g.language, "fedpeer.identity.saved"))
     except ValueError as exc:
         flash(translate(g.language, "fedpeer.identity.failed").format(exc=exc))
+    return redirect(url_for("federation_peer_admin.dashboard") + "#local-identity")
+
+
+def clear_identity_token():
+    key = request.form.get("token_kind", "")
+    if request.form.get("confirm_clear_token") != "1" or key not in ("token", "directory_token"):
+        flash("Select a token and confirm its removal." if g.language == "en" else "Token auswählen und das Entfernen bestätigen.")
+    else:
+        try:
+            federation_local_identity.clear_token(key)
+        except (OSError, TypeError, ValueError):
+            flash("Token could not be removed." if g.language == "en" else "Token konnte nicht entfernt werden.")
+        else:
+            try:
+                FederationStore(_root()).record_event(
+                    "identity_token_cleared", peer_id=federation_local_identity.peer_id(),
+                    detail={"actor": _actor(), "token_kind": key},
+                )
+            except (OSError, TypeError, ValueError, sqlite3.Error):
+                current_app.logger.warning("Federation token cleared but audit event could not be written")
+                flash("Token removed; audit entry failed." if g.language == "en" else "Token entfernt; Protokolleintrag fehlgeschlagen.")
+            else:
+                flash("Selected token removed." if g.language == "en" else "Ausgewähltes Token entfernt.")
     return redirect(url_for("federation_peer_admin.dashboard") + "#local-identity")
 
 
