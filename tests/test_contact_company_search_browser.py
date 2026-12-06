@@ -49,13 +49,15 @@ class CompanySearchBrowserTests(unittest.TestCase):
         self.assertIsNotNone(cookie)
         self.cookie = cookie.value
         self.server = make_server("127.0.0.1", 0, app, threaded=True)
+        # Let Werkzeug drain request workers before restoring config or deleting the fixture.
+        self.server.daemon_threads = False
         self.base_url = f"http://127.0.0.1:{self.server.server_port}"
         self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.server_thread.start()
 
     def tearDown(self):
         self.server.shutdown()
-        self.server_thread.join(timeout=5)
+        self.server_thread.join()
         app.config.update(self.saved)
         self.temp.cleanup()
 
