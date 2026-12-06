@@ -86,7 +86,11 @@ class RuntimeSupportTests(unittest.TestCase):
     def test_setup_installer_matches_project_metadata(self):
         setuptools = ModuleType("setuptools")
         setup = setuptools.setup = Mock()
-        with patch.dict(sys.modules, {"setuptools": setuptools}), \
+        command = ModuleType("setuptools.command")
+        build_py = ModuleType("setuptools.command.build_py")
+        build_py.build_py = type("BuildPyBase", (), {})
+        fake = {"setuptools": setuptools, "setuptools.command": command, "setuptools.command.build_py": build_py}
+        with patch.dict(sys.modules, fake), \
                 patch.object(policy.sys, "version_info", Version((3, 12, 0, "final", 0))):
             runpy.run_path(str(ROOT / "setup.py"))
         legacy = setup.call_args.kwargs
@@ -97,6 +101,7 @@ class RuntimeSupportTests(unittest.TestCase):
         self.assertEqual(dependencies, legacy["install_requires"])
         self.assertEqual(classifiers, legacy["classifiers"])
         self.assertEqual(packages, legacy["packages"])
+        self.assertTrue(issubclass(legacy["cmdclass"]["build_py"], build_py.build_py))
         self.assertEqual(">=3.11", legacy["python_requires"])
         self.assertEqual(["packaging>=26.3,<27"], legacy["extras_require"]["sbom"])
         self.assertIn('sbom = [\n  "packaging>=26.3,<27",\n]', modern)
