@@ -222,6 +222,43 @@ def index():
     )
 
 
+@bp.post("/migration/inventory")
+@login_required
+def migration_inventory():
+    from .mail_migration_inventory import compare_inventories, inventory_account
+
+    store = _store()
+    source_id = request.form.get("source_account_id", "")
+    target_id = request.form.get("target_account_id", "")
+    try:
+        if not source_id or source_id == target_id:
+            raise ValueError("choose different source and target accounts")
+        # Validate ownership of both accounts before connecting to either.
+        source_safe = _owned_account(store, source_id)
+        target_safe = _owned_account(store, target_id) if target_id else None
+        source = store.account(_actor(), source_id, request.form.get("source_password", ""))
+        target = store.account(_actor(), target_id, request.form.get("target_password", "")) if target_id else None
+        if target and all(str(source.get(key, "")).casefold() == str(target.get(key, "")).casefold() for key in ("host", "port", "username")):
+            raise ValueError("source and target point to the same mailbox")
+        source_inventory = inventory_account(store, source)
+        target_inventory = inventory_account(store, target) if target else None
+        report = compare_inventories(source_inventory, target_inventory)
+        from .document_store import utc_now
+        report.update({"generated_at": utc_now(), "source_label": source_safe["label"],
+                       "target_label": target_safe["label"] if target_safe else ""})
+        if request.form.get("format") == "json":
+            response = jsonify(report)
+            response.headers["Content-Disposition"] = 'attachment; filename="imap-migration-inventory.json"'
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        return render_template("documents/mail_migration_inventory.html", report=report), 200, {"Cache-Control": "no-store"}
+    except Exception as exc:
+        # Remote errors can contain credentials or server-supplied content.
+        current_app.logger.warning("IMAP migration inventory failed: %s", type(exc).__name__)
+        flash("IMAP-Bestandsprüfung fehlgeschlagen. Konten, Zugangsdaten und Ordner prüfen (max. 250 Ordner je Konto)." if g.language != "en" else "IMAP inventory failed. Check accounts, credentials and folders (max. 250 folders per account).")
+        return redirect(url_for("mail_client.index") + "#imap-migration")
+
+
 @bp.get("/autoconfig")
 @login_required
 def autoconfig():

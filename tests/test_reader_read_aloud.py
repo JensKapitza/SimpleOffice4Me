@@ -5,6 +5,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import wave
@@ -23,7 +24,10 @@ from app import db as database
 from app.android_speech_settings import DEFAULTS as ANDROID_SPEECH_DEFAULTS
 from app.audio_output_engine import render_tts
 from app.document_store import DocumentStore
-from app.reader_speech_text import MAX_READ_ALOUD_PDF_BYTES, MAX_READ_ALOUD_TEXT_SECTION_CHARS
+from app.reader_speech_text import (
+    MAX_READ_ALOUD_PDF_BYTES, MAX_READ_ALOUD_TEXT_SECTION_CHARS, ReadAloudError,
+    bounded_tool_output, pdf_page_text,
+)
 from app.reading_store import reader_version
 from app.settings_store import SettingsStore
 from app.v2.contracts import ErrorCode, LogicalObjectId, OperationResult, StorageLocation, StoredObject
@@ -464,6 +468,21 @@ class ReaderReadAloudTests(unittest.TestCase):
         self.assertEqual(["Überprüfung für Köln."], self.spoken)
         self.assertEqual(pdf, (self.root / document["last_path"]).read_bytes())
 
+    def test_pypdf_fallback_extracts_in_a_bounded_subprocess(self):
+        source = self.root / "embedded-text.pdf"
+        source.write_bytes(self.pdf())
+        with patch("app.reader_speech_text.shutil.which", return_value=None):
+            self.assertEqual("Second unique page\n", pdf_page_text(source, 2))
+
+    def test_bounded_pdf_parser_process_is_killed_after_timeout(self):
+        with self.assertRaises(ReadAloudError) as caught:
+            bounded_tool_output(
+                [sys.executable, "-c", "import time; time.sleep(10)"],
+                max_output=32, timeout=0.1, unavailable_code="unavailable",
+                failure_code="failed", timeout_code="read_aloud_timeout",
+            )
+        self.assertEqual(("read_aloud_timeout", 503), (caught.exception.code, caught.exception.status))
+
     @unittest.skipUnless(all(shutil.which(t) for t in ("gs", "pdftotext", "pdftoppm", "tesseract")),
                          "Ghostscript, Poppler and Tesseract are required for a genuine export")
     def test_searchable_copy_download_feeds_ordinary_read_aloud_without_re_ocr(self):
@@ -726,6 +745,87 @@ class ReaderReadAloudTests(unittest.TestCase):
             self.assertEqual(404, self.post_ocr(private).status_code)
         extract.assert_not_called()
         ocr.assert_not_called()
+
+    def test_android_reader_recognizes_an_explicit_mixed_page_without_poppler(self):
+        pdf = self.scan_pdf(("native", "Other page title"), ("mixed", "SCANNED BODY"),
+                            ("scan", "AFTER THE SELECTED PAGE"), ("scan", ""))
+        doc = self.document("reader-android-offline.pdf", pdf)
+        calls = []
+
+        def on_device(fd, page, clockwise):
+            # The callback receives only the staged descriptor and selected page.
+            with os.fdopen(os.dup(fd), "rb") as staging:
+                self.assertEqual(pdf, staging.read())
+            calls.append((page, clockwise))
+            if page == 4:
+                return ("ok", "")
+            return ("ok", "Native heading\nSCANNED BODY")
+
+        with patch("app.reader_speech_text.shutil.which", return_value=None), \
+                patch("app.android_pdf_ocr._recognizer", on_device), \
+                patch("app.reader_routes.recognize_pdf_page") as desktop, \
+                patch("app.reader_routes.pdf_page_has_images") as images, \
+                patch(self.speech_patch, side_effect=self.render_wave):
+            self.assert_private_audio(self.post(doc, page=2))
+            self.assertEqual(["Native heading"], self.spoken)
+            self.assertEqual([], calls)
+            self.assertEqual(409, self.post_ocr(doc, page=2, version="sha256:stale:v1").status_code)
+            self.assertEqual(403, self.post_ocr(doc, page=2, csrf=False).status_code)
+            self.assertEqual(404, self.post_ocr(doc, page=999).status_code)
+            self.assertEqual([], calls)
+            selected = self.client.post(self.ocr_route(doc), json={
+                "page": 2, "document_version": reader_version(doc), "ocr_clockwise": 90,
+            }, headers={"X-CSRF-Token": self.csrf})
+            self.assert_private_audio(selected)
+            self.assertEqual(1, self.spoken[-1].count("Native heading"))
+            self.assertIn("SCANNED BODY", self.spoken[-1])
+            self.assertNotIn("Other page", self.spoken[-1])
+            self.assertEqual([(2, 90)], calls)
+            blank = self.post_ocr(doc, page=4)
+            self.assertEqual((422, "ocr_no_text"), (blank.status_code, blank.get_json()["error"]))
+        desktop.assert_not_called()
+        images.assert_not_called()
+        self.assertEqual(pdf, (self.root / doc["last_path"]).read_bytes())
+
+    def test_portable_reader_retains_selectable_text_if_native_ocr_finds_no_text(self):
+        doc = self.document("reader-native-fallback.pdf", self.pdf())
+        with patch("app.reader_speech_text.shutil.which", return_value=None), \
+                patch("app.android_pdf_ocr._recognizer", return_value=("ok", "")) as callback, \
+                patch(self.speech_patch, side_effect=self.render_wave):
+            self.assert_private_audio(self.post_ocr(doc, page=2))
+        self.assertEqual(["Second unique page"], self.spoken)
+        callback.assert_called_once()
+
+    def test_pdf_ocr_text_is_private_and_does_not_require_or_invoke_a_voice(self):
+        doc = self.document("ocr-preview.pdf", self.pdf())
+        url = self.route(doc).removesuffix("/read-aloud") + "/pdf/ocr-text"
+        locator = {"page": 2, "document_version": reader_version(doc), "ocr_clockwise": 90}
+        headers = {"X-CSRF-Token": self.csrf}
+        original = (self.root / doc["last_path"]).read_bytes()
+        with patch("app.reader_routes.android_pdf_ocr.configured", return_value=True), \
+                patch("app.reader_routes.android_pdf_ocr.recognize", return_value="Scanned <tag>\nSecond OCR line") as recognized, \
+                patch("app.private_read_aloud._speech_choice", side_effect=AssertionError("No speech in text mode")):
+            self.assertEqual(403, self.client.post(url, json=locator).status_code)
+            self.assertEqual(409, self.client.post(url, json={**locator, "document_version": "sha256:stale:v1"},
+                                                    headers=headers).status_code)
+            self.assertEqual(413, self.client.post(url, json={**locator, "text": "x" * 1300},
+                                                    headers=headers).status_code)
+            recognized.assert_not_called()
+            result = self.client.post(url, json=locator, headers=headers)
+            self.assertEqual(200, result.status_code)
+            self.assertEqual("text/plain; charset=utf-8", result.content_type)
+            self.assertEqual("private, no-store", result.headers["Cache-Control"])
+            self.assertEqual("no-referrer", result.headers["Referrer-Policy"])
+            self.assertEqual("nosniff", result.headers["X-Content-Type-Options"])
+            self.assertIn("Second unique page", result.get_data(as_text=True))
+            self.assertIn("Scanned <tag>\nSecond OCR line", result.get_data(as_text=True))
+            self.assertNotIn("First unique page", result.get_data(as_text=True))
+            self.assertEqual(2, recognized.call_args.args[1])
+            self.assertEqual({"clockwise": 90}, recognized.call_args.kwargs)
+            self.login("limited")
+            self.assertEqual(403, self.client.post(url, json=locator, headers=headers).status_code)
+            recognized.assert_called_once()
+        self.assertEqual(original, (self.root / doc["last_path"]).read_bytes())
 
     def test_local_ocr_tools_and_deadline_have_fixed_private_errors(self):
         document = self.document("ordinary.pdf", self.pdf(False))
