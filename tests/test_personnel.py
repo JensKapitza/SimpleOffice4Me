@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app import app
 from app import db as database
@@ -150,13 +151,23 @@ class PersonnelTest(unittest.TestCase):
             user_id = db.execute("SELECT id FROM user WHERE username='plan-approver'").fetchone()[0]
             db.execute("UPDATE employee SET user_id=?, can_approve=1 WHERE id=1", (user_id,))
             db.commit()
-        response = self.client.get("/personnel/hr")
-        self.assertEqual(200, response.status_code)
-        self.assertIn(b"7.5 h", response.data)
-        self.assertNotIn(b"data-hr-plan-day", response.data)
-        self.assertNotIn(b"05:45", response.data)
-        self.assertNotIn(b"13:15", response.data)
-        self.assertNotIn(b"edit_plan", response.data)
+        for build_time in ("05:45", "13:15"):
+            with self.subTest(build_time=build_time):
+                stamp = f"2026-12-06T{build_time}:08Z"
+                with patch.dict("app.software_admin._APP_BUILD", {
+                    "build_timestamp": stamp, "revision": "abcdef0123456789",
+                }):
+                    response = self.client.get("/personnel/hr")
+                self.assertEqual(200, response.status_code)
+                self.assertIn(b"7.5 h", response.data)
+                build_title = f'title="Build {stamp} · Revision abcdef012345"'.encode()
+                self.assertEqual(1, response.data.count(build_title))
+                # Ignore only the known public build title, not the rest of the response.
+                data = response.data.replace(build_title, b"", 1)
+                self.assertNotIn(b"data-hr-plan-day", data)
+                self.assertNotIn(b"05:45", data)
+                self.assertNotIn(b"13:15", data)
+                self.assertNotIn(b"edit_plan", data)
         self.assertEqual(403, self.client.post("/personnel/employees/2/settings", data={"hours_1": "1"}).status_code)
 
     def test_non_hr_user_cannot_open_hr_page(self):
