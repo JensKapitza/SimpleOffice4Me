@@ -248,6 +248,9 @@ final class AndroidManagedSync {
                 text = count + " Einträge geprüft oder übernommen. Bestehende Einträge anderer Android-Konten bleiben unberührt.";
             } catch (SnapshotChanged changed) {
                 text = CHANGED;
+            } catch (AndroidManagedCalendar.PendingDeviceChanges | AndroidManagedContacts.PendingDeviceChanges pendingChanges) {
+                text = "Abgleich angehalten: Auf Android gibt es noch eigene Änderungen. "
+                        + "Die betroffenen Einträge wurden nicht überschrieben; frühere Einträge können bereits übernommen sein.";
             } catch (Exception failure) {
                 text = "Abgleich nicht vollständig. Prüfe Anmeldung, Android-Berechtigungen und Auswahl. Erneutes Abgleichen ist möglich.";
             } finally {
