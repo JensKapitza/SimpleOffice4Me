@@ -1,0 +1,141 @@
+{% from "components/_record_table.html" import table %}
+{% from "components/_record_disclosure.html" import disclosure %}
+{% from "components/_record_mode.html" import record_mode %}
+{% from "components/_record_fields.html" import record_fields %}
+{% set en = g.language == 'en' %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/record-table.css') }}">
+<section data-record-view="{{ 'software' if software_view else 'objects' }}.{{ g.user.username }}">
+{{ record_mode('object-table-default-detail', en, lazy=not software_view) }}
+{% set fields = [
+  ('status', 'Status' if en else 'Zustand'), ('location', 'Location' if en else 'Ort'),
+  ('identifier', 'Identifier' if en else 'Kennung'), ('description', 'Description' if en else 'Beschreibung'),
+  ('tags', 'Tags'), ('custom-property', 'Selected own property' if en else 'Gewählte eigene Eigenschaft')
+] %}
+{% if not software_view %}{% set fields = fields + [
+  ('bulk-stock', 'Recorded stock' if en else 'Gebuchter Bestand'),
+  ('copies', 'Copies and photos' if en else 'Exemplare und Fotos')
+] %}{% endif %}
+{{ record_fields(fields, en, added=('custom-property', 'copies')) }}
+<form aria-label="{{ 'Filter object table' if en else 'Objekttabelle filtern' }}" method="get" class="border rounded p-3 mb-3">
+  <input type="hidden" name="view" value="table">
+  {% if software_view %}<input type="hidden" name="asset" value="software">{% endif %}
+  {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+  <div class="d-flex flex-wrap gap-3 align-items-end">
+    {% for key, label in table_columns if key in table_options %}
+    <label>{{ label }}
+      <select class="form-select" name="{{ key }}">
+        <option value="">{{ 'All' if en else 'Alle' }}</option>
+        {% for option in table_options[key] %}<option value="{{ option }}"{% if table_filters[key]|lower == option|lower %} selected{% endif %}>{{ option }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endfor %}
+    <label>{{ 'Sort by' if en else 'Sortieren nach' }}
+      <select class="form-select" name="sort">{% for key, label in table_columns %}<option value="{{ key }}"{% if table_sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}{% if table_property.options %}<option value="custom_property"{% if table_sort == 'custom_property' %} selected{% endif %}>{{ 'Selected property' if en else 'Gewählte Eigenschaft' }}</option>{% endif %}</select>
+    </label>
+    <label>{{ 'Direction' if en else 'Reihenfolge' }}
+      <select class="form-select" name="order"><option value="asc">{{ 'Ascending' if en else 'Aufsteigend' }}</option><option value="desc"{% if table_desc %} selected{% endif %}>{{ 'Descending' if en else 'Absteigend' }}</option></select>
+    </label>
+    <button class="btn btn-outline-primary" type="submit">{{ 'Apply' if en else 'Anwenden' }}</button>
+  </div>
+  {% if table_property.options %}
+  <details class="mt-3"{% if table_property.field %} open{% endif %}>
+    <summary>{{ 'Own property as column' if en else 'Eigene Eigenschaft als Spalte' }}</summary>
+    <div class="d-flex flex-wrap gap-3 mt-2">
+      <label>{{ 'Property' if en else 'Eigenschaft' }}
+        <select class="form-select" name="property">
+          <option value="">{{ 'None' if en else 'Keine' }}</option>
+          {% for name in table_property.options %}<option value="{{ name }}"{% if table_property.field == name %} selected{% endif %}>{{ name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>{{ 'Compare as' if en else 'Vergleichen als' }}
+        <select class="form-select" name="property_kind">
+          <option value="text"{% if table_property.kind == 'text' %} selected{% endif %}>Text</option>
+          <option value="number"{% if table_property.kind == 'number' %} selected{% endif %}>{{ 'Number' if en else 'Zahl' }}</option>
+          <option value="date"{% if table_property.kind == 'date' %} selected{% endif %}>{{ 'Date (YYYY-MM-DD)' if en else 'Datum (JJJJ-MM-TT)' }}</option>
+        </select>
+      </label>
+      <label>{{ 'Value status' if en else 'Wertstatus' }}
+        <select class="form-select" name="property_state">
+          <option value="value"{% if table_property.state == 'value' %} selected{% endif %}>{{ 'All / exact value' if en else 'Alle / genauer Wert' }}</option>
+          <option value="missing"{% if table_property.state == 'missing' %} selected{% endif %}>{{ 'Missing' if en else 'Fehlt' }}</option>
+          <option value="invalid"{% if table_property.state == 'invalid' %} selected{% endif %}>{{ 'Invalid number or date' if en else 'Zahl oder Datum ungültig' }}</option>
+        </select>
+      </label>
+      <label>{{ 'Exact value (optional)' if en else 'Genauer Wert (optional)' }}
+        <input class="form-control" name="property_match" value="{{ table_property.target }}" maxlength="{{ table_property.match_limit }}" autocomplete="off">
+      </label>
+    </div>
+    <p class="small text-secondary mt-2">{{ 'Uses current object values including manual changes. Filter limit: 200 characters. Do not use confidential values; filters appear in the address.' if en else 'Verwendet aktuelle Objektwerte einschließlich manueller Korrekturen. Filterlimit: 200 Zeichen. Keine vertraulichen Werte filtern; sie stehen in der Adresse.' }}</p>
+    <p class="small text-secondary">{{ 'The exact value is used only with All / exact value.' if en else 'Der genaue Wert gilt nur bei „Alle / genauer Wert“.' }}</p>
+    {% if table_property.state == 'invalid' and table_property.kind == 'text' %}<p role="status" class="text-danger">{{ 'Choose Number or Date to find invalid values.' if en else 'Wähle Zahl oder Datum, um ungültige Werte zu finden.' }}</p>{% endif %}
+    {% if table_property.invalid %}<p role="status" class="text-danger">{% if table_property.too_long %}{{ 'The filter value is too long.' if en else 'Der Filterwert ist zu lang.' }}{% else %}{{ 'The value does not match the selected format.' if en else 'Der Wert passt nicht zum gewählten Format.' }}{% endif %}</p>{% endif %}
+  </details>
+  {% endif %}
+  <details class="mt-3">
+    <summary>{{ 'Visible columns' if en else 'Sichtbare Spalten' }}</summary>
+    <input type="hidden" name="columns_set" value="1">
+    {% for key, label in table_columns if key != 'name' %}
+    <label class="d-inline-block me-3"><input type="checkbox" name="column" value="{{ key }}"{% if key in table_visible %} checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+  </details>
+</form>
+{% call(item) table(table_visible_columns, objects, ('Objects' if en else 'Objekte'), ('No objects found.' if en else 'Keine Objekte gefunden.')) %}
+  {% call disclosure(item.name) %}
+      <p class="mb-1">{{ ('Record' if en else 'Datensatz') }} #{{ item.display_id }} · {{ item.type }}</p>
+      <p class="mb-1" data-record-field="status">{{ 'Status' if en else 'Zustand' }}: {{ item.status or '–' }}</p>
+      <p class="mb-1" data-record-field="location">{{ 'Location' if en else 'Ort' }}: {{ item.location or '–' }}</p>
+      {% if item.description or item.tags or item.identifier %}
+      <details class="mb-1 record-table-disclosure" data-record-level data-record-fields-group>
+        <summary>{{ 'Properties' if en else 'Eigenschaften' }}</summary>
+        {% if item.identifier %}<p class="mb-1" data-record-field="identifier">{{ 'Identifier' if en else 'Kennung' }}: {{ item.identifier }}</p>{% endif %}
+        {% if item.description %}<p class="mb-1" data-record-field="description">{{ item.description }}</p>{% endif %}
+        {% if item.tags %}<p class="mb-1" data-record-field="tags">Tags: {{ item.tags|join(', ') }}</p>{% endif %}
+      </details>
+      {% endif %}
+      {% if table_property.field and item.custom_property %}
+      <p class="mb-1" data-record-field="custom-property">
+        {{ table_property.field }}: <strong>{{ item.custom_property }}</strong>
+        <span class="badge rounded-pill border text-body" data-property-source="{{ item.table_property_source }}">
+          {% if item.table_property_source == 'manual' %}{{ 'Manual override' if en else 'Manuell überschrieben' }}
+          {% else %}{{ 'Stored value' if en else 'Gespeicherter Wert' }}{% endif %}
+        </span>
+        {% if item.table_property_corrected_at %}
+          <span class="d-inline-block ms-2">
+            {{ 'Last manual edit' if en else 'Zuletzt manuell geändert' }}:
+            <time data-property-corrected-at datetime="{{ item.table_property_corrected_at.isoformat() }}">{{ item.table_property_corrected_at.strftime('%Y-%m-%d %H:%M UTC' if en else '%d.%m.%Y %H:%M UTC') }}</time>
+          </span>
+        {% endif %}
+        {% if item.table_property_original %}
+          <span class="d-inline-block ms-2" data-property-original>
+            {{ 'Originally stored' if en else 'Ursprünglich gespeichert' }}: <span>{{ item.table_property_original }}</span>
+          </span>
+        {% endif %}
+      </p>
+      {% endif %}
+      {% if not software_view and item.quantity %}
+      <p class="mb-1" data-record-field="bulk-stock">
+        {{ 'Recorded stock' if en else 'Gebuchter Bestand' }}:
+        <strong>{{ item.quantity }}{% if item.unit %} {{ item.unit }}{% endif %}</strong>
+      </p>
+      {% endif %}
+      {% if not software_view and not item.quantity %}
+      <div data-record-field="copies">
+      {% call disclosure(('Copies and photos' if en else 'Exemplare und Fotos'), lazy=true) %}
+        <div data-book-copy-inline data-copy-photos
+             data-copies-url="{{ url_for('library.object_copies', object_id=item.object_id, view='inventory-table') }}"
+             data-detail-url="{{ url_for('inventory.item_detail', object_id='00000000-0000-0000-0000-000000000000') }}">
+          <p data-copy-status role="status" aria-live="polite"></p>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-record-load hidden>{{ 'Load copies' if en else 'Exemplare laden' }}</button>
+          <ul data-copy-list class="list-unstyled mb-1"></ul>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-retry hidden>{{ 'Retry' if en else 'Erneut laden' }}</button>
+          <noscript><a href="{{ url_for('inventory.item_detail', object_id=item.object_id) }}">{{ 'Show inventory photos' if en else 'Inventarfotos ansehen' }}</a></noscript>
+        </div>
+      {% endcall %}
+      </div>
+      {% endif %}
+      <a href="{{ url_for('documents.object_detail', object_id=item.object_id) }}">{{ 'Open and edit' if en else 'Öffnen und bearbeiten' }}</a>
+  {% endcall %}
+{% endcall %}
+</section>
+<script defer src="{{ url_for('static', filename='js/record-table.js') }}"></script>
+{% if not software_view %}<script defer src="{{ url_for('static', filename='js/library-inline-copies.js') }}"></script>{% endif %}

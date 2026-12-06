@@ -119,6 +119,8 @@ jobs:
           exit "$failed"
       - name: Test the foreground workflow notice feed
         run: node --test tests/v3_copy_notices.test.cjs
+      - name: Test expandable record tables and view preferences
+        run: node --test tests/record-table.test.cjs
       - name: Test Android sensor measurement and channel flows
         run: node --test tests/android_datalogger_motion.test.cjs
       - name: Mini Services software acceptance smoke

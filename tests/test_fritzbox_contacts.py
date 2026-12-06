@@ -332,24 +332,41 @@ class FritzBoxContactTests(unittest.TestCase):
 
     def test_unreadable_saved_password_requires_reentry_without_erasing_mappings(self):
         with tempfile.TemporaryDirectory() as directory:
-            store = FritzBoxStore(directory, b"current-installation-key")
+            # Produce the on-disk fixture through the real encrypted writer.
+            previous = FritzBoxStore(directory, b"previous-installation-key")
             config = {"url": "https://router.example:10443", "username": "alice", "phonebook_id": 2}
-            original = store.save_config("alice", config, "synthetic-password", True)
-            store.save_mapping("alice", 2, "contact-1", 17)
-            old_secret = FritzBoxSecretBox(b"previous-installation-key").encrypt("old-synthetic-password")
-            for value in (old_secret, "enc:v1:!", "bad-format", "enc:v1:ä", "enc:v1:a"):
-                with self.subTest(value=value[:7]):
-                    payload = json.loads(store.path.read_text(encoding="utf-8"))
-                    payload["connections"][0]["password"] = value
-                    store.path.write_text(json.dumps(payload), encoding="utf-8")
-                    before = store.path.read_bytes()
-                    with self.assertRaisesRegex(FritzBoxError, "Passwort nicht lesbar") as error:
-                        store.credentials("alice", expected_id=original["connection_id"])
-                    self.assertNotIn(value, str(error.exception))
-                    self.assertEqual(store.path.read_bytes(), before)
-                    credentials = store.credentials("alice", "replacement", expected_id=original["connection_id"])
-                    self.assertEqual(credentials["plain_password"], "replacement")
-                    self.assertEqual(store.path.read_bytes(), before)
+            original = previous.save_config("alice", config, "synthetic-password", True)
+            previous.save_mapping("alice", 2, "contact-1", 17)
+            store = FritzBoxStore(directory, b"current-installation-key")
+            before = store.path.read_bytes()
+            encrypted_value = json.loads(before)["connections"][0]["password"]
+            self.assertTrue(encrypted_value.startswith("enc:v1:"))
+            self.assertNotIn(b"synthetic-password", before)
+
+            def assert_reentry_without_write(unreadable_value):
+                with self.assertRaisesRegex(FritzBoxError, "Passwort nicht lesbar") as error:
+                    store.credentials("alice", expected_id=original["connection_id"])
+                self.assertNotIn(unreadable_value, str(error.exception))
+                self.assertEqual(store.path.read_bytes(), before)
+                credentials = store.credentials("alice", "replacement", expected_id=original["connection_id"])
+                self.assertEqual(credentials["plain_password"], "replacement")
+                self.assertEqual(store.path.read_bytes(), before)
+
+            assert_reentry_without_write(encrypted_value)
+            # Exercise invalid encodings through the JSON reader, but do not
+            # write a password field outside the production encryption path.
+            for case, marker in (
+                ("invalid-alphabet", "enc:v1:!"),
+                ("wrong-format", "bad-format"),
+                ("non-ascii", "enc:v1:ä"),
+                ("invalid-length", "enc:v1:a"),
+            ):
+                with self.subTest(case=case):
+                    payload = json.loads(before)
+                    payload["connections"][0]["password"] = marker
+                    with patch.object(Path, "read_text", return_value=json.dumps(payload)) as read:
+                        assert_reentry_without_write(marker)
+                        self.assertEqual(read.call_count, 2)
             repaired = store.save_config("alice", config, "replacement", True)
             self.assertEqual(repaired["connection_id"], original["connection_id"])
             self.assertEqual(store.credentials("alice")["plain_password"], "replacement")
