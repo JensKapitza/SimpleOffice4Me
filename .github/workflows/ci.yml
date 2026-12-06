@@ -167,6 +167,7 @@ jobs:
           tests.test_android_device_sources
           tests.test_capture_first_browser
           tests.test_inventory_work_hub_browser
+          tests.test_lot_receipt_evidence_http
           tests.test_inventory_station_setup_browser
           tests.test_kids_shinobi
           tests.test_kids_shinobi_browser
