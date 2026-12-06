@@ -199,6 +199,30 @@ def _speech_choice(scope, language, piper_model):
     return piper_model(language), None
 
 
+def private_ocr_text_response(load_text: Callable[[], str]) -> Response:
+    """Bounded display-only text, without requiring or invoking a speech engine."""
+    if not _slots.acquire(blocking=False):
+        return read_aloud_error("read_aloud_busy", 503)
+    try:
+        text = load_text().strip()
+        if not text:
+            raise ReadAloudError("ocr_no_text", 422)
+        if len(text) > MAX_SPEECH_CHARS:
+            raise ReadAloudError("too_much_text", 413)
+        payload = text.encode("utf-8", errors="strict")
+        return _private(Response(payload, content_type="text/plain; charset=utf-8"))
+    except ReadAloudError as exc:
+        return read_aloud_error(exc.code, exc.status)
+    except UnicodeError:
+        return read_aloud_error("invalid_text", 422)
+    except TimeoutError:
+        return read_aloud_error("ocr_timeout", 503)
+    except (OSError, ValueError, RuntimeError):
+        return read_aloud_error("ocr_unavailable", 503)
+    finally:
+        _slots.release()
+
+
 def private_audio_response(
     load_text: Callable[[], str], *, language: str = "", recheck_source: bool = False,
     allow_device_voice: bool = False, device_scope: str | None = None, piper_model=None,

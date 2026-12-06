@@ -1,0 +1,96 @@
+"""Private callback used only with a version-checked Reader stage file."""
+from __future__ import annotations
+
+from collections.abc import Callable
+import os
+from pathlib import Path
+import stat
+
+from .private_read_aloud import ReadAloudError
+from .reader_speech_text import MAX_PDF_STDOUT_BYTES, MAX_READ_ALOUD_PDF_BYTES
+
+_Recognizer = Callable[[int, int, int], tuple[str, str]]
+_recognizer: _Recognizer | None = None
+_TextExtractor = Callable[[int, int], tuple[str, str]]
+_text_extractor: _TextExtractor | None = None
+
+
+def register_recognizer(recognizer: _Recognizer) -> None:
+    if not callable(recognizer):
+        raise TypeError("Android PDF OCR recognizer must be callable")
+    global _recognizer
+    _recognizer = recognizer
+
+
+def register_text_extractor(extractor: _TextExtractor) -> None:
+    if not callable(extractor):
+        raise TypeError("Android PDF text extractor must be callable")
+    global _text_extractor
+    _text_extractor = extractor
+
+
+def configured() -> bool:
+    return _recognizer is not None
+
+
+def recognize(source: Path, page: int, *, clockwise: int = 0) -> str:
+    recognizer = _recognizer
+    if recognizer is None:
+        raise ReadAloudError("ocr_unavailable", 503)
+    if type(page) is not int or not 1 <= page <= 10_000:
+        raise ReadAloudError("invalid_page", 404)
+    if type(clockwise) is not int or clockwise not in (0, 90, 180, 270):
+        raise ReadAloudError("invalid_rotation", 400)
+    status, text = _invoke(source, lambda fd: recognizer(fd, page, clockwise), "ocr_unavailable")
+    if status == "timeout":
+        raise ReadAloudError("ocr_timeout", 503)
+    if status in ("busy", "unavailable"):
+        raise ReadAloudError("ocr_unavailable", 503)
+    if status != "ok" or not isinstance(text, str):
+        raise ReadAloudError("ocr_render_failed", 422)
+    if len(text.encode("utf-8", errors="replace")) > MAX_PDF_STDOUT_BYTES:
+        raise ReadAloudError("too_much_text", 413)
+    text = text.strip()
+    if not text:
+        raise ReadAloudError("ocr_no_text", 422)
+    return text
+
+
+def _invoke(source: Path, callback: Callable[[int], tuple[str, str]], unavailable: str) -> tuple[str, str]:
+    try:
+        with source.open("rb") as stream:
+            file_info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(file_info.st_mode) or not 0 < file_info.st_size <= MAX_READ_ALOUD_PDF_BYTES:
+                raise ReadAloudError("document_too_large", 413)
+            return callback(stream.fileno())
+    except ReadAloudError:
+        raise
+    except Exception as exc:
+        # Keep Java exceptions, file paths and document text in the process.
+        raise ReadAloudError(unavailable, 503) from exc
+
+
+def extract_text(source: Path, page: int) -> str:
+    extractor = _text_extractor
+    if extractor is None:
+        raise ReadAloudError("pdf_extractor_unavailable", 503)
+    if type(page) is not int or not 1 <= page <= 10_000:
+        raise ReadAloudError("invalid_page", 404)
+    status, text = _invoke(source, lambda fd: extractor(fd, page), "pdf_text_unavailable")
+    if status == "unavailable":
+        raise ReadAloudError("pdf_extractor_unavailable", 503)
+    if status in ("timeout", "busy"):
+        raise ReadAloudError("read_aloud_timeout", 503)
+    if status == "invalid_page":
+        raise ReadAloudError("invalid_page", 404)
+    if status == "too_much_text":
+        raise ReadAloudError("too_much_text", 413)
+    if status != "ok" or not isinstance(text, str):
+        raise ReadAloudError("pdf_text_unavailable", 422)
+    try:
+        size = len(text.encode("utf-8", errors="strict"))
+    except UnicodeError as exc:
+        raise ReadAloudError("pdf_text_unavailable", 422) from exc
+    if size > MAX_PDF_STDOUT_BYTES:
+        raise ReadAloudError("too_much_text", 413)
+    return text if not text or text.endswith("\n") else text + "\n"
