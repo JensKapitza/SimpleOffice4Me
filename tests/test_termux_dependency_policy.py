@@ -16,11 +16,15 @@ class TermuxDependencyPolicyTests(unittest.TestCase):
         self.assertIn('ZoneInfo("Europe/Berlin")', script)
         self.assertNotIn("python-bcrypt", script)
         self.assertNotIn("python-pynacl", script)
-        self.assertNotIn("paramiko>=3.5,<6", script)
         self.assertNotIn('"$ROOT[sftp]"', script)
         self.assertIn('PIP_ONLY_BINARY="cryptography"', script)
         self.assertIn("--only-binary=:all:", script)
         self.assertIn("termux_native_dependencies_ok", script)
+        sftp_start = script.index("install_optional_sftp()")
+        sftp_end = script.index("\ninstall_optional_sftp\ninstall_optional_ocr", sftp_start)
+        sftp_install = script[sftp_start:sftp_end]
+        self.assertIn('[ "$IS_TERMUX" -eq 0 ]', sftp_install)
+        self.assertIn("paramiko>=3.5,<6", sftp_install)
         self.assertIn('"Pillow": (">=13.0.0,<14", "PIL")', script)
         self.assertIn("pip check", script)
 
