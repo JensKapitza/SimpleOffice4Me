@@ -207,6 +207,13 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
             "federation_peer_admin.qr_svg",
             "federation_peer_admin.lan_qr_svg",
             "datalogger.authorize_android_motion",
+            "android_device_sources.import_review",  # Read-only import preview.
+            "android_device_sources.calendar_import_targets",
+            "android_device_sources.compare_import",
+            "android_device_sources.device_update_review",
+            "android_device_sources.device_contact_birthday_export",
+            "android_device_sources.device_calendar_local_export",
+            "android_device_sources.device_confirm_common",
         }
         # The bundled motion bridge snapshots the signed auth cookie. Late
         # assets or a read-only motion page may not roll it while capture is

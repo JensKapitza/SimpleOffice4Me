@@ -18,6 +18,9 @@ from .revision_history import RevisionHistory
 
 
 CALENDAR_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+ANDROID_DAV_PENDING = "android_dav_pending"
+_ANDROID_BATCH = re.compile(r"[0-9a-f]{32}")
+_ANDROID_RESOURCE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.ics")
 
 
 class CalendarConflict(ValueError):
@@ -134,23 +137,36 @@ class CalendarCollections:
         items = [e for e in self.events.events() if (e.get("calendar_id") or "default") == calendar_id and (e.get("owner") == calendar.get("owner") or calendar_id != "default")]
         return items if include_deleted else [e for e in items if e.get("status") != "deleted"]
 
+    @staticmethod
+    def _events_in_collection(data, calendar_id, owner):
+        return [event for event in data.get("events", [])
+                if (event.get("calendar_id") or "default") == calendar_id
+                and (calendar_id != "default" or event.get("owner") == owner)]
+
+    @staticmethod
+    def _resource_name(event):
+        return event.get("caldav_resource") or f'{event["event_id"]}.ics'
+
     def put_event(self, calendar_id: str, resource: str, values: dict[str, Any], actor: str, expected_etag: str | None = None, create_only: bool = False) -> tuple[dict[str, Any], bool]:
-        calendar = self.get(calendar_id, actor, write=True)
         if not re.fullmatch(r"[A-Za-z0-9._-]{1,160}\.ics", resource):
             raise ValueError("invalid calendar resource name")
         with exclusive_file_lock(self.lock):
+            calendar = self.get(calendar_id, actor, write=True)
             data = self.events._read()
-            existing = next((e for e in data.get("events", []) if e.get("caldav_resource") == resource and (e.get("calendar_id") or "default") == calendar_id), None)
+            candidates = self._events_in_collection(data, calendar_id, calendar["owner"])
+            existing = next((e for e in candidates if self._resource_name(e) == resource), None)
             if create_only and existing is not None:
                 raise CalendarConflict(existing)
             if expected_etag is not None and (existing is None or self.etag(existing) != expected_etag):
                 raise CalendarConflict(existing)
             uid = values["uid"]
-            duplicate = next((e for e in data.get("events", []) if e is not existing and e.get("source_uid") == uid and (e.get("calendar_id") or "default") == calendar_id and e.get("status") != "deleted"), None)
+            duplicate = next((e for e in candidates if e is not existing
+                              and (e.get("source_uid") or e["event_id"] + "@simpleoffice.local") == uid
+                              and e.get("status") != "deleted"), None)
             if duplicate:
                 raise ValueError("UID already exists in this calendar collection")
             event = self.events._event(existing.get("event_id", "") if existing else "", values["title"], values.get("description") or "CalDAV-Termin", values["start"], values.get("end", ""), "", actor, existing.get("visibility", "private") if existing else "private", existing.get("public_notice", "") if existing else "", values.get("tags", []), existing, values)
-            event.update({"owner": calendar["owner"], "calendar_id": calendar_id, "caldav_resource": resource, "source_uid": uid, "source": "caldav", "status": values.get("status", "active"), "sequence": int(values.get("sequence", 0)), "organizer": values.get("organizer", {}), "participants": values.get("participants", []), "timezone": values.get("timezone", ""), "recurrence": values.get("recurrence", {}), "recurrence_overrides": values.get("recurrence_overrides", []), "alarms": values.get("alarms", []), "raw_ics": values.get("raw_ics", "")})
+            event.update({"owner": calendar["owner"], "calendar_id": calendar_id, "caldav_resource": resource, "source_uid": uid, "source": (existing or {}).get("source") or "caldav", "status": values.get("status", "active"), "sequence": int(values.get("sequence", 0)), "organizer": values.get("organizer", {}), "participants": values.get("participants", []), "timezone": values.get("timezone", ""), "recurrence": values.get("recurrence", {}), "recurrence_overrides": values.get("recurrence_overrides", []), "alarms": values.get("alarms", []), "raw_ics": values.get("raw_ics", "")})
             data["events"] = [e for e in data.get("events", []) if e.get("event_id") != event["event_id"]] + [event]
             atomic_json_write(self.events.path, data)
             self._bump(calendar_id, calendar["owner"], resource, False)
@@ -158,9 +174,12 @@ class CalendarCollections:
         return event, existing is None
 
     def delete_event(self, calendar_id: str, resource: str, actor: str, expected_etag: str | None = None) -> dict[str, Any]:
-        self.get(calendar_id, actor, write=True)
         with exclusive_file_lock(self.lock):
-            data = self.events._read(); event = next((e for e in data.get("events", []) if e.get("caldav_resource") == resource and (e.get("calendar_id") or "default") == calendar_id and e.get("status") != "deleted"), None)
+            calendar = self.get(calendar_id, actor, write=True)
+            data = self.events._read()
+            candidates = self._events_in_collection(data, calendar_id, calendar["owner"])
+            event = next((e for e in candidates if self._resource_name(e) == resource
+                          and e.get("status") != "deleted"), None)
             if event is None:
                 raise ValueError("calendar resource not found")
             if expected_etag is not None and self.etag(event) != expected_etag:
@@ -169,7 +188,6 @@ class CalendarCollections:
             previous_status = event.get("status", "active")
             event.update({"status": "deleted", "status_changed_at": changed_at, "status_changed_by": actor, "updated_at": changed_at, "updated_by": actor, "sequence": int(event.get("sequence", 0)) + 1})
             event.setdefault("status_history", []).append({"from": previous_status, "to": "deleted", "by": actor, "at": changed_at, "moved_to": ""})
-            calendar = self.get(calendar_id, actor, write=True)
             atomic_json_write(self.events.path, data); self._bump(calendar_id, calendar["owner"], resource, True)
         self.history.record("calendar_event_caldav_deleted", actor, "calendar", event["event_id"], event)
         return event
@@ -196,7 +214,18 @@ class CalendarCollections:
         self.history.record("calendar_event_web_deleted", actor, "calendar", event["event_id"], {"event_id": event["event_id"], "calendar_id": calendar_id, "resource": resource})
 
     def sync_changes(self, calendar_id: str, actor: str, token: str = "") -> tuple[list[dict[str, Any]], str]:
-        calendar = self.get(calendar_id, actor); current = int(calendar.get("sync_revision", 0))
+        with exclusive_file_lock(self.lock):
+            calendar = self.get(calendar_id, actor)
+            events = self.events._read()
+            pending = events.get(ANDROID_DAV_PENDING)
+            if (isinstance(pending, dict) and pending.get("calendar_id") == calendar_id
+                    and pending.get("owner") == calendar.get("owner")):
+                self.flush_android_import_sync_locked(events)
+                calendar = self.get(calendar_id, actor)
+            return self._sync_changes_locked(calendar_id, actor, token, calendar)
+
+    def _sync_changes_locked(self, calendar_id, actor, token, calendar):
+        current = int(calendar.get("sync_revision", 0))
         if not token:
             changes = [{"resource": e.get("caldav_resource") or f'{e["event_id"]}.ics', "deleted": False, "revision": current} for e in self.resource_events(calendar_id, actor)]
         else:
@@ -224,12 +253,48 @@ class CalendarCollections:
         return calendar.get("owner") == actor or calendar.get("access", {}).get(actor) == "edit"
 
     def _bump(self, calendar_id: str, owner: str, resource: str, deleted: bool) -> None:
-        data = self._read(); calendar = next((c for c in data["calendars"] if c.get("calendar_id") == calendar_id and (calendar_id != "default" or c.get("owner") == owner)), None)
-        if calendar is None:
-            calendar = self.default(owner); calendar["created_at"] = utc_now(); data["calendars"].append(calendar)
-        calendar["sync_revision"] = int(calendar.get("sync_revision", 0)) + 1; calendar["updated_at"] = utc_now()
-        calendar["sync_log"] = [*calendar.get("sync_log", []), {"revision": calendar["sync_revision"], "resource": resource, "deleted": deleted, "at": calendar["updated_at"]}][-1000:]
+        self._append_sync_changes_locked(calendar_id, owner, [(resource, deleted)])
+
+    def _append_sync_changes_locked(self, calendar_id, owner, changes, *, android_batch=""):
+        data = self._read()
+        calendar = self._stored(data, calendar_id, owner)
+        if calendar.get("owner") != owner:
+            raise ValueError("calendar owner changed")
+        if android_batch and calendar.get("android_import_sync_batch") == android_batch:
+            return
+        revision = int(calendar.get("sync_revision", 0))
+        changed_at = utc_now()
+        log = list(calendar.get("sync_log", []))
+        for resource, deleted in changes:
+            revision += 1
+            log.append({"revision": revision, "resource": resource, "deleted": deleted, "at": changed_at})
+        calendar.update(sync_revision=revision, updated_at=changed_at, sync_log=log[-1000:])
+        if android_batch:
+            calendar["android_import_sync_batch"] = android_batch
         atomic_json_write(self.path, data)
+
+    def flush_android_import_sync_locked(self, events):
+        """Finish a durable Android import handoff under the normal calendar lock.
+
+        Events and their pending batch were committed together. A journal failure
+        leaves that batch recoverable; a failure clearing it cannot replay revisions.
+        """
+        pending = events.get(ANDROID_DAV_PENDING)
+        if pending is None:
+            return
+        if not isinstance(pending, dict):
+            raise ValueError("invalid Android calendar sync batch")
+        calendar_id, owner, batch, resources = (pending.get(key) for key in ("calendar_id", "owner", "batch", "resources"))
+        if (not isinstance(calendar_id, str) or not CALENDAR_ID.fullmatch(calendar_id)
+                or not isinstance(owner, str) or not owner or not isinstance(batch, str) or not _ANDROID_BATCH.fullmatch(batch)
+                or not isinstance(resources, list) or not 1 <= len(resources) <= 25
+                or any(not isinstance(item, str) or not _ANDROID_RESOURCE.fullmatch(item) for item in resources)
+                or len(set(resources)) != len(resources)):
+            raise ValueError("invalid Android calendar sync batch")
+        self._append_sync_changes_locked(calendar_id, owner, [(resource, False) for resource in resources],
+                                         android_batch=batch)
+        del events[ANDROID_DAV_PENDING]
+        atomic_json_write(self.events.path, events)
 
     def _stored(self, data: dict[str, Any], calendar_id: str, actor: str) -> dict[str, Any]:
         item = next((c for c in data["calendars"] if c.get("calendar_id") == calendar_id and (calendar_id != "default" or c.get("owner") == actor)), None)
