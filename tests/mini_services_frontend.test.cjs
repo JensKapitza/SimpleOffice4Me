@@ -114,3 +114,15 @@ test('Hub waits for bounded LiteLLM actions and retains default timeouts elsewhe
     assert.equal(f.elements['mini-service-control'].attributes['aria-busy'], undefined);
   }
 });
+
+test('Android cards do not advertise impossible server start actions', async () => {
+  const net = await fixture(null, {dhcp: '/admin/mini-services/network'}, [], {
+    id: 'dhcp', name: 'DHCP', owner: 'server-only', state: 'unavailable',
+  });
+  assert.equal(net.nodes.some(item => item.tag === 'a'), false);
+  assert.equal(net.nodes.some(item => item.tag === 'button' && item.textContent === 'Starten'), false);
+  assert.ok(net.nodes.some(item => item.textContent.includes('PC oder Pi')));
+  const audio = await fixture(null, {'audio-sender': '/admin/mini-services/audio/streamer'}, [], {owner: 'android-native'});
+  assert.ok(audio.nodes.some(item => item.tag === 'a' && item.textContent === 'Live Audio-Streamer öffnen'));
+  assert.equal(audio.nodes.some(item => item.tag === 'button' && item.textContent === 'Starten'), false);
+});

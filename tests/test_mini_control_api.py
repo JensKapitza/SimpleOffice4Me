@@ -73,6 +73,26 @@ class ControlStoreTests(unittest.TestCase):
 
 
 class MiniApiTests(unittest.TestCase):
+    def test_android_routes_to_native_audio_and_does_not_queue_dhcp_commands(self):
+        with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}), \
+                patch("app.mini_services_api.audio_dependencies") as linux_dependencies:
+            dhcp = self.client.get("/api/mini-services/dhcp")
+            self.assertEqual(200, dhcp.status_code)
+            self.assertEqual("server-only", dhcp.json["owner"])
+            self.assertEqual([], dhcp.json["capabilities"])
+            for action in ("start", "scan", "settings"):
+                response = self.client.post(f"/api/mini-services/dhcp/{action}", json={}, headers=self.headers)
+                self.assertEqual(409, response.status_code)
+                self.assertEqual("server_only", response.json["code"])
+            for device in ("audio-sender", "audio-receiver"):
+                status = self.client.get(f"/api/mini-services/{device}").json
+                self.assertEqual("android-native", status["owner"])
+                self.assertNotIn("dependencies", status)
+                response = self.client.post(f"/api/mini-services/{device}/start", json={}, headers=self.headers)
+                self.assertEqual("android_native_audio", response.json["code"])
+            self.assertFalse(any(call.args[0] in {"sender", "receiver"} for call in linux_dependencies.call_args_list))
+            self.assertIsNone(ControlStore(self.path).claim())
+
     def test_sftp_corrupt_config_is_visible_and_can_be_replaced_through_api(self):
         from app.sftp_service import DEFAULTS, settings
         path = self.path.parent / "sftp-service.json"
