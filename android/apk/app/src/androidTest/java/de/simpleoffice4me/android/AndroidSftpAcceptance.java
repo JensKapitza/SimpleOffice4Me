@@ -39,7 +39,7 @@ final class AndroidSftpAcceptance {
             builtins.callAttr("exec", "lifecycle, lifecycle_status = prepare_apk_sftp_lifecycle()", scope);
             String lifecycleStatus = scope.callAttr("__getitem__", "lifecycle_status").toString();
             if (!"ok".equals(lifecycleStatus)) {
-                if (!lifecycleStatus.matches("(configure|database|login|permissions|port|settings|stopped|start)"
+                if (!lifecycleStatus.matches("(configure|database|login(?:-form|-submit|-session)?|permissions|port|settings|stopped|start)"
                         + "/(http-[1-5][0-9]{2}|OSError|ValueError|RuntimeError|AssertionError|exception)")) {
                     lifecycleStatus = "unknown";
                 }

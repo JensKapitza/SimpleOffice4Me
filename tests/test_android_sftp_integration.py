@@ -272,6 +272,33 @@ def _fixture_failure_kind(exc):
     return "exception"
 
 
+def _fixture_login(client, username, password):
+    """Use the real authenticated web form; disclose only a stage and status."""
+    import re
+
+    form = client.get("/auth/login")
+    try:
+        _expect_fixture_status(form, {200})
+        token = re.search(rb'name="_csrf_token" value="([^"]+)"', form.data)
+        if token is None:
+            raise AssertionError("Login form lacks a usable CSRF field")
+    except (AssertionError, _ApkSftpFixtureHttpError) as exc:
+        raise _ApkSftpFixtureError("login-form", _fixture_failure_kind(exc)) from None
+
+    login = client.post("/auth/login", data={
+        "username": username, "password": password, "_csrf_token": token.group(1).decode(),
+    })
+    try:
+        _expect_fixture_status(login, {302, 303})
+    except _ApkSftpFixtureHttpError as exc:
+        raise _ApkSftpFixtureError("login-submit", _fixture_failure_kind(exc)) from None
+    with client.session_transaction() as browser_session:
+        token = browser_session.get("_csrf_token")
+        if not isinstance(token, str) or not token or not browser_session.get("user_id"):
+            raise _ApkSftpFixtureError("login-session", "AssertionError")
+        return token
+
+
 def prepare_apk_sftp_lifecycle():
     """Report only bounded stage and type codes to the disposable test runner."""
     try:
@@ -287,7 +314,6 @@ class ApkSftpLifecycle:
         from app import app
         from app.db import ensure_auth_database, get_db
         from app.password_security import hash_password
-        import re
 
         self.temp = tempfile.TemporaryDirectory()
         self.previous = {key: app.config.get(key) for key in ("DATABASE", "DOCUMENT_ROOT")}
@@ -313,15 +339,7 @@ class ApkSftpLifecycle:
 
             stage = "login"
             self.client = app.test_client()
-            token = re.search(rb'name="_csrf_token" value="([^"]+)"', self.client.get("/auth/login").data)
-            assert token is not None, "login form lacks CSRF token"
-            login = self.client.post("/auth/login", data={
-                "username": "sftp-acceptance", "password": "disposable-android-fixture",
-                "_csrf_token": token.group(1).decode(),
-            })
-            assert login.status_code in {302, 303}, "fixture account could not sign in"
-            with self.client.session_transaction() as browser_session:
-                self.token = browser_session["_csrf_token"]
+            self.token = _fixture_login(self.client, "sftp-acceptance", "disposable-android-fixture")
             stage = "permissions"
             _expect_fixture_status(self.client.get("/admin/mini-services/sftp"), {200})
             assert self.client.post("/api/mini-services/sftp/start").status_code == 403
@@ -340,7 +358,7 @@ class ApkSftpLifecycle:
             self.fingerprint = self._start()
         except BaseException as exc:
             self.close()
-            if not isinstance(exc, Exception):
+            if not isinstance(exc, Exception) or isinstance(exc, _ApkSftpFixtureError):
                 raise
             raise _ApkSftpFixtureError(stage, _fixture_failure_kind(exc)) from None
 
@@ -398,3 +416,50 @@ class ApkSftpFixtureDiagnosticsTest(unittest.TestCase):
         with patch(__name__ + ".ApkSftpLifecycle",
                    side_effect=_ApkSftpFixtureError("start", "http-503")):
             self.assertEqual((None, "start/http-503"), prepare_apk_sftp_lifecycle())
+
+    def test_form_and_submit_status_are_reported_without_response_or_credentials(self):
+        def client(form_status, content, submit_status):
+            return SimpleNamespace(
+                get=lambda *a, **k: SimpleNamespace(status_code=form_status, data=content),
+                post=lambda *a, **k: SimpleNamespace(status_code=submit_status, data=b"sensitive mock"),
+            )
+
+        for fixture, code in (
+            (client(503, b"sensitive mock", 302), "login-form/http-503"),
+            (client(200, b"sensitive mock", 302), "login-form/AssertionError"),
+            (client(200, b'<input name="_csrf_token" value="synthetic">', 403), "login-submit/http-403"),
+            (client(200, b'<input name="_csrf_token" value="synthetic">', 200), "login-submit/http-200"),
+        ):
+            with self.subTest(code=code):
+                with self.assertRaises(_ApkSftpFixtureError) as caught:
+                    _fixture_login(fixture, "synthetic", "private detail")
+                self.assertEqual(code, str(caught.exception))
+
+    def test_an_actual_login_rotates_csrf_and_preserves_session_identity(self):
+        from app import app
+        from app.db import ensure_auth_database, get_db
+        from app.password_security import hash_password
+
+        with tempfile.TemporaryDirectory() as root, patch.dict(app.config, {
+            "DATABASE": str(Path(root) / "auth.sqlite"), "DOCUMENT_ROOT": root,
+            "TEST_CSRF_PROTECTION": True,
+        }):
+            with app.app_context():
+                ensure_auth_database()
+                db = get_db()
+                db.execute(
+                    "INSERT INTO user(username,password,display_name,is_admin,is_disabled,auth_version,"
+                    "created_at,updated_at) VALUES (?,?,?,1,0,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                    ("synthetic", hash_password("disposable fixture password"), "SFTP Fixture"),
+                )
+                db.commit()
+            client = app.test_client()
+            self.assertEqual(200, client.get("/auth/login").status_code)
+            with client.session_transaction() as before:
+                initial = before["_csrf_token"]
+            with self.assertRaises(_ApkSftpFixtureError) as caught:
+                _fixture_login(client, "synthetic", "incorrect fixture password")
+            self.assertEqual("login-submit/http-200", str(caught.exception))
+            current = _fixture_login(client, "synthetic", "disposable fixture password")
+            self.assertNotEqual(initial, current)
+            self.assertEqual(200, client.get("/admin/mini-services/sftp").status_code)
