@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from flask import Flask, g, get_flashed_messages
-from werkzeug.exceptions import Forbidden
+from werkzeug.exceptions import Forbidden, ServiceUnavailable
 
 from app.fritzbox_contacts import (
     FritzBoxSecretBox,
@@ -23,6 +23,7 @@ from app.fritzbox_contacts import (
     _safe_base_url,
     bp,
     discover,
+    index,
     sync,
     contact_entry_xml,
 )
@@ -214,6 +215,68 @@ class FritzBoxContactTests(unittest.TestCase):
             store.save_mapping("alice", 0, "contact-1", 17)
             self.assertEqual(store.mapping("alice", 0, "contact-1"), 17)
             self.assertIsNone(store.mapping("alice", 1, "contact-1"))
+
+    def test_corrupt_config_is_never_replaced_by_an_empty_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            config = {"url": "https://router.example:10443", "username": "alice", "phonebook_id": 2}
+            self.assertEqual(store.config("alice")["connection_id"], "")
+            store.control.mkdir(parents=True, exist_ok=True)
+            for raw in (
+                b"{", b"\xff", b"[]", b"{}", b'{"connections":null}',
+                b'{"connections":[null]}',
+                b'{"connections":[{"owner":"alice","mappings":[]}]}',
+                b'{"connections":[{"owner":"alice"},{"owner":"alice"}]}',
+            ):
+                with self.subTest(raw=raw):
+                    store.path.write_bytes(raw)
+                    validate = MagicMock()
+                    for operation in (
+                        lambda: store.config("alice"),
+                        lambda: store.save_config("alice", config, "", False, validate=validate),
+                        lambda: store.credentials("alice"),
+                        lambda: store.save_mapping("alice", 2, "contact-1", 17),
+                        lambda: store.select_phonebook("alice", 2, expected_id="old"),
+                    ):
+                        with self.assertRaisesRegex(FritzBoxError, "Sicherung"):
+                            operation()
+                        self.assertEqual(store.path.read_bytes(), raw)
+                    validate.assert_not_called()
+
+    def test_unreadable_config_does_not_trigger_first_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            with patch.object(Path, "read_text", side_effect=PermissionError("private path")):
+                with self.assertRaisesRegex(FritzBoxError, "Sicherung") as error:
+                    store.config("alice")
+                self.assertNotIn("private path", str(error.exception))
+
+    def test_corrupt_config_routes_fail_before_network(self):
+        flask_app = Flask(__name__)
+        flask_app.secret_key = "synthetic-test-session-key"
+        flask_app.register_blueprint(bp)
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            store.control.mkdir(parents=True, exist_ok=True)
+            store.path.write_bytes(b"{")
+            config = {"url": "https://router.example:10443", "username": "alice", "phonebook_id": 2}
+            with patch("app.fritzbox_contacts._store", return_value=store), patch(
+                "app.fritzbox_contacts._client"
+            ) as client, patch("app.fritzbox_contacts._contacts") as contacts:
+                with flask_app.test_request_context("/contacts/fritzbox"):
+                    g.user = {"username": "alice", "is_admin": True, "is_disabled": False}
+                    with self.assertRaises(ServiceUnavailable):
+                        index.__wrapped__()
+                for view, path in ((discover, "discover"), (sync, "sync")):
+                    with self.subTest(path=path), flask_app.test_request_context(
+                        f"/contacts/fritzbox/{path}", method="POST", data=config,
+                    ):
+                        g.user = {"username": "alice", "is_admin": True, "is_disabled": False}
+                        self.assertEqual(view.__wrapped__().status_code, 302)
+                        self.assertIn("Sicherung", " ".join(get_flashed_messages()))
+                contacts.assert_not_called()
+                client.assert_not_called()
+                self.assertEqual(store.path.read_bytes(), b"{")
 
     def test_unreadable_saved_password_requires_reentry_without_erasing_mappings(self):
         with tempfile.TemporaryDirectory() as directory:

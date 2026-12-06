@@ -60,3 +60,9 @@ replacement using the current key. No decryption details or secrets are shown.
 Beim Wechsel bleiben die bisherige Verbindung und ihre Kontaktzuordnungen erhalten, bis der lesende Telefonbuchtest für das neue Ziel mit den eingegebenen Zugangsdaten erfolgreich ist. Ändert sich die bisherige Verbindung während des Tests, lade die Ansicht neu.
 
 The previous connection and its contact mappings are retained until the new target passes the read-only phonebook check with the supplied credentials. If the previous connection changes during this check, reload the page.
+
+## Beschädigte Konfiguration / Unreadable configuration
+
+Eine fehlende Konfigurationsdatei erlaubt die Ersteinrichtung. Eine vorhandene, nicht lesbare oder strukturell ungültige Datei sperrt dagegen Einrichtung und Synchronisierung, damit bestehende Zuordnungen nicht überschrieben werden. Die Kontaktansicht meldet einen vorübergehenden Fehler (HTTP 503). Sichere die vorhandene Datei vor einer manuellen Wiederherstellung aus einer geprüften Sicherung; keine automatische Neuinitialisierung.
+
+A missing configuration file permits first-time setup. An unreadable or structurally invalid existing file blocks setup and sync instead of overwriting existing mappings. The contact view returns HTTP 503. Preserve the existing file before manually restoring a verified backup; no automatic reinitialization.

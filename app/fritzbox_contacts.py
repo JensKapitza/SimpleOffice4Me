@@ -552,11 +552,25 @@ class FritzBoxStore:
         self.history = RevisionHistory(self.root)
 
     def _read(self) -> dict[str, Any]:
+        error = "FRITZ!Box-Konfiguration nicht lesbar; bitte Sicherung prüfen"
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
-            return value if isinstance(value, dict) else {"version": 1, "connections": []}
-        except (OSError, json.JSONDecodeError):
+        except FileNotFoundError:
             return {"version": 1, "connections": []}
+        except (OSError, ValueError):
+            raise FritzBoxError(error) from None
+        if not isinstance(value, dict) or not isinstance(value.get("connections"), list):
+            raise FritzBoxError(error)
+        owners = set()
+        for row in value["connections"]:
+            if (
+                not isinstance(row, dict) or not isinstance(row.get("owner"), str)
+                or not row["owner"] or row["owner"] in owners
+                or not isinstance(row.get("mappings", {}), dict)
+            ):
+                raise FritzBoxError(error)
+            owners.add(row["owner"])
+        return value
 
     def _row(self, actor: str) -> dict[str, Any]:
         return next((dict(row) for row in self._read().get("connections", []) if row.get("owner") == actor), {})
@@ -726,10 +740,14 @@ def _client(credentials: dict[str, Any]) -> FritzBoxClient:
 @bp.get("")
 @login_required
 def index():
+    try:
+        config = _store().config(str(g.user["username"]))
+    except FritzBoxError as exc:
+        abort(503, description=str(exc))
     contacts = _contacts()
     return render_template(
         "documents/fritzbox_contacts.html",
-        config=_store().config(str(g.user["username"])),
+        config=config,
         contacts=[{**item, "syncable": bool(_contact_numbers(item))} for item in contacts],
         syncable_count=sum(bool(_contact_numbers(item)) for item in contacts),
         phonebooks=[],
