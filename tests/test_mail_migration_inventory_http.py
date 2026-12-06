@@ -151,6 +151,8 @@ class MailMigrationInventoryHttpTests(unittest.TestCase):
         self.assertEqual("no-store", page.headers["Cache-Control"])
         dom = BeautifulSoup(page.data, "html.parser")
         self.assertEqual("-2", dom.select("tbody tr")[0].find_all("td")[4].get_text(strip=True))
+        self.assertIsNotNone(dom.select_one("#imap-migration-attention-only"))
+        self.assertIsNone(dom.select_one("tr[data-count-match]"))
         embedded = dom.select_one("#imap-migration-report-data")
         self.assertIsNotNone(embedded)
         self.assertEqual("application/json", embedded["type"])
@@ -165,3 +167,38 @@ class MailMigrationInventoryHttpTests(unittest.TestCase):
         self.assertEqual(2, connect.call_count)
         for connection in (source, target):
             self.assertEqual(["LIST", "STATUS", "LOGOUT"], [verb for verb, *_ in connection.calls])
+
+
+    def test_equal_counts_mark_only_exactly_mapped_folders(self):
+        class FixtureImap(FakeInventoryImap):
+            def __init__(self, mailboxes):
+                super().__init__()
+                self.mailboxes = mailboxes
+
+            def list(self):
+                self.calls.append(("LIST",))
+                return "OK", self.mailboxes
+
+            def status(self, folder, fields):
+                self.calls.append(("STATUS", folder, fields))
+                return "OK", [
+                    folder.encode("ascii") + b" (MESSAGES 4 UNSEEN 1 UIDVALIDITY 123 UIDNEXT 999)",
+                ]
+
+        source = FixtureImap([b'() "/" INBOX', b'(\\Sent) "/" Sent', b'() "/" Missing'])
+        target = FixtureImap([b'() "/" INBOX', b'(\\Sent) "/" SentItems', b'() "/" Extra'])
+        with patch("app.mail_migration_inventory.ImapArchive._connect", side_effect=[source, target]):
+            response = self.client.post("/documents/mail/migration/inventory", data={
+                "source_account_id": self.source["id"], "target_account_id": self.target["id"],
+            })
+        self.assertEqual(200, response.status_code)
+        dom = BeautifulSoup(response.data, "html.parser")
+        rows = {r.td.get_text(strip=True): r for r in dom.select("#imap-migration-rows tr")}
+        self.assertEqual({"INBOX", "Sent", "Missing"}, set(rows))
+        self.assertTrue(rows["INBOX"].has_attr("data-count-match"))
+        for name in ("Sent", "Missing"):
+            self.assertFalse(rows[name].has_attr("data-count-match"))
+        report = json.loads(dom.select_one("#imap-migration-report-data").string)
+        self.assertEqual(["Extra"], report["target_only"])
+        self.assertIn("Extra", dom.get_text())
+        self.assertEqual(3, len(report["rows"]))

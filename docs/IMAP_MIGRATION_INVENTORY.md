@@ -8,7 +8,11 @@ IMAP login are reused. The report never includes credentials. On the results
 page, “Download this report (JSON)” saves exactly the displayed check, including
 its original timestamp, without contacting either mailbox again. The direct
 JSON action on the account page explicitly performs a fresh check and remains
-available without JavaScript. No server-side report storage is added.
+available without JavaScript. In the comparison view you can hide exact
+matches with equal counts. Missing folders, failed checks, suggested mappings,
+unequal counts and additional target folders remain visible. This view
+filter does not change the report or its download. No server-side report
+storage is added.
 
 The inventory uses LIST and STATUS (MESSAGES, UNSEEN, UIDVALIDITY, UIDNEXT)
 only. It distinguishes selectable and non-selectable folders and explicitly
