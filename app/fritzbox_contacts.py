@@ -556,6 +556,14 @@ def _reject_config_constant(_value: str) -> None:
     raise ValueError("invalid FRITZ!Box configuration number")
 
 
+def _mapping_uid(value: Any) -> int:
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        return int(value)
+    raise ValueError("Ungültige FRITZ!Box-Kontakt-ID")
+
+
 class FritzBoxStore:
     def __init__(self, root: str | Path, master_key: bytes):
         self.root = Path(root).resolve()
@@ -586,6 +594,11 @@ class FritzBoxStore:
                 or not isinstance(row.get("mappings", {}), dict)
             ):
                 raise FritzBoxError(error)
+            try:
+                for uid in row.get("mappings", {}).values():
+                    _mapping_uid(uid)
+            except ValueError:
+                raise FritzBoxError(error) from None
             owners.add(row["owner"])
         return value
 
@@ -708,18 +721,19 @@ class FritzBoxStore:
         row = self._row(actor)
         self._require_connection(row, expected_id)
         value = row.get("mappings", {}).get(f"{phonebook_id}:{contact_id}")
-        return int(value) if str(value).isdigit() else None
+        return _mapping_uid(value) if value is not None else None
 
     def save_mapping(
         self, actor: str, phonebook_id: int, contact_id: str, unique_id: int, *, expected_id: str | None = None,
     ) -> None:
+        uid = _mapping_uid(unique_id)
         with exclusive_file_lock(self.path.with_suffix(".lock")):
             payload = self._read()
             row = next((x for x in payload.get("connections", []) if x.get("owner") == actor), None)
             if row is None:
                 raise ValueError("FRITZ!Box-Verbindung ist noch nicht eingerichtet")
             self._require_connection(row, expected_id)
-            row.setdefault("mappings", {})[f"{phonebook_id}:{contact_id}"] = int(unique_id)
+            row.setdefault("mappings", {})[f"{phonebook_id}:{contact_id}"] = uid
             row["updated_at"] = utc_now()
             atomic_json_write(self.path, payload)
 

@@ -66,3 +66,7 @@ The previous connection and its contact mappings are retained until the new targ
 Eine fehlende Konfigurationsdatei erlaubt die Ersteinrichtung. Eine vorhandene, nicht lesbare oder strukturell ungültige Datei (auch mit doppelten JSON-Schlüsseln oder ungültigen Zahlenwerten) sperrt dagegen Einrichtung und Synchronisierung, damit bestehende Zuordnungen nicht überschrieben werden. Die Kontaktansicht meldet einen vorübergehenden Fehler (HTTP 503). Sichere die vorhandene Datei vor einer manuellen Wiederherstellung aus einer geprüften Sicherung; keine automatische Neuinitialisierung.
 
 A missing configuration file permits first-time setup. An unreadable or structurally invalid existing file (including duplicate JSON keys or invalid number constants) blocks setup and sync instead of overwriting existing mappings. The contact view returns HTTP 503. Preserve the existing file before manually restoring a verified backup; no automatic reinitialization.
+
+Ungültige gespeicherte Kontakt-UIDs (z. B. negative Werte, Wahrheitswerte oder nichtnumerische Strings) blockieren ebenfalls den Zugriff, statt als fehlende Zuordnung einen neuen Routerkontakt anzulegen. Ältere ASCII-Ziffernstrings bleiben lesbar.
+
+Invalid stored contact UIDs (for example negative values, booleans or nonnumeric strings) also block access instead of treating the mapping as missing and creating a new router contact. Legacy ASCII digit strings remain readable.

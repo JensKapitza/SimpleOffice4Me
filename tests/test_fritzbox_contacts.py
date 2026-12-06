@@ -246,6 +246,55 @@ class FritzBoxContactTests(unittest.TestCase):
                         self.assertEqual(store.path.read_bytes(), raw)
                     validate.assert_not_called()
 
+    def test_invalid_persisted_mapping_uid_blocks_reads_and_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            store.control.mkdir(parents=True, exist_ok=True)
+            for value in (None, True, False, -1, 1.5, [], {}, "", "bad", "-1", "²", "١", "9" * 5000):
+                with self.subTest(value=str(value)[:20]):
+                    data = {"version": 1, "connections": [
+                        {"owner": "alice", "id": "old", "mappings": {"2:contact-1": value}},
+                    ]}
+                    store.path.write_text(json.dumps(data), encoding="utf-8")
+                    before = store.path.read_bytes()
+                    with self.assertRaisesRegex(FritzBoxError, "Sicherung"):
+                        store.config("alice")
+                    with self.assertRaisesRegex(FritzBoxError, "Sicherung"):
+                        store.mapping("alice", 2, "contact-1")
+                    with self.assertRaisesRegex(FritzBoxError, "Sicherung"):
+                        store.save_mapping("alice", 2, "contact-2", 17)
+                    self.assertEqual(store.path.read_bytes(), before)
+
+    def test_valid_mapping_uid_and_missing_mapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            store.control.mkdir(parents=True, exist_ok=True)
+            for value, expected in ((0, 0), (17, 17), ("0017", 17)):
+                with self.subTest(value=value):
+                    data = {"version": 1, "connections": [
+                        {"owner": "alice", "id": "old", "mappings": {"2:contact-1": value}},
+                    ]}
+                    store.path.write_text(json.dumps(data), encoding="utf-8")
+                    self.assertEqual(store.mapping("alice", 2, "contact-1"), expected)
+                    self.assertIsNone(store.mapping("alice", 2, "missing"))
+
+    def test_invalid_new_mapping_uid_does_not_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            store.control.mkdir(parents=True, exist_ok=True)
+            data = {"version": 1, "connections": [
+                {"owner": "alice", "id": "old", "mappings": {"2:contact-1": 17}},
+            ]}
+            store.path.write_text(json.dumps(data), encoding="utf-8")
+            before = store.path.read_bytes()
+            for value in (True, -1, 1.5, None, "bad"):
+                with self.subTest(value=value):
+                    with self.assertRaises(ValueError):
+                        store.save_mapping("alice", 2, "contact-1", value)
+                    self.assertEqual(store.path.read_bytes(), before)
+            store.save_mapping("alice", 2, "contact-1", 0)
+            self.assertEqual(store.mapping("alice", 2, "contact-1"), 0)
+
     def test_unreadable_config_does_not_trigger_first_run(self):
         with tempfile.TemporaryDirectory() as directory:
             store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
