@@ -22,6 +22,7 @@ from .federation_core import sanitize_peer_id
 from . import federation_local_identity as _identity
 from .federation_local_profile import local_peer_id
 from .federation_peer_auth import headers as peer_auth_headers
+from .federation_peer_auth import sign as peer_auth_sign
 from .federation_store import FederationStore, PeerTokenUnavailable
 
 PROBE_PATH = "/federation/v1/diagnostics/probe"
@@ -312,7 +313,22 @@ def accept_inbound_probe(root: str | Path, request) -> tuple[dict, int]:
         _record_inbound(store, peer_id, status="failure", category="invalid_request", detail={"stages": {"authentication": "ok", "http": "invalid_probe"}})
         return {"error": "invalid_diagnostic_probe"}, 400
     timestamp = int(time.time())
-    token = store.peer_token(peer_id)
+    # The stored credential can change between authentication and signing.
+    # Do not sign a receipt or persist success for a stale or unreadable token.
+    try:
+        token = store.peer_token(peer_id)
+        if not token:
+            raise ValueError("missing peer token")
+        expected = peer_auth_sign(
+            peer_id, token, request.method, request.path,
+            int(request.headers["X-SimpleOffice-Peer-Timestamp"]), nonce,
+            request.get_data(cache=True) or b"",
+        )
+        supplied = str(request.headers.get("X-SimpleOffice-Peer-Signature", "")).strip().casefold()
+        if not hmac.compare_digest(expected, supplied):
+            raise ValueError("peer credential changed")
+    except (KeyError, TypeError, ValueError):
+        return {"error": "peer_authentication_failed"}, 401
     payload = _json_bytes({
         "peer_id": local_peer_id(), "probe_id": probe_id,
         "request_nonce": nonce, "received_at": timestamp,
