@@ -33,3 +33,17 @@ VPN route; carrier-grade NAT cannot be solved with port forwarding alone. This
 integration does not discover routers across routed boundaries or perform NAT
 traversal. All router HTTPS requests retain certificate verification, pin the
 resolved destination IP for the request, and reject redirects.
+
+## Changing the connection target
+
+A changed scheme, host, effective port or username requires a freshly entered
+password. If contact UID mappings exist, confirm the target change explicitly;
+the local mappings and selected phonebook are reset, without deleting router
+contacts. A different address for the same physical router can therefore
+create duplicate contacts; review the target phonebook before sending.
+An unchanged authority (including an explicit default HTTPS port) retains
+its mappings and saved password. Stale sync forms and mapping writes from
+an earlier connection cannot be applied to a replacement connection. An
+already submitted request to the old router may still complete; finish ongoing
+syncs before changing the target. An invalid legacy address can be repaired
+under the same new-password and mapping-confirmation rules.

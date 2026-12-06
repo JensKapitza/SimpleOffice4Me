@@ -570,8 +570,11 @@ class FritzBoxStore:
         return url
 
     def config(self, actor: str) -> dict[str, Any]:
-        row = self._row(actor)
+        return self._public_config(self._row(actor))
+
+    def _public_config(self, row: dict[str, Any]) -> dict[str, Any]:
         return {
+            "connection_id": row.get("id", ""),
             "url": self._effective_url(row),
             "username": row.get("username", ""),
             "verify_tls": True,
@@ -580,7 +583,9 @@ class FritzBoxStore:
             "updated_at": row.get("updated_at", ""),
         }
 
-    def save_config(self, actor: str, data: dict[str, Any], password: str, remember: bool) -> dict[str, Any]:
+    def save_config(
+        self, actor: str, data: dict[str, Any], password: str, remember: bool, *, replace_target: bool = False,
+    ) -> dict[str, Any]:
         url = _safe_base_url(str(data.get("url", "")))
         username = str(data.get("username", "")).strip()[:128]
         if not username:
@@ -589,49 +594,88 @@ class FritzBoxStore:
         phonebook_id = int(phonebook_raw) if phonebook_raw else ""
         if phonebook_id != "" and not 0 <= int(phonebook_id) <= 9999:
             raise ValueError("ungültige Telefonbuch-ID")
-        payload = self._read()
-        previous = next((row for row in payload.get("connections", []) if row.get("owner") == actor), None)
-        stored_password = (previous or {}).get("password", "")
-        if password:
-            stored_password = self.secrets.encrypt(password) if remember else ""
-        row = {
-            "id": (previous or {}).get("id", uuid.uuid4().hex),
-            "owner": actor,
-            "url": url,
-            "username": username,
-            "password": stored_password,
-            "verify_tls": True,
-            "phonebook_id": phonebook_id,
-            "mappings": dict((previous or {}).get("mappings", {})),
-            "updated_at": utc_now(),
-        }
-        payload["connections"] = [x for x in payload.get("connections", []) if x.get("owner") != actor] + [row]
-        self.control.mkdir(parents=True, exist_ok=True)
         with exclusive_file_lock(self.path.with_suffix(".lock")):
+            payload = self._read()
+            previous = next((row for row in payload.get("connections", []) if row.get("owner") == actor), {})
+            changed = False
+            if previous:
+                try:
+                    old_endpoint = _router_endpoint(urllib.parse.urlsplit(_safe_base_url(self._effective_url(previous))))
+                except ValueError:
+                    # Previously accepted malformed addresses must remain repairable,
+                    # but must never contribute credentials or contact mappings.
+                    changed = True
+                else:
+                    changed = (
+                        old_endpoint != _router_endpoint(urllib.parse.urlsplit(url))
+                        or previous.get("username") != username
+                    )
+            if changed and not password:
+                raise ValueError("Bei geändertem FRITZ!Box-Ziel oder Benutzer bitte das Passwort neu eingeben")
+            if changed and previous.get("mappings") and not replace_target:
+                raise ValueError("Zielwechsel bitte bestätigen: bisherige Kontaktzuordnungen werden zurückgesetzt")
+            stored_password = "" if changed else previous.get("password", "")
+            if password:
+                stored_password = self.secrets.encrypt(password) if remember else ""
+            row = {
+                "id": uuid.uuid4().hex if changed else (previous.get("id") or uuid.uuid4().hex),
+                "owner": actor,
+                "url": url,
+                "username": username,
+                "password": stored_password,
+                "verify_tls": True,
+                "phonebook_id": "" if changed else phonebook_id,
+                "mappings": {} if changed else dict(previous.get("mappings", {})),
+                "updated_at": utc_now(),
+            }
+            payload["connections"] = [x for x in payload.get("connections", []) if x.get("owner") != actor] + [row]
             atomic_json_write(self.path, payload)
-        self.history.record("fritzbox_contact_connection_updated", actor, "fritzbox", row["id"], self.config(actor))
-        return self.config(actor)
+        config = self._public_config(row)
+        self.history.record("fritzbox_contact_connection_updated", actor, "fritzbox", row["id"], config)
+        return config
 
-    def credentials(self, actor: str, password: str = "") -> dict[str, Any]:
+    @staticmethod
+    def _require_connection(row: dict[str, Any], expected_id: str | None) -> None:
+        if expected_id is not None and (not expected_id or row.get("id") != expected_id):
+            raise ValueError("FRITZ!Box-Verbindung wurde geändert; bitte neu laden")
+
+    def credentials(self, actor: str, password: str = "", *, expected_id: str | None = None) -> dict[str, Any]:
         row = self._row(actor)
         if not row:
             raise ValueError("FRITZ!Box-Verbindung ist noch nicht eingerichtet")
+        self._require_connection(row, expected_id)
         plain = password or (self.secrets.decrypt(str(row["password"])) if row.get("password") else "")
         if not plain:
             raise ValueError("FRITZ!Box-Passwort ist erforderlich")
         return {**row, "url": self._effective_url(row), "verify_tls": True, "plain_password": plain}
 
-    def mapping(self, actor: str, phonebook_id: int, contact_id: str) -> int | None:
-        value = self._row(actor).get("mappings", {}).get(f"{phonebook_id}:{contact_id}")
+    def mapping(self, actor: str, phonebook_id: int, contact_id: str, *, expected_id: str | None = None) -> int | None:
+        row = self._row(actor)
+        self._require_connection(row, expected_id)
+        value = row.get("mappings", {}).get(f"{phonebook_id}:{contact_id}")
         return int(value) if str(value).isdigit() else None
 
-    def save_mapping(self, actor: str, phonebook_id: int, contact_id: str, unique_id: int) -> None:
+    def save_mapping(
+        self, actor: str, phonebook_id: int, contact_id: str, unique_id: int, *, expected_id: str | None = None,
+    ) -> None:
         with exclusive_file_lock(self.path.with_suffix(".lock")):
             payload = self._read()
             row = next((x for x in payload.get("connections", []) if x.get("owner") == actor), None)
             if row is None:
                 raise ValueError("FRITZ!Box-Verbindung ist noch nicht eingerichtet")
+            self._require_connection(row, expected_id)
             row.setdefault("mappings", {})[f"{phonebook_id}:{contact_id}"] = int(unique_id)
+            row["updated_at"] = utc_now()
+            atomic_json_write(self.path, payload)
+
+    def select_phonebook(self, actor: str, phonebook_id: int, *, expected_id: str) -> None:
+        if not 0 <= phonebook_id <= 9999:
+            raise ValueError("ungültige Telefonbuch-ID")
+        with exclusive_file_lock(self.path.with_suffix(".lock")):
+            payload = self._read()
+            row = next((x for x in payload.get("connections", []) if x.get("owner") == actor), {})
+            self._require_connection(row, expected_id)
+            row["phonebook_id"] = phonebook_id
             row["updated_at"] = utc_now()
             atomic_json_write(self.path, payload)
 
@@ -679,11 +723,11 @@ def discover():
     remember = request.form.get("remember") == "1"
     try:
         store = _store()
-        store.save_config(actor, {
+        config = store.save_config(actor, {
             "url": request.form.get("url", ""), "username": request.form.get("username", ""),
             "verify_tls": True, "phonebook_id": request.form.get("phonebook_id", ""),
-        }, password, remember)
-        credentials = store.credentials(actor, password)
+        }, password, remember, replace_target=request.form.get("replace_target") == "1")
+        credentials = store.credentials(actor, password, expected_id=config["connection_id"])
         client = _client(credentials)
         status = client.status()
         try:
@@ -694,7 +738,7 @@ def discover():
         contacts = _contacts()
         flash(f"FRITZ!Box erreichbar: {len(books)} Telefonbuch/Telefonbücher gefunden.")
         return render_template(
-            "documents/fritzbox_contacts.html", config=store.config(actor), phonebooks=books,
+            "documents/fritzbox_contacts.html", config=config, phonebooks=books,
             contacts=[{**item, "syncable": bool(_contact_numbers(item))} for item in contacts],
             syncable_count=sum(bool(_contact_numbers(item)) for item in contacts),
             fritz_status=status,
@@ -714,7 +758,8 @@ def sync():
     selected = list(dict.fromkeys(request.form.getlist("contact_id")))[:MAX_SYNC_CONTACTS]
     try:
         store = _store()
-        credentials = store.credentials(actor, password)
+        connection_id = request.form.get("connection_id", "")
+        credentials = store.credentials(actor, password, expected_id=connection_id)
         phonebook_id = int(request.form.get("phonebook_id", credentials.get("phonebook_id", "")))
         if not 0 <= phonebook_id <= 9999:
             raise ValueError("ungültige Telefonbuch-ID")
@@ -733,16 +778,16 @@ def sync():
                 if not _contact_numbers(contact):
                     skipped += 1
                     continue
-                existing_uid = store.mapping(actor, phonebook_id, contact_id)
+                existing_uid = store.mapping(actor, phonebook_id, contact_id, expected_id=connection_id)
                 unique_id = client.set_contact(phonebook_id, contact, existing_uid)
-                store.save_mapping(actor, phonebook_id, contact_id, unique_id)
+                store.save_mapping(actor, phonebook_id, contact_id, unique_id, expected_id=connection_id)
                 if existing_uid is None:
                     created += 1
                 else:
                     updated += 1
             except (ValueError, FritzBoxError) as exc:
                 failures.append(f"{contact.get('fields', {}).get('display_name', contact_id)}: {exc}")
-        store.save_config(actor, {**store.config(actor), "phonebook_id": phonebook_id}, "", True)
+        store.select_phonebook(actor, phonebook_id, expected_id=connection_id)
         store.history.record(
             "fritzbox_contacts_synced", actor, "fritzbox", str(phonebook_id),
             {"phonebook_id": phonebook_id, "created": created, "updated": updated, "skipped": skipped, "failed": len(failures), "contact_ids": selected},

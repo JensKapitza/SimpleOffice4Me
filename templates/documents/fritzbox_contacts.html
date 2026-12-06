@@ -34,7 +34,7 @@
         <div class="col-lg-4">
           <label class="form-label" for="fritz-password">{{ 'Password' if g.language == 'en' else 'Passwort' }}</label>
           <input id="fritz-password" class="form-control" type="password" name="password" autocomplete="current-password" placeholder="{% if config.password_saved %}{{ 'Use stored password' if g.language == 'en' else 'Gespeichertes Passwort verwenden' }}{% else %}FRITZ!Box-Passwort{% endif %}">
-          {% if config.password_saved %}<div class="form-text">{{ 'A password is stored encrypted. Leave empty to use it.' if g.language == 'en' else 'Ein Passwort ist verschlüsselt gespeichert. Leer lassen, um es zu verwenden.' }}</div>{% endif %}
+          {% if config.password_saved %}<div class="form-text">{{ 'The encrypted password can only be reused for the same address and username.' if g.language == 'en' else 'Das verschlüsselte Passwort kann nur bei gleicher Adresse und gleichem Benutzernamen wiederverwendet werden.' }}</div>{% endif %}
         </div>
         <div class="col-md-6">
           <div class="form-check">
@@ -42,6 +42,14 @@
             <label class="form-check-label" for="fritz-remember">{{ 'Store password encrypted' if g.language == 'en' else 'Passwort verschlüsselt speichern' }}</label>
           </div>
         </div>
+        {% if config.connection_id %}
+        <div class="col-12">
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="replace_target" value="1" id="fritz-replace-target">
+            <label class="form-check-label" for="fritz-replace-target">{{ 'Confirm changed address or username: reset previous contact mappings (no remote deletions; duplicate contacts are possible). Enter the password again.' if g.language == 'en' else 'Geänderte Adresse oder Benutzer bestätigen: bisherige Kontaktzuordnungen zurücksetzen (keine Löschung auf dem Router; Duplikate sind möglich). Passwort erneut eingeben.' }}</label>
+          </div>
+        </div>
+        {% endif %}
         <div class="col-12">
           <div class="alert alert-light border py-2 mb-0">
             {% if g.language == 'en' %}Local HTTP is limited to <code>fritz.box</code> and private addresses. HTTPS always verifies its certificate.{% else %}Lokales HTTP ist auf <code>fritz.box</code> und private Adressen begrenzt. HTTPS prüft immer das Zertifikat.{% endif %}
@@ -97,6 +105,7 @@
     <div class="card-header"><strong>{{ '2. Select target &amp; transfer contacts' if g.language == 'en' else '2. Ziel auswählen &amp; Kontakte übertragen' }}</strong></div>
     <div class="card-body">
       <form method="post" action="{{ url_for('fritzbox_contacts.sync') }}">
+        <input type="hidden" name="connection_id" value="{{ config.connection_id }}">
         <div class="row g-3 align-items-end mb-3">
           <div class="col-lg-6">
             <label class="form-label" for="phonebook-id">{{ 'FRITZ!Box phone book' if g.language == 'en' else 'FRITZ!Box-Telefonbuch' }}</label>

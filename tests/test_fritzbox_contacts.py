@@ -213,6 +213,76 @@ class FritzBoxContactTests(unittest.TestCase):
             self.assertEqual(store.mapping("alice", 0, "contact-1"), 17)
             self.assertIsNone(store.mapping("alice", 1, "contact-1"))
 
+    def test_target_change_requires_new_password_and_mapping_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            original = {"url": "https://router.example:10443", "username": "alice", "phonebook_id": 2}
+            old = store.save_config("alice", original, "old-test-password", True)
+            store.save_mapping("alice", 2, "contact-1", 17)
+            before = store.path.read_bytes()
+            for changed in (
+                {**original, "url": "https://router.example:20443"},
+                {**original, "url": "https://other.example:10443"},
+                {**original, "username": "other"},
+            ):
+                with self.subTest(changed=changed):
+                    with self.assertRaisesRegex(ValueError, "Passwort neu eingeben"):
+                        store.save_config("alice", changed, "", True, replace_target=True)
+                    with self.assertRaisesRegex(ValueError, "Zielwechsel bitte bestätigen"):
+                        store.save_config("alice", changed, "new-test-password", True)
+                    self.assertEqual(store.path.read_bytes(), before)
+            new = store.save_config("alice", {**original, "url": "https://router.example:20443"},
+                                    "new-test-password", False, replace_target=True)
+            self.assertNotEqual(old["connection_id"], new["connection_id"])
+            self.assertFalse(new["password_saved"])
+            self.assertEqual(new["phonebook_id"], "")
+            self.assertIsNone(store.mapping("alice", 2, "contact-1"))
+            with self.assertRaisesRegex(ValueError, "Passwort ist erforderlich"):
+                store.credentials("alice")
+            self.assertEqual(store.credentials("alice", "new-test-password")["plain_password"], "new-test-password")
+            before = store.path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "Verbindung wurde geändert"):
+                store.credentials("alice", "old-test-password", expected_id=old["connection_id"])
+            with self.assertRaisesRegex(ValueError, "Verbindung wurde geändert"):
+                store.mapping("alice", 2, "contact-1", expected_id=old["connection_id"])
+            with self.assertRaisesRegex(ValueError, "Verbindung wurde geändert"):
+                store.save_mapping("alice", 2, "contact-1", 17, expected_id=old["connection_id"])
+            with self.assertRaisesRegex(ValueError, "Verbindung wurde geändert"):
+                store.select_phonebook("alice", 2, expected_id=old["connection_id"])
+            self.assertEqual(store.path.read_bytes(), before)
+
+    def test_invalid_legacy_target_can_be_repaired_without_reusing_password(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            config = {"url": "https://router.example:10443", "username": "alice", "phonebook_id": 2}
+            old = store.save_config("alice", config, "old-test-password", True)
+            store.save_mapping("alice", 2, "contact-1", 17)
+            payload = json.loads(store.path.read_text(encoding="utf-8"))
+            payload["connections"][0]["url"] = "https://@router.example:10443"
+            store.path.write_text(json.dumps(payload), encoding="utf-8")
+            before = store.path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "Passwort neu eingeben"):
+                store.save_config("alice", config, "", True, replace_target=True)
+            self.assertEqual(store.path.read_bytes(), before)
+            repaired = store.save_config("alice", config, "fresh-test-password", True, replace_target=True)
+            self.assertNotEqual(old["connection_id"], repaired["connection_id"])
+            self.assertEqual(store.credentials("alice")["plain_password"], "fresh-test-password")
+            self.assertIsNone(store.mapping("alice", 2, "contact-1"))
+
+    def test_equivalent_https_authority_keeps_credentials_and_mappings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            config = {"url": "https://ROUTER.example", "username": "alice", "phonebook_id": 2}
+            old = store.save_config("alice", config, "test-password", True)
+            store.save_mapping("alice", 2, "contact-1", 17)
+            new = store.save_config("alice", {**config, "url": "https://router.example:443/"}, "", True)
+            self.assertEqual(old["connection_id"], new["connection_id"])
+            self.assertEqual(store.credentials("alice", expected_id=new["connection_id"])["plain_password"], "test-password")
+            self.assertEqual(store.mapping("alice", 2, "contact-1", expected_id=new["connection_id"]), 17)
+            store.select_phonebook("alice", 3, expected_id=new["connection_id"])
+            self.assertEqual(store.config("alice")["phonebook_id"], 3)
+            self.assertEqual(store.mapping("alice", 2, "contact-1"), 17)
+
     def test_old_disabled_tls_local_config_migrates_to_local_tr064_http(self):
         with tempfile.TemporaryDirectory() as directory:
             store = FritzBoxStore(Path(directory), b"installation-key-long-enough-for-tests")
