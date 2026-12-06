@@ -1,0 +1,20 @@
+{% macro record_fields(fields, en, added=(), heading=none) %}
+<details hidden data-record-fields-panel class="border rounded p-3 mb-3">
+  <summary>{{ heading or ('Fields in the expanded row' if en else 'Felder in der aufgeklappten Zeile') }}</summary>
+  <form method="get" data-record-fields-form
+        data-saved="{{ 'Saved for this view in this browser.' if en else 'Für diese Ansicht in diesem Browser gespeichert.' }}"
+        data-unsaved="{{ 'Applied but this browser cannot save the setting.' if en else 'Angewendet, aber in diesem Browser nicht speicherbar.' }}">
+    <fieldset class="mt-2">
+      <legend class="h6">{{ 'Show these details' if en else 'Diese Details anzeigen' }}</legend>
+      {% for key, label in fields %}
+      <label class="d-inline-block me-3 mb-2"><input type="checkbox" name="detail_field" value="{{ key }}"{% if key in added %} data-record-new-field{% endif %} checked> {{ label }}</label>
+      {% endfor %}
+    </fieldset>
+    <div class="d-flex flex-wrap gap-2 mb-1">
+      <button type="submit" class="btn btn-sm btn-outline-primary">{{ 'Save fields' if en else 'Felder speichern' }}</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-record-fields-reset>{{ 'Restore defaults' if en else 'Standard wiederherstellen' }}</button>
+    </div>
+    <p role="status" class="mb-0"></p>
+  </form>
+</details>
+{% endmacro %}

@@ -12,7 +12,10 @@ import ssl
 import time
 from pathlib import Path
 
+from cryptography.exceptions import InvalidTag
 from flask import current_app
+
+from .app_config_store import SecretDecryptionError
 
 from .federation_discovery_endpoint import host_header, resolve_pinned_endpoint
 from .federation_core import sanitize_peer_id
@@ -128,10 +131,16 @@ def probe_peer(root: str | Path, peer_id: str, *, now: int | None = None) -> dic
     try:
         if not peer.get("enabled"):
             return fail("configuration", {**stages, "peer": "disabled"})
-        token = store.peer_token(peer_id)
+        try:
+            token = store.peer_token(peer_id)
+        except (InvalidTag, ValueError):
+            return fail("local_peer_token_unreadable", {**stages, "authentication": "local_peer_token_unreadable"})
         if not token:
             return fail("configuration", {**stages, "authentication": "missing_peer_token"})
-        shared_bearer = _identity.shared_token()
+        try:
+            shared_bearer = _identity.shared_token()
+        except SecretDecryptionError:
+            return fail("local_server_token_unreadable", {**stages, "authentication": "local_server_token_unreadable"})
         if not shared_bearer and not current_app.testing:
             return fail("configuration", {**stages, "authentication": "shared_bearer_not_configured"})
         if not store.claim_diagnostic_attempt(peer_id, limit=RATE_LIMIT_COUNT, window_seconds=RATE_LIMIT_WINDOW_SECONDS):
@@ -158,7 +167,7 @@ def probe_peer(root: str | Path, peer_id: str, *, now: int | None = None) -> dic
     except (RuntimeError, ValueError):
         stages["authentication"] = "local_peer_identity_unavailable"
         return fail("configuration", stages)
-    bearer = _identity.shared_token() or token
+    bearer = shared_bearer or token
     headers = {
         "Authorization": f"Bearer {bearer}",
         "Content-Type": "application/json",

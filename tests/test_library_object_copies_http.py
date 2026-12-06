@@ -1,12 +1,17 @@
 """Blackbox: separately trackable copies for any object type (Issue #1111, P1)."""
 from __future__ import annotations
 
+from io import BytesIO
 import tempfile
 import unittest
 from pathlib import Path
 
 from app import app
 from app import db as database
+from app.inventory import InventoryEnrichmentStore
+from app.object_store import ObjectStore
+from PIL import Image
+from werkzeug.datastructures import FileStorage
 from app.library.store import LibraryStore
 
 
@@ -63,6 +68,45 @@ class ObjectCopyHttpTests(unittest.TestCase):
         self.assertIn("Exemplare (2)", html)
         self.assertIn("Raum A", html)
         self.assertIn("Raum B", html)
+
+    def test_table_view_returns_only_explicit_physical_copies_and_their_own_photo(self):
+        objects = ObjectStore(self.root)
+        edition = "3b8ea511-2906-4b6c-a2c2-66e46a27b34a"
+
+        def device(location, **extra):
+            return objects.create({"type": "PC", "name": "Same Name", "location": location,
+                                   "fields": {"library_edition_id": edition}, **extra}, "cloner")
+
+        first = device("Cabinet A", condition="new")
+        second = device("Cabinet B", condition="used")
+        bulk = device("Cabinet Bulk", quantity="12")
+        separate = objects.create({"type": "PC", "name": "Same Name"}, "cloner")
+        image = BytesIO()
+        Image.new("RGB", (4, 3), "blue").save(image, format="PNG")
+        image.seek(0)
+        photo = InventoryEnrichmentStore(self.root).save_photo(
+            second["object_id"], FileStorage(stream=image, filename="photo.png"), "cloner", "title")
+        path = f"/library/objects/{first['object_id']}/copies"
+        ordinary = self.client.get(path)
+        self.assertIn(bulk["object_id"], {row["object_id"] for row in ordinary.json["copies"]})
+        self.assertTrue(all("photo_url" not in row for row in ordinary.json["copies"]))
+        view = self.client.get(path, query_string={"view": "inventory-table"})
+        self.assertEqual(200, view.status_code)
+        self.assertIn("no-store", view.headers["Cache-Control"])
+        copies = {row["object_id"]: row for row in view.json["copies"]}
+        self.assertEqual(2, view.json["count"])
+        self.assertEqual({first["object_id"], second["object_id"]}, set(copies))
+        self.assertNotIn(separate["object_id"], copies)
+        self.assertNotIn("photo_url", copies[first["object_id"]])
+        copy = copies[second["object_id"]]
+        self.assertEqual(("Cabinet B", "used"), (copy["location"], copy["condition"]))
+        self.assertEqual(f"/inventory/media/{second['object_id']}/{photo['filename']}", copy["photo_url"])
+        anonymous = app.test_client()
+        self.assertIn(anonymous.get(path + "?view=inventory-table").status_code, (302, 303))
+        self.assertIn(anonymous.get(copy["photo_url"]).status_code, (302, 303))
+        with self.client.get(copy["photo_url"]) as media:
+            self.assertEqual(200, media.status_code)
+            self.assertEqual("image/png", media.mimetype)
 
     def test_serial_numbers_are_not_inherited(self):
         first = self.create_item("Messgerät", "Gerät", serial_number="SN-777")

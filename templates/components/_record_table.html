@@ -1,0 +1,20 @@
+{% macro table(columns, rows, caption, empty, name_key='name') %}
+<div class="table-responsive" tabindex="0" role="region" aria-label="{{ caption }}">
+  <table class="table table-sm align-middle">
+    <caption class="caption-top">{{ caption }}</caption>
+    <thead><tr>{% for key, label in columns %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+      {% for key, label in columns %}
+        {% if key == name_key %}<th scope="row">{{ caller(row) }}</th>
+        {% else %}<td>{{ row.get(key) or '–' }}</td>{% endif %}
+      {% endfor %}
+      </tr>
+    {% else %}
+      <tr><td colspan="{{ columns|length }}">{{ empty }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endmacro %}

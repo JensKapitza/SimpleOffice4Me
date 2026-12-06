@@ -152,3 +152,49 @@ verwenden den lokalen Token; Bearer-Zugriffe verwenden den Token des Ziels.
 Ohne lokalen Federation-Token kann die Moderationsverbindung ein ausdrücklich
 beidseitig hinterlegtes, eindeutiges Peer-Geheimnis verwenden. Gleiche globale
 Tokens auf mehreren Instanzen sind für Peer-Identitätsnachweise ungeeignet.
+
+### Wiederherstellung eines nicht entschlüsselbaren Federation-Server-Tokens
+
+Ist ein verschlüsselter Zugang nach einem Schlüsselwechsel oder beschädigter
+Speicherung nicht lesbar, ist er **nicht** mit einem fehlenden Token
+gleichzusetzen. Der ausgehende signierte Test meldet die lokale
+Konfiguration als fehlerhaft, ohne eine Netzwerkverbindung aufzubauen.
+Die eingehende V1-Authentifizierung verweigert Anfragen mit HTTP 503,
+statt einen internen Entschlüsselungsfehler auszugeben. HTTP 500/503 am
+Gegenüber allein beweist jedoch keinen Tokenfehler.
+
+Unter Peer-Verwaltung → Eigene Identität das gültige Server-Token erneut
+speichern, passend zur vorhandenen Föderationskonfiguration. Ein leeres
+Feld in dieser Admin-Maske bewahrt das hinterlegte Geheimnis, auch beim
+Speichern des anderen Tokens. Zum gezielten Entfernen eines Server- oder Directory-Tokens
+in der separaten Aktion das Token auswählen und den möglichen Verbindungsausfall
+bestätigen. Die andere Zugangsinformation und das Profil bleiben unverändert;
+die Aktion wird ohne Geheimnis protokolliert. Bei Verlust des Installationsschlüssels
+dessen Sicherung prüfen; keine Schlüsseldatei oder Datenbank löschen.
+Ein nicht wiederherstellbares Peer-Token muss separat und auf beiden
+Seiten passend neu hinterlegt werden. Keine automatische Rotation oder
+Entschlüsselungsumgehung. Die mobile Peer-Liste zeigt Identität, Status,
+Priorität und Aktionen untereinander, ohne die Tabellenform auf großen
+Bildschirmen zu ändern.
+
+### Browser-Prüfung und Android
+
+Die Anwendungs-CSP erlaubt Netzwerkabfragen des Browsers nur zum eigenen
+Origin (`connect-src 'self'`). Eine fremde Peer-Adresse kann deshalb nicht
+per JavaScript-Fetch geprüft werden. Der Browser-Test meldet diesen Umstand
+ohne einen aussichtslosen Request; eine Sperre ist kein Offline-Nachweis.
+Zum Öffnen einer externen Peer-Seite nutzt die Android-WebView den bestehenden
+Navigationspfad zum Systembrowser. Ein angefordertes Öffnen bestätigt weder
+Erreichbarkeit noch Peer-Identität. Manuelle Bestätigung und Browser-Ergebnis
+bleiben getrennt. Für den technischen Nachweis den signierten ausgehenden
+Servertest verwenden; die Sicherheitsrichtlinie wird nicht gelockert.
+
+### Gleichzeitige Konfigurationsänderungen
+
+Einzelne Schreib- und Löschoperationen des gemeinsamen App-Konfigurationsspeichers
+werden über die dauerhafte Sperrdatei `app-config.json.lock` serialisiert. Die
+Sperre umfasst Lesen, Zusammenführen und atomaren Dateiaustausch. Damit kann eine
+parallele Änderung einen entfernten Token nicht aus einem veralteten Snapshot
+wiederherstellen. Die Sperrdatei enthält keine Zugangsdaten und darf im laufenden
+Betrieb nicht gelöscht werden. Mehrere getrennte Speicheraufrufe einer Aktion
+bilden dadurch noch keine gemeinsame Transaktion.

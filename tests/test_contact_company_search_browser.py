@@ -49,8 +49,7 @@ class CompanySearchBrowserTests(unittest.TestCase):
         self.assertIsNotNone(cookie)
         self.cookie = cookie.value
         self.server = make_server("127.0.0.1", 0, app, threaded=True)
-        # WebKit can close a page while a request still finishes on the server.
-        # Let server_close join those request threads before deleting their data.
+        # Let Werkzeug drain request workers before restoring config or deleting the fixture.
         self.server.daemon_threads = False
         self.base_url = f"http://127.0.0.1:{self.server.server_port}"
         self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -59,7 +58,6 @@ class CompanySearchBrowserTests(unittest.TestCase):
     def tearDown(self):
         self.server.shutdown()
         self.server_thread.join()
-        self.server.server_close()
         app.config.update(self.saved)
         self.temp.cleanup()
 
