@@ -24,7 +24,7 @@ class CaptureUiWiringTests(unittest.TestCase):
             "queuePartial: (stored, total, failures) => EN ? `${stored} of ${total} photos saved.",
             script)
         self.assertIn("von ${total} Fotos gespeichert. Fehler:", script)
-        self.assertIn("setGlobal(STR.queuePartial(stored, list.length", script)
+        self.assertIn("setGlobal(STR.queuePartial(summary.stored, summary.total", script)
         self.assertIn("renderEntry(payload.entry)", script)
 
     def test_upload_status_keys_are_defined_in_both_locales(self) -> None:
@@ -278,6 +278,14 @@ class CaptureMlStatusNodeTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=60,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is unavailable")
+    def test_selected_photos_keep_their_book_and_consent(self) -> None:
+        result = subprocess.run(
+            [shutil.which("node"), "--test", str(ROOT / "tests" / "capture_inbox_upload_queue.test.cjs")],
+            cwd=ROOT, check=False, capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 

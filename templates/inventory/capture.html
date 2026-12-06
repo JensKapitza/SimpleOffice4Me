@@ -5,6 +5,7 @@
   <div id="capture-app" class="d-none" aria-hidden="true"
        data-analyze-url="{{ analyze_url }}"
        data-upload-url="{{ upload_url }}"
+       data-max-photo-bytes="{{ max_photo_bytes }}"
        data-books-url="{{ books_url }}"
        data-items-url="{{ items_url }}"
        data-lookup-url="{{ lookup_url }}"
@@ -43,18 +44,20 @@
       </div>
       <div class="row g-2 mt-2">
         <div class="col-12 col-md-6 d-grid">
-          <button type="button" class="btn btn-primary btn-lg" id="capture-take">Foto aufnehmen</button>
+          <button type="button" class="btn btn-primary btn-lg" id="capture-take" aria-describedby="capture-photo-limit">Foto aufnehmen</button>
           <input type="file" id="capture-take-input" accept="image/*" capture="environment" class="d-none" aria-hidden="true" tabindex="-1">
         </div>
         <div class="col-12 col-md-6 d-grid">
-          <button type="button" class="btn btn-outline-primary btn-lg" id="capture-choose">Fotos auswählen</button>
+          <button type="button" class="btn btn-outline-primary btn-lg" id="capture-choose" aria-describedby="capture-photo-limit">Fotos auswählen</button>
           <input type="file" id="capture-choose-input" accept="image/*" multiple class="d-none" aria-hidden="true" tabindex="-1">
         </div>
       </div>
-      <div class="form-text mt-2">Auf dem Telefon öffnet „Foto aufnehmen" die Kamera. Fotos einer Buchgruppe gehören immer zum selben Buch — für das nächste Buch erneut „Neues Buch beginnen", damit sich rasch aufeinanderfolgende Bücher nie vermischen.</div>
+      <div class="form-text mt-2">Auf dem Telefon öffnet „Foto aufnehmen" die Kamera. Beim Auswählen wird jedes Foto der aktuellen Buchgruppe zugeordnet. „Neues Buch beginnen" ändert die Gruppe nur für Fotos, die du danach auswählst.</div>
+      <p class="form-text mt-1" id="capture-photo-limit">Maximal {{ max_photo_bytes // 1048576 }} MiB pro Foto. Größere Fotos bitte mit niedrigerer Auflösung aufnehmen oder als kleinere Kopie auswählen.</p>
       <div class="form-check mt-2">
-        <input class="form-check-input" type="checkbox" value="1" id="capture-consent-meta">
+        <input class="form-check-input" type="checkbox" value="1" id="capture-consent-meta" aria-describedby="capture-consent-timing">
         <label class="form-check-label small" for="capture-consent-meta">{% include "contextflow/_provider_consent.html" %}</label>
+        <div class="form-text" id="capture-consent-timing">Beim Upload gilt die Auswahl zum Zeitpunkt der Fotoauswahl. Wenn du das Häkchen entfernst, gehen noch nicht gesendete Fotos dieser Auswahl ohne externe Freigabe weiter.</div>
       </div>
       <div id="capture-global-status" class="mt-2" role="status" aria-live="polite"></div>
     </div>

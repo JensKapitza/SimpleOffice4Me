@@ -32,6 +32,7 @@ on:
       - 'templates/inventory/**'
       - 'tools/*android_nfc_fallback_acceptance*'
       - 'tools/android_photo_ocr_acceptance.py'
+      - 'tools/android_photo_capture_acceptance.py'
       - 'tools/prepare_android_ocr_models.py'
       - 'tools/check_android_photo_ocr_apk.py'
       - 'licenses/android-ocr/**'
@@ -501,14 +502,20 @@ jobs:
             'android/apk/app/build.gradle' 'android/apk/app/src/main/cpp/**' \
             'tools/android_photo_ocr_acceptance.py' 'tools/prepare_android_ocr_models.py' \
             'tools/check_android_photo_ocr_apk.py' 'licenses/android-ocr/**' 'licenses/TESSDATA-FAST-APACHE-2.0.txt')"
+          photo_capture_changed="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidPhotoCapture.java' \
+            'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidPhotoCaptureTest.java' \
+            'templates/inventory/capture.html' 'static/js/capture_inbox.js' 'tools/android_photo_capture_acceptance.py')"
           pdf_ocr_changed="$(git diff --name-only HEAD^1 HEAD -- \
             'app/android_pdf_ocr.py' 'app/reader_speech_text.py' 'app/reader_routes.py' \
             'android/apk/app/src/main/**/AndroidPdf*' 'android/apk/app/src/main/**/PdfOcrRaster.java' \
             'android/apk/app/src/androidTest/**/AndroidPdfOcrAcceptance.java' \
             'android/apk/app/build.gradle' 'tools/run_android_nfc_fallback_acceptance.sh')"
+          if [[ -n "$photo_capture_changed" ]]; then echo 'photo-capture=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_ocr_changed" ]]; then echo 'photo-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$pdf_ocr_changed" ]]; then echo 'pdf-ocr=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$pdf_ocr_changed" ]]; then
+          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$pdf_ocr_changed" ]]; then
             echo 'needed=true' >> "$GITHUB_OUTPUT"
           fi
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
@@ -529,6 +536,7 @@ jobs:
         shell: bash
         env:
           MOTION_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.motion }}
+          SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE: ${{ steps.nfc-fallback.outputs.photo-capture }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR: ${{ steps.nfc-fallback.outputs.photo-ocr }}
           PDF_OCR_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.pdf-ocr }}
         run: |
