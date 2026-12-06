@@ -82,12 +82,14 @@ def tls_client_context(ssl_module):
             context = ssl_module.create_default_context()
         else:
             context = ssl_module.SSLContext(ssl_module.PROTOCOL_TLS_CLIENT)
-        if not hasattr(context, "minimum_version"):
+        if not hasattr(context, "minimum_version") or not hasattr(context, "check_hostname"):
             return None
         floor = ssl_module.TLSVersion.TLSv1_2
         context.minimum_version = floor
         context.verify_mode = ssl_module.CERT_REQUIRED
-        if context.minimum_version != floor or context.verify_mode != ssl_module.CERT_REQUIRED:
+        context.check_hostname = True
+        if (context.minimum_version != floor or context.verify_mode != ssl_module.CERT_REQUIRED
+                or context.check_hostname is not True):
             return None
         return context
     except (OSError, ValueError, AttributeError, TypeError):

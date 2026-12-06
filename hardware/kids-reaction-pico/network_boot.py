@@ -30,7 +30,7 @@ def main():
         return MIN_UTC_DAY <= today and today[0] <= MIN_UTC_DAY[0] + 10
 
     if tls_client_context(ssl) is None:
-        raise RuntimeError("Direct HTTPS unavailable: firmware cannot enforce TLS 1.2 and certificate verification. Use USB/UART.")
+        raise RuntimeError("Direct HTTPS unavailable: firmware cannot enforce TLS 1.2, certificate and hostname verification. Use USB/UART.")
 
     wlan = network.WLAN(network.STA_IF)
 
