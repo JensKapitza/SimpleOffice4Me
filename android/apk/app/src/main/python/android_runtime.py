@@ -156,6 +156,24 @@ def _recognize_android_image(raster: bytes, width: int, height: int) -> str:
     return str(result)
 
 
+def _recognize_android_pdf(source_fd: int, page: int, clockwise: int) -> tuple[str, str]:
+    from java import jclass
+
+    result = jclass("de.simpleoffice4me.android.AndroidPdfPageOcr").recognize(source_fd, page, clockwise)
+    if result is None or len(result) != 2:
+        return ("failed", "")
+    return (str(result[0]), str(result[1]))
+
+
+def _extract_android_pdf_text(source_fd: int, page: int) -> tuple[str, str]:
+    from java import jclass
+
+    result = jclass("de.simpleoffice4me.android.AndroidPdfPageOcr").extractText(source_fd, page)
+    if result is None or len(result) != 2:
+        return ("failed", "")
+    return (str(result[0]), str(result[1]))
+
+
 def _android_speech_class():
     from java import jclass
 
@@ -304,9 +322,11 @@ def start(
         # Desktop tooling can exercise this module without an Android JVM.
         # Do not install a process-wide photo renderer in that environment.
         if hasattr(sys, "getandroidapilevel"):
-            from app import android_image_ocr
+            from app import android_image_ocr, android_pdf_ocr
 
             android_image_ocr.register_renderer(_recognize_android_image)
+            android_pdf_ocr.register_recognizer(_recognize_android_pdf)
+            android_pdf_ocr.register_text_extractor(_extract_android_pdf_text)
         _startup_stage(debug_startup, "routes-ready")
     except Exception as exc:
         raise RuntimeError(f"SimpleOffice4Me import failed: {type(exc).__name__}: {exc}") from exc

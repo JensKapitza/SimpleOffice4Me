@@ -8,6 +8,8 @@ serial=${2:-}
 motion=${3:-}
 [[ -z "$motion" || "$motion" == "--motion" ]] || { echo 'Unknown emulator acceptance mode.' >&2; exit 2; }
 test -f "$apk"
+pdf_ocr_apk=${SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK:-}
+if [[ -n "$pdf_ocr_apk" ]]; then test -f "$pdf_ocr_apk"; fi
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [[ -n "$sdk" ]]; then export PATH="$sdk/platform-tools:$PATH"; fi
 
@@ -98,4 +100,22 @@ if [[ "$motion" == "--motion" ]]; then
       | tail -n 12 || true
     exit "$result"
   fi
+fi
+
+if [[ -n "$pdf_ocr_apk" ]]; then
+  pdf_runner=de.simpleoffice4me.android.test/de.simpleoffice4me.android.AndroidPdfOcrAcceptance
+  tadb install -t "$pdf_ocr_apk"
+  registered="$(tadb shell pm list instrumentation de.simpleoffice4me.android | tr -d '\r')"
+  if ! grep -Fxq "instrumentation:$pdf_runner (target=de.simpleoffice4me.android)" <<<"$registered"; then
+    echo "PDF OCR acceptance runner is not registered in the installed test APK" >&2
+    exit 1
+  fi
+  tadb shell cmd connectivity airplane-mode enable
+  tadb shell svc wifi disable
+  tadb shell svc data disable
+  result="$(timeout 150 adb -s "$serial" shell am instrument -w -r -e disposable yes \
+    "$pdf_runner" | tr -d '\r')"
+  printf '%s\n' "$result"
+  grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_pdf_ocr_android=pass' <<<"$result"
+  grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"
 fi

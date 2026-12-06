@@ -35,6 +35,8 @@
             <meta-data android:name="android.accounts.AccountAuthenticator"
                 android:resource="@xml/simpleoffice_managed_account" />
         </service>
+        <service android:name=".AndroidPdfOcrRenderService"
+            android:exported="false" android:isolatedProcess="true" android:process=":pdf_ocr_render" />
         <service android:name=".ScreenCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"

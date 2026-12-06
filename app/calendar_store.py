@@ -20,6 +20,7 @@ from .revision_history import RevisionHistory
 from .file_lock import exclusive_file_lock
 from .recurrence import RecurrenceError, expand_event, recurrence_key, validate_recurrence
 from .calendar_alarms import MAX_OFFSET_SECONDS, alarm_instances, normalize_alarms, serialize_alarm
+from .calendar_event_dates import all_day_end, ical_temporal, ical_temporal_list, is_calendar_date
 from .calendar_metadata import metadata_lines, normalize_metadata
 from .calendar_description import description_fields
 
@@ -62,11 +63,11 @@ class CalendarStore:
         for event in self.events(actor, calendar_id):
             if event.get("status") in {"cancelled", "deleted", "moved"}:
                 continue
-            start = self._ics_datetime(event["start"])
-            end = self._ics_datetime(event.get("end") or event["start"])
+            start = ical_temporal("DTSTART", event["start"], self._ics_datetime)
+            end = ical_temporal("DTEND", event.get("end") or event["start"], self._ics_datetime)
             uid = event.get("source_uid") or f'{event["event_id"]}@simpleoffice.local'
             stamp = self._ics_dtstamp(event.get("updated_at") or event.get("created_at") or event["start"])
-            lines.extend(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{stamp}", f"SEQUENCE:{int(event.get('sequence', 0))}", f"DTSTART:{start}", f"DTEND:{end}", f"SUMMARY:{self._ics_escape(event['title'])}", f"DESCRIPTION:{self._ics_escape(event.get('reason', ''))}"])
+            lines.extend(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{stamp}", f"SEQUENCE:{int(event.get('sequence', 0))}", start, end, f"SUMMARY:{self._ics_escape(event['title'])}", f"DESCRIPTION:{self._ics_escape(event.get('reason', ''))}"])
             if event.get("description_html"):
                 lines.append(f"X-ALT-DESC;FMTTYPE=text/html:{self._ics_escape(event['description_html'])}")
             tags = [tag["name"] for tag in event.get("tags", []) if tag.get("name")]
@@ -86,27 +87,26 @@ class CalendarStore:
             recurrence = event.get("recurrence", {})
             if recurrence.get("rrule"):
                 lines.append(f"RRULE:{recurrence['rrule']}")
-            if recurrence.get("rdates"):
-                lines.append("RDATE:" + ",".join(self._ics_datetime(value) for value in recurrence["rdates"]))
-            if recurrence.get("exdates"):
-                lines.append("EXDATE:" + ",".join(self._ics_datetime(value) for value in recurrence["exdates"]))
+            lines.extend(ical_temporal_list("RDATE", recurrence.get("rdates", []), self._ics_datetime))
+            lines.extend(ical_temporal_list("EXDATE", recurrence.get("exdates", []), self._ics_datetime))
             for alarm in event.get("alarms", []):
                 lines.extend(serialize_alarm(alarm))
             lines.append("END:VEVENT")
             for override in event.get("recurrence_overrides", []):
                 override_stamp = self._ics_dtstamp(override.get("updated_at") or event.get("updated_at") or event.get("created_at") or event["start"])
-                lines.extend(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{override_stamp}", f"SEQUENCE:{int(event.get('sequence', 0))}", f"RECURRENCE-ID:{self._ics_datetime(override['recurrence_id'])}"])
+                lines.extend(["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{override_stamp}", f"SEQUENCE:{int(event.get('sequence', 0))}", ical_temporal("RECURRENCE-ID", override["recurrence_id"], self._ics_datetime)])
                 if override.get("status") == "cancelled":
                     lines.append("STATUS:CANCELLED")
                 else:
                     override_start = override.get("start") or override["recurrence_id"]
                     override_end = override.get("end") or override_start
-                    lines.extend([f"DTSTART:{self._ics_datetime(override_start)}", f"DTEND:{self._ics_datetime(override_end)}", f"SUMMARY:{self._ics_escape(override.get('title') or event['title'])}", f"DESCRIPTION:{self._ics_escape(override.get('reason') or event.get('reason', ''))}"])
+                    lines.extend([ical_temporal("DTSTART", override_start, self._ics_datetime), ical_temporal("DTEND", override_end, self._ics_datetime), f"SUMMARY:{self._ics_escape(override.get('title') or event['title'])}", f"DESCRIPTION:{self._ics_escape(override.get('reason') or event.get('reason', ''))}"])
                 lines.append("END:VEVENT")
         return "\r\n".join([*lines, "END:VCALENDAR", ""])
 
-    def import_ics(self, content: str, actor: str) -> int:
-        """Import iCalendar VEVENTs without changing visibility or retention rules."""
+    def import_ics(self, content: str, actor: str, calendar_id: str | None = None) -> int:
+        """Import VEVENTs. Explicit targets are owner-only and update DAV sync."""
+
         if not actor.strip():
             raise ValueError("user is required")
         if len(content.encode("utf-8")) > 1024 * 1024:
@@ -135,8 +135,26 @@ class CalendarStore:
         with exclusive_file_lock(self.path.parent / ".calendar-write.lock"):
             data = self._read(); imported = 0
             audit_entries: list[tuple[str, dict[str, Any]]] = []
+            collections = None
+            if calendar_id is not None:
+                from .calendar_collections import CalendarCollections
+                collections = CalendarCollections(self.root)
+                target = collections.get(calendar_id, actor, write=True)
+                if target.get("owner") != actor:
+                    raise ValueError("calendar migration requires the target owner")
             for source_uid, component_group in groups.items():
-                existing = next((item for item in data.get("events", []) if source_uid and item.get("source_uid") == source_uid and item.get("source") == "ical_import" and item.get("owner") == actor), None)
+                candidates = [
+                    item for item in data.get("events", [])
+                    if item.get("source_uid") == source_uid
+                    and (calendar_id not in {None, "default"} or item.get("owner") == actor)
+                    and (calendar_id is None or (item.get("calendar_id") or "default") == calendar_id)
+                ]
+                if calendar_id is not None:
+                    if any(item.get("owner") != actor or item.get("source") != "ical_import" or item.get("status") in {"deleted", "moved"} for item in candidates):
+                        raise ValueError("calendar UID conflicts with an existing or removed resource")
+                    if len(candidates) > 1:
+                        raise ValueError("ambiguous calendar UID in target")
+                existing = next((item for item in candidates if item.get("source") == "ical_import"), None)
                 master = next((item for item in component_group if not any(line.split(":", 1)[0].split(";", 1)[0].upper() == "RECURRENCE-ID" for line in item)), None)
                 has_start = bool(master and any(line.split(":", 1)[0].split(";", 1)[0].upper() == "DTSTART" for line in master))
                 master_cancelled = bool(master and any(line.upper() == "STATUS:CANCELLED" for line in master))
@@ -172,6 +190,8 @@ class CalendarStore:
                 incoming = _parse_ics(grouped_ics)
                 event = self._event(existing["event_id"] if existing else "", incoming["title"], incoming.get("description") or "Aus iCalendar importiert", incoming["start"], incoming.get("end") or incoming["start"], (existing.get("contact_id") or "") if existing else "", actor, existing.get("visibility", "private") if existing else "private", existing.get("public_notice", "") if existing else "", incoming.get("tags", []), existing, incoming)
                 event["source_uid"] = source_uid; event["source"] = "ical_import"
+                if calendar_id is not None:
+                    event["calendar_id"] = calendar_id
                 event["source_status"] = "cancelled" if incoming.get("status") == "cancelled" else "confirmed"
                 event["sequence"] = int(incoming.get("sequence", 0))
                 event["organizer"] = incoming.get("organizer", {}); event["participants"] = incoming.get("participants", [])
@@ -193,6 +213,10 @@ class CalendarStore:
             if not imported:
                 raise ValueError("no usable VEVENT records found")
             atomic_json_write(self.path, data)
+            if collections is not None:
+                for _, event in audit_entries:
+                    resource = event.get("caldav_resource") or f'{event["event_id"]}.ics'
+                    collections._bump(calendar_id, actor, resource, False)
             for action, event in audit_entries:
                 self.history.record(action, actor, "calendar", event["event_id"], event)
             return imported
@@ -876,6 +900,8 @@ class CalendarStore:
             raise ValueError("calendar project id exceeds 128 characters")
         description = description_fields(reason, str(metadata_values.get("description_html", "")), str(metadata_values.get("description_format", "")), existing)
         appointment = CalendarStore._appointment_metadata(metadata, existing)
+        if is_calendar_date(start.strip()):
+            end = all_day_end(start.strip(), end.strip())
         values = {"title": title.strip(), **description, "start": start.strip(), "end": end.strip(), "contact_id": contact_id.strip() or None, "project_id": project_id, "visibility": visibility, "public_notice": public_notice.strip(), "tags": valid_tags, **normalize_metadata(metadata, existing), **appointment}
         changes = list(existing.get("changes", [])) if existing else []
         for field, new_value in values.items():

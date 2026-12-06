@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import io
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -10,13 +11,14 @@ from typing import Any, BinaryIO, Iterator
 
 from flask import Blueprint, abort, current_app, flash, g, jsonify, make_response, redirect, render_template, request, send_file, url_for
 
+from . import android_pdf_ocr
 from .access_control import audit, has_feature
 from .auth import login_required
 from .document_store import DocumentStore
 from .epub_reader import EpubBook, MAX_EPUB_BYTES
 from .pdf_limits import MAX_PDF_BYTES
 from .private_read_aloud import (
-    ReadAloudError, private_audio_response, read_aloud_epub_request, read_aloud_error,
+    ReadAloudError, private_audio_response, private_ocr_text_response, read_aloud_epub_request, read_aloud_error,
     read_aloud_ocr_request, read_aloud_request,
 )
 from .reader_page_ocr import pdf_page_has_images, recognize_pdf_page, supplement_native_text
@@ -304,7 +306,7 @@ def open_book(document_id: str):
     return render_template(
         "reader/book.html", document=document, book=payload, reader_state=state,
         annotations=annotations, speech_pdf_limit_mib=MAX_READ_ALOUD_PDF_MIB,
-        speech_epub_limit_mib=MAX_READ_ALOUD_EPUB_MIB,
+        speech_epub_limit_mib=MAX_READ_ALOUD_EPUB_MIB, speech_native_pdf_ocr=android_pdf_ocr.configured(),
     )
 
 
@@ -374,7 +376,14 @@ def read_aloud_ocr(document_id: str):
     return _read_aloud(document_id, allow_ocr=True)
 
 
-def _read_aloud(document_id: str, *, allow_ocr: bool):
+@bp.post("/<document_id>/pdf/ocr-text")
+@login_required
+def pdf_ocr_text(document_id: str):
+    """Show OCR for the selected page without audio or a saved derivative."""
+    return _read_aloud(document_id, allow_ocr=True, text_only=True)
+
+
+def _read_aloud(document_id: str, *, allow_ocr: bool, text_only: bool = False):
     _require_documents()
     try:
         document, suffix = _speech_document(document_id)
@@ -415,7 +424,8 @@ def _read_aloud(document_id: str, *, allow_ocr: bool):
                 raise ReadAloudError("invalid_page", 404)
             return sections[page - 1]
 
-        response = private_audio_response(load_text, language=g.language, allow_device_voice=True)
+        response = (private_ocr_text_response(load_text) if text_only else
+                    private_audio_response(load_text, language=g.language, allow_device_voice=True))
         if response.status_code == 200:
             current, _ = _speech_document(document_id)
             if version != reader_version(current):
@@ -430,12 +440,33 @@ def _read_aloud(document_id: str, *, allow_ocr: bool):
 def _speech_pdf_page(
     source: Path, page: int, language: str, *, allow_ocr: bool, clockwise: int = 0,
 ) -> str:
-    text = pdf_page_text(source, page)
-    if not allow_ocr or (text.strip() and not pdf_page_has_images(source, page)):
+    native = android_pdf_ocr.configured()
+    embedded_android = native and hasattr(sys, "getandroidapilevel")
+    try:
+        text = (pdf_page_text(source, page, embedded_android=True) if embedded_android
+                else pdf_page_text(source, page))
+    except ReadAloudError as exc:
+        if not (embedded_android and exc.code == "pdf_extractor_unavailable"):
+            raise
+        try:
+            text = android_pdf_ocr.extract_text(source, page)
+        except ReadAloudError as native_error:
+            if not (allow_ocr and native_error.code == "pdf_extractor_unavailable"):
+                raise
+            # Older Android releases can still perform explicitly requested OCR.
+            return android_pdf_ocr.recognize(source, page, clockwise=clockwise)
+    if not allow_ocr:
+        return text
+    if not native and text.strip() and not pdf_page_has_images(source, page):
         return text
     try:
-        recognized = (recognize_pdf_page(source, page, language, clockwise=clockwise)
-                      if clockwise else recognize_pdf_page(source, page, language))
+        if native:
+            # Explicit OCR for a selected page must not skip possible scanned
+            # content just because it also contains a selectable heading/footer.
+            recognized = android_pdf_ocr.recognize(source, page, clockwise=clockwise)
+        else:
+            recognized = (recognize_pdf_page(source, page, language, clockwise=clockwise)
+                          if clockwise else recognize_pdf_page(source, page, language))
     except ReadAloudError as exc:
         if exc.code == "ocr_no_text" and text.strip():
             return text
