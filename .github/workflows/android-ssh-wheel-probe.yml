@@ -1,0 +1,203 @@
+name: Android SSH dependency wheels
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/android-ssh-wheel-probe.yml
+      - tests/android-ssh-wheel-smoke/**
+      - tools/stage_android_ssh_pure_wheels.sh
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Android ARM64 Python 3.14 - ${{ matrix.package }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: bcrypt
+            version: '5.1.0'
+            sha256: 2af663381d5f8846b05b05b375ec6f86f6d483990f4b902e95cf287ed86a8e77
+            source: https://files.pythonhosted.org/packages/56/71/ec2b7986aa3de83aa66d64a7e7d151efef639fba5d731b6cb2001d141b3b/bcrypt-5.1.0.tar.gz
+          - package: pynacl
+            version: '1.6.2'
+            sha256: 018494d6d696ae03c7e656e5e74cdfd8ea1326962cc401bcf018f1ed8436811c
+            source: https://files.pythonhosted.org/packages/d9/9a/4019b524b03a13438637b11538c82781a5eda427394380381af8f04f467a/pynacl-1.6.2.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install Android wheel build tools
+        run: |
+          python -m pip install --require-hashes -r requirements-ci-android-wheels.txt -r requirements-ci-tools.txt
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.3.13750724"
+      - name: Verify the release source and build the Android wheel
+        env:
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ matrix.version }}
+          EXPECTED_SHA256: ${{ matrix.sha256 }}
+          SOURCE_URL: ${{ matrix.source }}
+          CIBW_PLATFORM: android
+          CIBW_BUILD: cp314-android_arm64_v8a
+          CIBW_ARCHS_ANDROID: arm64_v8a
+          CIBW_BUILD_VERBOSITY: '1'
+          # This job only produces candidates; execution needs a matching AVD.
+          CIBW_TEST_SKIP: '*'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/27.3.13750724"
+          export ANDROID_NDK_HOME="$ndk" ANDROID_NDK_ROOT="$ndk"
+          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          src="$RUNNER_TEMP/ssh-source"
+          mkdir -p "$src" "$GITHUB_WORKSPACE/wheelhouse"
+          curl --fail --silent --show-error --proto '=https' --max-time 120 --max-filesize 24000000 "$SOURCE_URL" -o "$src/source.tar.gz"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$src/source.tar.gz" | sha256sum --check -
+          tar --extract --gzip --file "$src/source.tar.gz" --directory "$src" --no-same-owner --no-same-permissions
+          cd "$src/$PACKAGE-$VERSION"
+          if [[ "$PACKAGE" == pynacl ]]; then
+            # The bundled upstream setup expects to run make check on the host.
+            # Cross-compile its exact bundled libsodium separately; link static PIC.
+            sodium="$RUNNER_TEMP/android-sodium"
+            mkdir -p "$RUNNER_TEMP/sodium-build"
+            (
+              cd "$RUNNER_TEMP/sodium-build"
+              CC="$toolchain/aarch64-linux-android24-clang" AR="$toolchain/llvm-ar" \
+                RANLIB="$toolchain/llvm-ranlib" "$src/$PACKAGE-$VERSION/src/libsodium/configure" \
+                --host=aarch64-linux-android --prefix="$sodium" \
+                --disable-shared --enable-static --disable-dependency-tracking --with-pic
+              make -j2
+              make install
+            )
+            test -f "$sodium/lib/libsodium.a"
+            python "$GITHUB_WORKSPACE/tests/android-ssh-wheel-smoke/prepare_pynacl.py" "$PWD"
+            export CIBW_ENVIRONMENT_ANDROID="SODIUM_INSTALL=system SIMPLEOFFICE_ANDROID_SODIUM_PREFIX=$sodium"
+          else
+            rustup target add aarch64-linux-android
+            export CIBW_ENVIRONMENT_ANDROID="CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$toolchain/aarch64-linux-android24-clang CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384'"
+            # Use the upstream locked dependency graph; never rewrite it.
+            cargo fetch --locked --target aarch64-linux-android --manifest-path src/_bcrypt/Cargo.toml
+            export CIBW_ENVIRONMENT_ANDROID="$CIBW_ENVIRONMENT_ANDROID CARGO_NET_OFFLINE=true"
+          fi
+          python -m cibuildwheel . --platform android --output-dir "$GITHUB_WORKSPACE/wheelhouse"
+      - name: Validate Android tags, ARM64 ELF binaries and checksums
+        env:
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          python - <<'PY'
+          import os
+          import struct
+          import zipfile
+          from pathlib import Path
+          from tools.check_chaquopy_wheels import compatible_wheels
+
+          root = Path("wheelhouse")
+          wheel, = root.glob("*.whl")
+          assert compatible_wheels(f'<a href="{wheel.name}">wheel</a>',
+                                   os.environ["PACKAGE"], os.environ["VERSION"], "3.14", "arm64-v8a")
+          with zipfile.ZipFile(wheel) as archive:
+              binaries = [name for name in archive.namelist() if name.endswith(".so")]
+              assert binaries, "A pure-Python wheel cannot provide the requested implementation"
+              for name in binaries:
+                  data = archive.read(name)
+                  assert data[:7] == b"\x7fELF\x02\x01\x01", name
+                  assert struct.unpack_from("<H", data, 18)[0] == 183, name  # EM_AARCH64
+                  assert b"libc.so.6\x00" not in data, name  # Not a glibc Linux build
+                  phoff, = struct.unpack_from("<Q", data, 32)
+                  entsize, count = struct.unpack_from("<HH", data, 54)
+                  assert entsize == 56 and 0 < count <= 128 and phoff + entsize * count <= len(data), name
+                  load_alignments = [
+                      struct.unpack_from("<Q", data, offset + 48)[0]
+                      for offset in range(phoff, phoff + entsize * count, entsize)
+                      if struct.unpack_from("<I", data, offset)[0] == 1  # PT_LOAD
+                  ]
+                  assert load_alignments and min(load_alignments) >= 16384, name
+          PY
+          (cd wheelhouse && sha256sum -- *.whl > "$PACKAGE-SHA256SUMS" && sha256sum --check "$PACKAGE-SHA256SUMS")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-ssh-arm64-${{ matrix.package }}
+          path: wheelhouse/
+          if-no-files-found: error
+          retention-days: 7
+
+  chaquopy-prerequisites:
+    if: github.workflow == 'Android SSH dependency wheels'
+    uses: ./.github/workflows/android-native-wheels.yml
+
+  android-acceptance:
+    name: Import the exact wheels and complete authenticated SFTP in an Android APK
+    needs: [build, chaquopy-prerequisites]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: '8.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-ssh-arm64-bcrypt
+          path: tests/android-ssh-wheel-smoke/wheels/bcrypt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-ssh-arm64-pynacl
+          path: tests/android-ssh-wheel-smoke/wheels/pynacl
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-cp314-arm64-cryptography-wheel
+          path: tests/android-ssh-wheel-smoke/wheels/cryptography
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-cp314-arm64-cffi-wheel
+          path: tests/android-ssh-wheel-smoke/wheels/cffi
+      - name: Verify the wheels and stage hash-pinned pure Python dependencies
+        working-directory: tests/android-ssh-wheel-smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in bcrypt pynacl; do
+            (cd "wheels/$name" && sha256sum --strict --check "$name-SHA256SUMS")
+          done
+          for name in cffi cryptography; do
+            (cd "wheels/$name" && sha256sum --strict --check "$name-SHA256SUMS")
+          done
+          mkdir -p wheels/portable
+          bash ../../tools/stage_android_ssh_pure_wheels.sh wheels/portable
+          for name in paramiko invoke; do
+            mkdir -p "wheels/$name"
+            mv "wheels/portable/$name"-*.whl "wheels/$name/"
+          done
+      - name: Build an isolated Chaquopy acceptance APK
+        working-directory: tests/android-ssh-wheel-smoke
+        run: |
+          export CHAQUOPY_BUILD_PYTHON="$(command -v python)"
+          gradle --no-daemon assembleDebug
+      - name: Check native crypto and SFTP on a fresh Android emulator
+        timeout-minutes: 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(tests/android-ssh-wheel-smoke/build/outputs/apk/debug/*.apk)
+          test "${#apks[@]}" -eq 1
+          bash tests/android-ssh-wheel-smoke/run-emulator.sh "${apks[0]}"

@@ -31,6 +31,10 @@ DEFAULTS = {"mode": "integrated", "enabled": False, "autostart": False,
             "max_clients": DEFAULT_MAX_CLIENTS, "password_auth_enabled": True}
 
 
+def on_android():
+    return sys.platform == "android"
+
+
 def settings_path():
     return default_config_path().parent / "sftp-service.json"
 
@@ -61,7 +65,11 @@ def validate(value):
     result["max_clients"] = int(result["max_clients"])
     if not MIN_MAX_CLIENTS <= result["max_clients"] <= MAX_MAX_CLIENTS:
         raise ValueError("Maximal 1 bis 512 gleichzeitige SFTP-Clients zulässig.")
-    return {key: result[key] for key in DEFAULTS}
+    clean = {key: result[key] for key in DEFAULTS}
+    if on_android():
+        from .android_sftp_server import restrict
+        clean = restrict(clean)
+    return clean
 
 
 def settings():
@@ -103,6 +111,22 @@ def system_service():
 
 def status():
     config = settings()
+    if on_android():
+        from .android_sftp_server import connection_status
+        connection = connection_status()
+        running = connection is not None
+        try:
+            available = sftp_setup.dependency() is not None
+        except RuntimeError:
+            available = False
+        return {"id": "sftp", "name": "SFTP", "settings": config, "config": config,
+                "state": "running" if running else ("stopped" if available else "unavailable"),
+                "health": {"ok": running, "message": "Android: manueller Start, nur registrierte SSH-Schlüssel, keine Shell."},
+                "system_service": {"available": False, "running": False, "unit": ""},
+                "owner": "android-in-process", "android": True,
+                "host_fingerprint": connection["fingerprint"] if connection else "",
+                "connection": {"uri": connection["uri"], "loopback": connection["loopback"]} if connection else None,
+                "capabilities": ["start", "stop", "restart", "scan", "settings"], "last_error": None}
     try:
         system = system_service()
     except (OSError, subprocess.TimeoutExpired):
@@ -136,7 +160,7 @@ def safe_status():
     try:
         return status()
     except (ValueError, RuntimeError, OSError):
-        return {"id": "sftp", "name": "SFTP", "state": "unavailable", "settings": dict(DEFAULTS),
+        return {"id": "sftp", "name": "SFTP", "state": "unavailable", "settings": dict(DEFAULTS), "android": on_android(),
                 "capabilities": ["stop", "scan", "settings"], "health": {"ok": False,
                 "message": "SFTP-Konfiguration ist nicht lesbar oder ungültig. Standardwerte werden angezeigt; vollständiges Speichern ersetzt die beschädigte Konfiguration."}}
 
@@ -151,8 +175,13 @@ def save_settings(value):
             clean = validate(value)
         else:
             clean = validate({**settings(), **value} if isinstance(value, dict) else value)
-        record = service_control.read("sftp")
-        if record and service_control.process_matches(record):
+        if on_android():
+            from .android_sftp_server import status as embedded_status
+            running, _ = embedded_status()
+        else:
+            record = service_control.read("sftp")
+            running = bool(record and service_control.process_matches(record))
+        if running:
             raise RuntimeError("SFTP vor Konfigurationsänderungen stoppen.")
         if clean["mode"] == "system" and not system_service()["available"]:
             raise ValueError("Kein unterstützter SSH-Systemdienst erkannt.")
@@ -231,6 +260,17 @@ def action(name, document_root):
     with service_control.exclusive_lease(service_control.RUN_DIR / "sftp-control.lock") as acquired:
         if not acquired:
             raise RuntimeError("SFTP-Aktion läuft bereits. Kurz warten.")
+        if on_android():
+            from flask import current_app
+            from .android_sftp_server import start, stop
+            if name in {"stop", "restart"}:
+                stop()
+            if name != "stop":
+                config = settings()
+                if not config["enabled"]:
+                    raise ValueError("SFTP zuerst in den Einstellungen aktivieren.")
+                start(config, current_app._get_current_object())
+            return safe_status()
         try:
             config = settings()
         except (ValueError, OSError):
@@ -264,6 +304,8 @@ def action(name, document_root):
 
 
 def autostart(document_root):
+    if on_android():
+        return None
     config = settings()
     # OS services retain their own startup policy; do not mutate it implicitly.
     if config["mode"] == "integrated" and config["enabled"] and config["autostart"]:

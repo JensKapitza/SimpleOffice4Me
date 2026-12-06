@@ -115,6 +115,15 @@ def ocr_subprocess_environment() -> dict[str, str]:
     return environment
 
 
+def _scan_identity_key(number: int) -> int | str:
+    """Keep normal SQLite integer identities; preserve full NTFS file IDs."""
+    if -(1 << 63) <= number < 1 << 63:
+        return number
+    # A nonnumeric prefix prevents SQLite's INTEGER affinity from rounding
+    # a large numeric string to REAL. Exact equality still uses the index.
+    return f"wide:{number:x}"
+
+
 @dataclass(frozen=True)
 class ScanReport:
     files: int = 0

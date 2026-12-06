@@ -97,7 +97,7 @@ if [[ "$motion" == "--motion" ]]; then
     # Only fixed diagnostic codes from the disposable emulator may enter the CI log.
     tadb logcat -d -s -v raw SimpleOfficeMotion:D '*:S' 2>/dev/null \
       | tr -d '\r' \
-      | grep -Ex 'cookie_missing|cookie_changed|preflight_(ok|redirect|denied|unexpected|io)|sample_ready' \
+      | grep -Ex 'cookie_missing|cookie_changed|preflight_(ok|redirect|denied|unexpected|io|recheck)|sample_ready' \
       | tail -n 12 || true
     exit "$result"
   fi
