@@ -270,6 +270,15 @@ def main() -> int:
                     {"label": label, "href": href, "source": "navigation"}
                 )
 
+            if os.environ.get("BROWSER_EXPECT_NON_LOOPBACK") == "1":
+                motion_url = BASE_URL + "/datalogger/android-motion"
+                validate_same_origin_target(base_url=BASE_URL, target_url=motion_url)
+                # Probe the expected denial without navigating Chromium to a device-only page.
+                denied = page.request.get(motion_url, max_redirects=0)
+                summary["android_motion_remote_status"] = denied.status
+                if denied.status != 403:
+                    failures.append(f"Android-Bewegungsseite muss extern HTTP 403 liefern, nicht {denied.status}.")
+
             route_seeds = load_route_inventory(
                 summary,
                 base_url=BASE_URL,
@@ -458,6 +467,7 @@ def main() -> int:
                 "discovery": summary.get("discovery"),
                 "peer_to_peer": PEER_TO_PEER,
                 "p2p_checks": summary["peer_to_peer"]["checks"],  # type: ignore[index]
+                "android_motion_remote_status": summary.get("android_motion_remote_status"),
                 "console_errors": len(console_errors),
                 "console_error_details": [
                     {
