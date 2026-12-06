@@ -44,4 +44,3 @@ class FolderImportDetailTests(unittest.TestCase):
         projected = self.projection(source_file_path=path, source_file_name=path.rsplit("/", 1)[-1])
         self.assertEqual(path, projected["path"])
         self.assertEqual(path.encode("utf-8"), projected["path"].encode("utf-8"))
-
