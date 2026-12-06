@@ -65,6 +65,33 @@ class LotMovementTests(unittest.TestCase):
         self.assertEqual(("box", "scrap"), reopened.lineage("pallet"))
         self.assertEqual([{"location_id": "shelf-1"}], self.store._read()["locations"])
 
+    def test_receipt_family_is_bounded_exact_and_read_only(self):
+        self.receive()
+        self.ledger.confirm_receipt("other-receipt", "other", self.ordered, self.delivered, actor="warehouse", at=AT)
+        _, revision = self.ledger.preview_split("pallet", self.outputs, actor="warehouse", at=AT)
+        self.ledger.confirm_split("positive-split", "pallet", self.outputs, actor="warehouse", at=AT, expected=revision)
+        before = self.store.path.read_bytes()
+        self.assertEqual(("pallet", "box", "scrap"), self.ledger.receipt_family("pallet", limit=3))
+        self.assertEqual(("other",), self.ledger.receipt_family("other"))
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            self.ledger.receipt_family("pallet", limit=2)
+        with self.assertRaisesRegex(ValueError, "confirmed receipt"):
+            self.ledger.receipt_family("box")
+        self.assertEqual(before, self.store.path.read_bytes())
+
+    def test_receipt_family_refuses_a_child_assigned_to_another_creation(self):
+        self.receive()
+        self.ledger.confirm_receipt("other-receipt", "other", self.ordered, self.delivered, actor="warehouse", at=AT)
+        _, revision = self.ledger.preview_split("pallet", self.outputs, actor="warehouse", at=AT)
+        self.ledger.confirm_split("positive-split", "pallet", self.outputs, actor="warehouse", at=AT, expected=revision)
+        state = self.store._read()
+        state["lot_provenance"]["events"]["positive-split"]["outputs"]["other"] = {}
+        self.store._write(state)
+        before = self.store.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "Contradictory"):
+            self.ledger.receipt_family("pallet")
+        self.assertEqual(before, self.store.path.read_bytes())
+
     def test_unreviewed_timeline_filters_scoped_incidents_before_pagination(self):
         self.receive()
         self.ledger.confirm_receipt("other-receipt", "other", self.ordered, self.delivered, actor="warehouse", at=AT)

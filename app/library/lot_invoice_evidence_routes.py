@@ -18,7 +18,7 @@ from .lot_cost_evidence import LotCostEvidence, RECYCLER_PROCEEDS
 from .lot_economics_routes import _amount
 from .lot_invoice_evidence import lot_invoice_evidence
 from .lot_labor_routes import _actor, _handoff_display, _lot, _recycler_label, _service
-from .lot_movements import LotMovementLog
+from .lot_movements import LotMovementLog, ReceiptFamilyLimit
 from .routes import _objects, _root, _store, bp
 
 
@@ -68,6 +68,7 @@ def _financial_values(lot_id, actor, invoice_rows=None):
                           "actor": effective["actor"], "category": EVIDENCE_LABELS[effective["category"]],
                           "bucket": effective["category"], "handoff_id": record.get("handoff_id", ""),
                           "history": history, "document": _document_label(row["source"]),
+                          "document_id": record["document_id"],
                           "invoice_positions": invoice_positions.get(record["document_id"], ())
                           if effective["category"] == RECYCLER_PROCEEDS else ()})
     confirmed_costs = [row for row in cost_rows if row["status"] == "confirmed"]
@@ -103,6 +104,75 @@ def _financial_values(lot_id, actor, invoice_rows=None):
         proceeds_total=proceeds_total, known_costs=known_costs, by_kind=by_kind,
         covered_balance=covered_balance, cost_open=cost_open, recycler_balance=recycler_balance, recycler_gaps=recycler_gaps,
     )
+
+
+@bp.get("/lots/evidence/<uuid:lot_id>/receipt")
+@login_required
+def lot_receipt_financial_evidence(lot_id):
+    actor = _actor()
+    try:
+        family = LotMovementLog(_store()).receipt_family(str(lot_id), limit=64)
+        source_rows = invoices(_root())
+        reports = [_financial_values(member, actor, invoice_rows=source_rows) for member in family]
+        totals, gaps = _receipt_totals(reports)
+    except ReceiptFamilyLimit:
+        return _receipt_response(origin=_lot(str(lot_id)), too_large=True, status=422)
+    except ValueError:
+        abort(404)
+    return _receipt_response(
+        origin=reports[0]["lot"], members=[report["lot"] for report in reports], totals=totals, gaps=gaps,
+    )
+
+
+def _receipt_response(*, status=200, **values):
+    response = make_response(render_template("library/lot_receipt_financial_evidence.html", **values), status)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def _receipt_totals(reports):
+    totals = dict.fromkeys(("sales", "recovery", "procurement", "processing", "labor"))
+    gaps = set()
+    invoice_docs, seen = set(), set()
+
+    def include(bucket, identity, amount):
+        if identity in seen:
+            raise ValueError("Duplicate financial evidence in receipt")
+        seen.add(identity)
+        totals[bucket] = (totals[bucket] or Eur(0)) + amount
+
+    for report in reports:
+        for line in report["evidence"]:
+            if line["status"] != "verified":
+                gaps.add("invoice")
+                continue
+            if line["unassigned_adjustments"]:
+                gaps.add("adjustments")
+            invoice_docs.add(line["document_id"])
+            include("sales", ("invoice", line["invoice_id"], line["line"]), line["net"])
+
+    for report in reports:
+        for bucket, rows in (("cost", report["costs"]), ("recovery", report["proceeds"])):
+            for row in rows:
+                if row["status"] != "confirmed":
+                    gaps.add("document")
+                elif row["document_id"] in invoice_docs:
+                    # Do not assume a whole document and a line are independent amounts.
+                    gaps.add("overlap")
+                else:
+                    include(row["bucket"] if bucket == "cost" else bucket,
+                            ("document", row["document_id"]), row["amount"])
+        for row in report["labor"]:
+            if row["status"] != "confirmed":
+                gaps.add("time")
+                continue
+            booking = row["booking"]
+            if booking.value() is None:
+                gaps.add("time")
+            else:
+                include("labor", ("time", booking.booking_id), booking.value())
+    return totals, gaps
 
 
 def _handoff_rows(lot_id, actor, costs, proceeds, labor, *, departures=None):
