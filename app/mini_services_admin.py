@@ -125,7 +125,7 @@ def sftp():
 @bp.post("/sftp")
 @admin_required
 def sftp_save():
-    from .sftp_service import DEFAULT_MAX_CLIENTS, DEFAULT_MAX_UPLOAD_BYTES, save_settings
+    from .sftp_service import DEFAULT_MAX_CLIENTS, DEFAULT_MAX_UPLOAD_BYTES, on_android, save_settings
     candidate = {"mode": request.form.get("mode", "integrated"),
                  "enabled": request.form.get("enabled") == "1",
                  "autostart": request.form.get("autostart") == "1",
@@ -150,7 +150,7 @@ def sftp_save():
         save_settings(candidate)
     except (ValueError, TypeError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
         flash(translate(g.language, "minisvc.sftp.failed"))
-        return render_template("admin/sftp_service.html", service={"settings": candidate,
+        return render_template("admin/sftp_service.html", service={"settings": candidate, "android": on_android(),
                                "health": {"message": "Eingaben bleiben erhalten; gespeicherte Konfiguration wurde nicht geändert."}}), 503 if isinstance(exc, (OSError, subprocess.TimeoutExpired)) else 400
     audit("mini_service_settings", "service", "sftp")
     flash(translate(g.language, "minisvc.sftp.saved"))

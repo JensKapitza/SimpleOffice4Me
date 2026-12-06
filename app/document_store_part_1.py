@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .document_store_core import *  # noqa: F401,F403
 from .file_lock import exclusive_file_lock
-from .safe_paths import SAFE_DOCUMENT_ID, resolve_file_under
+from .safe_paths import SAFE_DOCUMENT_ID, resolve_file_under, resolve_under
 from .v3_activity import emit_activity_best_effort
 
 
@@ -217,7 +217,8 @@ class _DocumentStorePart1:
         emit_activity_best_effort(self.root, "document.imported", actor, entity_type="document", entity_id=metadata["document_id"], source="document_store")
         return target
 
-    def import_directory(self, source: str | Path, label: str, actor: str = "system") -> dict[str, int | str]:
+    def import_directory(self, source: str | Path, label: str, actor: str = "system", *,
+                         guard_destination: bool = False) -> dict[str, int | str]:
         self._require_actor(actor)
         self.initialize()
         source_root = Path(source).expanduser().resolve()
@@ -236,18 +237,30 @@ class _DocumentStorePart1:
                     continue
                 relative = source_path.relative_to(source_root)
                 destination = destination_root / relative
+                if guard_destination:
+                    self._verify_import_destination(destination)
                 source_hash = sha256_file(source_path)
                 if destination.is_file() and sha256_file(destination) == source_hash:
                     unchanged += 1
                     continue
                 if destination.exists():
                     destination = destination.with_name(f"{destination.stem}-{source_hash[:12]}{destination.suffix}")
+                    if guard_destination:
+                        self._verify_import_destination(destination)
                     if destination.is_file() and sha256_file(destination) == source_hash:
                         unchanged += 1
                         continue
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 self.ensure_folder_policy(destination.parent)
-                shutil.copy2(source_path, destination)
+                if guard_destination:
+                    with source_path.open("rb") as incoming, destination.open("xb") as output:
+                        try:
+                            shutil.copyfileobj(incoming, output)
+                        except OSError:
+                            destination.unlink(missing_ok=True)
+                            raise
+                else:
+                    shutil.copy2(source_path, destination)
                 copied += 1
             except OSError as exc:
                 errors += 1
@@ -257,6 +270,14 @@ class _DocumentStorePart1:
         self._event("directory_imported", {**result, "actor": actor})
         self._record_revision("directory_imported", actor, "documents", safe_label, result)
         return result
+
+    def _verify_import_destination(self, destination: Path) -> None:
+        try:
+            resolved = resolve_under(self.root, destination.relative_to(self.root))
+        except ValueError as exc:
+            raise PermissionError("Symbolischer Link im SFTP-Importziel") from exc
+        if resolved != destination:
+            raise PermissionError("Symbolischer Link im SFTP-Importziel")
 
     def import_upload(
         self,
@@ -507,72 +528,6 @@ class _DocumentStorePart1:
         share.setdefault("access_log", []).append(entry)
         atomic_json_write(self.shares_path, payload)
         self._event("share_access", {"share_id": share["share_id"], "document_id": share["document_id"], **entry})
-
-    def ssh_sources(self) -> list[dict[str, Any]]:
-        self.initialize()
-        return self._read_json(self.ssh_sources_path, {"sources": []}).get("sources", [])
-
-    def register_ssh_source(self, name: str, host: str, username: str, remote_path: str, key_path: str, actor: str) -> dict[str, Any]:
-        self._require_actor(actor)
-        values = {"name": name.strip(), "host": host.strip(), "username": username.strip(), "remote_path": remote_path.strip(), "key_path": key_path.strip()}
-        if not all(values[key] for key in ("name", "host", "username", "remote_path")):
-            raise ValueError("name, host, SSH user and remote path are required")
-        if any("\n" in value or "\x00" in value for value in values.values()):
-            raise ValueError("SSH source values must not contain control characters")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", values["host"]) or not re.fullmatch(r"[A-Za-z0-9_.-]+", values["username"]):
-            raise ValueError("SSH host or user contains unsupported characters")
-        if not values["remote_path"].startswith("/"):
-            raise ValueError("remote SSH path must be absolute")
-        record = {"source_id": str(uuid.uuid4()), **values, "created_by": actor, "created_at": utc_now(), "last_sync_at": None}
-        payload = self._read_json(self.ssh_sources_path, {"sources": []})
-        payload["sources"] = [*payload.get("sources", []), record]
-        atomic_json_write(self.ssh_sources_path, payload)
-        self._event("ssh_source_registered", {"source_id": record["source_id"], "actor": actor, "host": values["host"]})
-        self._record_revision("ssh_source_registered", actor, "ssh-sources", record["source_id"], record)
-        return record
-
-    def sync_ssh_source(self, source_id: str, actor: str) -> int:
-        self._require_actor(actor)
-        source = next((item for item in self.ssh_sources() if item.get("source_id") == source_id), None)
-        if source is None:
-            raise ValueError("unknown SSH source")
-        if shutil.which("rsync") is None:
-            raise RuntimeError("rsync is required for SSH import; on Windows use WSL or install rsync")
-        staging = self.control / "ssh-staging" / source_id
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir(parents=True, exist_ok=True)
-        remote = f"{source['username']}@{source['host']}:{source['remote_path'].rstrip('/')}/"
-        command = ["rsync", "-a", "--no-links", "--safe-links"]
-        if source.get("key_path"):
-            key_path = Path(source["key_path"]).expanduser()
-            if not key_path.is_file():
-                raise ValueError("configured SSH key file is unavailable")
-            command.extend(["-e", shlex.join(["ssh", "-i", str(key_path)])])
-        command.extend(["--", remote, f"{staging}/"])
-        result = subprocess.run(command, capture_output=True, text=True, timeout=3600)
-        if result.returncode:
-            raise RuntimeError(result.stderr.strip() or "SSH import failed")
-        imported = int(self.import_directory(staging, f"SSH-{source['name']}", actor)["copied"])
-        payload = self._read_json(self.ssh_sources_path, {"sources": []})
-        for item in payload.get("sources", []):
-            if item.get("source_id") == source_id:
-                item["last_sync_at"] = utc_now()
-                item["last_sync_by"] = actor
-        atomic_json_write(self.ssh_sources_path, payload)
-        self._event("ssh_source_synced", {"source_id": source_id, "actor": actor, "imported": imported})
-        self._record_revision("ssh_source_synced", actor, "ssh-sources", source_id, next(item for item in payload["sources"] if item.get("source_id") == source_id))
-        return imported
-
-    def remove_ssh_source(self, source_id: str, actor: str) -> None:
-        self._require_actor(actor)
-        payload = self._read_json(self.ssh_sources_path, {"sources": []})
-        source = next((item for item in payload.get("sources", []) if item.get("source_id") == source_id), None)
-        if source is None:
-            raise ValueError("unknown SSH source")
-        payload["sources"] = [item for item in payload["sources"] if item.get("source_id") != source_id]
-        atomic_json_write(self.ssh_sources_path, payload)
-        self._event("ssh_source_removed", {"source_id": source_id, "actor": actor, "host": source.get("host", "")})
-        self._record_revision("ssh_source_removed", actor, "ssh-sources", source_id, source)
 
     def register_external_archive(self, root: str | Path, label: str, tags: list[str], actor: str) -> dict[str, Any]:
         self._require_actor(actor)

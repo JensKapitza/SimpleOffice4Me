@@ -383,3 +383,10 @@ def start(
     _THREAD.start()
     _startup_stage(debug_startup, "backend-listening")
     return True
+
+
+
+def set_sftp_foreground(owner, active):
+    """Called only by the Activity lifecycle, not the WebView bridge."""
+    from app.android_sftp_server import set_foreground
+    set_foreground(str(owner), bool(active))
