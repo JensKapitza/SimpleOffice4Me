@@ -1,0 +1,43 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% macro euros(amount) -%}
+  {% if amount is none %}Offen{% else %}{{ '−' if amount.cents < 0 else '' }}{{ (amount.cents|abs) // 100 }},{{ '%02d'|format((amount.cents|abs) % 100) }} €{% endif %}
+{%- endmacro %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">Verwerter über mehrere Lose vergleichen</h1>
+  <p>Maßgeblich ist der Tag der Übergabe (UTC). Rücknahmen bleiben in der Historie sichtbar. Die Summe vergleicht nur vollständige Belegsalden und ist weder Gesamtmarge noch Zahlungseingang.</p>
+  <p><a href="{{ url_for('library.lot_economics_estimate') }}">Restarbeitszeit gegen Plan B abschätzen</a> (keine Beträge aus der Historie übernommen).</p>
+  <form method="get" class="row g-2 align-items-end mb-4">
+    <div class="col-sm-3"><label for="recycler-from" class="form-label">Übergaben ab</label><input id="recycler-from" name="first" type="date" class="form-control" value="{{ first }}" required></div>
+    <div class="col-sm-3"><label for="recycler-until" class="form-label">Übergaben bis</label><input id="recycler-until" name="last" type="date" class="form-control" value="{{ last }}" required></div>
+    <div class="col-sm-4"><label for="recycler-name" class="form-label">Verwertername (optional)</label><input id="recycler-name" name="q" maxlength="96" class="form-control" value="{{ q }}"></div>
+    {% if recipient %}<input type="hidden" name="recipient" value="{{ recipient }}">{% endif %}
+    <div class="col-sm-2"><button type="submit" class="btn btn-primary">Auswerten</button></div>
+  </form>
+  {% if recipient %}<p><a href="{{ url_for('library.lot_recycler_comparison', first=first, last=last, q=q) }}">Wieder alle passenden Verwerter anzeigen</a></p>{% endif %}
+  {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
+  {% for group in groups %}
+    <section class="mb-4" data-recycler-id="{{ group.id }}">
+      <h2 class="h5">{{ group.name }} <small><a href="{{ url_for('library.lot_recycler_comparison', first=first, last=last, recipient=group.id, q=q) }}">Nur diesen Verwerter anzeigen</a></small></h2>
+      <p><strong data-recycler-coverage>{{ group.complete }} von {{ group.visits|length }} Übergaben vollständig belegt.</strong>
+        <span data-recycler-subtotal>Zwischensaldo nur vollständiger Übergaben: {{ euros(group.subtotal) }}</span></p>
+      <div class="table-responsive">
+        <table class="table">
+          <thead><tr><th scope="col">Übergabe</th><th scope="col">Los</th><th scope="col">Externe Kosten</th><th scope="col">Verwertererlös</th><th scope="col">Interner Aufwand</th><th scope="col">Zwischensaldo</th></tr></thead>
+          <tbody>{% for visit in group.visits %}
+            <tr data-handoff-id="{{ visit.id }}">
+              <th scope="row"><time datetime="{{ visit.at }}">{{ visit.at[:16]|replace("T", " ") }} UTC</time>{% if visit.returned %} · zurückgenommen{% endif %}</th>
+              <td><a href="{{ url_for('library.lot_financial_evidence', lot_id=visit.lot_id) }}">{{ visit.lot_name }}</a></td>
+              <td>{{ euros(visit.cost) }}</td><td>{{ euros(visit.proceeds) }}</td><td>{{ euros(visit.labor) }}</td><td>{{ euros(visit.subtotal|default(none)) }}</td>
+            </tr>
+          {% endfor %}</tbody>
+        </table>
+      </div>
+    </section>
+  {% else %}
+    {% if searched and not error %}<p>Keine sichtbaren Übergaben im gewählten Zeitraum.</p>{% endif %}
+  {% endfor %}
+  <a href="{{ url_for('library.lot_financial_compare') }}">Zurück zum Vergleich einzelner Inventarobjekte</a>
+</main>
+{% endblock %}
