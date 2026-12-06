@@ -1,0 +1,86 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% macro euros(value) -%}
+  {%- if value is not none -%}
+    {{- '−' if value.cents < 0 else '' -}}{{- (value.cents|abs) // 100 -}}{{- '.' if english else ',' -}}{{- '%02d'|format((value.cents|abs) % 100) }} €
+  {%- else -%}{{ 'Unknown' if english else 'Offen' }}{%- endif -%}
+{%- endmacro %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">{{ 'Compare recovery routes' if english else 'Verwertungswege vergleichen' }}</h1>
+  <p>{{ 'Estimate only. No bookings or settings are changed. Include only amounts that will differ with this decision.' if english else 'Nur eine Schätzung. Buchungen und Einstellungen bleiben unverändert. Erfasse nur künftige Beträge, die von dieser Entscheidung abhängen.' }}</p>
+  <p>{{ 'Blank means unknown; enter 0 when there is no cost, refund or time. Zero minutes do not need a rate.' if english else 'Leer bedeutet unbekannt. Gib 0 ein, wenn kein Betrag oder Aufwand anfällt. Bei 0 Minuten ist kein Kostensatz erforderlich.' }}</p>
+  <p><a href="{{ url_for('library.lot_labor') }}">{{ 'View confirmed project time by inventory lot' if english else 'Zugeordnete Projektzeit je Inventarobjekt ansehen' }}</a></p>
+  <p><a id="open-lot-evidence-actuals" href="{{ url_for('library.lot_financial_compare') }}">{{ 'Compare existing evidence for two inventory objects' if english else 'Vorhandene Belege zweier Inventarobjekte vergleichen' }}</a></p>
+  {% if errors %}<p role="alert" class="alert alert-danger">{{ 'Check the marked fields.' if english else 'Bitte prüfe die markierten Felder.' }}</p>{% endif %}
+  <form method="post" action="{{ url_for('library.lot_economics_estimate') }}" autocomplete="off">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="row g-3">
+      {% for key, de, en in routes %}
+        <div class="col-md-6">
+          <fieldset class="border rounded p-3">
+            <legend class="h5">{{ en if english else de }}</legend>
+            {% for field, de_label, en_label in fields %}
+              {% set name = key ~ '_' ~ field %}
+              <label class="form-label" for="{{ name }}">{{ en_label if english else de_label }}</label>
+              <input class="form-control mb-2{% if name in errors %} is-invalid{% endif %}" name="{{ name }}" id="{{ name }}"
+               maxlength="{{ 6 if field == 'minutes' else 13 }}" inputmode="{{ 'numeric' if field == 'minutes' else 'decimal' }}"
+               value="{{ values.get(name, '') }}"{% if name in errors %} aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}>
+              {% if name in errors %}
+                <p id="{{ name }}-error" class="text-danger">
+                  {% if field == 'minutes' %}{{ 'Enter whole minutes (up to six digits).' if english else 'Ganze Minuten eingeben (bis zu sechs Ziffern).' }}
+                  {% else %}{{ 'Enter a non-negative EUR amount with at most two decimals.' if english else 'Einen positiven EUR-Betrag oder 0 mit höchstens zwei Nachkommastellen eingeben.' }}{% endif %}
+                </p>
+              {% endif %}
+            {% endfor %}
+          </fieldset>
+        </div>
+      {% endfor %}
+    </div>
+    <div class="my-3">
+      <label class="form-label" for="sunk">{{ 'Shared costs already incurred (€), optional' if english else 'Bereits angefallene gemeinsame Kosten (€), optional' }}</label>
+      <input class="form-control{% if 'sunk' in errors %} is-invalid{% endif %}" id="sunk" name="sunk"
+             maxlength="13" inputmode="decimal" value="{{ values.get('sunk', '') }}"{% if 'sunk' in errors %} aria-invalid="true" aria-describedby="sunk-error"{% endif %}>
+      {% if 'sunk' in errors %}<p id="sunk-error" class="text-danger">{{ 'Enter a non-negative EUR amount with at most two decimals.' if english else 'Einen EUR-Betrag ab 0 mit höchstens zwei Nachkommastellen eingeben.' }}</p>{% endif %}
+      <p class="form-text">{{ 'Shown separately; not deducted again in either route.' if english else 'Wird separat gezeigt und bei keinem Weg erneut abgezogen.' }}</p>
+    </div>
+    <button class="btn btn-primary" type="submit">{{ 'Compare estimates' if english else 'Schätzungen vergleichen' }}</button>
+    <a class="btn btn-link" href="{{ url_for('library.lot_economics_estimate') }}">{{ 'Clear inputs' if english else 'Eingaben zurücksetzen' }}</a>
+  </form>
+  {% if result %}
+    <section class="card card-body mt-4" aria-labelledby="estimate-result">
+      <h2 class="h5" id="estimate-result">{{ 'Estimated contribution after internal labor costs' if english else 'Geschätzter Beitrag nach internem Zeitaufwand' }}</h2>
+      <dl>
+        <dt>{{ result.current_label }}</dt><dd id="estimate-current">{{ euros(result.current_contribution) }}{% if incomplete.current %}<br>{{ 'Missing:' if english else 'Fehlt:' }} {{ incomplete.current|join(', ') }}{% endif %}</dd>
+        <dt>{{ result.alternative_label }}</dt><dd id="estimate-alternative">{{ euros(result.alternative_contribution) }}{% if incomplete.alternative %}<br>{{ 'Missing:' if english else 'Fehlt:' }} {{ incomplete.alternative|join(', ') }}{% endif %}</dd>
+        <dt>{{ 'Plan B minus current route' if english else 'Plan B abzüglich bisheriger Weg' }}</dt><dd id="estimate-delta">{{ euros(result.alternative_difference) }}</dd>
+        <dt>{{ 'Already incurred, not included' if english else 'Bereits angefallen, nicht eingerechnet' }}</dt><dd id="estimate-sunk">{{ euros(result.shared_sunk_cost_excluded) }}</dd>
+      </dl>
+      {% set limit = result.current_work_limit %}
+      <div id="estimate-work-limit" data-state="{{ limit.state.value }}">
+        <h3 class="h6">{{ 'How much time is left for the current route?' if english else 'Wie viel Arbeitszeit lohnt sich noch?' }}</h3>
+        {% if limit.state.value == 'bounded' %}
+          <p>
+            {{ 'Up to and including' if english else 'Bis einschließlich' }}
+            <strong id="estimate-max-minutes">{{ limit.max_minutes }}</strong> {{ 'minutes' if english else 'Minuten' }}
+            {{ 'of remaining work, the current route is at least as favorable as Plan B.' if english else 'Restarbeit ist der bisherige Weg mindestens so wirtschaftlich wie Plan B.' }}
+            {% if limit.tied_at_limit %}{{ 'At the limit, both routes are equal.' if english else 'An dieser Grenze sind beide Wege gleichauf.' }}{% endif %}
+            {{ 'From' if english else 'Ab' }} {{ limit.max_minutes + 1 }}
+            {{ 'minutes, Plan B is more favorable.' if english else 'Minuten ist Plan B wirtschaftlich besser.' }}
+          </p>
+        {% elif limit.state.value == 'alternative-ahead' %}
+          <p>{{ 'Plan B is already more favorable before any more work on the current route.' if english else 'Plan B ist schon ohne weitere Arbeit am bisherigen Weg wirtschaftlich besser.' }}</p>
+        {% elif limit.state.value == 'time-independent' %}
+          <p>{{ 'At the entered hourly rate of zero, extra work does not change the estimate.' if english else 'Beim eingegebenen Kostensatz von 0 € pro Stunde ändert weitere Arbeit die Schätzung nicht.' }}
+            {% if limit.tied_at_limit %}{{ 'The routes tie.' if english else 'Beide Wege sind gleichauf.' }}
+            {% else %}{{ 'The current route stays ahead.' if english else 'Der bisherige Weg bleibt wirtschaftlich besser.' }}{% endif %}
+          </p>
+        {% else %}
+          <p>{{ 'Time limit unknown. Enter the expected amounts, the hourly rate for the current route and the work estimate for Plan B.' if english else 'Zeitgrenze offen. Ergänze die erwarteten Beträge, den Kostensatz des bisherigen Wegs und den geschätzten Aufwand für Plan B.' }}</p>
+        {% endif %}
+        <p class="form-text">{{ 'This is a forecast at unchanged Plan B, not a booking. Costs already incurred do not change the limit.' if english else 'Das ist eine Schätzung bei unverändertem Plan B, keine Buchung. Bereits angefallene Kosten ändern die Grenze nicht.' }}</p>
+      </div>
+    </section>
+  {% endif %}
+</main>
+{% endblock %}

@@ -25,6 +25,13 @@ from route_inventory import browser_candidate  # noqa: E402
 
 
 class BrowserPageCrawlTests(unittest.TestCase):
+    def test_android_motion_is_not_seeded_in_the_remote_docker_crawl(self):
+        self.assertEqual(
+            (False, "native-android-acceptance"),
+            browser_candidate("/datalogger/android-motion", "datalogger.android_motion"),
+        )
+        self.assertEqual((True, ""), browser_candidate("/datalogger/", "datalogger.index"))
+
     def test_disabled_contextflow_routes_are_not_browser_crawl_candidates(self):
         self.assertEqual(
             (False, "feature-disabled"),
