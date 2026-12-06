@@ -1,4 +1,6 @@
+import http.client
 import http.server
+import io
 import json
 import os
 import shutil
@@ -16,6 +18,7 @@ from unittest.mock import Mock, patch
 from app.fritz_lamp_contract import list_actuators, reported_off_countdown, switch_actuator
 from app.fritz_lamp_tls import (
     DispatchCancelled, GatewayCertificateError, GatewayError, GatewayLoginDenied, GatewaySessionRejected, LampGateway,
+    _StrictChunkedResponse,
 )
 from tests.test_fritz_lamp_contract import BULB, PATH, UID
 
@@ -24,6 +27,35 @@ SID = "abcd000000000001"
 LOGIN = "/login_sid.lua?version=2"
 CHALLENGE = "2$10000$5A1711$2000$5A1722"
 RESPONSE = "5A1722$1798a1672bca7c6463d6b245f82b53703b0f50813401b03e4045a5861e689adb"
+
+
+class TestChunkFraming(unittest.TestCase):
+    def read_response(self, body, limit):
+        class FixtureSocket:
+            def makefile(self, *_args, **_kwargs):
+                return io.BytesIO(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + body)
+
+        with _StrictChunkedResponse(FixtureSocket()) as response:
+            response.begin()
+            return response.read(limit)
+
+    def test_invalid_last_chunk_is_rejected(self):
+        for body in (b"+0\r\n\r\n", b"0x0\r\n\r\n", b"0_0\r\n\r\n", b"0 \r\n\r\n", b"0\n\r\n"):
+            with self.subTest(body=body), self.assertRaises(http.client.IncompleteRead):
+                self.read_response(body, 1)
+
+    def test_invalid_data_chunk_delimiter_is_rejected(self):
+        with self.assertRaises(http.client.IncompleteRead):
+            self.read_response(b"3\r\nabcXX0\r\n\r\n", 64)
+
+    def test_valid_chunked_responses_are_preserved(self):
+        for body, expected in (
+            (b"0\r\n\r\n", b""),
+            (b"00 \t;foo=bar\r\nX-Test: ok\r\n\r\n", b""),
+            (b"1\r\na\r\n2;foo=bar\r\nbc\r\n0\r\n\r\n", b"abc"),
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(self.read_response(body, 64), expected)
 
 
 @unittest.skipUnless(shutil.which("openssl"), "local TLS fixture requires openssl")
@@ -315,6 +347,7 @@ class TestLampTLS(unittest.TestCase):
         self.server.framing_headers["PUT"] = [("Transfer-Encoding", "chunked")]
         cases = (
             b"0\r\n", b"0\r\n\n", b"0\r\nX-Test: ok\r\n",
+            b"+0\r\n\r\n", b"0x0\r\n\r\n", b"0_0\r\n\r\n", b"0 \r\n\r\n", b"0\n\r\n",
             b"0\r\nX-Test: ok", b"0\r\n" + b"X-Test: a\r\n" * 6000 + b"\r\n",
         )
         with tempfile.TemporaryDirectory() as root:

@@ -130,6 +130,32 @@ def _has_home_write_right(root) -> bool:
 
 
 class _StrictChunkedResponse(http.client.HTTPResponse):
+    def _read_next_chunk_size(self):
+        # int(..., 16) also accepts signs, prefixes, underscores and bare LF.
+        line = self.fp.readline(_MAX_BODY + 1)
+        if len(line) > _MAX_BODY or not line.endswith(b"\r\n"):
+            raise http.client.IncompleteRead(b"")
+        size, separator, _extension = line[:-2].partition(b";")
+        if separator:
+            size = size.rstrip(b" \t")  # RFC 9112 permits BWS before an extension.
+        if not re.fullmatch(rb"[0-9A-Fa-f]+", size):
+            raise http.client.IncompleteRead(b"")
+        return int(size, 16)
+
+    def _get_chunk_left(self):
+        # The stdlib discards two bytes after each chunk without checking CRLF.
+        chunk_left = self.chunk_left
+        if not chunk_left:
+            if chunk_left is not None and self._safe_read(2) != b"\r\n":
+                raise http.client.IncompleteRead(b"")
+            chunk_left = self._read_next_chunk_size()
+            if chunk_left == 0:
+                self._read_and_discard_trailer()
+                self._close_conn()
+                chunk_left = None
+            self.chunk_left = chunk_left
+        return chunk_left
+
     def _read_and_discard_trailer(self):
         # http.client tolerates EOF and bare LF here. An incomplete final chunk
         # must not turn a sent lamp command into an accepted receipt.
