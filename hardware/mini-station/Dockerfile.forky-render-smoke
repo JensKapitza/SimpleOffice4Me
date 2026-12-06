@@ -1,0 +1,18 @@
+# Isolated rendering test. This container is not the Mini-Station SD image.
+FROM debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+RUN test "$(dpkg --print-architecture)" = arm64 \
+    && grep -Fx 'VERSION_CODENAME=trixie' /etc/os-release \
+    && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
+    && chmod 0755 /usr/sbin/policy-rc.d \
+    && apt-get update -o APT::Update::Error-Mode=any \
+    && apt-get install -y --no-install-recommends \
+        imagemagick plymouth-themes plymouth-x11 python3-pil x11-apps x11-utils xvfb \
+    && rm -rf /var/lib/apt/lists/*
+COPY boot-theme/simpleoffice-forky/ /usr/share/plymouth/themes/simpleoffice-forky/
+COPY check_forky_render.sh check_forky_assets.py /usr/local/lib/mini-station/
+RUN printf '[Daemon]\nTheme=simpleoffice-forky\nShowDelay=0\n' > /etc/plymouth/plymouthd.conf
+# The default only checks packaged assets as an unprivileged user. The
+# isolated CI renderer explicitly selects UID 0 because Plymouth requires it.
+USER 10001:10001
+HEALTHCHECK --interval=10s --timeout=5s --retries=2 CMD ["/usr/bin/python3", "-B", "/usr/local/lib/mini-station/check_forky_assets.py"]
+CMD ["/usr/bin/python3", "-B", "/usr/local/lib/mini-station/check_forky_assets.py"]

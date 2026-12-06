@@ -68,6 +68,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_start_script.py' -v
           python -m unittest discover -s tests -p 'test_android_apk_build_matrix.py' -v
           python -m unittest tests.test_finance_fints_sync_http -v
+          python -m unittest tests.test_inventory_station_setup -v
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http
           python -m unittest -v tests.test_frontend_route_contract.FrontendNavigationSmokeTests.test_all_parameterless_template_linked_get_endpoints_render
           python -m unittest -v tests.test_lot_economics tests.test_lot_economics_http tests.test_lot_labor tests.test_lot_labor_http tests.test_lot_invoice_evidence_http
@@ -155,6 +156,7 @@ jobs:
         env:
           SIMPLEOFFICE_WORK_INVENTORY_BROWSER: '1'
           SIMPLEOFFICE_PERSONNEL_BROWSER: '1'
+          SIMPLEOFFICE_STATION_SETUP_BROWSER: '1'
           SIMPLEOFFICE_HTML5_SNAPSHOT: ${{ runner.temp }}/documents-folder-picker.html
           SIMPLEOFFICE_LIBRARY_PRESENCE_BROWSER: '1'
         run: >-
@@ -165,6 +167,7 @@ jobs:
           tests.test_android_device_sources
           tests.test_capture_first_browser
           tests.test_inventory_work_hub_browser
+          tests.test_inventory_station_setup_browser
           tests.test_kids_shinobi
           tests.test_kids_shinobi_browser
           tests.test_invoice_icons_browser
