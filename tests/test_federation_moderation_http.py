@@ -13,7 +13,7 @@ from app.federation_moderation_http import bp
 from app.federation_http import bp as transfer_bp
 from app.federation_peer_auth import headers
 from app.federation_store import FederationStore
-from app.security_controls import protect_browser_mutation
+from app.security_controls import protect_browser_mutation, protect_value
 
 
 class FederationModerationHttpTests(unittest.TestCase):
@@ -208,6 +208,39 @@ class FederationModerationHttpTests(unittest.TestCase):
         self.assertEqual(200, self.client.get(path, headers=proof).status_code)
         self.assertEqual(401, self.client.get(path, headers=proof).status_code)
         self.assertEqual(401, self.client.get(path, headers={"Authorization": "Bearer shared"}).status_code)
+
+    def test_unreadable_peer_token_during_capabilities_auth_returns_401_not_500(self):
+        self.moderation.ban("bad", "abuse", actor="admin")
+        path = "/federation/v1/capabilities"
+
+        def capabilities():
+            # A fresh, structurally valid proof reaches peer_token instead of
+            # being rejected earlier by the missing-header or replay checks.
+            proof = headers("reporter", "reporter-token", "GET", path)
+            proof["Authorization"] = "Bearer shared"
+            return self.client.get(path, headers=proof)
+
+        self.assertEqual(200, capabilities().status_code)
+        original = self.store.get_peer("reporter")["token_enc"]
+        # This is real AES-GCM ciphertext under a different purpose, not
+        # malformed base64 that could raise ValueError before authentication.
+        corrupted = protect_value("reporter-token", "federation-peer:other-fixture")
+        with self.store._db() as db:
+            db.execute(
+                "UPDATE federation_peer SET token_enc=? WHERE peer_id=?",
+                (corrupted, "reporter"),
+            )
+        response = capabilities()
+        self.assertEqual(401, response.status_code)
+        self.assertNotIn(corrupted, response.get_data(as_text=True))
+        self.assertNotIn("InvalidTag", response.get_data(as_text=True))
+        self.assertEqual(corrupted, self.store.get_peer("reporter")["token_enc"])
+        with self.store._db() as db:
+            db.execute(
+                "UPDATE federation_peer SET token_enc=? WHERE peer_id=?",
+                (original, "reporter"),
+            )
+        self.assertEqual(200, capabilities().status_code)
 
 
 if __name__ == "__main__":

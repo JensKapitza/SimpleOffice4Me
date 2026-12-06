@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from cryptography.exceptions import InvalidTag
+
 from .document_store import CONTROL_DIR
 from .federation_core import bitmap_decode, bitmap_encode, normalize_sha256, sanitize_peer_id
 from .security_controls import protect_value, unprotect_value
@@ -17,6 +19,10 @@ from .security_controls import protect_value, unprotect_value
 
 class PeerBanned(ValueError):
     """A persisted moderation ban blocks transfer progress."""
+
+
+class PeerTokenUnavailable(ValueError):
+    """A stored peer token cannot be decrypted with the current app key."""
 
 
 SCHEMA_VERSION = 1
@@ -307,7 +313,12 @@ class FederationStore:
         if not peer:
             raise ValueError("Unbekannter Federation-Peer")
         encrypted = str(peer.get("token_enc") or "")
-        return unprotect_value(encrypted, f"federation-peer:{peer['peer_id']}")
+        try:
+            return unprotect_value(encrypted, f"federation-peer:{peer['peer_id']}")
+        except (InvalidTag, TypeError, UnicodeError, ValueError) as exc:
+            raise PeerTokenUnavailable(
+                "Gespeicherter Peer-Token ist nicht lesbar; SECRET_KEY prüfen oder Peer neu koppeln."
+            ) from exc
 
     def set_peer_compatibility(self, peer_id: str, result: dict[str, Any]) -> None:
         peer_id = sanitize_peer_id(peer_id)
