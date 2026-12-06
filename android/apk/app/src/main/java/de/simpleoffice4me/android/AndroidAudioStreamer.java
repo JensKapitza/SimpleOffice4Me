@@ -31,6 +31,24 @@ final class AndroidAudioStreamer {
         }
     }
 
+    static boolean hasValidTargets(String destinationsJson) {
+        try {
+            parseTargets(destinationsJson);
+            return true;
+        } catch (Exception invalid) {
+            return false;
+        }
+    }
+
+    static String senderHint(String outcome) {
+        return switch (outcome) {
+            case "ok" -> "";
+            case "invalid-target" -> "Gib zuerst die Adresse des Empfängers mit Port ein, zum Beispiel 192.168.1.50:5004.";
+            case "unsupported" -> "Dieses Gerät stellt keinen passenden Opus-Encoder bereit.";
+            default -> "Android-Audiosender konnte nicht gestartet werden.";
+        };
+    }
+
     String startSender(String destinationsJson, int bitrateKbps) {
         if (!opusEncoderAvailable()) return "unsupported";
         final List<AndroidAudioSender.Target> targets;
@@ -76,22 +94,38 @@ final class AndroidAudioStreamer {
         }
     }
 
-    String statusJson() {
+    boolean manualModeActive() {
+        synchronized (lock) {
+            return (sender != null && sender.isRunning()) || (receiver != null && receiver.isRunning());
+        }
+    }
+
+    String statusJson(boolean includeProtectedReceiver) {
         synchronized (lock) {
             try {
                 JSONObject result = new JSONObject();
                 result.put("platform", "android");
+                if (includeProtectedReceiver) {
+                    result.put("protected_receiver_armed", AndroidBroadcastReceiveService.activeLocally());
+                }
                 result.put("opus_encoder", opusEncoderAvailable());
                 result.put("last_error", currentError());
+                result.put("local_ipv4", AndroidLanNetwork.localIpv4Addresses());
                 result.put("sender", sender != null && sender.isRunning()
                         ? new JSONObject()
                                 .put("running", true)
+                                .put("ready", sender.isReady())
                                 .put("source", "Android Systemmikrofon")
                                 .put("backend", "android")
                         : JSONObject.NULL);
                 result.put("receiver", receiver != null && receiver.isRunning()
                         ? new JSONObject()
                                 .put("running", true)
+                                .put("ready", receiver.isReady())
+                                .put("receiving", receiver.isReceiving())
+                                .put("decoding", receiver.isDecoding())
+                                .put("output", receiver.hasOutput())
+                                .put("output_route", receiver.outputRoute())
                                 .put("port", receiver.port())
                                 .put("speaker_devices", new JSONArray().put("Android Systemausgabe"))
                                 .put("virtual_microphone", "")
@@ -120,7 +154,8 @@ final class AndroidAudioStreamer {
     }
 
     private static List<AndroidAudioSender.Target> parseTargets(String json) throws Exception {
-        JSONArray array = new JSONArray(json == null ? "[]" : json);
+        if (json == null || json.length() > 8192) throw new IllegalArgumentException("targets");
+        JSONArray array = new JSONArray(json);
         if (array.length() < 1 || array.length() > MAX_TARGETS) {
             throw new IllegalArgumentException("targets");
         }

@@ -190,3 +190,34 @@ Die PWA bleibt unverändert: Ihr Service Worker speichert weiterhin keine Kontak
 Personal-, Kalender- oder Dokumentdaten. Weitere fachliche Offline-Typen dürfen erst
 angebunden werden, wenn ihr eigener serverseitiger Versions-, Rechte- und
 Konfliktpfad ebenso vollständig implementiert ist.
+
+
+### Live-Audio und DHCP sind getrennte Dienste
+
+Die Mini-Services-Übersicht startet in der eingebetteten Android-App keinen
+DHCP-Server. Eine IP-Adresse erhält das Handy vom Router, beziehungsweise
+das verbundene Gerät vom Android-Hotspot. Wer DHCP bewusst mit SimpleOffice
+betreiben will, öffnet die Server-Instanz auf dem dafür vorgesehenen PC oder Pi.
+Kein zweiter DHCP-Server im selben vorhandenen Netz.
+
+**Mini Services → Live Audio-Streamer:** Zuerst auf dem Zielgerät
+**Empfänger starten** wählen. Android zeigt die eigene Adresse und den Port
+an. Diese Adresse am sendenden Gerät eintragen, dann **Sender starten** und
+bei Bedarf Mikrofonzugriff erlauben. Der native Pfad benötigt kein
+Server-FFmpeg. Der lokale Testton prüft nur die Audioausgabe, ohne Mikrofon
+oder Datenübertragung. „Empfänger wartet“ bestätigt keinen Stream;
+„RTP-Audio kommt an“ bestätigt Pakete, nicht die Hörbarkeit. RTP ist
+unverschlüsselt; nur für ein vertrauenswürdiges lokales Netz.
+Nach dem Start lässt sich die Empfängeradresse samt Port kopieren. Stehen
+mehrere lokale Adressen zur Wahl, bleibt die gewählte Adresse erhalten,
+solange sie noch verfügbar ist. Erlaubt die WebView kein direktes Kopieren,
+wird dieselbe Adresse zum manuellen Kopieren markiert. Nach Abschluss der
+Zwischenablage-Anfrage wird die aktuelle Empfängeradresse erneut geprüft.
+Bei einem Netzwechsel oder Empfängerstopp erscheint keine veraltete
+Bestätigung oder manuelle Kopierhilfe. Eine bereits vom Betriebssystem
+kopierte Adresse kann dadurch nicht zurückgerufen werden.
+
+Der Empfänger spielt einen Sender zurzeit ab. Wird der Sender neu
+gestartet, kann der Empfänger geöffnet bleiben: Nach etwa 1,25 Sekunden
+ohne neue Pakete des bisherigen Streams nimmt er einen neuen Stream an.
+Dabei werden noch gepufferte Daten des alten Streams verworfen.
