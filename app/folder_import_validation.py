@@ -135,6 +135,20 @@ def _invalid_segment(segment: str) -> bool:
     )
 
 
+def valid_stored_source_path(path: object, name: object) -> bool:
+    """Require canonical, renderable relative provenance from a saved import."""
+    if not isinstance(path, str) or not isinstance(name, str) or not path or len(path) > 4096:
+        return False
+    if "\\" in path or "\x7f" in path:
+        return False
+    segments = path.split("/")
+    if len(segments) > MAX_FOLDER_IMPORT_DEPTH + 2 or name != segments[-1]:
+        return False
+    if any(_invalid_segment(segment) or segment[-1].isspace() for segment in segments):
+        return False
+    return len(path.encode("utf-8")) <= 4096
+
+
 def validate_upload_batch(files, relative_paths, *, folder_import: bool) -> str | None:
     if folder_import and any(not isinstance(path, str) or len(path) > 4096 for path in relative_paths):
         return "Relativer Ordnerpfad ist ungültig oder zu lang."

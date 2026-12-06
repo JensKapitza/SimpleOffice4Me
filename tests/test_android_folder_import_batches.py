@@ -9,8 +9,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app import app
-from app.db import ensure_auth_database
+from app.db import ensure_auth_database, get_db
 from app.document_store import DocumentStore
+from app.password_security import hash_password
 from app.v3_inbox import InboxStore
 
 
@@ -249,6 +250,63 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
         self.assertEqual(200, self.upload("2" * 32, paths, contents=payloads).status_code)
         for document_id, origin in occurrences.items():
             self.assertEqual(origin, store.get_document(document_id)["attributes"]["folder_import_origin"])
+
+    def test_flat_import_provenance_distinguishes_epoch_unknown_and_replay(self):
+        token = "7" * 32
+        paths = ["epoch & sample.txt", "unknown.txt"]
+        self.assertEqual(200, self.upload(token, paths, source_modified_ms=[0, None]).status_code)
+        store = DocumentStore(self.root)
+        store.initialize()
+        snapshot = {}
+        for path in paths:
+            metadata = store.get_document(next(self.root.rglob(path)))
+            origin = metadata["attributes"]["folder_import_origin"]
+            url = f"/documents/{metadata['document_id']}"
+            response = self.client.get(url)
+            self.assertEqual(200, response.status_code)
+            self.assertEqual("private, no-store", response.headers["Cache-Control"])
+            html = response.get_data(as_text=True)
+            card = html.split(" data-import-provenance>", 1)[1].split("</details>", 1)[0]
+            self.assertIn(path.replace("&", "&amp;"), card)
+            self.assertNotIn("Ursprungsordner:", html)
+            self.assertNotIn(token, card)
+            if path == paths[0]:
+                self.assertIn('datetime="1970-01-01T00:00:00.000+00:00"', card)
+            else:
+                self.assertRegex(card, r"data-import-modified>(Unbekannt|Unknown)</dd>")
+            self.assertIn("data-import-time><time", card)
+            snapshot[url] = card
+            self.assertEqual(origin, store.get_document(metadata["document_id"])["attributes"]["folder_import_origin"])
+
+        self.assertEqual(200, self.upload(token, paths, source_modified_ms=[0, None]).status_code)
+        for url, card in snapshot.items():
+            html = self.client.get(url).get_data(as_text=True)
+            self.assertEqual(card, html.split(" data-import-provenance>", 1)[1].split("</details>", 1)[0])
+
+    def test_private_document_import_provenance_stays_behind_document_access(self):
+        path = "private-provenance-fixture.txt"
+        self.assertEqual(200, self.upload("8" * 32, [path], source_modified_ms=[0]).status_code)
+        store = DocumentStore(self.root)
+        store.initialize()
+        document_id = store.get_document(next(self.root.rglob(path)))["document_id"]
+        url = f"/documents/{document_id}"
+        store.update_metadata(document_id, attributes={"chat_attachment": {
+            "visibility": "chat", "allowed_local_users": ["android-batch-tester"],
+        }}, author="android-batch-tester")
+        self.assertIn(b"data-import-provenance", self.client.get(url).data)
+        credentials = {"username": "different-reader", "password": "test-password-long"}
+        other = app.test_client()
+        self.assertNotEqual(200, other.get(url).status_code)
+        with app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO user(username,password,is_admin) VALUES (?,?,0)",
+                       (credentials["username"], hash_password(credentials["password"])))
+            db.commit()
+        self.assertIn(other.post("/auth/login", data=credentials).status_code, {302, 303})
+        denied = other.get(url)
+        self.assertEqual(404, denied.status_code)
+        self.assertNotIn(path.encode(), denied.data)
+        self.assertNotIn(b"data-import-provenance", denied.data)
 
     def test_source_modification_times_are_aligned_and_not_overwritten_on_retry(self):
         token = "6" * 32
