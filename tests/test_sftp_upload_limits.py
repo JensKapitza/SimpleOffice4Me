@@ -23,7 +23,7 @@ class SftpUploadLimitTests(unittest.TestCase):
         handle = self.handle()
         self.assertEqual(_fixture.paramiko.SFTP_OK, handle.write(0, b'abc'))
         self.assertEqual(_fixture.paramiko.SFTP_OK, handle.write(7, b'z'))
-        self.assertEqual(_fixture.paramiko.SFTP_OK, handle.close())
+        self.assertEqual(_fixture.paramiko.SFTP_OK, handle.commit())
         self.assertEqual(b'abc\0\0\0\0z', (self.root / 'shared/notes.txt').read_bytes())
 
     def test_oversized_chunk_aborts_entire_upload_and_rejects_later_writes(self):
@@ -33,7 +33,7 @@ class SftpUploadLimitTests(unittest.TestCase):
         self.assertEqual(b'abc', handle.buffer.getvalue())
         self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.write(0, b'valid'))
         with patch.object(self.vfs, 'write_bytes') as commit:
-            self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.close())
+            self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.commit())
         commit.assert_not_called()
         self.assertTrue(handle.buffer.closed)
         self.assertEqual(b'one', (self.root / 'shared/notes.txt').read_bytes())
@@ -47,7 +47,7 @@ class SftpUploadLimitTests(unittest.TestCase):
                     self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.write(offset, data))
                     buffer.seek.assert_not_called()
                     buffer.write.assert_not_called()
-                    self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.close())
+                    self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.commit())
                 self.assertFalse((self.root / 'shared/new.txt').exists())
 
     def test_buffer_io_failure_cannot_commit_partial_content(self):
@@ -55,14 +55,14 @@ class SftpUploadLimitTests(unittest.TestCase):
         with patch.object(handle, 'buffer', wraps=handle.buffer) as buffer:
             buffer.write.side_effect = OSError('buffer write failed')
             self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.write(0, b'abc'))
-            self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.close())
+            self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.commit())
         self.assertEqual(b'one', (self.root / 'shared/notes.txt').read_bytes())
 
     def test_limit_is_fixed_for_lifetime_of_open_handle(self):
         handle = self.handle()
         with patch.dict(os.environ, {'SIMPLEOFFICE_SFTP_MAX_BYTES': '100'}):
             self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.write(0, b'123456789'))
-            self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.close())
+            self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.commit())
         self.assertEqual(b'one', (self.root / 'shared/notes.txt').read_bytes())
 
     def test_real_transport_rejects_oversized_offset_and_preserves_original(self):

@@ -24,7 +24,7 @@ class DeletedUploadTests(unittest.TestCase):
                 handle = sftp_server._BufferedWriteHandle(self.vfs, 'sftp:editor', path, flags)
                 self.assertEqual(_fixture.paramiko.SFTP_OK, handle.write(0, b'stale'))
                 self.vfs.remove('sftp:editor', path)
-                self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.close())
+                self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.commit())
                 self.assertTrue(handle.buffer.closed)
                 self.assertFalse((self.root / 'shared/upload.txt').exists())
 

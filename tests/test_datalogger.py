@@ -433,6 +433,27 @@ class DataLoggerWebTest(unittest.TestCase):
         self.assertEqual(204, streamed.status_code)
         self.assertEqual([12.5], [sample["value"] for sample in store.samples(channel)])
 
+    def test_bundled_android_read_only_assets_do_not_rotate_motion_auth(self):
+        motion_url = "/datalogger/android-motion"
+        static_url = "/static/js/android_datalogger_motion.js"
+        self.owner.get(motion_url)  # Keep a real initialized session.
+        with self.owner.session_transaction() as browser_session:
+            browser_session.permanent = True
+        for platform in ("0", "1"):
+            with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": platform}):
+                urls = (static_url, "/service-worker.js")
+                if platform == "1":
+                    urls += (motion_url,)
+                for url in urls:
+                    for method in ("GET", "HEAD"):
+                        with self.subTest(platform=platform, url=url, method=method):
+                            result = self.owner.open(url, method=method)
+                            self.assertEqual(200, result.status_code)
+                            self.assertEqual([], result.headers.getlist("Set-Cookie"))
+                            result.close()
+        with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "0"}):
+            self.assertTrue(self.owner.get(motion_url).headers.getlist("Set-Cookie"))
+
     def test_android_motion_save_uses_existing_csrf_and_current_unit(self):
         store = DataLoggerStore(app.config["DOCUMENT_ROOT"])
         motion = store.create_channel("Drehung", "owner", unit="rad/s", editors=["reader"])
@@ -451,6 +472,12 @@ class DataLoggerWebTest(unittest.TestCase):
         checked = self.reader.post(preflight, headers=auth)
         self.assertEqual(204, checked.status_code)
         self.assertFalse(checked.headers.getlist("Set-Cookie"), "Read-only preflight must not refresh the session")
+        # A preflight recheck may use a freshly signed cookie, but the page
+        # token must still belong to that same browser session.
+        self.assertEqual(403, self.owner.post(preflight, headers=auth).status_code)
+        with self.reader.session_transaction() as refreshed_session:
+            refreshed_session["motion_test_fixture_refresh"] = "newly signed"
+        self.assertEqual(204, self.reader.post(preflight, headers=auth).status_code)
         self.assertEqual([], store.samples(motion))
         store.update_channel(motion, "owner", unit="m/s²", editors=["reader"])
         self.assertEqual(422, self.reader.post(url, data={**body, "_csrf_token": token}).status_code)

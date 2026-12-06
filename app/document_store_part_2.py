@@ -590,7 +590,7 @@ class _DocumentStorePart2:
                 db.execute(
                     """UPDATE scan_file SET sha256 = ?, size = ?, modified_ns = ?,
                        device = ?, inode = ?, last_seen_at = ? WHERE relative_path = ?""",
-                    (new_sha256, stat.st_size, stat.st_mtime_ns, stat.st_dev, stat.st_ino, now, self.relative(path)),
+                    (new_sha256, stat.st_size, stat.st_mtime_ns, _scan_identity_key(stat.st_dev), _scan_identity_key(stat.st_ino), now, self.relative(path)),
                 )
             relative_path = self.relative(path)
             old_fingerprint_path = self.fingerprints / f"{current_sha256}.json"
