@@ -112,6 +112,9 @@ else
   if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED:-}" == true ]]; then
     extra+=(-e audio_protected yes)
   fi
+  if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_SAF:-}" == true ]]; then
+    extra+=(-e saf yes)
+  fi
 fi
 instrumentation_status=0
 result="$(timeout "$instrumentation_timeout" "$adb_bin" -s "$serial" shell am instrument -w -r -e disposable yes "${extra[@]}" \
@@ -167,4 +170,8 @@ if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP:-}" == true ]]; then
 fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED:-}" == true ]]; then
   require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_audio_protected_policy_pcm=pass'
+fi
+
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_SAF:-}" == true ]]; then
+  require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_folder_saf_timestamps=pass'
 fi
