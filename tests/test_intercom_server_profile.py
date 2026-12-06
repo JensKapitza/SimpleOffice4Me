@@ -585,10 +585,20 @@ launcher.main()
 
 @unittest.skipUnless(LINUX_RECEIVER, "unprivileged Linux only")
 class PrivateDisplayTest(unittest.TestCase):
+    # Public mock data, used only by the loopback subprocess in these tests.
+    DISPLAY_FIXTURE_VALUE = "public-intercom-test-fixture-not-a-production-credential"
+
+    @classmethod
+    def _display_fixture_file(cls, root):
+        # Create it privately from the start; never write a production credential here.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", dir=root, prefix="display-key-",
+                                         delete=False) as fixture:
+            fixture.write(cls.DISPLAY_FIXTURE_VALUE)
+            return Path(fixture.name)
+
     def test_paired_door_image_reaches_only_authenticated_floor_display(self):
         from base64 import b64encode
         from io import BytesIO
-        import secrets
 
         from PIL import Image
 
@@ -606,10 +616,9 @@ class PrivateDisplayTest(unittest.TestCase):
             endpoint, config, rooms = floor_fixture(root, address, floor_port)
             with config.open("a", encoding="utf-8") as settings:
                 settings.write(f"snapshot-port = {img_port}\n")
-            view_key = root / "display-key"
-            secret = secrets.token_urlsafe(32)
-            view_key.write_text(secret, encoding="ascii")
-            view_key.chmod(0o600)
+            display_fixture = self.DISPLAY_FIXTURE_VALUE
+            view_key = self._display_fixture_file(root)
+            self.assertEqual(0o600, view_key.stat().st_mode & 0o777)
             http.close()
             ring.close()
             media.close()
@@ -635,7 +644,7 @@ class PrivateDisplayTest(unittest.TestCase):
                     self.assertNotIn(b"/etage/bild", get("/")[2])
                     self.assertEqual(401, get("/etage/bild")[0])
                     self.assertEqual(401, get("/etage/bild", "another-floor")[0])
-                    self.assertEqual(204, get("/etage/bild", secret)[0])
+                    self.assertEqual(204, get("/etage/bild", display_fixture)[0])
                     client = endpoint.context("door", False)
                     client.check_hostname = True
 
@@ -652,22 +661,22 @@ class PrivateDisplayTest(unittest.TestCase):
                     self.assertTrue(send_snapshot((address, img_port), client, "floor",
                                                   fingerprint(endpoint.pairs["floor"][0]), event, jpeg.getvalue()))
                     self.assertEqual(401, get("/etage/bild")[0])
-                    self.assertEqual(404, get("/etage/bild", secret, **{"Sec-Fetch-Site": "cross-site"})[0])
-                    status, headers, body = get("/etage/bild", secret)
+                    self.assertEqual(404, get("/etage/bild", display_fixture, **{"Sec-Fetch-Site": "cross-site"})[0])
+                    status, headers, body = get("/etage/bild", display_fixture)
                     self.assertEqual((200, "no-store", "image/jpeg"),
                                      (status, headers["Cache-Control"], headers["Content-Type"]))
                     self.assertTrue(0 < int(headers["X-Intercom-View-Millis"]) <= 2000)
                     with Image.open(BytesIO(body)) as frame:
                         frame.load()
                         self.assertEqual((160, 120), frame.size)
-                    self.assertNotIn(secret.encode(), get("/etage", secret)[2])
+                    self.assertNotIn(display_fixture.encode(), get("/etage", display_fixture)[2])
 
                     chromium = os.environ.get("SO4ME_INTERCOM_TEST_CHROMIUM")
                     if chromium:
                         from playwright.sync_api import expect, sync_playwright
                         with sync_playwright() as pw:
                             browser = pw.chromium.launch(executable_path=None if chromium == "playwright" else chromium)
-                            context = browser.new_context(http_credentials={"username": "etage", "password": secret})
+                            context = browser.new_context(http_credentials={"username": "etage", "password": display_fixture})
                             page = context.new_page()
                             try:
                                 page.goto(f"http://{address}:{port}/etage", timeout=7000)
@@ -684,7 +693,7 @@ class PrivateDisplayTest(unittest.TestCase):
                                 browser.close()
                     else:
                         press(2)
-                    self.assertEqual(204, get("/etage/bild", secret)[0])
+                    self.assertEqual(204, get("/etage/bild", display_fixture)[0])
                     self.assertTrue(all(path.name.startswith("ring-ledger.sqlite3") for path in rooms.iterdir()))
                 finally:
                     if process.poll() is None:
@@ -693,7 +702,6 @@ class PrivateDisplayTest(unittest.TestCase):
                 self.assertEqual(0, process.returncode, errors.decode())
 
     def test_insecure_display_key_never_blocks_a_cold_ring(self):
-        import secrets
 
         with tempfile.TemporaryDirectory() as work, socket.socket() as http, socket.socket() as ring:
             root = Path(work)
@@ -702,8 +710,7 @@ class PrivateDisplayTest(unittest.TestCase):
             address, port = http.getsockname()
             floor_port = ring.getsockname()[1]
             endpoint, config, _ = floor_fixture(root, address, floor_port)
-            key = root / "display-key"
-            key.write_text(secrets.token_urlsafe(32), encoding="ascii")
+            key = self._display_fixture_file(root)
             key.chmod(0o644)
             http.close()
             ring.close()
