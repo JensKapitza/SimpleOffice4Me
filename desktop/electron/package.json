@@ -30,6 +30,7 @@
     "asar": true,
     "files": [
       "main.js",
+      "backend_shutdown.js",
       "lan_proxy.js",
       "preload.js",
       "reveal.js",

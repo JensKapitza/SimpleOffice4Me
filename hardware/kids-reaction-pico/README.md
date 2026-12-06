@@ -190,4 +190,22 @@ dem HTTP-Senden. Der Prüflauf mit der gleichen Mbed-TLS-Bindung im Unix-Port
 war erfolgreich; RP2-Firmware, Funk und GPIO wurden noch nicht physisch
 geprüft. Andernfalls USB/UART verwenden; den TLS-Schutz nicht abschalten.
 
+Für den Offline-Vorabcheck zuerst nur `pico_fixed_https.py` auf das bewusst
+gewählte Testgerät kopieren, noch kein WLAN-Profil und keinen neuen Bootcode.
+Dann `mpremote connect <USB-Port> run tls_preflight.py` ausführen. Die Ausgabe
+`direct_https_context: True` bestätigt nur, dass die lokale Firmwarekennung
+und der TLS-Kontext passen. Es werden weder WLAN- noch Zielprofildaten gelesen,
+keine Verbindung geöffnet und keine GPIOs geschaltet.
+
+Stichprobe der offiziellen Downloads vom 6. Dezember 2026 (SHA-256 selbst
+berechnet, nicht als Herausgebersignatur zu verstehen):
+
+| Abbild | Beobachtete Kennung | SHA-256 |
+| --- | --- | --- |
+| [Pico W, v1.29.0](https://micropython.org/resources/firmware/RPI_PICO_W-20260824-v1.29.0.uf2) | `RPI_PICO_W`, RP2040 | `f918c0a082c6daf53e27998b7f990ba5f065db2e298b21a34024532a20786794` |
+| [Pico 2 W Arm, v1.29.0](https://micropython.org/resources/firmware/RPI_PICO2_W-20260824-v1.29.0.uf2) | `RPI_PICO2_W`, RP2350 Arm | `c49c7ed93eb7eeaaa78436b17bd4329e5d4ccbaebc1e79503ad75e0a29c4530e` |
+
+Das separate Pico-2-W-RISC-V-Abbild meldet `RPI_PICO2_W-RISCV` und wird in
+diesem Schritt bewusst nicht zugelassen.
+
 Nach Start ist die Sendefunktion gesperrt. RTC vor Verwendung richtig einstellen; nach Stromverlust erneut prüfen. Taste 1 lang halten schaltet die Freigabe für eine konfigurierte Aktion höchstens 30 Sekunden aktiv. Verbindungsverlust, Ablauf, eine bestätigte Taste oder zwei gleichzeitige belegte Tasten beenden die Freigabe. LED: ein kurzes Signal für Freigabe/Sperren, zwei für vom Server bestätigte Annahme, drei für Abbruch oder unklaren Ausgang. Keine Aktion wird automatisch wiederholt. Die Tests verwenden CPython und den MicroPython-Unix-Port mit lokalen TLS-Servern; GPIO, WLAN, RTC, Zertifikat-/Socket-Verhalten und LED am physischen Pico sind noch nicht abgenommen.

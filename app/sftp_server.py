@@ -268,11 +268,14 @@ if paramiko is not None:
                 release = self._reserve_buffer(reserved_bytes)
                 entries = self.vfs.entries(self.actor, path, max_entries=max_entries)
                 attributes = [self._attributes(self.vfs.resolve(item.path)) for item in entries]
-                return _FolderListing(attributes, release)
-            except (OSError, ValueError) as exc:
+                listing = _FolderListing(attributes, release)
+                release = None  # Ownership transferred to the open directory handle.
+                return listing
+            except (OSError, RuntimeError, ValueError) as exc:
+                return _sftp_status(exc)
+            finally:
                 if release is not None:
                     release()
-                return _sftp_status(exc)
 
         def stat(self, path):
             try:
@@ -295,12 +298,14 @@ if paramiko is not None:
                     )
                     release = self._reserve_buffer(self.max_bytes or 0)
                     try:
-                        return _BufferedWriteHandle(
+                        handle = _BufferedWriteHandle(
                             self.vfs, self.actor, path, flags, self.app, self.max_bytes, on_close=release,
                         )
-                    except (OSError, RuntimeError, ValueError):
-                        release()
-                        raise
+                        release = None
+                        return handle
+                    finally:
+                        if release is not None:
+                            release()
                 except (OSError, RuntimeError, ValueError) as exc:
                     return _sftp_status(exc)
             try:
@@ -314,10 +319,12 @@ if paramiko is not None:
                 release = self._reserve_buffer(reserved_bytes)
                 try:
                     content = _read_document(self.vfs, self.actor, path, reserved_bytes)
-                    return _BufferedReadHandle(flags, content, on_close=release)
-                except (OSError, RuntimeError, ValueError):
-                    release()
-                    raise
+                    handle = _BufferedReadHandle(flags, content, on_close=release)
+                    release = None
+                    return handle
+                finally:
+                    if release is not None:
+                        release()
             except (OSError, RuntimeError, ValueError) as exc:
                 return _sftp_status(exc)
 

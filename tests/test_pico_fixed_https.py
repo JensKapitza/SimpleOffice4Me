@@ -18,6 +18,7 @@ try:
     from network_boot import main as start_network_shortcuts
     from network_shortcuts import NetworkShortcuts
     from pico_fixed_https import Target, perform, tls_client_context
+    from tls_preflight import report as preflight_report
 finally:
     sys.path.pop(0)
 
@@ -63,6 +64,17 @@ class FixedHttpsBootTests(unittest.TestCase):
         context.get_ciphers.return_value = suites[:1]
         self.assertIsNone(tls_client_context(normal, runtime=runtime(), native_tls=native))
         normal.create_default_context.assert_not_called()
+
+    def test_preflight_never_labels_desktop_as_ready_or_reads_profile(self):
+        for platform, board in (("linux", "standard"), ("rp2", "RPI_PICO2_W-RISCV")):
+            runtime = SimpleNamespace(platform=platform, implementation=SimpleNamespace(
+                _build=board, version=(1, 29, 0, ""), name="micropython"))
+            native = SimpleNamespace(__name__="tls", MBEDTLS_VERSION="Mbed TLS 3.6.6", SSLContext=Mock())
+            with patch.dict(sys.modules, network=None, machine=None, network_profile=None):
+                details = preflight_report(runtime, ssl, native)
+            self.assertEqual(board, details["board"])
+            self.assertFalse(details["direct_https_context"])
+            native.SSLContext.assert_not_called()
 
     def test_runtime_must_retain_configured_policy(self):
         class ReadonlyContext:

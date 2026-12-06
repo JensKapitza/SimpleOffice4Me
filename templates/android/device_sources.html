@@ -5,7 +5,7 @@
 <main id="main-content" class="container py-3">
 <div{% if sources %} id="android-device-sources"{% endif %}>
   <h1>{{ 'Device sources' if g.language == 'en' else 'Gerätequellen' }}</h1>
-  <p>{{ 'View a small preview from the Android system calendar or contacts. Each source is authorized separately. Nothing is imported, saved, or shared.' if g.language == 'en' else 'Sieh eine kleine Vorschau aus dem Android-Systemkalender oder den Systemkontakten. Jede Quelle wird einzeln freigegeben. Es wird nichts importiert, gespeichert oder geteilt.' }}</p>
+  <p>{{ 'View a small preview from the Android system calendar or contacts. Each source is authorized separately. Viewing alone never saves anything.' if g.language == 'en' else 'Sieh eine kleine Vorschau aus dem Android-Systemkalender oder den Systemkontakten. Jede Quelle wird einzeln freigegeben. Beim Ansehen wird nichts gespeichert.' }}</p>
   {% if sources %}
   <div class="d-flex gap-2 flex-wrap">
   {% for source in sources %}
@@ -14,6 +14,16 @@
       {% else %}{{ 'Kalender ansehen' if source == 'calendar' else 'Kontakte ansehen' }}{% endif %}
     </button>
   {% endfor %}
+  {% if 'contacts' in sources %}
+    <button type="button" class="btn btn-outline-primary" data-device-source="contacts-import" disabled>
+      {{ 'Import from Android contacts' if g.language == 'en' else 'Aus Android-Kontakten importieren' }}
+    </button>
+  {% endif %}
+  {% if 'calendar' in sources %}
+    <button type="button" class="btn btn-outline-primary" data-device-source="calendar-import" disabled>
+      {{ 'Import from Android calendar' if g.language == 'en' else 'Aus Android-Kalender importieren' }}
+    </button>
+  {% endif %}
   </div>
   <p class="mt-3" data-device-source-status role="status"
     data-english="{{ '1' if g.language == 'en' else '0' }}">{{ 'The native Android app is required.' if g.language == 'en' else 'Dafür ist die native Android-App erforderlich.' }}</p>
@@ -23,7 +33,7 @@
   {% if sources %}
   <section class="card my-3 p-3" aria-labelledby="managed-sync-title">
     <h2 class="h5" id="managed-sync-title">{{ 'Copy to Android' if g.language == 'en' else 'Mit Android abgleichen' }}</h2>
-    <p>{{ 'SimpleOffice copies selected data into its own account on this device. No second app is needed. Android changes are not written back.' if g.language == 'en' else 'SimpleOffice übernimmt ausgewählte Daten ins eigene Konto auf diesem Gerät. Keine Zusatz-App erforderlich. Änderungen aus Android werden nicht zurückgeschrieben.' }}</p>
+    <p>{{ 'SimpleOffice copies selected data into its own account on this device. No second app is needed. To copy new Android contacts or appointments, use the separate imports above. Imported entries are not copied back to Android, avoiding duplicates. Changes to existing entries are not synchronized in both directions.' if g.language == 'en' else 'SimpleOffice übernimmt ausgewählte Daten ins eigene Konto auf diesem Gerät. Keine Zusatz-App erforderlich. Für neue Kontakte oder Termine aus Android nutze die separaten Importe oben. Importierte Einträge werden nicht erneut nach Android kopiert. Bestehende Einträge werden noch nicht in beide Richtungen abgeglichen.' }}</p>
     <p class="mb-2 small" data-managed-sync-status role="status" aria-live="polite" aria-atomic="true">{{ 'No transfer started.' if g.language == 'en' else 'Noch kein Abgleich gestartet.' }}</p>
     {% if 'contacts' in sources %}
     <button type="button" class="btn btn-outline-primary" data-managed-source="contacts" disabled>{{ 'Preview contacts for sync' if g.language == 'en' else 'Kontaktabgleich prüfen' }}</button>

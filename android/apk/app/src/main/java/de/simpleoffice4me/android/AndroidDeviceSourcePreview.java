@@ -36,7 +36,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
-/** Per-source Android permission and native-only display. No data goes to Flask or WebView. */
+/** Per-source Android permission, native preview and explicitly confirmed calendar import. */
 final class AndroidDeviceSourcePreview {
     static final String PAGE = "http://127.0.0.1:8765/android/device-sources/";
     static final int PERMISSION_REQUEST = 707;
@@ -65,12 +65,17 @@ final class AndroidDeviceSourcePreview {
             return null;
         }
 
+        String writePermission() {
+            return this == CONTACTS ? Manifest.permission.WRITE_CONTACTS : Manifest.permission.WRITE_CALENDAR;
+        }
+
         String title(boolean en) {
             return en ? english : german;
         }
     }
 
-    private record Request(Source source, String csrf, String userAgent, String cookie, boolean en) {}
+    private record Request(Source source, String csrf, String userAgent, String cookie, boolean en,
+                           boolean importing) {}
     private record Preview(List<String> lines, boolean limited) {}
 
     private final Activity activity;
@@ -79,9 +84,12 @@ final class AndroidDeviceSourcePreview {
     private final ExecutorService worker =
             new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1));
     private final SharedPreferences permissions;
+    private final AndroidDeviceImportFlow importFlow;
     private Request active;
     private Request permissionPending;
     private Request resumeAfterPermission;
+    private Request writePermissionPending;
+    private Request resumeAfterWritePermission;
     private AlertDialog dialog;
     private CancellationSignal query;
     private boolean resumed;
@@ -91,6 +99,7 @@ final class AndroidDeviceSourcePreview {
         this.activity = activity;
         this.currentPage = currentPage;
         permissions = activity.getSharedPreferences("device-source-permissions", Context.MODE_PRIVATE);
+        importFlow = new AndroidDeviceImportFlow(activity, permissions);
     }
 
     static boolean isPage(String url) {
@@ -101,15 +110,16 @@ final class AndroidDeviceSourcePreview {
         return value != null && value.matches("[A-Za-z0-9_-]{32,256}");
     }
 
-    void open(Source source, String csrf, String userAgent, boolean en) {
-        if (!isActivePage() || active != null || permissionPending != null || dialog != null) return;
+    void open(Source source, String csrf, String userAgent, boolean en, boolean importing) {
+        if (!isActivePage() || active != null || permissionPending != null || writePermissionPending != null
+                || dialog != null) return;
         String cookie = CookieManager.getInstance().getCookie(PAGE);
         if (cookie == null || cookie.isEmpty()) {
             show(source, message(en, "Sign in again to view device sources.",
                     "Melde dich erneut an, um Gerätequellen anzusehen."), en, false, null);
             return;
         }
-        authorizeAndRead(new Request(source, csrf, userAgent, cookie, en), true);
+        authorizeAndRead(new Request(source, csrf, userAgent, cookie, en, importing), true);
     }
 
     private void authorizeAndRead(Request request, boolean allowPermissionPrompt) {
@@ -123,7 +133,8 @@ final class AndroidDeviceSourcePreview {
                             "Sitzung oder Funktionsberechtigung ist nicht mehr gültig."), false);
                 } else if (granted(request.source)) {
                     permissions.edit().putBoolean(request.source.key + "_granted", true).apply();
-                    load(request);
+                    if (request.importing) openImport(request);
+                    else load(request);
                 } else if (allowPermissionPrompt) {
                     ask(request);
                 } else {
@@ -131,6 +142,40 @@ final class AndroidDeviceSourcePreview {
                 }
             });
         });
+    }
+
+    private void openImport(Request request) {
+        importFlow.open(new AndroidDeviceImportFlow.Session(request.source, request.cookie, request.csrf,
+                request.userAgent, request.en, () -> isCurrent(request) && granted(request.source),
+                () -> { if (active == request) active = null; }, () -> requestSourceWrite(request)));
+    }
+
+    private void requestSourceWrite(Request request) {
+        if (!request.importing || !isCurrent(request) || writePermissionPending != null) return;
+        writePermissionPending = request;
+        importFlow.closeFlow();
+        try {
+            activity.requestPermissions(new String[]{request.source.writePermission()}, PERMISSION_REQUEST);
+        } catch (IllegalStateException | SecurityException unavailable) {
+            writePermissionPending = null;
+            finish(request, message(request.en, "Android write permission is unavailable.",
+                    "Android-Schreibzugriff ist nicht verfügbar."), true);
+        }
+    }
+
+    private void consumeWritePermission() {
+        Request request = resumeAfterWritePermission;
+        resumeAfterWritePermission = null;
+        if (request == null || !isActivePage()
+                || !request.cookie.equals(CookieManager.getInstance().getCookie(PAGE))) return;
+        if (activity.checkSelfPermission(request.source.writePermission()) != PackageManager.PERMISSION_GRANTED) {
+            finish(request, message(request.en, "Android write access was not granted.",
+                    "Android-Schreibzugriff wurde nicht erteilt."), true);
+            return;
+        }
+        // Never retain an approved change across the OS permission dialog.
+        // Re-authorize and let the user select and confirm it from a fresh preview.
+        authorizeAndRead(request, false);
     }
 
     private static boolean authorized(Request request) {
@@ -167,6 +212,9 @@ final class AndroidDeviceSourcePreview {
                 ? message(request.en, "Android access was revoked.", "Der Android-Zugriff wurde widerrufen.")
                 : askedBefore
                 ? message(request.en, "Android access has not been granted.", "Der Android-Zugriff wurde nicht erteilt.")
+                : request.importing
+                ? message(request.en, "Allow access to read this source. Nothing is copied until you confirm the import.",
+                        "Erlaube lesenden Zugriff. Erst nach deiner Bestätigung werden Einträge übernommen.")
                 : message(request.en, "Allow read-only access to view this source. Nothing is uploaded.",
                         "Erlaube lesenden Zugriff, um diese Quelle anzusehen. Es wird nichts hochgeladen.");
         show(request.source, prompt, request.en, askedBefore, canPrompt ? () -> askSystem(request) : null);
@@ -186,6 +234,12 @@ final class AndroidDeviceSourcePreview {
     }
 
     void onPermissionResult() {
+        if (writePermissionPending != null) {
+            resumeAfterWritePermission = writePermissionPending;
+            writePermissionPending = null;
+            if (resumed) consumeWritePermission();
+            return;
+        }
         Request request = permissionPending;
         permissionPending = null;
         if (request == null || closed) return;
@@ -381,6 +435,8 @@ final class AndroidDeviceSourcePreview {
     void onPageChanged() {
         permissionPending = null;
         resumeAfterPermission = null;
+        writePermissionPending = null;
+        resumeAfterWritePermission = null;
         clearView();
     }
 
@@ -392,17 +448,20 @@ final class AndroidDeviceSourcePreview {
     void onResume() {
         resumed = true;
         consumePermissionResult();
+        consumeWritePermission();
     }
 
     private void clearView() {
         active = null;
         cancelQuery();
+        importFlow.closeFlow();
         if (dialog != null) dialog.dismiss();
     }
 
     void close() {
         closed = true;
         onPageChanged();
+        importFlow.shutdown();
         worker.shutdownNow();
     }
 }

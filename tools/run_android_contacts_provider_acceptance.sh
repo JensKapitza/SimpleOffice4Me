@@ -99,7 +99,10 @@ extra=()
 instrumentation_timeout=120
 if [[ "$sftp_acceptance" == 1 ]]; then
   extra=(-e sftp yes)
-  instrumentation_timeout=240
+  # Cold ARM64 translation can spend nearly two minutes opening the
+  # ordinary APK, before the independent lifecycle and transfer checks.
+  # Keep a process deadline; do not retry an incomplete instrumentation run.
+  instrumentation_timeout=360
   adb_for_test shell input keyevent KEYCODE_WAKEUP
   adb_for_test shell wm dismiss-keyguard
 else
@@ -119,6 +122,9 @@ if [[ "$sftp_acceptance" == 1 ]]; then
       grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_sftp_apk=pass' <<<"$result" &&
       grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"; then
     exit 0
+  fi
+  if [[ "$instrumentation_status" == 124 ]]; then
+    printf 'SFTP acceptance instrumentation exceeded the %ss deadline.\n' "$instrumentation_timeout" >&2
   fi
   # The AVD is fresh and uses only synthetic data. Report test milestones and
   # the crash buffer, not the general application/HTTP log or emulator state.
@@ -151,6 +157,10 @@ require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=pa
 require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=pass'
 require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_provider=pass'
 require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_photo_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_import_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_local_additions=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_import_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_import_protocol=pass'
 require_acceptance 'INSTRUMENTATION_CODE: -1'
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP:-}" == true ]]; then
   require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_audio_rtp_restart=pass'
