@@ -258,6 +258,7 @@ Aktualisierte Nutzervorgabe vom 11.11.2026: Die Anwendung muss lokale Modelle un
 - Lade-, Fehler-, Leer- und Erfolgszustand berücksichtigen.
 - Aktionen mit Datenverlust oder kritischer Wirkung klar kennzeichnen bzw. bestätigen lassen.
 - Keine versteckten Nebenwirkungen bei normalen UI-Aktionen.
+- Jeder PR mit UI-Änderungen enthält eine Vorher-/Nachher-Skizze in der PR-Beschreibung. Ein einfacher ASCII-Entwurf reicht, wenn keine Screenshots verfügbar sind; er benennt die betroffenen Bereiche und deren neue Position bzw. Darstellung.
 
 ### Vorher/Nachher im Pull Request
 
