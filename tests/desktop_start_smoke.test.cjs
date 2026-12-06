@@ -1,7 +1,7 @@
 'use strict';
 
 const test = require('node:test');
-const {stopWindowsBackend} = require('../desktop/electron/backend_shutdown');
+const {stopWindowsBackend, createBackendQuitHandler} = require('../desktop/electron/backend_shutdown');
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
 const fs = require('node:fs');
@@ -181,4 +181,72 @@ test('Windows shutdown rejects a failed tree termination or invalid PID', async 
   const failure = new Error('taskkill failed');
   await assert.rejects(stopWindowsBackend(1234, async () => { throw failure; }), failure);
   await assert.rejects(stopWindowsBackend(undefined, () => assert.fail('must not launch taskkill')), /Invalid backend process ID/);
+});
+
+function quitRequest(handler) {
+  let prevented = false;
+  handler({preventDefault: () => { prevented = true; }});
+  return prevented;
+}
+
+test('repeated quit requests remain blocked until the backend tree has stopped', async () => {
+  let active = true;
+  let stopCalls = 0;
+  let markCalls = 0;
+  let quitCalls = 0;
+  let finish;
+  const stop = new Promise(resolve => { finish = resolve; });
+  const handler = createBackendQuitHandler({
+    hasBackend: () => active,
+    markQuitting: () => { markCalls++; },
+    stopBackend: () => { stopCalls++; return stop; },
+    quit: () => { quitCalls++; },
+    fail: error => assert.fail(String(error))
+  });
+  assert.equal(quitRequest(handler), true);
+  assert.equal(quitRequest(handler), true);
+  active = false;
+  assert.equal(quitRequest(handler), true);
+  assert.equal(stopCalls, 1);
+  assert.equal(markCalls, 1);
+  assert.equal(quitCalls, 0);
+  finish();
+  await stop;
+  assert.equal(quitCalls, 1);
+  assert.equal(quitRequest(handler), false);
+});
+
+test('a failed shutdown reports the error once and does not request normal quit', async () => {
+  const failure = new Error('tree termination failed');
+  let reject;
+  let failures = [];
+  let stopCalls = 0;
+  const stop = new Promise((_resolve, rejectStop) => { reject = rejectStop; });
+  const handler = createBackendQuitHandler({
+    hasBackend: () => true,
+    markQuitting: () => {},
+    stopBackend: () => { stopCalls++; return stop; },
+    quit: () => assert.fail('normal quit must not be requested'),
+    fail: error => { failures.push(error); }
+  });
+  assert.equal(quitRequest(handler), true);
+  assert.equal(quitRequest(handler), true);
+  reject(failure);
+  await assert.rejects(stop, failure);
+  assert.deepEqual(failures, [failure]);
+  assert.equal(stopCalls, 1);
+});
+
+test('quit without a backend does not start a shutdown', () => {
+  let marks = 0;
+  const handler = createBackendQuitHandler({
+    hasBackend: () => false,
+    markQuitting: () => { marks++; },
+    stopBackend: () => assert.fail('no backend to stop'),
+    quit: () => assert.fail('no replacement quit request needed'),
+    fail: error => assert.fail(String(error))
+  });
+  assert.equal(quitRequest(handler), false);
+  assert.equal(quitRequest(handler), false);
+  assert.equal(marks, 1);
 });

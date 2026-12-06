@@ -2,7 +2,7 @@
 
 const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, session } = require('electron');
 const { spawn } = require('node:child_process');
-const {stopWindowsBackend} = require('./backend_shutdown');
+const {stopWindowsBackend, createBackendQuitHandler} = require('./backend_shutdown');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -351,14 +351,13 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', (event) => {
-  if (quitting) return;
-  quitting = true;
-  if (backend && backend.exitCode === null) {
-    event.preventDefault();
-    stopBackend().then(() => app.quit(), error => {
-      console.error('Backend process tree could not be stopped.', error);
-      app.exit(1);
-    });
+app.on('before-quit', createBackendQuitHandler({
+  hasBackend: () => Boolean(backend && backend.exitCode === null),
+  markQuitting: () => { quitting = true; },
+  stopBackend,
+  quit: () => app.quit(),
+  fail: error => {
+    console.error('Backend process tree could not be stopped.', error);
+    app.exit(1);
   }
-});
+}));

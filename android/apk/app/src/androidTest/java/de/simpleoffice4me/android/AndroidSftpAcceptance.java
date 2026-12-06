@@ -37,7 +37,8 @@ final class AndroidSftpAcceptance {
             assertForegroundReady(python);
             android.util.Log.i("SftpApkAcceptance", "start listener through Mini Services fixture");
             builtins.callAttr("exec", "lifecycle = ApkSftpLifecycle()", scope);
-            try {
+            // Preserve a restart assertion if cleanup also fails.
+            try (AutoCloseable ignored = () -> checkFixture(builtins, scope, "close")) {
                 int port = scope.callAttr("__getitem__", "lifecycle").get("port").toInt();
                 android.util.Log.i("SftpApkAcceptance", "connect to real SSH listener");
                 try (Socket connection = new Socket("127.0.0.1", port)) {
@@ -66,9 +67,7 @@ final class AndroidSftpAcceptance {
                 test.runOnMainSync(old::finish);
                 activity = test.startActivitySync(launch);
                 android.util.Log.i("SftpApkAcceptance", "verify no restart until manually requested");
-                builtins.callAttr("exec", "lifecycle.verify_after_foreground_return()", scope);
-            } finally {
-                builtins.callAttr("exec", "lifecycle.close()", scope);
+                checkFixture(builtins, scope, "restart");
             }
             android.util.Log.i("SftpApkAcceptance", "run real SFTP transfer and denial tests");
             builtins.callAttr("exec", """
@@ -83,6 +82,23 @@ final class AndroidSftpAcceptance {
         } finally {
             Activity last = activity;
             test.runOnMainSync(last::finish);
+        }
+    }
+
+    private static void checkFixture(PyObject builtins, PyObject scope, String operation) {
+        String call = switch (operation) {
+            case "restart" -> "apk_sftp_fixture_status(lifecycle.verify_after_foreground_return)";
+            case "close" -> "apk_sftp_fixture_status(lifecycle.close)";
+            default -> throw new IllegalArgumentException("Invalid SFTP acceptance operation");
+        };
+        String status = builtins.callAttr("eval", call, scope).toString();
+        if (!"ok".equals(status)) {
+            String safeStatus = switch (status) {
+                case "assertion", "filesystem", "runtime", "unexpected" -> status;
+                default -> "unexpected";
+            };
+            android.util.Log.e("SftpApkAcceptance", operation + " failed: " + safeStatus);
+            throw new AssertionError("SFTP lifecycle " + operation + " failed: " + safeStatus);
         }
     }
 

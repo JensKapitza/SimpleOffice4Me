@@ -13,4 +13,32 @@ async function stopWindowsBackend(pid, run = promisify(execFile)) {
   });
 }
 
-module.exports = {stopWindowsBackend};
+function createBackendQuitHandler({hasBackend, markQuitting, stopBackend, quit, fail}) {
+  let pending = false;
+  let finished = false;
+  return event => {
+    if (finished) return;
+    if (pending) {
+      event.preventDefault();
+      return;
+    }
+    markQuitting();
+    if (!hasBackend()) {
+      finished = true;
+      return;
+    }
+    event.preventDefault();
+    pending = true;
+    // Keep every subsequent quit request blocked until the same shutdown settles,
+    // even if the child has already emitted exit while taskkill is still running.
+    stopBackend().then(() => {
+      finished = true;
+      quit();
+    }, error => {
+      finished = true;
+      fail(error);
+    });
+  };
+}
+
+module.exports = {stopWindowsBackend, createBackendQuitHandler};
