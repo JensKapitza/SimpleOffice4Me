@@ -79,6 +79,24 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
         self.assertIn("SIMPLEOFFICE_BUILD_DATE", text)
         self.assertIn("SIMPLEOFFICE_BUILD_SEQUENCE", text)
 
+    def test_main_pushes_supersede_only_their_own_apk_build_queue(self):
+        directory = Path(".github/workflows")
+        workflow = (directory / "android-apk-build.yml").read_text(encoding="utf-8")
+        group, cancel = workflow.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+        self.assertEqual(
+            group,
+            "  group: ${{ github.workflow }}-${{ github.event_name }}-"
+            "${{ github.event.pull_request.number || "
+            "(github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}",
+        )
+        self.assertEqual(
+            cancel,
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' || "
+            "(github.event_name == 'push' && github.ref == 'refs/heads/main') }}",
+        )
+        release = (directory / "android-apk-release.yml").read_text(encoding="utf-8")
+        self.assertIn("  cancel-in-progress: false", release)
+
     def test_inventory_only_prs_rebuild_the_android_webview_assets(self):
         workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
         pr_filters = workflow.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]

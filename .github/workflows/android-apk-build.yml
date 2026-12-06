@@ -38,6 +38,9 @@ on:
       - 'licenses/android-ocr/**'
       - 'licenses/TESSDATA-FAST-APACHE-2.0.txt'
       - 'app/android_image_ocr.py'
+      - 'app/android_pdf_ocr.py'
+      - 'app/reader_speech_text.py'
+      - 'app/reader_routes.py'
       - 'app/document_store_part_4.py'
       - 'app/document_store_part_5.py'
       - 'app/photo_upload.py'
@@ -74,10 +77,11 @@ on:
       - main
       - hackathon/contextflow-mvp
 
-# Superseded PR revisions should not occupy Android build runners.
+# Supersede older revisions of the same PR or main push, not manual builds.
+# Event-specific groups also keep a manual run on main from joining the push queue.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 permissions:
   contents: read
@@ -503,9 +507,17 @@ jobs:
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidPhotoCapture.java' \
             'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidPhotoCaptureTest.java' \
             'templates/inventory/capture.html' 'static/js/capture_inbox.js' 'tools/android_photo_capture_acceptance.py')"
+          pdf_ocr_changed="$(git diff --name-only HEAD^1 HEAD -- \
+            'app/android_pdf_ocr.py' 'app/reader_speech_text.py' 'app/reader_routes.py' \
+            'android/apk/app/src/main/**/AndroidPdf*' 'android/apk/app/src/main/**/PdfOcrRaster.java' \
+            'android/apk/app/src/androidTest/**/AndroidPdfOcrAcceptance.java' \
+            'android/apk/app/build.gradle' 'tools/run_android_nfc_fallback_acceptance.sh')"
           if [[ -n "$photo_capture_changed" ]]; then echo 'photo-capture=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_ocr_changed" ]]; then echo 'photo-ocr=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$pdf_ocr_changed" ]]; then echo 'pdf-ocr=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$pdf_ocr_changed" ]]; then
+            echo 'needed=true' >> "$GITHUB_OUTPUT"
+          fi
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -513,7 +525,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Android NFC, motion, and offline photo OCR acceptance on real WebView
+      - name: Build PDF OCR instrumentation APK for the disposable emulator
+        if: steps.nfc-fallback.outputs.pdf-ocr == 'true'
+        working-directory: android/apk
+        run: gradle --no-daemon -PsimpleofficeAndroidPdfOcrAcceptance=true assembleDebugAndroidTest
+
+      - name: Android NFC, motion, offline photo and PDF OCR acceptance
         if: steps.nfc-fallback.outputs.needed == 'true'
         timeout-minutes: 22
         shell: bash
@@ -521,9 +538,13 @@ jobs:
           MOTION_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.motion }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE: ${{ steps.nfc-fallback.outputs.photo-capture }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR: ${{ steps.nfc-fallback.outputs.photo-ocr }}
+          PDF_OCR_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.pdf-ocr }}
         run: |
           set -euo pipefail
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
+          if [[ "$PDF_OCR_ACCEPTANCE" == true ]]; then
+            export SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          fi
           args=()
           if [[ "$MOTION_ACCEPTANCE" == true ]]; then args=("" --motion); fi
           bash tools/run_android_nfc_fallback_acceptance.sh \

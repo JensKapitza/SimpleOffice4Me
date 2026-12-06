@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import tempfile
@@ -198,6 +199,7 @@ class DocumentQuickActionsTest(unittest.TestCase):
         failed = []
         completed = []
         provenance = []
+        catalog = {}
 
         class FakeStorage:
             def import_stream_at(self, location, stream, *, max_bytes):
@@ -205,20 +207,29 @@ class DocumentQuickActionsTest(unittest.TestCase):
                 imported.append((location.relative_path, content, max_bytes))
                 if content == b"reject me":
                     return OperationResult.failure(ErrorCode.STORAGE_UNAVAILABLE, "simulated failure")
-                return OperationResult.success(StoredObject(
-                    object_id=LogicalObjectId("folder-uploaded-object"),
-                    version="folder-version",
+                stored = StoredObject(
+                    object_id=LogicalObjectId(f"folder-uploaded-object-{len(imported)}"),
+                    version=hashlib.sha256(content).hexdigest(),
                     size=len(content),
                     location=location,
-                ))
+                )
+                catalog[stored.object_id.value] = {
+                    "document_id": stored.object_id.value,
+                    "last_path": location.relative_path,
+                    "sha256": stored.version,
+                    "size": stored.size,
+                }
+                return OperationResult.success(stored)
 
         class FakeStore:
-            @staticmethod
-            def get_document(document_id):
-                return {"document_id": document_id}
+            def __init__(self):
+                self.attributes = {}
 
-            @staticmethod
-            def update_metadata(document_id, *, attributes, author):
+            def get_document(self, document_id):
+                return {**catalog[document_id], "attributes": dict(self.attributes.get(document_id, {}))}
+
+            def update_metadata(self, document_id, *, attributes, author):
+                self.attributes.setdefault(document_id, {}).update(attributes)
                 provenance.append((document_id, attributes, author))
 
         class FakeSettings:
@@ -259,6 +270,13 @@ class DocumentQuickActionsTest(unittest.TestCase):
         self.assertEqual(2, len(completed))
         self.assertEqual(1, len(failed))
         self.assertEqual(2, len(provenance))
+        self.assertNotEqual(provenance[0][0], provenance[1][0])
+        for index, (_, details) in enumerate(completed):
+            metadata = details["imported_metadata"]
+            self.assertIn("folder_import_origin", metadata["attributes"])
+            self.assertEqual(imported[index][0], metadata["last_path"])
+            self.assertEqual(hashlib.sha256(imported[index][1]).hexdigest(), metadata["sha256"])
+            self.assertEqual(len(imported[index][1]), details["imported_size"])
         first_origin = provenance[0][1]["folder_import_origin"]
         second_origin = provenance[1][1]["folder_import_origin"]
         self.assertEqual("source-a/Telegram", first_origin["source_path"])

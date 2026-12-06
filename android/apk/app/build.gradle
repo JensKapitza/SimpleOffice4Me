@@ -167,7 +167,11 @@ android {
         applicationId 'de.simpleoffice4me.android'
         minSdk 24
         targetSdk 36
+        // AGP generates one instrumentation component per test APK.
         testInstrumentationRunner 'de.simpleoffice4me.android.ManagedContactsProviderAcceptance'
+        if (project.findProperty('simpleofficeAndroidPdfOcrAcceptance') == 'true') {
+            testInstrumentationRunner 'de.simpleoffice4me.android.AndroidPdfOcrAcceptance'
+        }
         versionCode appVersionCode
         versionName appVersionName
         buildConfigField 'boolean', 'DEVICE_SMS_IMPORT', deviceSmsImport.toString()
