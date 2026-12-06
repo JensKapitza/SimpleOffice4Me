@@ -4,7 +4,7 @@ from pathlib import Path
 
 from flask import Flask
 
-from app.federation_store import FederationStore
+from app.federation_store import FederationStore, PeerTokenUnavailable
 
 
 class FederationStoreTest(unittest.TestCase):
@@ -30,6 +30,16 @@ class FederationStoreTest(unittest.TestCase):
         self.assertTrue(peer["token_enc"].startswith("enc:v1:"))
         self.assertNotIn("super-secret", peer["token_enc"])
         self.assertEqual(self.store.peer_token("backup-01"), "super-secret")
+
+    def test_peer_token_with_changed_secret_key_fails_as_controlled_value_error(self):
+        self.store.save_peer(
+            "backup-01", "Backup", "http://127.0.0.1:8081", "super-secret",
+            {"documents": {"receive": True}}, True,
+        )
+        with self.app.app_context():
+            self.app.config["SECRET_KEY"] = "rotated-test-secret"
+            with self.assertRaises(PeerTokenUnavailable):
+                self.store.peer_token("backup-01")
 
     def test_transfer_state_survives_store_reopen(self):
         self.store.create_transfer(

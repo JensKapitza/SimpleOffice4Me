@@ -209,6 +209,20 @@ class FederationModerationHttpTests(unittest.TestCase):
         self.assertEqual(401, self.client.get(path, headers=proof).status_code)
         self.assertEqual(401, self.client.get(path, headers={"Authorization": "Bearer shared"}).status_code)
 
+    def test_unreadable_peer_token_during_capabilities_auth_returns_401_not_500(self):
+        self.moderation.ban("bad", "abuse", actor="admin")
+        with self.store._db() as db:
+            db.execute(
+                "UPDATE federation_peer SET token_enc=? WHERE peer_id=?",
+                ("enc:v1:invalid-auth-tag", "reporter"),
+            )
+        response = self.client.get(
+            "/federation/v1/capabilities",
+            headers={"Authorization": "Bearer shared"},
+        )
+        self.assertEqual(401, response.status_code)
+        self.assertNotIn("invalid-auth-tag", response.get_data(as_text=True))
+
 
 if __name__ == "__main__":
     unittest.main()

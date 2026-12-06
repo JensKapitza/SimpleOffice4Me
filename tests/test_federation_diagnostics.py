@@ -208,6 +208,24 @@ class FederationDiagnosticsTests(unittest.TestCase):
         self.assertEqual("success", diagnostic["status"])
         self.assertEqual("authenticated_probe", diagnostic["category"])
 
+    def test_outbound_probe_reports_unreadable_peer_token_without_network_request(self):
+        with self.store._db() as db:
+            db.execute(
+                "UPDATE federation_peer SET token_enc=? WHERE peer_id=?",
+                ("enc:v1:invalid-auth-tag", "remote-peer"),
+            )
+        with self.app.app_context(), patch(
+            "app.federation_diagnostics.resolve_pinned_endpoint",
+        ) as resolve:
+            result = probe_peer(self.root, "remote-peer")
+        resolve.assert_not_called()
+        self.assertEqual("failure", result["status"])
+        self.assertEqual("local_peer_token_unreadable", result["category"])
+        self.assertEqual(
+            "local_peer_token_unreadable",
+            self.store.network_diagnostic("remote-peer", direction="outbound")["category"],
+        )
+
     def test_diagnostic_history_is_bounded_and_last_success_survives_failure(self):
         self.store.record_network_diagnostic(
             "remote-peer", direction="outbound", source="local", status="success",

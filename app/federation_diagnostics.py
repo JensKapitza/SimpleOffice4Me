@@ -22,7 +22,7 @@ from .federation_core import sanitize_peer_id
 from . import federation_local_identity as _identity
 from .federation_local_profile import local_peer_id
 from .federation_peer_auth import headers as peer_auth_headers
-from .federation_store import FederationStore
+from .federation_store import FederationStore, PeerTokenUnavailable
 
 PROBE_PATH = "/federation/v1/diagnostics/probe"
 RESPONSE_VERSION = b"SOFP-DIAGNOSTIC-RESPONSE-V1\n"
@@ -133,7 +133,7 @@ def probe_peer(root: str | Path, peer_id: str, *, now: int | None = None) -> dic
             return fail("configuration", {**stages, "peer": "disabled"})
         try:
             token = store.peer_token(peer_id)
-        except (InvalidTag, ValueError):
+        except (InvalidTag, PeerTokenUnavailable, ValueError):
             return fail("local_peer_token_unreadable", {**stages, "authentication": "local_peer_token_unreadable"})
         if not token:
             return fail("configuration", {**stages, "authentication": "missing_peer_token"})
