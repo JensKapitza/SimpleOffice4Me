@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring as safe_xml_fromstring
@@ -644,7 +645,12 @@ class FritzBoxStore:
         if not row:
             raise ValueError("FRITZ!Box-Verbindung ist noch nicht eingerichtet")
         self._require_connection(row, expected_id)
-        plain = password or (self.secrets.decrypt(str(row["password"])) if row.get("password") else "")
+        plain = password
+        if not plain and row.get("password"):
+            try:
+                plain = self.secrets.decrypt(str(row["password"]))
+            except (InvalidTag, ValueError):
+                raise FritzBoxError("Gespeichertes FRITZ!Box-Passwort nicht lesbar; bitte neu eingeben") from None
         if not plain:
             raise ValueError("FRITZ!Box-Passwort ist erforderlich")
         return {**row, "url": self._effective_url(row), "verify_tls": True, "plain_password": plain}

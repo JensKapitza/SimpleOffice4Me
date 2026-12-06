@@ -47,3 +47,10 @@ an earlier connection cannot be applied to a replacement connection. An
 already submitted request to the old router may still complete; finish ongoing
 syncs before changing the target. An invalid legacy address can be repaired
 under the same new-password and mapping-confirmation rules.
+
+If a stored password cannot be decrypted (for example after restoring a
+configuration with a different installation key), discovery and synchronization
+stop before connecting and ask for the password again. The encrypted value is
+not automatically erased, and a fresh password for the same target preserves
+its existing contact mappings. Choose the save-password option to store the
+replacement using the current key. No decryption details or secrets are shown.

@@ -8,7 +8,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-from flask import Flask, g
+from flask import Flask, g, get_flashed_messages
 from werkzeug.exceptions import Forbidden
 
 from app.fritzbox_contacts import (
@@ -21,7 +21,9 @@ from app.fritzbox_contacts import (
     FritzBoxClient,
     FritzBoxError,
     _safe_base_url,
+    bp,
     discover,
+    sync,
     contact_entry_xml,
 )
 
@@ -212,6 +214,59 @@ class FritzBoxContactTests(unittest.TestCase):
             store.save_mapping("alice", 0, "contact-1", 17)
             self.assertEqual(store.mapping("alice", 0, "contact-1"), 17)
             self.assertIsNone(store.mapping("alice", 1, "contact-1"))
+
+    def test_unreadable_saved_password_requires_reentry_without_erasing_mappings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"current-installation-key")
+            config = {"url": "https://router.example:10443", "username": "alice", "phonebook_id": 2}
+            original = store.save_config("alice", config, "synthetic-password", True)
+            store.save_mapping("alice", 2, "contact-1", 17)
+            old_secret = FritzBoxSecretBox(b"previous-installation-key").encrypt("old-synthetic-password")
+            for value in (old_secret, "enc:v1:!", "bad-format", "enc:v1:ä", "enc:v1:a"):
+                with self.subTest(value=value[:7]):
+                    payload = json.loads(store.path.read_text(encoding="utf-8"))
+                    payload["connections"][0]["password"] = value
+                    store.path.write_text(json.dumps(payload), encoding="utf-8")
+                    before = store.path.read_bytes()
+                    with self.assertRaisesRegex(FritzBoxError, "Passwort nicht lesbar") as error:
+                        store.credentials("alice", expected_id=original["connection_id"])
+                    self.assertNotIn(value, str(error.exception))
+                    self.assertEqual(store.path.read_bytes(), before)
+                    credentials = store.credentials("alice", "replacement", expected_id=original["connection_id"])
+                    self.assertEqual(credentials["plain_password"], "replacement")
+                    self.assertEqual(store.path.read_bytes(), before)
+            repaired = store.save_config("alice", config, "replacement", True)
+            self.assertEqual(repaired["connection_id"], original["connection_id"])
+            self.assertEqual(store.credentials("alice")["plain_password"], "replacement")
+            self.assertEqual(store.mapping("alice", 2, "contact-1"), 17)
+
+    def test_unreadable_saved_password_aborts_discover_and_sync_before_network(self):
+        flask_app = Flask(__name__)
+        flask_app.secret_key = "synthetic-test-session-key"
+        flask_app.register_blueprint(bp)
+        with tempfile.TemporaryDirectory() as directory:
+            previous = FritzBoxStore(directory, b"previous-installation-key")
+            config = {"url": "https://router.example:10443", "username": "alice", "phonebook_id": 2}
+            original = previous.save_config("alice", config, "synthetic-password", True)
+            previous.save_mapping("alice", 2, "contact-1", 17)
+            store = FritzBoxStore(directory, b"current-installation-key")
+            before = json.loads(store.path.read_text(encoding="utf-8"))["connections"][0]
+            for view, path in ((discover, "discover"), (sync, "sync")):
+                with self.subTest(path=path), flask_app.test_request_context(
+                    f"/contacts/fritzbox/{path}", method="POST",
+                    data={**config, "connection_id": original["connection_id"], "contact_id": "contact-1"},
+                ):
+                    g.user = {"username": "alice", "is_admin": True, "is_disabled": False}
+                    with patch("app.fritzbox_contacts._store", return_value=store), patch(
+                        "app.fritzbox_contacts._client"
+                    ) as client:
+                        result = view.__wrapped__()
+                    self.assertEqual(result.status_code, 302)
+                    self.assertIn("Passwort nicht lesbar", " ".join(get_flashed_messages()))
+                    client.assert_not_called()
+            after = json.loads(store.path.read_text(encoding="utf-8"))["connections"][0]
+            for key in ("id", "password", "mappings"):
+                self.assertEqual(after[key], before[key])
 
     def test_target_change_requires_new_password_and_mapping_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:
