@@ -233,7 +233,13 @@ def import_calendar():
         flash(translate(g.language, "docadmin.ics.select"))
         return redirect(url_for("documents.calendar"))
     try:
-        imported = _calendar().import_ics(uploaded.read().decode("utf-8-sig"), str(g.user["username"]))
+        payload = uploaded.stream.read(MAX_PREVIEW_BYTES + 1)
+        if len(payload) > MAX_PREVIEW_BYTES:
+            raise ValueError("calendar import exceeds 1 MiB")
+        imported = _calendar().import_ics(
+            payload.decode("utf-8-sig"), str(g.user["username"]),
+            calendar_id=request.form.get("calendar_id", "default"),
+        )
         flash(translate(g.language, "docadmin.ics.imported").format(imported=imported))
     except (UnicodeDecodeError, ValueError) as exc:
         flash(translate(g.language, "docadmin.ics.import.failed").format(exc=exc))
@@ -251,6 +257,10 @@ def preview_calendar_import():
         payload = uploaded.stream.read(MAX_PREVIEW_BYTES + 1)
         if len(payload) > MAX_PREVIEW_BYTES:
             raise ValueError(f"iCalendar preview is limited to {MAX_PREVIEW_BYTES // 1024} KiB")
+        actor = str(g.user["username"])
+        target = _calendars().get(request.form.get("calendar_id", "default"), actor, write=True)
+        if target.get("owner") != actor:
+            raise ValueError("calendar migration requires the target owner")
         preview = preview_ics(payload.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError) as exc:
         flash(translate(g.language, "docadmin.ics.preview.failed").format(exc=exc))
@@ -259,6 +269,7 @@ def preview_calendar_import():
         "documents/calendar_import_preview.html",
         preview=preview,
         filename=uploaded.filename,
+        target_calendar=target["name"],
     )
 
 

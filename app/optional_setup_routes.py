@@ -6,6 +6,8 @@ from . import android_speech_settings, english_voice_assets, kids_hand_assets, k
 from .access_control import audit, is_admin
 from .auth import login_required
 from .media_settings import PIPER_READER_THORSTEN
+from .onvif_approved_target import approved_camera, probe_camera
+from .onvif_setup_plan import build_plan as build_onvif_plan
 from .private_read_aloud import (
     android_speech_available, device_preferences, device_voices, private_audio_response,
 )
@@ -35,6 +37,7 @@ def index():
         inventory=optional_local_setup.component_inventory(root, manual_hand_directory=manual),
         optional_skipped=setup["optional_skipped"],
         manage=manage,
+        onvif_target=approved_camera() if manage else None,
         android_speech_available=native_speech,
         android_speech=device_preferences() if native_speech else None,
         android_voices=device_voices() if native_speech and manage else (),
@@ -79,7 +82,8 @@ def limit_request() -> None:
                                 "optional_setup.install_all",
                                 "optional_setup.cancel_install",
                                 "optional_setup.set_android_speech", "optional_setup.test_android_speech",
-                                "optional_setup.english_voice"}:
+                                "optional_setup.english_voice", "optional_setup.onvif_plan",
+                                "optional_setup.onvif_probe"}:
         return
     if request.mimetype != "application/x-www-form-urlencoded":
         abort(415)
@@ -95,6 +99,40 @@ def limit_request() -> None:
     elif "wsgi.input_terminated" in request.environ:
         request.environ["wsgi.input"] = LimitedStream(request.environ["wsgi.input"], limit, is_max=True)
     request.max_form_memory_size = limit
+
+
+@bp.post("/onvif-probe")
+@login_required
+def onvif_probe():
+    if not is_admin(g.user):
+        abort(403)
+    target = approved_camera()
+    if target is None:
+        abort(404)
+    if (request.args or set(request.form) != {"_csrf_token", "approved_target"}
+            or request.form.getlist("approved_target") != [target.key]
+            or len(request.form.getlist("_csrf_token")) != 1):
+        abort(400)
+    status, profiles = probe_camera(target)
+    return render_template("optional_setup/onvif_result.html", status=status, profiles=profiles)
+
+
+@bp.post("/onvif-plan")
+@login_required
+def onvif_plan():
+    if not is_admin(g.user):
+        abort(403)
+    if request.args or any(len(values) != 1 for _, values in request.form.lists()):
+        abort(400)
+    values = request.form.to_dict()
+    values.pop("_csrf_token", None)  # checked by global session CSRF
+    try:
+        plan = build_onvif_plan(values)
+    except ValueError:
+        abort(400, description="Invalid ONVIF setup plan.")
+    response = jsonify(plan)
+    response.headers["Content-Disposition"] = "attachment; filename=onvif-camera-setup.json"
+    return response
 
 
 @bp.post("/install")
