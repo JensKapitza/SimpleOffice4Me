@@ -64,7 +64,11 @@ Der konkrete Supportzeitraum wird pro Release festgelegt. Sicherheitsupdates mü
 - FRITZ!Box-Konfiguration und Verbindungstests sind Administratoraktionen und
   benötigen das Kontakte-Merkmal. Router-Verbindungen folgen keinen
   Weiterleitungen, validieren alle aufgelösten Adressen und verbinden sich mit
-  der geprüften IP; TLS-Zertifikatsprüfung bleibt für HTTPS aktiv.
+  der geprüften IP; TLS-Zertifikatsprüfung bleibt für HTTPS aktiv. Für
+  HTTPS-Portübersetzungen sind benutzerdefinierte Ports erlaubt, aber jede
+  Zertifikatsprüfung bleibt aktiv. Die Anwendung durchdringt NAT nicht selbst;
+  gerouteter VPN-Zugriff ist direkten öffentlichen TR-064-Portfreigaben
+  vorzuziehen.
 - Dokumentindexierung hat Grenzen für Quelldateien, Office-ZIP-Einträge und
   Entpackgröße, Textmenge, PDF-Seiten sowie externe PDF-Prozesse. Die OCR-
   Gesamtlaufzeitgrenze ist kooperativ: In-Process-OCR kann nicht gewaltsam

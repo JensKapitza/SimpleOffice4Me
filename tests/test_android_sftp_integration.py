@@ -247,6 +247,39 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class _ApkSftpFixtureError(Exception):
+    def __init__(self, stage, kind):
+        self.code = f"{stage}/{kind}"
+        super().__init__(self.code)
+
+
+class _ApkSftpFixtureHttpError(Exception):
+    def __init__(self, status):
+        self.status = status
+
+
+def _expect_fixture_status(response, allowed):
+    if response.status_code not in allowed:
+        raise _ApkSftpFixtureHttpError(response.status_code)
+
+
+def _fixture_failure_kind(exc):
+    if isinstance(exc, _ApkSftpFixtureHttpError) and 100 <= exc.status <= 599:
+        return f"http-{exc.status}"
+    for kind in (OSError, ValueError, RuntimeError, AssertionError):
+        if isinstance(exc, kind):
+            return kind.__name__
+    return "exception"
+
+
+def prepare_apk_sftp_lifecycle():
+    """Report only bounded stage and type codes to the disposable test runner."""
+    try:
+        return ApkSftpLifecycle(), "ok"
+    except _ApkSftpFixtureError as exc:
+        return None, exc.code
+
+
 class ApkSftpLifecycle:
     """Disposable APK fixture; Java drives the real Activity into the background."""
 
@@ -262,10 +295,12 @@ class ApkSftpLifecycle:
         self.configuration = patch.dict(os.environ, {
             "SIMPLEOFFICE_MINI_SERVICES_CONFIG": str(Path(self.temp.name) / "mini-services.json"),
         })
+        stage = "configure"
         try:
             self.configuration.start()
             app.config.update(DATABASE=str(Path(self.temp.name) / "auth.sqlite"),
                               DOCUMENT_ROOT=str(Path(self.temp.name) / "archive"))
+            stage = "database"
             with app.app_context():
                 ensure_auth_database()
                 db = get_db()
@@ -276,6 +311,7 @@ class ApkSftpLifecycle:
                 )
                 db.commit()
 
+            stage = "login"
             self.client = app.test_client()
             token = re.search(rb'name="_csrf_token" value="([^"]+)"', self.client.get("/auth/login").data)
             assert token is not None, "login form lacks CSRF token"
@@ -286,25 +322,32 @@ class ApkSftpLifecycle:
             assert login.status_code in {302, 303}, "fixture account could not sign in"
             with self.client.session_transaction() as browser_session:
                 self.token = browser_session["_csrf_token"]
-            assert self.client.get("/admin/mini-services/sftp").status_code == 200
+            stage = "permissions"
+            _expect_fixture_status(self.client.get("/admin/mini-services/sftp"), {200})
             assert self.client.post("/api/mini-services/sftp/start").status_code == 403
+            stage = "port"
             with socket.socket() as candidate:
                 candidate.bind(("127.0.0.1", 0))
                 self.port = candidate.getsockname()[1]
+            stage = "settings"
             response = self.client.post("/api/mini-services/sftp/settings",
                                         json={"enabled": True, "port": self.port},
                                         headers={"X-CSRF-Token": self.token})
-            assert response.status_code == 200, "saving through Mini Services failed"
+            _expect_fixture_status(response, {200})
+            stage = "stopped"
             self._assert_stopped()
+            stage = "start"
             self.fingerprint = self._start()
-        except BaseException:
+        except BaseException as exc:
             self.close()
-            raise
+            if not isinstance(exc, Exception):
+                raise
+            raise _ApkSftpFixtureError(stage, _fixture_failure_kind(exc)) from None
 
     def _start(self):
         response = self.client.post("/api/mini-services/sftp/start",
                                     headers={"X-CSRF-Token": self.token})
-        assert response.status_code == 200, "starting through Mini Services failed"
+        _expect_fixture_status(response, {200})
         data = response.get_json()
         assert data["state"] == "running" and data["host_fingerprint"].startswith("SHA256:")
         uri = f"sftp://127.0.0.1:{self.port}"
@@ -337,3 +380,21 @@ class ApkSftpLifecycle:
         self.app.config.update(self.previous)
         self.configuration.stop()
         self.temp.cleanup()
+
+
+class ApkSftpFixtureDiagnosticsTest(unittest.TestCase):
+    def test_setup_notice_discards_private_response_and_exception_details(self):
+        for status in (401, 403, 503):
+            with self.subTest(status=status):
+                with self.assertRaises(_ApkSftpFixtureHttpError) as caught:
+                    _expect_fixture_status(SimpleNamespace(
+                        status_code=status, data=b"not safe to print"
+                    ), {200})
+                self.assertEqual(f"http-{status}", _fixture_failure_kind(caught.exception))
+        self.assertEqual("OSError", _fixture_failure_kind(OSError("not safe to print")))
+        self.assertEqual("exception", _fixture_failure_kind(Exception("not safe to print")))
+
+    def test_failed_setup_never_returns_a_lifecycle(self):
+        with patch(__name__ + ".ApkSftpLifecycle",
+                   side_effect=_ApkSftpFixtureError("start", "http-503")):
+            self.assertEqual((None, "start/http-503"), prepare_apk_sftp_lifecycle())

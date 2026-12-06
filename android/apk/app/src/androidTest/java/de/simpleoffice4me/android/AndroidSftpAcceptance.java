@@ -36,7 +36,15 @@ final class AndroidSftpAcceptance {
             android.util.Log.i("SftpApkAcceptance", "verify real Activity resume");
             assertForegroundReady(python);
             android.util.Log.i("SftpApkAcceptance", "start listener through Mini Services fixture");
-            builtins.callAttr("exec", "lifecycle = ApkSftpLifecycle()", scope);
+            builtins.callAttr("exec", "lifecycle, lifecycle_status = prepare_apk_sftp_lifecycle()", scope);
+            String lifecycleStatus = scope.callAttr("__getitem__", "lifecycle_status").toString();
+            if (!"ok".equals(lifecycleStatus)) {
+                if (!lifecycleStatus.matches("(configure|database|login|permissions|port|settings|stopped|start)"
+                        + "/(http-[1-5][0-9]{2}|OSError|ValueError|RuntimeError|AssertionError|exception)")) {
+                    lifecycleStatus = "unknown";
+                }
+                throw new AssertionError("SFTP setup stage: " + lifecycleStatus);
+            }
             try {
                 int port = scope.callAttr("__getitem__", "lifecycle").get("port").toInt();
                 android.util.Log.i("SftpApkAcceptance", "connect to real SSH listener");
