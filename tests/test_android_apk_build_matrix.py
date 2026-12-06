@@ -155,6 +155,57 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
 
 @unittest.skipUnless(all(shutil.which(tool) for tool in ("bash", "timeout", "tr", "grep")), "needs Linux shell tools")
 class AndroidContactsRunnerTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("unzip"), "needs the instrumentation archive reader")
+    def test_sftp_deadline_fails_even_when_a_partial_result_has_success_markers(self):
+        from zipfile import ZipFile
+
+        with TemporaryDirectory() as directory:
+            top = Path(directory)
+            path_dir = top / "bin"
+            path_dir.mkdir()
+            for tool in ("tr", "grep", "unzip", "cmp", "dirname", "tail"):
+                (path_dir / tool).symlink_to(shutil.which(tool))
+            timeout = path_dir / "timeout"
+            timeout.write_text("""#!/bin/bash
+limit="$1"
+shift
+if [[ "$*" == *"am instrument"* ]] && [[ "$limit" != 360 ]]; then exit 2; fi
+exec "$@"
+""", encoding="utf-8")
+            timeout.chmod(0o700)
+            adb = path_dir / "adb"
+            adb.write_text("""#!/bin/bash
+[[ "$1 $2" == '-s emulator-5566' ]] || exit 10
+shift 2
+case "$*" in
+  'shell getprop sys.boot_completed') echo 1 ;;
+  'shell getprop ro.hardware') echo ranchu ;;
+  'shell getprop ro.product.cpu.abilist') echo "x86_64,arm64-v8a" ;;
+  'shell pm list packages de.simpleoffice4me.android'|install*|logcat*) ;;
+  'shell input keyevent KEYCODE_WAKEUP'|'shell wm dismiss-keyguard') ;;
+  'shell am instrument -w -r -e disposable yes -e sftp yes '*)
+    printf '%s\n' 'INSTRUMENTATION_RESULT: simpleoffice_sftp_apk=pass' 'INSTRUMENTATION_CODE: -1'
+    exit "$TEST_STATUS" ;;
+  *) exit 10 ;;
+esac
+""", encoding="utf-8")
+            adb.chmod(0o700)
+            app_apk, test_apk = top / "app.apk", top / "test.apk"
+            app_apk.touch()
+            with ZipFile(test_apk, "w") as archive:
+                archive.write("tests/test_android_sftp_integration.py", "assets/test_android_sftp_integration.py")
+            command = [shutil.which("bash"), "tools/run_android_contacts_provider_acceptance.sh",
+                       str(app_apk), str(test_apk), "emulator-5566"]
+            env = {**os.environ, "PATH": str(path_dir), "ANDROID_HOME": "", "ANDROID_SDK_ROOT": "",
+                   "SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE": "1"}
+            for status, expected in ((0, 0), (124, 1)):
+                with self.subTest(status=status):
+                    result = subprocess.run(command, env={**env, "TEST_STATUS": str(status)}, text=True,
+                                            capture_output=True, timeout=10)
+                    self.assertEqual(expected, result.returncode, result.stderr)
+                    if status:
+                        self.assertIn("exceeded the 360s deadline", result.stderr)
+
     def test_resolves_sdk_adb_without_path_and_enforces_instrumentation_verdict(self):
         with TemporaryDirectory() as directory:
             top = Path(directory)

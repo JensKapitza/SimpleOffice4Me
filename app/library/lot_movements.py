@@ -150,6 +150,10 @@ def record_canonical_location_change(state, lot_id, before, after, *, actor, tim
     lot.setdefault("location_event_ids", []).append(event_id)
 
 
+class ReceiptFamilyLimit(ValueError):
+    """The report cannot represent this entire receipt within its load bound."""
+
+
 class LotMovementLog:
     """Records receipt and whole-lot split evidence under the existing lock."""
 
@@ -635,6 +639,48 @@ class LotMovementLog:
     def registered_lots(self, lot_ids):
         candidates = {_lot_ref(lot_id) for lot_id in lot_ids}
         return candidates.intersection(_ledger(self.store._read())["lots"]) if candidates else set()
+
+    def receipt_family(self, lot_id, *, limit=128):
+        """Read a bounded, single-receipt family from the canonical split events.
+
+        A contradictory or oversized family is not safe for a partial
+        financial reconciliation. Don't fall back to labels or to a subset.
+        This is an internal read; callers must apply their own permissions.
+        """
+        lot_id = _lot_ref(lot_id)
+        if type(limit) is not int or not 1 <= limit <= 1024:
+            raise ValueError("Invalid receipt family limit")
+        ledger = _ledger(self.store._read())
+        lots, events = ledger["lots"], ledger["events"]
+        root = lots.get(lot_id)
+        receipt_id = root.get("created_by_event") if isinstance(root, dict) else None
+        receipt = events.get(receipt_id) if isinstance(receipt_id, str) else None
+        if not isinstance(receipt, dict) or receipt.get("kind") != "receipt" or receipt.get("lot_id") != lot_id:
+            raise ValueError("A confirmed receipt is required")
+
+        family, pending = {lot_id}, [lot_id]
+        while pending:
+            parent = pending.pop()
+            if "spent_by" not in lots[parent]:
+                raise ValueError("Invalid receipt lot state")
+            split_id = lots[parent]["spent_by"]
+            if split_id is None:
+                continue
+            split = events.get(split_id) if isinstance(split_id, str) else None
+            if not isinstance(split, dict) or split.get("kind") != "split" or split.get("source") != parent:
+                raise ValueError("Invalid receipt split history")
+            outputs = split.get("outputs")
+            if not isinstance(outputs, dict) or not outputs:
+                raise ValueError("Invalid receipt split outputs")
+            if len(family) + len(outputs) > limit:
+                raise ReceiptFamilyLimit("Receipt family exceeds the reconciliation limit")
+            for child in outputs:
+                row = lots.get(_lot_ref(child))
+                if child in family or not isinstance(row, dict) or row.get("created_by_event") != split_id:
+                    raise ValueError("Contradictory receipt split history")
+                family.add(child)
+                pending.append(child)
+        return (lot_id, *sorted(family - {lot_id}))
 
     def lineage(self, lot_id, *, upstream=False):
         ledger = _ledger(self.store._read())

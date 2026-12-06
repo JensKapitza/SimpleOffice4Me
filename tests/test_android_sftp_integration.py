@@ -4,6 +4,7 @@ import socket
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -307,6 +308,21 @@ def prepare_apk_sftp_lifecycle():
         return None, exc.code
 
 
+def apk_sftp_fixture_status(action):
+    """Report only fixed failure categories across the instrumentation boundary."""
+    try:
+        action()
+    except AssertionError:
+        return "assertion"
+    except OSError:
+        return "filesystem"
+    except RuntimeError:
+        return "runtime"
+    except Exception:
+        return "unexpected"
+    return "ok"
+
+
 class ApkSftpLifecycle:
     """Disposable APK fixture; Java drives the real Activity into the background."""
 
@@ -394,10 +410,34 @@ class ApkSftpLifecycle:
         assert self._start() == self.fingerprint, "manual restart changed the SFTP host fingerprint"
 
     def close(self):
-        server.stop()
-        self.app.config.update(self.previous)
-        self.configuration.stop()
-        self.temp.cleanup()
+        # Run every restoration step even when an earlier cleanup step fails.
+        with ExitStack() as cleanup:
+            cleanup.callback(self.temp.cleanup)
+            cleanup.callback(self.configuration.stop)
+            cleanup.callback(self.app.config.update, self.previous)
+            server.stop()
+
+
+class ApkSftpFixtureCleanupTest(unittest.TestCase):
+    def test_listener_failure_does_not_skip_fixture_restoration(self):
+        fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
+        fixture.previous = {"DATABASE": "original-db", "DOCUMENT_ROOT": "original-root"}
+        fixture.app = SimpleNamespace(config={"DATABASE": "temporary"})
+        steps = []
+        fixture.configuration = SimpleNamespace(stop=lambda: steps.append("environment"))
+        fixture.temp = SimpleNamespace(cleanup=lambda: steps.append("files"))
+        with patch.object(server, "stop", side_effect=OSError("private detail")):
+            self.assertEqual("filesystem", apk_sftp_fixture_status(fixture.close))
+        self.assertEqual(fixture.previous, fixture.app.config)
+        self.assertEqual(["environment", "files"], steps)
+
+    def test_restart_and_cleanup_reports_exclude_exception_text(self):
+        for error, category in ((AssertionError, "assertion"), (OSError, "filesystem"),
+                                (RuntimeError, "runtime"), (TypeError, "unexpected")):
+            with self.subTest(category=category):
+                with patch.object(server, "stop", side_effect=error("private detail")):
+                    self.assertEqual(category, apk_sftp_fixture_status(server.stop))
+        self.assertEqual("ok", apk_sftp_fixture_status(lambda: None))
 
 
 class ApkSftpFixtureDiagnosticsTest(unittest.TestCase):
