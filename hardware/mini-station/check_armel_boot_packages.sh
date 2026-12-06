@@ -17,7 +17,7 @@ check_payload() {
   done
   # These are built-in Linux USB classes, not out-of-tree DKMS claims.
   local module modules="$files/usr/lib/modules/$abi/kernel"
-  for module in rtl8xxxu rt2800usb ath9k_htc uvcvideo; do
+  for module in rtl8xxxu rt2800usb ath9k_htc uvcvideo snd-usb-audio; do
     [[ -n "$(find "$modules" -type f -name "$module.ko*" -print -quit)" ]]
     printf 'trixie_armel_usb_module=present; module=%s
 ' "$module"
