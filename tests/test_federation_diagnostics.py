@@ -136,6 +136,37 @@ class FederationDiagnosticsTests(unittest.TestCase):
             },
         ), proof, payload
 
+    def test_unreadable_server_token_fails_closed_and_recovers_after_reentry(self):
+        from app.federation_local_identity import shared_token
+
+        with self.app.app_context():
+            original_key = self.app.config["SECRET_KEY"]
+            self.app.config["SECRET_KEY"] = "changed-key-for-fixture"
+            app_config_store.put_secret("federation", "token", "shared-federation-token")
+            self.app.config["SECRET_KEY"] = original_key
+            before = app_config_store.settings_path().read_bytes()
+            with patch("app.federation_diagnostics.resolve_pinned_endpoint") as resolve:
+                result = probe_peer(self.root, "remote-peer")
+            resolve.assert_not_called()
+            self.assertEqual("failure", result["status"])
+            self.assertEqual("local_server_token_unreadable", result["category"])
+            self.assertEqual(before, app_config_store.settings_path().read_bytes())
+            with self.assertRaises(app_config_store.SecretDecryptionError):
+                shared_token()
+
+        response = self.client.get("/federation/v1/capabilities",
+                                   headers={"Authorization": "Bearer shared-federation-token"})
+        self.assertEqual(503, response.status_code)
+        self.assertEqual({"error": "federation_credentials_unavailable"}, response.json)
+        self.assertEqual("no-store", response.headers["Cache-Control"])
+        self.assertNotIn("shared-federation-token", response.get_data(as_text=True))
+        self.assertEqual(503, self.client.get("/federation/v1/capabilities").status_code)
+        with self.app.app_context():
+            app_config_store.put_secret("federation", "token", "shared-federation-token")
+        self.assertEqual(401, self.client.get("/federation/v1/capabilities").status_code)
+        self.assertEqual(200, self.client.get("/federation/v1/capabilities",
+                                             headers={"Authorization": "Bearer shared-federation-token"}).status_code)
+
     def test_inbound_authenticated_probe_is_persisted_and_receipt_is_signed(self):
         response, proof, _payload = self._inbound_request()
         self.assertEqual(200, response.status_code)
