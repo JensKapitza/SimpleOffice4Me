@@ -21,6 +21,7 @@ from .calendar_collections import CalendarCollections, CalendarConflict
 from .recurrence import RecurrenceError, event_overlaps, parse_ical_datetime, parse_ical_list, validate_recurrence
 from .calendar_alarms import parse_valarm, serialize_alarm
 from .calendar_metadata import metadata_lines, normalize_metadata
+from .calendar_event_dates import ical_temporal, ical_temporal_list, parse_event_span
 from .caldav_scheduling import SchedulingAccess, freebusy_ics, freebusy_periods, local_calendar_address, parse_freebusy_request
 from .db import get_db
 from .document_store import utc_now
@@ -448,16 +449,10 @@ def _event_ics(event: dict) -> str:
         if parsed.tzinfo:
             return parsed.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         return parsed.strftime("%Y%m%dT%H%M%S")
-    def date_line(field: str, value: str) -> str:
-        # Keep a date-only calendar event independent of any system timezone.
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-            return f"{field};VALUE=DATE:{value.replace('-', '')}"
-        return f"{field}:{stamp(value)}"
-
     esc = lambda value: str(value).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
     uid = event.get("source_uid") or event["event_id"] + "@simpleoffice.local"
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SimpleOffice4Me//CalDAV//EN", "CALSCALE:GREGORIAN", "BEGIN:VEVENT", f"UID:{esc(uid)}", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"SEQUENCE:{int(event.get('sequence', 0))}", date_line("DTSTART", event["start"])]
-    if event.get("end"): lines.append(date_line("DTEND", event["end"]))
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SimpleOffice4Me//CalDAV//EN", "CALSCALE:GREGORIAN", "BEGIN:VEVENT", f"UID:{esc(uid)}", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"SEQUENCE:{int(event.get('sequence', 0))}", ical_temporal("DTSTART", event["start"], stamp)]
+    if event.get("end"): lines.append(ical_temporal("DTEND", event["end"], stamp))
     lines.extend([f"SUMMARY:{esc(event['title'])}", f"DESCRIPTION:{esc(event.get('reason', ''))}"])
     if event.get("description_html"):
         lines.append(f"X-ALT-DESC;FMTTYPE=text/html:{esc(event['description_html'])}")
@@ -477,24 +472,18 @@ def _event_ics(event: dict) -> str:
         lines.append("ATTENDEE;" + ";".join(parameters) + ":mailto:" + attendee["email"])
     recurrence = event.get("recurrence", {})
     if recurrence.get("rrule"): lines.append("RRULE:" + recurrence["rrule"])
-    for field, key in (("RDATE", "rdates"), ("EXDATE", "exdates")):
-        dates = recurrence.get(key, [])
-        if not dates:
-            continue
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", event["start"]):
-            lines.append(f"{field};VALUE=DATE:" + ",".join(value[:10].replace("-", "") for value in dates))
-        else:
-            lines.append(field + ":" + ",".join(stamp(value) for value in dates))
+    lines.extend(ical_temporal_list("RDATE", recurrence.get("rdates", []), stamp))
+    lines.extend(ical_temporal_list("EXDATE", recurrence.get("exdates", []), stamp))
     for alarm in event.get("alarms", []):
         lines.extend(serialize_alarm(alarm))
     lines.append("END:VEVENT")
     for override in event.get("recurrence_overrides", []):
-        lines.extend(["BEGIN:VEVENT", f"UID:{esc(uid)}", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"SEQUENCE:{int(event.get('sequence', 0))}", f"RECURRENCE-ID:{stamp(override['recurrence_id'])}"])
+        lines.extend(["BEGIN:VEVENT", f"UID:{esc(uid)}", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"SEQUENCE:{int(event.get('sequence', 0))}", ical_temporal("RECURRENCE-ID", override["recurrence_id"], stamp)])
         if override.get("status") == "cancelled":
             lines.append("STATUS:CANCELLED")
         else:
             override_start = override.get("start") or override["recurrence_id"]
-            lines.extend([f"DTSTART:{stamp(override_start)}", f"DTEND:{stamp(override.get('end') or override_start)}", f"SUMMARY:{esc(override.get('title') or event['title'])}", f"DESCRIPTION:{esc(override.get('reason') or event.get('reason', ''))}"])
+            lines.extend([ical_temporal("DTSTART", override_start, stamp), ical_temporal("DTEND", override.get("end") or override_start, stamp), f"SUMMARY:{esc(override.get('title') or event['title'])}", f"DESCRIPTION:{esc(override.get('reason') or event.get('reason', ''))}"])
         lines.append("END:VEVENT")
     lines.extend(["END:VCALENDAR", ""])
     return "\r\n".join(lines)
@@ -693,8 +682,8 @@ def _parse_ics(content: str) -> dict:
             if ":" not in line: continue
             left, value = split_content_line(line); key = left.split(";", 1)[0].upper()
             if key in repeated: repeated[key].append((left, value))
-            elif key in {"UID", "SUMMARY", "DESCRIPTION", "X-ALT-DESC", "DTSTART", "DTEND", "CATEGORIES", "STATUS", "SEQUENCE", "ORGANIZER", "RRULE", "RECURRENCE-ID", "TRANSP", "CLASS", "PRIORITY", "LOCATION", "URL", "RESOURCES"}:
-                if key in fields and key in {"UID", "DTSTART", "DTEND", "RRULE", "RECURRENCE-ID"}:
+            elif key in {"UID", "SUMMARY", "DESCRIPTION", "X-ALT-DESC", "DTSTART", "DTEND", "DURATION", "CATEGORIES", "STATUS", "SEQUENCE", "ORGANIZER", "RRULE", "RECURRENCE-ID", "TRANSP", "CLASS", "PRIORITY", "LOCATION", "URL", "RESOURCES"}:
+                if key in fields and key in {"UID", "DTSTART", "DTEND", "DURATION", "RRULE", "RECURRENCE-ID"}:
                     raise ValueError(f"{key} must not occur more than once in a VEVENT")
                 fields[key] = (left, value)
         if not fields.get("UID", ("", ""))[1].strip(): raise ValueError("every VEVENT requires UID")
@@ -706,8 +695,7 @@ def _parse_ics(content: str) -> dict:
     uid = unescape(fields["UID"][1]).strip()
     if any(unescape(item["fields"]["UID"][1]).strip() != uid for item in components):
         raise ValueError("all recurrence components in one resource must share UID")
-    start, tzid, _ = parse_ical_datetime(*fields["DTSTART"])
-    end = parse_ical_datetime(*fields["DTEND"], tzid)[0] if "DTEND" in fields else ""
+    start, end, tzid = parse_event_span(fields)
     if any(item["alarm_lines"] for item in components if item is not master):
         raise ValueError("alarms on recurrence exception VEVENTs are not supported")
     alarms = [parse_valarm(lines, end) for lines in master["alarm_lines"]]
@@ -729,8 +717,8 @@ def _parse_ics(content: str) -> dict:
         status = exception_fields.get("STATUS", ("", ""))[1].upper()
         if status != "CANCELLED" and "DTSTART" not in exception_fields:
             raise ValueError("active recurrence exception requires DTSTART")
-        override_start = parse_ical_datetime(*exception_fields["DTSTART"], tzid)[0] if "DTSTART" in exception_fields else ""
-        override_end = parse_ical_datetime(*exception_fields["DTEND"], tzid)[0] if "DTEND" in exception_fields else ""
+        span = parse_event_span(exception_fields, tzid) if "DTSTART" in exception_fields else ("", "", tzid)
+        override_start, override_end, _ = span
         overrides.append({"recurrence_id": recurrence_id, "status": "cancelled" if status == "CANCELLED" else "active", "start": override_start, "end": override_end, "title": unescape(exception_fields.get("SUMMARY", ("", ""))[1]), "reason": unescape(exception_fields.get("DESCRIPTION", ("", ""))[1])})
     participants = [person(value, True) for value in repeated["ATTENDEE"]]
     if len(participants) > 200 or len({row["email"] for row in participants}) != len(participants): raise ValueError("VEVENT participant list is invalid")

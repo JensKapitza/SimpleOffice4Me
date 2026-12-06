@@ -279,7 +279,7 @@ class VideoPreviewHttpTests(unittest.TestCase):
         self.assertIn("breadcrumb-item text-break", html)
         self.assertIn('title="imports/', html)
 
-    def test_detail_renders_cached_image_preview_without_using_original_for_pending_preview(self):
+    def test_detail_uses_verified_photo_fallback_while_thumbnail_is_pending(self):
         from PIL import Image
 
         path = self.root / "nested" / "photo.png"
@@ -287,13 +287,24 @@ class VideoPreviewHttpTests(unittest.TestCase):
         Image.new("RGB", (4, 4), "navy").save(path, format="PNG")
         self.store._scan_file(path, force_hash=True)
         document = self.store.get_document(path)
+        document["image_analysis"] = {
+            "source_sha256": document["sha256"], "format": "PNG",
+            "width": 4, "height": 4,
+        }
+        self.store._save_document(document)
         pending = self.client.get(f"/documents/{document['document_id']}")
         self.addCleanup(pending.close)
         pending_html = pending.get_data(as_text=True).split(
             '<section id="document-preview"', 1
         )[1].split("</section>", 1)[0]
-        self.assertNotIn("<img", pending_html)
-        self.assertIn("fa-file-image", pending_html)
+        if self.mode in {"v1", "shadow"}:
+            self.assertIn("<img", pending_html)
+            self.assertIn("/photo-preview", pending_html)
+        else:
+            # This fixture is added after migration and therefore has no object
+            # in the V2 stores. The detail page must keep its safe pending state.
+            self.assertNotIn("<img", pending_html)
+            self.assertIn("fa-file-image", pending_html)
         self.assertIn("download=1", pending_html)
 
         from app.preview_service import PreviewService
