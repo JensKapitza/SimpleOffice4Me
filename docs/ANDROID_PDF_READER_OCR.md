@@ -1,0 +1,109 @@
+# PDF-Seiten im Android-Reader offline vorlesen
+
+**Vorlesen** liest die vorhandene Textschicht der ausgewählten PDF-Seite,
+sofern ein separater Text-Extraktor oder Android 15 (API 35) oder neuer
+verfügbar ist. Bei einem Scan stattdessen **OCR und vorlesen** verwenden.
+Diese Aktion erkennt nur die aktuelle Seite. Auf Android 15+ liest der
+isolierte Renderer die Textschicht über PdfRenderer.Page.getTextContents,
+wenn kein separater Extraktor verfügbar ist. Der private Deskriptor-Kanal
+liefert maximal 256 KiB striktes UTF-8; leere Textschichten sind gültig,
+Überlauf, fehlerhafte Seiten und unvollständige Antworten werden abgewiesen.
+Doppelt erkannte Zeilen werden bei expliziter OCR zusammengeführt.
+Auf älteren Android-Versionen ohne separaten Extraktor bleibt reines
+Textschicht-Vorlesen nicht verfügbar; explizite OCR funktioniert weiterhin.
+Der Reader startet keine automatische OCR. Für das Vorlesen muss weiterhin
+eine lokal verfügbare Stimme eingerichtet sein. Die Funktion **Bis zu fünf Seiten
+vorlesen** bleibt im Textmodus und stoppt an der ersten Seite ohne Textschicht.
+Bei weiteren Scanseiten muss **OCR und vorlesen** erneut gewählt werden.
+**Erkannten Text anzeigen** zeigt die erkannte Seite auch ohne installierte
+Stimme. Der Text lässt sich markieren und über die normale Auswahl kopieren.
+Die Vorschau wird nicht gespeichert und verschwindet beim Seitenwechsel,
+Drehen der OCR-Auswahl oder Verlassen der Ansicht.
+
+Die Erkennung verwendet die bereits eingebauten deutschen und englischen
+Tesseract-Modelle. Es wird kein PDF an einen Server gesendet. Die App
+verwendet den bestehenden, berechtigungs- und versionsgeprüften Reader-Pfad.
+Die PDF-Seite wird in einem nicht exportierten Android-Prozess ohne
+App-Berechtigungen gerendert. Nur der bereits geöffnete Dateideskriptor
+und ein begrenzter Rückkanal werden weitergereicht. Die App legt keinen
+zusätzlichen PDF- oder Bildexport an.
+
+Das Verfahren verändert weder das PDF noch dessen Suchindex. Es ergänzt
+keine eingebettete Textschicht. Der Desktop-Reader verwendet weiterhin
+seine vorhandenen lokalen Werkzeuge, wenn installiert. Unlesbare oder
+verschlüsselte PDFs und Seiten außerhalb der unterstützten Grenzen werden
+abgelehnt. Die vorhandene Reader-Grenze von 64 MiB gilt weiter.
+
+## Prüfung (synthetische Daten)
+
+```bash
+python -m unittest -v tests.test_android_pdf_ocr tests.test_reader_read_aloud tests.test_reader_embedded_android
+cd android/apk
+gradle --no-daemon testDebugUnitTest assembleDebug
+gradle --no-daemon -PsimpleofficeAndroidPdfOcrAcceptance=true assembleDebugAndroidTest
+cd ../..
+SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+  bash tools/run_android_nfc_fallback_acceptance.sh \
+  android/apk/app/build/outputs/apk/debug/app-debug.apk emulator-5564
+```
+
+Der Emulator muss für diesen Test frisch und entbehrlich sein. Die Routine
+schaltet ihn im PDF-Test in den Flugmodus, schaltet WLAN und mobile Daten aus und
+prüft ausgewählte Bild- und Mischseiten mit der echten Android-Engine.
+Das ist kein Test an einem physischen Gerät. Die HTTP-Tests prüfen die
+vorhandene Reader-Route und die Auswahl der Android-Engine separat.
+
+## Hörprobe auf einem Android-Gerät
+
+Mit einem Test-PDF aus einer Textseite, einer reinen Scanseite und einer
+Mischseite testen. Eine installierte Offline-Stimme auswählen, Flugmodus
+aktivieren, WLAN ausschalten und zunächst den Gerätelautsprecher verwenden.
+
+1. Auf der Textseite **Vorlesen** wählen. Auf Android 15+ muss die Textschicht ohne OCR lesbar sein. Auf älteren Android-Versionen ohne separaten Extraktor wird die fehlende Unterstützung gemeldet; dann ausdrücklich **OCR und vorlesen** wählen.
+2. Auf der Scanseite **OCR und vorlesen** wählen. Der Text der gewählten
+   Seite muss hörbar sein, nicht der einer Nachbarseite.
+3. Auf der Mischseite **OCR und vorlesen** wählen. Mit separatem Extraktor
+   müssen Scan und Textschicht zusammengeführt werden. Ohne Extraktor gilt
+   die OCR-Ausgabe der gesamten gewählten Seite ohne Textschicht-Garantie.
+4. Falls der WebView **Fortsetzen** anzeigt, damit die vorbereitete Ausgabe
+   starten. **Bis zu fünf Seiten vorlesen** muss an der ersten reinen Scanseite
+   anhalten, statt eine spätere Seite zu überspringen oder still abzubrechen.
+
+
+## 2026-12-01 · PR #1390 PDF-Fallback / PDF fallback
+
+| Bereich / Scope | Änderung / Change | Prüfung / Validation |
+| --- | --- | --- |
+| Reader-PDF-Text | **DE:** Der pypdf-Fallback parst fremde PDF-Bytes jetzt in einem eigenen Python-Prozess. Der Elternprozess erzwingt sechs Sekunden Laufzeit und 256 KiB Ausgabe; POSIX-Kinder begrenzen zusätzlich CPU und Adressraum, sofern die Runtime diese Limits bereitstellt. **EN:** The pypdf fallback now parses untrusted PDF bytes in a separate Python process. The parent enforces a six-second wall timeout and 256 KiB output cap; POSIX children also cap CPU and address space where the runtime exposes those limits. | **DE:** Zwei echte Unterprozess-Tests bestanden: Text aus einer synthetischen PDF extrahiert und einen absichtlich hängenden Prozess beendet. Kein Android-Gerätetest; Windows-/Android-spezifische Speicherlimits bleiben unbestätigt. **EN:** Two real subprocess tests passed: extracted text from a synthetic PDF and terminated an intentionally stalled process. No Android device run; Windows/Android-specific memory limits remain unverified. |
+
+
+## Foto und gespeicherten OCR-Text direkt im Dokument ansehen und vorlesen
+
+Bei einer kleinen geprüften JPG-/PNG-Datei zeigt die Detailseite das Bild auch
+dann, wenn noch kein Vorschaubild vorliegt. Darunter kann man den bereits
+erkannten Text direkt mit der bestehenden privaten Vorlesefunktion abspielen.
+Bei langen Vorschauen lassen sich die Abschnitte einzeln vorlesen. Die APK
+verwendet die lokal gewählte Android-Stimme (falls so eingerichtet); Desktop
+oder Server können die bereits konfigurierte Piper-Engine nutzen. Dieser
+Schritt installiert weder Piper noch eine Stimme. Für PDFs führt die
+Dokumentvorschau direkt zum PDF-Reader; Scan-OCR bleibt dort seitenweise.
+
+Der Text stammt aus der Freigabe und der exakten aktuellen Datei. Der Browser
+sendet nur Abschnitt und Versionsnachweis, keinen frei eingegebenen Text.
+Die Datei und der gespeicherte OCR-Text werden beim Vorlesen erneut geprüft.
+Es werden weder Originaldokument noch gespeicherter OCR-Text verändert.
+
+## Antwortgrenze der OCR-Textanzeige
+
+Die Textanzeige liest höchstens 20.000 UTF-8-Bytes (passend zu maximal 5.000
+Unicode-Zeichen der Serverantwort). Auch ohne verlässlichen Content-Length-Header
+wird eine größere Antwort beim Lesen abgebrochen, ungültiges UTF-8 wird abgelehnt.
+Nach dem Dekodieren gilt zusätzlich dieselbe Grenze von 5.000 Unicode-Codepoints
+wie auf dem Server, auch für ASCII, BMP-Zeichen und gemischten Text. Ein Unicode-
+Codepoint außerhalb der BMP wird nicht doppelt gezählt. Es erscheint kein Teiltext. Bei Fehlern kann die Seite erneut erkannt werden.
+Die gleiche begrenzte Stream-Lesefunktion schützt jetzt auch WAV-Antworten
+(maximal 8 MiB) und Fehlerantworten (maximal 4 KiB). Bei Überschreitung wird
+der Stream abgebrochen, es wird kein Audio-Objekt für Teilbytes erzeugt und
+keine Fehlermeldung aus dem Teilinhalt ausgewählt. Gültige WAV-Signatur,
+MIME-Typ und serverseitige Zugriffsprüfungen bleiben unverändert. Nach einem
+Fehler ist ein ausdrücklicher erneuter Versuch möglich.
