@@ -1,0 +1,56 @@
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+art = Image("forky-boot.png");
+scale = Window.GetWidth() / art.GetWidth();
+heightScale = Window.GetHeight() / art.GetHeight();
+if (heightScale < scale) scale = heightScale;
+fit = art.Scale(art.GetWidth() * scale, art.GetHeight() * scale);
+back = Sprite(fit);
+back.SetPosition((Window.GetWidth() - fit.GetWidth()) / 2,
+                 (Window.GetHeight() - fit.GetHeight()) / 2, 0);
+
+promptLine = Sprite();
+entryLine = Sprite();
+messageLine = Sprite();
+
+fun show_line(sprite, text, y) {
+    if (text == "") { sprite.SetOpacity(0); return; }
+    label = Image.Text(text, 1, 1, 1);
+    sprite.SetImage(label);
+    sprite.SetPosition((Window.GetWidth() - label.GetWidth()) / 2, y, 10);
+    sprite.SetOpacity(1);
+}
+
+fun show_normal() {
+    back.SetOpacity(1);
+    promptLine.SetOpacity(0);
+    entryLine.SetOpacity(0);
+}
+
+fun show_prompt(prompt, entry) {
+    back.SetOpacity(0);
+    show_line(promptLine, prompt, Window.GetHeight() * 0.4);
+    show_line(entryLine, entry, Window.GetHeight() * 0.5);
+}
+
+fun show_password(prompt, count) {
+    masked = "";
+    for (i = 0; i < count && i < 32; i++) masked += "*";
+    show_prompt(prompt, masked);
+}
+
+fun show_message(text) {
+    show_line(messageLine, text, Window.GetHeight() * 0.85);
+}
+
+fun hide_message(text) {
+    messageLine.SetOpacity(0);
+}
+
+show_normal();
+Plymouth.SetDisplayNormalFunction(show_normal);
+Plymouth.SetDisplayQuestionFunction(show_prompt);
+Plymouth.SetDisplayPasswordFunction(show_password);
+Plymouth.SetDisplayMessageFunction(show_message);
+Plymouth.SetHideMessageFunction(hide_message);

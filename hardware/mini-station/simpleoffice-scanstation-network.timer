@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect a SimpleOffice network snapshot shortly after boot
+
+[Timer]
+OnBootSec=70s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
