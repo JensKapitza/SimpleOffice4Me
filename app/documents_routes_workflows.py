@@ -13,6 +13,7 @@ from .form_store import StockAdjustmentCommittedError
 from .document_search_return import document_search_return
 from .photo_preview_speech import detail_context
 from .document_copy_events import capture_copy_completed
+from .folder_import_detail import folder_import_detail
 from .v2.contracts import LogicalObjectId, StorageLocation
 from .v2.storage_runtime import (
     restore_document as restore_document_v2,
@@ -67,6 +68,7 @@ def detail(document_id: str):
         smart_folders=smart_views.activated_folders(),
         document_smart_folders=smart_views.assigned_to(document_id),
         import_origin_path=smart_views.import_origin_view_path(document),
+        import_provenance=folder_import_detail(document),
         versions=store.versions(document_id),
         content_recovery_versions=store.content_recovery_versions(document_id),
         relationships=relationships,
