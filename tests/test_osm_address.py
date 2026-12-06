@@ -1,6 +1,7 @@
 import json
 import io
 import os
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -56,6 +57,35 @@ class OsmAddressTests(unittest.TestCase):
     def test_search_does_not_use_network_without_local_index(self):
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual([], LocalAddressIndex(Path(root)).search("Musterstraße 12"))
+
+    def test_index_diagnostics_report_contents_and_use_read_only_database_access(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            report = index.diagnostics()
+            self.assertFalse(report["ready"])
+            self.assertEqual("no_index", report["error"])
+
+            with index._db() as db:
+                db.execute(
+                    "INSERT INTO address(street,house_number,postal,city,country,state,lat,lon,osm_type,osm_id,normalized) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    ("Teststraße", "12", "47137", "Duisburg", "DE", "NRW", "51.4", "6.7", "node", "1", "teststrasse 12 duisburg"),
+                )
+                db.execute(
+                    "INSERT INTO address(street,house_number,postal,city,country,state,lat,lon,osm_type,osm_id,normalized) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    ("Beispielweg", "3", "", "Duisburg", "DE", "NRW", "51.4", "6.7", "node", "2", "beispielweg 3 duisburg"),
+                )
+
+            report = index.diagnostics()
+            self.assertTrue(report["ready"])
+            self.assertEqual("ok", report["integrity"])
+            self.assertEqual((2, 1, 1), (report["count"], report["cities"], report["postcodes"]))
+            self.assertEqual(0, report["missing_city"])
+            self.assertEqual(1, report["missing_postal"])
+            self.assertEqual([], report["missing_indexes"])
+            self.assertEqual(2, len(report["samples"]))
+            with self.assertRaises(sqlite3.OperationalError):
+                with sqlite3.connect(index.db_path.as_uri() + "?mode=ro", uri=True) as db:
+                    db.execute("DELETE FROM address")
 
     def test_search_tolerates_missing_city_on_osm_address(self):
         with tempfile.TemporaryDirectory() as root:

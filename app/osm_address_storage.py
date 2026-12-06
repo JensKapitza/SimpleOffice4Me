@@ -257,6 +257,52 @@ class LocalAddressIndex:
         status["staging_checkpoint_available"] = self.staging_db_path.is_file()
         return status
 
+    def diagnostics(self) -> dict[str, Any]:
+        """Inspect the published index without creating or changing database files."""
+        if not self.db_path.is_file():
+            return {"ready": False, "error": "no_index", "count": 0, "cities": 0, "postcodes": 0}
+        uri = self.db_path.as_uri() + "?mode=ro"
+        try:
+            with sqlite3.connect(uri, uri=True, timeout=5) as db:
+                db.execute("PRAGMA query_only=ON")
+                tables = {row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )}
+                if "address" not in tables:
+                    return {"ready": False, "error": "missing_address_table", "count": 0, "cities": 0, "postcodes": 0}
+                integrity = str(db.execute("PRAGMA quick_check(1)").fetchone()[0])
+                columns = {row[1] for row in db.execute("PRAGMA table_info(address)")}
+                required = {"street", "house_number", "postal", "city", "country", "state", "lat", "lon", "osm_type", "osm_id"}
+                if not required.issubset(columns):
+                    return {"ready": False, "error": "incomplete_schema", "integrity": integrity,
+                            "missing_columns": sorted(required - columns), "count": 0, "cities": 0, "postcodes": 0}
+                row = db.execute(
+                    """SELECT COUNT(*), COUNT(DISTINCT NULLIF(TRIM(city), '')),
+                              COUNT(DISTINCT NULLIF(TRIM(postal), '')),
+                              SUM(CASE WHEN TRIM(city) = '' THEN 1 ELSE 0 END),
+                              SUM(CASE WHEN TRIM(postal) = '' THEN 1 ELSE 0 END)
+                       FROM address"""
+                ).fetchone()
+                samples = [dict(zip(("street", "house_number", "postal", "city", "country", "state"), item))
+                           for item in db.execute(
+                               "SELECT street, house_number, postal, city, country, state FROM address ORDER BY city, street, house_number LIMIT 5"
+                           )]
+                indexes = {item[1] for item in db.execute("PRAGMA index_list(address)")}
+        except sqlite3.Error as exc:
+            return {"ready": False, "error": "database_error", "detail": type(exc).__name__,
+                    "count": 0, "cities": 0, "postcodes": 0}
+        required_indexes = {"address_postal", "address_city", "address_street"}
+        missing_indexes = sorted(required_indexes - indexes)
+        return {
+            "ready": integrity == "ok" and int(row[0] or 0) > 0 and not missing_indexes,
+            "integrity": integrity,
+            "count": int(row[0] or 0), "cities": int(row[1] or 0), "postcodes": int(row[2] or 0),
+            "missing_city": int(row[3] or 0), "missing_postal": int(row[4] or 0),
+            "search_indexes": sorted(indexes), "required_indexes": sorted(required_indexes),
+            "missing_indexes": missing_indexes,
+            "samples": samples,
+        }
+
     def _write_status(self, **values: Any) -> None:
         # Status writes must stay O(1). Calling status() here used to execute a
         # full COUNT(*) and made the worker appear stuck after a large import.
