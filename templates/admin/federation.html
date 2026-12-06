@@ -499,8 +499,8 @@
             <strong>{{ 'Connected peers' if g.language == 'en' else 'Verbundene Peers' }}</strong>
             <span class="badge text-bg-secondary">{{ peers|length }}</span>
           </div>
-          <div class="table-responsive">
-            <table class="table align-middle mb-0">
+          <div class="table-responsive federation-peer-list">
+            <table class="table align-middle mb-0" role="table">
               <thead><tr><th scope="col">Peer</th><th scope="col">Status</th><th scope="col">{{ 'Priority' if g.language == 'en' else 'Priorität' }}</th><th scope="col">{{ 'Actions' if g.language == 'en' else 'Aktionen' }}</th></tr></thead>
               <tbody>
                 {% for peer in peers %}
@@ -562,11 +562,14 @@
                       {% if manual_confirmation %}<br><small>{{ 'User confirmation' if g.language == 'en' else 'Benutzerbestätigung' }} ({{ manual_confirmation.status_label }}): {{ ('Page opened' if manual_confirmation.outcome == 'reachable' else 'unreachable') if g.language == 'en' else ('Seite geöffnet' if manual_confirmation.outcome == 'reachable' else 'nicht erreichbar') }} · {{ manual_confirmation.confirmed_at_label }} · {{ manual_confirmation.actor|e }} · {{ 'not technically verified' if g.language == 'en' else 'nicht technisch verifiziert' }}</small>{% endif %}
                     </td>
                     <td>
-                      <form method="post" action="{{ url_for('federation_admin.set_server_priority', peer_id=peer.peer_id) }}" class="input-group input-group-sm">
+                      <form method="post" action="{{ url_for('federation_admin.set_server_priority', peer_id=peer.peer_id) }}">
                         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="_return_view" value="peers">
-                        <input class="form-control" type="number" name="priority" min="-1000" max="1000" value="{{ state.server_priority or 0 }}" aria-label="{{ 'Server priority' if g.language == 'en' else 'Server-Priorität' }}">
-                        <button class="btn btn-outline-secondary" type="submit">{{ 'Set' if g.language == 'en' else 'Setzen' }}</button>
+                        <label class="form-label small mb-1" for="fed-server-priority-{{ loop.index }}">{{ 'Server priority' if g.language == 'en' else 'Server-Priorität' }}</label>
+                        <div class="input-group input-group-sm">
+                          <input class="form-control" id="fed-server-priority-{{ loop.index }}" type="number" name="priority" min="-1000" max="1000" value="{{ state.server_priority or 0 }}">
+                          <button class="btn btn-outline-secondary" type="submit">{{ 'Set' if g.language == 'en' else 'Setzen' }}</button>
+                        </div>
                       </form>
                     </td>
                     <td>
@@ -603,11 +606,13 @@
                           <button class="btn btn-sm btn-outline-primary" type="submit" {% if not peer.enabled %}disabled{% endif %}>{{ 'Run signed outbound check' if g.language == 'en' else 'Ausgehend signiert prüfen' }}</button>
                         </form>
                         {% if peer.base_url.startswith('https://') or peer.base_url.startswith('http://') %}
-                        <button class="btn btn-sm btn-outline-secondary" type="button" data-peer-open="{{ peer.peer_id|e }}" data-peer-url="{{ peer.base_url|e }}" aria-label="{{ ('Open peer page of ' ~ peer.label ~ ' in new tab') if g.language == 'en' else ('Peer-Seite von ' ~ peer.label ~ ' im neuen Tab öffnen') }}">{{ 'Open peer page' if g.language == 'en' else 'Peer-Seite öffnen' }}</button>
+                        <button class="btn btn-sm btn-outline-secondary" type="button" data-peer-open="{{ peer.peer_id|e }}" data-peer-url="{{ peer.base_url|e }}" aria-label="{{ ('Open peer page of ' ~ peer.label) if g.language == 'en' else ('Peer-Seite von ' ~ peer.label ~ ' öffnen') }}">{{ 'Open peer page' if g.language == 'en' else 'Peer-Seite öffnen' }}</button>
                         <button class="btn btn-sm btn-outline-secondary" type="button" data-peer-browser-check="{{ peer.peer_id|e }}" data-peer-url="{{ peer.base_url|e }}">{{ 'Check browser' if g.language == 'en' else 'Browser prüfen' }}</button>
                         <button class="btn btn-sm btn-outline-secondary" type="button" data-peer-manual-confirm="{{ peer.peer_id|e }}" data-peer-manual-outcome="reachable" data-peer-confirm-url="{{ url_for('federation_admin.manual_network_diagnostic_confirmation', peer_id=peer.peer_id) }}" data-peer-confirm-csrf="{{ csrf_token() }}">{{ 'Page opened successfully' if g.language == 'en' else 'Seite erfolgreich geöffnet' }}</button>
                         <button class="btn btn-sm btn-outline-secondary" type="button" data-peer-manual-confirm="{{ peer.peer_id|e }}" data-peer-manual-outcome="unreachable" data-peer-confirm-url="{{ url_for('federation_admin.manual_network_diagnostic_confirmation', peer_id=peer.peer_id) }}" data-peer-confirm-csrf="{{ csrf_token() }}">{{ 'Unreachable (manual)' if g.language == 'en' else 'Nicht erreichbar (manuell)' }}</button>
-                        <span class="small text-secondary" role="status" aria-live="polite" data-peer-browser-status="{{ peer.peer_id|e }}">Client: {{ 'unchecked' if g.language == 'en' else 'ungeprüft' }}</span>
+                        <span class="small text-secondary w-100" role="status" aria-live="polite" data-peer-browser-status="{{ peer.peer_id|e }}">Client: {{ 'unchecked' if g.language == 'en' else 'ungeprüft' }}</span>
+                        <span class="small text-secondary w-100" role="status" aria-live="polite" data-peer-manual-status="{{ peer.peer_id|e }}"></span>
+                        <p class="small text-secondary w-100 mb-1">{{ 'For technical connection evidence, use Run signed outbound check. Browser and manual checks do not verify peer identity.' if g.language == 'en' else 'Für einen technischen Verbindungsnachweis ausgehend signiert prüfen. Browser-Prüfung und manuelle Bestätigung verifizieren keine Peer-Identität.' }}</p>
                         {% endif %}
                         <form method="post" action="{{ url_for('federation_admin.probe_peer', peer_id=peer.peer_id) }}">
                           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">

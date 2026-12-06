@@ -215,7 +215,7 @@ def verify_shadow_consistency(
         if (
             str(row.get("state") or "") != str(entry["state"])
             or str(row.get("location") or "") != str(entry["location"])
-            or int(row.get("size") or -1) != int(entry["size"])
+            or row.get("size") != int(entry["size"])
             or str(row.get("content_sha256") or "") != str(entry["sha256"])
         ):
             blockers.append(f"V1/V2 catalog state differs: {object_id}")

@@ -2,9 +2,10 @@ const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const {install, safePeerUrl} = require("../static/js/federation_browser_diagnostics.js");
 
-function harness({fetchImpl, confirmResult = true, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout} = {}) {
+function harness({fetchImpl, confirmResult = true, setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, origin = "https://peer.example", userAgent = "Browser", assignImpl, openImpl} = {}) {
   const listeners = new Map();
   const status = {dataset: {peerBrowserStatus: "peer-a"}, textContent: "Client: ungeprüft"};
+  const manualStatus = {dataset: {peerManualStatus: "peer-a"}, textContent: "Manuell: ungeprüft"};
   const buttons = [
     {dataset: {peerOpen: "peer-a", peerUrl: "https://peer.example/base"}},
     {dataset: {peerBrowserCheck: "peer-a", peerUrl: "https://peer.example/base"}},
@@ -18,6 +19,7 @@ function harness({fetchImpl, confirmResult = true, setTimeoutImpl = setTimeout, 
   const document = {
     querySelectorAll(selector) {
       if (selector === "[data-peer-browser-status]") return [status];
+      if (selector === "[data-peer-manual-status]") return [manualStatus];
       if (selector === "[data-peer-open]") return [buttons[0]];
       if (selector === "[data-peer-browser-check]") return [buttons[1]];
       if (selector === "[data-peer-manual-confirm]") return [buttons[2], buttons[3]];
@@ -26,6 +28,7 @@ function harness({fetchImpl, confirmResult = true, setTimeoutImpl = setTimeout, 
   };
   const opened = [];
   const confirms = [];
+  const navigations = [];
   const window = {
     URL,
     URLSearchParams,
@@ -34,11 +37,13 @@ function harness({fetchImpl, confirmResult = true, setTimeoutImpl = setTimeout, 
     setTimeout: setTimeoutImpl,
     clearTimeout: clearTimeoutImpl,
     fetch: fetchImpl || (async () => ({ok: true, async json() { return {status: "recorded", outcome: "reachable", actor: "admin", confirmed_at: 1_800_000_000, technical_verification: false}; }})),
-    open: (...args) => opened.push(args),
+    location: {origin, assign: assignImpl || (url => navigations.push(url))},
+    navigator: {userAgent},
+    open: openImpl || ((...args) => opened.push(args)),
     confirm: message => { confirms.push(message); return confirmResult; },
   };
   install(document, window);
-  return {buttons, listeners, status, opened, confirms};
+  return {buttons, listeners, status, manualStatus, opened, confirms, navigations};
 }
 
 test("only credential-free HTTP(S) peer URLs are eligible for browser actions", () => {
@@ -103,8 +108,8 @@ test("manual confirmation is persisted with same-origin credentials and remains 
   }});
   await page.listeners.get(page.buttons[2])();
   assert.equal(page.confirms.length, 1);
-  assert.match(page.status.textContent, /manuell bestätigt/);
-  assert.match(page.status.textContent, /nicht technisch verifiziert/);
+  assert.match(page.manualStatus.textContent, /manuell bestätigt/);
+  assert.match(page.manualStatus.textContent, /nicht technisch verifiziert/);
   assert.equal(requests[0][0], "/admin/federation/peers/peer-a/diagnostics/manual");
   assert.equal(requests[0][1].method, "POST");
   assert.equal(requests[0][1].credentials, "same-origin");
@@ -119,16 +124,16 @@ test("manual non-reachability is recorded as a user assertion, not technical evi
     return {ok: true, async json() { return {status: "recorded", outcome: "unreachable", actor: "admin", confirmed_at: 1_800_000_000, technical_verification: false}; }};
   }});
   await page.listeners.get(page.buttons[3])();
-  assert.match(page.status.textContent, /nicht erreichbar/);
+  assert.match(page.manualStatus.textContent, /nicht erreichbar/);
   assert.match(requests[0][1].body, /outcome=unreachable/);
-  assert.match(page.status.textContent, /nicht technisch verifiziert/);
+  assert.match(page.manualStatus.textContent, /nicht technisch verifiziert/);
 });
 
 test("declining manual confirmation leaves the state unchanged", async () => {
   const requests = [];
   const page = harness({confirmResult: false, fetchImpl: async (...args) => { requests.push(args); }});
   await page.listeners.get(page.buttons[2])();
-  assert.equal(page.status.textContent, "Client: ungeprüft");
+  assert.equal(page.manualStatus.textContent, "Manuell: ungeprüft");
   assert.equal(requests.length, 0);
 });
 
@@ -149,4 +154,48 @@ test("browser diagnostics use English messages for an English page", () => {
     : selector === "[data-peer-open]" ? [button] : []}, {URL, open() {}});
   listeners.get("open")();
   assert.equal(status.textContent, "Client: cannot assess (invalid peer address); no connection evidence");
+});
+
+test("cross-origin browser check explains CSP without trying to contact the peer", async () => {
+  const requests = [];
+  const page = harness({origin: "http://127.0.0.1:8765", fetchImpl: async (...args) => requests.push(args)});
+  await page.listeners.get(page.buttons[1])();
+  assert.equal(requests.length, 0);
+  assert.match(page.status.textContent, /Sicherheitsrichtlinie gesperrt/);
+  assert.match(page.status.textContent, /ausgehend signiert prüfen/);
+  assert.match(page.status.textContent, /kein Offline-Nachweis/);
+});
+
+test("Android opens a validated external peer through top-level navigation, not a popup", () => {
+  const page = harness({origin: "http://127.0.0.1:8765", userAgent: "WebView SimpleOffice4Me-Android/test"});
+  page.listeners.get(page.buttons[0])();
+  assert.deepEqual(page.navigations, ["https://peer.example/base"]);
+  assert.deepEqual(page.opened, []);
+  assert.match(page.status.textContent, /Öffnen angefordert/);
+  assert.doesNotMatch(page.status.textContent, /Seite geöffnet/);
+  page.buttons[0].dataset.peerUrl = "javascript:alert(1)";
+  page.listeners.get(page.buttons[0])();
+  assert.equal(page.navigations.length, 1);
+  assert.match(page.status.textContent, /ungültige Peer-Adresse/);
+});
+
+test("a failed navigation request is not displayed as an opened peer", () => {
+  const page = harness({origin: "http://127.0.0.1:8765", userAgent: "SimpleOffice4Me-Android/test", assignImpl: () => { throw new Error("blocked"); }});
+  page.listeners.get(page.buttons[0])();
+  assert.match(page.status.textContent, /konnte nicht angefordert werden/);
+});
+
+test("manual confirmation and delayed browser results keep separate evidence", async () => {
+  let finishProbe;
+  const page = harness({fetchImpl: (_url, options) => options.method === "GET"
+    ? new Promise(resolve => { finishProbe = resolve; })
+    : Promise.resolve({ok: true, async json() { return {status: "recorded", outcome: "unreachable", actor: "admin", confirmed_at: 1_800_000_000, technical_verification: false}; }})});
+  const pending = page.listeners.get(page.buttons[1])();
+  await page.listeners.get(page.buttons[3])();
+  assert.match(page.manualStatus.textContent, /nicht erreichbar/);
+  assert.match(page.status.textContent, /Prüfung läuft/);
+  finishProbe({type: "opaque", status: 0});
+  await pending;
+  assert.match(page.status.textContent, /Antwort nicht verifizierbar/);
+  assert.match(page.manualStatus.textContent, /nicht technisch verifiziert/);
 });

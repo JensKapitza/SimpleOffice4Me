@@ -11,6 +11,7 @@ from flask import Blueprint, abort, current_app, g, jsonify, render_template, re
 from .access_control import audit, is_admin
 from .audio_output_discovery import discover_receiver_outputs, discover_microphone_inputs
 from .audio_streamer import manager, receiver_sdp
+from .optional_local_setup import bundled_android_runtime
 from .auth import login_required
 from .audio_streamer_config import settings as stream_settings, DEFAULTS, default_settings
 from .translations import translate as _translate
@@ -53,7 +54,11 @@ def _runtime_error():
 def page():
     from .streamer_care_hints import suggest_streamer_review
     state = manager.status()
-    return render_template("admin/audio_streamer.html", status=state, settings={name: stream_settings(name) for name in DEFAULTS}, windows_audio=platform.system() == "Windows", streamer_hints=suggest_streamer_review(state))
+    android = bundled_android_runtime()
+    return render_template("admin/audio_streamer.html", status=state,
+                           settings={name: stream_settings(name) for name in DEFAULTS},
+                           windows_audio=platform.system() == "Windows", android_audio=android,
+                           streamer_hints=[] if android else suggest_streamer_review(state))
 
 
 @bp.get("/status")

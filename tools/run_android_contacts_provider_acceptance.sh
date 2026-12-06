@@ -75,7 +75,14 @@ installed="$(adb_for_test shell pm list packages de.simpleoffice4me.android | tr
 [[ -z "$installed" ]] || { echo 'Use a fresh AVD without SimpleOffice already installed' >&2; exit 2; }
 adb_for_test install "$apk"
 adb_for_test install -t "$test_apk"
-result="$(adb_for_test shell am instrument -w -r -e disposable yes \
+args=()
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP:-}" == true ]]; then
+  args+=(-e audio_rtp yes)
+fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED:-}" == true ]]; then
+  args+=(-e audio_protected yes)
+fi
+result="$(adb_for_test shell am instrument -w -r -e disposable yes "${args[@]}" \
   de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance | tr -d '\r')"
 printf '%s\n' "$result"
 require_acceptance() {
@@ -93,3 +100,9 @@ require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear
 require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_provider=pass'
 require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_photo_provider=pass'
 require_acceptance 'INSTRUMENTATION_CODE: -1'
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP:-}" == true ]]; then
+  require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_audio_rtp_restart=pass'
+fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED:-}" == true ]]; then
+  require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_audio_protected_policy_pcm=pass'
+fi
