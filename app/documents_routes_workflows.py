@@ -11,6 +11,7 @@ from .contact_company_data import company_data_metadata_from_form, company_searc
 from .mail_document_access import private_mail_document
 from .form_store import StockAdjustmentCommittedError
 from .document_search_return import document_search_return
+from .photo_preview_speech import detail_context
 from .document_copy_events import capture_copy_completed
 from .v2.contracts import LogicalObjectId, StorageLocation
 from .v2.storage_runtime import (
@@ -62,6 +63,7 @@ def detail(document_id: str):
         "documents/detail.html",
         document=visible_document,
         image_ocr_on_device=android_image_ocr_configured(),
+        **detail_context(document, visible_document["ocr_text"], g.user["username"]),
         smart_folders=smart_views.activated_folders(),
         document_smart_folders=smart_views.assigned_to(document_id),
         import_origin_path=smart_views.import_origin_view_path(document),
@@ -498,48 +500,6 @@ def discover_archives():
     _store().discover_archives(str(g.user["username"]))
     flash("Angeschlossene Laufwerke wurden nach Archivmarkern geprüft.")
     return redirect(url_for("documents.archives"))
-
-
-@bp.route("/sources/ssh")
-@login_required
-def ssh_sources():
-    return render_template("documents/ssh_sources.html", sources=_store().ssh_sources())
-
-
-@bp.post("/sources/ssh")
-@login_required
-def register_ssh_source():
-    try:
-        _store().register_ssh_source(
-            request.form.get("name", ""), request.form.get("host", ""), request.form.get("username", ""),
-            request.form.get("remote_path", ""), request.form.get("key_path", ""), str(g.user["username"]),
-        )
-        flash("SSH-Quelle registriert. Für die Synchronisation wird ein SSH-Schlüssel verwendet.")
-    except ValueError as exc:
-        flash(str(exc))
-    return redirect(url_for("documents.ssh_sources"))
-
-
-@bp.post("/sources/ssh/<source_id>/sync")
-@login_required
-def sync_ssh_source(source_id: str):
-    try:
-        imported = _store().sync_ssh_source(source_id, str(g.user["username"]))
-        flash(f"SSH-Import abgeschlossen: {imported} Datei(en) übernommen.")
-    except (OSError, RuntimeError, ValueError) as exc:
-        flash(str(exc))
-    return redirect(url_for("documents.ssh_sources"))
-
-
-@bp.post("/sources/ssh/<source_id>/remove")
-@login_required
-def remove_ssh_source(source_id: str):
-    try:
-        _store().remove_ssh_source(source_id, str(g.user["username"]))
-        flash("SSH-Quelle entfernt. Auf dem entfernten System und im Archiv wurden keine Dateien gelöscht.")
-    except ValueError as exc:
-        flash(str(exc))
-    return redirect(url_for("documents.ssh_sources"))
 
 
 @bp.route("/contacts")

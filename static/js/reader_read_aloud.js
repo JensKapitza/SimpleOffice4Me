@@ -3,6 +3,9 @@
 
   const wavMime = 'audio/wav';
   const maxWavBytes = 8 * 1024 * 1024;
+  const maxOcrTextCharacters = 5000; // Same Unicode code-point limit as the server.
+  const maxOcrTextBytes = maxOcrTextCharacters * 4;
+  const maxProblemBytes = 4096; // Only a small application error code is expected.
   const maxPagesPerRun = 5;
 
   function sameOriginUrl(value) {
@@ -17,22 +20,65 @@
     return null;
   }
 
+  async function readBoundedBytes(response, maximum) {
+    const length = Number(response.headers.get('Content-Length'));
+    if (length > maximum) throw new Error('Oversized response');
+    if (!response.body?.getReader) throw new Error('Missing response stream');
+    const reader = response.body.getReader();
+    const buffer = new Uint8Array(maximum);
+    let size = 0;
+    try {
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        if (value.byteLength > maximum - size) throw new Error('Oversized response');
+        buffer.set(value, size);
+        size += value.byteLength;
+      }
+      return buffer.subarray(0, size);
+    } catch (error) {
+      // Do not wait for cancellation of a potentially stalled upstream stream.
+      reader.cancel().catch(() => {});
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
   async function readWav(response) {
     if (response.headers.get('Content-Type') !== wavMime) throw new Error('Unexpected audio type');
-    const length = response.headers.get('Content-Length');
-    if (length && /^\d+$/.test(length) && Number(length) > maxWavBytes) throw new Error('WAV too large');
-    const blob = await response.blob();
-    if (blob.size < 44 || blob.size > maxWavBytes) throw new Error('Invalid WAV size');
-    const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
-    const signature = String.fromCharCode(...header);
+    const bytes = await readBoundedBytes(response, maxWavBytes);
+    if (bytes.length < 44) throw new Error('Invalid WAV size');
+    const signature = String.fromCharCode(...bytes.subarray(0, 12));
     if (!signature.startsWith('RIFF') || signature.slice(8) !== 'WAVE') throw new Error('Invalid WAV');
-    return blob;
+    return new Blob([bytes], {type: wavMime});
+  }
+
+  async function readOcrText(response) {
+    const bytes = await readBoundedBytes(response, maxOcrTextBytes);
+    const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+    if (!text.trim() || Array.from(text).length > maxOcrTextCharacters) throw new Error('Invalid OCR text');
+    return text;
+  }
+
+  async function readProblem(response) {
+    try {
+      const bytes = await readBoundedBytes(response, maxProblemBytes);
+      return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    } catch (_) {
+      return null;
+    }
   }
 
   function initialize(root) {
     const reader = root.closest('[data-document-reader], #reader-root');
     const start = root.querySelector('[data-speech-start]');
     const ocr = root.querySelector('[data-speech-ocr]');
+    const ocrText = root.querySelector('[data-speech-ocr-text]');
+    const ocrResult = root.querySelector('[data-speech-ocr-result]');
+    const ocrOutput = root.querySelector('[data-speech-ocr-output]');
+    const ocrSelect = root.querySelector('[data-speech-ocr-select]');
+    const ocrDismiss = root.querySelector('[data-speech-ocr-dismiss]');
     const continuous = root.querySelector('[data-speech-continuous]');
     const jump = root.querySelector('[data-speech-jump]');
     const pause = root.querySelector('[data-speech-pause]');
@@ -53,6 +99,7 @@
     const lastPage = Number.isSafeInteger(rawCount) && rawCount <= 10000 && rawCount > 1 ? rawCount : 0;
     const url = sameOriginUrl(root.dataset.speechUrl);
     const ocrUrl = sameOriginUrl(root.dataset.speechOcrUrl);
+    const ocrTextUrl = sameOriginUrl(root.dataset.speechOcrTextUrl);
     const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
     const pageNumber = () => {
       if (epub) return Number(reader?.dataset.speechChapter) || 0;
@@ -61,9 +108,11 @@
     };
     const label = (key, fallback) => root.dataset[key] || fallback;
     const forPage = (key, fallback, page) => label(key, fallback).replace('{page}', String(page));
-    const available = Boolean(version && url && csrf() && typeof Audio === 'function' &&
-      typeof AbortController === 'function' && typeof URL.createObjectURL === 'function' &&
-      typeof URL.revokeObjectURL === 'function');
+    const requestsAvailable = Boolean(version && csrf() && typeof AbortController === 'function');
+    const available = Boolean(requestsAvailable && url && typeof Audio === 'function' &&
+      typeof URL.createObjectURL === 'function' && typeof URL.revokeObjectURL === 'function');
+    const textAvailable = Boolean(requestsAvailable && ocrTextUrl && ocrText && ocrResult && ocrOutput &&
+      typeof TextDecoder === 'function');
     let active = null;
     let state = 'idle';
     let displayedPage = pageNumber();
@@ -80,8 +129,9 @@
     function render(nextState, message = '') {
       state = nextState;
       const total = totalSegments();
-      const canStart = available && (!epub || (pageNumber() > 0 && total > 0)) &&
-        ['idle', 'error', 'unavailable'].includes(state);
+      const ready = ['idle', 'error', 'unavailable'].includes(state);
+      const canStart = available && (!epub || (pageNumber() > 0 && total > 0)) && ready;
+      if (ocrText) ocrText.disabled = !ready || !textAvailable;
       if (previousSegment) previousSegment.disabled = !available || segment <= 1;
       if (nextSegment) nextSegment.disabled = !available || segment >= total;
       if (segmentStatus) segmentStatus.textContent = total
@@ -98,13 +148,19 @@
       }
       pause.disabled = !['playing', 'paused'].includes(state);
       stop.disabled = !active;
-      if (rotation) rotation.disabled = !canStart || !ocrUrl;
+      if (rotation) rotation.disabled = !(canStart && ocrUrl) && !(ready && textAvailable);
       pause.textContent = state === 'paused'
         ? label('speechResumeLabel', 'Resume') : label('speechPauseLabel', 'Pause');
       status.textContent = message;
     }
 
-    function release(nextState = 'idle', message = '', target = null) {
+    function clearOcrText() {
+      if (ocrOutput) ocrOutput.value = '';
+      if (ocrResult) ocrResult.hidden = true;
+    }
+
+    function release(nextState = 'idle', message = '', target = null, keepOcrText = false) {
+      if (!keepOcrText) clearOcrText();
       const previous = active;
       active = null;
       jumpPage = target;
@@ -133,7 +189,9 @@
     }
 
     function fail(request) {
-      if (isCurrent(request)) release('error', label('speechError', 'Could not play this page.'));
+      if (isCurrent(request)) release('error', request.textOnly
+        ? label('speechOcrTextError', 'The recognized text could not be displayed.')
+        : label('speechError', 'Could not play this page.'));
     }
 
     async function play(request) {
@@ -158,7 +216,7 @@
       const statusCode = response.status;
       if (statusCode === 413 || statusCode === 422 || statusCode === 503) {
         // Only recognized application codes may select localized messages.
-        const problem = await response.json().catch(() => null);
+        const problem = await readProblem(response);
         if (!isCurrent(request)) return;
         const code = problem?.error;
         if (statusCode === 413) {
@@ -184,10 +242,12 @@
             ? label('speechBusy', 'Local read-aloud is busy. Wait a moment, then try again.')
             : label('speechTimeout', 'Preparing local audio took too long. Wait a moment, then try again.');
           release('error', guidance, request.continuing && request.page !== request.anchorPage ? request.page : null);
-        } else if (code === 'speech_disabled') {
-          release('unavailable', label('speechDisabled', 'Read aloud is turned off in Local extras.'));
-        } else if (code === 'android_speech_unavailable') {
-          release('unavailable', label('speechAndroidUnavailable', 'Install an offline voice for this language in Android settings.'));
+        } else if (code === 'speech_disabled' || code === 'android_speech_unavailable') {
+          const message = code === 'speech_disabled'
+            ? label('speechDisabled', 'Read aloud is turned off in Local extras.')
+            : label('speechAndroidUnavailable', 'Install an offline voice for this language in Android settings.');
+          // The speech engine is unavailable, not the already-recognized current page.
+          release('unavailable', message, null, !request.textOnly);
         } else if (code === 'pdf_source_timeout') {
           release('error', label('speechPdfSourceTimeout', 'Preparing the PDF took too long.'));
         } else if (code === 'pdf_stage_unavailable') {
@@ -226,15 +286,17 @@
     }
 
     function startPage(endpoint, button) {
-      if (!available || !endpoint || button.disabled) return;
+      const textOnly = button === ocrText;
+      if (!(textOnly ? textAvailable : available) || !endpoint || button.disabled) return;
       const page = pageNumber();
       const continuing = button === continuous;
       if (continuing && page !== displayedPage) return;
       if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
         window.dispatchEvent(new CustomEvent('simpleoffice:speech-start', {detail: root}));
       }
+      if (textOnly) clearOcrText();
       return fetchPage({
-        endpoint, page, anchorPage: page, ocr: button === ocr, continuing,
+        endpoint, page, anchorPage: page, ocr: button === ocr || textOnly, textOnly, continuing,
         endPage: continuing ? Math.min(lastPage, page + maxPagesPerRun - 1) : page,
       });
     }
@@ -264,7 +326,7 @@
       try {
         const response = await fetch(request.endpoint, {
           method: 'POST',
-          headers: {'Content-Type': 'application/json', Accept: wavMime, 'X-CSRF-Token': token},
+          headers: {'Content-Type': 'application/json', Accept: request.textOnly ? 'text/plain' : wavMime, 'X-CSRF-Token': token},
           credentials: 'same-origin',
           cache: 'no-store',
           redirect: 'error',
@@ -274,6 +336,17 @@
         if (!isCurrent(request)) return;
         if (!response.ok) {
           await showHttpError(request, response);
+          return;
+        }
+        if (request.textOnly) {
+          if (response.headers.get('Content-Type')?.split(';', 1)[0].toLowerCase() !== 'text/plain') {
+            throw new Error('Unexpected OCR response');
+          }
+          const text = await readOcrText(response);
+          if (!isCurrent(request)) return;
+          release('idle', forPage('speechOcrTextReady', 'Recognized text on page {page}.', request.page));
+          ocrOutput.value = text;
+          ocrResult.hidden = false;
           return;
         }
         const blob = await readWav(response);
@@ -289,12 +362,25 @@
       }
     }
 
-    render(available ? 'idle' : 'unavailable', available ? '' :
+    const usable = available || textAvailable;
+    render(usable ? 'idle' : 'unavailable', usable ? '' :
       label('speechUnavailable', 'Read aloud is unavailable.'));
-    if (!available) return;
+    if (!usable) return;
     start.addEventListener('click', () => startPage(url, start));
     continuous?.addEventListener('click', () => startPage(url, continuous));
     if (ocrUrl && ocr) ocr.addEventListener('click', () => startPage(ocrUrl, ocr));
+    if (textAvailable) {
+      ocrText.addEventListener('click', () => startPage(ocrTextUrl, ocrText));
+      ocrSelect?.addEventListener('click', () => {
+        if (ocrResult.hidden) return;
+        ocrOutput.focus();
+        ocrOutput.select();
+      });
+      ocrDismiss?.addEventListener('click', () => { release(); ocrText.focus(); });
+      rotation?.addEventListener('change', () => {
+        if (!ocrResult.hidden || active?.textOnly) release();
+      });
+    }
     pause.addEventListener('click', () => {
       if (!active || !active.audio || pause.disabled || !isCurrent(active)) return;
       if (state === 'paused') return play(active);
@@ -322,6 +408,12 @@
       displayedPage = nextPage;
       release();
     });
+    if (reader.hasAttribute?.('data-speech-section-picker')) {
+      position?.addEventListener('change', () => {
+        displayedPage = pageNumber();
+        release();
+      });
+    }
     reader.addEventListener('reader:page-changed', event => {
       const nextPage = event.detail?.page ?? pageNumber();
       if (displayedPage === nextPage) return;
@@ -333,9 +425,9 @@
       if (active && event.detail !== root) release();
     });
     document.addEventListener?.('visibilitychange', () => {
-      if (document.hidden && active) release();
+      if (document.hidden && (active || (ocrResult && !ocrResult.hidden))) release();
     });
-    const stopPlayback = () => { if (active) release(); };
+    const stopPlayback = () => { if (active || (ocrResult && !ocrResult.hidden)) release(); };
     window.addEventListener('pagehide', stopPlayback);
     window.addEventListener('simpleoffice:speech-stop', stopPlayback);
   }

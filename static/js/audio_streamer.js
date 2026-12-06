@@ -6,7 +6,7 @@
   const get = id => document.getElementById(id);
   const statusBox = get('stream-status');
   let busy = false, saved = {};
-  const nativeAudio = () => Boolean(window.SimpleOfficeNativeAudio);
+  const nativeAudio = () => root.dataset.androidAudio === 'true' || Boolean(window.SimpleOfficeNativeAudio);
   const show = (message, error) => {
     statusBox.className = 'alert alert-' + (error ? 'danger' : 'secondary');
     statusBox.textContent = message;

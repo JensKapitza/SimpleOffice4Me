@@ -110,6 +110,7 @@ def capture_inbox():
         analyze_url=url_for("inventory.capture_analyze"),
         marketplace_url=url_for("inventory_marketplace.search"),
         upload_url=url_for("inventory.capture_upload"),
+        max_photo_bytes=MAX_PHOTO_BYTES,
         books_url=url_for("inventory.create_book"),
         items_url=url_for("inventory.create_item"),
         lookup_url=url_for("inventory.book_lookup"),
@@ -142,6 +143,7 @@ def capture_upload():
     """Persist one photo immediately, then analyze the stored original."""
     from .capture_inbox_store import CaptureInboxStore
     from .inventory_capture import (
+        CapturePhotoTooLarge,
         analyze_photo,
         parse_batch_consent,
         public_entry,
@@ -168,10 +170,17 @@ def capture_upload():
             "Bitte neues Foto mit neuer Kennung senden.",
             409,
         )
+    except CapturePhotoTooLarge:
+        return jsonify({
+            "ok": False,
+            "error": f"Foto überschreitet {MAX_PHOTO_BYTES // (1024 * 1024)} MiB.",
+            "error_code": "photo_too_large",
+            "max_bytes": MAX_PHOTO_BYTES,
+        }), 413
     except ValueError as exc:
         return _public_error(
             exc,
-            "Foto fehlt, ist ungültig oder überschreitet 12 MiB. "
+            "Foto fehlt oder ist ungültig. "
             "Buchgruppe und Erfassungskennung prüfen; unterstützt werden JPEG, PNG und WebP.",
             400,
         )

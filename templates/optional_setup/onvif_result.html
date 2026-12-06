@@ -1,0 +1,41 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main id="main-content" class="container-xl py-4">
+  <a href="{{ url_for('optional_setup.index') }}#onvif">{{ 'Back to camera setup' if en else 'Zurück zur Kameraeinrichtung' }}</a>
+  <h1 class="h2 mt-3">{{ 'ONVIF camera test' if en else 'ONVIF-Kameratest' }}</h1>
+  {% if status == 'ok' %}
+    {% if profiles %}
+      <p>{{ 'The camera returned these media profiles. No image was requested.' if en else 'Die Kamera hat diese Medienprofile gemeldet. Es wurde kein Bild abgerufen.' }}</p>
+      <ul>
+        {% for profile in profiles %}
+          <li><strong>{{ profile.name }}</strong>
+            {% if profile.video_encoding %} · {{ profile.video_encoding }}{% endif %}
+            {% if profile.video_width and profile.video_height %} · {{ profile.video_width }} × {{ profile.video_height }} px{% endif %}
+            {% if profile.frame_rate_limit %} · {{ 'up to' if en else 'bis zu' }} {{ profile.frame_rate_limit }} {{ 'fps' if en else 'Bilder/s' }}{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p>{{ 'The camera did not report any media profiles.' if en else 'Die Kamera hat keine Medienprofile gemeldet.' }}</p>
+    {% endif %}
+  {% elif status == 'credentials' %}
+    <p>{{ 'The camera requires credentials. This test does not send passwords.' if en else 'Die Kamera verlangt Zugangsdaten. Dieser Test sendet keine Passwörter.' }}</p>
+  {% elif status == 'trust-config' %}
+    <p>{{ 'The configured camera CA file could not be loaded. Check the operator-provided PEM certificates. No connection was opened.' if en else 'Die konfigurierte Kamera-CA-Datei konnte nicht geladen werden. Prüfe die vom Betreiber bereitgestellten PEM-Zertifikate. Es wurde keine Verbindung geöffnet.' }}</p>
+  {% elif status == 'certificate' %}
+    <p>{{ 'The certificate is not trusted or does not match. Check the configured certificate name and the camera or system trust settings.' if en else 'Das Zertifikat ist nicht vertrauenswürdig oder passt nicht. Prüfe den eingestellten Zertifikatsnamen und die Vertrauenseinstellung für Kamera oder System.' }}</p>
+  {% elif status == 'timeout' %}
+    <p>{{ 'The camera did not respond in time. Check its network connection and try again.' if en else 'Die Kamera hat nicht rechtzeitig geantwortet. Prüfe ihre Netzwerkverbindung und versuche es erneut.' }}</p>
+  {% elif status == 'connection' %}
+    <p>{{ 'The camera could not be reached over HTTPS. Check its address and HTTPS port.' if en else 'Die Kamera war über HTTPS nicht erreichbar. Prüfe die Adresse und den HTTPS-Port.' }}</p>
+  {% elif status in ('service', 'response') %}
+    <p>{{ 'The camera did not return a valid Media 1 profile list. Check whether ONVIF Media 1 is enabled on the device.' if en else 'Die Kamera hat keine gültige Media-1-Profilliste zurückgegeben. Prüfe, ob ONVIF Media 1 am Gerät aktiviert ist.' }}</p>
+  {% elif status == 'busy' %}
+    <p>{{ 'Another camera test is already running.' if en else 'Es läuft bereits ein Kameratest.' }}</p>
+  {% else %}
+    <p>{{ 'Camera test failed. Check the address, HTTPS port, certificate and Media 1 support.' if en else 'Kameratest fehlgeschlagen. Prüfe Adresse, HTTPS-Port, Zertifikat und Media-1-Unterstützung.' }}</p>
+  {% endif %}
+</main>
+{% endblock %}

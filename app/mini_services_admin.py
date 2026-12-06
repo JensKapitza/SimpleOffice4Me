@@ -9,6 +9,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 
 from .access_control import audit, is_admin
 from .auth import login_required
+from .optional_local_setup import bundled_android_runtime
 from .mini_services import (
     DEFAULT_CONFIG,
     clear_dns_log,
@@ -100,12 +101,17 @@ def index():
         config=config,
         status=read_status(default_config_path()),
         desktop_proxy_status=_lan_proxy_status(current_app.config["DOCUMENT_ROOT"]),
+        android_runtime=bundled_android_runtime(),
     )
 
 
 @bp.get("/network")
 @admin_required
 def network():
+    if bundled_android_runtime():
+        flash("DHCP und andere Netzwerkdienste stellst du auf dem jeweiligen PC oder Pi ein. "
+              "Die Android-APK startet keinen DHCP-Server.")
+        return redirect(url_for("mini_services_admin.index"))
     return render_template("admin/mini_services.html", **_network_context())
 
 
@@ -119,7 +125,7 @@ def sftp():
 @bp.post("/sftp")
 @admin_required
 def sftp_save():
-    from .sftp_service import DEFAULT_MAX_CLIENTS, DEFAULT_MAX_UPLOAD_BYTES, save_settings
+    from .sftp_service import DEFAULT_MAX_CLIENTS, DEFAULT_MAX_UPLOAD_BYTES, on_android, save_settings
     candidate = {"mode": request.form.get("mode", "integrated"),
                  "enabled": request.form.get("enabled") == "1",
                  "autostart": request.form.get("autostart") == "1",
@@ -144,7 +150,7 @@ def sftp_save():
         save_settings(candidate)
     except (ValueError, TypeError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
         flash(translate(g.language, "minisvc.sftp.failed"))
-        return render_template("admin/sftp_service.html", service={"settings": candidate,
+        return render_template("admin/sftp_service.html", service={"settings": candidate, "android": on_android(),
                                "health": {"message": "Eingaben bleiben erhalten; gespeicherte Konfiguration wurde nicht geändert."}}), 503 if isinstance(exc, (OSError, subprocess.TimeoutExpired)) else 400
     audit("mini_service_settings", "service", "sftp")
     flash(translate(g.language, "minisvc.sftp.saved"))

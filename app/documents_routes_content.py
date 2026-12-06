@@ -5,7 +5,9 @@ import tempfile
 from flask import current_app
 
 from . import access_hand_staging
+from .record_table import catalog_table
 from .documents_core import *  # noqa: F401,F403
+from .object_evidence_navigation import attached_object_documents, lot_evidence_context, object_document_target
 from .preview_service import AUDIO_SUFFIXES, IMAGE_SUFFIXES, VIDEO_SUFFIXES, media_mimetype
 from .v2.contracts import LogicalObjectId
 
@@ -365,10 +367,10 @@ def objects():
     query = request.args.get("q", "").strip()
     from .object_duplicates import suggest_object_duplicates
 
-    found = _objects().objects(query)
+    found, software_view, table_context = catalog_table(_objects(), query, request.args, english=g.language == "en")
     return render_template(
-        "documents/objects.html", objects=found, query=query,
-        duplicate_suggestions=suggest_object_duplicates(found))
+        "documents/objects.html", query=query, software_view=software_view, duplicate_suggestions=suggest_object_duplicates(found),
+        **table_context)
 
 
 @bp.route("/objects/<object_id>", methods=("GET", "POST"))
@@ -383,12 +385,7 @@ def object_detail(object_id: str):
     except ValueError as exc:
         flash(str(exc))
         return redirect(url_for("documents.objects"))
-    attached = []
-    for document_id in item.get("document_ids", []):
-        try:
-            attached.append(_store().get_document(document_id))
-        except ValueError:
-            attached.append({"document_id": document_id, "last_path": "[Dokument fehlt]"})
+    attached = attached_object_documents(_store(), item.get("document_ids", []))
     document_query = request.args.get("document_query", "").strip()
     matches = _store().search(document_query, limit=20) if document_query else []
     return render_template(
@@ -397,6 +394,7 @@ def object_detail(object_id: str):
         attached=attached,
         matches=[match for match in matches if match["document_id"] not in item.get("document_ids", [])],
         document_query=document_query,
+        lot_evidence=lot_evidence_context(),
     )
 
 
@@ -410,7 +408,7 @@ def attach_object_document(object_id: str):
         flash("Dokument wurde mit dem Objekt verbunden.")
     except ValueError as exc:
         flash(str(exc))
-    return redirect(url_for("documents.object_detail", object_id=object_id))
+    return redirect(object_document_target(object_id))
 
 
 @bp.post("/objects/<object_id>/documents/<document_id>/remove")
@@ -421,7 +419,7 @@ def detach_object_document(object_id: str, document_id: str):
         flash("Dokumentverknüpfung wurde entfernt; die Datei blieb unverändert.")
     except ValueError as exc:
         flash(str(exc))
-    return redirect(url_for("documents.object_detail", object_id=object_id))
+    return redirect(object_document_target(object_id))
 
 
 @bp.post("/objects/<object_id>/notes")

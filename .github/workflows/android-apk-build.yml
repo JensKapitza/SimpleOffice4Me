@@ -32,11 +32,15 @@ on:
       - 'templates/inventory/**'
       - 'tools/*android_nfc_fallback_acceptance*'
       - 'tools/android_photo_ocr_acceptance.py'
+      - 'tools/android_photo_capture_acceptance.py'
       - 'tools/prepare_android_ocr_models.py'
       - 'tools/check_android_photo_ocr_apk.py'
       - 'licenses/android-ocr/**'
       - 'licenses/TESSDATA-FAST-APACHE-2.0.txt'
       - 'app/android_image_ocr.py'
+      - 'app/android_pdf_ocr.py'
+      - 'app/reader_speech_text.py'
+      - 'app/reader_routes.py'
       - 'app/document_store_part_4.py'
       - 'app/document_store_part_5.py'
       - 'app/photo_upload.py'
@@ -68,15 +72,26 @@ on:
       - 'simpleoffice_version.py'
       - '.github/workflows/android-apk-build.yml'
       - '.github/workflows/android-native-wheels.yml'
+      - '.github/workflows/android-ssh-wheel-probe.yml'
+      - 'tools/stage_android_ssh_pure_wheels.sh'
+      - 'app/*sftp*.py'
+      - 'app/ssh_keys.py'
+      - 'app/documents_routes_ssh.py'
+      - 'app/document_store_ssh_sources.py'
+      - 'tests/test_android_ssh_source_upgrade.py'
+      - 'tests/test_android_sftp_integration.py'
+      - 'templates/admin/sftp_service.html'
+      - 'templates/documents/ssh_sources.html'
   push:
     branches:
       - main
       - hackathon/contextflow-mvp
 
-# Superseded PR revisions should not occupy Android build runners.
+# Supersede older revisions of the same PR or main push, not manual builds.
+# Event-specific groups also keep a manual run on main from joining the push queue.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 permissions:
   contents: read
@@ -90,9 +105,12 @@ jobs:
   native-wheels:
     uses: ./.github/workflows/android-native-wheels.yml
 
+  android-ssh-wheels:
+    uses: ./.github/workflows/android-ssh-wheel-probe.yml
+
   apk:
     name: APK ${{ matrix.label }}
-    needs: native-wheels
+    needs: [native-wheels, android-ssh-wheels]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -139,6 +157,18 @@ jobs:
           name: android-cp314-arm64-argon2-cffi-bindings-wheel
           path: android/apk/app/wheelhouse
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-ssh-arm64-bcrypt
+          path: android/apk/app/wheelhouse
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-ssh-arm64-pynacl
+          path: android/apk/app/wheelhouse
+      - name: Verify Android SSH wheels
+        run: |
+          (cd android/apk/app/wheelhouse && sha256sum --strict --check bcrypt-SHA256SUMS pynacl-SHA256SUMS)
+          bash tools/stage_android_ssh_pure_wheels.sh android/apk/app/wheelhouse
       - name: Verify local Android wheel hashes
         shell: bash
         run: |
@@ -497,8 +527,22 @@ jobs:
             'android/apk/app/build.gradle' 'android/apk/app/src/main/cpp/**' \
             'tools/android_photo_ocr_acceptance.py' 'tools/prepare_android_ocr_models.py' \
             'tools/check_android_photo_ocr_apk.py' 'licenses/android-ocr/**' 'licenses/TESSDATA-FAST-APACHE-2.0.txt')"
+          photo_capture_changed="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidPhotoCapture.java' \
+            'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidPhotoCaptureTest.java' \
+            'templates/inventory/capture.html' 'static/js/capture_inbox.js' 'tools/android_photo_capture_acceptance.py')"
+          pdf_ocr_changed="$(git diff --name-only HEAD^1 HEAD -- \
+            'app/android_pdf_ocr.py' 'app/reader_speech_text.py' 'app/reader_routes.py' \
+            'android/apk/app/src/main/**/AndroidPdf*' 'android/apk/app/src/main/**/PdfOcrRaster.java' \
+            'android/apk/app/src/androidTest/**/AndroidPdfOcrAcceptance.java' \
+            'android/apk/app/build.gradle' 'tools/run_android_nfc_fallback_acceptance.sh')"
+          if [[ -n "$photo_capture_changed" ]]; then echo 'photo-capture=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_ocr_changed" ]]; then echo 'photo-ocr=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$pdf_ocr_changed" ]]; then echo 'pdf-ocr=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$pdf_ocr_changed" ]]; then
+            echo 'needed=true' >> "$GITHUB_OUTPUT"
+          fi
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -506,16 +550,26 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Android NFC, motion, and offline photo OCR acceptance on real WebView
+      - name: Build PDF OCR instrumentation APK for the disposable emulator
+        if: steps.nfc-fallback.outputs.pdf-ocr == 'true'
+        working-directory: android/apk
+        run: gradle --no-daemon -PsimpleofficeAndroidPdfOcrAcceptance=true assembleDebugAndroidTest
+
+      - name: Android NFC, motion, offline photo and PDF OCR acceptance
         if: steps.nfc-fallback.outputs.needed == 'true'
         timeout-minutes: 22
         shell: bash
         env:
           MOTION_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.motion }}
+          SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE: ${{ steps.nfc-fallback.outputs.photo-capture }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR: ${{ steps.nfc-fallback.outputs.photo-ocr }}
+          PDF_OCR_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.pdf-ocr }}
         run: |
           set -euo pipefail
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
+          if [[ "$PDF_OCR_ACCEPTANCE" == true ]]; then
+            export SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          fi
           args=()
           if [[ "$MOTION_ACCEPTANCE" == true ]]; then args=("" --motion); fi
           bash tools/run_android_nfc_fallback_acceptance.sh \
@@ -585,7 +639,28 @@ jobs:
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidManaged*.java' \
             'android/apk/app/src/androidTest/**' 'android/apk/app/build.gradle' \
             '.github/workflows/android-apk-build.yml' 'tools/run_android_contacts_provider_acceptance.sh')"
-          if [[ -n "$changed" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+          audio_rtp="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidAudio*.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/ManagedContactsProviderAcceptance.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/AndroidAudioRtpAcceptance.java')"
+          if [[ -n "$audio_rtp" ]]; then echo 'audio-rtp=true' >> "$GITHUB_OUTPUT"; fi
+          audio_protected="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidBroadcast*.java' \
+            'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidBroadcast*Test.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/AndroidProtectedAudioAcceptance.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/ManagedContactsProviderAcceptance.java' \
+            'tools/create_android_broadcast_test_identity.py')"
+          if [[ -n "$audio_protected" ]]; then echo 'audio-protected=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$changed" || -n "$audio_rtp" || -n "$audio_protected" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+
+      - name: Prepare disposable secure audio test identities
+        if: steps.contacts-acceptance.outputs.audio-protected == 'true'
+        run: python3 tools/create_android_broadcast_test_identity.py android/apk/app/src/androidTest/assets/broadcast-acceptance
+
+      - name: Verify native protected audio policy unit tests
+        if: steps.contacts-acceptance.outputs.audio-protected == 'true'
+        working-directory: android/apk
+        run: gradle --no-daemon testDebugUnitTest --tests 'de.simpleoffice4me.android.AndroidBroadcast*Test'
 
       - name: Build isolated contacts instrumentation APK
         id: build-contacts-test
@@ -593,10 +668,31 @@ jobs:
         working-directory: android/apk
         run: gradle --no-daemon assembleDebugAndroidTest
 
+      - name: Build ordinary APK acceptance runner for SFTP
+        id: build-sftp-test
+        if: ${{ !cancelled() && steps.upload-installable-apk.outcome == 'success' && steps.build-contacts-test.outcome == 'skipped' }}
+        working-directory: android/apk
+        run: gradle --no-daemon assembleDebugAndroidTest
+
+      - name: Verify the regular APK SFTP server and client on a disposable Android emulator
+        # An unrelated emulator scenario must not hide the SFTP result. It
+        # still fails this job normally; neither gate is made non-blocking.
+        if: ${{ !cancelled() && (steps.build-contacts-test.outcome == 'success' || steps.build-sftp-test.outcome == 'success') }}
+        timeout-minutes: 22
+        env:
+          SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE: '1'
+        run: |
+          bash tools/run_android_contacts_provider_acceptance.sh \
+            android/apk/app/build/outputs/apk/debug/app-debug.apk \
+            android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
       - name: Android contacts and calendar providers on disposable emulator
         if: ${{ !cancelled() && steps.build-contacts-test.outcome == 'success' }}
         timeout-minutes: 20
         shell: bash
+        env:
+          SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP: ${{ steps.contacts-acceptance.outputs.audio-rtp }}
+          SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED: ${{ steps.contacts-acceptance.outputs.audio-protected }}
         run: |
           bash tools/run_android_contacts_provider_acceptance.sh \
             android/apk/app/build/outputs/apk/debug/app-debug.apk \

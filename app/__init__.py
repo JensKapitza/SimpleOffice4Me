@@ -202,18 +202,21 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
         # Do not let an older session-refresh response replace a newer login,
         # CSRF token or POST/redirect flash. Real modifications and sliding
         # expiry on normal application pages continue to use Flask's rules.
-        if (
-            request.endpoint in {
-                "static", "staticfile", "service_worker",
-                "federation_peer_admin.qr_svg",
-                "federation_peer_admin.lan_qr_svg",
-                "datalogger.authorize_android_motion",  # Read-only native preflight must not roll the WebView cookie.
-            }
-            and not session.modified
-        ):
+        no_periodic_refresh = request.endpoint in {
+            "static", "staticfile", "service_worker",
+            "federation_peer_admin.qr_svg",
+            "federation_peer_admin.lan_qr_svg",
+            "datalogger.authorize_android_motion",
+        }
+        # The bundled motion bridge snapshots the signed auth cookie. Late
+        # assets or a read-only motion page may not roll it while capture is
+        # active. A genuine session change (login, logout, CSRF, flashes) writes
+        # the cookie as before, and native capture discards the old result.
+        if os.environ.get("SIMPLEOFFICE_ANDROID") == "1" and request.method in {"GET", "HEAD"}:
+            no_periodic_refresh |= request.endpoint == "datalogger.android_motion"
+        if no_periodic_refresh and not session.modified:
             return False
         return super().should_set_cookie(app, session)
-
 
 if sys.version_info < (3,):
     raise BaseException("Wrong Python Version")
@@ -584,8 +587,8 @@ def bound_document_upload_form_parts():
 
 
 PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
-    "reader.read_aloud", "reader.read_aloud_ocr", "mail_reader.live_read_aloud", "mail_reader.archive_read_aloud",
-    "mail_reader.case_read_aloud", "contact_audit.eml_read_aloud",
+    "reader.read_aloud", "reader.read_aloud_ocr", "reader.pdf_ocr_text", "mail_reader.live_read_aloud", "mail_reader.archive_read_aloud",
+    "mail_reader.case_read_aloud", "contact_audit.eml_read_aloud", "documents.photo_ocr_read_aloud",
 })
 
 
@@ -783,6 +786,12 @@ def format_datetime(value, format='%Y-%m-%d'):
     return value.strftime(format)
 
 
+@app.template_filter("calendar_is_date")
+def calendar_is_date(value):
+    from .calendar_event_dates import is_calendar_date
+    return is_calendar_date(value)
+
+
 @app.template_filter("calendar_input_datetime")
 def calendar_input_datetime(value):
     """Format an ISO instant for datetime-local without changing wall time."""
@@ -799,6 +808,8 @@ def calendar_display_datetime(value):
     if not value:
         return ""
     try:
+        if calendar_is_date(value):
+            return datetime.date.fromisoformat(value).strftime("%d.%m.%Y")
         parsed = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         suffix = parsed.strftime(" %Z") if parsed.tzname() else ""
         return parsed.strftime("%d.%m.%Y, %H:%M") + suffix

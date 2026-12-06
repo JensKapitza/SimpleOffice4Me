@@ -302,7 +302,7 @@ class _DocumentStorePart4:
                        ON CONFLICT(relative_path) DO UPDATE SET document_id=excluded.document_id, sha256=excluded.sha256,
                          size=excluded.size, modified_ns=excluded.modified_ns, device=excluded.device, inode=excluded.inode,
                          last_seen_at=excluded.last_seen_at""",
-                    (metadata["last_path"], metadata["document_id"], actual_sha256, stat.st_size, stat.st_mtime_ns, stat.st_dev, stat.st_ino, restored_at),
+                    (metadata["last_path"], metadata["document_id"], actual_sha256, stat.st_size, stat.st_mtime_ns, _scan_identity_key(stat.st_dev), _scan_identity_key(stat.st_ino), restored_at),
                 )
             fingerprint_path = self.fingerprints / f"{actual_sha256}.json"
             fingerprint = self._read_json(fingerprint_path, {})
@@ -687,18 +687,19 @@ class _DocumentStorePart4:
             except (ValueError, AttributeError, TypeError):
                 raise ValueError("document identity hint must be a UUID") from None
         stat = path.stat(); relative_path = self.relative(path); now = utc_now(); cached: tuple[str, str] | None = None; previous_same_path = None; previous_path = ""; shares_to_revoke: list[str] = []
+        device, inode = _scan_identity_key(stat.st_dev), _scan_identity_key(stat.st_ino)
         if not force_hash:
             with self._db() as db:
                 previous_same_path = db.execute("SELECT document_id,sha256 FROM scan_file WHERE relative_path=?", (relative_path,)).fetchone()
                 row = db.execute("SELECT document_id, sha256 FROM scan_file WHERE relative_path = ? AND size = ? AND modified_ns = ?", (relative_path, stat.st_size, stat.st_mtime_ns)).fetchone()
                 if row:
                     metadata = self._read_json(self.documents / f"{row[0]}.json", {})
-                    db.execute("UPDATE scan_file SET last_seen_at = ?, device = ?, inode = ? WHERE relative_path = ?", (now, stat.st_dev, stat.st_ino, relative_path))
+                    db.execute("UPDATE scan_file SET last_seen_at = ?, device = ?, inode = ? WHERE relative_path = ?", (now, device, inode, relative_path))
                     if metadata.get("document_id"):
                         self._refresh_listing_index(metadata, db); return False, False, metadata.get("system_state") == "duplicate"
                     cached = (row[0], row[1])
                 else:
-                    moved = db.execute("SELECT relative_path, document_id, sha256 FROM scan_file WHERE device = ? AND inode = ? AND size = ? AND modified_ns = ? ORDER BY last_seen_at DESC LIMIT 1", (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)).fetchone()
+                    moved = db.execute("SELECT relative_path, document_id, sha256 FROM scan_file WHERE device = ? AND inode = ? AND size = ? AND modified_ns = ? ORDER BY last_seen_at DESC LIMIT 1", (device, inode, stat.st_size, stat.st_mtime_ns)).fetchone()
                     if moved:
                         previous_path, document_id, digest = moved; cached = (document_id, digest)
 
@@ -717,7 +718,7 @@ class _DocumentStorePart4:
         if previous_same_path and previous_same_path[1] == digest and metadata_exists:
             metadata = self._read_json(metadata_path, {})
             with self._db() as db:
-                db.execute("UPDATE scan_file SET size=?,modified_ns=?,device=?,inode=?,last_seen_at=? WHERE relative_path=?", (stat.st_size, stat.st_mtime_ns, stat.st_dev, stat.st_ino, now, relative_path))
+                db.execute("UPDATE scan_file SET size=?,modified_ns=?,device=?,inode=?,last_seen_at=? WHERE relative_path=?", (stat.st_size, stat.st_mtime_ns, device, inode, now, relative_path))
                 if metadata.get("document_id"): self._refresh_listing_index(metadata, db)
             return False, False, metadata.get("system_state") == "duplicate"
         created = not metadata_exists and not known_identity; updated = not created; metadata = self._read_json(metadata_path, {})
@@ -768,7 +769,7 @@ class _DocumentStorePart4:
         if integrity_changed: self._event("integrity_changed", {"document_id": document_id, "expected_sha256": original_sha256, "observed_sha256": digest})
         self._refresh_search_index(metadata)
         with self._db() as db:
-            db.execute("INSERT INTO scan_file(relative_path, document_id, sha256, size, modified_ns, device, inode, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(relative_path) DO UPDATE SET document_id=excluded.document_id, sha256=excluded.sha256, size=excluded.size, modified_ns=excluded.modified_ns, device=excluded.device, inode=excluded.inode, last_seen_at=excluded.last_seen_at", (relative_path, document_id, digest, stat.st_size, stat.st_mtime_ns, stat.st_dev, stat.st_ino, now))
+            db.execute("INSERT INTO scan_file(relative_path, document_id, sha256, size, modified_ns, device, inode, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(relative_path) DO UPDATE SET document_id=excluded.document_id, sha256=excluded.sha256, size=excluded.size, modified_ns=excluded.modified_ns, device=excluded.device, inode=excluded.inode, last_seen_at=excluded.last_seen_at", (relative_path, document_id, digest, stat.st_size, stat.st_mtime_ns, device, inode, now))
         self._event("file_seen", {"path": relative_path, "document_id": document_id, "sha256": digest, "first_seen": created, "duplicate": duplicate})
         return created, updated, duplicate
 

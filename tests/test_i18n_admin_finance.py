@@ -21,6 +21,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app import app
 from app.db import ensure_auth_database, get_db
@@ -154,6 +155,25 @@ class AdminFinanceBatch13cTest(unittest.TestCase):
         self.assertNotIn("Betriebsart", en_body)
         de_body = self._get("/admin/mini-services/sftp", "de")
         self.assertIn("Betriebsart", de_body)
+
+    def test_android_sftp_current_address_is_admin_only_and_copyable(self) -> None:
+        url = "/admin/mini-services/sftp"
+        details = {"uri": "sftp://[::1]:43321", "loopback": True, "fingerprint": "SHA256:fixture-only"}
+        with patch("app.sftp_service.on_android", return_value=True), \
+                patch("app.android_sftp_server.connection_status", return_value=details) as live:
+            de_body = self._get(url, "de")
+            self.assertIn("Nur lokaler Test", de_body)
+            self.assertIn('data-copy-target="#sftp-live-uri"', de_body)
+            self.assertIn('data-copy-target="#sftp-live-fingerprint"', de_body)
+            self.assertIn("sftp://[::1]:43321", de_body)
+            self.assertNotIn('href="sftp://', de_body)
+            en_body = self._get(url, "en")
+            self.assertIn("Local test only", en_body)
+            anonymous = app.test_client().get(url)
+            self.assertEqual(302, anonymous.status_code)
+            self.assertNotIn(details["uri"], anonymous.get_data(as_text=True))
+            live.return_value = None
+            self.assertNotIn("sftp-live-uri", self._get(url, "en"))
 
     def test_software_updates(self) -> None:
         en_body = self._get("/admin/software", "en")

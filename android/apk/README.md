@@ -22,6 +22,8 @@ Legacy ARM32 is not offered because no verified Pillow 13 wheel is available for
 
 The APK is also an Android share target for single and multiple files. Shared `content://` files are passed to the existing SimpleOffice document upload form and still require the normal user confirmation before import.
 
+In the inventory photo workflow, **Foto aufnehmen** starts the Android still-camera app and returns the captured image to the current form. **Fotos auswählen** still opens the document picker. The camera gets only a temporary grant for the single output in the app's cache; a canceled capture is not sent to the form. When camera access is declined or no camera opens, the app explains that the separate image picker is still available.
+
 Downloads from the local authenticated WebView use Android's Storage Access Framework, so the user chooses the destination without a broad storage permission. Saved documents can then be opened with another Android app.
 
 A fixed `simpleoffice4me://open/...` deep-link namespace supports navigation to selected SimpleOffice screens. The mapping is an allowlist rather than an arbitrary internal URL launcher.
@@ -122,7 +124,9 @@ Signature migration: if a device has a previously installed APK signed with a di
 
 ## CI release builds (signed, update-stable)
 
-The `Android APK release (signed)` workflow builds `assembleRelease` with the persistent update key and asserts both v1/v2 signatures plus the signer fingerprint before upload. Because the APK's minSdk is 24, CI invokes `apksigner verify --min-sdk-version 23` so the verification actually exercises v1; the ordinary verifier otherwise skips v1 when v2 is present. Signing is restricted to `main` and version tags whose commit is already reachable from `main`; feature-branch dispatches are refused before secrets are loaded. A manual dispatch from `main` always creates the separately named `SMS-IMPORT` APK; version-tag releases started by `project-release.yml` create the ordinary APK without `READ_SMS`. The manual workflow has no user-supplied inputs, so the build variant cannot be selected through an untrusted workflow parameter. PR CI separately builds `assembleRelease` with an ephemeral throwaway key and verifies both signature schemes using the same minimum-SDK override; that smoke artifact is not uploaded and does not use production secrets. Debug CI APKs remain reinstall-only test artifacts.
+The `Android APK release (signed)` workflow builds `assembleRelease` with the persistent update key and asserts both v1/v2 signatures plus the signer fingerprint before upload. Because the APK's minSdk is 24, CI invokes `apksigner verify --min-sdk-version 23` so the verification actually exercises v1; the ordinary verifier otherwise skips v1 when v2 is present. Signing is restricted to `main` and version tags whose commit is already reachable from `main`; feature-branch dispatches are refused before secrets are loaded. A manual dispatch from `main` always creates the separately named `SMS-IMPORT` APK; version-tag releases started by `project-release.yml` create the ordinary APK without `READ_SMS`. The manual workflow has no user-supplied inputs, so the build variant cannot be selected through an untrusted workflow parameter. PR CI separately builds `assembleRelease` with an ephemeral throwaway key and verifies both signature schemes using the same minimum-SDK override; that smoke artifact is not uploaded and does not use production secrets. Debug CI APKs remain test artifacts and cannot be used to replace an app signed with a different certificate.
+
+The project release keeps both Android build checks as gates. It downloads only the named signed standard Android artifact into the release payload and verifies its SHA-256, both v1/v2 signatures, update certificate, package ID and lack of debug or SMS permissions before building the downloads archive. The checksum sidecar may identify the exact APK basename or the signing workflow's literal `artifacts/android/` path; the verifier hashes the downloaded APK itself and never follows paths from the sidecar. The ordinary debug artifact and the separately named SMS-import APK are not public release payloads. If a test APK and your installed app have different signers, do not uninstall the installed app just to try the test build.
 
 Working copies of the signing material live in GitHub Secrets (`ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_KEYSTORE_PASSWORD`, `ANDROID_RELEASE_KEY_PASSWORD`; alias `simpleoffice-release`); the only backup is outside the repository — losing it ends the update chain (see above). Expected release certificate (public, verify before trusting an APK):
 
@@ -220,3 +224,34 @@ ARM64 wird geprüft. Die bestehenden APK-Auslöser bleiben erhalten:
 Push auf `main` und manueller Workflow-Start. Für die PR-Abnahme wird der
 Workflow manuell gegen den geprüften PR-Branch gestartet. Die Prüfung ersetzt
 keinen visuellen Test des Launchers auf einem Android-Gerät.
+
+### SSH/SFTP ohne Termux
+
+Die APK stellt **SFTP** über SSH bereit. Unter **Mini-Dienste → SFTP**
+den Dienst aktivieren, eine Bind-Adresse und einen Port ab 1024 wählen,
+speichern und den Dienst bewusst starten. Für Zugriff aus dem eigenen Netz
+die aktuelle private Geräte-IP eintragen; sonst bleibt die Startvorgabe
+`127.0.0.1:2222` nur auf dem Telefon erreichbar. Die APK öffnet keinen Router-Port.
+Den angezeigten SHA256-Hostfingerabdruck am Client überprüfen. Der Hostschlüssel
+bleibt beim Neustart erhalten. Anmelden kann sich nur, wer seinen öffentlichen
+SSH-Schlüssel im SimpleOffice-Konto hinterlegt hat und die passenden Ordnerrechte
+besitzt. Android bietet keine Shell, Weiterleitung, Passwortanmeldung oder rsync
+und beendet den Listener beim Verlassen der App. Pro Datei gelten auf Android
+höchstens 16 MiB, pro Dienst höchstens vier parallele Clients.
+
+Für ausgehende Importe als Administrator **Dokumente → SSH-Systeme** öffnen.
+Den Geräteschlüssel erstellen und seinen öffentlichen Teil im Zielkonto
+freigeben. Gleichzeitige Aufrufe innerhalb der App warten auf die vollständige
+Erstellung des Geräteschlüssels, statt eine teilweise geschriebene Datei zu lesen.
+Dann Host, Port, Zielbenutzer, Ordner und den vom Zielsystem geprüften
+SHA256-Fingerabdruck hinterlegen und **Jetzt importieren** wählen. Dabei wird der
+Host vor der Anmeldung geprüft. Der Import verändert oder löscht keine
+Remote-Dateien. Versteckte Dateien, symbolische Links und Spezialdateien werden
+nicht importiert. Bei älteren Einträgen ohne Hostfingerabdruck lässt sich
+**Android-SFTP einrichten** wählen. Dabei bleiben Quelle und ihr Importverlauf
+erhalten, und das Speichern startet keinen Import. Für einen Import gelten 256 Einträge, 64 MiB Gesamtgröße
+und acht Unterordnerebenen.
+
+Linux, Windows und macOS nutzen weiterhin denselben Paramiko-Protokollkern und
+dieselben SimpleOffice-Dateirechte. Nur der Dienststart ist plattformspezifisch;
+die vorhandenen Desktop-Optionen bleiben unverändert.

@@ -13,6 +13,7 @@ from contextlib import ExitStack
 from flask import Blueprint, Response, current_app, jsonify, request, stream_with_context
 from werkzeug.wsgi import ClosingIterator
 
+from .app_config_store import SecretDecryptionError
 from .document_store import DocumentStore, sha256_file
 from .federation_core import (
     DEFAULT_CHUNK_SIZE,
@@ -96,7 +97,11 @@ def _authorized() -> bool:
 
 @bp.before_request
 def authenticate():
-    if not _authorized():
+    try:
+        authorized = _authorized()
+    except SecretDecryptionError:
+        return jsonify({"error": "federation_credentials_unavailable"}), 503, {"Cache-Control": "no-store"}
+    if not authorized:
         return Response(
             "federation authentication required\n",
             401,
