@@ -22,6 +22,7 @@ from app.federation_http import bp
 from app.federation_local_profile import local_peer_id
 from app.federation_peer_auth import headers as peer_headers, sign as peer_sign
 from app.federation_store import FederationStore
+from app.security_controls import protect_value
 
 
 class _ProbeHandler(BaseHTTPRequestHandler):
@@ -200,6 +201,54 @@ class FederationDiagnosticsTests(unittest.TestCase):
         )
         self.assertEqual(401, replay.status_code)
 
+    def test_inbound_probe_rejects_token_changed_after_authentication(self):
+        original = self.store.get_peer("remote-peer")["token_enc"]
+        original_claim = FederationStore.claim_diagnostic_attempt
+        with self.app.app_context():
+            cases = {
+                "unreadable": protect_value(self.token, "federation-peer:other-fixture"),
+                "empty": "",
+                "replacement": protect_value("replacement-fixture-token", "federation-peer:remote-peer"),
+            }
+        for label, token_enc in cases.items():
+            with self.subTest(label=label):
+                def change_after_auth(store, peer_id, **kwargs):
+                    result = original_claim(store, peer_id, **kwargs)
+                    with store._db() as db:
+                        db.execute(
+                            "UPDATE federation_peer SET token_enc=? WHERE peer_id=?",
+                            (token_enc, peer_id),
+                        )
+                    return result
+
+                try:
+                    with patch.object(
+                        FederationStore, "claim_diagnostic_attempt", autospec=True,
+                        side_effect=change_after_auth,
+                    ) as claim:
+                        response, _, _ = self._inbound_request(probe_id=f"changed-{label}")
+                    claim.assert_called_once()
+                    self.assertEqual(401, response.status_code)
+                    self.assertEqual({"error": "peer_authentication_failed"}, response.json)
+                    self.assertEqual("no-store", response.headers["Cache-Control"])
+                    self.assertNotIn("X-SimpleOffice-Diagnostic-Signature", response.headers)
+                    self.assertIsNone(self.store.network_diagnostic(
+                        "remote-peer", direction="inbound", source="remote-peer",
+                    ))
+                    self.assertEqual(token_enc, self.store.get_peer("remote-peer")["token_enc"])
+                finally:
+                    with self.store._db() as db:
+                        db.execute(
+                            "UPDATE federation_peer SET token_enc=? WHERE peer_id=?",
+                            (original, "remote-peer"),
+                        )
+        response, proof, _ = self._inbound_request(probe_id="recovered")
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(
+            response_signature(self.token, proof["X-SimpleOffice-Peer-Nonce"], response.data),
+            response.headers["X-SimpleOffice-Diagnostic-Signature"],
+        )
+
     def test_inbound_probe_rate_limit_is_bounded_and_recorded(self):
         responses = [self._inbound_request(probe_id=f"probe-{index}")[0] for index in range(11)]
         self.assertTrue(all(response.status_code == 200 for response in responses[:10]))
@@ -207,6 +256,24 @@ class FederationDiagnosticsTests(unittest.TestCase):
         diagnostic = self.store.network_diagnostic("remote-peer", direction="inbound", source="remote-peer")
         self.assertEqual("success", diagnostic["status"])
         self.assertEqual("authenticated_probe", diagnostic["category"])
+
+    def test_outbound_probe_reports_unreadable_peer_token_without_network_request(self):
+        with self.store._db() as db:
+            db.execute(
+                "UPDATE federation_peer SET token_enc=? WHERE peer_id=?",
+                ("enc:v1:invalid-auth-tag", "remote-peer"),
+            )
+        with self.app.app_context(), patch(
+            "app.federation_diagnostics.resolve_pinned_endpoint",
+        ) as resolve:
+            result = probe_peer(self.root, "remote-peer")
+        resolve.assert_not_called()
+        self.assertEqual("failure", result["status"])
+        self.assertEqual("local_peer_token_unreadable", result["category"])
+        self.assertEqual(
+            "local_peer_token_unreadable",
+            self.store.network_diagnostic("remote-peer", direction="outbound")["category"],
+        )
 
     def test_diagnostic_history_is_bounded_and_last_success_survives_failure(self):
         self.store.record_network_diagnostic(
