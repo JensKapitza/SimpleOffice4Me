@@ -1,6 +1,7 @@
 'use strict';
 
 const test = require('node:test');
+const {stopWindowsBackend} = require('../desktop/electron/backend_shutdown');
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
 const fs = require('node:fs');
@@ -157,4 +158,27 @@ test('real child startup module failure and late shutdown rejection remain fatal
     assert.match(output, fatalOutput);
     assert.match(output, /SIMPLEOFFICE_SMOKE_UNHANDLED/);
   }
+});
+
+test('Windows shutdown targets the complete backend tree and waits for taskkill', async () => {
+  let finish;
+  let finished = false;
+  const pending = stopWindowsBackend(1234, (command, args, options) => {
+    assert.equal(command, 'taskkill.exe');
+    assert.deepEqual(args, ['/pid', '1234', '/t', '/f']);
+    assert.equal(options.windowsHide, true);
+    assert.equal(options.timeout, 10000);
+    return new Promise(resolve => { finish = resolve; });
+  }).then(() => { finished = true; });
+  await Promise.resolve();
+  assert.equal(finished, false);
+  finish();
+  await pending;
+  assert.equal(finished, true);
+});
+
+test('Windows shutdown rejects a failed tree termination or invalid PID', async () => {
+  const failure = new Error('taskkill failed');
+  await assert.rejects(stopWindowsBackend(1234, async () => { throw failure; }), failure);
+  await assert.rejects(stopWindowsBackend(undefined, () => assert.fail('must not launch taskkill')), /Invalid backend process ID/);
 });

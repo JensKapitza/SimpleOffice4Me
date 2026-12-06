@@ -2,6 +2,7 @@
 
 const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, session } = require('electron');
 const { spawn } = require('node:child_process');
+const {stopWindowsBackend} = require('./backend_shutdown');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -288,23 +289,16 @@ async function stopBackend() {
   if (!backend || backend.exitCode !== null || backend.signalCode !== null) return;
   const processToStop = backend;
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(processToStop.pid), '/t'], { windowsHide: true, stdio: 'ignore' });
-  } else {
-    processToStop.kill('SIGTERM');
+    await stopWindowsBackend(processToStop.pid);
+    return;
   }
+  processToStop.kill('SIGTERM');
   await new Promise((resolve) => {
     const timer = setTimeout(resolve, 5000);
     processToStop.once('exit', () => { clearTimeout(timer); resolve(); });
   });
   if (processToStop.exitCode === null && processToStop.signalCode === null) {
-    if (process.platform === 'win32') {
-      // The onefile bootloader has a child; killing only its parent leaks the backend.
-      spawn('taskkill', ['/pid', String(processToStop.pid), '/t', '/f'], {
-        windowsHide: true, stdio: 'ignore'
-      }).on('error', () => console.error('Backend process tree could not be stopped.'));
-    } else {
-      processToStop.kill('SIGKILL');
-    }
+    processToStop.kill('SIGKILL');
   }
 }
 
@@ -362,6 +356,9 @@ app.on('before-quit', (event) => {
   quitting = true;
   if (backend && backend.exitCode === null) {
     event.preventDefault();
-    stopBackend().finally(() => app.quit());
+    stopBackend().then(() => app.quit(), error => {
+      console.error('Backend process tree could not be stopped.', error);
+      app.exit(1);
+    });
   }
 });
