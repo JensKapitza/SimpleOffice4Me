@@ -37,6 +37,18 @@ class FederationPeerConnectionUxTests(FederationAdminUiFixture, unittest.TestCas
         self.assertIn("Server-Token abgelehnt", body)
         self.assertIn("Peer-Token bleibt getrennt", body)
 
+    def test_peer_http_500_and_503_suggest_remote_server_token_without_raw_error(self):
+        for status in (500, 503):
+            with self.subTest(status=status):
+                error = HTTPError("https://b.example/federation/v1/capabilities", status, "private-error-detail", {}, None)
+                with patch("app.federation_admin.peer_capabilities", side_effect=error):
+                    response = self.client.post("/admin/federation/peers/office-b/probe")
+                self.assertEqual(302, response.status_code)
+                body = self.client.get(response.location).get_data(as_text=True)
+                self.assertIn("Server-Token und Serverzustand prüfen", body)
+                self.assertIn(f"HTTP {status}", body)
+                self.assertNotIn("private-error-detail", body)
+
     def test_discovery_has_short_qr_and_audio_connection_flow(self):
         response = self.client.get("/admin/federation/peer-discovery")
         self.assertEqual(200, response.status_code)

@@ -4,9 +4,25 @@ import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 
 
 class AndroidApkBuildMatrixTest(unittest.TestCase):
+    def test_audio_and_pdf_workers_stay_private_in_the_same_apk(self):
+        manifest = ElementTree.parse("android/apk/app/src/main/AndroidManifest.xml")
+        android = "{http://schemas.android.com/apk/res/android}"
+        boundaries = {
+            ".AndroidBroadcastReceiveService": ("foregroundServiceType", "mediaPlayback"),
+            ".AndroidPdfOcrRenderService": ("isolatedProcess", "true"),
+        }
+        services = manifest.findall("application/service")
+        for name, (boundary, value) in boundaries.items():
+            with self.subTest(service=name):
+                entries = [svc for svc in services if svc.get(android + "name") == name]
+                self.assertEqual(len(entries), 1)
+                self.assertEqual(entries[0].get(android + "exported"), "false")
+                self.assertEqual(entries[0].get(android + boundary), value)
+
     def test_gradle_exposes_only_the_verified_arm64_runtime_profile(self):
         text = Path("android/apk/app/build.gradle").read_text(encoding="utf-8")
         self.assertIn("'arm64-v8a': '3.14'", text)
@@ -162,6 +178,12 @@ case "$*" in
     if [[ "$TEST_BIRTHDAY" != missing ]]; then
       printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=$TEST_BIRTHDAY"
     fi
+    if [[ "${TEST_AUDIO:-missing}" != missing && "$*" == *" -e audio_rtp yes "* ]]; then
+      printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_audio_rtp_restart=$TEST_AUDIO"
+    fi
+    if [[ "${TEST_AUDIO_PROTECTED:-missing}" != missing && "$*" == *" -e audio_protected yes "* ]]; then
+      printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_audio_protected_policy_pcm=$TEST_AUDIO_PROTECTED"
+    fi
     printf '%s\n' "INSTRUMENTATION_CODE: $TEST_CODE" ;;
   'logcat -d -t 300 '*) printf '%s\n' 'CalendarProvider2: SQLiteConstraintException: private fixture value' ;;
   'shell am instrument'*) printf 'SIMPLEOFFICE_CONTACTS_PROVIDER_PASS\n' ;;
@@ -178,7 +200,9 @@ esac
                 shutil.which("bash"), "tools/run_android_contacts_provider_acceptance.sh",
                 str(apk), str(test_apk), "emulator-5560",
             ]
-            env = {**os.environ, "PATH": str(bin_dir), "ANDROID_HOME": str(sdk), "TEST_CALLS": str(calls)}
+            env = {**os.environ, "PATH": str(bin_dir), "ANDROID_HOME": str(sdk), "TEST_CALLS": str(calls),
+                   "SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP": "false",
+                   "SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED": "false"}
             for code, verdict, calendar, photo, bulk, birthday, abi, expected in (
                 (0, "pass", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
                 (-1, "no-result", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
@@ -212,6 +236,22 @@ esac
                         self.assertFalse(calls.exists(), "Unsupported ABI must not install anything")
                     else:
                         self.assertEqual(["install", "install"], calls.read_text().splitlines())
+
+            for mode, marker in (("RTP", "TEST_AUDIO"), ("PROTECTED", "TEST_AUDIO_PROTECTED")):
+                for audio, photo, expected in (
+                    ("missing", "pass", 1), ("fail", "pass", 1), ("pass", "pass", 0),
+                    ("pass", "missing", 1),
+                ):
+                    with self.subTest(mode=mode, audio=audio, photo=photo):
+                        calls.unlink(missing_ok=True)
+                        result = subprocess.run(
+                            command, env={**env, f"SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_{mode}": "true",
+                                          "TEST_CODE": "-1", "TEST_RESULT": "pass", "TEST_CALENDAR": "pass",
+                                          "TEST_BULK": "pass", "TEST_BIRTHDAY": "pass",
+                                          "TEST_PHOTO": photo, marker: audio},
+                            capture_output=True, text=True, timeout=15, check=False,
+                        )
+                        self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

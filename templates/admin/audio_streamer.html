@@ -2,16 +2,45 @@
 {% block title %}Audio-Streamer · SimpleOffice4Me{% endblock %}
 {% block body %}
 <main id="main-content" class="container py-3" style="max-width: 980px;">
-<div id="audio-streamer-app" data-base-url="{{ url_for('audio_streamer_admin.page') }}" data-settings='{{ settings|tojson }}'>
+<div id="audio-streamer-app" data-android-audio="{{ 'true' if android_audio else 'false' }}" data-base-url="{{ url_for('audio_streamer_admin.page') }}" data-settings='{{ settings|tojson }}'>
   <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
     <div>
       <h1 class="h3 mb-1">{{ 'Live audio streamer' if g.language == 'en' else 'Live Audio-Streamer' }}</h1>
-      <p class="text-muted mb-0">{{ 'Send a PC/Pi microphone via Wi-Fi as Opus/RTP to other devices.' if g.language == 'en' else 'Mikrofon eines PC/Pi per WLAN als Opus/RTP an andere Geräte senden.' }}</p>
+      <p class="text-muted mb-0">{{ ('Send or receive live audio with Android.' if g.language == 'en' else 'Live-Audio mit Android senden oder empfangen.') if android_audio else ('Send a PC/Pi microphone via Wi-Fi as Opus/RTP to other devices.' if g.language == 'en' else 'Mikrofon eines PC/Pi per WLAN als Opus/RTP an andere Geräte senden.') }}</p>
     </div>
     <a class="btn btn-outline-secondary" href="{{ url_for('mini_services_admin.index') }}">Mini Services</a>
   </div>
   {% if streamer_hints %}<div class="alert alert-info" role="status" aria-live="polite"><strong>{{ 'AI hint (proposal only, nothing changed)' if g.language == 'en' else 'AI-Hinweis (nur Vorschlag, nichts geändert)' }}:</strong><ul class="mb-0">{% for hint in streamer_hints %}<li>{{ hint.reason }}</li>{% endfor %}</ul></div>{% endif %}
   <div id="stream-status" class="alert alert-secondary" role="status" aria-live="polite">{{ 'Loading status …' if g.language == 'en' else 'Status wird geladen …' }}</div>
+  {% if android_audio %}
+  <div class="border rounded p-3 mb-3" id="android-protected-audio-pane" hidden>
+    <strong>{{ 'Protected live audio' if g.language == 'en' else 'Geschütztes Live-Audio' }}</strong>
+    <p class="mb-2">{{ 'Send to paired devices. Only the receiver chooses whose voice to play. Not compatible with plain RTP.' if g.language == 'en' else 'Sende an gekoppelte Geräte. Nur der Empfänger entscheidet, wen er hörbar macht. Nicht mit unverschlüsseltem RTP kompatibel.' }}</p>
+    <p id="android-protected-audio-status" class="small mb-2" role="status"
+      data-enabled="{{ 'Protected reception is enabled. You can stop it from the Android notification.' if g.language == 'en' else 'Geschützter Empfang freigegeben. Du kannst ihn in der Android-Meldung stoppen.' }}"
+      data-disabled="{{ 'Protected reception is off.' if g.language == 'en' else 'Geschützter Empfang aus.' }}"
+      data-unavailable="{{ 'Reception status unavailable.' if g.language == 'en' else 'Empfangsstatus nicht verfügbar.' }}"></p>
+    <button class="btn btn-outline-primary" id="android-protected-audio" type="button">{{ 'Set up protected live audio' if g.language == 'en' else 'Geschütztes Live-Audio einrichten' }}</button>
+  </div>
+  <div class="border rounded p-3 mb-3">
+    <strong>{{ 'Get started' if g.language == 'en' else 'So startest du' }}</strong>
+    <p class="mb-1">{{ '1. Start the receiver on the listening device. 2. Enter its address below on the sending device. 3. Start the microphone there. Both devices must be on the same trusted network; the RTP stream is not encrypted.' if g.language == 'en' else '1. Starte den Empfänger auf dem Gerät, das abspielen soll. 2. Gib dessen Adresse unten auf dem sendenden Gerät ein. 3. Starte dort das Mikrofon. Beide Geräte müssen im selben vertrauenswürdigen Netz sein. RTP ist nicht verschlüsselt.' }}</p>
+    <p id="android-receiver-address" class="small mb-2" aria-live="polite"></p>
+    <div id="android-receiver-copy-tools" class="mb-2" hidden>
+      <label for="android-receiver-choice" class="form-label">{{ 'Receiver address' if g.language == 'en' else 'Empfängeradresse' }}</label>
+      <div class="input-group">
+        <select id="android-receiver-choice" class="form-select"></select>
+        <button id="android-receiver-copy" class="btn btn-outline-secondary" type="button">{{ 'Copy address' if g.language == 'en' else 'Adresse kopieren' }}</button>
+      </div>
+      <input id="android-receiver-copy-manual" class="form-control mt-2" type="text" readonly hidden
+        aria-label="{{ 'Receiver address to copy manually' if g.language == 'en' else 'Empfängeradresse zum manuellen Kopieren' }}">
+      <p id="android-receiver-copy-status" role="status" class="small mt-1 mb-0"
+        data-copied="{{ 'Address copied.' if g.language == 'en' else 'Adresse kopiert.' }}"
+        data-manual="{{ 'Copy the selected address manually.' if g.language == 'en' else 'Kopiere die markierte Adresse manuell.' }}"></p>
+    </div>
+    <button id="android-audio-test"{% if android_audio %} disabled{% endif %} type="button" class="btn btn-outline-secondary btn-sm">{{ 'Play test tone on this device' if g.language == 'en' else 'Testton auf diesem Gerät abspielen' }}</button>
+  </div>
+  {% endif %}
   <div class="row g-3">
     <div class="col-12 col-lg-6">
       <div class="card h-100"><div class="card-header fw-semibold">{{ 'Sender – transmit microphone' if g.language == 'en' else 'Sender – Mikrofon übertragen' }}</div><div class="card-body">
@@ -37,7 +66,7 @@
         <div class="form-text mb-3" id="target-scan-status" role="status" aria-live="polite">{{ 'First start the receiver on the target device. Found targets are adopted only after your selection.' if g.language == 'en' else 'Zuerst den Receiver auf dem Zielgerät starten. Gefundene Ziele werden erst nach deiner Auswahl übernommen.' }}</div>
         <label class="form-label" for="stream-bitrate">Opus {{ 'bitrate (kbit/s)' if g.language == 'en' else 'Bitrate (kbit/s)' }}</label>
         <input class="form-control mb-3" id="stream-bitrate" type="number" min="16" max="256" value="64">
-        <div class="d-flex flex-wrap gap-2"><button class="btn btn-primary" id="sender-start" type="button">{{ 'Start sender' if g.language == 'en' else 'Sender starten' }}</button><button class="btn btn-outline-danger" id="sender-stop" type="button">{{ 'Stop sender' if g.language == 'en' else 'Sender stoppen' }}</button></div>
+        <div class="d-flex flex-wrap gap-2"><button class="btn btn-primary" id="sender-start"{% if android_audio %} disabled{% endif %} type="button">{{ 'Start sender' if g.language == 'en' else 'Sender starten' }}</button><button class="btn btn-outline-danger" id="sender-stop"{% if android_audio %} disabled{% endif %} type="button">{{ 'Stop sender' if g.language == 'en' else 'Sender stoppen' }}</button></div>
       </div></div>
     </div>
     <div class="col-12 col-lg-6">
@@ -62,7 +91,7 @@
         <input class="form-control mb-3" id="speaker-device" placeholder="{{ 'optional: enter sink ID manually' if g.language == 'en' else 'optional: Sink-ID manuell eingeben' }}" autocomplete="off">
         <div class="form-check mb-2"><input class="form-check-input" id="virtual-microphone" type="checkbox" {% if not windows_audio %}checked{% endif %}><label class="form-check-label" for="virtual-microphone">{{ 'Provide virtual microphone' if g.language == 'en' else 'Virtuelles Mikrofon bereitstellen' }}{% if windows_audio %} {{ '(not supported on Windows; switch off existing selection)' if g.language == 'en' else '(unter Windows nicht unterstützt; vorhandene Auswahl ausschalten)' }}{% endif %}</label></div>
         {% if windows_audio %}<p class="form-text">{{ 'Windows: playback via FFplay on the system default output. Select the device in the Windows sound settings; restart the receiver after a device change. No virtual microphones and no targeted multi-device output.' if g.language == 'en' else 'Windows: Wiedergabe über FFplay am Systemstandard-Ausgang. Gerät in den Windows-Soundeinstellungen wählen; nach einem Gerätewechsel den Receiver neu starten. Keine virtuellen Mikrofone und keine gezielte Mehrgeräte-Ausgabe.' }}</p>{% endif %}
-        <div class="d-flex flex-wrap gap-2"><button class="btn btn-success" id="receiver-start" type="button">{{ 'Start receiver' if g.language == 'en' else 'Receiver starten' }}</button><button class="btn btn-outline-danger" id="receiver-stop" type="button">{{ 'Stop receiver' if g.language == 'en' else 'Receiver stoppen' }}</button><a class="btn btn-outline-secondary" id="sdp-download" href="{{ url_for('audio_streamer_admin.receiver_sdp_download') }}?port=5004">{{ 'SDP for VLC/tablet' if g.language == 'en' else 'SDP für VLC/Tablet' }}</a></div>
+        <div class="d-flex flex-wrap gap-2"><button class="btn btn-success" id="receiver-start"{% if android_audio %} disabled{% endif %} type="button">{{ 'Start receiver' if g.language == 'en' else 'Receiver starten' }}</button><button class="btn btn-outline-danger" id="receiver-stop"{% if android_audio %} disabled{% endif %} type="button">{{ 'Stop receiver' if g.language == 'en' else 'Receiver stoppen' }}</button><a class="btn btn-outline-secondary" id="sdp-download" href="{{ url_for('audio_streamer_admin.receiver_sdp_download') }}?port=5004">{{ 'SDP for VLC/tablet' if g.language == 'en' else 'SDP für VLC/Tablet' }}</a></div>
       </div></div>
     </div>
   </div>
@@ -92,6 +121,7 @@
 </div>
 </main>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/mini_services.css') }}">
+{% if android_audio %}<script defer src="{{ url_for('static', filename='js/android_live_audio.js') }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/audio_streamer.js') }}" data-module="static/js/audio_streamer.js" defer></script>
 <script src="{{ url_for('static', filename='js/audio_output_scan.js') }}" data-module="static/js/audio_output_scan.js" defer></script>
 {% endblock %}

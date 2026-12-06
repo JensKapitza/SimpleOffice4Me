@@ -8,14 +8,16 @@ Google OAuth token is required for this flow.
 """
 from __future__ import annotations
 
+import hmac
 import os
 import secrets
 
-from flask import Blueprint, abort, flash, g, jsonify, redirect, request, url_for
+from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, request, session, url_for
 
-from .access_control import audit
+from .access_control import audit, is_admin
 from .auth import _google_username, _login_user, login_required
 from .db import get_db
+from .local_device_access import direct_loopback_request
 from .password_security import hash_password, verify_password
 from .security_controls import clear_login_failures, csrf_token, login_retry_after, record_login_failure
 
@@ -220,6 +222,28 @@ def unlock():
     _login_user(user)
     audit("android_native_login", "session", outcome="success", actor=user)
     return jsonify(ok=True)
+
+
+@bp.post("/audio-owner")
+@login_required
+def audio_owner():
+    """Bind the native audio screen to the current authenticated APK administrator."""
+    _require_native_request()
+    if not direct_loopback_request() or not is_admin(g.user) or _account_for_user(g.user["id"]) is None:
+        abort(403)
+    if request.content_length not in (0, None) or request.headers.get("Transfer-Encoding"):
+        abort(400)
+    browser_csrf = session.get("_csrf_token")
+    if not isinstance(browser_csrf, str) or len(browser_csrf) < 32 or current_app.secret_key is None:
+        abort(403)
+    key = current_app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    profile = hmac.new(key, f"android-audio-owner:v1:{g.user['id']}".encode(), "sha256").hexdigest()
+    generation = hmac.new(key, f"android-audio-session:v1:{profile}:{browser_csrf}".encode(), "sha256").hexdigest()
+    response = jsonify(owner=profile, generation=generation)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @bp.post("/password")
