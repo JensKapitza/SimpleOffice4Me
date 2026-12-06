@@ -18,7 +18,7 @@ from .db import get_db
 from .file_lock import exclusive_file_lock
 from .fritz_lamp_attempts import LampAttempts, dispatch_lamp
 from .fritz_lamp_config import LampSettings
-from .fritz_lamp_contract import check_bulb, list_bulbs, reported_off_countdown
+from .fritz_lamp_contract import check_actuator, list_actuators, reported_off_countdown
 from .fritz_lamp_job import KIND, eligibility, enqueue_copy_lamp, valid_countdown_requirement
 from .fritz_lamp_tls import (
     DispatchCancelled, GatewayCertificateError, GatewayError, GatewayLoginCooldown, GatewayLoginDenied,
@@ -238,7 +238,7 @@ def check_connection(root, principal, account_id, revision):
         if not profile.unit_uid:
             return "select_lamp"
         transport, sid = _setup_transport(profile, gate)
-        detected = check_bulb(profile.unit_uid, lambda path: transport.read_unit(path, session=sid, may_dispatch=gate))
+        detected = check_actuator(profile.unit_uid, lambda path: transport.read_unit(path, session=sid, may_dispatch=gate))
         if not gate():
             return "settings_changed"
         return "ready" if detected else "lamp_unavailable"
@@ -267,16 +267,16 @@ def inspect_countdown(root, principal, account_id, revision):
         return None
 
 
-def discover_bulbs(root, principal, account_id, revision):
+def discover_actuators(root, principal, account_id, revision):
     """Read compatible units from the saved gateway while the rule is paused."""
     profile, gate = _setup_access(root, principal, account_id, revision)
     if profile.enabled:
-        raise ValueError("pause before looking for bulbs")
+        raise ValueError("pause before looking for actuators")
     transport, sid = _setup_transport(profile, gate)
-    bulbs = list_bulbs(transport.read_units(session=sid, may_dispatch=gate))
+    actuators = list_actuators(transport.read_units(session=sid, may_dispatch=gate))
     if not gate():
         raise DispatchCancelled("lamp settings changed")
-    return bulbs
+    return actuators
 
 
 def _receipt_time_label(value):

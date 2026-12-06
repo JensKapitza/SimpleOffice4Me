@@ -264,7 +264,7 @@ class LocalLampRouteTests(PublicHttpTestCase):
         profile = self._profile()
         with patch("app.workflow_local_lamp.LampGateway") as gateway:
             self.assertEqual(303, self._post(operation="check", revision=profile.revision).status_code)
-            self.assertRegex(self.client.get(INDEX).get_data(as_text=True), r"Select and save a lamp|Wähle eine Lampe und speichere sie")
+            self.assertRegex(self.client.get(INDEX).get_data(as_text=True), r"Select and save an actuator|Wähle einen Aktor und speichere ihn")
             gateway.assert_not_called()
         self.assertEqual(303, self._post(**{**PROFILE, "revision": profile.revision}).status_code)
         profile = self._profile()
@@ -275,7 +275,7 @@ class LocalLampRouteTests(PublicHttpTestCase):
               patch("app.workflow_local_lamp._SESSION", ("", "", 0.0))):
             self.assertEqual(303, self._post(operation="check", revision=profile.revision).status_code)
             self.assertRegex(self.client.get(INDEX).get_data(as_text=True),
-                             r"The selected lamp is offline|Die gewählte Lampe ist offline")
+                             r"The selected actuator is offline|Der gewählte Aktor ist offline")
         gateway.read_unit.assert_called_once()
         gateway.write_state.assert_not_called()
         self.assertFalse(self._profile().enabled)
@@ -334,6 +334,7 @@ class LocalLampRouteTests(PublicHttpTestCase):
         gateway.open_session.return_value = "abcd000000000001"
         gateway.read_units.return_value = [
             bulb, {**bulb, "UID": "unit-2"}, {**bulb, "UID": "group-1", "isGroupUnit": True},
+            {**bulb, "UID": "Z0017880108AFB58C0B", "name": "Zigbee socket", "unitType": "avmPlugSocket"},
         ]
         with (patch("app.workflow_local_lamp.LampGateway", return_value=gateway),
               patch("app.workflow_local_lamp._SESSION", ("", "", 0.0))):
@@ -342,17 +343,18 @@ class LocalLampRouteTests(PublicHttpTestCase):
             self.assertIn("no-store", page.headers["Cache-Control"])
             self.assertIn(b"&lt;Kitchen&gt; (unit-1)", page.data)
             self.assertIn(b"&lt;Kitchen&gt; (unit-2)", page.data)
+            self.assertIn(b"Zigbee socket (Z0017880108AFB58C0B)", page.data)
             for private in (b"group-1", b"private-parent-1", PROFILE["password"].encode()):
                 self.assertNotIn(private, page.data)
             self.assertEqual(first.revision, self._profile().revision)
             self.assertEqual(self._post(operation="select", revision=first.revision, unit_uid="group-1").status_code, 303)
             self.assertEqual(first.revision, self._profile().revision)
-            gateway.read_units.return_value = [bulb]
+            gateway.read_units.return_value = [bulb, gateway.read_units.return_value[3]]
             self.assertEqual(self._post(operation="select", revision=first.revision, unit_uid="unit-2").status_code, 303)
             self.assertEqual(first.revision, self._profile().revision)
-            self.assertEqual(self._post(operation="select", revision=first.revision, unit_uid="unit-1").status_code, 303)
+            self.assertEqual(self._post(operation="select", revision=first.revision, unit_uid="Z0017880108AFB58C0B").status_code, 303)
             selected = self._profile()
-            self.assertEqual(selected.unit_uid, "unit-1")
+            self.assertEqual(selected.unit_uid, "Z0017880108AFB58C0B")
             self.assertFalse(selected.enabled)
             self.assertEqual(selected.password, first.password)
             self.assertNotEqual(selected.revision, first.revision)

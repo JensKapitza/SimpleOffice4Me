@@ -1,4 +1,4 @@
-"""Candidate narrow FRITZ! Smart Home command for a single approved bulb.
+"""FRITZ! Smart Home on/off command for a single approved actuator.
 
 Transport is supplied by the local connector; this module never resolves
 addresses, accepts hostnames, logs payloads, or loads router credentials.
@@ -12,19 +12,21 @@ from urllib.parse import quote
 
 _BASE = "/api/v0/smarthome/overview/units/"
 _UID = re.compile(r"[A-Za-z0-9]+(?:[ :_-][A-Za-z0-9]+)*", re.ASCII)
-_BULB = "dimmableColorBulb"
 
 
-def _bulb_switch_available(unit: object, unit_uid: str) -> bool:
-    if not isinstance(unit, Mapping):
+def _reachable_unit(unit: object, unit_uid: str) -> bool:
+    return (
+        isinstance(unit, Mapping)
+        and unit.get("UID") == unit_uid
+        and unit.get("isGroupUnit") is False
+        and unit.get("isConnected") is True
+    )
+
+
+def _switch_available(unit: object, unit_uid: str) -> bool:
+    if not _reachable_unit(unit, unit_uid):
         return False
-    if (
-        unit.get("UID") != unit_uid
-        or unit.get("unitType") != _BULB
-        or unit.get("isGroupUnit") is not False
-        or unit.get("isConnected") is not True
-    ):
-        return False
+    # Gate on the advertised switch interface rather than the vendor or product type.
     interfaces = unit.get("interfaces")
     if not isinstance(interfaces, Mapping):
         return False
@@ -47,7 +49,7 @@ def _endpoint(approved_uid: str) -> str:
     return _BASE + quote(approved_uid, safe="")
 
 
-def list_bulbs(units: object) -> list[tuple[str, str]]:
+def list_actuators(units: object) -> list[tuple[str, str]]:
     """Project only eligible named units and exclude ambiguous identifiers."""
     if not isinstance(units, list):
         raise ValueError("invalid gateway unit list")
@@ -63,7 +65,7 @@ def list_bulbs(units: object) -> list[tuple[str, str]]:
             found.pop(uid, None)
             continue
         seen.add(uid)
-        if _bulb_switch_available(unit, uid):
+        if _switch_available(unit, uid):
             name = unit.get("name")
             if not isinstance(name, str) or not name.strip() or not name.isprintable():
                 name = uid
@@ -71,16 +73,14 @@ def list_bulbs(units: object) -> list[tuple[str, str]]:
     return sorted(found.items(), key=lambda row: (row[1].casefold(), row[0]))
 
 
-def check_bulb(approved_uid: str, read: Callable[[str], object]) -> bool:
-    """Verify the configured bulb's switch interface without changing its state."""
-    return _bulb_switch_available(read(_endpoint(approved_uid)), approved_uid)
+def check_actuator(approved_uid: str, read: Callable[[str], object]) -> bool:
+    """Verify the configured actuator's switch interface without changing its state."""
+    return _switch_available(read(_endpoint(approved_uid)), approved_uid)
 
 
 def reported_off_countdown(unit: object, approved_uid: str) -> int | None:
     """Project a configured countdown in minutes, not proof it will run."""
-    if (not valid_unit_uid(approved_uid) or not isinstance(unit, Mapping)
-            or unit.get("UID") != approved_uid or unit.get("unitType") != _BULB
-            or unit.get("isGroupUnit") is not False or unit.get("isConnected") is not True):
+    if not valid_unit_uid(approved_uid) or not _reachable_unit(unit, approved_uid):
         return None
     timer = unit.get("timer")
     if not isinstance(timer, Mapping) or timer.get("timerMode") != "countdown":
@@ -92,7 +92,7 @@ def reported_off_countdown(unit: object, approved_uid: str) -> int | None:
     return minutes if type(minutes) is int and 1 <= minutes <= 1440 else None
 
 
-def switch_bulb(
+def switch_actuator(
     approved_uid: str,
     active: bool,
     *,
@@ -113,7 +113,7 @@ def switch_bulb(
     if not may_dispatch():
         return "not_dispatched"
     unit = read(path)
-    if not _bulb_switch_available(unit, approved_uid):
+    if not _switch_available(unit, approved_uid):
         return "lamp_unavailable"
     if not may_dispatch():
         return "not_dispatched"

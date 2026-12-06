@@ -1,0 +1,144 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% macro euros(cents) -%}
+  {{ '−' if cents < 0 else '' }}{{ (cents|abs) // 100 }},{{ '%02d'|format((cents|abs) % 100) }} €
+{%- endmacro %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">Arbeitszeit am Los</h1>
+  <p>Ordne vorhandene Projektzeit einem Inventarobjekt zu. Der interne Kostensatz fließt nicht in Rechnungen ein.</p>
+  {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>
+    <a href="{{ url_for('library.lot_labor') }}">Zurück zur Auswahl</a>
+  {% elif time_entries %}
+    <section aria-labelledby="labor-select-time">
+      <h2 class="h5" id="labor-select-time">{{ 'Choose existing project time' if g.language == 'en' else 'Vorhandene Projektzeit auswählen' }}</h2>
+      <ul class="list-group mb-3">
+        {% for time in time_entries %}
+          <li class="list-group-item">
+            <a data-project-time-entry href="{{ url_for('library.lot_labor', project=project, task=task, entry=time.id) }}">
+              {{ time.date or ('Date missing' if g.language == 'en' else 'Ohne Datum') }} · {{ time.minutes }} {{ 'minutes' if g.language == 'en' else 'Minuten' }}
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+      <div class="d-flex flex-wrap gap-2 align-items-center" aria-label="{{ 'Time booking pages' if g.language == 'en' else 'Seiten der Zeitbuchungen' }}">
+        {% if page_number > 1 %}<a class="btn btn-outline-secondary" href="{{ url_for('library.lot_labor', project=project, task=task, page=page_number-1) }}">{{ 'Previous' if g.language == 'en' else 'Zurück' }}</a>{% endif %}
+        <span>{{ 'Page' if g.language == 'en' else 'Seite' }} {{ page_number }}</span>
+        {% if has_more %}<a class="btn btn-outline-secondary" data-more-project-time href="{{ url_for('library.lot_labor', project=project, task=task, page=page_number+1) }}">{{ 'Next' if g.language == 'en' else 'Weiter' }}</a>{% endif %}
+      </div>
+      <a class="btn btn-link mt-2" href="{{ url_for('documents.project_tasks', project_id=project, _anchor='task-' ~ task) }}">{{ 'Back to project task' if g.language == 'en' else 'Zurück zur Projektaufgabe' }}</a>
+    </section>
+  {% elif preview %}
+    <section class="card card-body" aria-labelledby="labor-review-title">
+      <h2 class="h5" id="labor-review-title">Vorschau, noch nicht gespeichert</h2>
+      <p>{{ chosen.name }} · {{ preview.source.date }} · {{ preview.source.minutes }} Minuten · {{ euros(preview.cents) }}/h · <strong>{{ euros(cost.cents) }}</strong></p>
+      {% if preview_handoff %}<p>Übergabe: {{ preview_handoff.recipient }} · {{ preview_handoff.at[:16]|replace("T", " ") }} UTC</p>{% endif %}
+      {% if preview.correction %}<p>Bisher {{ preview.before_minutes }} Minuten. Der ursprüngliche Kostensatz bleibt bestehen.</p>
+      {% else %}<p>Der Satz wird bei der Zuordnung eingegeben. Er ist kein Nachweis eines früher gültigen Tarifs.</p>{% endif %}
+      <form method="post" action="{{ url_for('library.lot_labor_confirm') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="confirmation" value="{{ token }}">
+        <button class="btn btn-primary" type="submit">Verbindlich zuordnen</button>
+        <a href="{{ url_for('library.lot_labor', lot=chosen.object_id) }}" class="btn btn-link">Abbrechen</a>
+      </form>
+    </section>
+  {% else %}
+    <form method="get" action="{{ url_for('library.lot_labor') }}" class="mb-3">
+      {% if scheduled %}<input type="hidden" name="project" value="{{ ids[0] }}"><input type="hidden" name="task" value="{{ ids[1] }}"><input type="hidden" name="entry" value="{{ ids[2] }}">{% endif %}
+      <label class="form-label" for="lot-search">Inventarobjekt suchen</label>
+      <div class="input-group">
+        <input id="lot-search" name="q" maxlength="96" class="form-control" value="{{ query }}">
+        <button class="btn btn-outline-secondary" type="submit">Suchen</button>
+      </div>
+    </form>
+    {% if scheduled %}
+      {% if not chosen and choices %}
+        <details class="mb-3">
+          <summary>Arbeitszeit einem einzelnen Verwerterbesuch zuordnen</summary>
+          <form method="get" action="{{ url_for('library.lot_labor') }}" class="mt-2">
+            <input type="hidden" name="project" value="{{ ids[0] }}"><input type="hidden" name="task" value="{{ ids[1] }}"><input type="hidden" name="entry" value="{{ ids[2] }}">
+            <label class="form-label" for="labor-visit-lot">Inventarobjekt für die Besuchsauswahl</label>
+            <select class="form-select mb-2" id="labor-visit-lot" name="lot" required>
+              <option value="">Bitte auswählen</option>
+              {% for item in choices %}<option value="{{ item.object_id }}">{{ item.name }} ({{ item.object_id[:8] }})</option>{% endfor %}
+            </select>
+            <button type="submit" class="btn btn-outline-secondary">Verwerterbesuche anzeigen</button>
+          </form>
+        </details>
+      {% endif %}
+      <form method="post" action="{{ url_for('library.lot_labor_review') }}" class="border rounded p-3 mb-4">
+        <p>Gebuchte Zeit: {{ scheduled.date }} · {{ scheduled.minutes }} Minuten</p>
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="project" value="{{ ids[0] }}"><input type="hidden" name="task" value="{{ ids[1] }}"><input type="hidden" name="entry" value="{{ ids[2] }}">
+        {% if chosen %}
+          <p>Inventarobjekt: <strong>{{ chosen.name }}</strong></p>
+          <input type="hidden" name="lot" value="{{ chosen.object_id }}">
+          {% if handoffs %}
+            <label for="labor-handoff" class="form-label">Verwerterbesuch (optional)</label>
+            <select id="labor-handoff" name="handoff" class="form-select mb-2">
+              <option value="">Nur dem Los zuordnen</option>
+              {% for row in handoffs %}<option value="{{ row.id }}">{{ row.recipient }} · {{ row.at[:16]|replace("T", " ") }} UTC{% if row.returned %} · zurückgenommen{% endif %}</option>{% endfor %}
+            </select>
+            <p class="form-text">Nur wählen, wenn die ganze Zeitbuchung diese Übergabe betrifft.</p>
+          {% else %}<p>Für dieses Objekt ist keine Übergabe dokumentiert.</p>{% endif %}
+          <a href="{{ url_for('library.lot_labor', project=ids[0], task=ids[1], entry=ids[2]) }}">Anderes Inventarobjekt wählen</a>
+        {% else %}
+        <label class="form-label" for="labor-lot">Inventarobjekt</label>
+        <select id="labor-lot" name="lot" class="form-select mb-2" required>
+          <option value="">Bitte auswählen</option>
+          {% for item in choices %}<option value="{{ item.object_id }}">{{ item.name }} ({{ item.object_id[:8] }})</option>{% endfor %}
+        </select>
+        {% endif %}
+        <label class="form-label" for="labor-rate">Interner Kostensatz (€/Stunde)</label>
+        <input id="labor-rate" name="rate" inputmode="decimal" maxlength="13" class="form-control mb-2" required>
+        <button class="btn btn-outline-primary" type="submit">Zuordnung prüfen</button>
+      </form>
+    {% else %}
+      <p>Zum Zuordnen öffne eine bereits gebuchte Zeit unter <a href="{{ url_for('documents.projects') }}">Projekte</a>. Für den Verlauf wähle hier ein Objekt.</p>
+      {% if choices %}
+        <form method="get" action="{{ url_for('library.lot_labor') }}" class="mb-3">
+          <label class="form-label" for="labor-history-lot">Inventarobjekt</label>
+          <select id="labor-history-lot" name="lot" class="form-select mb-2" required>
+            <option value="">Bitte auswählen</option>
+            {% for item in choices %}<option value="{{ item.object_id }}"{% if chosen and chosen.object_id == item.object_id %} selected{% endif %}>{{ item.name }} ({{ item.object_id[:8] }})</option>{% endfor %}
+          </select>
+          <button class="btn btn-outline-primary" type="submit">Zeitverlauf anzeigen</button>
+        </form>
+      {% endif %}
+    {% endif %}
+    {% if chosen %}
+      <section class="card card-body" aria-labelledby="labor-history">
+        <h2 class="h5" id="labor-history">Zeitverlauf: {{ chosen.name }}</h2>
+        <p><a href="{{ url_for('library.lot_financial_evidence', lot_id=chosen.object_id) }}">Wirtschaftliche Nachweise ansehen</a></p>
+        {% for row in rows %}
+          <article class="border-top py-2">
+            {% if row.status == 'source-unavailable' %}
+              <p class="mb-0">Eine Quelle ist nicht verfügbar. Die Kosten bleiben für diese Position ungeklärt.</p>
+            {% else %}
+              <p class="mb-1">{{ row.record.source.date }} · {{ row.booking.work.minutes }} Minuten · {{ euros(row.booking.value().cents) }} · {{ euros(row.record.hourly_cents) }}/h</p>
+              {% if row.handoff_id and handoff_by_id.get(row.handoff_id) %}<p class="mb-1">Verwerterbesuch: {{ handoff_by_id[row.handoff_id].recipient }} · {{ handoff_by_id[row.handoff_id].at[:16]|replace("T", " ") }} UTC</p>{% endif %}
+              <details>
+                <summary>Ursprung und Korrekturen</summary>
+                <p>Bestätigt: {{ row.record.confirmed_at }} · {{ row.record.confirmed_by }} · ursprünglich {{ row.record.source.minutes }} Minuten</p>
+                {% if row.record.revisions %}
+                  <ul>{% for rev in row.record.revisions %}<li>{{ rev.at }} · {{ rev.actor }} · {{ rev.source.minutes }} Minuten · Differenz {{ euros(rev.delta_cents) }}</li>{% endfor %}</ul>
+                {% endif %}
+              </details>
+              {% if row.status == 'source-changed' %}
+                <p>Die Originalzeit wurde geändert: {{ row.current_minutes }} Minuten. Die bisherige Zuordnung bleibt bis zur Korrektur unverändert.</p>
+                <form method="post" action="{{ url_for('library.lot_labor_review') }}">
+                  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="operation" value="correct">
+                  <input type="hidden" name="lot" value="{{ chosen.object_id }}">
+                  <input type="hidden" name="entry" value="{{ row.record.entry_id }}">
+                  <button class="btn btn-sm btn-outline-primary" type="submit">Korrektur prüfen</button>
+                </form>
+              {% endif %}
+            {% endif %}
+          </article>
+        {% else %}<p>Für dieses Objekt ist keine Projektzeit zugeordnet.</p>{% endfor %}
+      </section>
+    {% endif %}
+  {% endif %}
+</main>
+{% endblock %}

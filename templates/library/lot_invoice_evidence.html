@@ -1,0 +1,158 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% macro euros(amount) -%}
+  {{ '−' if amount.cents < 0 else '' }}{{ (amount.cents|abs) // 100 }},{{ '%02d'|format((amount.cents|abs) % 100) }} €
+{%- endmacro %}
+{% macro evidence_rows(rows, empty_label) -%}
+  <ul class="mb-3">
+    {% for row in rows %}
+      {% if row.status == 'confirmed' %}
+        <li>{{ row.category }} · {{ euros(row.amount) }} · {{ row.document }} · von {{ row.actor }} am <time datetime="{{ row.at }}">{{ row.at[:10] }}</time>
+          {% if row.invoice_positions %}
+            <details class="mt-1" data-proceeds-invoice-overlap>
+              <summary>Derselbe Beleg ist auch einer Rechnung zugeordnet</summary>
+              <p>Nur geprüfte, für dieses Los sichtbare Positionen. Gleicher Beleg bedeutet nicht gleicher Betrag.</p>
+              <ul>{% for line in row.invoice_positions %}
+                <li>{{ line.number }} · Position {{ line.line }} · {{ euros(line.net) }} netto</li>
+              {% endfor %}</ul>
+            </details>
+          {% endif %}
+          {% if row.history|length > 1 %}
+            <details><summary>Ursprünglicher Eintrag und Korrekturen</summary>
+              <ol>{% for entry in row.history %}
+                <li>{{ 'Erster Eintrag' if loop.first else 'Korrektur' }}: {{ entry.category }} · {{ euros(entry.amount) }} · {{ entry.actor }} · {{ entry.at }}</li>
+              {% endfor %}</ol>
+            </details>
+          {% endif %}
+        </li>
+      {% else %}
+        <li>Eine zugeordnete Belegquelle ist geändert oder nicht verfügbar. Sie wird nicht eingerechnet.</li>
+      {% endif %}
+    {% else %}
+      <li>{{ empty_label }}</li>
+    {% endfor %}
+  </ul>
+{%- endmacro %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <h1 class="h2">Wirtschaftliche Nachweise: {{ lot.name }}</h1>
+  <p>Sichtbare Rechnungspositionen und bestätigte Belegzuordnungen zu genau diesem Inventarobjekt. Die ausgewiesenen Beträge sind keine Zahlungseingänge.</p>
+  <p><a id="open-lot-evidence-compare" href="{{ url_for('library.lot_financial_compare', first=lot.object_id) }}">Mit einem zweiten Inventarobjekt vergleichen</a></p>
+  <p><a href="{{ url_for('library.lot_recycler_comparison') }}">Verwerter über mehrere Lose vergleichen</a></p>
+  {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
+  <dl class="border rounded p-3">
+    <dt>Belegter Netto-Rechnungsbetrag vor Korrekturen</dt><dd id="lot-invoiced">{{ euros(known.revenue) if has_invoices else "Kein Nachweis" }}</dd>
+    <dt>Zuletzt bestätigter interner Zeitaufwand</dt><dd id="lot-labor">{{ euros(known.labor) if has_labor else "Kein Nachweis" }}</dd>
+    <dt>Zwischenstand vor Sachkosten</dt>
+    <dd id="lot-known-subtotal">{% if has_invoices and has_labor %}{{ euros(known.known_subtotal) }}{% else %}Nicht verfügbar: Rechnungs- oder Zeitnachweis fehlt.{% endif %}</dd>
+    <dt>Davon ab: bestätigte Einkaufsbelege</dt>
+    <dd id="lot-procurement">{{ euros(by_kind.procurement) if by_kind.procurement is not none else "Kein Nachweis" }}</dd>
+    <dt>Davon ab: bestätigte Verwertungs- und Bearbeitungsbelege</dt>
+    <dd id="lot-processing">{{ euros(by_kind.processing) if by_kind.processing is not none else "Kein Nachweis" }}</dd>
+    <dt>Belegter Zwischensaldo nach bekannten Sachkosten</dt>
+    <dd id="lot-covered-balance">
+      {% if covered_balance is not none %}<strong>{{ euros(covered_balance) }}</strong>
+      {% else %}Nicht verfügbar: Rechnungs-, Zeit- oder Sachkostennachweis fehlt.{% endif %}
+    </dd>
+    <dt>Historische Marge</dt><dd id="lot-margin"><strong>Offen</strong>. Die Auswertung erfasst nur die verfügbaren Nachweise für genau dieses Los. Ausstehende Belege und Rechnungskorrekturen gelten nicht als 0 €. Kein Zahlungseingang.</dd>
+  </dl>
+  {% if cost_open %}<p id="lot-costs-incomplete" role="status" class="alert alert-warning">Mindestens ein Kostennachweis ist nicht verfügbar. Ihr Betrag wird nicht angezeigt und nicht eingerechnet.</p>{% endif %}
+  {% if labor_open %}<p role="status" class="alert alert-warning">Mindestens eine Zeitquelle ist geändert oder nicht verfügbar. Geänderte Quellen zählen mit dem zuletzt bestätigten Stand; nicht verfügbare Quellen fehlen in der Teilrechnung.</p>{% endif %}
+  <section aria-labelledby="lot-invoice-lines">
+    <h2 class="h5" id="lot-invoice-lines">Rechnungspositionen und offene Nachweise</h2>
+    <ul>
+      {% for line in evidence %}
+        {% if line.status == 'verified' %}
+          <li>{{ line.number }} · {{ line.date }} · Position {{ line.line }} · {{ euros(line.net) }}
+          {% if line.unassigned_adjustments %}<strong>Rechnungskorrektur noch nicht auf Position verteilt.</strong>{% endif %}</li>
+        {% elif line.status == 'unsupported-currency' %}
+          <li>Eine Position in anderer Währung wurde nicht eingerechnet.</li>
+        {% else %}
+          <li>Ein finaler Rechnungsnachweis konnte nicht geprüft werden und wurde nicht eingerechnet.</li>
+        {% endif %}
+      {% else %}
+        <li>Keine zugänglichen, finalen Rechnungspositionen zum Objekt gefunden.</li>
+      {% endfor %}
+    </ul>
+  </section>
+  <section id="lot-costs" aria-labelledby="lot-costs-title" class="border rounded p-3 mb-3">
+    <h2 class="h5" id="lot-costs-title">Verknüpfte Kosten- und Erlösbelege</h2>
+    <h3 class="h6">Einkaufs- und Verwertungskosten</h3>
+    <p>Zuordnungen gelten nur für dieses Inventarobjekt. Sie lösen keine Zahlung aus und ändern keine Rechnung.</p>
+    {% if not review %}<p><a id="link-object-evidence" class="btn btn-outline-secondary" href="{{ url_for('documents.object_detail', object_id=lot.object_id, lot_evidence=1, _anchor='object-documents') }}">Dokument am Inventarobjekt verbinden</a></p>{% endif %}
+    {% if known_costs is not none %}<p><strong>Summe der verfügbaren Kostennachweise: <span id="lot-costs-total">{{ euros(known_costs) }}</span></strong></p>{% endif %}
+    {{ evidence_rows(costs, 'Noch keine Kostennachweise zugeordnet.') }}
+    <h3 class="h6">Erlöse laut Verwerterabrechnung</h3>
+    <p>Kein Zahlungseingang. Bis zum Abgleich mit Rechnungspositionen werden diese Erlöse nicht zum Zwischensaldo addiert.</p>
+    {% if proceeds_total is not none %}<p><strong>Summe der verfügbaren Erlösbelege: <span id="lot-recycler-proceeds">{{ euros(proceeds_total) }}</span></strong></p>{% endif %}
+    <p id="lot-recycler-balance"><strong>Belegsaldo Verwertung, separat:</strong>
+      {% if recycler_balance is not none %}{{ euros(recycler_balance) }}{% else %}Nicht verfügbar: {{ recycler_gaps|join("; ") }}.{% endif %}</p>
+    <p>Verwertererlös abzüglich belegter externer Kosten und interner Zeit. Ohne Rechnungsumsatz, keine Marge und kein Zahlungseingang.</p>
+    <div id="lot-recycler-evidence">{{ evidence_rows(proceeds, 'Noch keine Erlösbelege zugeordnet.') }}</div>
+    {% if handoffs %}
+      <div class="table-responsive mt-3">
+        <table class="table" id="lot-recycling-handoffs">
+          <caption>Verwerterbesuche dieses Loses. Nur ausdrücklich zugeordnete Belege und Zeitbuchungen zählen je Besuch.</caption>
+          <thead><tr><th scope="col">Übergabe</th><th scope="col">Kosten netto</th><th scope="col">Erlös netto</th><th scope="col">Interner Aufwand</th><th scope="col">Belegter Zwischensaldo</th></tr></thead>
+          <tbody>
+            {% for row in handoffs %}
+              <tr data-handoff-id="{{ row.id }}">
+                <th scope="row">{{ row.recipient }} · <time datetime="{{ row.at }}">{{ row.at[:16]|replace("T", " ") }} UTC</time>{% if row.returned %} · zurückgenommen{% endif %}</th>
+                <td>{{ euros(row.cost) if row.cost is not none else "Offen" }}</td>
+                <td>{{ euros(row.proceeds) if row.proceeds is not none else "Offen" }}</td>
+                <td>{{ euros(row.labor) if row.labor is not none else "Kein Nachweis je Besuch" }}</td>
+                <td>{{ euros(row.subtotal) if row.subtotal is defined and row.subtotal is not none else "Offen" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if unallocated %}<p id="lot-recycling-unallocated">{{ unallocated }} Verwertungsbeleg(e) zählen nur für das Los und werden nicht auf Besuche verteilt.</p>{% endif %}
+      <p>Arbeitszeit, die nur dem Los zugeordnet ist, bleibt auf Losebene. Der Zwischensaldo zieht belegte Kosten und interne Zeit vom belegten Erlös ab. Ohne alle drei Nachweise bleibt er offen. Keine vollständige Marge und kein Zahlungseingang.</p>
+    {% endif %}
+    {% if review %}
+      <p><strong>Vorschau, noch nicht zugeordnet:</strong> {{ review.category }} · {{ euros(review.amount) }} netto · {{ review.document }}</p>
+      {% if review.handoff %}<p>Übergabe: {{ review.handoff.recipient }} · {{ review.handoff.at[:16]|replace("T", " ") }} UTC</p>{% endif %}
+      {% if review.previous_amount %}<p>Bisher: {{ review.previous_category }} · {{ euros(review.previous_amount) }} netto. Der bisherige Eintrag bleibt in der Historie.</p>{% endif %}
+      <form method="post" action="{{ url_for('library.lot_cost_confirm', lot_id=lot.object_id) }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="confirmation" value="{{ confirmation }}">
+        <button type="submit" class="btn btn-warning">{{ "Korrektur bestätigen" if review.previous_amount else "Beleg zuordnen" }}</button>
+        <a href="{{ url_for('library.lot_financial_evidence', lot_id=lot.object_id, _anchor='lot-costs') }}">Abbrechen</a>
+      </form>
+    {% elif documents %}
+      <form method="post" action="{{ url_for('library.lot_cost_review', lot_id=lot.object_id) }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <label for="lot-cost-document" class="form-label">Verknüpfter Beleg</label>
+        <select name="document" id="lot-cost-document" class="form-select mb-2" required>
+          <option value="">Bitte auswählen</option>
+          {% for id, label in documents %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+        </select>
+        <label for="lot-cost-kind" class="form-label">Belegart</label>
+        <select name="category" id="lot-cost-kind" class="form-select mb-2" required>
+          <option value="">Bitte auswählen</option>
+          {% for key, label in evidence_labels.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select>
+        <label for="lot-cost-amount" class="form-label">Betrag vom Beleg: netto in EUR (manuell)</label>
+        <input id="lot-cost-amount" name="amount" maxlength="13" inputmode="decimal" class="form-control mb-2" required>
+        {% if handoffs %}
+          <label for="lot-cost-handoff" class="form-label">Verwerterbesuch (optional, für neue Kosten- oder Erlösbelege)</label>
+          <select name="handoff" id="lot-cost-handoff" class="form-select mb-2">
+            <option value="">Nur dem Los zuordnen</option>
+            {% for row in handoffs %}
+              <option value="{{ row.id }}">{{ row.recipient }} · {{ row.at[:16]|replace("T", " ") }} UTC{% if row.returned %} · zurückgenommen{% endif %}</option>
+            {% endfor %}
+          </select>
+          <p class="form-text">Nur wählen, wenn der ganze Betrag diese Übergabe betrifft. Bei einer Betragskorrektur bleibt die bisherige Übergabe erhalten.</p>
+        {% endif %}
+        <p><label><input name="whole" type="checkbox" value="yes" required> Der ganze Belegbetrag betrifft nur dieses Los. Belege für mehrere Lose hier nicht zuordnen.</label></p>
+        <button type="submit" class="btn btn-outline-primary">Neuen Beleg prüfen</button>
+        {% if known_costs is not none or proceeds_total is not none %}<button type="submit" name="operation" value="correction" class="btn btn-outline-secondary">Bestehende Zuordnung korrigieren</button>{% endif %}
+      </form>
+    {% else %}
+      <p>Noch kein verwendbarer Beleg. Verbinde zuerst ein vorhandenes Dokument am Inventarobjekt.</p>
+    {% endif %}
+  </section>
+  <a href="{{ url_for('library.lot_labor', lot=lot.object_id) }}">Zurück zum Zeitverlauf</a>
+</main>
+{% endblock %}

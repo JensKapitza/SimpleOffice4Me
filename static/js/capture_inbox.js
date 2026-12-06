@@ -49,8 +49,12 @@
     linkNetworkKept: EN ? 'Linking failed (network). Original stays in the inbox.' : 'Zuordnung fehlgeschlagen (Netzwerk). Original bleibt im Korb.',
     linkedTo: (id, name, extra) => EN ? `Assigned: #${id || ''} ${name || ''}${extra} ` : `Zugeordnet: #${id || ''} ${name || ''}${extra} `,
     uploadFailed: (code) => EN ? `Upload failed (${code}).` : `Upload fehlgeschlagen (${code}).`,
+    photoTooLarge: (mib) => EN
+      ? `Photo not saved: maximum ${mib} MiB per photo. Take a lower-resolution photo or choose a smaller copy.`
+      : `Foto nicht gespeichert: maximal ${mib} MiB pro Foto. Mit niedrigerer Auflösung neu aufnehmen oder eine kleinere Kopie wählen.`,
     queueSaving: (n) => EN ? `${n} photo(s) being saved and analyzed …` : `${n} Foto(s) werden gespeichert und analysiert …`,
     photoFallback: EN ? 'Photo' : 'Foto',
+    photoEmpty: EN ? 'Photo is empty.' : 'Foto ist leer.',
     queuePartial: (stored, total, failures) => EN ? `${stored} of ${total} photos saved. Errors: ${failures}` : `${stored} von ${total} Fotos gespeichert. Fehler: ${failures}`,
     queueDup: EN ? 'This photo is already in the inbox – no duplicate created.' : 'Dieses Foto ist bereits im Eingangskorb – kein Duplikat angelegt.',
     batchStarted: EN ? 'New book started — the next photos belong to this book group.' : 'Neues Buch begonnen — die nächsten Fotos gehören zu dieser Buchgruppe.',
@@ -59,6 +63,9 @@
   if (!root) return;
   const dataset = root.dataset;
   const csrf = dataset.csrf || '';
+  const maxPhotoBytes = Number(dataset.maxPhotoBytes);
+  const validPhotoLimit = (bytes) => Number.isSafeInteger(bytes) && bytes > 0;
+  const photoLimitMessage = (bytes) => STR.photoTooLarge(bytes / (1024 * 1024));
   const cards = document.getElementById('capture-cards');
   const globalStatus = document.getElementById('capture-global-status');
   const mlLine = document.getElementById('capture-ml-status');
@@ -66,6 +73,9 @@
   const batchStatus = document.getElementById('capture-batch-status');
   const consentBox = document.getElementById('capture-consent-meta');
   let currentBatch = '';
+  let uploadConsentRevision = 0;
+  let activeUploadSummary = null;
+  consentBox?.addEventListener('change', () => { uploadConsentRevision += 1; });
   const knownEntries = new Map();
   const batchUrlFor = (id) => String(dataset.batchPattern || '').replace('__BATCH__', id);
   const shortBatch = (id) => (id ? STR.bookGroup(id) : STR.singlePhoto);
@@ -509,16 +519,25 @@
     }
   };
 
-  const uploadPhoto = async (file, clientRequestId) => {
+  const uploadPhoto = async (file, clientRequestId, selection) => {
+    if (file.size === 0) throw new Error(STR.photoEmpty);
+    if (validPhotoLimit(maxPhotoBytes) && file.size > maxPhotoBytes) {
+      throw new Error(photoLimitMessage(maxPhotoBytes));
+    }
     const data = new FormData();
     data.append('photo', file, file.name || 'foto.jpg');
     data.append('client_request_id', clientRequestId);
-    if (currentBatch) data.append('batch_id', currentBatch);
-    if (consentBox && consentBox.checked) data.append('consent_meta', '1');
+    if (selection.batchId) data.append('batch_id', selection.batchId);
+    if (selection.consentAtSelection && consentBox?.checked
+          && selection.consentRevision === uploadConsentRevision) data.append('consent_meta', '1');
     data.append('_csrf_token', csrf);
     const response = await fetch(dataset.uploadUrl, {method: 'POST', body: data, cache: 'no-store'});
     const payload = await safeJson(response);
     if (!response.ok || !payload || payload.ok !== true) {
+      if (response.status === 413 && payload?.error_code === 'photo_too_large'
+          && validPhotoLimit(payload.max_bytes)) {
+        throw new Error(photoLimitMessage(payload.max_bytes));
+      }
       throw new Error(cleanText(payload && payload.error) || STR.uploadFailed(response.status));
     }
     return payload;
@@ -534,26 +553,38 @@
   const refreshAssignedCards = (batchId) => batchApi().refreshAssignedCards(batchCtx(), batchId);
   const openBatchReview = (batchId, body, button) => batchApi().openBatchReview(batchCtx(), batchId, body, button);
   const queueFiles = async (files) => {
-    const list = Array.from(files || []).filter((file) => file && file.size > 0);
+    const list = Array.from(files || []).filter(Boolean);
     if (!list.length) return;
-    setGlobal(STR.queueSaving(list.length), 'info');
-    const failures = [];
-    let stored = 0;
-    let duplicates = 0;
+    // Batch identity travels with the selected files. Consent cannot be added
+    // retroactively or revived for unsent files after the user unchecks it.
+    const selection = Object.freeze({
+      batchId: currentBatch,
+      consentAtSelection: consentBox?.checked === true,
+      consentRevision: uploadConsentRevision,
+    });
+    // Keep one outcome for overlapping selections, not one outcome per book.
+    // Upload identity and consent are still captured separately above.
+    const summary = activeUploadSummary ??= {pending: 0, total: 0, stored: 0, duplicates: 0, failures: []};
+    summary.pending += 1;
+    summary.total += list.length;
+    setGlobal(STR.queueSaving(summary.total), 'info');
     for (const file of list) {
       try {
-        const payload = await uploadPhoto(file, nextToken());
+        const payload = await uploadPhoto(file, nextToken(), selection);
         cards.prepend(renderEntry(payload.entry));
         renderBatches();
-        stored += 1;
-        if (payload.duplicate) duplicates += 1;
+        summary.stored += 1;
+        if (payload.duplicate) summary.duplicates += 1;
       } catch (error) {
-        failures.push(`${cleanText(file.name) || STR.photoFallback}: ${error.message}`);
+        summary.failures.push(`${cleanText(file.name) || STR.photoFallback}: ${error.message}`);
       }
     }
-    if (failures.length) {
-      setGlobal(STR.queuePartial(stored, list.length, failures.join(' · ')), 'warning');
-    } else if (duplicates) {
+    summary.pending -= 1;
+    if (summary.pending) return;
+    activeUploadSummary = null;
+    if (summary.failures.length) {
+      setGlobal(STR.queuePartial(summary.stored, summary.total, summary.failures.join(' · ')), 'warning');
+    } else if (summary.duplicates) {
       setGlobal(STR.queueDup, 'warning');
     } else {
       setGlobal('', '');

@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from app.fritz_lamp_contract import list_bulbs, reported_off_countdown, switch_bulb
+from app.fritz_lamp_contract import list_actuators, reported_off_countdown, switch_actuator
 from app.fritz_lamp_tls import (
     DispatchCancelled, GatewayCertificateError, GatewayError, GatewayLoginDenied, GatewaySessionRejected, LampGateway,
 )
@@ -133,7 +133,7 @@ class TestLampTLS(unittest.TestCase):
         gate = lambda: True
         sid = client.open_session("tester", "1example!", may_dispatch=gate)
         self.assertEqual(sid, SID)
-        result = switch_bulb(
+        result = switch_actuator(
             UID, True, may_dispatch=gate,
             read=lambda path: client.read_unit(path, session=sid, may_dispatch=gate),
             write=lambda path, cmd: client.write_state(
@@ -172,14 +172,14 @@ class TestLampTLS(unittest.TestCase):
             {**BULB, "UID": "lamp-2", "deviceUid": "parent", "name": "Same"},
             {**BULB, "UID": "lamp-1", "deviceUid": "parent", "name": "Same"},
             {**BULB, "UID": "grp-1", "name": "Group", "isGroupUnit": True},
-            {**BULB, "UID": "socket-1", "name": "Socket", "unitType": "plugSocket"},
+            {**BULB, "UID": "Z0017880108AFB58C0B", "name": "Zigbee socket", "unitType": "avmPlugSocket"},
             {**BULB, "UID": "offline-1", "isConnected": False},
             {**BULB, "UID": "duplicate-1"}, {**BULB, "UID": "duplicate-1", "isGroupUnit": True},
         ]
         self.server.get_reply = (200, json.dumps(raw).encode())
         client = self.client()
-        self.assertEqual(list_bulbs(client.read_units(session=SID, may_dispatch=lambda: True)),
-                         [("lamp-1", "Same"), ("lamp-2", "Same")])
+        self.assertEqual(list_actuators(client.read_units(session=SID, may_dispatch=lambda: True)),
+                         [("lamp-1", "Same"), ("lamp-2", "Same"), ("Z0017880108AFB58C0B", "Zigbee socket")])
         self.assertEqual(self.server.requests, [("GET", "/api/v0/smarthome/overview/units", None)])
         self.assertEqual(self.server.auth, [f"AVM-SID {SID}"])
 

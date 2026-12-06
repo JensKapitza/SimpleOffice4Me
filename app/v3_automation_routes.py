@@ -33,20 +33,20 @@ bp = Blueprint("v3_automation", __name__, url_prefix="/automation-v3")
 
 def _lamp_check_message(status):
     notes = {
-        "ready": ("Connection and bulb detected. The bulb was not switched.",
-                  "Verbindung und Lampe erkannt. Die Lampe wurde nicht geschaltet."),
-        "select_lamp": ("Select and save a lamp before checking the connection.",
-                        "Wähle eine Lampe und speichere sie, bevor du die Verbindung prüfst."),
-        "settings_changed": ("Reload the page and check the saved lamp settings again.",
-                             "Lade die Seite neu und prüfe die gespeicherten Lampeneinstellungen erneut."),
+        "ready": ("Connection and actuator detected. No switching took place.",
+                  "Verbindung und Aktor erkannt. Es wurde nichts geschaltet."),
+        "select_lamp": ("Select and save an actuator before checking the connection.",
+                        "Wähle einen Aktor und speichere ihn, bevor du die Verbindung prüfst."),
+        "settings_changed": ("Reload the page and check the saved actuator settings again.",
+                             "Lade die Seite neu und prüfe die gespeicherten Aktoreinstellungen erneut."),
         "certificate": ("The HTTPS certificate could not be verified. Check the certificate name and trusted CA.",
                         "Das HTTPS-Zertifikat konnte nicht geprüft werden. Prüfe Zertifikatsnamen und vertrauenswürdige CA."),
         "account": ("Gateway access denied. Check the account and its Smart Home write permission.",
                     "Das Gateway hat den Zugriff abgelehnt. Prüfe das Konto und das Smart-Home-Schreibrecht."),
         "cooldown": ("Gateway login is temporarily blocked. Wait, then check again.",
                      "Die Gateway-Anmeldung ist vorübergehend gesperrt. Warte kurz und prüfe erneut."),
-        "lamp_unavailable": ("The selected lamp is offline or does not support switching. Check the saved lamp.",
-                             "Die gewählte Lampe ist offline oder nicht schaltbar. Prüfe die gespeicherte Auswahl."),
+        "lamp_unavailable": ("The selected actuator is offline or does not support switching. Check the saved actuator.",
+                             "Der gewählte Aktor ist offline oder nicht schaltbar. Prüfe die gespeicherte Auswahl."),
         "connection": ("No usable gateway response. Check its local IP address and Smart Home REST support.",
                        "Keine verwendbare Antwort vom Gateway. Prüfe lokale IP-Adresse und Smart-Home-REST-Unterstützung."),
     }
@@ -376,24 +376,24 @@ def local_lamp_settings():
             }, request.form["password"], expected_revision=expected)
         elif operation in {"discover", "select"}:
             actor, account_id = g.user["username"], g.user["id"]
-            found = local_lamp.discover_bulbs(root, actor, account_id, expected)
+            found = local_lamp.discover_actuators(root, actor, account_id, expected)
             if operation == "discover":
                 return _render_index(actor, lamp_discovery=(expected, found))
             selected = request.form["unit_uid"]
             if selected not in dict(found):
                 raise ValueError("lamp is no longer selectable")
             current.select_unit(selected, account_id=account_id, expected_revision=expected)
-            flash("Lamp selected. The rule is still paused." if g.language == "en"
-                  else "Lampe ausgewählt. Die Regel bleibt pausiert.")
+            flash("Actuator selected. The rule is still paused." if g.language == "en"
+                  else "Aktor ausgewählt. Die Regel bleibt pausiert.")
         elif operation == "check":
             status = local_lamp.check_connection(root, g.user["username"], g.user["id"], expected)
             flash(_lamp_check_message(status))
         elif operation == "countdown":
             minutes = local_lamp.inspect_countdown(root, g.user["username"], g.user["id"], expected)
             if minutes is None:
-                flash("No configured switch-off countdown could be read for this lamp. Nothing was switched."
+                flash("No configured switch-off countdown could be read for this actuator. Nothing was switched."
                       if g.language == "en"
-                      else "Für diese Lampe war kein konfigurierter Abschalt-Countdown lesbar. Es wurde nichts geschaltet.")
+                      else "Für diesen Aktor war kein konfigurierter Abschalt-Countdown lesbar. Es wurde nichts geschaltet.")
             else:
                 flash(f"Gateway reports a configured switch-off countdown: {minutes} min. Switching was not tested."
                       if g.language == "en"
@@ -403,11 +403,11 @@ def local_lamp_settings():
     except PermissionError:
         abort(403)
     except GatewayError:
-        flash("Could not load lamps. Check the gateway connection and credentials." if g.language == "en"
-              else "Lampen konnten nicht geladen werden. Prüfe Verbindung und Zugangsdaten.")
+        flash("Could not load actuators. Check the gateway connection and credentials." if g.language == "en"
+              else "Aktoren konnten nicht geladen werden. Prüfe Verbindung und Zugangsdaten.")
     except (OSError, ValueError):
-        flash("Lamp settings were not changed. Check the values or reload the page." if g.language == "en"
-              else "Lampeneinstellungen nicht geändert. Prüfe die Angaben oder lade die Seite neu.")
+        flash("Actuator settings were not changed. Check the values or reload the page." if g.language == "en"
+              else "Aktoreinstellungen nicht geändert. Prüfe die Angaben oder lade die Seite neu.")
     return redirect(url_for("v3_automation.index", _anchor="local-copy-lamp"), code=303)
 
 

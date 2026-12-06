@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .fritz_lamp_contract import reported_off_countdown, switch_bulb
+from .fritz_lamp_contract import reported_off_countdown, switch_actuator
 from .fritz_lamp_tls import DispatchCancelled, GatewayError
 
 
@@ -119,7 +119,7 @@ def dispatch_lamp(
                 return "not_dispatched"
             if reported_off_countdown(unit, approved_uid) != required_off_countdown:
                 return "countdown_unverified"
-        return switch_bulb(
+        return switch_actuator(
             approved_uid, active, may_dispatch=may_dispatch, only_if_off=required_off_countdown is not None,
             read=lambda path: gateway.read_unit(path, session=session, may_dispatch=may_dispatch),
             write=write,

@@ -64,6 +64,19 @@ class CopyLampBridgeTests(TestCase):
         self.router.write_state.assert_called_once()
         self.assertNotIn("password", str(job.payload))
 
+    def test_copy_switches_only_the_approved_zigbee_unit(self):
+        uid = "Z0017880108AFB58C0B"
+        self.source.load.return_value = replace(self.source.load.return_value, unit_uid=uid, active=False)
+        self.router.read_unit.return_value.update(UID=uid, unitType="avmPlugSocket")
+        self.enqueue()
+        job = self.worker.run_once()
+        self.assertEqual(job.state, "succeeded", job.last_error)
+        self.router.write_state.assert_called_once()
+        self.assertEqual(self.router.write_state.call_args.args,
+                         ("/api/v0/smarthome/overview/units/" + uid, False))
+        lamp.deliver(self.root, job)
+        self.router.write_state.assert_called_once()
+
     def test_expired_copy_and_revoked_account_are_never_sent(self):
         self.enqueue()
         self._clock.return_value = self.now + timedelta(minutes=5)
