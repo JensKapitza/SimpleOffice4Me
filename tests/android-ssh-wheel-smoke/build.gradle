@@ -1,0 +1,29 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+    id 'com.chaquo.python' version '17.1.0'
+}
+
+android {
+    namespace 'de.simpleoffice4me.sshsmoke'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'de.simpleoffice4me.sshsmoke'
+        minSdk 24
+        targetSdk 35
+        ndk { abiFilters 'arm64-v8a' }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.14'
+        buildPython(System.getenv('CHAQUOPY_BUILD_PYTHON'))
+        pip {
+            ['bcrypt', 'pynacl', 'cffi', 'cryptography', 'paramiko', 'invoke'].each { name ->
+                def files = fileTree("wheels/${name}") { include '*.whl' }.files
+                if (files.size() != 1) throw new GradleException("Expected one verified wheel: ${name}")
+                install(files.first().absolutePath)
+            }
+        }
+    }
+}

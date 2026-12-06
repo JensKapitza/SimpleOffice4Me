@@ -2139,6 +2139,7 @@ public class MainActivity extends Activity {
             mainHandler.post(() -> {
                 if (webView == null || isDestroyed()) return;
                 bundledBackendReady = true;
+                if (offlineSpeechResumed) setEmbeddedSftpForeground(true);
                 if (offlineSpeechResumed) AndroidOfflineSpeech.onResume(offlineSpeechOwner, getApplicationContext());
                 Bundle state = pendingWebState;
                 pendingWebState = null;
@@ -2150,6 +2151,18 @@ public class MainActivity extends Activity {
             String detail = error.getMessage();
             if (detail == null || detail.trim().isEmpty()) detail = error.getClass().getSimpleName();
             showStatus("Start fehlgeschlagen:\n" + detail, false);
+        }
+    }
+
+    private final String sftpLifecycleOwner = java.util.UUID.randomUUID().toString();
+
+    private void setEmbeddedSftpForeground(boolean foreground) {
+        if (!bundledBackendReady || !Python.isStarted()) return;
+        try {
+            Python.getInstance().getModule("android_runtime")
+                    .callAttr("set_sftp_foreground", sftpLifecycleOwner, foreground);
+        } catch (RuntimeException error) {
+            android.util.Log.w("SimpleOffice", "Embedded SFTP lifecycle update failed");
         }
     }
 
@@ -2225,6 +2238,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        setEmbeddedSftpForeground(false);
         if (broadcastAudioSetup != null) broadcastAudioSetup.pauseTransmission();
         motionResumed = false;
         if (motionPage != null) motionPage.clear();
@@ -2255,6 +2269,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        setEmbeddedSftpForeground(true);
         motionResumed = true;
         offlineSpeechResumed = true;
         nfcResumed = true;
@@ -2296,6 +2311,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        setEmbeddedSftpForeground(false);
         if (broadcastAudioSetup != null) broadcastAudioSetup.pauseTransmission();
         AndroidOfflineSpeech.onStop(offlineSpeechOwner);
         webPermissionFlow.denyPending();

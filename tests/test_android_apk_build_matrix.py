@@ -4,6 +4,7 @@ import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 from xml.etree import ElementTree
 
 
@@ -276,3 +277,46 @@ esac
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AndroidArchiveWebviewReadinessTest(unittest.TestCase):
+    def setUp(self):
+        try:
+            from tools.android_sms_download_acceptance import LOCAL, wait_for_archive_webview
+        except ModuleNotFoundError as error:
+            if error.name not in {"playwright", "defusedxml"}:
+                raise
+            self.skipTest("Browser acceptance dependencies are not installed")
+        self.wait_for_webview = wait_for_archive_webview
+        self.local_url = LOCAL + "/"
+        self.context = Mock(pages=[])
+        self.browser = Mock(contexts=[self.context])
+        self.browser.is_connected.return_value = True
+
+    def page(self, url):
+        page = Mock(url=url)
+        page.is_closed.return_value = False
+        return page
+
+    def test_waits_when_connected_before_cdp_has_a_page(self):
+        page = self.page(self.local_url)
+        self.context.wait_for_event.side_effect = lambda *args, **kwargs: self.context.pages.append(page)
+        self.assertIs(page, self.wait_for_webview(self.browser, timeout=1))
+        self.context.wait_for_event.assert_called_once()
+
+    def test_waits_for_blank_webview_to_reach_the_app_origin(self):
+        page = self.page("about:blank")
+        self.context.pages = [page]
+        page.wait_for_url.side_effect = lambda *args, **kwargs: setattr(page, "url", self.local_url)
+        self.assertIs(page, self.wait_for_webview(self.browser, timeout=1))
+        page.wait_for_url.assert_called_once()
+
+    def test_ignores_external_and_closed_targets_and_rejects_duplicate_local_pages(self):
+        local = self.page(self.local_url)
+        gone = self.page(self.local_url)
+        gone.is_closed.return_value = True
+        self.context.pages = [gone, self.page("https://elsewhere.test/"), local]
+        self.assertIs(local, self.wait_for_webview(self.browser, timeout=1))
+        self.context.pages.append(self.page(self.local_url))
+        with self.assertRaisesRegex(AssertionError, "Multiple live Android WebViews"):
+            self.wait_for_webview(self.browser, timeout=1)

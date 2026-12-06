@@ -41,6 +41,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     private static final String SOURCE = "so4me-provider-acceptance";
     private static final String LOCAL_NAME = "Local Fixture Outside SimpleOffice";
 
+    private boolean sftpAcceptance;
     private boolean verifyAudio;
     private boolean verifyProtectedAudio;
 
@@ -51,6 +52,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             finish(Activity.RESULT_CANCELED, report("Refused: fresh disposable Android emulator required"));
             return;
         }
+        sftpAcceptance = "yes".equals(arguments.getString("sftp"));
         verifyAudio = "yes".equals(arguments.getString("audio_rtp"));
         verifyProtectedAudio = "yes".equals(arguments.getString("audio_protected"));
         start();
@@ -59,6 +61,12 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (sftpAcceptance) {
+                AndroidSftpAcceptance.verify(this);
+                result.putString("simpleoffice_sftp_apk", "pass");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             long unrelatedId = verify(getTargetContext());
             result.putString("simpleoffice_contacts_provider", "pass");
             result.putString("simpleoffice_contacts_bulk_resume", "pass");
@@ -86,7 +94,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             }
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
-            String stage = result.containsKey("simpleoffice_photo_provider") ? "calendar"
+            String stage = sftpAcceptance ? "SFTP" : result.containsKey("simpleoffice_photo_provider") ? "calendar"
                     : result.containsKey("simpleoffice_contacts_import_provider") ? "photo" : "contacts";
             if ((verifyAudio || verifyProtectedAudio) && result.containsKey("simpleoffice_calendar_import_protocol")) {
                 result.putAll(report("Android audio acceptance failed: " + describe(failure)));

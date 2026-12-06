@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from defusedxml import ElementTree
 
-from playwright.sync_api import Error as PlaywrightError, sync_playwright
+from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
 
 APP = "de.simpleoffice4me.android"
 LOCAL = "http://127.0.0.1:8765"
@@ -313,6 +313,36 @@ def system_save(node):
                  or node.get("resource-id", "").endswith(":id/option_menu_save")))
 
 
+def wait_for_archive_webview(browser, timeout=150):
+    """Wait for CDP to expose exactly one live page on the bundled app origin."""
+    deadline = time.monotonic() + timeout
+    contexts = browser.contexts
+    if len(contexts) != 1:
+        raise AssertionError("Expected one Android WebView browser context")
+    context = contexts[0]
+    while browser.is_connected() and time.monotonic() < deadline:
+        pages = [page for page in context.pages if not page.is_closed()]
+        matches = [page for page in pages if page.url.startswith(f"{LOCAL}/")]
+        if len(matches) > 1:
+            raise AssertionError("Multiple live Android WebViews on the bundled app origin")
+        if matches:
+            return matches[0]
+        step_ms = min(1000, max(1, int((deadline - time.monotonic()) * 1000)))
+        try:
+            if len(pages) == 1:
+                pages[0].wait_for_url(f"{LOCAL}/**", wait_until="domcontentloaded", timeout=step_ms)
+            else:
+                context.wait_for_event("page", timeout=step_ms)
+        except PlaywrightTimeout:
+            # A context can briefly expose no page or only about:blank. Recheck
+            # the real browser snapshot; never create or replace a WebView.
+            pass
+        except PlaywrightError:
+            if len(pages) != 1 or not pages[0].is_closed():
+                raise
+    raise AssertionError("Timed out waiting for the local Android archive WebView")
+
+
 @contextmanager
 def archive_page(device):
     if device.adb("shell", "getprop", "ro.hardware") not in {"ranchu", "goldfish"}:
@@ -331,14 +361,14 @@ def archive_page(device):
             # management. The default Playwright override would fail to attach and
             # must never replace the actual Android DownloadListener/picker.
             browser = playwright.chromium.connect_over_cdp(url, no_defaults=True, timeout=15000)
-            # The launcher WebView can close between the /json/list probe
-            # and attach. Wait for the foreground bundled page, not list order.
-            from tools.android_motion_acceptance import foreground_page
-
-            page = foreground_page(browser, seconds=60)
+            try:
+                page = wait_for_archive_webview(browser)
+            except (AssertionError, PlaywrightError):
+                device.diagnose_startup("cdp-local-page")
+                raise
             print("Android WebView CDP attached without download overrides", flush=True)
             page.set_default_timeout(20000)
-            page.wait_for_url(f"{LOCAL}/**", timeout=150000)
+            page.wait_for_url(f"{LOCAL}/**", timeout=20000)
             page.goto(f"{LOCAL}/communication/sms", wait_until="domcontentloaded")
             yield page
     finally:

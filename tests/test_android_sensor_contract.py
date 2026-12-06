@@ -38,6 +38,7 @@ class AndroidSensorContractTests(unittest.TestCase):
     def test_screen_hold_starts_only_after_sensor_preflight_and_clears_with_page(self):
         motion = (JAVA / "AndroidMotionPage.java").read_text()
         callback = motion.split("main.post(() -> {", 1)[1].split("capture.capture(", 1)[0]
-        self.assertLess(callback.index("if (!ok) { block(req); return; }"), callback.index("holdScreen(req);"))
-        self.assertLess(callback.index("if (!authorizedOnCurrentPage(req)) return;"), callback.index("holdScreen(req);"))
+        capture_case = callback.split("case CAPTURE -> {", 1)[1]
+        self.assertLess(callback.index("case BLOCK -> block(req);"), callback.index("case CAPTURE -> {"))
+        self.assertLess(capture_case.index("if (!authorizedOnCurrentPage(req)) return;"), capture_case.index("holdScreen(req);"))
         self.assertIn("screenHold.clear();", motion.split("void clear() {", 1)[1])
