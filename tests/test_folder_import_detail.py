@@ -27,3 +27,21 @@ class FolderImportDetailTests(unittest.TestCase):
         for path in ("/tmp/sample.txt", "C:/sample.txt", "../sample.txt", "bad//sample.txt", "mismatch.txt"):
             with self.subTest(path=path):
                 self.assertIsNone(self.projection(source_file_path=path))
+
+    def test_invalid_legacy_paths_do_not_reach_utf8_rendering(self):
+        paths = (
+            "Inbox/\ud800.txt", "Inbox/C:report.txt", "Inbox/NUL.txt",
+            "Inbox/dir\u00a0/sample.txt", "Inbox/e\u0301.txt",
+            "x" * 256 + "/sample.txt", "/".join(["x"] * 68 + ["sample.txt"]),
+            "/".join(["é" * 100] * 22 + ["sample.txt"]),
+        )
+        for path in paths:
+            with self.subTest(path=repr(path)):
+                self.assertIsNone(self.projection(
+                    source_file_path=path, source_file_name=path.rsplit("/", 1)[-1],
+                ))
+        path = "Inbox/Überblick & sample.txt"
+        projected = self.projection(source_file_path=path, source_file_name=path.rsplit("/", 1)[-1])
+        self.assertEqual(path, projected["path"])
+        self.assertEqual(path.encode("utf-8"), projected["path"].encode("utf-8"))
+

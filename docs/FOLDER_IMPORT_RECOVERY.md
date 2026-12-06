@@ -120,3 +120,8 @@ Unix epoch zero is a known source modification time, not an unknown value.
 Opening the detail does not create import history entries or activate an OCR
 version. Provenance follows the document's existing view permissions and is not
 added to public share views.
+
+The display also validates saved provenance against the canonical import path
+limits (UTF-8 byte length, segment and depth limits, NFC and portable names).
+Malformed legacy metadata is not rendered or interpreted as a filesystem path;
+the document remains unchanged and accessible under its usual permissions.

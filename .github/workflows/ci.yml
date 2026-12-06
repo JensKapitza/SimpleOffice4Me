@@ -198,7 +198,7 @@ jobs:
     continue-on-error: true
     runs-on: ubuntu-24.04
     # Keep the same bounded headroom as the complete suite on main.
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -227,9 +227,9 @@ jobs:
     if: github.event_name != 'pull_request'
     continue-on-error: ${{ matrix.runtime == 'experimental' }}
     runs-on: ${{ matrix.os }}
-    # The full stable suite exceeds 20 minutes on GitHub runners.
+    # The full stable suite can exceed 30 minutes on GitHub runners.
     # Keep the same test and optional SFTP coverage with bounded headroom.
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

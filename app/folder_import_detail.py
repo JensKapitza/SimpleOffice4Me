@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from .folder_import_validation import valid_source_modified_ms
+from .folder_import_validation import valid_source_modified_ms, valid_stored_source_path
 
 
 def folder_import_detail(document: dict) -> dict | None:
@@ -13,10 +13,7 @@ def folder_import_detail(document: dict) -> dict | None:
         return None
     path = origin.get("source_file_path")
     name = origin.get("source_file_name")
-    if (not isinstance(path, str) or not isinstance(name, str) or not path or len(path) > 4096
-            or "\\" in path or any(ord(char) < 32 or ord(char) == 127 for char in path)
-            or any(part in {"", ".", ".."} for part in path.split("/"))
-            or ":" in path.split("/", 1)[0] or name != path.rsplit("/", 1)[-1]):
+    if not valid_stored_source_path(path, name):
         return None
 
     modified_ms = origin.get("source_modified_ms")
