@@ -69,6 +69,21 @@ andere Steuerungen können den Zustand zwischenzeitlich ändern. Das
 tatsächliche Abschalten und der Betrieb ohne laufendes SimpleOffice
 müssen bei deinem Gateway und deinem Aktor separat geprüft werden.
 
+## Hardware-Abnahme festhalten
+
+Synthetische Tests können diese Beobachtung nicht ersetzen. Für einen
+abgegrenzten Test eine ungefährliche Lampe an genau einem gewählten Aktor
+verwenden, keine Heiz- oder sonstige kritische Last. Gateway und Aktor bleiben
+durchgehend verbunden; für die Abschaltprüfung nur SimpleOffice stoppen.
+
+- Gateway-Modell, FRITZ!OS-Version und Aktor-Modell notieren (keine Zugangsdaten,
+  keine Sitzungs-ID und keine Seriennummer).
+- Soll-Countdown, Uhrzeit des beobachteten Einschaltens, Zeitpunkt der
+  SimpleOffice-Trennung und tatsächliches Ausschalten festhalten.
+- Getrennt vermerken: lesende Suche ohne Schalten, nur der gewählte Aktor
+  schaltet nach bestätigter Testkopie, der Aktor schaltet ohne SimpleOffice ab.
+  Nicht beobachtete Schritte als offen markieren, nicht aus der Quittung ableiten.
+
 ## Verlauf nach Änderung einer Regel
 
 Jeder neue Versuch speichert, ob die freigegebene Regel ein- oder ausschalten wollte. Der Verlauf zeigt die ursprüngliche Auslösezeit und Frist mit gespeicherter Absenderzeitzone. Hat der Hintergrunddienst den Job beendet, erscheint auch dessen Abschlusszeit in derselben Zeitzone. Eine wartende Aktion ohne Abschluss erhält keinen erfundenen Zeitstempel. Ältere Aufträge ohne Aufzeichnung werden nicht als Ein- oder Ausschalten geraten. Aufträge einer inzwischen geänderten Regel werden als blockiert gezeigt. „Vom Gateway angenommen“ bedeutet keine Bestätigung des physischen Zustands.

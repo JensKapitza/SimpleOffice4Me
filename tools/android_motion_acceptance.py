@@ -302,7 +302,16 @@ def foreground_page(browser, *, seconds=45):
         selected = choose_foreground(candidates)
         if selected is not None:
             return selected
-        time.sleep(0.25)
+        contexts = browser.contexts
+        if not candidates and contexts:
+            try:
+                # The sync Playwright loop only receives a new target while
+                # dispatching an API call. Sleeping alone misses an empty-context handoff.
+                contexts[0].wait_for_event("page", timeout=250)
+            except PlaywrightError:
+                pass
+        else:
+            time.sleep(0.25)
     visibility = [(visible, focused) for _, visible, focused in candidates]
     raise AssertionError(f"No unique foreground SimpleOffice WebView; local target visibility/focus: {visibility}")
 

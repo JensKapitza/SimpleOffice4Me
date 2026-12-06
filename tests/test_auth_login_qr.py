@@ -106,6 +106,36 @@ class LoginQrDisclosureTest(unittest.TestCase):
         self.assertLess(stack, section)
         self.assertLess(section, panel)
 
+    def test_unconfigured_google_is_a_help_dropdown_not_a_visible_error(self) -> None:
+        with mock.patch("app.auth.login_qr_targets", return_value=[]), mock.patch(
+            "app.auth._google_config", return_value=None
+        ):
+            login = self.client.get("/auth/login")
+            register = self.client.get("/auth/register")
+
+        for response, label in ((login, "Mit Google anmelden"), (register, "Mit Google registrieren")):
+            with self.subTest(page=label):
+                body = response.data
+                self.assertEqual(200, response.status_code)
+                self.assertIn(label.encode(), body)
+                self.assertIn(b'data-bs-toggle="dropdown"', body)
+                self.assertIn(b'aria-haspopup="true"', body)
+                self.assertIn(b'title="Google-OAuth in den Integrationseinstellungen einrichten."', body)
+                self.assertIn(b"Google Cloud Console", body)
+                self.assertIn(b"/auth/google/callback", body)
+                self.assertNotIn(b"Google-OAuth ist auf diesem Server noch nicht konfiguriert.", body)
+                self.assertNotIn(b'btn-google w-100 mb-1" disabled', body)
+
+    def test_configured_google_remains_a_direct_login_link(self) -> None:
+        with mock.patch("app.auth.login_qr_targets", return_value=[]), mock.patch(
+            "app.auth._google_config", return_value={"client_id": "public-id"}
+        ):
+            response = self.client.get("/auth/login")
+
+        self.assertEqual(200, response.status_code)
+        self.assertIn(b'href="/auth/google"', response.data)
+        self.assertNotIn(b'data-bs-toggle="dropdown"', response.data)
+
 
 if __name__ == "__main__":
     unittest.main()
