@@ -6,6 +6,7 @@
   <p>Ein Foto oder gültiger Barcode ergibt einen privaten Entwurf. OCR und Katalogabgleich starten erst auf Wunsch. Nur bestätigte Entwürfe erscheinen im Inventar.</p>
   <p><a href="{{ url_for('inventory.capture_inbox') }}">Zum Fotoeingang mit Buchgruppen</a>
     · <a href="{{ url_for('library.book_scan') }}">Buchseiten als PDF scannen</a></p>
+  <p><a href="{{ url_for('inventory.intake_station_setup') }}">{{ 'Prepare Mini-Station' if g.language == 'en' else 'Mini-Station vorbereiten' }}</a></p>
   {% if not storage_supported %}
   <p class="alert alert-warning">Private Entwurfsfotos sind mit dieser Speicherart noch nicht verfügbar. Buchseiten lassen sich weiterhin lokal als PDF erstellen.</p>
   {% else %}

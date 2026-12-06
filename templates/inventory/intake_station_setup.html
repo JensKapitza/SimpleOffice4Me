@@ -1,0 +1,180 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main id="main-content" class="container py-3 py-md-4">
+  <p><a href="{{ url_for('inventory.mixed_intake') }}">{{ 'Back to capture' if en else 'Zurück zur Erfassung' }}</a></p>
+  <h1 class="h2">{{ 'Prepare Mini-Station' if en else 'Mini-Station vorbereiten' }}</h1>
+  <p>{{ 'Download the setup file for a native Debian Mini-Station. It contains only the station label and the requested scanner, not Wi-Fi details or pairing credentials.' if en else 'Lade die Einrichtungsdatei für eine Mini-Station mit nativem Debian herunter. Sie enthält nur die Stationskennung und den gewünschten Scanner, keine WLAN- oder Kopplungsdaten.' }}</p>
+  <details class="card card-body mb-3" id="station-image-help">
+    <summary class="fw-semibold">{{ 'Which image belongs to my device?' if en else 'Welches Image passt zu meinem Gerät?' }}</summary>
+    <dl class="mt-2 mb-2">
+      <dt>Pi Zero 2 W / Pi 3 B / Pi 3 B+</dt>
+      <dd>{{ 'Debian 13 build candidate:' if en else 'Debian-13-Buildkandidat:' }} <code>trixie-arm64</code></dd>
+      <dt>Pi 5</dt>
+      <dd>{{ 'Debian 14 preview, not for production:' if en else 'Debian-14-Vorschau, nicht für den Produktiveinsatz:' }} <code>forky-arm64-preview</code></dd>
+      <dt>{{ 'Original Pi Zero / Zero W / Zero WH' if en else 'Ursprünglicher Pi Zero / Zero W / Zero WH' }}</dt>
+      <dd>{{ 'Debian 13 ARMv6 SD test image:' if en else 'Debian-13-ARMv6-SD-Testabbild:' }} <code>trixie-armel-zero</code></dd>
+      <dt>Pi 1 Model B / B+</dt>
+      <dd>{{ 'No SD image has been verified for Pi 1. Do not use the Zero or ARM64 image.' if en else 'Für Pi 1 ist kein SD-Abbild geprüft. Verwende weder das Zero- noch ein ARM64-Abbild.' }}</dd>
+      <dt>x64 PC / VM</dt>
+      <dd>{{ 'Debian 13 UEFI test image:' if en else 'Debian-13-UEFI-Testimage:' }} <code>trixie-amd64-test</code></dd>
+    </dl>
+    <p class="small mb-0">{{ 'These are build targets, not verified boots on physical boards. The setup file is separate and does not change the image profile.' if en else 'Das sind Buildziele, keine bestätigten Starts auf echten Geräten. Die Einrichtungsdatei ist separat und ändert das Image-Profil nicht.' }}</p>
+  </details>
+  <details class="card card-body mb-3" data-station-device-choice>
+    <summary class="fw-semibold">{{ 'Choose the exact device first' if en else 'Zuerst das genaue Gerät auswählen' }}</summary>
+    <p class="mt-2">{{ 'The same setup can guide you, but each board needs its own package. Choosing here does not flash, pair or download anything.' if en else 'Die Einrichtung kann dich durch alle Geräte führen, aber jedes Board braucht sein passendes Paket. Die Auswahl flasht, koppelt oder lädt nichts herunter.' }}</p>
+    <label class="form-label" for="station-device-board">{{ 'Board label' if en else 'Bezeichnung auf dem Board' }}</label>
+    <select id="station-device-board" class="form-select" data-board-choice>
+      <option value="">{{ 'Unknown / not selected' if en else 'Unbekannt / nicht gewählt' }}</option>
+      <option value="trixie">Pi Zero 2 W / Pi 3 B / B+</option>
+      <option value="forky">Pi 5</option>
+      <option value="amd64">x64 PC / VM (UEFI)</option>
+      <option value="armel-zero">Pi Zero / Zero W / Zero WH</option>
+      <option value="legacy">Pi 1 Model B / B+</option>
+      <option value="pico-rp2040">Pico / Pico W (RP2040)</option>
+      <option value="pico-rp2350">Pico 2 / Pico 2 W (RP2350)</option>
+      <option value="xiao-esp32s3">Seeed XIAO ESP32S3 / Plus</option>
+      <option value="xiao-esp32s3-sense">Seeed XIAO ESP32S3 Sense</option>
+      <option value="esp32">{{ 'Other ESP32 / ESP32-C3 / ESP32-S3' if en else 'Andere ESP32 / ESP32-C3 / ESP32-S3' }}</option>
+    </select>
+    <p class="small mt-2 mb-0" role="status" data-board-result
+       data-choose-board="{{ 'Check the exact marking. Do not select a package by USB connector or name alone.' if en else 'Prüfe die genaue Aufschrift. Wähle kein Paket nur nach USB-Anschluss oder ähnlichem Namen.' }}"></p>
+    <template data-board-profile="trixie">{{ 'Debian 13 ARM64 SD image test build. Not physically boot-tested.' if en else 'Debian-13-ARM64-SD-Testabbild. Start auf echtem Gerät noch nicht geprüft.' }}</template>
+    <template data-board-profile="forky">{{ 'Debian 14 ARM64 SD image preview. Not for production use.' if en else 'Debian-14-ARM64-SD-Vorschau. Nicht für den Produktiveinsatz.' }}</template>
+    <template data-board-profile="amd64">{{ 'Intel or AMD 64-bit: download trixie-amd64-test, check SHA256SUMS, unpack the .img.xz and attach the .img as the disk of a UEFI VM. Do not write it to your system disk. No default password; first login needs a separate NoCloud seed with your public SSH key.' if en else 'Intel oder AMD mit 64 Bit: trixie-amd64-test laden, SHA256SUMS prüfen, .img.xz entpacken und die .img als Festplatte einer UEFI-VM einbinden. Nicht auf die Systemplatte schreiben. Kein Standardpasswort; für die erste Anmeldung ein separates NoCloud-Seed mit deinem öffentlichen SSH-Schlüssel nutzen.' }}</template>
+    <template data-board-profile="armel-zero">{{ 'Use trixie-armel-zero for the original Zero, Zero W or WH. The SD boot was tested in an emulator, not on physical hardware. Use the ARM64 image for Zero 2 W.' if en else 'Verwende trixie-armel-zero für den ursprünglichen Zero, Zero W oder WH. Der SD-Start wurde im Emulator geprüft, nicht auf echter Hardware. Der Zero 2 W braucht das ARM64-Abbild.' }}</template>
+    <template data-board-profile="legacy">{{ 'No verified SD image for Pi 1. Do not flash the Zero image or either ARM64 image.' if en else 'Kein geprüftes SD-Abbild für Pi 1. Flashe weder das Zero-Abbild noch eines der ARM64-Abbilder.' }}</template>
+    <template data-board-profile="pico-rp2040">{{ 'Needs a matching RP2040 UF2; distinguish Pico from Pico W. No SimpleOffice firmware package in this setup.' if en else 'Benötigt eine passende RP2040-UF2. Pico und Pico W unterscheiden. Kein SimpleOffice-Firmwarepaket in dieser Einrichtung.' }}</template>
+    <template data-board-profile="pico-rp2350">{{ 'Needs a matching RP2350 UF2; distinguish Pico 2 from Pico 2 W. Do not use an RP2040 package.' if en else 'Benötigt eine passende RP2350-UF2. Pico 2 und Pico 2 W unterscheiden. Kein RP2040-Paket verwenden.' }}</template>
+    <template data-board-profile="xiao-esp32s3">{{ 'Upstream MicroPython lists this board, but no verified SimpleOffice package is available here.' if en else 'MicroPython führt dieses Board. Hier steht dafür noch kein geprüftes SimpleOffice-Paket bereit.' }}</template>
+    <template data-board-profile="xiao-esp32s3-sense">{{ 'Check the Sense camera label separately: OV2640, OV3660 or OV5640. SimpleOffice camera support and firmware are not verified. Do not replace a working setup.' if en else 'Das Sense-Kameramodul separat prüfen: OV2640, OV3660 oder OV5640. Kameraunterstützung und Firmware für SimpleOffice sind nicht geprüft. Eine funktionierende Einrichtung nicht überschreiben.' }}</template>
+    {% for board, artifact in [('armel-zero', 'trixie-armel-zero-sd-test'), ('amd64', 'mini-station-trixie-amd64-test'), ('trixie', 'mini-station-trixie-arm64'), ('forky', 'mini-station-forky-arm64-preview')] %}
+    <p class="small mt-2 mb-0" data-board-reference="{{ board }}" hidden><a href="https://github.com/JensKapitza/SimpleOffice4Me/actions/workflows/pi-ministation-image.yml" rel="noreferrer">{{ 'Open GitHub builds' if en else 'GitHub-Builds öffnen' }}</a>{{ ' and look for the artifact ' if en else ' und nach dem Artefakt suchen: ' }}<code>{{ artifact }}</code>. {{ 'Test artifacts expire.' if en else 'Testartefakte sind zeitlich begrenzt.' }}</p>
+    {% endfor %}
+    <p class="small mt-2 mb-0" data-board-reference="xiao-esp32s3" hidden><a href="https://micropython.org/download/SEEED_XIAO_ESP32S3/" rel="noreferrer">{{ 'Official MicroPython board reference (not a SimpleOffice package)' if en else 'Offizielle MicroPython-Boardseite (kein SimpleOffice-Paket)' }}</a></p>
+    <p class="small mt-2 mb-0" data-board-reference="xiao-esp32s3-sense" hidden><a href="https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/" rel="noreferrer">{{ 'Seeed hardware and camera identification' if en else 'Seeed: Board und Kameramodul identifizieren' }}</a></p>
+    <template data-board-profile="esp32">{{ 'Check the exact ESP32 chip and board first. These variants need different firmware; the setup provides no generic image.' if en else 'Prüfe zuerst den genauen ESP32-Chip und die Platine. Die Varianten brauchen unterschiedliche Firmware; hier gibt es kein allgemeines Abbild.' }}</template>
+    <noscript><p>{{ 'Board guidance requires JavaScript. Do not flash an unknown or mismatched board.' if en else 'Die Geräteauswahl braucht JavaScript. Flashe kein unbekanntes oder nicht passendes Board.' }}</p></noscript>
+  </details>
+  {% if error %}
+  <p class="alert alert-danger" role="alert">{{ 'Use a valid station ID and select one scanner option.' if en else 'Gib eine gültige Stationskennung ein und wähle genau eine Scanner-Option.' }}</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('inventory.intake_station_setup') }}" class="card card-body mb-3">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="mb-3">
+      <label for="station-id" class="form-label">{{ 'Station ID' if en else 'Stationskennung' }}</label>
+      <input required id="station-id" name="station_id" class="form-control" maxlength="32" pattern="[a-z0-9](?:[a-z0-9\-]{0,30}[a-z0-9])?" autocomplete="off" aria-describedby="station-id-help">
+      <p id="station-id-help" class="form-text">{{ '1 to 32 lowercase letters or digits. Hyphens are allowed in the middle. Example: storage-1.' if en else '1 bis 32 Kleinbuchstaben oder Ziffern. Bindestriche sind in der Mitte erlaubt. Beispiel: lager-1.' }}</p>
+    </div>
+    <div class="mb-3">
+      <label for="station-scanner" class="form-label">{{ 'Requested scanner' if en else 'Gewünschter Scanner' }}</label>
+      <select id="station-scanner" name="scanner" class="form-select">
+        <option value="usb-hid">{{ 'USB barcode scanner (keyboard mode)' if en else 'USB-Barcodescanner (Tastaturmodus)' }}</option>
+        <option value="none">{{ 'No scanner yet' if en else 'Noch kein Scanner' }}</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary align-self-start">{{ 'Download setup file' if en else 'Einrichtungsdatei herunterladen' }}</button>
+  </form>
+  <p>{{ 'This step does not write to the SD card, connect to Wi-Fi, or pair the station.' if en else 'Dieser Schritt beschreibt keine SD-Karte, verbindet kein WLAN und koppelt keine Station.' }}</p>
+  <section class="card card-body mb-3" data-station-status aria-labelledby="station-status-heading"
+           data-target="{{ 'The reported board matches the image target. This does not verify physical boot or pairing.' if en else 'Das gemeldete Board passt zum Image-Ziel. Das bestätigt weder einen echten Start noch die Kopplung.' }}"
+           data-different="{{ 'The reported board does not match this image. Check the image before continuing.' if en else 'Das gemeldete Board passt nicht zu diesem Image. Prüfe das Image, bevor du fortfährst.' }}"
+           data-match-unknown="{{ 'Board and image could not be matched.' if en else 'Board und Image konnten nicht abgeglichen werden.' }}"
+           data-invalid="{{ 'Unrecognized start report. Select a current state.json file, at most 4 KB.' if en else 'Startbericht nicht erkannt. Wähle eine aktuelle state.json mit höchstens 4 KB.' }}"
+           data-unknown="{{ 'Not confirmed' if en else 'Nicht bestätigt' }}"
+           data-plan-valid="{{ 'Read successfully' if en else 'Erfolgreich gelesen' }}"
+           data-plan-invalid="{{ 'Rejected' if en else 'Zurückgewiesen' }}"
+           data-plan-missing="{{ 'Not supplied' if en else 'Nicht vorhanden' }}">
+    <h2 class="h4" id="station-status-heading">{{ 'Check station start report' if en else 'Startbericht der Station prüfen' }}</h2>
+    <p id="station-status-help">{{ 'If you already have state.json from the station, you can read it here. It stays in this browser: nothing is uploaded, saved, or paired.' if en else 'Wenn du die state.json der Station bereits vorliegen hast, kannst du sie hier lesen. Sie bleibt im Browser. Nichts wird hochgeladen, gespeichert oder gekoppelt.' }}</p>
+    <label class="form-label" for="station-status-file">{{ 'Choose state.json' if en else 'state.json auswählen' }}</label>
+    <input id="station-status-file" class="form-control" type="file" accept=".json,application/json" aria-describedby="station-status-help" data-status-file>
+    <p class="small mt-2 mb-0" role="status" aria-live="polite" data-status-message></p>
+    <dl class="small mt-2 mb-0" data-status-details hidden>
+      <dt>{{ 'Reported board' if en else 'Gemeldetes Board' }}</dt><dd data-status-board></dd>
+      <dt>{{ 'Image profile' if en else 'Image-Profil' }}</dt><dd data-status-image></dd>
+      <dt>{{ 'Setup file' if en else 'Einrichtungsdatei' }}</dt><dd data-status-plan></dd>
+    </dl>
+    <noscript><p>{{ 'Reading a local report requires JavaScript.' if en else 'Zum lokalen Lesen ist JavaScript nötig.' }}</p></noscript>
+  </section>
+  <details class="card card-body mb-3" data-station-network
+           data-observed="{{ 'Local network snapshot read. Reachability was not tested.' if en else 'Lokalen Netzwerkstatus gelesen. Erreichbarkeit wurde nicht geprüft.' }}"
+           data-unavailable="{{ 'Network status unavailable.' if en else 'Netzwerkstatus nicht verfügbar.' }}"
+           data-invalid="{{ 'Unrecognized network report. Select the redacted network.json, at most 4 KB.' if en else 'Netzwerkbericht nicht erkannt. Wähle die bereinigte network.json mit höchstens 4 KB.' }}"
+           data-up="{{ 'Link up' if en else 'Link aktiv' }}" data-down="{{ 'Down' if en else 'Getrennt' }}"
+           data-waiting="{{ 'Waiting' if en else 'Wartet' }}" data-absent="{{ 'Not detected' if en else 'Nicht erkannt' }}"
+           data-unknown="{{ 'Unknown' if en else 'Unbekannt' }}" data-present="{{ 'Present' if en else 'Vorhanden' }}"
+           data-missing="{{ 'Not observed' if en else 'Nicht festgestellt' }}">
+    <summary class="fw-semibold">{{ 'Check Wi-Fi and Ethernet status' if en else 'WLAN- und Ethernet-Status prüfen' }}</summary>
+    <p id="station-network-help" class="mt-2">{{ 'Select the station’s separate redacted network.json. Nothing leaves this browser. This tool neither connects to Wi-Fi nor pairs the station.' if en else 'Wähle die separate, bereinigte network.json der Station. Nichts verlässt diesen Browser. Das verbindet kein WLAN und koppelt keine Station.' }}</p>
+    <p class="small text-secondary">{{ 'New images save one report about 70 seconds after boot. An administrator can copy it from:' if en else 'Neue Abbilder speichern etwa 70 Sekunden nach dem Start einen Bericht. Ein Administrator kann ihn hier kopieren:' }} <code>/run/simpleoffice-scanstation-network/network.json</code></p>
+    <p class="small">{{ 'For a fresh check after reconnecting, run this on the station. IPv4 and IPv6 are reported separately. An address alone does not prove DHCP worked; older reports show neither address family.' if en else 'Für einen frischen Bericht nach dem Wiederverbinden führe den Befehl auf der Station aus. IPv4 und IPv6 werden getrennt angezeigt. Eine Adresse allein bestätigt kein DHCP; ältere Berichte unterscheiden die Adressfamilien nicht.' }} <code>python3 -I /usr/lib/simpleoffice-scanstation/station_health.py --network-status &gt; network.json</code></p>
+    <label class="form-label" for="station-network-file">{{ 'Choose network.json' if en else 'network.json auswählen' }}</label>
+    <input id="station-network-file" class="form-control" type="file" accept=".json,application/json" aria-describedby="station-network-help" data-network-file>
+    <p class="small mt-2 mb-0" role="status" data-network-message></p>
+    <table class="table table-sm mt-2 mb-0" data-network-details hidden>
+      <caption>{{ 'Local network observations' if en else 'Lokal beobachteter Netzwerkzustand' }}</caption>
+      <thead><tr><th scope="col">{{ 'Connection' if en else 'Verbindung' }}</th><th scope="col">Link</th><th scope="col">{{ 'Any IP address' if en else 'IP-Adresse vorhanden' }}</th><th scope="col">IPv4</th><th scope="col">IPv6</th></tr></thead>
+      <tbody>{% for transport, name in [('wifi', 'Wi-Fi' if en else 'WLAN'), ('ethernet', 'Ethernet')] %}
+        <tr><th scope="row">{{ name }}</th><td data-transport="{{ transport }}" data-stage="link"></td><td data-transport="{{ transport }}" data-stage="ip"></td><td data-transport="{{ transport }}" data-stage="ipv4"></td><td data-transport="{{ transport }}" data-stage="ipv6"></td></tr>
+      {% endfor %}</tbody>
+    </table>
+    <noscript><p>{{ 'Reading a local report requires JavaScript.' if en else 'Zum lokalen Lesen ist JavaScript nötig.' }}</p></noscript>
+  </details>
+  <details class="card card-body mb-3" data-station-wifi-capabilities
+           data-observed="{{ 'Driver declarations read. Wi-Fi forwarding was not tested.' if en else 'Treiberangaben gelesen. WLAN-Weiterleitung wurde nicht getestet.' }}"
+           data-invalid="{{ 'Unrecognized Wi-Fi report. Choose the redacted JSON, at most 4 KB.' if en else 'WLAN-Bericht nicht erkannt. Wähle die bereinigte JSON-Datei mit höchstens 4 KB.' }}"
+           data-declared="{{ 'Declared' if en else 'Gemeldet' }}" data-not-declared="{{ 'Not declared' if en else 'Nicht gemeldet' }}"
+           data-one-channel="{{ 'One shared channel' if en else 'Ein gemeinsamer Kanal' }}"
+           data-up-to="{{ 'Number of channels up to:' if en else 'Anzahl Kanäle bis zu:' }}">
+    <summary class="fw-semibold">{{ 'Check USB Wi-Fi stick and built-in radio' if en else 'USB-WLAN-Stick und eingebauten Funk prüfen' }}</summary>
+    <p id="station-wifi-capabilities-help" class="mt-2">{{ 'On the station, generate the redacted report. Read it here without uploading it. To compare a stick, run the check once with it and once without it, when disconnecting it will not interrupt your access.' if en else 'Erzeuge auf der Station den bereinigten Bericht und lies ihn hier ohne Upload. Für einen Vergleich prüfe einmal mit und einmal ohne Stick, sofern das Abziehen deinen Zugang nicht unterbricht.' }}</p>
+    <p class="small"><code>python3 -I /usr/lib/simpleoffice-scanstation/wifi_capabilities.py &gt; wifi-capabilities.json</code></p>
+    <label class="form-label" for="station-wifi-capabilities-file">{{ 'Choose wifi-capabilities.json' if en else 'wifi-capabilities.json auswählen' }}</label>
+    <input id="station-wifi-capabilities-file" class="form-control" type="file" accept=".json,application/json" aria-describedby="station-wifi-capabilities-help" data-capabilities-file>
+    <p class="small mt-2 mb-0" role="status" data-capabilities-message></p>
+    <table class="table table-sm mt-2 mb-0" data-capabilities-details hidden>
+      <caption>{{ 'Per-radio driver declaration, without device identifiers' if en else 'Treiberangaben pro Funkmodul, ohne Gerätekennungen' }}</caption>
+      <thead><tr><th scope="col">{{ 'Radio' if en else 'Funkmodul' }}</th><th scope="col">802.11s Mesh</th><th scope="col">{{ 'Wi-Fi client and hotspot together' if en else 'WLAN-Client und Hotspot gleichzeitig' }}</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <template data-capabilities-reason="iw_missing">{{ 'The station is missing the Debian package iw.' if en else 'Auf der Station fehlt das Debian-Paket iw.' }}</template>
+    <template data-capabilities-reason="no_radio_reported">{{ 'The driver reported no Wi-Fi radio. Check the stick, port and driver.' if en else 'Der Treiber meldet kein Funkmodul. Prüfe Stick, Anschluss und Treiber.' }}</template>
+    <template data-capabilities-reason="probe_timeout">{{ 'The driver did not respond in time.' if en else 'Der Treiber hat nicht rechtzeitig geantwortet.' }}</template>
+    <template data-capabilities-reason="probe_failed">{{ 'The driver query did not succeed.' if en else 'Die Treiberabfrage ist fehlgeschlagen.' }}</template>
+    <template data-capabilities-reason="output_too_large">{{ 'The station discarded an oversized driver response.' if en else 'Die Station hat eine zu große Treiberantwort verworfen.' }}</template>
+    <noscript><p>{{ 'Reading a local report requires JavaScript.' if en else 'Zum lokalen Lesen ist JavaScript nötig.' }}</p></noscript>
+  </details>
+  <section class="card card-body mt-4" data-usb-scanner-test aria-labelledby="scanner-test-heading"
+           data-expected-ean="9780140328721" data-expected-box="BOX-YZ-07"
+           data-match="{{ 'Exact match.' if en else 'Stimmt genau überein.' }}"
+           data-mismatch="{{ 'Different value. Check keyboard layout and scanner settings.' if en else 'Anderer Wert. Prüfe Tastaturlayout und Scanner-Einstellung.' }}"
+           data-empty="{{ 'No characters received.' if en else 'Keine Zeichen empfangen.' }}"
+           data-enter="{{ 'Suffix: Enter.' if en else 'Abschluss: Enter.' }}"
+           data-tab="{{ 'Suffix: Tab.' if en else 'Abschluss: Tab.' }}">
+    <h2 class="h4" id="scanner-test-heading">{{ 'Test a USB scanner before installation' if en else 'USB-Scanner vor der Installation testen' }}</h2>
+    <p>{{ 'Connect it to this computer in keyboard mode. Choose a label, place the cursor in the test field and scan. This does not save anything or submit the station form.' if en else 'Schließe ihn im Tastaturmodus an diesen Rechner an. Wähle ein Etikett, setze den Cursor ins Testfeld und scanne. Nichts wird gespeichert oder an das Einrichtungsformular gesendet.' }}</p>
+    <label for="scanner-label-type" class="form-label">{{ 'Test label' if en else 'Testetikett' }}</label>
+    <select id="scanner-label-type" class="form-select mb-2" data-usb-test-kind>
+      <option value="ean">EAN-13 · 9780140328721</option>
+      <option value="qr">QR · BOX-YZ-07</option>
+      <option value="code128">Code 128 · BOX-YZ-07</option>
+    </select>
+    {% for kind in ['ean', 'qr', 'code128'] %}
+    <figure data-usb-test-label="{{ kind }}"{% if kind != 'ean' %} hidden{% endif %}>
+      <img src="{{ url_for('inventory.intake_station_test_label', kind=kind) }}" class="img-fluid bg-white p-2" loading="lazy" decoding="async" alt="{{ 'Synthetic scanner test label' if en else 'Synthetisches Etikett für den Scannertest' }} ({{ kind }})">
+    </figure>
+    {% endfor %}
+    <label for="scanner-test-input" class="form-label">{{ 'Received text' if en else 'Empfangener Text' }}</label>
+    <input id="scanner-test-input" class="form-control" maxlength="80" autocomplete="off" spellcheck="false" data-usb-test-input>
+    <button type="button" class="btn btn-outline-primary mt-2 align-self-start" data-usb-test-compare>{{ 'Compare' if en else 'Vergleichen' }}</button>
+    <p class="small mt-2 mb-0" role="status" data-usb-test-status></p>
+    <noscript><p>{{ 'Without JavaScript, compare the typed text to the label yourself.' if en else 'Ohne JavaScript kannst du den eingetippten Text selbst mit dem Etikett vergleichen.' }}</p></noscript>
+  </section>
+</main>
+<script defer src="{{ url_for('static', filename='js/inventory_station_scanner_test.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/inventory_station_status.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/inventory_station_board_choice.js') }}"></script>
+{% endblock %}

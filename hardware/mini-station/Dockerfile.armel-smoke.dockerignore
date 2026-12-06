@@ -1,0 +1,9 @@
+*
+!station_health.py
+!test_armel_userspace.py
+!check_armel_boot_packages.sh
+!armel_kernel_init.sh
+!check_armel_station_guest.py
+!device_event_codec.py
+!portable_codec_fixture.py
+!check_armel_local_io.py
