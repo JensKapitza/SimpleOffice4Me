@@ -1,0 +1,16 @@
+[Unit]
+Description=SimpleOffice standalone intercom floor receiver
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -E %h/.local/share/simpleoffice-intercom/run_station.py --config %h/.config/simpleoffice-intercom/floor.toml
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
