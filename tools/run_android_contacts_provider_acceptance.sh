@@ -157,6 +157,10 @@ require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=pa
 require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=pass'
 require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_provider=pass'
 require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_photo_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_import_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_local_additions=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_import_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_import_protocol=pass'
 require_acceptance 'INSTRUMENTATION_CODE: -1'
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP:-}" == true ]]; then
   require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_audio_rtp_restart=pass'

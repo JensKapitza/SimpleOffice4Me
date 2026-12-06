@@ -136,6 +136,14 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
         self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE", workflow)
         self.assertIn("tools/android_photo_capture_acceptance.py", workflow)
 
+    def test_shared_provider_driver_reruns_both_audio_acceptance_modes(self):
+        workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
+        driver = "android/apk/app/src/androidTest/java/de/simpleoffice4me/android/ManagedContactsProviderAcceptance.java"
+        for mode in ("audio_rtp", "audio_protected"):
+            with self.subTest(mode=mode):
+                gate = workflow.split(f'{mode}="$(git diff', 1)[1].split(')"', 1)[0]
+                self.assertIn(driver, gate)
+
     def test_apk_job_downloads_and_hash_verifies_all_native_python_wheels(self):
         for workflow_name in ("android-apk-build.yml", "ubuntu-26-compat.yml"):
             text = (Path(".github/workflows") / workflow_name).read_text(encoding="utf-8")
@@ -224,6 +232,18 @@ case "$*" in
       "INSTRUMENTATION_RESULT: simpleoffice_calendar_provider=$TEST_CALENDAR" \
       "INSTRUMENTATION_RESULT: simpleoffice_photo_provider=$TEST_PHOTO" \
       'INSTRUMENTATION_RESULT: stream=' 'SIMPLEOFFICE_CONTACTS_PROVIDER_PASS'
+    if [[ "${TEST_CONTACT_IMPORT:-pass}" != missing ]]; then
+      printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_import_provider=${TEST_CONTACT_IMPORT:-pass}"
+    fi
+    if [[ "${TEST_LOCAL_CONTACTS:-pass}" != missing ]]; then
+      printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_local_additions=${TEST_LOCAL_CONTACTS:-pass}"
+    fi
+    if [[ "${TEST_CALENDAR_IMPORT:-pass}" != missing ]]; then
+      printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_calendar_import_provider=${TEST_CALENDAR_IMPORT:-pass}"
+    fi
+    if [[ "${TEST_CALENDAR_PROTOCOL:-pass}" != missing ]]; then
+      printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_calendar_import_protocol=${TEST_CALENDAR_PROTOCOL:-pass}"
+    fi
     if [[ "$TEST_BULK" != missing ]]; then
       printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=$TEST_BULK"
     fi
@@ -255,26 +275,26 @@ esac
             env = {**os.environ, "PATH": str(bin_dir), "ANDROID_HOME": str(sdk), "TEST_CALLS": str(calls),
                    "SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP": "false",
                    "SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED": "false"}
-            for code, verdict, calendar, photo, bulk, birthday, abi, expected in (
-                (0, "pass", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "no-result", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "no-result", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "no-result", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "fail", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "missing", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "fail", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "missing", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "fail", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 0),
-                (-1, "pass", "pass", "pass", "pass", "pass", "x86_64", 2),
-            ):
-                with self.subTest(code=code, verdict=verdict, calendar=calendar, bulk=bulk,
-                                  photo=photo, birthday=birthday, abi=abi):
+            cases = [
+                ({"TEST_CODE": "0"}, 1),
+                ({"TEST_ABI": "x86_64"}, 2),
+                ({}, 0),
+            ]
+            for marker in ("TEST_RESULT", "TEST_CALENDAR", "TEST_BULK", "TEST_BIRTHDAY", "TEST_PHOTO",
+                           "TEST_CALENDAR_IMPORT", "TEST_CALENDAR_PROTOCOL", "TEST_CONTACT_IMPORT",
+                           "TEST_LOCAL_CONTACTS"):
+                cases.extend([({marker: "missing"}, 1), ({marker: "fail"}, 1)])
+            defaults = {
+                "TEST_CODE": "-1", "TEST_ABI": "x86_64,arm64-v8a", "TEST_RESULT": "pass",
+                "TEST_CALENDAR": "pass", "TEST_BULK": "pass", "TEST_BIRTHDAY": "pass", "TEST_PHOTO": "pass",
+                "TEST_CALENDAR_IMPORT": "pass", "TEST_CALENDAR_PROTOCOL": "pass",
+                "TEST_CONTACT_IMPORT": "pass", "TEST_LOCAL_CONTACTS": "pass",
+            }
+            for overrides, expected in cases:
+                with self.subTest(overrides=overrides):
                     calls.unlink(missing_ok=True)
                     result = subprocess.run(
-                        command, env={**env, "TEST_CODE": str(code), "TEST_ABI": abi,
-                             "TEST_RESULT": verdict, "TEST_CALENDAR": calendar, "TEST_BULK": bulk,
-                             "TEST_BIRTHDAY": birthday, "TEST_PHOTO": photo},
+                        command, env={**env, **defaults, **overrides},
                         capture_output=True, text=True, timeout=15, check=False,
                     )
                     self.assertEqual(expected, result.returncode, result.stderr)
@@ -290,17 +310,17 @@ esac
                         self.assertEqual(["install", "install"], calls.read_text().splitlines())
 
             for mode, marker in (("RTP", "TEST_AUDIO"), ("PROTECTED", "TEST_AUDIO_PROTECTED")):
-                for audio, photo, expected in (
-                    ("missing", "pass", 1), ("fail", "pass", 1), ("pass", "pass", 0),
-                    ("pass", "missing", 1),
+                for audio, photo, calendar_protocol, expected in (
+                    ("missing", "pass", "pass", 1), ("fail", "pass", "pass", 1), ("pass", "pass", "pass", 0),
+                    ("pass", "missing", "pass", 1), ("pass", "pass", "missing", 1),
                 ):
-                    with self.subTest(mode=mode, audio=audio, photo=photo):
+                    with self.subTest(mode=mode, audio=audio, photo=photo, calendar_protocol=calendar_protocol):
                         calls.unlink(missing_ok=True)
                         result = subprocess.run(
                             command, env={**env, f"SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_{mode}": "true",
                                           "TEST_CODE": "-1", "TEST_RESULT": "pass", "TEST_CALENDAR": "pass",
                                           "TEST_BULK": "pass", "TEST_BIRTHDAY": "pass",
-                                          "TEST_PHOTO": photo, marker: audio},
+                                          "TEST_PHOTO": photo, "TEST_CALENDAR_PROTOCOL": calendar_protocol, marker: audio},
                             capture_output=True, text=True, timeout=15, check=False,
                         )
                         self.assertEqual(expected, result.returncode, result.stdout + result.stderr)

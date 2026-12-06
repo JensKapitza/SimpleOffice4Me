@@ -23,6 +23,14 @@ final class AndroidManagedCalendar {
             Calendars.ACCOUNT_NAME + "=? AND " + Calendars.ACCOUNT_TYPE + "=? AND " + Calendars._SYNC_ID + "=?";
     private static final String EVENT_SCOPE = Events.CALENDAR_ID + "=? AND " + Events._SYNC_ID + "=?";
 
+    private static final String CLEAN_EVENT_SCOPE = Events._ID + "=? AND " + EVENT_SCOPE
+            + " AND " + Events.DIRTY + "=0 AND " + Events.DELETED + "=0";
+
+    /** A provider-side edit or tombstone is not consent for an export to overwrite it. */
+    static final class PendingDeviceChanges extends Exception {
+        PendingDeviceChanges() { super("Managed calendar has pending Android changes"); }
+    }
+
     private AndroidManagedCalendar() {}
 
     /**
@@ -139,22 +147,26 @@ final class AndroidManagedCalendar {
         return new Reference(null, index);
     }
 
-    private static ExistingEvent lookupEvent(ContentResolver resolver, Uri uri, long calendar, String key) {
-        try (Cursor cursor = resolver.query(uri, new String[]{Events._ID, Events.ALL_DAY, Events.RRULE, Events.RDATE},
+    private static ExistingEvent lookupEvent(ContentResolver resolver, Uri uri, long calendar, String key)
+            throws PendingDeviceChanges {
+        try (Cursor cursor = resolver.query(uri, new String[]{Events._ID, Events.ALL_DAY, Events.RRULE, Events.RDATE,
+                        Events.DIRTY, Events.DELETED},
                 EVENT_SCOPE, new String[]{Long.toString(calendar), key}, null)) {
             if (cursor == null) throw new IllegalStateException("Android Calendar Provider is unavailable");
             if (!cursor.moveToFirst()) return null;
             ExistingEvent event = new ExistingEvent(cursor.getLong(0), cursor.getInt(1) != 0,
                     AndroidManagedCalendarRows.present(cursor.getString(2))
                             || AndroidManagedCalendarRows.present(cursor.getString(3)));
+            boolean pending = cursor.isNull(4) || cursor.isNull(5) || cursor.getInt(4) != 0 || cursor.getInt(5) != 0;
             if (cursor.moveToNext()) throw new IllegalStateException("Duplicate managed Android event");
+            if (pending) throw new PendingDeviceChanges();
             return event;
         }
     }
 
     private static Reference planEvent(ContentResolver resolver, Uri uri, String account,
                                        AndroidManagedCalendarRows.Event incoming, Reference calendar,
-                                       Master master, ArrayList<ContentProviderOperation> writes) {
+                                       Master master, ArrayList<ContentProviderOperation> writes) throws PendingDeviceChanges {
         String key = AndroidManagedCalendarRows.providerEventId(account, incoming.calendarId(), incoming.id());
         ExistingEvent old = calendar.rowId() == null ? null
                 : lookupEvent(resolver, uri, calendar.rowId(), key);
@@ -193,7 +205,7 @@ final class AndroidManagedCalendar {
         ContentProviderOperation.Builder write = old == null
                 ? ContentProviderOperation.newInsert(uri)
                 : ContentProviderOperation.newUpdate(uri)
-                    .withSelection(Events._ID + "=? AND " + EVENT_SCOPE,
+                    .withSelection(CLEAN_EVENT_SCOPE,
                             new String[]{Long.toString(old.id()), Long.toString(calendar.rowId()), key})
                     .withExpectedCount(1);
         write.withValues(values);

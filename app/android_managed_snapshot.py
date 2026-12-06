@@ -9,6 +9,7 @@ from unicodedata import category, normalize
 from zoneinfo import ZoneInfo
 
 from flask import current_app
+from .android_sync_review import ANDROID_IMPORT_PROVIDER
 from .calendar_collections import CalendarCollections
 from .contact_birthdays import birthday_warning_ids, normal_birthday
 from .contact_store import ContactStore
@@ -40,6 +41,9 @@ def contact_rows(root, actor, *, limit=MAX_ROWS, birthdays_only=False):
         return []
     result = []
     for item in store.contacts(actor):
+        source = item.get("source")
+        if not birthdays_only and isinstance(source, dict) and source.get("provider") == ANDROID_IMPORT_PROVIDER:
+            continue
         values = item["fields"]
         birthday = normal_birthday(values.get("birthday", "")) if "birthday" in allowed else ""
         if birthdays_only and not birthday:
@@ -172,6 +176,12 @@ def calendar_rows(root, actor, selected, birthdays_allowed, *, limit=MAX_ROWS):
         else:
             calendar = {**store.get(calendar_id, actor), "name": labels[calendar_id]}
             for event in store.resource_events(calendar_id, actor):
+                source = event.get("source")
+                # The external Android calendar already contains this event.
+                # Until the device-aware reconcile path exists, do not mirror it
+                # as another Android event under the SimpleOffice account.
+                if isinstance(source, dict) and source.get("provider") == ANDROID_IMPORT_PROVIDER:
+                    continue
                 rows.extend(event_rows(calendar, event))
                 if len(rows) > limit:
                     raise OverflowError("too many event rows")

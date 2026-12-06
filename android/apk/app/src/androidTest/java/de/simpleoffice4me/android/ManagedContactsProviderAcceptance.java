@@ -12,16 +12,22 @@ import android.content.OperationApplicationException;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.CancellationSignal;
+import android.os.OperationCanceledException;
 import android.os.Bundle;
+import android.provider.ContactsContract;
 import android.provider.ContactsContract.Contacts;
 import android.provider.ContactsContract.RawContacts;
 import android.provider.ContactsContract.Settings;
 import android.provider.ContactsContract.Data;
 import android.provider.ContactsContract.CommonDataKinds.StructuredName;
+import android.provider.ContactsContract.CommonDataKinds.Email;
 import android.provider.ContactsContract.CommonDataKinds.Event;
+import android.provider.ContactsContract.CommonDataKinds.Phone;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -61,14 +67,23 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
                 finish(Activity.RESULT_OK, result);
                 return;
             }
-            verify(getTargetContext());
+            long unrelatedId = verify(getTargetContext());
             result.putString("simpleoffice_contacts_provider", "pass");
             result.putString("simpleoffice_contacts_bulk_resume", "pass");
             result.putString("simpleoffice_contacts_birthday_clear", "pass");
+            verifyContactImport(getTargetContext().getContentResolver(), unrelatedId);
+            verifyLocalBirthdayWrite(getTargetContext().getContentResolver(), unrelatedId);
+            verifyReadOnlyBirthday(getTargetContext().getContentResolver());
+            verifyLocalContactAdditions(getTargetContext().getContentResolver(), unrelatedId);
+            result.putString("simpleoffice_contacts_local_additions", "pass");
+            result.putString("simpleoffice_contacts_import_provider", "pass");
             AndroidPhotoCaptureAcceptance.verify(getTargetContext());
             result.putString("simpleoffice_photo_provider", "pass");
             ManagedCalendarProviderAcceptance.verify(getTargetContext(), getUiAutomation());
             result.putString("simpleoffice_calendar_provider", "pass");
+            result.putString("simpleoffice_calendar_import_provider", "pass");
+            AndroidCalendarImportClientAcceptance.verify();
+            result.putString("simpleoffice_calendar_import_protocol", "pass");
             if (verifyAudio) {
                 AndroidAudioRtpAcceptance.verify(getTargetContext());
                 result.putString("simpleoffice_audio_rtp_restart", "pass");
@@ -80,8 +95,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
             String stage = sftpAcceptance ? "SFTP" : result.containsKey("simpleoffice_photo_provider") ? "calendar"
-                    : result.containsKey("simpleoffice_contacts_provider") ? "photo" : "contacts";
-            if ((verifyAudio || verifyProtectedAudio) && result.containsKey("simpleoffice_calendar_provider")) {
+                    : result.containsKey("simpleoffice_contacts_import_provider") ? "photo" : "contacts";
+            if ((verifyAudio || verifyProtectedAudio) && result.containsKey("simpleoffice_calendar_import_protocol")) {
                 result.putAll(report("Android audio acceptance failed: " + describe(failure)));
             } else {
                 result.putAll(report("Android " + stage + " provider acceptance failed: " + describe(failure)));
@@ -112,7 +127,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         return reason.toString();
     }
 
-    private void verify(Context context) throws Exception {
+    private long verify(Context context) throws Exception {
         AndroidManagedSyncAccount.bind(PRINCIPAL);
         require(sync(context, "Office Fixture Before", false) == 0,
                 "Expected contacts permission to be denied before grant");
@@ -142,6 +157,57 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         }
         verifyBulkResume(context, resolver, account, localId);
         verifyBirthdayClear(context, resolver, account, rawId, localId);
+        verifyPendingContact(context, resolver, account, localId);
+        return localId;
+    }
+
+    private static void verifyContactImport(ContentResolver resolver, long unrelatedId) {
+        long importId = localContact(resolver);
+        long conflict = localContact(resolver);
+        contactDetail(resolver, importId, Phone.CONTENT_ITEM_TYPE, "5551234", Phone.TYPE_HOME);
+        contactDetail(resolver, importId, Phone.CONTENT_ITEM_TYPE, "5551235", Phone.TYPE_WORK);
+        contactDetail(resolver, importId, Email.CONTENT_ITEM_TYPE, "one@example.test", Email.TYPE_HOME);
+        contactDetail(resolver, importId, Email.CONTENT_ITEM_TYPE, "two@example.test", Email.TYPE_WORK);
+        contactDetail(resolver, importId, Event.CONTENT_ITEM_TYPE, "--02-29", Event.TYPE_BIRTHDAY);
+        contactDetail(resolver, conflict, Event.CONTENT_ITEM_TYPE, "1980-03-16", Event.TYPE_BIRTHDAY);
+        contactDetail(resolver, conflict, Event.CONTENT_ITEM_TYPE, "1981-03-16", Event.TYPE_BIRTHDAY);
+
+        var provider = new AndroidContactImportProvider(resolver);
+        var signal = new CancellationSignal();
+        var sources = provider.sources(signal);
+        require(sources.size() == 1, "Import exposed a managed contacts account or missed the local source");
+        var source = sources.get(0);
+        var page = provider.read(source, 0, signal);
+        require(page.rows().size() == 2 && page.skipped() == 1 && page.birthdayConflicts() == 1 && !page.more(),
+                "Import did not retain two valid records and skip the birthday conflict");
+        var unrelated = page.rows().get(0);
+        var imported = page.rows().get(1);
+        require(unrelated.id().equals(Long.toString(unrelatedId)) && imported.id().equals(Long.toString(importId))
+                        && unrelated.name().equals(imported.name()),
+                "Equal display names were collapsed or the wrong Android contact was read");
+        require(List.of("5551234", "5551235").equals(imported.phones())
+                        && List.of("one@example.test", "two@example.test").equals(imported.emails())
+                        && "--02-29".equals(imported.birthday()),
+                "Contact import lost provider fields or assigned a year to a yearless birthday");
+        require(page.equals(provider.read(source, 0, signal))
+                        && "1980-03-16".equals(providerBirthday(resolver, unrelatedId)),
+                "Repeated import preview edited the Android source");
+        signal.cancel();
+        try {
+            provider.read(source, 0, signal);
+            throw new AssertionError("Cancelled contacts import read continued");
+        } catch (OperationCanceledException ignored) {
+            // Expected: nothing is returned from the canceled provider read.
+        }
+    }
+
+    private static void contactDetail(ContentResolver resolver, long id, String mime, String value, int type) {
+        ContentValues detail = new ContentValues();
+        detail.put(Data.RAW_CONTACT_ID, id);
+        detail.put(Data.MIMETYPE, mime);
+        detail.put(Data.DATA1, value);
+        detail.put(Data.DATA2, type);
+        require(resolver.insert(Data.CONTENT_URI, detail) != null, "Could not seed a synthetic contact import field");
     }
 
     private static void verifyBirthdayClear(Context context, ContentResolver resolver, Account account,
@@ -165,6 +231,135 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
                     "Android birthday was not preserved or explicitly cleared");
             require("1980-03-16".equals(providerBirthday(resolver, localId)),
                     "Managed export changed the unrelated birthday");
+        }
+    }
+
+    private static void verifyPendingContact(Context context, ContentResolver resolver, Account account, long localId)
+            throws Exception {
+        String source = "provider-test-pending-contact";
+        JSONArray original = new JSONArray().put(new JSONObject().put("id", source)
+                .put("name", "Pending Fixture").put("birthday", "--04-15"));
+        require(AndroidManagedContacts.sync(context, AndroidManagedContacts.prepare(original), () -> true) == 1,
+                "Could not seed managed contact for pending change");
+        Uri sync = RawContacts.CONTENT_URI.buildUpon()
+                .appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "true")
+                .appendQueryParameter(RawContacts.ACCOUNT_NAME, account.name)
+                .appendQueryParameter(RawContacts.ACCOUNT_TYPE, account.type).build();
+        String selection = RawContacts.SOURCE_ID + "=? AND " + RawContacts.ACCOUNT_NAME + "=? AND "
+                + RawContacts.ACCOUNT_TYPE + "=?";
+        String[] scope = {source, account.name, account.type};
+        long rawId;
+        try (Cursor rows = resolver.query(sync, new String[]{RawContacts._ID}, selection, scope, null)) {
+            require(rows != null && rows.moveToFirst(), "Managed pending fixture is missing");
+            rawId = rows.getLong(0);
+            require(!rows.moveToNext(), "Managed pending fixture is duplicated");
+        }
+        ContentValues update = new ContentValues();
+        update.put(RawContacts.DIRTY, 1);
+        require(resolver.update(sync, update, selection, scope) == 1, "Could not mark managed contact dirty");
+        var replacement = AndroidManagedContacts.prepare(new JSONArray().put(new JSONObject().put("id", source)
+                .put("name", "Office would overwrite").put("birthday", "")));
+        try {
+            AndroidManagedContacts.sync(context, replacement, () -> true);
+            throw new AssertionError("Export accepted dirty contact");
+        } catch (AndroidManagedContacts.PendingDeviceChanges expected) {
+            require("Pending Fixture".equals(displayName(resolver, rawId)), "Export overwrote dirty contact name");
+            require("--04-15".equals(providerBirthday(resolver, rawId)), "Export cleared dirty contact birthday");
+        }
+        try (Cursor rows = resolver.query(sync, new String[]{RawContacts.DIRTY}, selection, scope, null)) {
+            require(rows != null && rows.moveToFirst() && rows.getInt(0) == 1 && !rows.moveToNext(),
+                    "Export reset pending contact change");
+        }
+        require(LOCAL_NAME.equals(displayName(resolver, localId)), "Pending contact check modified unrelated account");
+    }
+
+    private static void verifyLocalBirthdayWrite(ContentResolver resolver, long localId) throws Exception {
+        String scope = AndroidLocalBirthdayWriter.LOCAL_SCOPE;
+        String rawId = Long.toString(localId);
+        String oldDate = "1980-03-16";
+        String newDate = "--08-09";
+        try {
+            AndroidLocalBirthdayWriter.replace(resolver, AndroidContactImportProvider.scope("fixture", "foreign", null),
+                    rawId, oldDate, newDate, new CancellationSignal(), () -> true);
+            throw new AssertionError("Android accepted a foreign contact scope");
+        } catch (IllegalArgumentException expected) {
+            require(oldDate.equals(providerBirthday(resolver, localId)), "Foreign proposal mutated local data");
+        }
+        try {
+            AndroidLocalBirthdayWriter.replace(resolver, scope, rawId, oldDate, newDate,
+                    new CancellationSignal(), () -> false);
+            throw new AssertionError("Android accepted a revoked approval");
+        } catch (SecurityException expected) {
+            require(oldDate.equals(providerBirthday(resolver, localId)), "Revoked approval mutated local data");
+        }
+        AndroidLocalBirthdayWriter.replace(resolver, scope, rawId, oldDate, newDate, new CancellationSignal(), () -> true);
+        require(newDate.equals(providerBirthday(resolver, localId)), "Android provider did not retain a yearless birthday");
+        try {
+            AndroidLocalBirthdayWriter.replace(resolver, scope, rawId, oldDate, "--03-10",
+                    new CancellationSignal(), () -> true);
+            throw new AssertionError("Android accepted a stale birthday approval");
+        } catch (IllegalStateException expected) {
+            require(newDate.equals(providerBirthday(resolver, localId)), "Stale approval overwrote the new birthday");
+        }
+        require(LOCAL_NAME.equals(displayName(resolver, localId)), "Birthday update changed the contact name");
+    }
+
+    private static void verifyReadOnlyBirthday(ContentResolver resolver) throws Exception {
+        long rawId = localContact(resolver);
+        ContentValues birth = new ContentValues();
+        birth.put(Data.RAW_CONTACT_ID, rawId);
+        birth.put(Data.MIMETYPE, Event.CONTENT_ITEM_TYPE);
+        birth.put(Event.TYPE, Event.TYPE_BIRTHDAY);
+        birth.put(Event.START_DATE, "--03-10");
+        birth.put(Data.IS_READ_ONLY, 1);
+        require(resolver.insert(Data.CONTENT_URI, birth) != null, "Could not create read-only birthday");
+        try {
+            AndroidLocalBirthdayWriter.replace(resolver, AndroidLocalBirthdayWriter.LOCAL_SCOPE,
+                    Long.toString(rawId), "--03-10", "--04-15", new CancellationSignal(), () -> true);
+            throw new AssertionError("Android accepted a read-only birthday update");
+        } catch (OperationApplicationException expected) {
+            require("--03-10".equals(providerBirthday(resolver, rawId)), "Read-only birthday was modified");
+        }
+    }
+
+    private static void verifyLocalContactAdditions(ContentResolver resolver, long otherId) throws Exception {
+        long id = localContact(resolver);
+        contactDetail(resolver, id, Phone.CONTENT_ITEM_TYPE, "5551234", Phone.TYPE_HOME);
+        String scope = AndroidLocalBirthdayWriter.LOCAL_SCOPE;
+        var provider = new AndroidContactImportProvider(resolver);
+        var original = provider.readForAddition(id, 2, new CancellationSignal());
+        var neighbor = provider.readForAddition(otherId, 1, new CancellationSignal());
+        var intended = AndroidLocalContactAdditions.after(original, "5551235", "new@example.test");
+        try {
+            AndroidLocalContactAdditions.write(resolver, scope, original, "5551235", "new@example.test",
+                    new CancellationSignal(), () -> false);
+            throw new AssertionError("Android accepted revoked approval for a contact addition");
+        } catch (SecurityException expected) {
+            require(original.equals(provider.readForAddition(id, 2, new CancellationSignal())), "Revoked request wrote data");
+        }
+        try {
+            AndroidLocalContactAdditions.write(resolver, AndroidContactImportProvider.scope("fixture", "foreign", null),
+                    original, "5551235", "new@example.test", new CancellationSignal(), () -> true);
+            throw new AssertionError("Android accepted a foreign account scope");
+        } catch (IllegalArgumentException expected) {
+            require(original.equals(provider.readForAddition(id, 2, new CancellationSignal())), "Foreign scope wrote data");
+        }
+        AndroidLocalContactAdditions.write(resolver, scope, original, "5551235", "new@example.test",
+                new CancellationSignal(), () -> true);
+        require(intended.equals(provider.readForAddition(id, 1, new CancellationSignal())), "Provider did not preserve the exact contact");
+        try {
+            AndroidLocalContactAdditions.write(resolver, scope, original, "5551235", "new@example.test",
+                    new CancellationSignal(), () -> true);
+            throw new AssertionError("Android accepted a repeated or stale contact addition");
+        } catch (IllegalStateException expected) {
+            require(intended.equals(provider.readForAddition(id, 1, new CancellationSignal())), "Stale request modified the contact");
+        }
+        require(neighbor.equals(provider.readForAddition(otherId, 1, new CancellationSignal())), "Addition modified a separate same-name contact");
+        try (Cursor rows = resolver.query(Data.CONTENT_URI, new String[]{Phone.TYPE},
+                Data.RAW_CONTACT_ID + "=? AND " + Data.MIMETYPE + "=? AND " + Phone.NUMBER + "=?",
+                new String[]{Long.toString(id), Phone.CONTENT_ITEM_TYPE, "5551234"}, null)) {
+            require(rows != null && rows.moveToFirst() && rows.getInt(0) == Phone.TYPE_HOME && !rows.moveToNext(),
+                    "Addition changed the label of an existing phone number");
         }
     }
 
