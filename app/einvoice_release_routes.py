@@ -143,3 +143,110 @@ def einvoice_xml_download(invoice_id: str):
         mimetype="application/xml",
     )
 
+
+@bp.get("/invoices/<invoice_id>/draft-exchange.json")
+@login_required
+def invoice_draft_exchange_download(invoice_id: str):
+    """Offer only editable draft values, never bank data, payments or notes."""
+    import json
+    from .invoice_draft_exchange import MAX_BYTES, MAX_LINES, export_draft, read_exchange
+
+    _, _, row = _managed_draft(invoice_id)
+    try:
+        if len(row["lines"]) > MAX_LINES:
+            raise ValueError("too many lines")
+        data = json.dumps(export_draft(row), ensure_ascii=False, indent=2).encode("utf-8")
+        if len(data) > MAX_BYTES:
+            raise ValueError("draft too large")
+        read_exchange(data)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        abort(422, "Dieser Entwurf überschreitet das Austauschformat oder enthält nicht unterstützte Werte.")
+    response = send_file(io.BytesIO(data), as_attachment=True,
+                         download_name=f"Rechnungsentwurf-{_safe_filename(row['invoice_number'])}.json",
+                         mimetype="application/json")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def _managed_draft(invoice_id: str):
+    if not has_feature(g.user, "documents"):
+        abort(403)
+    root, actor = _invoice_root(), _actor()
+    row = _managed_or_404(root, invoice_id, actor)
+    if row.get("status") != "draft":
+        abort(409, "Nur offene Rechnungsentwürfe können bearbeitet werden.")
+    return root, actor, row
+
+
+def _draft_exchange_signer(actor: str):
+    from flask import current_app
+    from itsdangerous import URLSafeTimedSerializer
+    from .security_controls import csrf_token
+
+    return URLSafeTimedSerializer(current_app.secret_key,
+                                  salt=f"invoice-draft-exchange-v1:{actor}:{csrf_token()}")
+
+
+@bp.post("/invoices/<invoice_id>/draft-exchange/preview")
+@login_required
+def invoice_draft_exchange_preview(invoice_id: str):
+    from decimal import InvalidOperation
+    from flask import make_response, request
+    from .einvoice_snapshot import snapshot_digest
+    from .invoice_draft_exchange import MAX_BYTES, export_draft, preview_exchange, read_exchange, reviewed_digest
+
+    root, actor, row = _managed_draft(invoice_id)
+    upload = request.files.get("exchange")
+    if upload is None:
+        abort(400, "Bitte eine SimpleOffice-Entwurfsdatei auswählen.")
+    try:
+        proposed = read_exchange(upload.stream.read(MAX_BYTES + 1))
+        if proposed["invoice_id"] != invoice_id or proposed["base"] != snapshot_digest(row):
+            abort(409, "Die Datei gehört zu einem anderen oder inzwischen geänderten Entwurf.")
+        _, candidate = preview_exchange(root, row, proposed, actor)
+    except PermissionError:
+        abort(403)
+    except (ValueError, OverflowError, InvalidOperation, RecursionError):
+        abort(422, "Die Datei enthält ungültige Werte oder die geschützten Rechnungsdaten haben sich geändert.")
+    token = _draft_exchange_signer(actor).dumps({"proposed": proposed, "reviewed": reviewed_digest(candidate)})
+    response = make_response(render_template(
+        "documents/invoice_draft_exchange_preview.html", invoice=row, candidate=candidate,
+        previous=export_draft(row), proposed=export_draft(candidate), review_token=token,
+    ))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@bp.post("/invoices/<invoice_id>/draft-exchange/confirm")
+@login_required
+def invoice_draft_exchange_confirm(invoice_id: str):
+    from decimal import InvalidOperation
+    from flask import request
+    from itsdangerous import BadData
+    from .business_documents import _v3_finance_sync, save_invoice_draft
+    from .einvoice_snapshot import snapshot_digest
+    from .invoice_draft_exchange import DraftExchangeGuard, MAX_BYTES, exchange_form
+
+    root, actor, row = _managed_draft(invoice_id)
+    token = request.form.get("review_token", "")
+    if not token or len(token) > MAX_BYTES * 2:
+        abort(400, "Bitte den Import zuerst prüfen.")
+    try:
+        approved = _draft_exchange_signer(actor).loads(token, max_age=900)
+    except BadData:
+        abort(400, "Diese Vorschau ist ungültig oder abgelaufen. Bitte erneut prüfen.")
+    payload = approved["proposed"]
+    if payload["invoice_id"] != invoice_id or payload["base"] != snapshot_digest(row):
+        abort(409, "Die Datei gehört zu einem anderen oder inzwischen geänderten Entwurf.")
+    try:
+        form = exchange_form(row, payload)
+        saved = save_invoice_draft(root, row["contact_id"], form, actor, invoice_id,
+                                  exchange_guard=DraftExchangeGuard(payload["base"], approved["reviewed"]))
+    except PermissionError:
+        abort(403)
+    except (ValueError, OverflowError, InvalidOperation):
+        abort(422, "Die geprüften Werte konnten nicht als Entwurf übernommen werden.")
+    _v3_finance_sync(root, saved, actor)
+    flash("Draft updated. Generate the e-invoice separately." if g.language == "en"
+          else "Entwurf aktualisiert. Die E-Rechnung wird erst beim Finalisieren erzeugt.")
+    return redirect(url_for("contact_audit.business_documents.invoice_detail", invoice_id=invoice_id))

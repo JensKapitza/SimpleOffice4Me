@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import re
 import sqlite3
-
 from flask import Blueprint
 from werkzeug.exceptions import Conflict
 
@@ -33,6 +32,7 @@ from .einvoice_snapshot import freeze_snapshot, raise_for_einvoice_fields, stamp
 from .invoice_addresses import parse_free_text_invoice_address as _parse_free_text_invoice_address
 from .invoice_access import _managed_invoice  # noqa: F401 (re-exported facade for invoice_relation_routes)
 from .invoice_display import _display_invoice
+from .invoice_draft_exchange import DraftExchangeGuard
 from .invoice_overview_routes import register_invoice_overview_routes
 from .invoice_relations import (
     INVOICE_RELATION_TYPES,
@@ -55,7 +55,6 @@ from .v2.storage_runtime import result_or_raise, storage_for
 bp = Blueprint("business_documents", __name__, url_prefix="/documents/business")
 register_invoice_relation_routes(bp)
 register_template_editor_routes(bp, root_provider=_root, actor_provider=_actor, business_settings_provider=business_settings, business_settings_saver=save_business_settings)
-
 
 class InvoiceFinalizationError(RuntimeError):
     """Safe caller-facing failure; the original exception text may contain secrets."""
@@ -381,16 +380,19 @@ def _invoice_row_from_form(root: Path, contact_id: str, form, actor: str, existi
     raise_for_einvoice_fields(row)
     row["history"].append({"type":"draft_updated" if existing else "draft_created","at":now,"actor":actor})
     return row
-
-def save_invoice_draft(root: Path, contact_id: str, form, actor: str, invoice_id: str = "") -> dict[str, Any]:
+def save_invoice_draft(root: Path, contact_id: str, form, actor: str, invoice_id: str = "", *, exchange_guard: DraftExchangeGuard | None = None) -> dict[str, Any]:
     path = _invoice_store_path(root, invoice_id) if invoice_id else None
     lock_path = path.with_suffix(".lock") if path else root / CONTROL_DIR / INVOICE_DIR / ".create.lock"
     with exclusive_file_lock(lock_path):
         existing = invoice(root, invoice_id) if invoice_id else None
         if existing and (existing.get("status") != "draft" or existing.get("contact_id") != contact_id): raise ValueError("only a matching invoice draft can be edited")
-        if existing and str(form.get("draft_updated_at", "")) != str(existing.get("updated_at", "")):
+        if existing and (str(form.get("draft_updated_at", "")) != str(existing.get("updated_at", "")) or (exchange_guard is not None and not exchange_guard.matches_base(existing))):
             raise Conflict(description="This invoice draft changed in another session. Reload it before saving.")
         row = _invoice_row_from_form(root, contact_id, form, actor, existing)
+        if exchange_guard is not None:
+            row = {**(existing or {}), **row}
+            if not exchange_guard.matches_review(row):
+                raise Conflict(description="The reviewed invoice values changed. Preview the import again.")
         atomic_json_write(_invoice_store_path(root,row["invoice_id"]),row)
         address_mode = str(form.get("address_mode", "")).strip()
         if address_mode == "manual" and form.get("save_billing_address") == "1":
@@ -416,7 +418,6 @@ def save_invoice_draft(root: Path, contact_id: str, form, actor: str, invoice_id
         },
     )
     return row
-
 def _draft_watermark(pdf: bytes) -> bytes:
     reader=PdfReader(io.BytesIO(pdf)); writer=PdfWriter()
     for source in reader.pages:

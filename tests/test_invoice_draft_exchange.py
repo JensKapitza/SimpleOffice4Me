@@ -1,0 +1,149 @@
+"""Authenticated invoice draft export, review and guarded import."""
+from __future__ import annotations
+
+import io
+import json
+import re
+from pathlib import Path
+from unittest.mock import patch
+
+from app import app
+from app.business_document_generation import _cii_xml, _invoice_content_pdf, _invoice_store_path, embed_invoice_xml
+from app.business_documents import invoice, save_invoice_draft
+from app.contact_store import ContactStore
+from app.db import get_db
+from app.password_security import hash_password
+from app.einvoice_release import extract_embedded_cii
+from app.invoice_draft_exchange import LINE, MAX_BYTES, export_draft, exchange_form, read_exchange
+from tests.http_api_fixture import PublicHttpTestCase
+from tests.test_einvoice_phase4 import SELLER, _form
+
+
+class InvoiceDraftExchangeTests(PublicHttpTestCase):
+    def setUp(self):
+        super().setUp()
+        self.root = Path(app.config["DOCUMENT_ROOT"])
+        settings = {**SELLER, "seller_iban": "DE89370400440532013000", "seller_vat_id": "DE123456789"}
+        patches = (
+            patch("app.business_documents.business_settings", return_value=settings),
+            patch("app.business_documents._business_template_choices", return_value=[{"template_id": "test"}]),
+            patch("app.business_documents._business_template", return_value={"template_id": "test"}),
+        )
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        person = ContactStore(self.root).upsert({"display_name": "Exchange Fixture"}, "owner")
+        form = _form()
+        form["payment_terms"] = "14 Tage"
+        form["issue_date"] = "2026-12-01"
+        form["service_date"] = "2026-11-30"
+        form["payment_days"] = "14"
+        self.row = save_invoice_draft(self.root, person["contact_id"], form, "owner")
+        self.base = f"/documents/business/invoices/{self.row['invoice_id']}"
+        self.path = _invoice_store_path(self.root, self.row["invoice_id"])
+        self.headers = self._csrf_headers(self.client)
+
+    def download(self):
+        return self.client.get(self.base + "/draft-exchange.json")
+
+    def review(self, payload):
+        raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        return self.client.post(self.base + "/draft-exchange/preview",
+                                data={"exchange": (io.BytesIO(raw), "draft.json")}, headers=self.headers)
+
+    def confirm(self, token):
+        return self.client.post(self.base + "/draft-exchange/confirm",
+                                data={"review_token": token}, headers=self.headers)
+
+    def token(self, response):
+        self.assertEqual(200, response.status_code, response.data[:1300])
+        return re.search(rb'name="review_token" value="([^"]+)"', response.data)[1].decode()
+
+    def test_roundtrip_recomputes_tax_and_builds_pdf_and_embedded_invoice_xml(self):
+        original_file = self.path.read_bytes()
+        response = self.download()
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        self.assertIn("attachment;", response.headers["Content-Disposition"])
+        payload = response.json
+        self.assertEqual(set(LINE) | {"position"}, set(payload["positions"][0]))
+        self.assertNotIn(b"seller", response.data)
+        self.assertNotIn(b"DE89370400440532013000", response.data)
+        payload["positions"][0].update(description="Überarbeitete Beratung", quantity="2", net_unit_price="20")
+        payload["header"]["payment_days"] = "21"
+        preview = self.review(payload)
+        token = self.token(preview)
+        self.assertEqual("private, no-store", preview.headers["Cache-Control"])
+        self.assertIn("Überarbeitete Beratung".encode(), preview.data)
+        self.assertIn(b"47.60", preview.data)
+        self.assertEqual(original_file, self.path.read_bytes())
+        self.assertEqual(302, self.confirm(token).status_code)
+        updated = invoice(self.root, self.row["invoice_id"])
+        self.assertEqual("47.60", updated["totals"]["gross"])
+        self.assertEqual("2026-12-22", updated["due_date"])
+        self.assertEqual(self.row["buyer"], updated["buyer"])
+        self.assertEqual(self.row["seller"], updated["seller"])
+        self.assertEqual("draft", updated["status"])
+        self.assertFalse(updated.get("document_id"))
+        self.assertEqual(409, self.confirm(token).status_code)
+        # Real renderer and embedder with the reviewed data. This synthetic
+        # construction does not replace full PDF/A and validator release gates.
+        sample = {**updated, "invoice_number": "2026-0001"}
+        xml = _cii_xml(sample)
+        hybrid = embed_invoice_xml(_invoice_content_pdf(sample), xml)
+        self.assertTrue(hybrid.startswith(b"%PDF-"))
+        self.assertEqual(xml, extract_embedded_cii(hybrid))
+        self.assertIn(b"47.60", xml)
+
+    def test_wrong_draft_malformed_import_and_csrf_do_not_write(self):
+        before = self.path.read_bytes()
+        payload = self.download().json
+        self.assertEqual(400, self.confirm("tampered").status_code)
+        self.assertEqual(422, self.review(b'{"format":"x","format":"y"}').status_code)
+        self.assertEqual(422, self.review(b"x" * (MAX_BYTES + 1)).status_code)
+        payload["positions"][0]["net_unit_price"] = "NaN"
+        self.assertEqual(422, self.review(payload).status_code)
+        payload = self.download().json
+        payload["invoice_id"] = "different-draft"
+        self.assertEqual(409, self.review(payload).status_code)
+        token = self.token(self.review(self.download().json))
+        unauthorized = self.client.post(self.base + "/draft-exchange/confirm", data={"review_token": token})
+        self.assertEqual(403, unauthorized.status_code)
+        other_session = app.test_client()
+        self._login(other_session, "owner")
+        invalid = other_session.post(self.base + "/draft-exchange/confirm",
+                                     data={"review_token": token},
+                                     headers=self._csrf_headers(other_session))
+        self.assertEqual(400, invalid.status_code)
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_preview_conflict_after_another_save_and_after_issued_status(self):
+        token = self.token(self.review(self.download().json))
+        payload = self.download().json
+        payload["header"]["payment_days"] = "24"
+        other_form = exchange_form(self.row, read_exchange(json.dumps(payload).encode()))
+        save_invoice_draft(self.root, self.row["contact_id"], other_form, "owner", self.row["invoice_id"])
+        saved_other = self.path.read_bytes()
+        self.assertEqual(409, self.confirm(token).status_code)
+        self.assertEqual(saved_other, self.path.read_bytes())
+        locked = invoice(self.root, self.row["invoice_id"])
+        locked["status"] = "open"
+        self.path.write_text(json.dumps(locked))
+        self.assertEqual(409, self.download().status_code)
+        self.assertEqual(409, self.confirm(token).status_code)
+
+    def test_another_account_cannot_export_or_confirm(self):
+        before = self.path.read_bytes()
+        token = self.token(self.review(self.download().json))
+        with app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO user(username,password,is_admin) VALUES (?,?,0)",
+                       ("outsider", hash_password("test-only-api-password")))
+            db.commit()
+        other = app.test_client()
+        self._login(other, "outsider")
+        self.assertIn(other.get(self.base + "/draft-exchange.json").status_code, {403, 404})
+        self.assertIn(other.post(self.base + "/draft-exchange/confirm",
+                                 data={"review_token": token},
+                                 headers=self._csrf_headers(other)).status_code, {403, 404})
+        self.assertEqual(before, self.path.read_bytes())
