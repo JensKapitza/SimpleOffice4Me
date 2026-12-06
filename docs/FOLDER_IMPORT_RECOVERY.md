@@ -38,8 +38,15 @@ and are stored only as provenance, never used to set storage timestamps,
 authorize operations or replace content hashes. A replay can backfill a
 previously missing value, but a different reported value for the same
 import ID and path is a conflict, not an overwrite. A new import ID
-records a separate occurrence. The native Android SAF client does not yet
-send the manifest; unknown values are not fabricated.
+records a separate occurrence. The native Android SAF client also sends the manifest in the same order as
+each multipart batch. It reads the optional provider modification time into
+its temporary inventory, keeps unknown, non-integer or out-of-range values
+as null, and retries the provider query without the optional column if the
+projection is rejected. Retries within the inventory keep the original
+reported time. A new scan after an app restart may report changed metadata;
+the server's existing replay checks still reject incompatible known times.
+The timestamp remains untrusted provenance and is not proof that the bytes
+were unchanged.
 
 The catalog is read again after verifying the stored and incoming bytes.
 A changed document identity, destination, hash, or known byte count prevents
@@ -54,7 +61,7 @@ This is not yet a full folder migration or watched-directory service.
 The plain and encrypted V2 blob stores currently allocate separate physical
 chunk IDs, and V1 retains separate files; hashing is not physical
 deduplication. Reusing the existing storage authority safely across import
-occurrences remains open, as do native Android source times, aggregated
+occurrences remains open, as do aggregated
 occurrence history, OCR/metadata conflict resolution, preview and the
 four verified post-processing strategies in #1421. No source file is
 moved, renamed or deleted by this change.
