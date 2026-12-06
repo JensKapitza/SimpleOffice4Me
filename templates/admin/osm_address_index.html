@@ -159,6 +159,7 @@
           <dt class="col-7">{{ 'Entries without city / postcode' if g.language == 'en' else 'Einträge ohne Ort / Postleitzahl' }}</dt><dd class="col-5">{{ osm_report.missing_city }} / {{ osm_report.missing_postal }}</dd>
           <dt class="col-7">SQLite</dt><dd class="col-5"><code>{{ osm_report.integrity|default('—') }}</code></dd>
           <dt class="col-7">{{ 'Search indexes' if g.language == 'en' else 'Suchindizes' }}</dt><dd class="col-5">{% for name in osm_report.search_indexes|default([]) %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd>
+          {% if osm_report.missing_columns %}<dt class="col-7">{{ 'Missing columns' if g.language == 'en' else 'Fehlende Spalten' }}</dt><dd class="col-5">{{ osm_report.missing_columns|join(', ') }}</dd>{% endif %}
           {% if osm_report.missing_indexes %}<dt class="col-7">{{ 'Missing indexes' if g.language == 'en' else 'Fehlende Indizes' }}</dt><dd class="col-5">{{ osm_report.missing_indexes|join(', ') }}</dd>{% endif %}
         </dl>
         {% if osm_report.samples %}<h3 class="h6">{{ 'Sample addresses (local)' if g.language == 'en' else 'Beispieladressen (lokal)' }}</h3>

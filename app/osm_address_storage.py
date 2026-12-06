@@ -272,7 +272,8 @@ class LocalAddressIndex:
                     return {"ready": False, "error": "missing_address_table", "count": 0, "cities": 0, "postcodes": 0}
                 integrity = str(db.execute("PRAGMA quick_check(1)").fetchone()[0])
                 columns = {row[1] for row in db.execute("PRAGMA table_info(address)")}
-                required = {"street", "house_number", "postal", "city", "country", "state", "lat", "lon", "osm_type", "osm_id"}
+                required = {"street", "house_number", "postal", "city", "country", "state", "lat", "lon",
+                            "osm_type", "osm_id", "normalized"}
                 if not required.issubset(columns):
                     return {"ready": False, "error": "incomplete_schema", "integrity": integrity,
                             "missing_columns": sorted(required - columns), "count": 0, "cities": 0, "postcodes": 0}

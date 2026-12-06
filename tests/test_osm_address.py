@@ -87,6 +87,26 @@ class OsmAddressTests(unittest.TestCase):
                 with sqlite3.connect(index.db_path.as_uri() + "?mode=ro", uri=True) as db:
                     db.execute("DELETE FROM address")
 
+    def test_index_diagnostics_rejects_missing_search_column_without_rewriting(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            index.db_path.parent.mkdir(parents=True)
+            with sqlite3.connect(index.db_path) as db:
+                db.executescript(
+                    "CREATE TABLE address (street TEXT, house_number TEXT, postal TEXT,"
+                    " city TEXT, country TEXT, state TEXT, lat TEXT, lon TEXT,"
+                    " osm_type TEXT, osm_id TEXT);"
+                    "INSERT INTO address VALUES ('Example', '1', '12345', 'Test City', 'DE',"
+                    " '', '', '', 'node', '1');"
+                )
+                index._create_search_indexes(db)
+            before = index.db_path.read_bytes()
+            report = index.diagnostics()
+            self.assertFalse(report["ready"])
+            self.assertEqual("incomplete_schema", report["error"])
+            self.assertEqual(["normalized"], report["missing_columns"])
+            self.assertEqual(before, index.db_path.read_bytes())
+
     def test_search_tolerates_missing_city_on_osm_address(self):
         with tempfile.TemporaryDirectory() as root:
             index = LocalAddressIndex(Path(root))
