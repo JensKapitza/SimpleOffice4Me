@@ -543,6 +543,19 @@ class FritzBoxClient:
         return int(value)
 
 
+def _unique_config_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError("ambiguous FRITZ!Box configuration")
+        fields[key] = value
+    return fields
+
+
+def _reject_config_constant(_value: str) -> None:
+    raise ValueError("invalid FRITZ!Box configuration number")
+
+
 class FritzBoxStore:
     def __init__(self, root: str | Path, master_key: bytes):
         self.root = Path(root).resolve()
@@ -554,10 +567,14 @@ class FritzBoxStore:
     def _read(self) -> dict[str, Any]:
         error = "FRITZ!Box-Konfiguration nicht lesbar; bitte Sicherung prüfen"
         try:
-            value = json.loads(self.path.read_text(encoding="utf-8"))
+            value = json.loads(
+                self.path.read_text(encoding="utf-8"),
+                object_pairs_hook=_unique_config_fields,
+                parse_constant=_reject_config_constant,
+            )
         except FileNotFoundError:
             return {"version": 1, "connections": []}
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             raise FritzBoxError(error) from None
         if not isinstance(value, dict) or not isinstance(value.get("connections"), list):
             raise FritzBoxError(error)

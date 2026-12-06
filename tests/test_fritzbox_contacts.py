@@ -227,6 +227,9 @@ class FritzBoxContactTests(unittest.TestCase):
                 b'{"connections":[null]}',
                 b'{"connections":[{"owner":"alice","mappings":[]}]}',
                 b'{"connections":[{"owner":"alice"},{"owner":"alice"}]}',
+                b'{"connections":[{"owner":"alice","mappings":{"2":{"contact-1":17}}}],"connections":[]}',
+                b'{"connections":[{"owner":"alice","mappings":{"2":{"contact-1":17,"contact-1":18}}}]}',
+                b'{"connections":[{"owner":"alice","phonebook_id":NaN}]}',
             ):
                 with self.subTest(raw=raw):
                     store.path.write_bytes(raw)
