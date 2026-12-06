@@ -617,7 +617,28 @@ jobs:
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidDeviceImport*.java' \
             'android/apk/app/src/androidTest/**' 'android/apk/app/build.gradle' \
             '.github/workflows/android-apk-build.yml' 'tools/run_android_contacts_provider_acceptance.sh')"
-          if [[ -n "$changed" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+          audio_rtp="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidAudio*.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/ManagedContactsProviderAcceptance.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/AndroidAudioRtpAcceptance.java')"
+          if [[ -n "$audio_rtp" ]]; then echo 'audio-rtp=true' >> "$GITHUB_OUTPUT"; fi
+          audio_protected="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidBroadcast*.java' \
+            'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidBroadcast*Test.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/AndroidProtectedAudioAcceptance.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/ManagedContactsProviderAcceptance.java' \
+            'tools/create_android_broadcast_test_identity.py')"
+          if [[ -n "$audio_protected" ]]; then echo 'audio-protected=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$changed" || -n "$audio_rtp" || -n "$audio_protected" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+
+      - name: Prepare disposable secure audio test identities
+        if: steps.contacts-acceptance.outputs.audio-protected == 'true'
+        run: python3 tools/create_android_broadcast_test_identity.py android/apk/app/src/androidTest/assets/broadcast-acceptance
+
+      - name: Verify native protected audio policy unit tests
+        if: steps.contacts-acceptance.outputs.audio-protected == 'true'
+        working-directory: android/apk
+        run: gradle --no-daemon testDebugUnitTest --tests 'de.simpleoffice4me.android.AndroidBroadcast*Test'
 
       - name: Build isolated contacts instrumentation APK
         id: build-contacts-test
@@ -629,6 +650,9 @@ jobs:
         if: ${{ !cancelled() && steps.build-contacts-test.outcome == 'success' }}
         timeout-minutes: 20
         shell: bash
+        env:
+          SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP: ${{ steps.contacts-acceptance.outputs.audio-rtp }}
+          SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED: ${{ steps.contacts-acceptance.outputs.audio-protected }}
         run: |
           bash tools/run_android_contacts_provider_acceptance.sh \
             android/apk/app/build/outputs/apk/debug/app-debug.apk \
