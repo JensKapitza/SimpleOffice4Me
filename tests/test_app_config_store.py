@@ -1,4 +1,5 @@
 """Central user-home app config store (no environment)."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,6 +49,44 @@ class AppConfigStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "beschädigt"):
             store.put("vision", {"provider": "meta"})
         self.assertEqual(original, path.read_bytes())
+
+    def test_invalid_sections_preserved(self):
+        path = store.settings_path()
+        for invalid in (None, [], False, 0, "", [1], True, 1, "bad"):
+            with self.subTest(invalid=invalid):
+                original = json.dumps({"federation": invalid, "other": {"keep": 1}}).encode()
+                path.write_bytes(original)
+                with self.assertRaises(ValueError):
+                    store.put("federation", {"token_enc": ""})
+                self.assertEqual(original, path.read_bytes())
+
+    def test_oversized_write_preserves_readable_configuration(self):
+        store.put("other", {"keep": 1})
+        path = store.settings_path()
+        before = path.read_bytes()
+        with self.assertRaises(ValueError):
+            store.put("federation", {"label": "x" * store.MAX_CONFIG_BYTES})
+        self.assertEqual(before, path.read_bytes())
+        self.assertEqual(1, store.get("other", "keep"))
+
+    def test_exact_limit_accepted_and_one_byte_over_rejected(self):
+        empty_size = len((json.dumps({"federation": {"label": ""}}, indent=1) + "\n").encode())
+        payload = "x" * (store.MAX_CONFIG_BYTES - empty_size)
+        store.put("federation", {"label": payload})
+        path = store.settings_path()
+        self.assertEqual(store.MAX_CONFIG_BYTES, path.stat().st_size)
+        self.assertEqual(payload, store.get("federation", "label"))
+        before = path.read_bytes()
+        with self.assertRaises(ValueError):
+            store.put("federation", {"label": payload + "x"})
+        self.assertEqual(before, path.read_bytes())
+
+    def test_absent_and_empty_mapping_remain_writable(self):
+        store.put("federation", {"label": "test"})
+        store.put("federation", {"token_enc": ""})
+        self.assertEqual({"label": "test", "token_enc": ""}, store.section("federation"))
+        store.settings_path().write_text('{"federation": {}}', encoding="utf-8")
+        self.assertEqual({"label": "new"}, store.put("federation", {"label": "new"}))
 
     def test_secret_encrypted_never_cleartext(self):
         with app.app_context():

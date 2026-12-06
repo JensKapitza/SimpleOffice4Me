@@ -53,7 +53,10 @@ def _load() -> dict[str, Any]:
 
 
 def _dump(data: dict[str, Any]) -> None:
-    _atomic_write(settings_path(), (json.dumps(data, indent=1) + "\n").encode())
+    payload = (json.dumps(data, indent=1) + "\n").encode()
+    if len(payload) > MAX_CONFIG_BYTES:
+        raise ValueError("App-Konfiguration zu groß.")
+    _atomic_write(settings_path(), payload)
 
 
 def _jsonable(value: Any) -> bool:
@@ -90,7 +93,10 @@ def put(section_name: str, values: Mapping[str, Any]) -> dict[str, Any]:
     # one-section store: that would silently delete every other setting
     # and encrypted credential. Missing files already return {} in _load.
     data = _load()
-    data[section_name] = {**(data.get(section_name) or {}), **candidate}
+    existing = data.get(section_name, {})
+    if not isinstance(existing, dict):
+        raise ValueError("App-Konfiguration ist beschädigt.")
+    data[section_name] = {**existing, **candidate}
     _dump(data)
     return dict(data[section_name])
 
