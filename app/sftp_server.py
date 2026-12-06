@@ -298,12 +298,14 @@ if paramiko is not None:
                     )
                     release = self._reserve_buffer(self.max_bytes or 0)
                     try:
-                        return _BufferedWriteHandle(
+                        handle = _BufferedWriteHandle(
                             self.vfs, self.actor, path, flags, self.app, self.max_bytes, on_close=release,
                         )
-                    except (OSError, RuntimeError, ValueError):
-                        release()
-                        raise
+                        release = None
+                        return handle
+                    finally:
+                        if release is not None:
+                            release()
                 except (OSError, RuntimeError, ValueError) as exc:
                     return _sftp_status(exc)
             try:
@@ -317,10 +319,12 @@ if paramiko is not None:
                 release = self._reserve_buffer(reserved_bytes)
                 try:
                     content = _read_document(self.vfs, self.actor, path, reserved_bytes)
-                    return _BufferedReadHandle(flags, content, on_close=release)
-                except (OSError, RuntimeError, ValueError):
-                    release()
-                    raise
+                    handle = _BufferedReadHandle(flags, content, on_close=release)
+                    release = None
+                    return handle
+                finally:
+                    if release is not None:
+                        release()
             except (OSError, RuntimeError, ValueError) as exc:
                 return _sftp_status(exc)
 

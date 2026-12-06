@@ -104,6 +104,32 @@ class SftpVirtualFilesystemTest(unittest.TestCase):
                 listing.close()
                 self.assertEqual((0, 0), (adapter._open_handles, adapter._buffered_bytes))
 
+    def test_failed_file_open_releases_session_budget(self):
+        adapter = RestrictedSFTP(SimpleNamespace(
+            vfs=self.vfs, username="editor", identity={"scope": "write"},
+            max_bytes=16, max_open_handles=1, max_buffer_bytes=16,
+        ))
+        for flags, reserved in ((os.O_RDONLY, 3), (os.O_WRONLY, 16)):
+            for failure in (TypeError("unexpected failure"), RuntimeError("storage unavailable"),
+                            OSError("read failed")):
+                with self.subTest(flags=flags, failure=type(failure).__name__):
+                    with patch("app.sftp_server._read_document", side_effect=failure):
+                        if isinstance(failure, TypeError):
+                            with self.assertRaises(TypeError):
+                                adapter.open("/shared/notes.txt", flags, None)
+                        else:
+                            self.assertEqual(paramiko.SFTP_FAILURE,
+                                             adapter.open("/shared/notes.txt", flags, None))
+                    self.assertEqual((0, 0), (adapter._open_handles, adapter._buffered_bytes))
+                    handle = adapter.open("/shared/notes.txt", flags, None)
+                    self.assertEqual((1, reserved), (adapter._open_handles, adapter._buffered_bytes))
+                    self.assertEqual(paramiko.SFTP_FAILURE,
+                                     adapter.open("/shared/notes.txt", flags, None))
+                    handle.close()
+                    handle.close()
+                    self.assertEqual((0, 0), (adapter._open_handles, adapter._buffered_bytes))
+                    self.assertEqual(b"one", (self.root / "shared" / "notes.txt").read_bytes())
+
     def test_read_role_can_list_and_read_but_not_open_for_writing(self):
         adapter = self.adapter("reader")
         self.assertEqual(["shared"], [item.filename for item in adapter.list_folder("/")])
