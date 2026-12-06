@@ -5,6 +5,13 @@ _PATH_CHARS = _ALNUM + _ALNUM.upper() + "-._~/"
 _AUTH_CHARS = _ALNUM + _ALNUM.upper() + "-._~+/="
 STATUS_LIMIT = 192
 TIMEOUT_SECONDS = 2
+_RP2_BOARDS = ("RPI_PICO_W", "RPI_PICO2_W")
+_RP2_MICROPYTHON = (1, 29, 0, "")
+_RP2_BACKEND = "Mbed TLS 3.6.6"
+_TLS12_GCM_SUITES = (
+    "TLS-ECDHE-ECDSA-WITH-AES-128-GCM-SHA256",
+    "TLS-ECDHE-RSA-WITH-AES-128-GCM-SHA256",
+)
 
 
 def _only(value, allowed):
@@ -75,9 +82,30 @@ def _read_status(stream, monotonic_ms, ticks_diff):
     return None
 
 
-def tls_client_context(ssl_module):
+def _native_rp2_context(runtime, native_tls):
+    implementation = getattr(runtime, "implementation", None)
+    if (getattr(implementation, "name", "") != "micropython"
+            or getattr(implementation, "version", ()) != _RP2_MICROPYTHON
+            or getattr(implementation, "_build", "") not in _RP2_BOARDS
+            or getattr(native_tls, "__name__", "") != "tls"
+            or getattr(native_tls, "MBEDTLS_VERSION", "") != _RP2_BACKEND):
+        return None
+    # The qualified backend defaults to TLS 1.2 or newer and performs hostname
+    # validation with CERT_REQUIRED and the explicit server_hostname argument.
+    # Restrict its TLS 1.2 negotiation to AEAD suites; no weaker suite fallback.
+    context = native_tls.SSLContext(native_tls.PROTOCOL_TLS_CLIENT)
+    if not all(name in context.get_ciphers() for name in _TLS12_GCM_SUITES):
+        return None
+    context.set_ciphers(_TLS12_GCM_SUITES)
+    context.verify_mode = native_tls.CERT_REQUIRED
+    return context if context.verify_mode == native_tls.CERT_REQUIRED else None
+
+
+def tls_client_context(ssl_module, *, runtime=None, native_tls=None):
     """Check the verified TLS capability without opening a socket."""
     try:
+        if getattr(runtime, "platform", "") == "rp2":
+            return _native_rp2_context(runtime, native_tls)
         if hasattr(ssl_module, "create_default_context"):
             context = ssl_module.create_default_context()
         else:
@@ -96,7 +124,15 @@ def tls_client_context(ssl_module):
         return None
 
 
-def perform(target, *, clock_ready, monotonic_ms, ticks_diff, socket_module, ssl_module):
+def _load_verification_ca(context, ca_der, runtime):
+    if getattr(runtime, "platform", "") == "rp2":
+        # The native Mbed TLS binding accepts the DER CA positionally.
+        context.load_verify_locations(ca_der)
+    else:
+        context.load_verify_locations(cadata=ca_der)
+
+
+def perform(target, *, clock_ready, monotonic_ms, ticks_diff, socket_module, ssl_module, runtime=None, native_tls=None):
     """Return a bounded status, never raw response, credentials or exceptions."""
     if clock_ready is not True:
         return "clock_unverified"
@@ -104,15 +140,15 @@ def perform(target, *, clock_ready, monotonic_ms, ticks_diff, socket_module, ssl
     raw = tls = None
     possibly_sent = False
     try:
-        context = tls_client_context(ssl_module)
+        context = tls_client_context(ssl_module, runtime=runtime, native_tls=native_tls)
         if context is None:
             return "not_sent"
-        context.load_verify_locations(cadata=ca_der)
+        _load_verification_ca(context, ca_der, runtime)
         raw = socket_module.socket(socket_module.AF_INET, socket_module.SOCK_STREAM)
         raw.settimeout(TIMEOUT_SECONDS)
         raw.connect((ip, port))
-        # codeql[py/insecure-protocol]: Every path reaching wrap_socket has set TLSv1.2 above; runtimes without a version selector return before opening a socket. The SSL module is injected for MicroPython compatibility, which CodeQL cannot model.
-        tls = context.wrap_socket(raw, server_hostname=host)
+        # codeql[py/insecure-protocol]: Both contexts require TLS 1.2 or newer and authenticate the configured hostname: CPython sets the minimum, the exact approved Mbed TLS backend uses its verified floor plus TLS 1.2 AEAD suites.
+        tls = context.wrap_socket(raw, server_hostname=host, do_handshake_on_connect=True)
         frame = _request(host, port, path, method, token)
         # A write that raises or returns short may already have sent some bytes.
         possibly_sent = True

@@ -37,6 +37,33 @@ class FixedHttpsBootTests(unittest.TestCase):
         machine.Pin.assert_not_called()
         network.WLAN.assert_not_called()
 
+    def test_qualified_rp2_binding_has_no_generic_tls_fallback(self):
+        def runtime(board="RPI_PICO_W", version=(1, 29, 0, ""), platform="rp2"):
+            return SimpleNamespace(platform=platform, implementation=SimpleNamespace(
+                _build=board, version=version, name="micropython"))
+
+        suites = (
+            "TLS-ECDHE-ECDSA-WITH-AES-128-GCM-SHA256",
+            "TLS-ECDHE-RSA-WITH-AES-128-GCM-SHA256",
+        )
+        context = SimpleNamespace(verify_mode=0, get_ciphers=Mock(return_value=suites), set_ciphers=Mock())
+        native = SimpleNamespace(__name__="tls", MBEDTLS_VERSION="Mbed TLS 3.6.6",
+                                 SSLContext=Mock(return_value=context), PROTOCOL_TLS_CLIENT=1, CERT_REQUIRED=2)
+        normal = SimpleNamespace(create_default_context=Mock(side_effect=TypeError))
+        for board in ("RPI_PICO_W", "RPI_PICO2_W"):
+            self.assertIs(context, tls_client_context(normal, runtime=runtime(board), native_tls=native))
+            self.assertEqual(native.CERT_REQUIRED, context.verify_mode)
+            context.set_ciphers.assert_called_with(suites)
+        for unsupported in (runtime("RPI_PICO"), runtime("RPI_PICO_W-custom"), runtime(version=(1, 30, 0, ""))):
+            self.assertIsNone(tls_client_context(normal, runtime=unsupported, native_tls=native))
+        self.assertIsNone(tls_client_context(normal, runtime=runtime(), native_tls=None))
+        native.MBEDTLS_VERSION = "different backend"
+        self.assertIsNone(tls_client_context(normal, runtime=runtime(), native_tls=native))
+        native.MBEDTLS_VERSION = "Mbed TLS 3.6.6"
+        context.get_ciphers.return_value = suites[:1]
+        self.assertIsNone(tls_client_context(normal, runtime=runtime(), native_tls=native))
+        normal.create_default_context.assert_not_called()
+
     def test_runtime_must_retain_configured_policy(self):
         class ReadonlyContext:
             verify_mode = 0

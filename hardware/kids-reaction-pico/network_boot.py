@@ -6,6 +6,11 @@ def main():
     import network
     import socket
     import ssl
+    import sys
+    try:
+        import tls
+    except ImportError:
+        tls = None
     from time import gmtime, sleep_ms, ticks_ms, ticks_diff
 
     from network_shortcuts import NetworkShortcuts, StatusBlink
@@ -29,14 +34,14 @@ def main():
         today = gmtime()[:3]
         return MIN_UTC_DAY <= today and today[0] <= MIN_UTC_DAY[0] + 10
 
-    if tls_client_context(ssl) is None:
+    if tls_client_context(ssl, runtime=sys, native_tls=tls) is None:
         raise RuntimeError("Direct HTTPS unavailable: firmware cannot enforce TLS 1.2, certificate and hostname verification. Use USB/UART.")
 
     wlan = network.WLAN(network.STA_IF)
 
     def execute(target):
         return perform(target, clock_ready=clock_ready(), monotonic_ms=ticks_ms, ticks_diff=ticks_diff,
-                       socket_module=socket, ssl_module=ssl)
+                       socket_module=socket, ssl_module=ssl, runtime=sys, native_tls=tls)
 
     keys = [Pin(pin, Pin.IN, Pin.PULL_UP) for pin in BUTTONS]
     led = Pin(STATUS_LED, Pin.OUT, value=0)

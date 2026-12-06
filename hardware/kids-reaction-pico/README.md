@@ -176,6 +176,18 @@ Mit **Automation 3.0** in den gespeicherten Einstellungen kann ein Admin eine ak
 
 Nur für einen WLAN-fähigen Pico mit MicroPython und verifizierender TLS-Unterstützung. Die vorhandene UART-Spiel-/Shortcut-Firmware bleibt unverändert. Diese Option ist ein separater Startmodus ohne Spielraum oder gleichzeitige Spielzeitmessung. Für die Inbetriebnahme `network_boot.py` bewusst als `main.py` installieren; zusätzlich `button_modes.py`, `network_shortcuts.py` und `pico_fixed_https.py` kopieren. Die lokale, nicht einzucheckende `network_profile.py` anhand von `network_profile.example.py` mit den eigenen GPIOs, einem erlaubten WPA-WLAN, UTC-Mindestdatum, DER-Vertrauenszertifikat sowie explizit freigegebener fester IPv4-Adresse, Zertifikatsname, Methode und Pfad pro Taste pflegen. Das Beispiel ist absichtlich nicht lauffähig und enthält keine Zugangsdaten. Kein HTTP-Fallback, kein Scan, keine Weiterleitungen oder automatische Wiederholung. [MicroPython 1.28: TLS und RTC](https://docs.micropython.org/en/v1.28.0/library/ssl.html).
 
-Der Direktmodus braucht eine Firmware, die TLS 1.2 ausdrücklich als Mindestversion sowie Zertifikats- und Hostnamenprüfung setzen und zurücklesen kann. Die verlinkte MicroPython-Referenz garantiert diese APIs nicht. Fehlt eine dieser Fähigkeiten, meldet die serielle Konsole den Grund, bevor WLAN oder eine Verbindung zum Ziel geöffnet wird. Dann USB/UART verwenden; den TLS-Schutz nicht abschalten. Die physische Abnahme einer passenden WLAN-Firmware steht aus.
+Der Direktmodus bleibt bei unbekannter Firmware geschlossen. Für den nativen
+RP2-Pfad sind die offiziellen Builds **Pico W** und **Pico 2 W** mit
+MicroPython **1.29.0** und **Mbed TLS 3.6.6** vorgesehen; andere RP2-Versionen
+oder angepasste Builds werden nicht automatisch freigeschaltet. Verwende nur
+ein Originalabbild von [MicroPython für Pico W](https://micropython.org/download/RPI_PICO_W/)
+bzw. [Pico 2 W](https://micropython.org/download/RPI_PICO2_W/). Die Firmware-
+Kennung ist eine Kompatibilitätsprüfung, kein Nachweis der Herkunft des
+installierten Abbilds. Das native TLS bindet die Verbindung an die hinterlegte
+DER-CA und den erwarteten Hostnamen und verhandelt ausschließlich TLS 1.2 mit
+ECDHE/AES-GCM. Die Prüfung einschließlich Zertifikatsgültigkeit endet vor
+dem HTTP-Senden. Der Prüflauf mit der gleichen Mbed-TLS-Bindung im Unix-Port
+war erfolgreich; RP2-Firmware, Funk und GPIO wurden noch nicht physisch
+geprüft. Andernfalls USB/UART verwenden; den TLS-Schutz nicht abschalten.
 
-Nach Start ist die Sendefunktion gesperrt. RTC vor Verwendung richtig einstellen; nach Stromverlust erneut prüfen. Taste 1 lang halten schaltet die Freigabe für eine konfigurierte Aktion höchstens 30 Sekunden aktiv. Verbindungsverlust, Ablauf, eine bestätigte Taste oder zwei gleichzeitige belegte Tasten beenden die Freigabe. LED: ein kurzes Signal für Freigabe/Sperren, zwei für vom Server bestätigte Annahme, drei für Abbruch oder unklaren Ausgang. Keine Aktion wird automatisch wiederholt. Die Tests verwenden CPython und einen lokalen TLS-Server; GPIO, WLAN, RTC, Zertifikat-/Socket-Verhalten und LED am physischen Pico sind noch nicht abgenommen.
+Nach Start ist die Sendefunktion gesperrt. RTC vor Verwendung richtig einstellen; nach Stromverlust erneut prüfen. Taste 1 lang halten schaltet die Freigabe für eine konfigurierte Aktion höchstens 30 Sekunden aktiv. Verbindungsverlust, Ablauf, eine bestätigte Taste oder zwei gleichzeitige belegte Tasten beenden die Freigabe. LED: ein kurzes Signal für Freigabe/Sperren, zwei für vom Server bestätigte Annahme, drei für Abbruch oder unklaren Ausgang. Keine Aktion wird automatisch wiederholt. Die Tests verwenden CPython und den MicroPython-Unix-Port mit lokalen TLS-Servern; GPIO, WLAN, RTC, Zertifikat-/Socket-Verhalten und LED am physischen Pico sind noch nicht abgenommen.
