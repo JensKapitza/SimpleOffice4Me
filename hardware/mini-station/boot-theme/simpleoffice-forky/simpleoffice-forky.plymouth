@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=SimpleOffice Forky
+Description=Photorealistic red-chrome fork for the optional Mini-Station boot screen
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/simpleoffice-forky
+ScriptFile=/usr/share/plymouth/themes/simpleoffice-forky/simpleoffice-forky.script
