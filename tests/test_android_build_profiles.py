@@ -57,7 +57,7 @@ class AndroidBuildProfilesTests(unittest.TestCase):
     def test_ubuntu_26_android_job_uses_the_same_verified_wheel_artifacts(self):
         workflow = (ROOT / ".github/workflows/ubuntu-26-compat.yml").read_text(encoding="utf-8")
         self.assertIn("android-native-wheels:", workflow)
-        self.assertIn("needs: android-native-wheels", workflow)
+        self.assertIn("needs: [android-native-wheels, android-ssh-wheels]", workflow)
         self.assertIn("SIMPLEOFFICE_ANDROID_WHEEL_DIR:", workflow)
         self.assertIn("android-cp314-arm64-Pillow-wheel", workflow)
         self.assertIn("android-cp314-arm64-cryptography-wheel", workflow)
@@ -65,6 +65,22 @@ class AndroidBuildProfilesTests(unittest.TestCase):
         self.assertIn("android-cp314-arm64-cffi-wheel", workflow)
         self.assertIn("sha256sum --check Pillow-SHA256SUMS cryptography-SHA256SUMS cffi-SHA256SUMS argon2-cffi-bindings-SHA256SUMS", workflow)
         self.assertIn("--wheel-dir android/apk/app/wheelhouse", workflow)
+
+    def test_android_builds_verify_the_same_exact_ssh_wheels(self):
+        for filename, native_job in (("android-apk-build.yml", "native-wheels"),
+                                     ("android-apk-release.yml", "native-wheels"),
+                                     ("ubuntu-26-compat.yml", "android-native-wheels")):
+            with self.subTest(workflow=filename):
+                workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+                self.assertIn(f"needs: [{native_job}, android-ssh-wheels]", workflow)
+                self.assertIn("uses: ./.github/workflows/android-ssh-wheel-probe.yml", workflow)
+                for package in ("bcrypt", "pynacl"):
+                    self.assertIn(f"name: android-ssh-arm64-{package}", workflow)
+                self.assertIn("sha256sum --strict --check bcrypt-SHA256SUMS pynacl-SHA256SUMS", workflow)
+                self.assertIn("bash tools/stage_android_ssh_pure_wheels.sh android/apk/app/wheelhouse", workflow)
+        gradle = GRADLE.read_text(encoding="utf-8")
+        for spec in ("bcrypt==5.1.0", "PyNaCl==1.6.2", "paramiko==5.1.0", "invoke==3.0.3"):
+            self.assertIn(f"install '{spec}'", gradle)
 
     def test_optional_hand_install_carries_its_license_without_storage_permissions(self):
         gradle = GRADLE.read_text(encoding="utf-8")

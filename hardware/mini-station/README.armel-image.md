@@ -18,7 +18,8 @@ Dieses Abbild ist für den ursprünglichen Zero, Zero W und Zero WH
 - Der reine Build-Container läuft nach der Paketinstallation standardmäßig
   unprivilegiert. Vor dem Export prüft CI ohne Netzwerk, Schreibzugriff
   oder Linux-Capabilities die lesbaren Boot- und Mountdateien, die
-  Python-Laufzeit und eine leere Maschinenidentität. Das Prüfskript wird
+  Python-Laufzeit (reguläre, nichtleere ausführbare Datei; gültige Symlinks
+  erlaubt) und eine leere Maschinenidentität. Das Prüfskript wird
   nicht in das SD-Abbild übernommen; die separate QEMU-Bootprüfung bleibt
   unverändert.
 - Kein vorkonfiguriertes WLAN, kein Standardpasswort und kein freier

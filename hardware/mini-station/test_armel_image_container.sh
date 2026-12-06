@@ -29,6 +29,16 @@ chmod 0644 "$root/boot/firmware/config.txt"
 chmod 0644 "$root/usr/bin/python3"
 reject 'non-executable runtime'
 chmod 0755 "$root/usr/bin/python3"
+mv "$root/usr/bin/python3" "$root/usr/bin/python3.saved"
+mkdir "$root/usr/bin/python3"
+reject 'directory in place of runtime'
+rmdir "$root/usr/bin/python3"
+: >"$root/usr/bin/python3"
+chmod 0755 "$root/usr/bin/python3"
+reject 'empty executable runtime'
+rm "$root/usr/bin/python3"
+ln -s python3.saved "$root/usr/bin/python3"
+probe
 printf 'unexpected identity\n' >"$root/etc/machine-id"
 reject 'nonempty machine identity'
 : >"$root/etc/machine-id"
@@ -39,4 +49,4 @@ chmod 000 "$root/etc/machine-id"
 reject 'unreadable machine identity'
 chmod 0644 "$root/etc/machine-id"
 probe
-printf 'armel_container_probe_fixtures=pass (2 positive, 7 negative)\n'
+printf 'armel_container_probe_fixtures=pass (3 positive, 9 negative)\n'

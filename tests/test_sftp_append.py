@@ -24,7 +24,7 @@ class SftpAppendTests(unittest.TestCase):
         self.assertEqual(b'o', handle.read(0, 1))
         self.assertEqual(_fixture.paramiko.SFTP_OK, handle.write(0, b'xy'))
         self.assertEqual(_fixture.paramiko.SFTP_OK, handle.write(1, b'z'))
-        self.assertEqual(_fixture.paramiko.SFTP_OK, handle.close())
+        self.assertEqual(_fixture.paramiko.SFTP_OK, handle.commit())
         self.assertEqual(b'onexyz', (self.root / 'shared/notes.txt').read_bytes())
 
     def test_append_ignores_huge_offset_and_checks_actual_end(self):
@@ -37,26 +37,26 @@ class SftpAppendTests(unittest.TestCase):
             guarded.seek.side_effect = bounded_seek
             self.assertEqual(_fixture.paramiko.SFTP_OK, handle.write(2**40, b'x'))
         self.assertEqual(b'onex', handle.buffer.getvalue())
-        self.assertEqual(_fixture.paramiko.SFTP_OK, handle.close())
+        self.assertEqual(_fixture.paramiko.SFTP_OK, handle.commit())
         self.assertEqual(b'onex', (self.root / 'shared/notes.txt').read_bytes())
 
     def test_append_cannot_overwrite_to_bypass_cumulative_limit(self):
         handle = self.handle(limit=5)
         self.assertEqual(_fixture.paramiko.SFTP_OK, handle.write(0, b'xy'))
         self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.write(0, b'z'))
-        self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.close())
+        self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.commit())
         self.assertEqual(b'one', (self.root / 'shared/notes.txt').read_bytes())
 
     def test_non_append_keeps_positional_write_semantics(self):
         handle = self.handle(flags=os.O_WRONLY)
         self.assertEqual(_fixture.paramiko.SFTP_OK, handle.write(1, b'x'))
-        self.assertEqual(_fixture.paramiko.SFTP_OK, handle.close())
+        self.assertEqual(_fixture.paramiko.SFTP_OK, handle.commit())
         self.assertEqual(b'oxe', (self.root / 'shared/notes.txt').read_bytes())
 
     def test_truncate_then_append_starts_from_empty_buffer(self):
         handle = self.handle(flags=os.O_WRONLY | os.O_TRUNC | os.O_APPEND)
         self.assertEqual(_fixture.paramiko.SFTP_OK, handle.write(7, b'new'))
-        self.assertEqual(_fixture.paramiko.SFTP_OK, handle.close())
+        self.assertEqual(_fixture.paramiko.SFTP_OK, handle.commit())
         self.assertEqual(b'new', (self.root / 'shared/notes.txt').read_bytes())
 
     def test_real_transport_append_after_seek_preserves_existing_bytes(self):

@@ -8,6 +8,6 @@ root=${root%/}
 for name in etc/fstab boot/firmware/config.txt boot/firmware/cmdline.txt; do
     [ -f "$root/$name" ] && [ -r "$root/$name" ] && [ -s "$root/$name" ] || exit 1
 done
-[ -x "$root/usr/bin/python3" ]
+[ -f "$root/usr/bin/python3" ] && [ -s "$root/usr/bin/python3" ] && [ -x "$root/usr/bin/python3" ] || exit 1
 [ -f "$root/etc/machine-id" ] && [ -r "$root/etc/machine-id" ] || exit 1
 [ ! -s "$root/etc/machine-id" ]
