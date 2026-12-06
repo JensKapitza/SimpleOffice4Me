@@ -209,6 +209,10 @@ def analyze_photo(
     }
 
 
+class CapturePhotoTooLarge(ValueError):
+    """The original exceeds the inventory photo limit."""
+
+
 def store_upload(
     upload: Any,
     client_request_id: str,
@@ -231,8 +235,10 @@ def store_upload(
         raw = upload.stream.read(MAX_PHOTO_BYTES + 1)
     except OSError as exc:
         raise ValueError("Foto konnte nicht gelesen werden.") from exc
-    if not raw or len(raw) > MAX_PHOTO_BYTES:
-        raise ValueError("Foto fehlt oder überschreitet 12 MiB.")
+    if not raw:
+        raise ValueError("Foto fehlt.")
+    if len(raw) > MAX_PHOTO_BYTES:
+        raise CapturePhotoTooLarge(f"Foto überschreitet {MAX_PHOTO_BYTES // (1024 * 1024)} MiB.")
     extension = _image_extension(raw)
     if intake is not None:
         from io import BytesIO

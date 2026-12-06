@@ -106,6 +106,19 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             self.assertIn(f"grep -F 'assets/simpleoffice/{path}' /tmp/apk-files.txt", workflow)
             self.assertTrue(Path(path).is_file())
 
+    def test_native_camera_routing_changes_run_android_capture_acceptance(self):
+        workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
+        photo_gate = workflow.split('photo_capture_changed="$(git diff', 1)[1].split(')"', 1)[0]
+        for path in (
+            "android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java",
+            "android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidPhotoCapture.java",
+            "android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidPhotoCaptureTest.java",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(path, photo_gate)
+        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE", workflow)
+        self.assertIn("tools/android_photo_capture_acceptance.py", workflow)
+
     def test_apk_job_downloads_and_hash_verifies_all_native_python_wheels(self):
         for workflow_name in ("android-apk-build.yml", "ubuntu-26-compat.yml"):
             text = (Path(".github/workflows") / workflow_name).read_text(encoding="utf-8")
@@ -141,6 +154,7 @@ case "$*" in
   'shell am instrument -w -r -e disposable yes '*)
     printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_provider=$TEST_RESULT" \
       "INSTRUMENTATION_RESULT: simpleoffice_calendar_provider=$TEST_CALENDAR" \
+      "INSTRUMENTATION_RESULT: simpleoffice_photo_provider=$TEST_PHOTO" \
       'INSTRUMENTATION_RESULT: stream=' 'SIMPLEOFFICE_CONTACTS_PROVIDER_PASS'
     if [[ "${TEST_CONTACT_IMPORT:-pass}" != missing ]]; then
       printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_import_provider=${TEST_CONTACT_IMPORT:-pass}"
@@ -161,6 +175,7 @@ case "$*" in
       printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=$TEST_BIRTHDAY"
     fi
     printf '%s\n' "INSTRUMENTATION_CODE: $TEST_CODE" ;;
+  'logcat -d -t 300 '*) printf '%s\n' 'CalendarProvider2: SQLiteConstraintException: private fixture value' ;;
   'shell am instrument'*) printf 'SIMPLEOFFICE_CONTACTS_PROVIDER_PASS\n' ;;
   *) exit 10 ;;
 esac
@@ -176,41 +191,35 @@ esac
                 str(apk), str(test_apk), "emulator-5560",
             ]
             env = {**os.environ, "PATH": str(bin_dir), "ANDROID_HOME": str(sdk), "TEST_CALLS": str(calls)}
-            for code, verdict, calendar, bulk, birthday, calendar_import, protocol, contact_import, local_contacts, abi, expected in (
-                (0, "pass", "pass", "pass", "pass", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "no-result", "pass", "pass", "pass", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "no-result", "pass", "pass", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "missing", "pass", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "fail", "pass", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "missing", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "fail", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "missing", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "fail", "pass", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "pass", "missing", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "pass", "fail", "pass", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "pass", "pass", "missing", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "pass", "pass", "fail", "pass", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "pass", "pass", "pass", "missing", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "pass", "pass", "pass", "fail", "x86_64,arm64-v8a", 1),
-                (-1, "pass", "pass", "pass", "pass", "pass", "pass", "pass", "pass", "x86_64,arm64-v8a", 0),
-                (-1, "pass", "pass", "pass", "pass", "pass", "pass", "pass", "pass", "x86_64", 2),
-            ):
-                with self.subTest(code=code, verdict=verdict, calendar=calendar, bulk=bulk,
-                                  birthday=birthday, calendar_import=calendar_import, protocol=protocol,
-                                  contact_import=contact_import, local_contacts=local_contacts, abi=abi):
+            cases = [
+                ({"TEST_CODE": "0"}, 1),
+                ({"TEST_ABI": "x86_64"}, 2),
+                ({}, 0),
+            ]
+            for marker in ("TEST_RESULT", "TEST_CALENDAR", "TEST_BULK", "TEST_BIRTHDAY", "TEST_PHOTO",
+                           "TEST_CALENDAR_IMPORT", "TEST_CALENDAR_PROTOCOL", "TEST_CONTACT_IMPORT",
+                           "TEST_LOCAL_CONTACTS"):
+                cases.extend([({marker: "missing"}, 1), ({marker: "fail"}, 1)])
+            defaults = {
+                "TEST_CODE": "-1", "TEST_ABI": "x86_64,arm64-v8a", "TEST_RESULT": "pass",
+                "TEST_CALENDAR": "pass", "TEST_BULK": "pass", "TEST_BIRTHDAY": "pass", "TEST_PHOTO": "pass",
+                "TEST_CALENDAR_IMPORT": "pass", "TEST_CALENDAR_PROTOCOL": "pass",
+                "TEST_CONTACT_IMPORT": "pass", "TEST_LOCAL_CONTACTS": "pass",
+            }
+            for overrides, expected in cases:
+                with self.subTest(overrides=overrides):
                     calls.unlink(missing_ok=True)
                     result = subprocess.run(
-                        command, env={**env, "TEST_CODE": str(code), "TEST_ABI": abi,
-                             "TEST_RESULT": verdict, "TEST_CALENDAR": calendar, "TEST_BULK": bulk,
-                             "TEST_BIRTHDAY": birthday, "TEST_CALENDAR_IMPORT": calendar_import,
-                             "TEST_CALENDAR_PROTOCOL": protocol, "TEST_CONTACT_IMPORT": contact_import,
-                             "TEST_LOCAL_CONTACTS": local_contacts},
+                        command, env={**env, **defaults, **overrides},
                         capture_output=True, text=True, timeout=15, check=False,
                     )
-                    self.assertEqual(
-                        expected, result.returncode,
-                        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
-                    )
+                    self.assertEqual(expected, result.returncode, result.stderr)
+                    if expected == 1:
+                        self.assertIn("Missing Android acceptance result", result.stderr)
+                        self.assertIn("SQLiteConstraintException", result.stderr)
+                        self.assertNotIn("private fixture value", result.stderr)
+                    else:
+                        self.assertNotIn("SQLiteConstraintException", result.stderr)
                     if expected == 2:
                         self.assertFalse(calls.exists(), "Unsupported ABI must not install anything")
                     else:

@@ -78,16 +78,22 @@ adb_for_test install -t "$test_apk"
 result="$(adb_for_test shell am instrument -w -r -e disposable yes \
   de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance | tr -d '\r')"
 printf '%s\n' "$result"
-if ! grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"; then
-  # The AVD is asserted fresh; only provider diagnostics, never the whole device log.
-  adb_for_test logcat -d -t 350 -s CalendarProvider2:E CalendarDatabaseHelper:E SQLiteLog:E || true
-fi
-grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_provider=pass' <<<"$result"
-grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=pass' <<<"$result"
-grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=pass' <<<"$result"
-grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_import_provider=pass' <<<"$result"
-grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_local_additions=pass' <<<"$result"
-grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_calendar_provider=pass' <<<"$result"
-grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_calendar_import_provider=pass' <<<"$result"
-grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_calendar_import_protocol=pass' <<<"$result"
-grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"
+require_acceptance() {
+  local required=$1
+  if grep -Fxq "$required" <<<"$result"; then return 0; fi
+  printf 'Missing Android acceptance result: %s\n' "$required" >&2
+  # Only stable provider/SQLite error tokens, never log lines or provider arguments.
+  adb_for_test logcat -d -t 300 -v brief 'SQLiteLog:E' 'SQLiteDatabase:E' 'CalendarProvider2:E' '*:S' |
+    grep -Eo 'SQLite[A-Za-z]*Exception|SQLITE_[A-Z0-9_]+' >&2 || true
+  return 1
+}
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_bulk_resume=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_photo_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_import_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_local_additions=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_import_provider=pass'
+require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_import_protocol=pass'
+require_acceptance 'INSTRUMENTATION_CODE: -1'
