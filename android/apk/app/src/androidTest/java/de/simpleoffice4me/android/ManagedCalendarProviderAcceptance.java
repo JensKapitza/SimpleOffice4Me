@@ -27,7 +27,6 @@ final class ManagedCalendarProviderAcceptance {
     private static final String ZONE = "Europe/Berlin";
     private static final String SERIES = "provider-test-series";
     private static final String BIRTHDAYS = "provider-test-birthdays";
-    private static final long LOCAL_FIXTURE_ID = 40L;
     private static final String LOCAL_NAME = "Unrelated local calendar";
     private static final String LOCAL_TITLE = "Unrelated local event";
     private record Occurrence(long begin, long eventId, String title) {}
@@ -225,15 +224,33 @@ final class ManagedCalendarProviderAcceptance {
         }
     }
 
-    private static void awaitLocalCalendarFixture(ContentResolver resolver, long calendarId) {
-        // Synchronization starts only after the Android provider exposes our
-        // independent fixture. Never retry insert or relax post-sync checks.
-        long deadline = SystemClock.elapsedRealtime() + FIXTURE_VISIBLE_TIMEOUT_MS;
-        while (!localCalendarVisible(resolver, calendarId, "while creating fixture")) {
-            require(SystemClock.elapsedRealtime() < deadline,
-                    "Unrelated local calendar never became visible before sync");
-            SystemClock.sleep(200);
+    private static long readLocalCalendarFixtureId(ContentResolver resolver) {
+        try (Cursor rows = resolver.query(Calendars.CONTENT_URI,
+                new String[]{Calendars._ID, Calendars.VISIBLE, Calendars.SYNC_EVENTS},
+                Calendars.ACCOUNT_NAME + "=? AND " + Calendars.ACCOUNT_TYPE + "=? AND " + Calendars.NAME + "=?",
+                new String[]{LOCAL_NAME, CalendarContract.ACCOUNT_TYPE_LOCAL, LOCAL_NAME}, null)) {
+            require(rows != null, "Independent LOCAL fixture query failed");
+            if (!rows.moveToFirst()) return 0;
+            long id = rows.getLong(0);
+            boolean usable = rows.getInt(1) == 1 && rows.getInt(2) == 1;
+            require(id > 0 && !rows.moveToNext(), "Invalid or duplicate independent LOCAL calendar");
+            return usable ? id : 0;
         }
+    }
+
+    private static long awaitLocalCalendarFixture(ContentResolver resolver, long returnedId) {
+        // The returned URI can report zero; use the actual unique provider row,
+        // never a guessed ID, missing-row fallback, or a repeated insert.
+        long deadline = SystemClock.elapsedRealtime() + FIXTURE_VISIBLE_TIMEOUT_MS;
+        do {
+            long id = readLocalCalendarFixtureId(resolver);
+            if (id > 0) {
+                require(returnedId == 0 || returnedId == id, "LOCAL calendar insert did not match persisted identity");
+                return id;
+            }
+            SystemClock.sleep(200);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Calendar: Independent LOCAL calendar was not persisted and visible before sync");
     }
 
     private static void verifyLocalFixture(ContentResolver resolver, LocalFixture fixture, String phase) {
@@ -269,7 +286,6 @@ final class ManagedCalendarProviderAcceptance {
 
     private static LocalFixture createUnrelatedEvent(ContentResolver resolver) {
         ContentValues calendar = new ContentValues();
-        calendar.put(Calendars._ID, LOCAL_FIXTURE_ID);
         calendar.put(Calendars.ACCOUNT_NAME, LOCAL_NAME);
         calendar.put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL);
         calendar.put(Calendars.NAME, LOCAL_NAME);
@@ -282,32 +298,12 @@ final class ManagedCalendarProviderAcceptance {
         calendar.put(Calendars.VISIBLE, 1);
         // The CalendarProvider expands only calendars with SYNC_EVENTS enabled.
         // Set this at creation: no follow-up calendar UPDATE or remote account is needed.
-        // A reserved row ID plus readback avoids relying on the insert URI alone.
         calendar.put(Calendars.SYNC_EVENTS, 1);
         Uri calendarUri = resolver.insert(localFixtureScope(Calendars.CONTENT_URI), calendar);
         require(calendarUri != null, "Android refused to insert the independent LOCAL test calendar");
         long returnedId = ContentUris.parseId(calendarUri);
-        require(returnedId == 0 || returnedId == LOCAL_FIXTURE_ID,
-                "Android returned an unexpected LOCAL fixture calendar ID: " + returnedId);
-        long calendarId = LOCAL_FIXTURE_ID;
-        awaitLocalCalendarFixture(resolver, calendarId);
-        try (Cursor readback = resolver.query(ContentUris.withAppendedId(Calendars.CONTENT_URI, calendarId),
-                new String[]{Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.SYNC_EVENTS},
-                null, null, null)) {
-            require(readback != null && readback.moveToFirst() && LOCAL_NAME.equals(readback.getString(0))
-                            && CalendarContract.ACCOUNT_TYPE_LOCAL.equals(readback.getString(1))
-                            && readback.getInt(2) == 1 && !readback.moveToNext(),
-                    "Android did not persist occurrence expansion on the independent LOCAL calendar");
-        }
-
-        try (Cursor readback = resolver.query(ContentUris.withAppendedId(Calendars.CONTENT_URI, calendarId),
-                new String[]{Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.SYNC_EVENTS},
-                null, null, null)) {
-            require(readback != null && readback.moveToFirst() && LOCAL_NAME.equals(readback.getString(0))
-                            && CalendarContract.ACCOUNT_TYPE_LOCAL.equals(readback.getString(1))
-                            && readback.getInt(2) == 1 && !readback.moveToNext(),
-                    "Android did not persist occurrence expansion on the independent LOCAL calendar");
-        }
+        require(returnedId >= 0, "Android returned an invalid LOCAL calendar URI");
+        long calendarId = awaitLocalCalendarFixture(resolver, returnedId);
 
         ContentValues event = new ContentValues();
         event.put(Events.CALENDAR_ID, calendarId);

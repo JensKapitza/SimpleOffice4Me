@@ -102,6 +102,13 @@ if [[ "$sftp_acceptance" == 1 ]]; then
   instrumentation_timeout=240
   adb_for_test shell input keyevent KEYCODE_WAKEUP
   adb_for_test shell wm dismiss-keyguard
+else
+  if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP:-}" == true ]]; then
+    extra+=(-e audio_rtp yes)
+  fi
+  if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED:-}" == true ]]; then
+    extra+=(-e audio_protected yes)
+  fi
 fi
 instrumentation_status=0
 result="$(timeout "$instrumentation_timeout" "$adb_bin" -s "$serial" shell am instrument -w -r -e disposable yes "${extra[@]}" \
@@ -145,3 +152,9 @@ require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_contacts_birthday_clear
 require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_calendar_provider=pass'
 require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_photo_provider=pass'
 require_acceptance 'INSTRUMENTATION_CODE: -1'
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP:-}" == true ]]; then
+  require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_audio_rtp_restart=pass'
+fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED:-}" == true ]]; then
+  require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_audio_protected_policy_pcm=pass'
+fi
