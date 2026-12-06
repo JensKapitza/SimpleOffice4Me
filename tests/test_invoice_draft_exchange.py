@@ -61,6 +61,10 @@ class InvoiceDraftExchangeTests(PublicHttpTestCase):
 
     def test_roundtrip_recomputes_tax_and_builds_pdf_and_embedded_invoice_xml(self):
         original_file = self.path.read_bytes()
+        detail = self.client.get(self.base)
+        self.assertEqual(200, detail.status_code)
+        self.assertIn(b'invoice-exchange-file', detail.data)
+        self.assertIn((self.base + "/draft-exchange.json").encode(), detail.data)
         response = self.download()
         self.assertEqual(200, response.status_code)
         self.assertEqual("private, no-store", response.headers["Cache-Control"])
