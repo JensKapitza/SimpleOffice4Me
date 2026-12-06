@@ -727,3 +727,15 @@ class PrivateDisplayTest(unittest.TestCase):
                 self.assertEqual(0, process.returncode, errors.decode())
                 self.assertIn(b"Etagenbild nicht freigeschaltet", errors)
                 self.assertNotIn(key.read_bytes(), errors)
+
+
+class DisplayScriptTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js required for display script regression")
+    def test_display_rejects_stale_frames(self):
+        from tools.intercom_display import _SCRIPT
+
+        result = subprocess.run(
+            ["node", str(ROOT / "tests" / "test_intercom_display_script.cjs")],
+            input=_SCRIPT, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)

@@ -18,8 +18,10 @@ _PAGE = """<!doctype html><html lang="de"><head><meta charset="utf-8">
 _STYLE = "body{font-family:system-ui;margin:1.5rem}img{width:min(100%,52rem);height:auto}"
 _SCRIPT = """const photo = document.getElementById("frame");
 const statusLine = document.getElementById("status");
-let current = null, timer = null;
+let current = null, timer = null, generation = 0, suspended = false;
 function clearPhoto(message) {
+  clearTimeout(timer);
+  timer = null;
   photo.hidden = true;
   photo.removeAttribute("src");
   if (current) URL.revokeObjectURL(current);
@@ -28,16 +30,22 @@ function clearPhoto(message) {
 }
 async function refresh() {
   const started = performance.now();
+  const requestedGeneration = generation;
   try {
+    if (document.hidden || suspended) return;
     const response = await fetch("/etage/bild", {cache:"no-store", signal:AbortSignal.timeout(900)});
+    if (requestedGeneration !== generation || suspended) return;
     if (response.status !== 200 || document.hidden) {
       clearPhoto("Kein aktives Etagenbild.");
       return;
     }
     const jpeg = await response.blob();
     const millis = Number(response.headers.get("X-Intercom-View-Millis")) - (performance.now() - started);
-    if (!(millis > 0 && millis <= 2000) || document.hidden) return;
-    clearTimeout(timer);
+    if (requestedGeneration !== generation || suspended) return;
+    if (!(millis > 0 && millis <= 2000) || document.hidden) {
+      clearPhoto("Kein aktives Etagenbild.");
+      return;
+    }
     clearPhoto("");
     current = URL.createObjectURL(jpeg);
     photo.src = current;
@@ -49,10 +57,18 @@ async function refresh() {
     setTimeout(refresh, 650);
   }
 }
+function invalidatePhoto() {
+  generation += 1;
+  clearPhoto("Kein aktives Etagenbild.");
+}
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) clearPhoto("Kein aktives Etagenbild.");
+  if (document.hidden) invalidatePhoto();
 });
-window.addEventListener("pagehide", () => clearPhoto("Kein aktives Etagenbild."));
+window.addEventListener("pagehide", () => {
+  suspended = true;
+  invalidatePhoto();
+});
+window.addEventListener("pageshow", () => { suspended = false; });
 refresh();
 """
 
