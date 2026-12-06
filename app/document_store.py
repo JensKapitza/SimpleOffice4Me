@@ -17,10 +17,12 @@ from . import document_store_part_4 as _part_module_4
 from .document_store_part_4 import _DocumentStorePart4
 from . import document_store_part_5 as _part_module_5
 from .document_store_part_5 import _DocumentStorePart5
+from .document_store_ssh_sources import _DocumentStoreSshSources
 from .safe_paths import relative_under
 
 
-class DocumentStore(_DocumentStorePart1, _DocumentStorePart2, _DocumentStorePart3, _DocumentStorePart4, _DocumentStorePart5):
+class DocumentStore(_DocumentStorePart1, _DocumentStorePart2, _DocumentStorePart3, _DocumentStorePart4,
+                    _DocumentStorePart5, _DocumentStoreSshSources):
     """Filesystem store with a validated public document lookup boundary."""
 
     @staticmethod

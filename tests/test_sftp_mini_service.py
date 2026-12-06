@@ -2,9 +2,11 @@ import os
 import json
 import importlib.util
 import tempfile
+import threading
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app import sftp_service
 from tools import sftp_setup
@@ -36,6 +38,35 @@ class SftpMiniServiceTests(unittest.TestCase):
         self.assertEqual("stopped", row["state"])
         self.assertFalse(row["system_service"]["available"])
         self.assertIn("start", row["capabilities"])
+
+    def test_android_address_is_the_live_listener_not_the_saved_config(self):
+        listener = Mock()
+        instance = SimpleNamespace(lock=threading.Lock(), closed=False, socket=listener, host_key=Mock())
+        instance.host_key.asbytes.return_value = b"fixture-host-key"
+        with patch("app.sftp_service.on_android", return_value=True), \
+                patch("tools.sftp_setup.dependency", return_value=object()), \
+                patch("app.android_sftp_server._instance", instance):
+            for address, uri, local in (
+                (("127.0.0.1", 43321), "sftp://127.0.0.1:43321", True),
+                (("192.168.10.11", 43321), "sftp://192.168.10.11:43321", False),
+                (("::1", 43321, 0, 0), "sftp://[::1]:43321", True),
+                (("fd00::1", 43321, 0, 0), "sftp://[fd00::1]:43321", False),
+            ):
+                with self.subTest(address=address):
+                    listener.getsockname.return_value = address
+                    status = sftp_service.status()
+                    self.assertEqual("running", status["state"])
+                    self.assertEqual({"uri": uri, "loopback": local}, status["connection"])
+                    self.assertNotEqual(43321, status["settings"]["port"])
+                    self.assertTrue(status["host_fingerprint"].startswith("SHA256:"))
+            instance.closed = True
+            status = sftp_service.status()
+            self.assertEqual("stopped", status["state"])
+            self.assertIsNone(status["connection"])
+            self.assertEqual("", status["host_fingerprint"])
+            instance.closed = False
+            listener.getsockname.side_effect = OSError("closed while inspecting")
+            self.assertIsNone(sftp_service.status()["connection"])
 
     def test_settings_are_persistent_strict_and_do_not_start_services(self):
         with patch("app.sftp_service._start") as start:

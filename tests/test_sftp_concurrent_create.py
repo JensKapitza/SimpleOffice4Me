@@ -22,8 +22,8 @@ class ConcurrentCreateTests(unittest.TestCase):
                 second = sftp_server._BufferedWriteHandle(self.vfs, 'sftp:editor', path, flags)
                 self.assertEqual(_fixture.paramiko.SFTP_OK, first.write(0, b'first'))
                 self.assertEqual(_fixture.paramiko.SFTP_OK, second.write(0, b'second'))
-                self.assertEqual(_fixture.paramiko.SFTP_OK, first.close())
-                self.assertEqual(_fixture.paramiko.SFTP_FAILURE, second.close())
+                self.assertEqual(_fixture.paramiko.SFTP_OK, first.commit())
+                self.assertEqual(_fixture.paramiko.SFTP_FAILURE, second.commit())
                 self.assertTrue(second.buffer.closed)
                 self.assertEqual(b'first', (self.root / 'shared/new.txt').read_bytes())
                 self.vfs.remove('sftp:editor', path)
@@ -33,7 +33,7 @@ class ConcurrentCreateTests(unittest.TestCase):
             self.vfs, 'sftp:editor', '/shared/new.txt', os.O_WRONLY | os.O_CREAT)
         handle.write(0, b'stale')
         self.vfs.write_bytes('webdav:editor', '/shared/new.txt', b'other writer')
-        self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.close())
+        self.assertEqual(_fixture.paramiko.SFTP_FAILURE, handle.commit())
         self.assertEqual(b'other writer', (self.root / 'shared/new.txt').read_bytes())
 
     def test_create_only_existing_target_never_reaches_storage_replace(self):
