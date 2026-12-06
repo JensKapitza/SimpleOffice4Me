@@ -40,3 +40,13 @@ class PullRequestRuntimeMatrixTests(unittest.TestCase):
                 self.assertIn(module, self.job)
         self.assertIn("python tools/check_project_policy.py .", self.job)
         self.assertIn("python -m compileall -q app tools", self.job)
+
+    def test_onvif_regressions_run_on_both_runtimes(self):
+        step = re.search(
+            r"(?ms)^      - name: Verify offline ONVIF setup export and camera TLS handling\n"
+            r"(.*?)(?=^      - |\Z)", self.job)
+        self.assertIsNotNone(step, "ONVIF regression step is missing")
+        self.assertEqual(step.group(1).split(), [
+            "run:", ">-", "python", "-m", "unittest", "-v",
+            "tests.test_onvif_setup_http", "tests.test_onvif_setup_plan", "tests.test_onvif_media_probe",
+        ])

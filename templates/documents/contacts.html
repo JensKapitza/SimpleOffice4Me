@@ -22,6 +22,14 @@
       <div class="col-12"><button type="submit" class="btn btn-outline-primary w-100">{{ 'Import vCard' if g.language == 'en' else 'vCard importieren' }}</button></div>
     </form>
     <p class="form-text mb-0">{{ 'Existing contact UIDs are updated; every change gets a revision entry.' if g.language == 'en' else 'Vorhandene Kontakt-UIDs werden aktualisiert; alle Änderungen erhalten einen Revisionseintrag.' }}</p>
+    <hr>
+    <h2 class="h6">{{ 'LDIF address-book export (e.g. SOGo)' if g.language == 'en' else 'LDIF-Adressbuchexport (z. B. SOGo)' }}</h2>
+    <form method="post" action="{{ url_for('documents.import_ldif_contacts') }}" enctype="multipart/form-data" class="row g-2">
+      <div class="col-12"><label class="form-label" for="ldif-source-book">{{ 'Source address book (keep the name stable)' if g.language == 'en' else 'Quelladressbuch (Namen bei Wiederholung beibehalten)' }}</label><input class="form-control" id="ldif-source-book" name="source_book" required maxlength="100"></div>
+      <div class="col-12"><label class="form-label" for="contacts-ldif-file">LDIF</label><input required class="form-control" id="contacts-ldif-file" type="file" name="ldif_file" accept=".ldif,.ldi"></div>
+      <div class="col-12 d-flex gap-2 flex-wrap"><button type="submit" class="btn btn-outline-secondary" formaction="{{ url_for('documents.preview_ldif_contacts') }}">{{ 'Check file' if g.language == 'en' else 'Datei prüfen' }}</button><button type="submit" class="btn btn-outline-primary">{{ 'Import LDIF' if g.language == 'en' else 'LDIF importieren' }}</button></div>
+    </form>
+    <p class="form-text">{{ 'Import into your contacts; the source book is a group, not a separate CardDAV collection. Re-imports update matching LDIF identities. Back up the original first.' if g.language == 'en' else 'Import in deine Kontakte; das Quelladressbuch wird als Gruppe, nicht als separate CardDAV-Sammlung abgebildet. Wiederholte Importe aktualisieren passende LDIF-Identitäten. Originaldatei vorher sichern.' }}</p>
   </section>
   <section class="col-lg-4">
     <h2 class="h6">{{ 'Photo / business card' if g.language == 'en' else 'Foto / Visitenkarte' }}</h2>
