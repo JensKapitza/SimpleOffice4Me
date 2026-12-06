@@ -188,3 +188,13 @@ Navigationspfad zum Systembrowser. Ein angefordertes Öffnen bestätigt weder
 Erreichbarkeit noch Peer-Identität. Manuelle Bestätigung und Browser-Ergebnis
 bleiben getrennt. Für den technischen Nachweis den signierten ausgehenden
 Servertest verwenden; die Sicherheitsrichtlinie wird nicht gelockert.
+
+### Gleichzeitige Konfigurationsänderungen
+
+Einzelne Schreib- und Löschoperationen des gemeinsamen App-Konfigurationsspeichers
+werden über die dauerhafte Sperrdatei `app-config.json.lock` serialisiert. Die
+Sperre umfasst Lesen, Zusammenführen und atomaren Dateiaustausch. Damit kann eine
+parallele Änderung einen entfernten Token nicht aus einem veralteten Snapshot
+wiederherstellen. Die Sperrdatei enthält keine Zugangsdaten und darf im laufenden
+Betrieb nicht gelöscht werden. Mehrere getrennte Speicheraufrufe einer Aktion
+bilden dadurch noch keine gemeinsame Transaktion.

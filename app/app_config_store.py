@@ -6,7 +6,8 @@ environment variables: ``get``/``put`` for plain values per section,
 :mod:`app.security_controls`, purpose ``appconfig-<section>-<key>``).
 
 Location: ``%APPDATA%\\SimpleOffice`` on Windows, ``$XDG_CONFIG_HOME``
-or ``~/.config/simpleoffice`` elsewhere. Writes are atomic; a missing
+or ``~/.config/simpleoffice`` elsewhere. Read-modify-write operations
+are serialized via a persistent sidecar lock and writes are atomic; a missing
 file reads as ``{}`` and a corrupt file raises ``ValueError`` (callers
 decide fail-open vs fail-closed). ``settings_path`` is patchable in
 tests. Callers audit writes themselves.
@@ -22,6 +23,7 @@ from cryptography.exceptions import InvalidTag
 
 from simpleoffice_mini_core import _atomic_write
 
+from .file_lock import exclusive_file_lock
 from .security_controls import protect_value, unprotect_value
 
 MAX_CONFIG_BYTES = 262144
@@ -35,6 +37,12 @@ def settings_path() -> Path:
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
     base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
     return base / "simpleoffice" / CONFIG_FILENAME
+
+
+def _write_lock_path() -> Path:
+    # Lock a stable sidecar, not the config inode replaced by _atomic_write.
+    path = settings_path()
+    return path.with_name(path.name + ".lock")
 
 
 def _load() -> dict[str, Any]:
@@ -92,13 +100,14 @@ def put(section_name: str, values: Mapping[str, Any]) -> dict[str, Any]:
     # A damaged or unreadable existing file must not be replaced by a
     # one-section store: that would silently delete every other setting
     # and encrypted credential. Missing files already return {} in _load.
-    data = _load()
-    existing = data.get(section_name, {})
-    if not isinstance(existing, dict):
-        raise ValueError("App-Konfiguration ist beschädigt.")
-    data[section_name] = {**existing, **candidate}
-    _dump(data)
-    return dict(data[section_name])
+    with exclusive_file_lock(_write_lock_path()):
+        data = _load()
+        existing = data.get(section_name, {})
+        if not isinstance(existing, dict):
+            raise ValueError("App-Konfiguration ist beschädigt.")
+        data[section_name] = {**existing, **candidate}
+        _dump(data)
+        return dict(data[section_name])
 
 
 def put_secret(section_name: str, key: str, value: str) -> None:
@@ -132,13 +141,14 @@ def secret_configured(section_name: str, key: str) -> bool:
 
 def discard_secret(section_name: str, key: str) -> bool:
     """Remove a stored secret; True when one existed. put() merges, so deletion needs a full rewrite."""
-    try:
-        data = _load()
-    except (OSError, ValueError):
-        return False
-    values = data.get(section_name)
-    if not isinstance(values, dict) or values.pop(key + "_enc", None) is None:
-        return False
-    data[section_name] = values
-    _dump(data)
-    return True
+    with exclusive_file_lock(_write_lock_path()):
+        try:
+            data = _load()
+        except (OSError, ValueError):
+            return False
+        values = data.get(section_name)
+        if not isinstance(values, dict) or values.pop(key + "_enc", None) is None:
+            return False
+        data[section_name] = values
+        _dump(data)
+        return True
