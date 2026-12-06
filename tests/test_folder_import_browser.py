@@ -74,7 +74,7 @@ class FolderImportBrowserTests(unittest.TestCase):
               paths.forEach((path, index) => {
                 const name = path.split('/').pop();
                 const file = new File(['payload-' + index], name, {
-                  type: 'text/plain', lastModified: 1234567890
+                  type: 'text/plain', lastModified: 1234567890 + index
                 });
                 Object.defineProperty(file, 'webkitRelativePath', {configurable: true, value: path});
                 transfer.items.add(file);
@@ -346,6 +346,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                       sourceBytes: new TextEncoder().encode(sourceManifest).length,
                       paths: pathManifest ? JSON.parse(pathManifest) : [],
                       sourceIds: sourceManifest ? JSON.parse(sourceManifest) : [],
+                      sourceModified: JSON.parse(form.get('source_modified_ms') || '[]'),
                     });
                     if (window.cancelAfterFirstBatch) {
                       window.cancelAfterFirstBatch = false;
@@ -377,6 +378,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                       sourceBytes: new TextEncoder().encode(sourceManifest).length,
                       paths: pathManifest ? JSON.parse(pathManifest) : [],
                       sourceIds: sourceManifest ? JSON.parse(sourceManifest) : [],
+                      sourceModified: JSON.parse(form.get('source_modified_ms') || '[]'),
                     });
                     return new Response(JSON.stringify({ok: true, stored: files.length}), {
                       status: 200, headers: {'Content-Type': 'application/json'},
@@ -391,6 +393,11 @@ class FolderImportBrowserTests(unittest.TestCase):
                 self.assertEqual(1001, sum(batch["count"] for batch in large_import))
                 self.assertTrue(all(batch["count"] <= 100 for batch in large_import))
                 self.assertEqual({import_id}, {batch["importId"] for batch in large_import})
+                for batch in large_import:
+                    self.assertEqual(
+                        [1234567890 + int(Path(path).stem.rsplit("-", 1)[1]) for path in batch["paths"]],
+                        batch["sourceModified"],
+                    )
 
                 page.evaluate("window.uploadBatches = []")
                 deep = "root/" + "/".join(["d" * 120] * 16) + "/"
@@ -424,6 +431,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                 self.assertEqual(1001, sum(batch["count"] for batch in file_import))
                 self.assertTrue(all(batch["count"] <= 100 for batch in file_import))
                 self.assertTrue(all(batch["folderImport"] == "0" for batch in file_import))
+                self.assertTrue(all(not batch["sourceModified"] for batch in file_import))
             finally:
                 context.close()
                 browser.close()
