@@ -1,0 +1,17 @@
+{% if google_enabled %}
+<a class="btn btn-google w-100 mb-3" href="{{ url_for('auth.google_login') }}">
+  <i class="fa-brands fa-google me-2" aria-hidden="true"></i>{{ google_button_label }}
+</a>
+{% else %}
+<div class="dropdown w-100 mb-3">
+  <button type="button" class="btn btn-google dropdown-toggle w-100" data-bs-toggle="dropdown"
+          aria-expanded="false" aria-haspopup="true"
+          title="{{ tr('auth.login.google_setup_tooltip') }}">
+    <i class="fa-brands fa-google me-2" aria-hidden="true"></i>{{ google_button_label }}
+  </button>
+  <div class="dropdown-menu w-100 p-3 text-wrap">
+    <h2 class="h6">{{ tr('auth.login.google_setup_heading') }}</h2>
+    <p class="small mb-0">{{ tr('auth.login.google_setup_detail') }}</p>
+  </div>
+</div>
+{% endif %}
