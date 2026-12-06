@@ -9,7 +9,10 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, url_for
 
+from cryptography.exceptions import InvalidTag
+
 from .access_control import is_admin
+from .app_config_store import SecretDecryptionError
 from .auth import login_required
 from .chat_policy import ACTION_LABELS, chat_policy_state, merge_chat_policy
 from .document_origin import document_origin_tags, persist_origin_tags
@@ -195,8 +198,15 @@ def _redirect_document_action(document_id: str):
 
 def _peer_failure_message(exc: Exception) -> str:
     """Turn common peer setup failures into a safe, actionable message."""
+    if isinstance(exc, SecretDecryptionError):
+        return diagnostic_readout({"category": "local_server_token_unreadable"}, direction="outbound", language=g.language)[1]
+    if isinstance(exc, InvalidTag):
+        return diagnostic_readout({"category": "local_peer_token_unreadable"}, direction="outbound", language=g.language)[1]
     if getattr(exc, "code", None) == 401:
         return translate(g.language, "fed.auth.rejected")
+    if getattr(exc, "code", None) in (500, 503):
+        return diagnostic_readout({"category": "http", "detail": {"stages": {"http": "503"}}},
+                                  direction="outbound", language=g.language)[1] + f" (HTTP {exc.code})"
     return str(exc)[:200]
 
 

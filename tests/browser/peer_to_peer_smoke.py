@@ -492,6 +492,32 @@ def run_peer_to_peer(
             wait_until="domcontentloaded",
         )
         peer_b_row = page_a.locator("tr").filter(has_text="peer-b").first
+        desktop_viewport = page_a.viewport_size
+        try:
+            for width in (320, 390):
+                page_a.set_viewport_size({"width": width, "height": 844})
+                if not peer_b_row.evaluate("""row => {
+                    const list = row.closest('.federation-peer-list');
+                    const bounds = list.getBoundingClientRect();
+                    const cells = [...row.cells].map(cell => cell.getBoundingClientRect());
+                    return list.scrollWidth <= list.clientWidth + 1 &&
+                        cells.every((cell, i) => !i || cell.top >= cells[i - 1].bottom - 1) &&
+                        [...row.querySelectorAll('button, a')].filter(e => e.getClientRects().length)
+                            .every(e => {
+                                const rect = e.getBoundingClientRect();
+                                return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+                            });
+                }"""):
+                    raise RuntimeError(f"Peer controls overflow the mobile list at {width}px")
+                priority = peer_b_row.get_by_role("spinbutton", name=re.compile(r"^Server-Priorität"))
+                label = peer_b_row.locator("label").filter(has_text="Server-Priorität")
+                if not priority.is_visible() or not label.is_visible():
+                    raise RuntimeError(f"Peer priority is not visibly labelled at {width}px")
+                if label.get_attribute("for") != priority.get_attribute("id"):
+                    raise RuntimeError("The priority label does not identify this peer's input.")
+        finally:
+            if desktop_viewport:
+                page_a.set_viewport_size(desktop_viewport)
         peer_b_row.get_by_role(
             "button", name="Verbindung testen", exact=True
         ).click()

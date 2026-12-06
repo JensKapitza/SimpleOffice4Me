@@ -9,6 +9,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 
 from .access_control import audit, is_admin
 from .auth import login_required
+from .optional_local_setup import bundled_android_runtime
 from .mini_services import (
     DEFAULT_CONFIG,
     clear_dns_log,
@@ -100,12 +101,17 @@ def index():
         config=config,
         status=read_status(default_config_path()),
         desktop_proxy_status=_lan_proxy_status(current_app.config["DOCUMENT_ROOT"]),
+        android_runtime=bundled_android_runtime(),
     )
 
 
 @bp.get("/network")
 @admin_required
 def network():
+    if bundled_android_runtime():
+        flash("DHCP und andere Netzwerkdienste stellst du auf dem jeweiligen PC oder Pi ein. "
+              "Die Android-APK startet keinen DHCP-Server.")
+        return redirect(url_for("mini_services_admin.index"))
     return render_template("admin/mini_services.html", **_network_context())
 
 
