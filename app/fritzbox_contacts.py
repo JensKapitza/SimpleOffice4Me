@@ -17,6 +17,7 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -586,6 +587,7 @@ class FritzBoxStore:
 
     def save_config(
         self, actor: str, data: dict[str, Any], password: str, remember: bool, *, replace_target: bool = False,
+        validate: Callable[[dict[str, Any], bool], None] | None = None,
     ) -> dict[str, Any]:
         url = _safe_base_url(str(data.get("url", "")))
         username = str(data.get("username", "")).strip()[:128]
@@ -629,11 +631,24 @@ class FritzBoxStore:
                 "mappings": {} if changed else dict(previous.get("mappings", {})),
                 "updated_at": utc_now(),
             }
-            payload["connections"] = [x for x in payload.get("connections", []) if x.get("owner") != actor] + [row]
-            atomic_json_write(self.path, payload)
+            if validate is None:
+                self._write_connection(payload, actor, row)
+        if validate is not None:
+            # Do not keep a storage lock held during an external read.
+            validate(self._credentials_for_row(row, password), changed or not previous or bool(password))
+            with exclusive_file_lock(self.path.with_suffix(".lock")):
+                payload = self._read()
+                current = next((item for item in payload.get("connections", []) if item.get("owner") == actor), {})
+                if current != previous:
+                    raise ValueError("FRITZ!Box-Verbindung wurde geändert; bitte neu laden")
+                self._write_connection(payload, actor, row)
         config = self._public_config(row)
         self.history.record("fritzbox_contact_connection_updated", actor, "fritzbox", row["id"], config)
         return config
+
+    def _write_connection(self, payload: dict[str, Any], actor: str, row: dict[str, Any]) -> None:
+        payload["connections"] = [item for item in payload.get("connections", []) if item.get("owner") != actor] + [row]
+        atomic_json_write(self.path, payload)
 
     @staticmethod
     def _require_connection(row: dict[str, Any], expected_id: str | None) -> None:
@@ -645,6 +660,9 @@ class FritzBoxStore:
         if not row:
             raise ValueError("FRITZ!Box-Verbindung ist noch nicht eingerichtet")
         self._require_connection(row, expected_id)
+        return self._credentials_for_row(row, password)
+
+    def _credentials_for_row(self, row: dict[str, Any], password: str) -> dict[str, Any]:
         plain = password
         if not plain and row.get("password"):
             try:
@@ -729,18 +747,23 @@ def discover():
     remember = request.form.get("remember") == "1"
     try:
         store = _store()
+        status: dict[str, Any] = {}
+        books: list[dict[str, Any]] = []
+
+        def validate(credentials: dict[str, Any], require_phonebooks: bool) -> None:
+            client = _client(credentials)
+            status.update(client.status())
+            try:
+                books.extend(client.phonebooks())
+            except FritzBoxError as exc:
+                if require_phonebooks:
+                    raise
+                status.setdefault("errors", []).append(f"Telefonbuch: {exc}")
+
         config = store.save_config(actor, {
             "url": request.form.get("url", ""), "username": request.form.get("username", ""),
             "verify_tls": True, "phonebook_id": request.form.get("phonebook_id", ""),
-        }, password, remember, replace_target=request.form.get("replace_target") == "1")
-        credentials = store.credentials(actor, password, expected_id=config["connection_id"])
-        client = _client(credentials)
-        status = client.status()
-        try:
-            books = client.phonebooks()
-        except FritzBoxError as exc:
-            books = []
-            status.setdefault("errors", []).append(f"Telefonbuch: {exc}")
+        }, password, remember, replace_target=request.form.get("replace_target") == "1", validate=validate)
         contacts = _contacts()
         flash(f"FRITZ!Box erreichbar: {len(books)} Telefonbuch/Telefonbücher gefunden.")
         return render_template(

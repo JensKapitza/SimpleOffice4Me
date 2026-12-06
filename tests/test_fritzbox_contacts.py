@@ -306,6 +306,72 @@ class FritzBoxContactTests(unittest.TestCase):
                 store.select_phonebook("alice", 2, expected_id=old["connection_id"])
             self.assertEqual(store.path.read_bytes(), before)
 
+    def test_router_replacement_keeps_working_configuration_on_failed_verification(self):
+        flask_app = Flask(__name__)
+        flask_app.secret_key = "synthetic-test-session-key"
+        flask_app.register_blueprint(bp)
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            config = {"url": "https://router.example:10443", "username": "alice", "phonebook_id": 2}
+            old = store.save_config("alice", config, "old-test-password", True)
+            store.save_mapping("alice", 2, "contact-1", 17)
+            before = store.path.read_bytes()
+            new = {**config, "url": "https://router.example:20443"}
+            with flask_app.test_request_context(
+                "/contacts/fritzbox/discover", method="POST",
+                data={**new, "password": "new-test-password", "remember": "1", "replace_target": "1"},
+            ):
+                g.user = {"username": "alice", "is_admin": True, "is_disabled": False}
+                with patch("app.fritzbox_contacts._store", return_value=store), patch(
+                    "app.fritzbox_contacts._client"
+                ) as client:
+                    client.return_value.status.return_value = {"errors": []}
+                    client.return_value.phonebooks.side_effect = FritzBoxError("Telefonbuch nicht erreichbar")
+                    result = discover.__wrapped__()
+                    self.assertEqual(result.status_code, 302)
+                    self.assertIn("Telefonbuch nicht erreichbar", " ".join(get_flashed_messages()))
+                self.assertEqual(store.path.read_bytes(), before)
+                self.assertEqual(store.credentials("alice", expected_id=old["connection_id"])["plain_password"],
+                                 "old-test-password")
+                self.assertEqual(store.mapping("alice", 2, "contact-1"), 17)
+
+    def test_verified_router_replacement_commits_only_after_the_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            config = {"url": "https://router.example:10443", "username": "alice", "phonebook_id": 2}
+            old = store.save_config("alice", config, "old-test-password", True)
+            store.save_mapping("alice", 2, "contact-1", 17)
+            new_url = "https://router.example:20443"
+
+            def verify(credentials, require_phonebooks):
+                self.assertTrue(require_phonebooks)
+                self.assertEqual(credentials["url"], new_url)
+                self.assertEqual(credentials["plain_password"], "new-test-password")
+                self.assertEqual(store.config("alice")["connection_id"], old["connection_id"])
+
+            new = store.save_config("alice", {**config, "url": new_url},
+                                    "new-test-password", True, replace_target=True, validate=verify)
+            self.assertNotEqual(new["connection_id"], old["connection_id"])
+            self.assertIsNone(store.mapping("alice", 2, "contact-1"))
+            self.assertEqual(store.credentials("alice")["plain_password"], "new-test-password")
+
+    def test_connection_verification_does_not_overwrite_concurrent_mapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            config = {"url": "https://router.example:10443", "username": "alice", "phonebook_id": 2}
+            old = store.save_config("alice", config, "old-test-password", True)
+
+            def verify(credentials, new_target):
+                self.assertTrue(new_target)
+                self.assertEqual(credentials["plain_password"], "new-test-password")
+                store.save_mapping("alice", 2, "contact-1", 17, expected_id=old["connection_id"])
+
+            with self.assertRaisesRegex(ValueError, "Verbindung wurde geändert"):
+                store.save_config("alice", {**config, "url": "https://router.example:20443"},
+                                  "new-test-password", True, replace_target=True, validate=verify)
+            self.assertEqual(store.config("alice")["connection_id"], old["connection_id"])
+            self.assertEqual(store.mapping("alice", 2, "contact-1"), 17)
+
     def test_invalid_legacy_target_can_be_repaired_without_reusing_password(self):
         with tempfile.TemporaryDirectory() as directory:
             store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")

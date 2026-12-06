@@ -54,3 +54,9 @@ stop before connecting and ask for the password again. The encrypted value is
 not automatically erased, and a fresh password for the same target preserves
 its existing contact mappings. Choose the save-password option to store the
 replacement using the current key. No decryption details or secrets are shown.
+
+## Verbindungswechsel / Replacing a connection
+
+Beim Wechsel bleiben die bisherige Verbindung und ihre Kontaktzuordnungen erhalten, bis der lesende Telefonbuchtest für das neue Ziel mit den eingegebenen Zugangsdaten erfolgreich ist. Ändert sich die bisherige Verbindung während des Tests, lade die Ansicht neu.
+
+The previous connection and its contact mappings are retained until the new target passes the read-only phonebook check with the supplied credentials. If the previous connection changes during this check, reload the page.
