@@ -23,10 +23,9 @@ from app.v2.recovery_cli import main
 
 
 class V2CutoverStateTests(unittest.TestCase):
-    def _migrated_root(self, base: Path) -> tuple[Path, Path]:
+    def _migrated_root(self, base: Path, payload: bytes = b"verified-cutover") -> tuple[Path, Path]:
         root = base / "documents"
         root.mkdir()
-        payload = b"verified-cutover"
         document = root / "inbox" / "file.bin"
         document.parent.mkdir()
         document.write_bytes(payload)
@@ -44,6 +43,16 @@ class V2CutoverStateTests(unittest.TestCase):
         create_migration_backup(root, backup)
         transfer_legacy_documents(root, backup)
         return root, backup
+
+    def test_empty_document_is_verified_during_shadow_cutover(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, _ = self._migrated_root(Path(temp), payload=b"")
+            verification = verify_shadow_consistency(root)
+            self.assertTrue(verification["ready"], verification["blockers"])
+            self.assertEqual(1, verification["verified_documents"])
+            result = prepare_shadow(root, apply=True, acknowledge_local_plaintext=True)
+            self.assertEqual(1, result["verified_documents"])
+            self.assertTrue(cutover_status(root)["ready_for_v2_activation"])
 
     def test_missing_state_is_v1_and_status_is_read_only(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -13,9 +13,34 @@ from simpleoffice_service_lifecycle import ServiceState, error_detail
 from .mini_services_admin import admin_required
 from .access_control import audit
 from .audio_dependencies import audio_dependencies
+from .optional_local_setup import bundled_android_runtime as is_android_runtime
 
 bp = Blueprint("mini_services_api", __name__, url_prefix="/api/mini-services")
 NAMES = {"dhcp": "DHCP", "dns": "DNS", "tftp": "TFTP / Netzwerkboot", "sip": "SIP", "gateway": "Routing / NAT", "relay": "STUN / TURN Relay"}
+
+
+_ANDROID_WORKER_MESSAGE = (
+    "Dieser Dienst läuft nicht in der Android-APK. Öffne SimpleOffice auf dem PC oder Pi, "
+    "der den Dienst betreiben soll. Die IP-Adresse des Handys vergibt der Router oder Android-Hotspot."
+)
+_ANDROID_AUDIO_MESSAGE = "In der APK nutzt dieser Dienst Android-Audio statt FFmpeg. Öffne den Live Audio-Streamer."
+
+
+def _android_card(name, label, owner, message):
+    row = ServiceState(name, label, state="unavailable").snapshot(0)
+    row.update(owner=owner, health={"ok": False, "message": message},
+               capabilities=[], settings={}, scan=None)
+    return row
+
+
+def _android_only_error(service):
+    if not is_android_runtime():
+        return None
+    if service in NETWORK_SERVICES:
+        return jsonify(error=_ANDROID_WORKER_MESSAGE, code="server_only"), 409
+    if service in {"audio-sender", "audio-receiver"}:
+        return jsonify(error=_ANDROID_AUDIO_MESSAGE, code="android_native_audio"), 409
+    return None
 
 
 def _store():
@@ -29,6 +54,9 @@ def _catalog():
     states = status.get("services", {})
     rows = []
     for name in NETWORK_SERVICES:
+        if is_android_runtime():
+            rows.append(_android_card(name, NAMES[name], "server-only", _ANDROID_WORKER_MESSAGE))
+            continue
         row = states.get(name)
         if row is None:
             row = ServiceState(name, NAMES[name], state="unavailable").snapshot(0)
@@ -42,6 +70,10 @@ def _catalog():
     from .audio_output_worker import worker as output_worker
     for key, row in manager.status().items():
         ident = "audio-" + key
+        if is_android_runtime():
+            label = "Audio-Sender" if key == "sender" else "Audio-Receiver"
+            rows.append(_android_card(ident, label, "android-native", _ANDROID_AUDIO_MESSAGE))
+            continue
         row.update(id=ident, name="Audio-Sender" if key == "sender" else "Audio-Receiver",
                    settings={}, scan=store.scan(ident),
                    capabilities=["start", "stop", "restart", "scan", "settings"])
@@ -100,6 +132,9 @@ def operation(ident):
 @bp.post("/<service>/settings")
 @admin_required
 def settings(service):
+    unsupported = _android_only_error(service)
+    if unsupported is not None:
+        return unsupported
     if service == "litellm":
         from .litellm_admin import perform
         result, code = perform("settings", request.get_json(silent=True))
@@ -121,6 +156,9 @@ def settings(service):
 @bp.post("/<service>/<action>")
 @admin_required
 def action(service, action):
+    unsupported = _android_only_error(service)
+    if unsupported is not None:
+        return unsupported
     if service == "litellm":
         from .litellm_admin import perform
         result, code = perform(action)

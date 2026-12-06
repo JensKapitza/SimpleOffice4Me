@@ -27,6 +27,12 @@ Die Frist begrenzt den Start der Aktion, nicht die Schaltdauer. Ein automatische
 
 [FRITZ! Smart Home REST API](https://fritz.support/resources/SmarthomeRestApiFRITZOS85.html) · [FRITZ! Session-ID-Referenz](https://fritz.support/resources/HTTP_Session-ID_EN.pdf)
 
+## Zigbee-Aktor fehlt in der Liste
+
+Bei einer FRITZ!Box 7530 AX wird der Zigbee-Aktor am [FRITZ!Smart Gateway](https://fritz.com/service/wissensdatenbank/dok/FRITZ-Box-7530-AX/3728_Smart-Home-Gerat-am-FRITZ-Smart-Gateway-anmelden/) angemeldet. Prüfe in der Mesh-Übersicht zuerst das Mesh-Symbol des Gateways und dann im Smart-Home-Menü, ob der gewählte FRITZ!-Endpunkt den Aktor anzeigt. Unterscheide dabei FRITZ!-Bedienoberfläche und REST-Verfügbarkeit: Erst die lesende Aktorsuche in SimpleOffice bestätigt, dass dieser Endpunkt eine verwendbare Ein-/Aus-Einheit meldet. Bei Gateway- und Box-Einträgen mit ähnlichem Namen hilft die Einheitenkennung in der Auswahlliste.
+
+Erst für die eigentliche Hardwareabnahme eine ungefährliche Testlast, etwa eine Tischlampe, verwenden. Getrennt prüfen: (1) Suche und Verbindungstest schalten nichts, (2) eine neue bestätigte Kopie schaltet nur den bewusst ausgewählten Aktor, (3) bei erwartetem Countdown schaltet das Gateway auch dann ab, wenn SimpleOffice danach nicht mehr verbunden ist. Die Quittung der App ersetzt die Beobachtung am Gerät nicht.
+
 ## Vorhandenen FRITZ!-Abschalt-Countdown anzeigen
 
 Bei ausgewähltem Aktor liest **Abschalt-Countdown am Gateway lesen** optional

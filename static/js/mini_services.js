@@ -102,8 +102,8 @@
       button.addEventListener('click', () => perform(service.id, key)); actions.appendChild(button);
     });
     const settingsUrl = settingsLinks[service.id];
-    if (typeof settingsUrl === 'string' && /^\/(?!\/)/.test(settingsUrl) && !/[\\\x00-\x20]/.test(settingsUrl)) {
-      const link = text('a', 'Konfiguration öffnen', 'btn btn-outline-secondary');
+    if (service.owner !== 'server-only' && typeof settingsUrl === 'string' && /^\/(?!\/)/.test(settingsUrl) && !/[\\\x00-\x20]/.test(settingsUrl)) {
+      const link = text('a', service.owner === 'android-native' ? 'Live Audio-Streamer öffnen' : 'Konfiguration öffnen', 'btn btn-outline-secondary');
       link.href = settingsUrl;
       link.setAttribute('aria-label', `${service.name}: Konfiguration öffnen`);
       actions.appendChild(link);
@@ -137,10 +137,11 @@
       const view = views.get(service.id) || createCard(service);
       const actionTimeout = Number(service.action_timeout_seconds);
       view.actionTimeout = Number.isFinite(actionTimeout) && actionTimeout >= 15 && actionTimeout <= 120 ? actionTimeout : 15;
-      view.status.textContent = labels[service.state] || service.state;
+      view.status.textContent = service.owner === 'server-only' ? '○ Auf einem PC oder Pi einrichten' :
+        service.owner === 'android-native' ? 'Android-Audio' : (labels[service.state] || service.state);
       view.health.textContent = service.health ? service.health.message : '';
       view.error.textContent = service.last_error ? `${service.last_error.message} ${service.last_error.action}` : '';
-      view.scan.textContent = scanLabel(service.scan);
+      view.scan.textContent = ['server-only', 'android-native'].includes(service.owner) ? '' : scanLabel(service.scan);
       const missing = (service.dependencies || []).filter(item => item.required && !item.available);
       view.dependencies.textContent = missing.length
         ? `⚠ Erforderliche Programme fehlen: ${missing.map(item => item.programs.join(' oder ')).join(', ')}. Voraussetzungen in der Diagnose prüfen.`

@@ -16,6 +16,8 @@
   const UNVERIFIED_MESSAGE = tx("Client: Anfrage ausgelöst, Antwort nicht verifizierbar (CSP, CORS, Mixed Content, TLS oder Browser-Schutz); kein Erreichbarkeitsnachweis", "Client: request sent, response cannot be verified (CSP, CORS, mixed content, TLS, or browser protection); no reachability evidence");
   const UNAVAILABLE_MESSAGE = tx("Client: nicht auswertbar (Netzwerk, Timeout, CSP, CORS, Mixed Content, TLS oder Browser-Schutz); Peer nicht zwingend offline", "Client: cannot assess (network, timeout, CSP, CORS, mixed content, TLS, or browser protection); peer is not necessarily offline");
 
+  const CROSS_ORIGIN_MESSAGE = tx("Client: Direkter Browser-Test für andere Server durch die Sicherheitsrichtlinie gesperrt. Peer-Seite öffnen oder ausgehend signiert prüfen; kein Offline-Nachweis.", "Client: Direct browser checks of other servers are blocked by the security policy. Open the peer page or run the signed outbound check; not evidence of being offline.");
+
   function safePeerUrl(value, URLConstructor) {
     let url;
     try {
@@ -30,6 +32,8 @@
   function install(document, window) {
     const findStatus = (peerId) => Array.from(document.querySelectorAll('[data-peer-browser-status]'))
       .find((element) => element.dataset.peerBrowserStatus === peerId);
+    const findManualStatus = (peerId) => Array.from(document.querySelectorAll('[data-peer-manual-status]'))
+      .find((element) => element.dataset.peerManualStatus === peerId);
 
     document.querySelectorAll('[data-peer-open]').forEach((button) => {
       button.addEventListener('click', () => {
@@ -39,8 +43,19 @@
           if (status) status.textContent = INVALID_URL_MESSAGE;
           return;
         }
-        window.open(peerUrl.href, '_blank', 'noopener,noreferrer');
-        if (status) status.textContent = tx('Client: Peer-Seite geöffnet; bitte selbst prüfen und anschließend bestätigen', 'Client: peer page opened; review it yourself and confirm afterward');
+        if (status) status.textContent = tx('Client: Öffnen angefordert; bitte selbst prüfen und anschließend bestätigen', 'Client: opening requested; review the peer page yourself and confirm afterward');
+        try {
+          // The Android WebView intercepts external top-level navigation and
+          // hands it to the system browser; do not rely on popup support.
+          if (window.navigator?.userAgent?.includes('SimpleOffice4Me-Android/') &&
+              window.location && peerUrl.origin !== window.location.origin) {
+            window.location.assign(peerUrl.href);
+          } else {
+            window.open(peerUrl.href, '_blank', 'noopener,noreferrer');
+          }
+        } catch (_) {
+          if (status) status.textContent = tx('Client: Öffnen konnte nicht angefordert werden; Adresse im Browser prüfen', 'Client: could not request opening; check the address in your browser');
+        }
       });
     });
 
@@ -51,6 +66,12 @@
         const peerUrl = safePeerUrl(button.dataset.peerUrl, window.URL);
         if (!peerUrl) {
           status.textContent = INVALID_URL_MESSAGE;
+          return;
+        }
+        // The application sends connect-src 'self'. Do not issue a request
+        // that is known to be blocked, or confuse that block with an outage.
+        if (peerUrl.origin !== window.location?.origin) {
+          status.textContent = CROSS_ORIGIN_MESSAGE;
           return;
         }
         status.textContent = tx('Client: Prüfung läuft…', 'Client: checking…');
@@ -72,7 +93,7 @@
 
     document.querySelectorAll('[data-peer-manual-confirm]').forEach((button) => {
       button.addEventListener('click', async () => {
-        const status = findStatus(button.dataset.peerManualConfirm);
+        const status = findManualStatus(button.dataset.peerManualConfirm);
         if (!status) return;
         const reachable = button.dataset.peerManualOutcome === 'reachable';
         const question = reachable

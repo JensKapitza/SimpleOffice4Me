@@ -29,6 +29,10 @@ _HTTP_HINTS = {
         "Gespeicherte Basisadresse und Weiterleitung zum Federation-Endpunkt prüfen.",
         "Check the saved base address and forwarding to the federation endpoint.",
     ),
+    503: (
+        "Dienst auf der Gegenstelle nicht verfügbar; dort Server-Token und Serverzustand prüfen.",
+        "The other instance is unavailable; check its server token and service status.",
+    ),
     429: (
         "Warte bis zur nächsten erlaubten Prüfung; kontrolliere bei Wiederholung die Limits der Gegenstelle oder des Proxys.",
         "Wait before retrying; if repeated, check limits on the other instance or its proxy.",
@@ -39,6 +43,14 @@ _GENERAL_HTTP_HINT = (
     "Check the base address, federation endpoint and reverse proxy on the other instance.",
 )
 _NO_HTTP_HINTS = {
+    "local_server_token_unreadable": (
+        "Lokales Server-Token nicht lesbar. In Peer-Verwaltung → Eigene Identität das gültige Server-Token erneut speichern. Peer-Token bleiben getrennt.",
+        "Local server token unreadable. In Peer management → Own identity, save the valid server token again. Peer tokens remain separate.",
+    ),
+    "local_peer_token_unreadable": (
+        "Lokales Peer-Token nicht lesbar. Diesen Peer bearbeiten und sein eindeutiges Peer-Token erneut speichern.",
+        "Local peer token unreadable. Edit this peer and save its unique peer token again.",
+    ),
     "configuration": (
         "Die lokale Peer-Adresse und Paarung prüfen.", "Check the local peer address and pairing.",
     ),
@@ -116,7 +128,8 @@ def diagnostic_readout(row: dict, *, direction: str, language: str, stale: bool 
         )
     label = (
         _pair(language, "Keine HTTP-Antwort nachgewiesen", "No HTTP response confirmed")
-        if category not in {"configuration", "policy", "rate_limited", "target_changed"}
+        if category not in {"configuration", "policy", "rate_limited", "target_changed",
+                            "local_server_token_unreadable", "local_peer_token_unreadable"}
         else _pair(language, "Prüfung nicht bestätigt", "Check not confirmed")
     )
     return label, _pair(language, *_NO_HTTP_HINTS.get(category, _GENERAL_HINT))
