@@ -11,6 +11,9 @@ _SOURCE_ID = re.compile(r"[0-9a-f]{64}")
 MAX_RELATIVE_PATH_MANIFEST_BYTES = 400_000
 MAX_SOURCE_ID_MANIFEST_BYTES = 100_000
 MAX_FOLDER_IMPORT_DEPTH = 64
+MAX_SOURCE_MODIFIED_MANIFEST_BYTES = 32_000
+MIN_SOURCE_MODIFIED_MS = -62_135_596_800_000
+MAX_SOURCE_MODIFIED_MS = 253_402_300_799_999
 
 
 def stable_source_folder_id(actor: str, source_identity: str, source_path: str) -> str:
@@ -36,7 +39,7 @@ def decode_relative_path_manifest(value: object, expected_count: int) -> tuple[l
         if len(value.encode("utf-8")) > MAX_RELATIVE_PATH_MANIFEST_BYTES:
             return None, "Pfadliste ist zu groß. Bitte einen kleineren Ordnerstapel auswählen."
         paths = json.loads(value)
-    except (UnicodeEncodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):
         return None, "Ordnerimport unvollständig: Dateipfade sind ungültig."
     if (
         not isinstance(paths, list)
@@ -57,7 +60,7 @@ def decode_source_identity_manifest(value: object, expected_count: int) -> tuple
         if len(value.encode("utf-8")) > MAX_SOURCE_ID_MANIFEST_BYTES:
             return None, "Herkunfts-ID-Liste ist zu groß. Bitte einen kleineren Ordnerstapel auswählen."
         identities = json.loads(value)
-    except (UnicodeEncodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):
         return None, "Ordnerimport unvollständig: Herkunfts-IDs sind ungültig."
     if (
         not isinstance(identities, list)
@@ -70,6 +73,35 @@ def decode_source_identity_manifest(value: object, expected_count: int) -> tuple
     ):
         return None, "Ordnerimport unvollständig: Herkunfts-IDs fehlen oder sind ungültig."
     return identities, None
+
+
+def valid_source_modified_ms(value: object) -> bool:
+    """Optional client-reported Unix milliseconds in the supported UTC date range."""
+    return value is None or (
+        isinstance(value, int) and not isinstance(value, bool)
+        and MIN_SOURCE_MODIFIED_MS <= value <= MAX_SOURCE_MODIFIED_MS
+    )
+
+
+def decode_source_modified_manifest(value: object, expected_count: int) -> tuple[list[int | None] | None, str | None]:
+    """Decode one bounded optional timestamp per uploaded file, in upload order."""
+    if value in (None, ""):
+        return [None] * expected_count, None
+    error = "Ordnerimport unvollständig: Dateiänderungszeiten sind ungültig."
+    if not isinstance(value, str):
+        return None, error
+    try:
+        if len(value.encode("utf-8")) > MAX_SOURCE_MODIFIED_MANIFEST_BYTES:
+            return None, error
+        values = json.loads(value)
+    except (ValueError, RecursionError):
+        return None, error
+    if (
+        not isinstance(values, list) or len(values) != expected_count
+        or any(not valid_source_modified_ms(item) for item in values)
+    ):
+        return None, error
+    return values, None
 
 
 def validate_source_identity_groups(relative_paths: list[str], source_ids: list[str]) -> str | None:
@@ -109,6 +141,7 @@ def validate_upload_batch(files, relative_paths, *, folder_import: bool) -> str 
     if folder_import and len(relative_paths) != len(files):
         return "Ordnerimport unvollständig: Dateipfade fehlen."
     seen = set()
+    directory_spellings: dict[str, str] = {}
     for index, item in enumerate(files):
         filename = item.filename.replace(chr(92), "/")
         if filename.startswith("/") or any(
@@ -127,7 +160,11 @@ def validate_upload_batch(files, relative_paths, *, folder_import: bool) -> str 
         segments = relative.split("/")
         if len(segments) > MAX_FOLDER_IMPORT_DEPTH + 2:
             return "Die Ordnerstruktur ist zu tief verschachtelt."
-        if relative.startswith("/") or any(_invalid_segment(segment) for segment in segments):
+        # StorageLocation strips Unicode whitespace from its path. Keep the
+        # manifest and destination identical without changing flat uploads.
+        if relative.startswith("/") or any(
+            _invalid_segment(segment) or segment[-1].isspace() for segment in segments
+        ):
             return "Ungültiger relativer Ordnerpfad."
         if segments[-1] != filename.rsplit("/", 1)[-1]:
             return "Ungültiger relativer Ordnerpfad."
@@ -135,4 +172,19 @@ def validate_upload_batch(files, relative_paths, *, folder_import: bool) -> str 
         if key in seen:
             return "Doppelter Dateipfad im Ordnerimport."
         seen.add(key)
+        # Preserve a single spelling for every case-insensitive directory identity.
+        # Otherwise case-sensitive and case-insensitive stores disagree on the tree.
+        parent = relative.rpartition("/")[0]
+        while parent:
+            if directory_spellings.setdefault(parent.casefold(), parent) != parent:
+                return "Widersprüchliche Ordnerschreibweise im Ordnerimport."
+            parent = parent.rpartition("/")[0]
+    # A file cannot also be a directory needed by another file in this batch.
+    # Check after collecting every path so the result is independent of order.
+    for key in seen:
+        parent = key.rpartition("/")[0]
+        while parent:
+            if parent in seen:
+                return "Datei- und Ordnerpfad stehen im Ordnerimport im Konflikt."
+            parent = parent.rpartition("/")[0]
     return None
