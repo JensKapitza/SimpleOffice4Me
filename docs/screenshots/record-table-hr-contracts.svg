@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="510" viewBox="0 0 920 510" role="img" aria-labelledby="title description">
+  <title id="title">Arbeitsverträge und Sollzeiten: einfache und detaillierte Ansicht</title>
+  <desc id="description">Skizze mit fiktiven Daten. Links bleibt der Wochenplan zugeklappt. Rechts ist er geöffnet und zeigt Arbeitstage, geplanten Beginn und Stunden. Der Standard wird nur für die HR-Ansicht im aktuellen Browser gespeichert.</desc>
+  <rect width="920" height="510" rx="18" fill="#eef2f8"/>
+  <g font-family="DejaVu Sans,sans-serif" fill="#162137">
+    <text x="30" y="46" font-size="26" font-weight="700">HR-Verwaltung · Arbeitsverträge und Sollzeiten</text>
+    <text x="30" y="77" font-size="15" fill="#4a556a">Skizze mit Beispieldaten · Wochenpläne sind nur für Administratoren sichtbar</text>
+    <rect x="28" y="102" width="418" height="338" rx="14" fill="#fff" stroke="#bcc8d8"/>
+    <rect x="474" y="102" width="418" height="338" rx="14" fill="#fff" stroke="#bcc8d8"/>
+    <text x="48" y="136" font-size="20" font-weight="700">Einfach</text>
+    <text x="494" y="136" font-size="20" font-weight="700">Detailliert</text>
+    <g font-size="13">
+      <text x="48" y="165">Standard-Detailgrad</text>
+      <text x="494" y="165">Standard-Detailgrad</text>
+      <rect x="48" y="176" width="148" height="32" rx="5" fill="#f3f6fb" stroke="#9eadc3"/>
+      <rect x="494" y="176" width="148" height="32" rx="5" fill="#f3f6fb" stroke="#9eadc3"/>
+      <text x="60" y="197">Einfach</text>
+      <text x="506" y="197">Detailliert</text>
+      <path d="m174 188 5 5 5-5m436 0 5 5 5-5" fill="none" stroke="#374b67" stroke-width="2"/>
+      <rect x="210" y="176" width="95" height="32" rx="5" fill="#fff" stroke="#235c9d"/>
+      <rect x="656" y="176" width="95" height="32" rx="5" fill="#fff" stroke="#235c9d"/>
+      <text x="222" y="197" fill="#184e87">Speichern</text>
+      <text x="668" y="197" fill="#184e87">Speichern</text>
+      <path d="M48 225h377m69 0h377" stroke="#d4ddea"/>
+      <text x="48" y="245" font-weight="700">Mitarbeiter</text>
+      <text x="318" y="245" font-weight="700">Wochen-Soll</text>
+      <text x="494" y="245" font-weight="700">Mitarbeiter</text>
+      <text x="764" y="245" font-weight="700">Wochen-Soll</text>
+      <text x="48" y="280" font-weight="700">+ Alex Beispiel</text>
+      <text x="318" y="280">9,5 h</text>
+      <text x="494" y="280" font-weight="700">− Alex Beispiel</text>
+      <text x="764" y="280">9,5 h</text>
+      <text x="48" y="315" fill="#4a556a">+ öffnet gezielt diese Zeile.</text>
+      <text x="48" y="337" fill="#4a556a">Der gespeicherte Standard bleibt gleich.</text>
+      <text x="516" y="309" font-weight="700">Regelmäßiger Wochenplan</text>
+      <text x="516" y="334">Mo · 05:45 · 7,5 h</text>
+      <text x="516" y="354">Di · 13:15 · 2 h</text>
+      <text x="516" y="374">Mi bis So · Arbeitsfrei (in der App je Tag)</text>
+      <rect x="516" y="391" width="180" height="31" rx="5" fill="#fff" stroke="#235c9d"/>
+      <text x="528" y="411" fill="#184e87">Arbeitsplan bearbeiten</text>
+    </g>
+    <text x="30" y="478" font-size="15" fill="#354054">Die Zeitauswertung behält ihren eigenen Standard-Detailgrad.</text>
+  </g>
+</svg>

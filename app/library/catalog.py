@@ -144,14 +144,18 @@ def create_object_copy(objects: Any, source_id: str, actor: str) -> tuple[dict[s
     return _create_copy(objects, source_id, actor, require_book=False)
 
 
-def object_copy_inventory(objects: Any, source_id: str) -> dict[str, Any]:
-    """Build the bounded public projection for one object's copies."""
-    return _copy_inventory(_linked_copies(objects, source_id, limit=500, require_book=False), source_id)
+def object_copy_inventory(objects: Any, source_id: str, *, physical_only: bool = False) -> dict[str, Any]:
+    """Build the bounded projection for one object's copies."""
+    rows = _linked_copies(objects, source_id, limit=500, require_book=False)
+    return _copy_inventory(rows, source_id, physical_only=physical_only)
 
 
-def _copy_inventory(rows: list[dict[str, Any]], source_id: str) -> dict[str, Any]:
+def _copy_inventory(rows: list[dict[str, Any]], source_id: str, *, physical_only: bool = False) -> dict[str, Any]:
     source = next(row for row in rows if row["object_id"] == source_id)
     fields = source.get("fields", {}) if isinstance(source.get("fields"), dict) else {}
+    if physical_only:
+        from ..inventory_asset_types import is_software_type
+        rows = [row for row in rows if row.get("quantity", "") == "" and not is_software_type(row.get("type"))]
     return {
         "ok": True,
         "work_id": str(fields.get("library_work_id", "")),
@@ -168,6 +172,7 @@ def _copy_inventory(rows: list[dict[str, Any]], source_id: str) -> dict[str, Any
                 "name": row.get("name", ""),
                 "identifier": row.get("identifier", ""),
                 "location": row.get("location", ""),
+                "condition": row.get("condition", ""),
             }
             for row in rows
         ],

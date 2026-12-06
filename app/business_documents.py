@@ -33,7 +33,7 @@ from .einvoice_snapshot import freeze_snapshot, raise_for_einvoice_fields, stamp
 from .invoice_addresses import parse_free_text_invoice_address as _parse_free_text_invoice_address
 from .invoice_access import _managed_invoice  # noqa: F401 (re-exported facade for invoice_relation_routes)
 from .invoice_display import _display_invoice
-from .invoice_overview_routes import invoice_overview
+from .invoice_overview_routes import register_invoice_overview_routes
 from .invoice_relations import (
     INVOICE_RELATION_TYPES,
     INVOICE_RELATION_TYPES_EN,
@@ -827,7 +827,7 @@ def customer_document_archive_download(contact_id: str):
     response.call_on_close(target.close)
     return response
 
-bp.add_url_rule("/invoices", view_func=invoice_overview, methods=["GET"])
+register_invoice_overview_routes(bp)
 
 @bp.route("/invoices/new", methods=("GET", "POST"))
 @login_required

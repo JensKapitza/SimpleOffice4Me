@@ -304,6 +304,7 @@ def index():
     return render_template("personnel/index.html", employees=employees, employee=actor, absences=absences,
                            month_closes=month_closes, agenda=agenda, punch_state=_punch_state(int(actor["id"]), today) if actor else "clock_out",
                            contacts=available, weekdays=WEEKDAYS, can_manage=bool(g.user["is_admin"]),
+                           edit_plan_id=request.args.get("edit_plan", type=int) if g.user["is_admin"] else None,
                            can_approve=bool(actor and actor["can_approve"]),
                            staffing_hints=suggest_staffing_gaps(employees))
 
@@ -327,7 +328,8 @@ def hr():
     return render_template("personnel/hr.html", employees=employees, absences=absences,
                            pending=sum(item["status"] == "requested" for item in absences),
                            can_decide=bool(actor and actor["can_approve"]), actor_employee_id=int(actor["id"]) if actor else 0,
-                           plan_hints=suggest_plan_gaps(employees))
+                           plan_hints=suggest_plan_gaps(employees), weekdays=WEEKDAYS,
+                           can_manage=bool(g.user["is_admin"]))
 
 
 @bp.get("/team-calendar")

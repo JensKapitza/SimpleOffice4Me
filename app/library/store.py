@@ -12,7 +12,6 @@ hierarchy, barcode-label and bulk-assignment semantics.
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from datetime import date
 from pathlib import Path
@@ -23,7 +22,10 @@ from ..file_lock import exclusive_file_lock
 from .presence import observe, recent_observations
 from .lot_movements import record_canonical_location_change
 
-_LOCATION_CODE_RE = re.compile(r"[A-Z0-9][A-Z0-9._:/-]{1,79}")
+from .location_codes import (
+    apply_change, code_record, label_code_for, normalize_code, plan_change, printable_codes,
+    register_primary_code, resolve_code,
+)
 
 
 def default_printer_settings() -> dict[str, Any]:
@@ -110,14 +112,55 @@ class LibraryStore:
         needle = str(value or "").strip().casefold()
         if not needle:
             return None
-        for row in self.locations():
-            if needle in {
-                str(row.get("location_id", "")).casefold(),
-                str(row.get("code", "")).casefold(),
-                str(row.get("name", "")).casefold(),
-            }:
-                return row
-        return None
+        state = self._read()
+        rows = [row for row in state["locations"] if isinstance(row, dict)]
+        direct = next((row for row in rows if str(row.get("location_id", "")).casefold() == needle), None)
+        if direct:
+            return direct
+        resolution = resolve_code(state, value)
+        if resolution["status"] == "single":
+            return next(row for row in rows if row.get("location_id") == resolution["active"][0])
+        if resolution["status"] != "unknown":
+            return None
+        names = [row for row in rows if str(row.get("name", "")).casefold() == needle]
+        return names[0] if len(names) == 1 else None
+
+    def resolve_location_code(self, value: str) -> dict[str, Any]:
+        return resolve_code(self._read(), value)
+
+    def location_code_inventory(self):
+        state = self._read()
+        rows = {str(row["location_id"]): row for row in state["locations"]
+                if isinstance(row, dict) and row.get("location_id")}
+        registry = state.get("location_codes", {})
+        if not isinstance(registry, dict):
+            raise ValueError("Standortcode-Register ist ungültig")
+        codes = sorted(set(registry) | {str(row["code"]).upper() for row in rows.values() if row.get("code")})
+        result = {key: {"code": key, **(code_record(state, key) or {})} for key in codes}
+        return rows, result
+
+    def location_label_inventory(self):
+        locations, codes = self.location_code_inventory()
+        return locations, printable_codes(locations, codes)
+
+    def location_label(self, location_id, *, requested=None, inventory=None):
+        rows, labels = self.location_label_inventory() if inventory is None else inventory
+        if location_id not in rows:
+            raise LookupError("Unbekannter Bibliotheksstandort")
+        code = label_code_for(labels.get(location_id, ()), requested)
+        caption = self.location_path(location_id, locations=rows) or rows[location_id]["name"]
+        return code, caption
+
+    def plan_location_code_change(self, value: str, action: str, target: str, actor: str, *, source: str = ""):
+        return plan_change(self._read(), value, action, target, source=source, actor=actor)
+
+    def apply_location_code_change(self, value: str, action: str, target: str, actor: str, *, source: str = "", expected: str):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with exclusive_file_lock(self.lock_path):
+            state = self._read()
+            changed = apply_change(state, value, action, target, source=source, actor=actor, expected=expected, at=utc_now())
+            self._write(state)
+        return changed
 
     def location_path(self, location_id: str, *, locations: dict | None = None) -> str:
         rows = {str(row.get("location_id", "")): row for row in self.locations()} if locations is None else locations
@@ -136,14 +179,14 @@ class LibraryStore:
         if not clean_name:
             raise ValueError("Name des Regals/Standorts fehlt")
         clean_parent = str(parent_id or "").strip()
-        requested_code = str(code or "").strip().upper()
+        requested_code = str(code or "").strip()
         self.directory.mkdir(parents=True, exist_ok=True)
         with exclusive_file_lock(self.lock_path):
             state = self._read()
             locations = state["locations"]
             if clean_parent and not any(str(row.get("location_id", "")) == clean_parent for row in locations if isinstance(row, dict)):
                 raise ValueError("Übergeordneter Standort ist unbekannt")
-            clean_code = self._location_code(state, locations, requested_code)
+            clean_code = self._location_code(state, requested_code)
             now = utc_now()
             row = {
                 "location_id": str(uuid.uuid4()),
@@ -157,6 +200,7 @@ class LibraryStore:
                 "updated_at": now,
                 "updated_by": actor,
             }
+            register_primary_code(state, row)
             locations.append(row)
             self._event(state, "location_created", actor, {"location_id": row["location_id"], "code": clean_code, "name": clean_name})
             self._write(state)
@@ -164,18 +208,17 @@ class LibraryStore:
         return self.location(row["location_id"])
 
     @staticmethod
-    def _location_code(state: dict[str, Any], locations: list[Any], requested_code: str) -> str:
+    def _location_code(state: dict[str, Any], requested_code: str) -> str:
         if requested_code:
-            if not _LOCATION_CODE_RE.fullmatch(requested_code):
-                raise ValueError("Standortcode darf nur Buchstaben, Zahlen sowie . _ : / - enthalten")
-            clean_code = requested_code
-        else:
-            sequence = max(1, int(state.get("next_location", 1) or 1))
-            clean_code = f"LIB-L{sequence:04d}"
-            state["next_location"] = sequence + 1
-        if any(str(row.get("code", "")).casefold() == clean_code.casefold() for row in locations if isinstance(row, dict)):
-            raise ValueError("Dieser Standortcode ist bereits vergeben")
-        return clean_code
+            clean_code = normalize_code(requested_code)
+            if code_record(state, clean_code) is not None:
+                raise ValueError("Dieser Standortcode ist bereits vergeben oder reserviert")
+            return clean_code
+        sequence = max(1, int(state.get("next_location", 1) or 1))
+        while code_record(state, f"LIB-L{sequence:04d}") is not None:
+            sequence += 1
+        state["next_location"] = sequence + 1
+        return f"LIB-L{sequence:04d}"
 
     def ensure_location_object(self, location_id: str, actor: str) -> dict[str, Any]:
         """Create or reconnect the canonical ObjectStore item for one shelf/location."""

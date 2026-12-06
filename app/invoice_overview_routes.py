@@ -8,10 +8,11 @@ import re
 from collections import Counter
 from datetime import date
 
-from flask import Response, g, render_template, request
+from flask import Response, abort, g, jsonify, render_template, request
 
 from .auth import login_required
-from .business_document_generation import _actor, _root
+from .business_document_generation import _actor, _root, invoice
+from .contact_store import ContactStore
 from .csv_export import spreadsheet_safe_cell
 from .invoice_collection import suggest_collection
 from .invoice_relations import invoice_overview_data
@@ -95,3 +96,31 @@ def invoice_overview():
         date_error=date_error, project_options=project_options, related_options=related_options,
         relation_error=relation_error, collection_suggestions=suggest_collection(rows),
     ), 400 if date_error else 200
+
+
+def register_invoice_overview_routes(bp):
+    bp.add_url_rule("/invoices", view_func=invoice_overview, methods=["GET"])
+    bp.add_url_rule("/invoices/<invoice_id>/positions.json", view_func=invoice_inline_positions, methods=["GET"])
+
+
+@login_required
+def invoice_inline_positions(invoice_id):
+    """Read a small projection without embedding line data in the invoice listing."""
+    root, actor = _root(), _actor()
+    try:
+        row = invoice(root, invoice_id)
+    except ValueError:
+        abort(404)
+    if not ContactStore(root).can_manage(row["contact_id"], actor):
+        abort(403)
+    lines = row.get("lines")
+    if not isinstance(lines, list):
+        lines = []
+    fields = ("description", "quantity", "unit", "net_unit_price", "discount_percent", "vat_rate", "net_total", "gross_total")
+    positions = [
+        {"number": index, **{key: str(line.get(key, "") or "")[:512] for key in fields}}
+        for index, line in enumerate(lines[:100], 1) if isinstance(line, dict)
+    ]
+    response = jsonify(positions=positions, truncated=len(lines) > 100, currency=str(row.get("currency", ""))[:12])
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
