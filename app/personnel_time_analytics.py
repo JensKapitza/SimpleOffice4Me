@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import click
-from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, g, jsonify, redirect, render_template, request, url_for
 
 from . import personnel
 from .auth import login_required
@@ -421,6 +421,43 @@ def index():
         selected_stats=selected_stats, selected_weekly=_bucket_series(selected_stats["daily"], "week"), selected_monthly=_bucket_series(selected_stats["daily"], "month"),
         team=team, team_weekly=_bucket_series(team["daily"], "week"), team_monthly=_bucket_series(team["daily"], "month"), sites=site_statistics(start, end),
         mappings=_mapping_rows(), worker_enabled=auto_sync_runtime_enabled(), poll_seconds=configured_poll_seconds())
+
+
+@bp.get("/employees/<int:employee_id>/days.json")
+@login_required
+def employee_days(employee_id: int):
+    """Use the same bounded period/rollup as the admin team table."""
+    _require_admin()
+    try:
+        _period_name, start, end = _period()
+    except ValueError:
+        abort(400)
+    insights = _insights()
+    try:
+        employee = insights._selected_employee(employee_id)
+    except ValueError:
+        abort(404)
+    stats = insights.period_statistics(employee, start, end)
+    booked = {
+        str(row["work_date"]): int(row["balance_minutes"])
+        for row in get_db().execute(
+            "SELECT work_date,balance_minutes FROM employee_flex_day WHERE employee_id=? AND work_date BETWEEN ? AND ?",
+            (employee_id, start.isoformat(), end.isoformat()),
+        )
+    }
+    days = [
+        {
+            "date": day["date"].isoformat(), "contract": day["scheduled_minutes"],
+            "target": day["presence_target_minutes"], "work": day["work_minutes"],
+            "balance": day["balance_minutes"], "break": day["break_minutes"],
+            "required_break": day["required_break"], "absence": bool(day["absence"]),
+            "open": day["open"], "flex": booked.get(day["date"].isoformat()),
+        }
+        for day in stats["daily"]
+    ]
+    response = jsonify(days=days, start=start.isoformat(), end=end.isoformat())
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @bp.get("/payroll.csv")

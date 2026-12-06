@@ -5,6 +5,7 @@ import tempfile
 from flask import current_app
 
 from . import access_hand_staging
+from .record_table import catalog_table
 from .documents_core import *  # noqa: F401,F403
 from .object_evidence_navigation import attached_object_documents, lot_evidence_context, object_document_target
 from .preview_service import AUDIO_SUFFIXES, IMAGE_SUFFIXES, VIDEO_SUFFIXES, media_mimetype
@@ -366,10 +367,10 @@ def objects():
     query = request.args.get("q", "").strip()
     from .object_duplicates import suggest_object_duplicates
 
-    found = _objects().objects(query)
+    found, software_view, table_context = catalog_table(_objects(), query, request.args, english=g.language == "en")
     return render_template(
-        "documents/objects.html", objects=found, query=query,
-        duplicate_suggestions=suggest_object_duplicates(found))
+        "documents/objects.html", query=query, software_view=software_view, duplicate_suggestions=suggest_object_duplicates(found),
+        **table_context)
 
 
 @bp.route("/objects/<object_id>", methods=("GET", "POST"))
