@@ -533,6 +533,80 @@ class TodoStore:
                          "resources": item.get("assigned_to", []), "status": {"needs-action": "open", "in-process": "in_progress"}.get(item.get("status"), item.get("status"))})
         return rows
 
+    def import_vtodo_batch(self, content: str, actor: str, list_id: str, *, preview: bool = True) -> dict[str, Any]:
+        """Validate an entire export; commit only new, conflict-free owned tasks."""
+        from .vtodo_import import parse_task_export
+
+        if not actor.strip() or not list_id:
+            raise ValueError("a named user and target task list are required")
+        records, ignored_events = parse_task_export(content)
+
+        def prepare(data):
+            target = self._list(data, list_id, actor, "edit")
+            if target.get("owner") != actor or target.get("archived"):
+                raise ValueError("task migration requires an active owned target list")
+            rows = []
+            additions = []
+            existing = [
+                self._normalized(item, actor) for item in data["items"]
+                if (item.get("list_id") or self.default_list_id(str(item.get("owner") or actor))) == list_id
+            ]
+            for values in records:
+                uid = values["uid"]
+                digest = values["migration_source_sha256"]
+                resource = "migration-" + hashlib.sha256(uid.encode("utf-8")).hexdigest() + ".ics"
+                matches = [item for item in existing if item.get("uid") == uid or self.resource(item) == resource]
+                state = "new"
+                if matches:
+                    if (len(matches) == 1 and not matches[0].get("deleted")
+                            and matches[0].get("uid") == uid
+                            and matches[0].get("migration_source_sha256") == digest):
+                        state = "already_imported"
+                    else:
+                        state = "conflict"
+                if state == "new":
+                    item = self._task(str(uuid.uuid4()), values["title"], actor,
+                                      {**values, "list_id": list_id}, created_at=utc_now())
+                    # The normal task store intentionally limits field sizes.
+                    # Reject unsupported truncation instead of hiding migration loss.
+                    for key in ("title", "description", "url", "organizer", "rrule"):
+                        if str(values.get(key, "")).strip() != item.get(key, ""):
+                            raise ValueError("VTODO text exceeds supported task limits")
+                    for key in ("attendees", "related_to", "rdates", "exdates", "extra_lines", "calendar_extra_lines"):
+                        if list(values.get(key, [])) != item.get(key, []):
+                            raise ValueError("VTODO properties exceed supported task limits")
+                    if set(values.get("categories", [])) != set(item.get("categories", [])):
+                        raise ValueError("VTODO categories exceed supported task limits")
+                    item.update({"caldav_resource": resource, "migration_source_sha256": digest,
+                                 "updated_at": utc_now(), "updated_by": actor})
+                    additions.append(item)
+                rows.append({"title": values["title"], "uid": uid, "status": values["status"],
+                             "due": values.get("due", ""), "state": state})
+            report = {"list_name": target["name"], "list_id": list_id, "total": len(rows),
+                      "new": len(additions), "already_imported": sum(row["state"] == "already_imported" for row in rows),
+                      "conflicts": sum(row["state"] == "conflict" for row in rows),
+                      "ignored_events": ignored_events, "rows": rows, "imported": 0}
+            return report, additions
+
+        if preview:
+            report, _ = prepare(self._read())
+            return report
+        with exclusive_file_lock(self.lock):
+            data = self._read()
+            report, additions = prepare(data)
+            if report["conflicts"]:
+                raise ValueError("task import contains UID conflicts; no tasks were written")
+            if additions:
+                self._ensure_default(data, actor)
+                data["items"].extend(additions)
+                for item in additions:
+                    self._bump(data, actor, self.resource(item), False, list_id)
+                self._write(data)
+                report["imported"] = len(additions)
+        for item in additions:
+            self.history.record("todo_vtodo_imported", actor, "todo", item["id"], item)
+        return report
+
     def get_resource(self, resource: str, actor: str, list_id: str = "") -> dict[str, Any] | None:
         return next((item for item in self.items(actor, list_id=list_id) if self.resource(item) == resource), None)
 

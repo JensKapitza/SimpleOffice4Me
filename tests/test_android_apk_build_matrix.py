@@ -4,9 +4,25 @@ import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 
 
 class AndroidApkBuildMatrixTest(unittest.TestCase):
+    def test_audio_and_pdf_workers_stay_private_in_the_same_apk(self):
+        manifest = ElementTree.parse("android/apk/app/src/main/AndroidManifest.xml")
+        android = "{http://schemas.android.com/apk/res/android}"
+        boundaries = {
+            ".AndroidBroadcastReceiveService": ("foregroundServiceType", "mediaPlayback"),
+            ".AndroidPdfOcrRenderService": ("isolatedProcess", "true"),
+        }
+        services = manifest.findall("application/service")
+        for name, (boundary, value) in boundaries.items():
+            with self.subTest(service=name):
+                entries = [svc for svc in services if svc.get(android + "name") == name]
+                self.assertEqual(len(entries), 1)
+                self.assertEqual(entries[0].get(android + "exported"), "false")
+                self.assertEqual(entries[0].get(android + boundary), value)
+
     def test_gradle_exposes_only_the_verified_arm64_runtime_profile(self):
         text = Path("android/apk/app/build.gradle").read_text(encoding="utf-8")
         self.assertIn("'arm64-v8a': '3.14'", text)
@@ -78,6 +94,24 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
         self.assertIn("VERSIONED_OUTPUT", text)
         self.assertIn("SIMPLEOFFICE_BUILD_DATE", text)
         self.assertIn("SIMPLEOFFICE_BUILD_SEQUENCE", text)
+
+    def test_main_pushes_supersede_only_their_own_apk_build_queue(self):
+        directory = Path(".github/workflows")
+        workflow = (directory / "android-apk-build.yml").read_text(encoding="utf-8")
+        group, cancel = workflow.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+        self.assertEqual(
+            group,
+            "  group: ${{ github.workflow }}-${{ github.event_name }}-"
+            "${{ github.event.pull_request.number || "
+            "(github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}",
+        )
+        self.assertEqual(
+            cancel,
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' || "
+            "(github.event_name == 'push' && github.ref == 'refs/heads/main') }}",
+        )
+        release = (directory / "android-apk-release.yml").read_text(encoding="utf-8")
+        self.assertIn("  cancel-in-progress: false", release)
 
     def test_inventory_only_prs_rebuild_the_android_webview_assets(self):
         workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
