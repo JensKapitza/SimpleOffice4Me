@@ -20,10 +20,10 @@
             {% if feature_enabled('projects') %}<li><a class="dropdown-item" href="{{ url_for('tasks.board') }}">{{ 'Tasks' if g.language == 'en' else 'Aufgaben' }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('documents.notes_wiki') }}">{{ tr('notes') }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('shopping.index') }}">{{ 'Shopping' if g.language == 'en' else 'Einkaufen' }}</a></li>
+            <li><a class="dropdown-item fw-semibold" href="{{ url_for('inventory.manage_stock') }}">{{ 'Stock & inventory' if g.language == 'en' else 'Lager & Bestand' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('documents.objects') }}">{{ 'Objects' if g.language == 'en' else 'Objekte' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('documents.forms') }}">{{ 'Forms' if g.language == 'en' else 'Formulare' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('rentals.index') }}">{{ 'Rentals' if g.language == 'en' else 'Vermietung' }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('inventory.index') }}">{{ 'Inventory scan' if g.language == 'en' else 'Inventar Scan' }}</a></li>
           </ul>
         </div>
 

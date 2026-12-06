@@ -9,7 +9,7 @@ from flask import flash, jsonify, redirect, request, url_for
 from ..access_control import audit
 from ..auth import login_required
 from ..object_store import ObjectStore
-from .routes import _actor, _object_update_values, _objects, _root, _store, assign_object_to_location, bp
+from .routes import _actor, _object_update_values, _root, _store, bp
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +46,25 @@ def _remirror_subtree(root: Any, location_id: str, actor: str) -> tuple[list[str
                 failed.append(moved_id)
                 continue
         remirrored.append(moved_id)
+    locations = {row["location_id"]: row for row in library.locations()}
     for object_id, assigned_id in library.subtree_contents(location_id).items():
         try:
-            assign_object_to_location(object_id, assigned_id, actor, root=root)
+            item = objects.object(object_id)
+            location = locations.get(assigned_id)
+            if location is None:
+                raise ValueError("Standort konnte nicht aktualisiert werden")
+            path = library.location_path(assigned_id, locations=locations) or location["name"]
+            code = str(location.get("code", ""))
+            fields = item.get("fields", {})
+            # A box moved, not the item within it. Keep the original assignment
+            # (including the scan, actor, timestamp and return deadline).
+            if (library.assignment(object_id) or {}).get("location_id") != assigned_id:
+                continue
+            if (item.get("location") != path or fields.get("library_location_id") != assigned_id
+                    or fields.get("library_location_code") != code):
+                objects.update(object_id, _object_update_values(
+                    item, location=path, location_id=assigned_id, location_code=code,
+                ), actor)
         except ValueError:
             failed.append(object_id)
             continue

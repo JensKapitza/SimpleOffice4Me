@@ -68,6 +68,25 @@ class LibraryStoreTest(unittest.TestCase):
         self.assertEqual("Wohnzimmer / Regal 2", self.store.location_path(shelf["location_id"]))
         self.assertEqual(shelf["location_id"], self.store.find_location("lib-l0002")["location_id"])
 
+    def test_shared_location_code_is_persisted_without_an_implicit_choice(self):
+        shelf = self.store.create_location("Regal Test", "owner", code="old-box")
+        new = self.store.create_location("Neu", "owner")
+        same_name = self.store.create_location("old-box", "owner")
+        self.assertNotEqual(shelf["location_id"], same_name["location_id"])
+        plan = self.store.plan_location_code_change("old-box", "add", new["location_id"], "owner")
+        self.store.apply_location_code_change("old-box", "add", new["location_id"], "owner", expected=plan["revision"])
+        reopened = LibraryStore(self.store.root)
+        self.assertIsNone(reopened.find_location("old-box"))
+        self.assertEqual({shelf["location_id"], new["location_id"]}, set(reopened.resolve_location_code("OLD-BOX")["active"]))
+        self.assertEqual(shelf["location_id"], reopened.find_location(shelf["location_id"])["location_id"])
+        for row in (shelf, new):
+            review = reopened.plan_location_code_change("old-box", "deactivate", row["location_id"], "owner")
+            reopened.apply_location_code_change("old-box", "deactivate", row["location_id"], "owner", expected=review["revision"])
+        self.assertIsNone(reopened.find_location("old-box"))
+        with self.assertRaises(ValueError):
+            reopened.create_location("Darf Code nicht erhalten", "owner", code="old-box")
+        self.assertEqual("inactive", reopened.resolve_location_code("old-box")["status"])
+
     def test_assignment_and_printer_settings_persist(self):
         location = self.store.create_location("Fach A", "tester", code="KRIMI-A")
         assigned = self.store.assign("object-1", location["location_id"], "tester", scanned="978123")

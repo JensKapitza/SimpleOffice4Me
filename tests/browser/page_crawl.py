@@ -33,6 +33,7 @@ CRAWL_SKIP_EXACT = {
     "/auth/logout",
     "/auth/register",
     "/admin/activity",
+    "/datalogger/android-motion",  # Device loopback only; see the Android emulator gate.
     "/documents/mail/autoconfig",
     "/inventory/amazon",
     "/inventory/lookup",

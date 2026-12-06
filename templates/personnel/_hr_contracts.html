@@ -1,0 +1,55 @@
+{% from "components/_record_disclosure.html" import disclosure %}
+{% from "components/_record_mode.html" import record_mode %}
+{% set en = g.language == 'en' %}
+{% set title = 'Contracts and planned hours' if en else 'Arbeitsverträge und Sollzeiten' %}
+<section class="card" {% if can_manage %}data-record-view="staff-contracts.{{ g.user.username }}"{% endif %}>
+  <h2 class="h6 card-header">{{ title }}</h2>
+  {% if can_manage %}
+    <div class="p-2">{{ record_mode('staff-contracts-default-detail', en) }}</div>
+  {% endif %}
+  <div class="table-responsive">
+    <table class="table align-middle mb-0" aria-label="{{ title }}">
+      <thead><tr>
+        <th scope="col">{{ 'Employee' if en else 'Mitarbeiter' }}</th>
+        <th scope="col">{{ 'Planned per week' if en else 'Wochen-Soll' }}</th>
+        <th scope="col">{{ 'Can approve' if en else 'Freigaberecht' }}</th>
+        <th scope="col">{{ 'Contact ID' if en else 'Kontakt-ID' }}</th>
+      </tr></thead>
+      <tbody>
+      {% for item in employees %}
+        <tr data-hr-contract="{{ item.id }}">
+          <th scope="row">
+            {% if can_manage %}
+              {% call disclosure(item.name) %}
+                <p class="mb-1">{{ 'Recurring schedule' if en else 'Regelmäßiger Wochenplan' }}</p>
+                <dl class="mb-2">
+                  {% for day in weekdays %}
+                    {% set label = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[loop.index0] if en else day %}
+                    {% set plan = item.schedule.get(loop.index0|string) %}
+                    <div class="d-flex flex-wrap gap-2" data-hr-plan-day="{{ loop.index0 }}">
+                      <dt>{{ label }}</dt>
+                      <dd class="mb-1">
+                        {% if plan is none %}{{ 'Not configured' if en else 'Nicht eingetragen' }}
+                        {% elif plan.get('hours') %}{{ plan.get('start', '08:00') }} · {{ plan.hours|round(2) }} h
+                        {% else %}{{ 'Day off' if en else 'Arbeitsfrei' }}{% endif %}
+                      </dd>
+                    </div>
+                  {% endfor %}
+                </dl>
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('personnel.index', edit_plan=item.id, _anchor='employee-plan-' ~ item.id) }}">{{ 'Edit schedule' if en else 'Arbeitsplan bearbeiten' }}</a>
+              {% endcall %}
+            {% else %}
+              {{ item.name }}
+            {% endif %}
+          </th>
+          <td>{{ item.week_hours|round(2) }} h</td>
+          <td>{{ ('Yes' if en else 'Ja') if item.can_approve else ('No' if en else 'Nein') }}</td>
+          <td><code>{{ item.contact_id }}</code></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="text-secondary">{{ 'No active employees.' if en else 'Keine aktiven Mitarbeiter.' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
