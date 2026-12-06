@@ -15,6 +15,7 @@
   {% if not enabled %}
     <div class="alert alert-secondary">{{ 'The capability' if g.language == 'en' else 'Die Capability' }} <code>v3.automation</code> {{ 'is disabled.' if g.language == 'en' else 'ist deaktiviert.' }}</div>
   {% else %}
+  {% if local_lamp is defined and local_lamp is not none %}{% include "admin/_local_copy_lamp.html" %}{% endif %}
   {% if copy_notices_enabled %}
   <section class="card mb-4" aria-labelledby="copy-notices-heading" data-copy-notice-feed
            data-endpoint="{{ url_for('v3_automation.copy_notices_feed') }}"
