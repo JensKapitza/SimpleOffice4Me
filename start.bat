@@ -50,6 +50,26 @@ rem Keep the project-owned venv complete on every start. This upgrades an
 rem existing base-only installation and installs Paramiko for SFTP support.
 python -m pip install --disable-pip-version-check --editable "%ROOT%[sftp]"
 if errorlevel 1 goto :install_error
+if not "%SIMPLEOFFICE_OCR_INSTALL%"=="0" (
+  python -c "import rapidocr, onnxruntime" >nul 2>nul
+  if errorlevel 1 (
+    echo Installiere RapidOCR und ONNX Runtime in der Projekt-venv ...
+    python -m pip install --disable-pip-version-check --only-binary=:all: "rapidocr==3.10.0" "onnxruntime==1.32.0"
+    if errorlevel 1 echo WARNUNG: RapidOCR/ONNX Runtime konnten nicht installiert werden; Tesseract bleibt verfuegbar.
+    python -c "import rapidocr, onnxruntime" >nul 2>nul
+    if errorlevel 1 echo WARNUNG: RapidOCR/ONNX Runtime lassen sich in der Projekt-venv nicht importieren.
+  )
+)
+if not "%SIMPLEOFFICE_PIPER_INSTALL%"=="0" (
+  python -c "import shutil; raise SystemExit(0 if shutil.which('piper') else 1)" >nul 2>nul
+  if errorlevel 1 (
+    echo Installiere Piper als fertiges Wheel in der Projekt-venv ...
+    python -m pip install --disable-pip-version-check --only-binary=:all: "piper-tts==1.8.0"
+    if errorlevel 1 echo WARNUNG: Piper konnte nicht installiert werden; Vorlesen bleibt deaktiviert.
+    python -c "import shutil; raise SystemExit(0 if shutil.which('piper') else 1)" >nul 2>nul
+    if errorlevel 1 echo WARNUNG: Piper wurde installiert, aber die CLI ist nicht verfuegbar.
+  )
+)
 python "%ROOT%tools\install_invoice_validator.py"
 python "%ROOT%tools\install_xrechnung_validator.py"
 python -m tools.launcher start

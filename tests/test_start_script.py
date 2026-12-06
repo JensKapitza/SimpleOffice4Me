@@ -28,7 +28,7 @@ class StartScriptTests(unittest.TestCase):
         self.assertIn("pkg", result.stdout)
         self.assertIn("pip", result.stdout)
         self.assertIn("Versionsanforderungen", result.stdout)
-        self.assertIn("SIMPLEOFFICE_PIPER_INSTALL=1", result.stdout)
+        self.assertIn("SIMPLEOFFICE_PIPER_INSTALL=0", result.stdout)
 
     def test_linux_script_rejects_invalid_server_limits_before_starting(self):
         root = Path(__file__).resolve().parents[1]
@@ -101,10 +101,18 @@ class StartScriptTests(unittest.TestCase):
         ):
             self.assertIn(requirement, script)
 
-        # Optional SFTP packages belong to start-sftp.sh and must not be pulled
-        # into an ordinary Web start on Linux or Termux.
+        # Optional SFTP packages are auto-installed as wheels on normal Linux
+        # starts; Termux still uses start-sftp.sh with native pkg libraries.
         self.assertNotIn("python3-paramiko", script)
-        self.assertNotIn('"paramiko": ">=3.5,<6"', script)
+        self.assertIn("paramiko>=3.5,<6", script)
+        self.assertIn('SIMPLEOFFICE_SFTP_INSTALL:-1', script)
+        sftp_install = script.index("install_optional_sftp()")
+        sftp_activation = script.index("install_optional_sftp\ninstall_optional_ocr", sftp_install)
+        web_launch = script.index('exec "$VENV/bin/python" -m tools.launcher start', sftp_activation)
+        self.assertIn("'invoke>=2.0'", script[sftp_install:sftp_activation])
+        self.assertIn("--only-binary=:all:", script[sftp_install:sftp_activation])
+        self.assertIn("import invoke, paramiko", script[sftp_install:sftp_activation])
+        self.assertLess(sftp_activation, web_launch)
 
     def test_playwright_version_matches_project_optional_dependency(self):
         import re
@@ -137,8 +145,9 @@ class StartScriptTests(unittest.TestCase):
         self.assertIn('ONNXRUNTIME_VERSION="1.32.0"', script)
         self.assertEqual(["rapidocr==3.10.0", "onnxruntime==1.32.0"], project["project"]["optional-dependencies"]["ocr"])
         self.assertIn("--only-binary=:all:", script)
-        self.assertIn("SIMPLEOFFICE_PIPER_INSTALL", script)
-        self.assertIn("SIMPLEOFFICE_OCR_INSTALL", script)
+        self.assertIn("SIMPLEOFFICE_PIPER_INSTALL:-1", script)
+        self.assertIn("SIMPLEOFFICE_OCR_INSTALL:-1", script)
+        self.assertIn("SIMPLEOFFICE_SFTP_INSTALL:-1", script)
         self.assertIn('[ "$IS_TERMUX" -eq 0 ]', script)
         self.assertIn('export PATH="$PATH:$VENV/bin"', script)
         self.assertIn('&& ! piper_available; then', script)
@@ -147,6 +156,23 @@ class StartScriptTests(unittest.TestCase):
         self.assertIn('echo "WARNUNG: Piper konnte nicht installiert werden;', script)
         self.assertIn('echo "WARNUNG: RapidOCR/ONNX Runtime konnten nicht installiert werden;', script)
         self.assertIn('[ "$START_MODE" = run ] || optional_engines_ready', script)
+
+    def test_windows_start_installs_missing_optional_ocr_and_piper_wheels(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "start.bat").read_text(encoding="utf-8")
+        self.assertIn('"rapidocr==3.10.0" "onnxruntime==1.32.0"', script)
+        self.assertIn('"piper-tts==1.8.0"', script)
+        self.assertIn("import rapidocr, onnxruntime", script)
+        self.assertIn("SIMPLEOFFICE_OCR_INSTALL%\"==\"0", script)
+        self.assertIn("SIMPLEOFFICE_PIPER_INSTALL%\"==\"0", script)
+        self.assertIn("--only-binary=:all:", script)
+
+    def test_windows_start_installs_sftp_extra_into_project_venv(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "start.bat").read_text(encoding="utf-8")
+        self.assertIn('activate.bat', script)
+        self.assertIn('--editable "%ROOT%[sftp]"', script)
+        self.assertIn('python -m pip install', script)
 
     def test_windows_script_supports_the_same_google_oauth_options(self):
         root = Path(__file__).resolve().parents[1]
