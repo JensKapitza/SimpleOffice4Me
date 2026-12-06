@@ -679,19 +679,17 @@ class FinanceStore:
         from .finance_eur_receipts import SOURCE_TYPE
 
         actor = self._actor(actor)
-        params = [actor, actor, SOURCE_TYPE]
-        restriction = ""
-        if receipt_id:
-            restriction = " AND m.source_id=?"
-            params.append(text(receipt_id, 200))
+        selected_id = text(receipt_id, 200)
         with self._db() as db:
             rows = db.execute(
                 """SELECT m.source_id,m.transaction_id,m.allocated_cents,t.booking_date
                    FROM finance_transaction_match m
                    JOIN finance_bank_transaction t ON t.transaction_id=m.transaction_id
                    JOIN finance_account a ON a.account_id=t.account_id
-                   WHERE m.owner=? AND a.owner=? AND m.source_type=? AND m.state='confirmed'"""
-                + restriction + " ORDER BY t.booking_date,m.transaction_id", params,
+                   WHERE m.owner=? AND a.owner=? AND m.source_type=? AND m.state='confirmed'
+                     AND (?=0 OR m.source_id=?)
+                   ORDER BY t.booking_date,m.transaction_id""",
+                (actor, actor, SOURCE_TYPE, bool(receipt_id), selected_id),
             ).fetchall()
         return [dict(row) for row in rows]
 
