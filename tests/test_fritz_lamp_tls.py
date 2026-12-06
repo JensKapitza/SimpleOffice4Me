@@ -199,6 +199,54 @@ class TestLampTLS(unittest.TestCase):
                           ("PUT", PATH, {"interfaces": {"onOffInterface": {"active": True}}})],
                          self.server.requests)
 
+    def test_queued_copy_switches_only_the_selected_zigbee_actuator_over_tls(self):
+        from datetime import datetime, timedelta, timezone
+
+        from app import workflow_local_lamp as lamp
+        from app.fritz_lamp_config import LampProfile
+        from app.v3_activity import ActivityStore
+        from app.v3_jobs import JobStore, JobWorker
+
+        uid = "Z0017880108AFB58C0B"
+        target = f"/api/v0/smarthome/overview/units/{uid}"
+        configuration = target.replace("/overview/", "/configuration/")
+        self.server.get_reply = (200, json.dumps({
+            **BULB, "UID": uid, "unitType": "avmPlugSocket",
+            "timer": {"timerMode": "countdown", "countdown": {"mode": "turnOff", "time": 10}},
+        }).encode())
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            event = ActivityStore(root).record(
+                "document.copy_completed", "alice", event_id="copy_zigbee_tls", source="browser.document_copy"
+            )
+            profile = LampProfile(True, 12, "fritz.fixture", "192.168.13.5", uid, "tester", self.cert,
+                                  event.event_type, True, 120, "Europe/Berlin", "1example!",
+                                  "a" * 32, (now - timedelta(minutes=1)).isoformat(), required_off_countdown=10)
+            source = Mock()
+            source.load.return_value = profile
+            jobs = JobStore(root)
+            worker = JobWorker(jobs, {lamp.KIND: lambda job: lamp.deliver(root, job)}, "zigbee-tls-test")
+            with (patch.object(lamp, "available", return_value=True),
+                  patch.object(lamp, "_account", return_value=(12, 1)),
+                  patch.object(lamp, "_clock", return_value=now + timedelta(seconds=5)),
+                  patch.object(lamp, "settings", return_value=source),
+                  patch.object(lamp, "_SESSION", ("", "", 0.0))):
+                lamp.dispatch(root, event, "alice")
+                lamp.dispatch(root, event, "alice")
+                self.assertEqual(self.server.requests, [])
+                result = worker.run_once()
+                self.assertEqual(result.state, "succeeded", result.last_error)
+                self.assertIsNone(worker.run_once())
+                lamp.deliver(root, result)
+                receipt, = lamp.management_view(root, "alice", 12)["receipts"]
+                self.assertEqual(receipt["state"], "accepted")
+        self.assertIn(("GET", configuration, None), self.server.requests)
+        self.assertEqual(
+            [request for request in self.server.requests if request[0] == "PUT"],
+            [("PUT", target, {"interfaces": {"onOffInterface": {"active": True}}})],
+        )
+
     def test_discovery_reads_fixed_list_and_never_switches(self):
         raw = [
             {**BULB, "UID": "lamp-2", "deviceUid": "parent", "name": "Same"},
