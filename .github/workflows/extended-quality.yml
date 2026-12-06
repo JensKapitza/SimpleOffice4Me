@@ -123,6 +123,8 @@ jobs:
         run: node --test tests/record-table.test.cjs
       - name: Test Android sensor measurement and channel flows
         run: node --test tests/android_datalogger_motion.test.cjs
+      - name: Test Pico station setup and the actual v2 firmware wire contract
+        run: node --test tests/kids_reaction_array_usb.test.cjs tests/kids_reaction_rooms.test.cjs
       - name: Mini Services software acceptance smoke
         shell: bash
         run: |
@@ -166,3 +168,13 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Verify navigation, consent, notices and history in Chromium
         run: python tests/browser/screen_support_smoke.py
+      - name: Verify optional Pico status display and reaction timing
+        run: python -m unittest -v tests.test_pico_reaction_array_driver tests.test_pico_reaction_station_display
+      - name: Verify standalone one-shot Pico actions against a local TLS receiver
+        run: python -m unittest -v tests.test_network_shortcuts tests.test_pico_fixed_https
+      - name: Verify authorized local Pico task workflows through the app
+        run: python -m unittest -v tests.test_kids_reaction_pico_workflows
+      - name: Verify saved Pico profiles and shortcut activation in signed-in Chromium
+        env:
+          SIMPLEOFFICE_KIDS_REACTION_BROWSER_REQUIRED: '1'
+        run: python -m unittest -v tests.test_kids_reaction_rooms.ReactionRoomMobileBrowserTests
