@@ -111,3 +111,17 @@ False equal to 0). The checks cover the initial snapshot and both readbacks.
 Missing legacy size remains supported and the actual measured byte count
 is returned. Equal hashes do not justify accepting malformed sizes; failed
 verification does not acknowledge the import or overwrite the source bytes.
+
+The authenticated document detail displays the saved folder-import provenance
+under **Import source**, including for an import without a source-folder link.
+It shows the original file name, relative source path, source modification time
+and import time. Both times are labeled UTC; unknown values are shown as such.
+Unix epoch zero is a known source modification time, not an unknown value.
+Opening the detail does not create import history entries or activate an OCR
+version. Provenance follows the document's existing view permissions and is not
+added to public share views.
+
+The display also validates saved provenance against the canonical import path
+limits (UTF-8 byte length, segment and depth limits, NFC and portable names).
+Malformed legacy metadata is not rendered or interpreted as a filesystem path;
+the document remains unchanged and accessible under its usual permissions.
