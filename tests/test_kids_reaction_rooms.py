@@ -1,7 +1,13 @@
 """Real signed-in Flask clients with independent sessions; no phone is simulated as hardware."""
+import os
+import threading
+import unittest
+from contextlib import ExitStack
+
 from app import app
 from app.kids_reaction_room import ReactionRooms
 from tests.http_api_fixture import CsrfMetadata, PublicHttpTestCase
+from werkzeug.serving import make_server
 
 
 ORIGIN = "https://192.168.5.10:8443"
@@ -47,6 +53,33 @@ class ReactionRoomTests(PublicHttpTestCase):
         self.assertEqual(status, response.status_code, response.get_data(as_text=True)[:500])
         self.assertEqual("private, no-store", response.headers["Cache-Control"])
         return response.get_json()
+
+    def test_pico_profile_persists_per_account_and_device_without_execution(self):
+        identity = "0123456789abcdef"
+        path = f"{PAGE}/pico-profile/{identity}"
+        payload = {"name": "Werkstatt", "bindings": {"1": "reaction", "7": "datalogger"}}
+        headers = {"X-CSRF-Token": self.csrf[self.client], "Origin": ORIGIN}
+        response = self.client.post(path, base_url=ORIGIN, headers=headers, json=payload)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        self.assertEqual(payload, response.get_json())
+        self.assertEqual(payload, self.client.get(path, base_url=ORIGIN).get_json())
+        self.assertEqual({"name": "", "bindings": {}}, self.visitor.get(path, base_url=ORIGIN).get_json())
+        other = self.client.get(f"{PAGE}/pico-profile/fedcba9876543210", base_url=ORIGIN)
+        self.assertEqual({"name": "", "bindings": {}}, other.get_json())
+
+    def test_pico_profile_rejects_unapproved_actions_origins_and_unauthenticated_reads(self):
+        path = f"{PAGE}/pico-profile/0123456789abcdef"
+        headers = {"X-CSRF-Token": self.csrf[self.client], "Origin": ORIGIN}
+        for bindings in ({"1": "https://example.invalid"}, {"8": "reaction"}, {"01": "logic"}):
+            response = self.client.post(path, base_url=ORIGIN, headers=headers, json={"name": "Array", "bindings": bindings})
+            self.assertEqual(400, response.status_code)
+        response = self.client.post(path, base_url=ORIGIN, headers={**headers, "Origin": "https://example.invalid"},
+                                    json={"name": "Other origin", "bindings": {}})
+        self.assertEqual(403, response.status_code)
+        response = app.test_client().get(path, base_url=ORIGIN)
+        self.assertIn(response.status_code, (302, 401, 403))
+        self.assertEqual({"name": "", "bindings": {}}, self.client.get(path, base_url=ORIGIN).get_json())
 
     def enroll(self):
         a = self.send(self.client, "host", status=201)
@@ -132,6 +165,9 @@ class ReactionRoomTests(PublicHttpTestCase):
         with self.client.get(PAGE, base_url=ORIGIN) as page:
             self.assertIn(b"data-room-host", page.data)
             self.assertIn(b'value="ordered"', page.data)
+            self.assertIn(b"Pico GPIO", page.data)
+            self.assertTrue(b"Full wiring and test guide" in page.data
+                            or "Vollständige Anschluss- und Testanleitung".encode() in page.data)
             self.assertIn("no-referrer", page.headers["Referrer-Policy"])
         with self.client.get(PAGE, base_url="http://192.168.5.10") as page:
             self.assertNotIn(b"data-room-host", page.data)
@@ -236,3 +272,195 @@ class ReactionRoomTests(PublicHttpTestCase):
         self.assertEqual(302, anonymous.get(f"{PAGE}/qr?code={a['join_code']}", base_url=ORIGIN).status_code)
         plain = self.client.get(f"{PAGE}/qr?code={a['join_code']}", base_url="http://192.168.5.10:8443")
         self.assertEqual(403, plain.status_code)
+
+
+class ReactionRoomMobileBrowserTests(PublicHttpTestCase):
+    @classmethod
+    def setUpClass(cls):
+        if os.getenv("SIMPLEOFFICE_KIDS_REACTION_BROWSER_REQUIRED") != "1":
+            raise unittest.SkipTest("Set SIMPLEOFFICE_KIDS_REACTION_BROWSER_REQUIRED=1 for the mobile Chromium check")
+        from tests import test_inventory_intake_browser as browser_fixture
+        if browser_fixture.sync_playwright is None:
+            raise RuntimeError("Use the project's Playwright Chromium test extra.")
+
+    def test_mobile_lobby_exposes_pico_safety_without_horizontal_overflow(self):
+        from playwright.sync_api import expect, sync_playwright
+        from tests import test_inventory_intake_browser as browser_fixture
+
+        server = make_server("127.0.0.1", 0, app, threaded=True, ssl_context="adhoc")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        origin = f"https://127.0.0.1:{server.server_port}"
+        configured = os.getenv("SIMPLEOFFICE_INTAKE_CHROMIUM")
+        engine = {"executable_path": configured} if configured else {"channel": "chromium"}
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, **engine)
+            try:
+                context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
+                                              has_touch=True, ignore_https_errors=True, service_workers="block")
+                try:
+                    page = context.new_page()
+                    page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/")
+                               else route.abort())
+                    page.goto(origin + "/auth/login")
+                    username = page.locator('input[name="username"]')
+                    username.fill("owner")
+                    page.locator('input[name="password"]').fill("test-only-api-password")
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+                    page.goto(origin + PAGE, wait_until="domcontentloaded")
+                    details = page.locator("[data-room-entry] > details")
+                    expect(details.locator("summary")).to_be_visible()
+                    details.locator("summary").click()
+                    expect(details).to_contain_text("Pico GPIO")
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),
+                                         page.evaluate("window.innerWidth"))
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+
+    def test_shortcut_profile_saved_and_used_in_the_real_authenticated_page(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        wire = """
+        (() => {
+          const identity = "1234567890abcdef";
+          const stage = window.picoFixtureStage = {chosen: 0, opened: 0, hello: 0, heartbeat: 0, closed: 0};
+          let epoch, controller, mode = "locked", event = 0;
+          const enc = new TextEncoder(), dec = new TextDecoder();
+          const emit = line => controller.enqueue(enc.encode(line + "\\n"));
+          const port = Object.assign(new EventTarget(), {
+            async open() {
+              stage.opened++;
+              this.readable = new ReadableStream({start(c) { controller = c; }});
+              this.writable = new WritableStream({
+                write(frame) {
+                  const [verb, incoming, seq, key] = dec.decode(frame).trim().split(" ");
+                  if (verb === "HELLO2") {
+                    stage.hello++;
+                    epoch = incoming;
+                    emit(`READY2 ${epoch} ${identity} 5 locked`);
+                  } else if (verb === "KEEP2") {
+                    stage.heartbeat++;
+                    emit(`PONG2 ${epoch} ${identity} ${seq} ${mode} 1`);
+                  } else if (verb === "MODE2") {
+                    mode = key;
+                    emit(`MODE2 ${epoch} ${identity} ${key} ${seq}`);
+                  }
+                }
+              });
+            },
+            async close() { stage.closed++; }
+          });
+          Object.defineProperty(navigator, "serial", {
+            configurable: true, value: {async requestPort() { stage.chosen++; return port; }}
+          });
+          window.pressTestPicoButton = (number) => emit(`BUTTON2 ${epoch} ${identity} ${++event} ${number}`);
+        })();
+        """
+        server = make_server("127.0.0.1", 0, app, threaded=True, ssl_context="adhoc")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        origin = f"https://127.0.0.1:{server.server_port}"
+        binary = os.getenv("SIMPLEOFFICE_INTAKE_CHROMIUM")
+        options = {"executable_path": binary} if binary else {"channel": "chromium"}
+        with sync_playwright() as runtime, ExitStack() as stack:
+            browser = runtime.chromium.launch(headless=True, **options)
+            stack.callback(browser.close)
+            context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True,
+                                          ignore_https_errors=True, service_workers="block")
+            stack.callback(context.close)
+            page = context.new_page()
+            page.add_init_script(wire)
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/")
+                       else route.abort())
+            page.goto(origin + "/auth/login")
+            username = page.locator('input[name="username"]')
+            username.fill("owner")
+            page.locator('input[name="password"]').fill("test-only-api-password")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+
+            def connect():
+                page.goto(origin + PAGE)
+                page.locator("[data-room-usb-protocol]").select_option("array")
+                page.locator("[data-room-usb]").click()
+                try:
+                    expect(page.locator("[data-room-usb-array-identity]")).to_contain_text("1234567890abcdef")
+                except AssertionError as exc:
+                    self.fail(f"Serial fixture counters: {page.evaluate('window.picoFixtureStage')}. {exc}")
+                page.locator("[data-room-pico-profile] summary").click()
+                expect(page.locator("[data-room-pico-profile-name]")).to_be_enabled()
+
+            connect()
+            name = page.locator("[data-room-pico-profile-name]")
+            name.fill("Werkstatt")
+            page.locator("#pico-button-5").select_option("reaction")
+            with page.expect_response(lambda r: r.request.method == "POST" and "/pico-profile/" in r.url) as saved:
+                page.locator("[data-room-pico-profile-save]").click()
+            self.assertEqual(200, saved.value.status)
+            connect()
+            expect(name).to_have_value("Werkstatt")
+            expect(page.locator("#pico-button-5")).to_have_value("reaction")
+            page.locator("[data-room-usb-array-shortcut]").click()
+            arm = page.locator("[data-room-pico-profile-arm]")
+            expect(arm).to_be_enabled()
+            page.evaluate("window.pressTestPicoButton(5)")
+            expect(page.locator("[data-room-usb-array-note]")).to_contain_text("5")
+            self.assertEqual(origin + PAGE, page.url)
+            arm.click()
+            page.evaluate("window.pressTestPicoButton(4)")
+            expect(page.locator("[data-room-usb-array-note]")).to_contain_text("4")
+            self.assertEqual(origin + PAGE, page.url)
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                page.evaluate("window.pressTestPicoButton(5)")
+            self.assertEqual(origin + "/kids/reaktionsparcours/", page.url)
+
+            from app.settings_store import SettingsStore
+            from app.todo_store import TodoStore
+            from app.v3_automation import AutomationStore
+
+            root = app.config["DOCUMENT_ROOT"]
+            settings = SettingsStore(root)
+            values = settings.settings()
+            values["v3"]["v3.automation"] = True
+            settings.save(values, "owner")
+            connect()
+            setup = page.locator('[data-room-pico-profile] a[href="/automation-v3#pico-task-setup"]')
+            setup.click()
+            expect(page.locator("#pico-task-title")).to_be_visible()
+            page.locator("#pico-task-title").fill("Check workshop stock")
+            with page.expect_response(lambda r: r.url.endswith("/automation-v3/pico-task")) as preset:
+                page.locator("#pico-task-setup button").click()
+            self.assertEqual(303, preset.value.status)
+            self.assertEqual([], TodoStore(root).items("owner"))
+            rule, = AutomationStore(root).list("owner")
+            connect()
+            page.locator("#pico-button-5").select_option("task:" + rule.rule_id)
+            with page.expect_response(lambda r: r.request.method == "POST" and "/pico-profile/" in r.url) as saved:
+                page.locator("[data-room-pico-profile-save]").click()
+            self.assertEqual(200, saved.value.status)
+            connect()
+            expect(page.locator("#pico-button-5")).to_have_value("task:" + rule.rule_id)
+            page.locator("[data-room-usb-array-shortcut]").click()
+            expect(arm).to_be_enabled()
+            page.evaluate("window.pressTestPicoButton(5)")
+            expect(page.locator("[data-room-usb-array-note]")).to_contain_text("5")
+            self.assertEqual([], TodoStore(root).items("owner"))
+            with page.expect_response(lambda r: r.url.endswith("/workflow") and r.status == 201):
+                arm.click()
+            expect(arm).to_have_attribute("aria-pressed", "true")
+            with page.expect_response(lambda r: r.url.endswith("/workflow") and r.status == 200) as written:
+                page.evaluate("window.pressTestPicoButton(5)")
+            self.assertEqual("succeeded", written.value.json()["status"])
+            expect(arm).to_have_attribute("aria-pressed", "false")
+            page.evaluate("window.pressTestPicoButton(5)")
+            expect(page.locator("[data-room-usb-array-note]")).to_contain_text("5")
+            self.assertEqual(["Check workshop stock"], [row["title"] for row in TodoStore(root).items("owner")])

@@ -5,6 +5,7 @@ import socket
 import ssl
 import tempfile
 import threading
+import time
 from http.client import HTTPSConnection
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -18,6 +19,7 @@ from app.lan_proxy import LanProxyRuntime
 from app.lan_proxy_self_signed import CERT_NAME
 from tests.http_api_fixture import CsrfMetadata, PublicHttpTestCase
 from tests.test_kids_reaction_rooms import API, PAGE
+from tests.test_pico_reaction_integration import locally_measured_frame
 
 
 class TLSBrowserClient:
@@ -27,6 +29,7 @@ class TLSBrowserClient:
         self.connection = connection
         self.cookies = SimpleCookie()
         self.token = ""
+        self.last_headers = {}
         self.origin = f"https://127.0.0.1:{connection.port}"
 
     def fetch(self, method, path, body=None, mime=None):
@@ -35,6 +38,7 @@ class TLSBrowserClient:
             headers.update({"Content-Type": mime, "X-CSRF-Token": self.token, "Origin": self.origin})
         self.connection.request(method, path, body=body, headers=headers)
         response = self.connection.getresponse()
+        self.last_headers = dict(response.getheaders())
         for key, value in response.getheaders():
             if key.lower() == "set-cookie":
                 self.cookies.load(value)
@@ -113,7 +117,10 @@ class ReactionRoomTLSIntegrationTests(PublicHttpTestCase):
             self.addCleanup(connection.close)
             browser = TLSBrowserClient(connection)
             self.assertEqual(302, browser.login(identity))
-            self.assertIn(b"data-room-host", browser.read_form(PAGE))
+            page = browser.read_form(PAGE)
+            self.assertIn(b"data-room-host", page)
+            self.assertIn(b"data-room-usb", page)
+            self.assertIn("serial=(self)", browser.last_headers["Permissions-Policy"])
             browsers.append(browser)
         host, phone = browsers
         status, a = host.room("host")
@@ -122,17 +129,26 @@ class ReactionRoomTLSIntegrationTests(PublicHttpTestCase):
         self.assertEqual(201, status)
         status, active = host.room("start", token=a["token"], mode="practice")
         self.assertEqual(200, status)
-        for station, enrolled in zip(browsers, (a, b)):
+        for index, (station, enrolled) in enumerate(zip(browsers, (a, b))):
             status, seen = station.room("state", token=enrolled["token"])
             self.assertEqual(200, status)
             self.assertEqual(active["target"], seen["target"])
             ticket = seen["target"]["ticket"]
             self.assertEqual(200, station.room("ack", token=enrolled["token"], ticket=ticket)[0])
-            status, active = station.room("press", token=enrolled["token"], ticket=ticket, ms=0)
+            elapsed = 0
+            if index == 1:
+                frame = locally_measured_frame(ticket)
+                _, _, _, _, ms, _ = frame.decode().split()
+                elapsed = int(ms)
+                time.sleep(0.24)
+            status, active = station.room("press", token=enrolled["token"], ticket=ticket, ms=elapsed)
             self.assertEqual(200, status)
         status, shared = host.room("state", token=a["token"])
         self.assertEqual(200, status)
         self.assertEqual([1, 2], [row["id"] for row in shared["scores"][0]["rows"]])
+        self.assertEqual([0, 173], [row["ms"] for row in shared["scores"][0]["rows"]])
+        self.assertEqual(shared["scores"], phone.room("state", token=b["token"])[1]["scores"])
+        self.assertEqual(409, phone.room("press", token=b["token"], ticket=ticket, ms=173)[0])
         status, ordered = host.room("start", token=a["token"], mode="ordered")
         expected = [1, 2, 1, 2, 2, 1]
         self.assertEqual(200, status)
