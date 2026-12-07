@@ -200,6 +200,38 @@ class InventoryStationSetupBrowserTests(PublicHttpTestCase):
                     network.get_attribute("data-missing"))
                 expect(network.locator('[data-transport="wifi"][data-stage="ipv6"]')).to_have_text(
                     network.get_attribute("data-present"))
+                device_table = network.locator("[data-network-interfaces]")
+                report_with_devices = {
+                    **detailed_network,
+                    "observed_at": "2026-12-07T10:00:00Z",
+                    "wifi_interfaces": [
+                        {"bus": "internal", "stage": "connected", "dhcp4": "observed",
+                         "link": "up", "ipv4": "present", "ipv6": "none_observed"},
+                        {"bus": "usb", "stage": "authentication", "dhcp4": "unknown",
+                         "link": "waiting", "ipv4": "none_observed", "ipv6": "none_observed"},
+                    ],
+                }
+                read_network(report_with_devices)
+                expect(device_table.locator("tbody tr")).to_have_count(2)
+                expect(device_table.locator("tbody tr").nth(1)).to_contain_text("USB")
+                expect(device_table.locator("tbody tr").nth(1)).not_to_contain_text("DHCPv4-Konfiguration beobachtet")
+                expect(network.locator("[data-network-observation-time] time")).to_have_text("2026-12-07 10:00:00 UTC")
+                read_network({**report_with_devices, "observed_at": "2026-02-29T10:00:00Z"})
+                expect(network_message).to_have_text(network.get_attribute("data-invalid"))
+                expect(device_table).to_be_hidden()
+                expect(network_details).to_be_hidden()
+                expect(network.locator("[data-network-observation-time]")).to_be_hidden()
+                read_network(network_status)
+                expect(network_message).to_have_text(network.get_attribute("data-observed"))
+                expect(network_details).to_be_visible()
+                expect(device_table).to_be_hidden()
+                expect(network.locator("[data-network-observation-time]")).to_be_hidden()
+                read_network({**report_with_devices, "wifi_interfaces": [
+                    {**report_with_devices["wifi_interfaces"][0], "ssid": "never-display-this"},
+                ]})
+                expect(network_message).to_have_text(network.get_attribute("data-invalid"))
+                expect(device_table).to_be_hidden()
+                expect(network.locator("[data-network-observation-time]")).to_be_hidden()
                 read_network({**network_status, "ssid": "never-display-this"})
                 expect(network_message).to_have_text(network.get_attribute("data-invalid"))
                 expect(network_details).to_be_hidden()
