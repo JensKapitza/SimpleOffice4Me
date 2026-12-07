@@ -147,23 +147,28 @@ def einvoice_xml_download(invoice_id: str):
 @bp.get("/invoices/<invoice_id>/draft-exchange.json")
 @login_required
 def invoice_draft_exchange_download(invoice_id: str):
+    return _draft_exchange_download(invoice_id, as_zip=False)
+
+
+@bp.get("/invoices/<invoice_id>/draft-exchange.zip")
+@login_required
+def invoice_draft_package_download(invoice_id: str):
+    return _draft_exchange_download(invoice_id, as_zip=True)
+
+
+def _draft_exchange_download(invoice_id: str, *, as_zip: bool):
     """Offer only editable draft values, never bank data, payments or notes."""
-    import json
-    from .invoice_draft_exchange import MAX_BYTES, MAX_LINES, export_draft, read_exchange
+    from .invoice_internal_package import draft_exchange_bytes, write_internal_package
 
     _, _, row = _managed_draft(invoice_id)
     try:
-        if len(row["lines"]) > MAX_LINES:
-            raise ValueError("too many lines")
-        data = json.dumps(export_draft(row), ensure_ascii=False, indent=2).encode("utf-8")
-        if len(data) > MAX_BYTES:
-            raise ValueError("draft too large")
-        read_exchange(data)
+        data = write_internal_package(row) if as_zip else draft_exchange_bytes(row)
     except (ValueError, KeyError, TypeError, RecursionError):
         abort(422, "Dieser Entwurf überschreitet das Austauschformat oder enthält nicht unterstützte Werte.")
+    number = _safe_filename(row["invoice_number"])
     response = send_file(io.BytesIO(data), as_attachment=True,
-                         download_name=f"Rechnungsentwurf-{_safe_filename(row['invoice_number'])}.json",
-                         mimetype="application/json")
+                         download_name=f"Intern-Rechnungsentwurf-{number}.zip" if as_zip else f"Rechnungsentwurf-{number}.json",
+                         mimetype="application/zip" if as_zip else "application/json")
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -193,14 +198,15 @@ def invoice_draft_exchange_preview(invoice_id: str):
     from decimal import InvalidOperation
     from flask import make_response, request
     from .einvoice_snapshot import snapshot_digest
-    from .invoice_draft_exchange import MAX_BYTES, export_draft, preview_exchange, read_exchange, reviewed_digest
+    from .invoice_draft_exchange import export_draft, preview_exchange, reviewed_digest
+    from .invoice_internal_package import MAX_UPLOAD_BYTES, read_internal_exchange
 
     root, actor, row = _managed_draft(invoice_id)
     upload = request.files.get("exchange")
     if upload is None:
         abort(400, "Bitte eine SimpleOffice-Entwurfsdatei auswählen.")
     try:
-        proposed = read_exchange(upload.stream.read(MAX_BYTES + 1))
+        proposed = read_internal_exchange(upload.stream.read(MAX_UPLOAD_BYTES + 1))
         if proposed["invoice_id"] != invoice_id or proposed["base"] != snapshot_digest(row):
             abort(409, "Die Datei gehört zu einem anderen oder inzwischen geänderten Entwurf.")
         _, candidate = preview_exchange(root, row, proposed, actor)
@@ -305,4 +311,32 @@ def invoice_draft_review_download(invoice_id: str):
     response = send_file(io.BytesIO(pdf), as_attachment=True,
                          download_name="Zur-Freigabe-keine-Rechnung.pdf", mimetype="application/pdf")
     response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@bp.get("/invoices/<invoice_id>/customer.zip")
+@login_required
+def invoice_customer_download(invoice_id: str):
+    """The finalized customer documents only; never the internal work package."""
+    from .invoice_customer_package import ISSUED_STATES, customer_invoice_zip
+
+    if not has_feature(g.user, "documents"):
+        abort(403)
+    root, actor = _invoice_root(), _actor()
+    row = _managed_or_404(root, invoice_id, actor)
+    if row.get("status") not in ISSUED_STATES or not row.get("document_id"):
+        abort(409, "Eine Kundenrechnung muss zuerst festgeschrieben werden.")
+    name = _safe_filename(str(row["invoice_number"]))
+    try:
+        target = customer_invoice_zip(root, row, actor)
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+        abort(409, "Die archivierten Kundenformate konnten nicht vollständig geprüft werden.")
+    try:
+        response = send_file(target, as_attachment=True, download_name=f"Kundenrechnung-{name}.zip",
+                             mimetype="application/zip", conditional=False, etag=False)
+    except Exception:
+        target.close()
+        raise
+    response.headers["Cache-Control"] = "private, no-store"
+    response.call_on_close(target.close)
     return response

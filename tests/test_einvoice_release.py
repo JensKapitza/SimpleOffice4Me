@@ -11,6 +11,7 @@ import io
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -351,6 +352,54 @@ class ReleaseRouteTests(PublicHttpTestCase):
         self._login(client, "intruder")
         self._grant_documents("intruder")
         return client
+
+    def test_customer_zip_refuses_unrelated_pdf_attachment(self):
+        from app.invoice_customer_package import _check_invoice_pdf
+
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        writer.add_attachment("Interne-Kalkulation.txt", b"do not send")
+        root, _ = self._setup_invoice()
+        pdf = root / "synthetic.pdf"
+        writer.write(pdf)
+        with self.assertRaisesRegex(ValueError, "unexpected embedded attachments"):
+            _check_invoice_pdf(pdf)
+
+    def test_customer_zip_contains_only_verified_pdf_until_separate_xml_release(self):
+        root, row = self._setup_invoice()
+        original = archived_pdf_bytes(root, row)
+        path = f"/documents/business/invoices/{row['invoice_id']}/customer.zip"
+        result = self.client.get(path)
+        self.assertEqual(200, result.status_code, result.data[:400])
+        self.assertEqual("private, no-store", result.headers["Cache-Control"])
+        self.assertIn("attachment;", result.headers["Content-Disposition"])
+        with zipfile.ZipFile(io.BytesIO(result.data)) as archive:
+            self.assertEqual(["Rechnung-2026-0042.pdf"], archive.namelist())
+            self.assertEqual(original, archive.read(archive.namelist()[0]))
+        result.close()
+        self.assertIn(self._intruder_client().get(path).status_code, {403, 404})
+        draft = {**row, "status": "draft"}
+        (root / CONTROL_DIR / INVOICE_DIR / f"{row['invoice_id']}.json").write_text(json.dumps(draft))
+        self.assertEqual(409, self.client.get(path).status_code)
+
+    @unittest.skipUnless(KOSIT_AVAILABLE, "KoSIT validator with Java is required")
+    def test_customer_zip_contains_released_formats_only_and_refuses_mismatched_hash(self):
+        root, row = self._setup_invoice()
+        original = archived_pdf_bytes(root, row)
+        release_einvoice(root, row, "owner")
+        xml = root / CONTROL_DIR / INVOICE_DIR / f"{row['invoice_id']}.xrechnung.xml"
+        path = f"/documents/business/invoices/{row['invoice_id']}/customer.zip"
+        result = self.client.get(path)
+        self.assertEqual(200, result.status_code, result.data[:400])
+        with zipfile.ZipFile(io.BytesIO(result.data)) as archive:
+            self.assertEqual(["Rechnung-2026-0042.pdf", "XRechnung-2026-0042.xml"], archive.namelist())
+            self.assertEqual(original, archive.read("Rechnung-2026-0042.pdf"))
+            self.assertEqual(xml.read_bytes(), archive.read("XRechnung-2026-0042.xml"))
+        result.close()
+        xml.write_bytes(xml.read_bytes().replace(b"240.95", b"999.95", 1))
+        rejected = self.client.get(path)
+        self.assertEqual(409, rejected.status_code)
+        self.assertNotEqual("application/zip", rejected.mimetype)
 
     def test_unknown_invoice_is_404(self):
         self.assertEqual(

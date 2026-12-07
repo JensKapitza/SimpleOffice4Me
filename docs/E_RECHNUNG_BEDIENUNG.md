@@ -90,3 +90,21 @@ Bearbeitungsschritt oder bestätigter JSON-Import beendet die Freigabe:
 Die geänderte Fassung muss erneut markiert werden. Festschreiben,
 endgültige Rechnungsnummer, Archivdateien und Zustellung bleiben getrennt.
 Das Herunterladen verschickt nichts und erzeugt keine Buchung.
+
+### Eine festgeschriebene Rechnung als Kunden-ZIP
+
+**Kundenrechnung (ZIP)** in der Detailansicht lädt ausschließlich die
+archivierte Rechnungs-PDF und, falls bereits separat freigegeben, die
+XRechnung-XML herunter. Eine in der PDF eingebettete ZUGFeRD-Datei bleibt
+unverändert in der PDF. Interne Entwurfsdaten, Protokolle und Buchungen sind
+nicht Bestandteil des ZIP. Bei einer Abweichung im archivierten
+Freigabestand wird kein unvollständiges Paket gespeichert oder ausgeliefert.
+
+### Internes Bearbeitungspaket
+
+**Internes Bearbeitungspaket (ZIP)** im Rechnungsentwurf enthält nur
+`Rechnungsentwurf.json`. Es ist nicht zum Versand an Kunden gedacht.
+Bearbeitete JSON oder ein ZIP mit genau dieser Datei wieder im selben
+Entwurf hochladen. Der Import zeigt eine Vorschau und schreibt erst
+nach Bestätigung. Bei fehlendem, inzwischen verändertem oder
+festgeschriebenem Entwurf findet kein Überschreiben statt.

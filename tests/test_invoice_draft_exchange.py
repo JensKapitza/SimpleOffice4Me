@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -59,6 +60,43 @@ class InvoiceDraftExchangeTests(PublicHttpTestCase):
     def token(self, response):
         self.assertEqual(200, response.status_code, response.data[:1300])
         return re.search(rb'name="review_token" value="([^"]+)"', response.data)[1].decode()
+
+    def test_internal_zip_roundtrip_keeps_existing_draft_binding(self):
+        def pack(entries):
+            result = io.BytesIO()
+            with zipfile.ZipFile(result, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, value in entries:
+                    archive.writestr(name, value)
+            return result.getvalue()
+
+        before = self.path.read_bytes()
+        destination = self.base + "/draft-exchange.zip"
+        self.assertIn(destination.encode(), self.client.get(self.base).data)
+        response = self.client.get(destination)
+        self.assertEqual(200, response.status_code)
+        self.assertIn("Intern-Rechnungsentwurf-", response.headers["Content-Disposition"])
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            self.assertEqual(["Rechnungsentwurf.json"], archive.namelist())
+            original = archive.read("Rechnungsentwurf.json")
+            payload = json.loads(original)
+            self.assertEqual(self.download().json, payload)
+        self.assertNotIn(b"seller", original)
+        self.assertNotIn(b"DE893704", original)
+        for members in (
+            [("Rechnung.pdf", b"customer package")],
+            [("../Rechnungsentwurf.json", original)],
+            [("Rechnungsentwurf.json", b"x" * (MAX_BYTES + 1))],
+            [("Rechnungsentwurf.json", original), ("sidecar.json", b"{}")],
+        ):
+            self.assertEqual(422, self.review(pack(members)).status_code)
+        self.assertEqual(before, self.path.read_bytes())
+        payload["positions"][0]["description"] = "Portable revised line"
+        token = self.token(self.review(pack([("Rechnungsentwurf.json", json.dumps(payload))])))
+        self.assertEqual(before, self.path.read_bytes())
+        self.assertEqual(302, self.confirm(token).status_code)
+        self.assertEqual(409, self.confirm(token).status_code)
+        self.assertEqual("Portable revised line", invoice(self.root, self.row["invoice_id"])["lines"][0]["description"])
 
     def test_shareable_review_pdf_only_for_current_approved_draft(self):
         from pypdf import PdfReader
@@ -225,6 +263,7 @@ class InvoiceDraftExchangeTests(PublicHttpTestCase):
         other = app.test_client()
         self._login(other, "outsider")
         self.assertIn(other.get(self.base + "/draft-exchange.json").status_code, {403, 404})
+        self.assertIn(other.get(self.base + "/draft-exchange.zip").status_code, {403, 404})
         self.assertIn(other.get(self.base + "/draft-review.pdf").status_code, {403, 404})
         self.assertIn(other.post(self.base + "/draft-review", data={
             "action": "prepare", "revision": self.row["updated_at"],
