@@ -16,6 +16,20 @@ VCARD_VERSIONS = {"3.0", "4.0"}
 _SAFE_RESOURCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$")
 
 
+def split_content_line(line: str) -> tuple[str, str, str]:
+    """Partition a content line at the first colon outside quoted parameters."""
+    head, sep, value = line.partition(":")
+    if '"' not in head:
+        return head, sep, value
+    quoted = False
+    for index, character in enumerate(line):
+        if character == '"':
+            quoted = not quoted
+        elif character == ":" and not quoted:
+            return line[:index], ":", line[index + 1:]
+    return line, "", ""
+
+
 def property_name(line: str) -> str:
     header = str(line).partition(":")[0]
     return header.split(";", 1)[0].rsplit(".", 1)[-1].upper()

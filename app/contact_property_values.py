@@ -1,17 +1,12 @@
 """Read validated primary and supplementary vCard values without altering a contact."""
 
 from .contact_store import ContactStore
+from .vcard_utils import split_content_line
 
 
 def raw_property_value(line):
-    text = str(line)
-    quoted = False
-    for index, character in enumerate(text):
-        if character == '"':
-            quoted = not quoted
-        elif character == ":" and not quoted:
-            return ContactStore._unescape_vcard_text(text[index + 1:]).strip()
-    return ""
+    _, separator, value = split_content_line(str(line))
+    return ContactStore._unescape_vcard_text(value).strip() if separator else ""
 
 
 def property_values(fields, field, property_name):
