@@ -11,6 +11,9 @@
    gebundene Beträge stehen nicht noch einmal zur Zuordnung bereit. Art,
    Zahlungsart und Brutto eines zugeordneten Belegs sind geschützt; andere
    Belegdaten lassen sich gemäß dem normalen Prüfstatus weiter bearbeiten.
+   Bei eigenen Bank- und Kartenbelegen zeigt die Liste, ob kein, ein teilweiser
+   oder ein vollständiger Abgleich vorliegt. Der offene Zuordnungsbetrag ist
+   kein Zahlungsstatus und ändert kein Zahlungsdatum.
 3. **Zeitraum anzeigen:** Jahr und bei Bedarf entweder Monat oder Quartal
    auswählen. Die Auswahl nach Belegdatum oder nach erfasstem Zahlungsdatum
    wirkt gleichermaßen auf Liste, CSV, ZIP und Stapeldruck. Bei Zahlungsdatum

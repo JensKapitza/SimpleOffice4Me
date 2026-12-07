@@ -6,6 +6,7 @@ import io
 import subprocess
 import tempfile
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from flask import Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request, send_file, url_for
@@ -63,6 +64,22 @@ def _receipt_matches(root: Path, rows: list[dict]) -> list[dict]:
     return [match for match in FinanceStore(root).eur_receipt_matches(actor) if match["source_id"] in ids]
 
 
+def _bank_match_summary(rows: list[dict], matches: dict[str, list[dict]], actor: str) -> dict[str, dict]:
+    summary = {}
+    for row in rows:
+        if row["owner"] != actor or row["payment_method"] not in {"bank", "card"}:
+            continue
+        gross_cents = int(Decimal(row["gross"]) * 100)
+        if gross_cents <= 0:
+            continue
+        receipt_id = row["receipt_id"]
+        matched_cents = sum(match["allocated_cents"] for match in matches.get(receipt_id, ()))
+        remaining = max(gross_cents - matched_cents, 0)
+        state = "unmatched" if matched_cents == 0 else "partial" if remaining else "complete"
+        summary[receipt_id] = {"state": state, "remaining": f"{Decimal(remaining) / 100:.2f}"}
+    return summary
+
+
 def _private(response):
     response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -86,7 +103,8 @@ def receipts():
     return _private(make_response(render_template(
         "documents/eur_receipts.html", rows=rows, summary=store.summary(rows), year=period.year,
         today=date.today().isoformat(), period=period, period_query=period.query(),
-        bank_matches=matches, review_hints=suggest_receipt_reviews(rows),
+        bank_matches=matches, bank_match_summary=_bank_match_summary(rows, matches, _actor()),
+        review_hints=suggest_receipt_reviews(rows),
     )))
 
 

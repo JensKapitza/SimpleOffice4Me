@@ -178,6 +178,10 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         second = transaction("2026-04-02", -8000)
         income = transaction("2026-04-03", 11900)
         first_url = f"{MATCHES}/{first['transaction_id']}/matches"
+        page_url = f"{RECEIPTS}?year=2026&quarter=1"
+        unmatched = self.client.get(page_url)
+        self.assertIn(b'data-bank-match-state="unmatched"', unmatched.data)
+        self.assertRegex(unmatched.data, rb"(?:Noch nicht zugeordnet:|Unmatched amount:) 119[.]00 EUR")
         self.assertIn(receipt_id.encode(), self.client.get(first_url).data)
         self.assertNotIn(other_id.encode(), self.client.get(first_url).data)
         self.assertNotIn(receipt_id.encode(), self.client.get(f"{MATCHES}/{income['transaction_id']}/matches").data)
@@ -191,6 +195,10 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
                                                 "allocated_amount": "80"}, headers=self.csrf)
         self.assertEqual(302, direct.status_code)
         self.assertEqual(first, finance.bank_transaction(first["transaction_id"], "owner"))
+        partial = self.client.get(page_url)
+        self.assertIn(b'data-bank-match-state="partial"', partial.data)
+        self.assertRegex(partial.data, rb"(?:Noch nicht zugeordnet:|Unmatched amount:) 39[.]00 EUR")
+        self.assertNotIn(b'data-bank-match-state="complete"', partial.data)
         with self.assertRaises(ValueError):
             finance.confirm_transaction_match(second["transaction_id"], "eur_receipt", receipt_id, "owner",
                                               allocated_cents=3901)
@@ -205,6 +213,12 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         self.assertEqual("", self.receipts.get(receipt_id, "owner")["payment_date"])
         page = self.client.get(f"{RECEIPTS}?year=2026&quarter=1")
         self.assertIn(first_url.encode(), page.data)
+        self.assertIn(b'data-bank-match-state="complete"', page.data)
+        self.assertEqual(1, page.data.count(b'data-bank-match-state='))
+        self.assertNotRegex(page.data, rb"(?:Noch nicht zugeordnet:|Unmatched amount:)")
+        other_page = self.other.get(page_url)
+        self.assertNotIn(first_url.encode(), other_page.data)
+        self.assertNotIn(b'data-bank-match-state="complete"', other_page.data)
         with self.client.get(f"{RECEIPTS}/export.zip?year=2026&quarter=1") as response:
             with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
                 links = archive.read("Kontoabgleich.csv").decode("utf-8-sig")
