@@ -131,6 +131,38 @@ class OsmAddressTests(unittest.TestCase):
             self.assertEqual(["address_city"], report["missing_indexes"])
             self.assertEqual(before, index.db_path.read_bytes())
 
+    def test_index_diagnostics_rejects_incompatible_search_index_definitions(self):
+        from contextlib import closing
+
+        cases = (
+            ("address_city", "CREATE INDEX address_city ON address(street COLLATE NOCASE)"),
+            ("address_city", "CREATE INDEX address_city ON address(city)"),
+            ("address_street", "CREATE INDEX address_street ON address(street COLLATE NOCASE) WHERE city <> ''"),
+            ("address_postal", "CREATE INDEX address_postal ON address(lower(postal))"),
+        )
+        for name, ddl in cases:
+            with self.subTest(ddl=ddl), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(Path(root))
+                with closing(index._db()) as db:
+                    db.execute(
+                        "INSERT INTO address(street,house_number,postal,city,country,state,lat,lon,osm_type,osm_id,normalized) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        ("Example", "1", "12345", "City", "DE", "", "", "", "node", "1", "example"),
+                    )
+                    db.execute("DROP INDEX address_city")
+                    db.execute("CREATE INDEX address_city ON address(city COLLATE nocase)")
+                    db.commit()
+                    self.assertTrue(index.diagnostics()["ready"])
+                    db.execute("DROP INDEX " + name)
+                    db.execute(ddl)
+                    db.commit()
+                before = index.db_path.read_bytes()
+                report = index.diagnostics()
+                self.assertFalse(report["ready"])
+                self.assertEqual("invalid_search_indexes", report["error"])
+                self.assertEqual([name], report["invalid_indexes"])
+                self.assertEqual([], report["missing_indexes"])
+                self.assertEqual(before, index.db_path.read_bytes())
+
     def test_index_status_clears_stale_readiness_when_database_is_missing(self):
         with tempfile.TemporaryDirectory() as root:
             index = LocalAddressIndex(Path(root))

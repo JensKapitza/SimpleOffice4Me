@@ -294,15 +294,28 @@ class LocalAddressIndex:
                            for item in db.execute(
                                "SELECT street, house_number, postal, city, country, state FROM address ORDER BY city, street, house_number LIMIT 5"
                            )]
-                indexes = {item[1] for item in db.execute("PRAGMA index_list(address)")}
+                index_rows = {item[1]: item for item in db.execute("PRAGMA index_list(address)")}
+                required_indexes = {"address_postal": ("postal", "BINARY"),
+                                    "address_city": ("city", "NOCASE"),
+                                    "address_street": ("street", "NOCASE")}
+                indexes = set(index_rows)
+                invalid_indexes = []
+                for name, expected in required_indexes.items():
+                    if name not in indexes:
+                        continue
+                    keys = list(db.execute(
+                        "SELECT name, UPPER(coll) FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno", (name,)
+                    ))
+                    if index_rows[name][4] or keys != [expected]:
+                        invalid_indexes.append(name)
         except sqlite3.Error as exc:
             return {"ready": False, "error": "database_error", "detail": type(exc).__name__,
                     "count": 0, "cities": 0, "postcodes": 0}
-        required_indexes = {"address_postal", "address_city", "address_street"}
-        missing_indexes = sorted(required_indexes - indexes)
+        missing_indexes = sorted(required_indexes.keys() - indexes)
         count = int(row[0] or 0)
         error = ("integrity_error" if integrity != "ok" else
                  "missing_search_indexes" if missing_indexes else
+                 "invalid_search_indexes" if invalid_indexes else
                  "empty_index" if not count else "")
         return {
             "ready": not error,
@@ -310,7 +323,7 @@ class LocalAddressIndex:
             "count": count, "cities": int(row[1] or 0), "postcodes": int(row[2] or 0),
             "missing_city": int(row[3] or 0), "missing_postal": int(row[4] or 0),
             "search_indexes": sorted(indexes), "required_indexes": sorted(required_indexes),
-            "missing_indexes": missing_indexes,
+            "missing_indexes": missing_indexes, "invalid_indexes": sorted(invalid_indexes),
             "samples": samples,
         }
 

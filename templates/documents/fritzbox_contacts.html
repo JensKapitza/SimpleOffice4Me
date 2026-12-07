@@ -25,7 +25,7 @@
         <div class="col-lg-5">
           <label class="form-label" for="fritz-url">{{ 'FRITZ!Box address' if g.language == 'en' else 'FRITZ!Box-Adresse' }}</label>
           <input id="fritz-url" required class="form-control font-monospace" name="url" value="{{ config.url }}" placeholder="http://fritz.box:49000" autocomplete="url">
-          <div class="form-text">{% if g.language == 'en' %}Recommended in the home network: <code>http://fritz.box:49000</code>. HTTPS, including a custom forwarded port, is always certificate-checked.{% else %}Empfohlen im Heimnetz: <code>http://fritz.box:49000</code>. HTTPS, auch mit weitergeleitetem Sonderport, wird immer vollständig zertifikatsgeprüft.{% endif %}</div>
+          <div class="form-text">{% if g.language == 'en' %}Recommended in the home network: <code>http://fritz.box:49000</code>. For HTTPS, inspect and explicitly trust a router certificate by its SHA-256 fingerprint.{% else %}Empfohlen im Heimnetz: <code>http://fritz.box:49000</code>. Bei HTTPS kannst du ein Router-Zertifikat anzeigen und gezielt über seinen SHA-256-Fingerabdruck freigeben.{% endif %}</div>
         </div>
         <div class="col-lg-3">
           <label class="form-label" for="fritz-user">{{ 'Username' if g.language == 'en' else 'Benutzername' }}</label>
@@ -52,7 +52,7 @@
         {% endif %}
         <div class="col-12">
           <div class="alert alert-light border py-2 mb-0">
-            {% if g.language == 'en' %}Local HTTP is limited to <code>fritz.box</code> and private addresses. HTTPS always verifies its certificate.{% else %}Lokales HTTP ist auf <code>fritz.box</code> und private Adressen begrenzt. HTTPS prüft immer das Zertifikat.{% endif %}
+            {% if g.language == 'en' %}Local HTTP is limited to <code>fritz.box</code> and private addresses. HTTPS uses normal certificate validation unless you explicitly accept the exact router certificate fingerprint.{% else %}Lokales HTTP ist auf <code>fritz.box</code> und private Adressen begrenzt. HTTPS nutzt die normale Zertifikatsprüfung, außer du gibst den exakten Router-Fingerabdruck ausdrücklich frei.{% endif %}
             <details class="mt-2">
               <summary>{{ 'Using several NAT routers' if g.language == 'en' else 'Mehrere NAT-Router verwenden' }}</summary>
               <p class="small mt-2 mb-0">{% if g.language == 'en' %}The connection starts on the SimpleOffice server. Enter the FRITZ!Box address reachable from that server; prefer a private route or VPN. The app cannot traverse NAT automatically. If HTTPS port forwarding is used, configure every NAT layer and use a trusted certificate for the hostname. Do not expose TR-064 directly to the Internet. {% else %}Die Verbindung startet auf dem SimpleOffice-Server. Trage die FRITZ!Box-Adresse ein, die von diesem Server erreichbar ist; bevorzuge eine private Route oder ein VPN. Die App durchdringt NAT nicht automatisch. Bei HTTPS-Portweiterleitung müssen alle NAT-Stufen eingerichtet sein und das Zertifikat zum Hostnamen passen. TR-064 nicht direkt im Internet freigeben. {% endif %}</p>
@@ -64,6 +64,31 @@
           {% if config.updated_at %}<span class="small text-secondary">{{ 'Configuration last changed:' if g.language == 'en' else 'Konfiguration zuletzt geändert:' }} {{ config.updated_at }}</span>{% endif %}
         </div>
       </form>
+      {% if config.certificate_pin %}<div class="alert alert-success py-2 mt-3 mb-0"><strong>{{ 'Explicitly trusted router certificate:' if g.language == 'en' else 'Router-Zertifikat ausdrücklich freigegeben:' }}</strong><br><code class="text-break">SHA-256 {{ config.certificate_pin }}</code></div>{% endif %}
+      {% if certificate_offer %}
+      <section class="border border-warning rounded p-3 mt-3" id="fritz-certificate-review" aria-live="polite">
+        <h2 class="h5">{{ 'Review router certificate' if g.language == 'en' else 'Router-Zertifikat prüfen' }}</h2>
+        <p>{{ 'The TLS certificate is not trusted by the system. No router credentials were sent during this inspection. Compare this fingerprint with the certificate shown by your FRITZ!Box before accepting it.' if g.language == 'en' else 'Das TLS-Zertifikat ist dem System nicht bekannt. Bei dieser Anzeige wurden keine Zugangsdaten an den Router gesendet. Vergleiche den Fingerabdruck mit dem Zertifikat deiner FRITZ!Box, bevor du es freigibst.' }}</p>
+        <dl class="row small">
+          <dt class="col-sm-3">{{ 'Address' if g.language == 'en' else 'Adresse' }}</dt><dd class="col-sm-9"><code>{{ certificate_form.url }}</code></dd>
+          <dt class="col-sm-3">{{ 'Subject' if g.language == 'en' else 'Ausstellername' }}</dt><dd class="col-sm-9 text-break">{{ certificate_offer.subject }}</dd>
+          <dt class="col-sm-3">{{ 'Issuer' if g.language == 'en' else 'Zertifizierungsstelle' }}</dt><dd class="col-sm-9 text-break">{{ certificate_offer.issuer }}</dd>
+          <dt class="col-sm-3">{{ 'Expires' if g.language == 'en' else 'Gültig bis' }}</dt><dd class="col-sm-9">{{ certificate_offer.expires }}</dd>
+          <dt class="col-sm-3">SHA-256</dt><dd class="col-sm-9"><code class="text-break">{{ certificate_offer.fingerprint }}</code></dd>
+        </dl>
+        <form method="post" action="{{ url_for('fritzbox_certificate_routes.trust_certificate') }}" class="row g-2 align-items-end">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="url" value="{{ certificate_form.url }}">
+          <input type="hidden" name="username" value="{{ certificate_form.username }}">
+          <input type="hidden" name="phonebook_id" value="{{ certificate_form.phonebook_id }}">
+          <input type="hidden" name="replace_target" value="{{ certificate_form.replace_target }}">
+          <input type="hidden" name="fingerprint" value="{{ certificate_offer.fingerprint }}">
+          <div class="col-md-6"><label class="form-label" for="fritz-trust-password">{{ 'Re-enter router password to trust and test' if g.language == 'en' else 'Router-Passwort zum Freigeben und Testen erneut eingeben' }}</label><input id="fritz-trust-password" required class="form-control" type="password" name="password" autocomplete="current-password"></div>
+          <div class="col-md-3 form-check ms-2"><input class="form-check-input" type="checkbox" name="remember" value="1" id="fritz-trust-remember"><label class="form-check-label" for="fritz-trust-remember">{{ 'Store password encrypted' if g.language == 'en' else 'Passwort verschlüsselt speichern' }}</label></div>
+          <div class="col-md-3"><button class="btn btn-warning w-100" type="submit">{{ 'Trust this certificate and connect' if g.language == 'en' else 'Zertifikat freigeben und verbinden' }}</button></div>
+        </form>
+      </section>
+      {% endif %}
     </div>
   </section>
 
