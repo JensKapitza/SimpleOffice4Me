@@ -43,6 +43,7 @@ NON_PAGE_GET_ENDPOINTS = {
     "library.export_books_csv",
     "library.export_books_ris",
     "library.export_books_bibtex",
+    "eur.print_pdf",
     # Firefox bookmark export is a Netscape HTML file download, not a page shell.
     "browser_bookmarks.export_firefox",
     "fakturama_admin.download_profile",

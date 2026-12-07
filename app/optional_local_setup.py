@@ -548,7 +548,9 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
          "onnx": "installed" if onnx_present else "missing"},
         {"id": "osm-data", "status": "separate-workflow", "managed": False},
     ]
-    return {"runtime": runtime, "architecture": architecture, "components": components,
+    python_runtime = f"{platform.python_implementation()} {platform.python_version()}"
+    return {"runtime": runtime, "architecture": architecture, "python_runtime": python_runtime,
+            "components": components,
             "voice_download_supported": voice_download_supported,
             "supported_install_features": ([VOICE_PACKAGE, "kids-hand", ENGLISH_VOICE_PACKAGE]
                                            if voice_download_supported else ["kids-hand"])
