@@ -55,7 +55,9 @@ class DesktopOcrDependenciesTests(unittest.TestCase):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
         electron = (workflows / "desktop-build.yml").read_text(encoding="utf-8")
         for value in ("os: macos-15-intel", "artifact: macos-x64", "macos-x64) expected=x64",
-                      "lipo -verify_arch x86_64", "smoke-macos.cjs", "SimpleOffice4Me-macos-x64.dmg"):
+                      'lipo "$bundle/Contents/MacOS/SimpleOffice4Me" -verify_arch x86_64',
+                      'lipo "$bundle/Contents/Resources/backend/simpleoffice-python" -verify_arch x86_64',
+                      "smoke-macos.cjs", "SimpleOffice4Me-macos-x64.dmg"):
             with self.subTest(value=value):
                 self.assertIn(value, electron)
         self.assertNotIn("macos-15-intel", (workflows / "tauri-desktop-crossplatform.yml").read_text())

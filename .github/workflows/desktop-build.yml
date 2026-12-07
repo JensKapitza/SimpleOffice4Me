@@ -314,8 +314,8 @@ jobs:
           trap 'hdiutil detach "$mount" -quiet || true; rmdir "$mount" || true' EXIT
           hdiutil attach artifacts/macos/SimpleOffice4Me-macos-x64.dmg -nobrowse -readonly -mountpoint "$mount" -quiet
           bundle="$mount/SimpleOffice4Me.app"
-          lipo -verify_arch x86_64 "$bundle/Contents/MacOS/SimpleOffice4Me"
-          lipo -verify_arch x86_64 "$bundle/Contents/Resources/backend/simpleoffice-python"
+          lipo "$bundle/Contents/MacOS/SimpleOffice4Me" -verify_arch x86_64
+          lipo "$bundle/Contents/Resources/backend/simpleoffice-python" -verify_arch x86_64
           node desktop/ci/smoke-macos.cjs "$bundle"
       - name: Upload Linux Debian package
         if: matrix.artifact == 'linux'
