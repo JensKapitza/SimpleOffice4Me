@@ -106,6 +106,20 @@ def _remote_total(headers: Any, resume_from: int = 0) -> int:
     return resume_from + length if resume_from else length
 
 
+def _resume_range(headers: Any, resume_from: int) -> tuple[int, int]:
+    """Return the exclusive range end and total for a valid resumed response."""
+    match = re.fullmatch(r"bytes ([0-9]+)-([0-9]+)/([0-9]+)", str(headers.get("Content-Range") or ""), re.IGNORECASE)
+    if not match or resume_from <= 0:
+        raise ValueError("OSM download returned an unexpected partial response")
+    start, end, total = map(int, match.groups())
+    if start != resume_from or not start <= end < total:
+        raise ValueError("OSM download returned an inconsistent Content-Range")
+    length = headers.get("Content-Length")
+    if length is not None and (not re.fullmatch(r"[0-9]+", str(length)) or int(length) != end - start + 1):
+        raise ValueError("OSM download returned an inconsistent Content-Length")
+    return end + 1, total
+
+
 class LocalAddressIndex:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
@@ -467,7 +481,11 @@ class LocalAddressIndex:
                         if resume_from and not can_resume:
                             resume_from = 0
                         total = resume_from
-                        response_total = _remote_total(response.headers, resume_from if can_resume else 0)
+                        range_end = None
+                        if status_code == 206:
+                            range_end, response_total = _resume_range(response.headers, resume_from)
+                        else:
+                            response_total = _remote_total(response.headers)
                         if response_total:
                             expected = response_total
                         if expected > max_bytes:
@@ -480,6 +498,8 @@ class LocalAddressIndex:
                                 if not block:
                                     break
                                 total += len(block)
+                                if range_end is not None and total > range_end:
+                                    raise ValueError("OSM download exceeded its Content-Range")
                                 if total > max_bytes:
                                     raise ValueError("OSM download exceeds configured size limit")
                                 output.write(block)
