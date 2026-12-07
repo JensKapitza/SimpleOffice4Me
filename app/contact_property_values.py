@@ -4,7 +4,14 @@ from .contact_store import ContactStore
 
 
 def raw_property_value(line):
-    return ContactStore._unescape_vcard_text(str(line).partition(":")[2]).strip()
+    text = str(line)
+    quoted = False
+    for index, character in enumerate(text):
+        if character == '"':
+            quoted = not quoted
+        elif character == ":" and not quoted:
+            return ContactStore._unescape_vcard_text(text[index + 1:]).strip()
+    return ""
 
 
 def property_values(fields, field, property_name):

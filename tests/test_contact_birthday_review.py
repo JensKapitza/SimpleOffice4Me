@@ -71,7 +71,7 @@ class ContactBirthdayReviewTests(PublicHttpTestCase):
         ):
             value = shared.upper() if ident == "two" else shared
             store.upsert({"display_name": ident, "email": primary, "birthday": birth,
-                          "custom_vcard_000_email": f"item1.EMAIL;TYPE=WORK:{value}"},
+                          "custom_vcard_000_email": f'item1.EMAIL;X-LABEL="source:{ident}";TYPE=WORK:{value}'},
                          owner, ident, {"provider": f"source-{ident}"})
         store.upsert({"display_name": "Same name", "birthday": "--02-01"}, "owner", "unmatched-1")
         store.upsert({"display_name": "Same name", "birthday": "--02-02"}, "owner", "unmatched-2")

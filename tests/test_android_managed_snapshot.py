@@ -268,7 +268,7 @@ class AndroidManagedSnapshotTests(fixture.AndroidDeviceSourceTests):
             ("private", "--05-22", "other"),
         ):
             store.upsert({"display_name": ident, "email": f"{ident}@example.test", "birthday": birth,
-                          "custom_vcard_000_email": f"EMAIL;TYPE=HOME:{shared}"},
+                          "custom_vcard_000_email": f'EMAIL;X-LABEL="source:{ident}";TYPE=HOME:{shared}'},
                          owner, ident)
         selected = ["simpleoffice:birthdays"]
         before = self._calendar_page(selected)
