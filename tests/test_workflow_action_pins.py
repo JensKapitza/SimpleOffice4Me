@@ -74,6 +74,22 @@ class WorkflowActionPinTests(unittest.TestCase):
                     self.assertIn("--require-hashes", line, f"{path}:{line}")
         self.assertGreater(lock_references, 0)
 
+    def test_ubuntu_compatibility_full_suite_keeps_the_main_python_time_budget(self):
+        workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        jobs = (("ubuntu-26-compat.yml", "python"), ("ci.yml", "tests"))
+        budgets = []
+        for filename, job in jobs:
+            text = (workflows / filename).read_text(encoding="utf-8")
+            match = re.search(rf"(?m)^  {job}:\n((?:^ {{4,}}[^\n]*\n|^\n)*)", text)
+            self.assertIsNotNone(match, filename)
+            block = match.group(1)
+            self.assertIn("python -m unittest discover -s tests -v", block)
+            budget = re.search(r"(?m)^    timeout-minutes: (\d+)$", block)
+            self.assertIsNotNone(budget, filename)
+            budgets.append(int(budget.group(1)))
+
+        self.assertEqual(budgets[1], budgets[0])
+
     def test_ci_pip_bootstrap_is_hash_locked_in_consuming_workflows(self):
         root = Path(__file__).resolve().parents[1]
         lock_text = (root / "requirements-ci-pip.txt").read_text(encoding="utf-8")
