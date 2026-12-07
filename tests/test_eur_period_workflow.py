@@ -575,6 +575,55 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         self.assertEqual([row], self.receipts.list("owner"))
         self.assertEqual(1, len(DocumentStore(self.root).list_documents()))
 
+    def test_single_internal_zip_has_only_the_owned_receipt_and_all_its_confirmed_matches(self):
+        pdf, xml = self._pair_fixture()
+        self.upload(pdf, "2016-04-04", gross="336.90", party="[Seller name]", number="123456XX")
+        row = self.receipts.list("owner")[0]
+        self.assertIn("Zweite Originaldatei gespeichert", self._attach(row, xml, "same.xml").get_data(as_text=True))
+        self.upload(b"unrelated original", "2016-04-06", number="UNRELATED")
+        self.upload(b"admin cannot export this", "2016-04-04", client=self.other)
+        foreign = self.receipts.list("other")[0]
+        other = self.receipts.list("owner")[0]
+        finance = FinanceStore(self.root)
+        account = finance.create_account({"name": "Private account label"}, "owner")
+        wanted_ids = set()
+        for day, cents, selected in (
+            ("2016-06-30", 20000, row), ("2016-07-01", 13690, row),
+            ("2016-04-25", 11900, other), ("2016-06-02", 123, None),
+        ):
+            txn, _ = finance.import_bank_transaction({
+                "account_id": account["account_id"], "booking_date": day,
+                "amount_cents": -cents, "counterparty_name": "Private bank statement text",
+            }, "owner")
+            if selected:
+                finance.confirm_transaction_match(txn["transaction_id"], "eur_receipt", selected["receipt_id"],
+                                                  "owner", allocated_cents=cents)
+            if selected is row:
+                wanted_ids.add(txn["transaction_id"])
+        path = f"{RECEIPTS}/{row['receipt_id']}/export.zip"
+        listing = self.client.get(f"{RECEIPTS}?year=2016&quarter=2")
+        self.assertIn(path.encode(), listing.data)
+        self.assertEqual(404, self.other.get(path).status_code)
+        self.assertEqual(404, self.client.get(f"{RECEIPTS}/{foreign['receipt_id']}/export.zip").status_code)
+        before = self.receipts.get(row["receipt_id"], "owner")
+        with self.client.get(path) as output:
+            self.assertEqual(200, output.status_code)
+            self.assertEqual("private, no-store", output.headers["Cache-Control"])
+            self.assertIn("Intern-", output.headers["Content-Disposition"])
+            with zipfile.ZipFile(io.BytesIO(output.data)) as archive:
+                files = [n for n in archive.namelist() if n.startswith(("Belege/", "Weitere Originale/"))]
+                self.assertEqual({pdf, xml}, {archive.read(n) for n in files})
+                receipt_csv = archive.read("EÜR-Einzelbeleg.csv").decode("utf-8-sig")
+                self.assertEqual(2, len(receipt_csv.splitlines()))
+                self.assertIn("123456XX", receipt_csv)
+                self.assertNotIn("UNRELATED", receipt_csv)
+                matches = archive.read("Kontoabgleich.csv").decode("utf-8-sig").splitlines()[1:]
+                self.assertEqual(wanted_ids, {line.split(";")[-1] for line in matches})
+                self.assertEqual(["2016-06-30", "2016-07-01"], [line.split(";")[1] for line in matches])
+                self.assertNotIn("Private", "\n".join(matches))
+                self.assertIn("Nicht zum Kundendownload", archive.read("Hinweise.txt").decode())
+        self.assertEqual(before, self.receipts.get(row["receipt_id"], "owner"))
+
     def test_booking_period_filters_allocations_not_manual_payment_date(self):
         original = b"<Invoice>synthetic receipt archive fixture</Invoice>"
         self.upload(original, day="2026-03-30", name="invoice.xml")

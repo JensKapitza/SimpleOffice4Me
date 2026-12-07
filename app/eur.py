@@ -239,29 +239,55 @@ def _send_export(target, name, mimetype, *, attachment=True):
     return _private(response)
 
 
+def _archive_response(store, rows, matches, period, *, record_id: str, filename: str):
+    actor = _actor()
+    target = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b")
+    sent = False
+    try:
+        write_archive(store.root, actor, rows, matches, period, target)
+        scope = period.query() if period is not None else {"scope": "single"}
+        store.documents.history.record("eur_export_created", actor, "eur-export", record_id, {
+            **scope, "receipt_count": len(rows), "format": "zip",
+        })
+        response = _send_export(target, filename, "application/zip")
+        sent = True
+        return response
+    except (OSError, RuntimeError, ValueError) as exc:
+        current_app.logger.warning("Receipt archive rejected (%s)", type(exc).__name__)
+        abort(409, description="Das ZIP konnte nicht vollständig geprüft und erstellt werden. Bitte Originale prüfen."
+                               + (" Bei größeren Paketen einen kürzeren Zeitraum wählen." if period is not None else ""))
+    finally:
+        if not sent:
+            target.close()
+
+
 @bp.get("/receipts/export.zip")
 @login_required
 def export_zip():
     root, period = _root(), _period()
     store = EurReceiptStore(root)
     rows, matches = _period_selection(store, period)
-    target = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b")
-    sent = False
-    try:
-        write_archive(root, _actor(), rows, matches, period, target)
-        store.documents.history.record("eur_export_created", _actor(), "eur-export", period.label, {
-            **period.query(), "receipt_count": len(rows), "format": "zip",
-        })
-        response = _send_export(target, f"EÜR-Steuerberater-{period.label}.zip", "application/zip")
-        sent = True
-        return response
-    except (OSError, RuntimeError, ValueError) as exc:
-        current_app.logger.warning("Receipt archive rejected (%s)", type(exc).__name__)
-        abort(409, description="Das ZIP konnte nicht vollständig geprüft und erstellt werden. "
-                               "Bitte Originale prüfen und bei größeren Paketen einen kürzeren Zeitraum wählen.")
-    finally:
-        if not sent:
-            target.close()
+    return _archive_response(store, rows, matches, period, record_id=period.label,
+                             filename=f"EÜR-Steuerberater-{period.label}.zip")
+
+
+@bp.get("/receipts/<receipt_id>/export.zip")
+@login_required
+def export_single_receipt(receipt_id: str):
+    from .file_lock import exclusive_file_lock
+
+    root, actor = _root(), _actor()
+    store = EurReceiptStore(root)
+    with exclusive_file_lock(store.lock):
+        try:
+            row = store.get(receipt_id, actor)
+        except ValueError:
+            abort(404)
+        matches = (FinanceStore(root).eur_receipt_matches(actor, receipt_id)
+                   if (root / CONTROL_DIR / "finance.sqlite3").is_file() else [])
+    name = safe_filename(f"{row['receipt_date']}-{row.get('receipt_number') or receipt_id}", fallback="Beleg")
+    return _archive_response(store, [row], matches, None, record_id=receipt_id,
+                             filename=f"Intern-EÜR-Einzelbeleg-{name}.zip")
 
 
 @bp.get("/receipts/print.pdf")

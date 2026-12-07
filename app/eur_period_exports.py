@@ -150,24 +150,36 @@ def receipt_matches_csv(rows: list[dict]) -> bytes:
     return ("\ufeff" + output.getvalue()).encode("utf-8")
 
 
+def _archive_selection_note(period: ReceiptPeriod | None) -> str:
+    if period is None:
+        return ("Dieses interne Paket enthält genau einen Beleg und alle zu ihm bestätigten "
+                "Kontozuordnungen, auch über Periodengrenzen hinweg. Nicht zum Kundendownload.\n")
+    return {
+        "receipt": "Die Auswahl beruht auf dem Belegdatum.\n",
+        "payment": "Die Auswahl beruht auf dem erfassten Zahlungsdatum.\n",
+        "booking": "Die Auswahl beruht auf dem Bankbuchungsdatum je bestätigter Zuordnung.\n"
+                   "Nur Zuordnungen dieses Zeitraums sind enthalten. Belegbeträge sind keine Periodensummen.\n",
+    }[period.basis]
+
+
 def write_archive(root: Path, actor: str, rows: list[dict], matches: list[dict],
-                  period: ReceiptPeriod, target: BinaryIO) -> None:
-    if len(rows) > MAX_RECEIPTS:
-        raise ReceiptExportLimit("too many receipts")
+                  period: ReceiptPeriod | None, target: BinaryIO) -> None:
+    if len(rows) > MAX_RECEIPTS or (period is None and len(rows) != 1):
+        raise ReceiptExportLimit("invalid number of receipts")
+    if period is None:
+        row = rows[0]
+        if row.get("owner") != actor or any(match.get("source_id") != row["receipt_id"] for match in matches):
+            raise ValueError("unrelated receipt or bank assignment in single archive")
     storage, remaining = storage_for(root, actor), MAX_ORIGINALS_BYTES
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED) as archive:
-        archive.writestr(f"EÜR-Belege-{period.label}.csv", EurReceiptStore.csv_bytes(rows))
+        csv_name = f"EÜR-Belege-{period.label}.csv" if period is not None else "EÜR-Einzelbeleg.csv"
+        archive.writestr(csv_name, EurReceiptStore.csv_bytes(rows))
         archive.writestr("Kontoabgleich.csv", receipt_matches_csv(matches))
         archive.writestr("Hinweise.txt", (
             "Unveränderte Dateien in Belege und Weitere Originale; Belegdateien.csv ordnet sie mit SHA-256 zu.\n"
             "Kontoabgleich.csv enthält nur bestätigte Zuordnungen zu eigenen Kontoumsätzen.\n"
             "Die Zuordnung ersetzt keine Buchung und ändert kein Zahlungsdatum.\n"
-            + {
-                "receipt": "Die Auswahl beruht auf dem Belegdatum.\n",
-                "payment": "Die Auswahl beruht auf dem erfassten Zahlungsdatum.\n",
-                "booking": "Die Auswahl beruht auf dem Bankbuchungsdatum je bestätigter Zuordnung.\n"
-                           "Nur Zuordnungen dieses Zeitraums sind enthalten. Belegbeträge sind keine Periodensummen.\n",
-            }[period.basis]
+            + _archive_selection_note(period)
         ).encode("utf-8"))
         index_csv = io.StringIO(newline="")
         files = csv.writer(index_csv, delimiter=";")

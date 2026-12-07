@@ -96,3 +96,13 @@ Netto- und Steuerwerte. Systemseitig werden der archivierte Datei-Hash,
 Belegidentität, Währung und Summen erneut geprüft. Bei inzwischen
 geänderten oder geprüften Belegen wird nichts geschrieben. Originale,
 Bruttobetrag und bestätigte Kontozuordnungen werden nicht verändert.
+
+### Internes ZIP nur für einen Beleg
+
+**Internes Beleg-ZIP** in der Belegzeile enthält ausschließlich diesen
+Beleg: die unveränderten Originale, eine einzelne Belegzeile, die
+Datei-Prüfsummen und bestätigte Kontozuordnungen zu diesem Beleg. Für die
+Einzelausgabe zählen auch Teilzahlungen aus anderen Monaten oder Quartalen.
+Andere Belege, unbestätigte Zuordnungen und Kontodaten wie IBAN oder
+Kontostand bleiben draußen. Das ZIP ist für die interne Ablage, nicht für
+den Kundenversand. Die Monats-/Quartalspakete bleiben separat.

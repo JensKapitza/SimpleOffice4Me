@@ -123,6 +123,9 @@
         {% if row.owner == g.user.username and row.status != 'reviewed' and row.tax_source != 'xrechnung' and (row.alternate_document or row.document_name.lower().endswith('.xml')) %}
         <a class="btn btn-outline-secondary btn-sm mt-1" href="{{ url_for('eur.preview_receipt_xml_tax', receipt_id=row.receipt_id, **period_query) }}">{{ 'Review XML tax' if g.language == 'en' else 'XML-Steuer prüfen' }}</a>
         {% endif %}
+        {% if row.owner == g.user.username %}
+        <a class="btn btn-outline-secondary btn-sm mt-1" href="{{ url_for('eur.export_single_receipt', receipt_id=row.receipt_id) }}">{{ 'Internal receipt ZIP' if g.language == 'en' else 'Internes Beleg-ZIP' }}</a>
+        {% endif %}
         {% set match_summary = bank_match_summary.get(row.receipt_id) %}
         {% if match_summary %}
           {% set labels = {'unmatched': 'No bank match', 'partial': 'Partly matched', 'complete': 'Fully matched'} if g.language == 'en' else {'unmatched': 'Nicht abgeglichen', 'partial': 'Teilweise abgeglichen', 'complete': 'Vollständig abgeglichen'} %}
