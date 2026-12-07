@@ -165,6 +165,26 @@ class FolderImportRecoveryTests(unittest.TestCase):
                 self.assertIsNone(self.replay())
                 self.store.update_metadata.assert_not_called()
 
+    def test_conflicting_derived_folder_provenance_is_not_overwritten(self):
+        for key, value in (("folder_id", "c" * 32), ("source_name", "other"),
+                           ("folder_id", None)):
+            with self.subTest(key=key, value=value):
+                origin = {**self.expected, key: value, "future_metadata": "keep"}
+                self.metadata["attributes"]["folder_import_origin"] = copy.deepcopy(origin)
+                self.assertIsNone(self.replay())
+                self.assertEqual(origin, self.metadata["attributes"]["folder_import_origin"])
+                self.store.update_metadata.assert_not_called()
+
+    def test_missing_derived_folder_provenance_is_backfilled_once(self):
+        legacy = {key: value for key, value in self.expected.items()
+                  if key not in {"folder_id", "source_name"}}
+        legacy["future_metadata"] = "keep"
+        self.metadata["attributes"]["folder_import_origin"] = legacy
+        expected = {**self.expected, "future_metadata": "keep"}
+        self.assertEqual(expected, self.replay()["attributes"]["folder_import_origin"])
+        self.assertEqual(expected, self.replay()["attributes"]["folder_import_origin"])
+        self.store.update_metadata.assert_called_once()
+
     def test_unknown_import_time_is_not_invented(self):
         for value in (None, "not-a-date", "2026-12-04T10:00:00"):
             with self.subTest(value=value):

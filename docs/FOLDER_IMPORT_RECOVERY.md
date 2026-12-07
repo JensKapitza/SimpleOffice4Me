@@ -140,3 +140,10 @@ before inbox or storage operations, rather than importing a path that
 cannot subsequently be displayed as provenance. Normalized Windows path
 separators, interior whitespace and ordinary Unicode remain supported.
 Existing documents and legacy flat-upload validation are unchanged.
+
+An identical replay also refuses a conflicting recorded folder ID or source
+folder name. These fields are derived from the validated source identity and
+path; replacing them silently could change the associated Smart View or
+discard contradictory metadata. Missing legacy fields are still backfilled
+once, preserving unrelated metadata. A conflict leaves the existing origin
+and original bytes unchanged.
