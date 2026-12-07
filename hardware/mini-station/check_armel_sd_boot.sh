@@ -14,7 +14,10 @@ limit=260
 if [[ -n "$seed" ]]; then
   [[ -f "$seed" && ! -L "$seed" && "$(stat -c %s -- "$seed")" == 16777216 ]]
   extra=(-drive "file=$seed,if=none,id=cidata,format=raw,readonly=on" -device usb-storage,drive=cidata)
-  limit=360
+  # cloud-init enables ssh only after several systemd reloads. On slow
+  # hosted TCG the service can start just before the six-minute deadline.
+  # Leave a bounded window for both real logins and the unprivileged GPIO check.
+  limit=480
 fi
 work="$(mktemp -d -t simpleoffice-zero-boot.XXXXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
@@ -103,7 +106,7 @@ for log in pl011.log mini-uart.log qemu.log; do
   if [[ -f "$work/$log" ]]; then
     tail -n 100 "$work/$log"
     # Early failures and essential milestones may be above the output tail.
-    grep -Ei 'mmcblk|EXT4-fs|boot-firmware|/boot/firmware|scanstation-(health|network)|Scan Station local|dbus.service|wpa_supplicant|networkmanager.service|permission denied|emergency' "$work/$log" | tail -n 40 || true
+    grep -Ei 'mmcblk|EXT4-fs|boot-firmware|/boot/firmware|scanstation-(health|network)|Scan Station local|dbus.service|wpa_supplicant|networkmanager.service|simpleoffice_armel_cidata_public_key_login|simpleoffice_armel_gpio_v2_import|permission denied|emergency' "$work/$log" | tail -n 40 || true
     # Drop terminal line endings/escape sequences for positive/negative checks.
     tr -d '\r' <"$work/$log" | sed -E $'s/\033\\[[0-9;?]*[a-zA-Z]//g' >>"$work/consolidated.log"
   fi
