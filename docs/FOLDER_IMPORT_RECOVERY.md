@@ -132,3 +132,11 @@ The display also validates saved provenance against the canonical import path
 limits (UTF-8 byte length, segment and depth limits, NFC and portable names).
 Malformed legacy metadata is not rendered or interpreted as a filesystem path;
 the document remains unchanged and accessible under its usual permissions.
+
+The folder-upload preflight now uses the same canonical relative-path
+validator as the saved provenance display. In particular, ASCII DEL
+(U+007F) in a directory or basename rejects the whole multipart batch
+before inbox or storage operations, rather than importing a path that
+cannot subsequently be displayed as provenance. Normalized Windows path
+separators, interior whitespace and ordinary Unicode remain supported.
+Existing documents and legacy flat-upload validation are unchanged.
