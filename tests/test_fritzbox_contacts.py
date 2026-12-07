@@ -27,6 +27,7 @@ from app.fritzbox_contacts import (
     sync,
     contact_entry_xml,
 )
+from app.fritzbox_certificate_routes import trust_certificate
 
 
 class FritzBoxContactTests(unittest.TestCase):
@@ -65,7 +66,7 @@ class FritzBoxContactTests(unittest.TestCase):
         ):
             client.base_url = base
             with self.subTest(url=url), patch(
-                "app.fritzbox_contacts.socket.getaddrinfo", side_effect=AssertionError("unexpected DNS")
+                "app.fritzbox_transport.socket.getaddrinfo", side_effect=AssertionError("unexpected DNS")
             ) as dns, patch("app.fritzbox_contacts.urllib.request.build_opener") as opener:
                 with self.assertRaises(FritzBoxError):
                     client._read(url)
@@ -84,7 +85,7 @@ class FritzBoxContactTests(unittest.TestCase):
         client = object.__new__(FritzBoxClient)
         client.base_url = "https://router.example"
         with patch(
-            "app.fritzbox_contacts.socket.getaddrinfo", side_effect=RuntimeError("DNS reached")
+            "app.fritzbox_transport.socket.getaddrinfo", side_effect=RuntimeError("DNS reached")
         ) as dns:
             with self.assertRaisesRegex(RuntimeError, "DNS reached"):
                 client._read("https://router.example:443/tr64desc.xml")
@@ -101,7 +102,7 @@ class FritzBoxContactTests(unittest.TestCase):
         response.read.return_value = b"router-response"
         opener = MagicMock()
         opener.open.return_value = response
-        with patch("app.fritzbox_contacts.socket.getaddrinfo", return_value=[
+        with patch("app.fritzbox_transport.socket.getaddrinfo", return_value=[
             (2, 1, 6, "", ("1.1.1.1", 10443)),
         ]), patch("app.fritzbox_contacts.urllib.request.build_opener", return_value=opener) as build_opener:
             self.assertEqual(client._read("https://router.example:10443/tr64desc.xml"), b"router-response")
@@ -125,7 +126,7 @@ class FritzBoxContactTests(unittest.TestCase):
         response.read.return_value = b"router-response"
         opener = MagicMock()
         opener.open.return_value = response
-        with patch("app.fritzbox_contacts.socket.getaddrinfo", return_value=[
+        with patch("app.fritzbox_transport.socket.getaddrinfo", return_value=[
             (2, 1, 6, "", ("192.168.1.20", 49000)),
         ]), patch("app.fritzbox_contacts.urllib.request.build_opener", return_value=opener) as build_opener:
             self.assertEqual(client._read("http://router.example:49000/tr64desc.xml"), b"router-response")
@@ -137,7 +138,7 @@ class FritzBoxContactTests(unittest.TestCase):
         client = object.__new__(FritzBoxClient)
         client.base_url = "https://router.example:49443"
         client.timeout = 2
-        with patch("app.fritzbox_contacts.socket.getaddrinfo", return_value=[
+        with patch("app.fritzbox_transport.socket.getaddrinfo", return_value=[
             (2, 1, 6, "", ("127.0.0.1", 49443)),
         ]), patch("app.fritzbox_contacts.urllib.request.build_opener") as build_opener:
             with self.assertRaisesRegex(Exception, "gesperrtes Netzwerkziel"):
@@ -150,6 +151,24 @@ class FritzBoxContactTests(unittest.TestCase):
             g.user = {"is_admin": False, "is_disabled": False}
             with self.assertRaises(Forbidden):
                 discover.__wrapped__()
+        with flask_app.test_request_context("/contacts/fritzbox/trust-certificate", method="POST"):
+            g.user = {"is_admin": False, "is_disabled": False}
+            with self.assertRaises(Forbidden):
+                trust_certificate.__wrapped__()
+
+    def test_certificate_trust_requires_password_before_probing_or_loading_settings(self):
+        flask_app = Flask(__name__)
+        with flask_app.test_request_context("/contacts/fritzbox/trust-certificate", method="POST",
+                                           data={"username": "fixture"}):
+            g.user = {"username": "owner", "is_admin": True, "is_disabled": False}
+            with patch("app.fritzbox_certificate_routes.probe_router_certificate") as probe, \
+                    patch("app.fritzbox_certificate_routes._store") as store, \
+                    patch("app.fritzbox_certificate_routes.flash") as flash_message, \
+                    patch("app.fritzbox_certificate_routes.url_for", return_value="/contacts/fritzbox"):
+                self.assertEqual(302, trust_certificate.__wrapped__().status_code)
+            probe.assert_not_called()
+            store.assert_not_called()
+            self.assertIn("erneut eingeben", flash_message.call_args.args[0])
 
     def test_local_host_detection(self):
         self.assertTrue(_is_local_host("fritz.box"))
@@ -215,6 +234,62 @@ class FritzBoxContactTests(unittest.TestCase):
             store.save_mapping("alice", 0, "contact-1", 17)
             self.assertEqual(store.mapping("alice", 0, "contact-1"), 17)
             self.assertIsNone(store.mapping("alice", 1, "contact-1"))
+
+    def test_certificate_pin_requires_https_before_discovery(self):
+        with patch.object(FritzBoxClient, "_discover") as discover:
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                FritzBoxClient("http://fritz.box:49000", "alice", "test-secret", certificate_pin="ab" * 32)
+            discover.assert_not_called()
+            local = FritzBoxClient("http://fritz.box:49000", "alice", "test-secret")
+            self.assertEqual("", local.certificate_pin)
+            self.assertEqual(ssl.CERT_REQUIRED, local._tls_context.verify_mode)
+            secure = FritzBoxClient("https://fritz.box:49443", "alice", "test-secret", certificate_pin="AB" * 32)
+            self.assertEqual("ab" * 32, secure.certificate_pin)
+            self.assertEqual(2, discover.call_count)
+
+    def test_store_rejects_http_certificate_pin_before_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            config = {"url": "http://fritz.box:49000", "username": "alice", "phonebook_id": "0"}
+            validate = MagicMock()
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                store.save_config("alice", {**config, "certificate_pin": "ab" * 32},
+                                  "test-secret", True, validate=validate)
+            validate.assert_not_called()
+            self.assertFalse(store.path.exists())
+
+            store.save_config("alice", config, "test-secret", True)
+            payload = json.loads(store.path.read_text(encoding="utf-8"))
+            payload["connections"][0]["certificate_pin"] = "ab" * 32
+            store.path.write_text(json.dumps(payload), encoding="utf-8")
+            before = store.path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                store.save_config("alice", config, "test-secret", True, validate=validate)
+            validate.assert_not_called()
+            self.assertEqual(before, store.path.read_bytes())
+
+    def test_explicit_certificate_pin_is_committed_only_after_validation_and_scoped_to_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(Path(directory), b"installation-key-long-enough-for-tests")
+            original = {"url": "https://fritz.box:49443", "username": "alice", "phonebook_id": "0"}
+            pin = "ab" * 32
+            with self.assertRaisesRegex(ValueError, "vor dem Speichern erneut geprüft"):
+                store.save_config("alice", {**original, "certificate_pin": pin}, "secret", True)
+
+            def validate(credentials, _require_phonebooks):
+                self.assertEqual(pin, credentials["certificate_pin"])
+
+            saved = store.save_config(
+                "alice", {**original, "certificate_pin": pin}, "secret", True, validate=validate,
+            )
+            self.assertEqual(pin, saved["certificate_pin"])
+            self.assertEqual(pin, store.credentials("alice")["certificate_pin"])
+
+            changed = store.save_config(
+                "alice", {**original, "url": "https://router.example:49443"},
+                "new-secret", True, replace_target=True,
+            )
+            self.assertEqual("", changed["certificate_pin"])
 
     def test_corrupt_config_is_never_replaced_by_an_empty_store(self):
         with tempfile.TemporaryDirectory() as directory:
