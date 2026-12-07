@@ -26,7 +26,9 @@
   <section class="card mb-3"><div class="card-body">
     <div class="d-flex justify-content-between gap-3">
       <div>
-        <strong>{{ proposal.source_type }} · {{ proposal.source_id }}</strong>
+        {% if proposal.source_type == 'eur_receipt' %}
+        <strong>{{ 'EÜR receipt' if g.language == 'en' else 'EÜR-Beleg' }} · {{ proposal.label or proposal.source_id }}{% if proposal.receipt_number %} · {{ proposal.receipt_number }}{% endif %}</strong>
+        {% else %}<strong>{{ proposal.source_type }} · {{ proposal.source_id }}</strong>{% endif %}
         <div class="small text-secondary">{{ proposal.reasons|join(' · ') }}</div>
       </div>
       <span class="badge text-bg-primary align-self-start">{{ proposal.score }} %</span>
@@ -35,6 +37,7 @@
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="source_type" value="{{ proposal.source_type }}">
       <input type="hidden" name="source_id" value="{{ proposal.source_id }}">
+      {% if proposal.source_type == 'eur_receipt' %}<div class="mb-2"><label class="form-label me-2" for="allocation-{{ loop.index }}">{{ 'Amount to assign (EUR)' if g.language == 'en' else 'Zuordnungsbetrag (EUR)' }}</label><input id="allocation-{{ loop.index }}" class="form-control w-auto d-inline-block" name="allocated_amount" inputmode="decimal" maxlength="24" value="{{ proposal.suggested_amount }}" required></div>{% endif %}
       <button type="submit" class="btn btn-sm btn-primary">{{ 'Confirm assignment' if g.language == 'en' else 'Zuordnung bestätigen' }}</button>
     </form>
   </div></section>

@@ -127,8 +127,13 @@ _CSV_ALIASES: dict[str, tuple[str, ...]] = {
     "value_date": ("valuta", "valutadatum", "wertstellung", "valuedate"),
     "amount": ("betrag", "amount", "umsatz", "transactionamount"),
     "currency": ("waehrung", "currency", "currencycode"),
-    "counterparty_name": ("auftraggeberempfaenger", "empfaengerzahlungspflichtiger", "zahlungspflichtiger", "empfaenger", "gegenpartei", "name", "payee", "payer"),
-    "counterparty_iban": ("iban", "gegenkontoiban", "empfaengeriban", "auftraggeberiban", "counterpartyiban"),
+    "counterparty_name": ("auftraggeberempfaenger", "empfaengerzahlungspflichtiger", "gegenpartei", "name"),
+    "sender_name": ("auftraggeber", "zahlungspflichtiger", "absender", "payer"),
+    "recipient_name": ("empfaenger", "beguenstigter", "payee"),
+    "counterparty_iban": ("gegenkontoiban", "counterpartyiban"),
+    "sender_iban": ("auftraggeberiban", "zahlungspflichtigeriban", "absenderiban", "payeriban"),
+    "recipient_iban": ("empfaengeriban", "beguenstigteriban", "payeeiban"),
+    "generic_iban": ("iban",),
     "purpose": ("verwendungszweck", "buchungstext", "beschreibung", "purpose", "memo", "description"),
     "bank_transaction_id": ("transaktionsid", "transactionid", "banktransactionid", "umsatzid"),
     "end_to_end_id": ("endtoendreferenz", "endtoendid", "endtoendreference"),
@@ -195,6 +200,23 @@ def _preamble_iban(line: str) -> str:
     return "".join(candidate)
 
 
+def _csv_counterparty(source, columns, amount, account_iban):
+    party = "sender" if amount > 0 else "recipient"
+    name = next((source.get(columns.get(key, ""), "") for key in (f"{party}_name", "counterparty_name")
+                 if text(source.get(columns.get(key, ""), ""), 300)), "")
+    field = columns.get(f"{party}_iban") or columns.get("counterparty_iban")
+    generic = not field and not ({"sender_iban", "recipient_iban", "counterparty_iban"} & columns.keys())
+    if generic:
+        field = columns.get("generic_iban")
+    try:
+        iban = normalize_iban(source.get(field, "") if field else "")
+    except ValueError:
+        iban = ""
+    if generic and iban == account_iban:
+        iban = ""
+    return text(name, 300), iban
+
+
 def parse_csv(raw: bytes) -> list[ParsedStatement]:
     text_value = _decode_text(raw)
     preamble, body = _csv_preamble_and_body(text_value)
@@ -233,19 +255,13 @@ def parse_csv(raw: bytes) -> list[ParsedStatement]:
         amount = _amount_cents(source.get(columns["amount"], ""))
         row_currency = currency(source.get(columns.get("currency", ""), detected_currency) or detected_currency)
         detected_currency = row_currency
-        counterparty_iban = ""
-        if columns.get("counterparty_iban"):
-            raw_iban = source.get(columns["counterparty_iban"], "")
-            try:
-                counterparty_iban = normalize_iban(raw_iban)
-            except ValueError:
-                counterparty_iban = ""
+        counterparty_name, counterparty_iban = _csv_counterparty(source, columns, amount, account_iban)
         rows.append({
             "booking_date": booking_date,
             "value_date": value_date,
             "amount_cents": amount,
             "currency": row_currency,
-            "counterparty_name": text(source.get(columns.get("counterparty_name", ""), ""), 300),
+            "counterparty_name": counterparty_name,
             "counterparty_iban": counterparty_iban,
             "purpose": text(source.get(columns.get("purpose", ""), ""), 2000),
             "bank_transaction_id": text(source.get(columns.get("bank_transaction_id", ""), ""), 300),
@@ -354,7 +370,12 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
             value_date = _camt_date(entry, "ValDt")
             if not booking_date:
                 raise ValueError("CAMT-Buchung ohne Buchungsdatum")
-            tx = next((node for node in entry.iter() if _local(node.tag) == "TxDtls"), None)
+            details = (node for node in entry.iter() if _local(node.tag) == "TxDtls")
+            tx = next(details, None)
+            aggregate = next(details, None) is not None
+            # The entry amount is a total; no single component identifies its party or references.
+            if aggregate:
+                tx = None
             counterparty_name, counterparty_iban = _camt_party(tx, credit)
             refs = next((node for node in tx.iter() if _local(node.tag) == "Refs"), None) if tx is not None else None
             remittance = next((node for node in tx.iter() if _local(node.tag) == "RmtInf"), None) if tx is not None else None
@@ -371,7 +392,8 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
                 "bank_transaction_id": text(bank_id, 300),
                 "end_to_end_id": text(_desc_text(refs, "EndToEndId"), 300),
                 "mandate_id": text(_desc_text(refs, "MndtId"), 300),
-                "raw": {"camt_entry_reference": _first_text(entry, "NtryRef"), "credit_debit": indicator},
+                "raw": {"camt_entry_reference": _first_text(entry, "NtryRef"), "credit_debit": indicator,
+                        **({"camt_aggregate": True} if aggregate else {})},
             })
             dates.append(booking_date)
         if rows:

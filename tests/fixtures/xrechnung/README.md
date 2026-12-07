@@ -23,3 +23,10 @@ KoSIT. The integration test keeps the source fixtures byte-for-byte unchanged an
 applies the same published XRechnung 3.0 scenario identifier in memory immediately
 before validation. This prevents a false rejection caused only by an unexpanded
 upstream build placeholder.
+
+## CII preview fixture
+
+`cii-01.01a-valid.xml` is the standard business case
+`src/test/business-cases/standard/01.01a-INVOICE_uncefact.xml` from the
+[KoSIT XRechnung test suite, release v2026-08-31](https://github.com/itplr-kosit/xrechnung-testsuite/tree/v2026-08-31)
+(Apache License 2.0; only trailing whitespace was removed). It already carries the XRechnung 3.0 profile identifier.

@@ -6,6 +6,7 @@ from hashlib import sha256
 import io
 import json
 import os
+import platform
 from pathlib import Path
 import tarfile
 from threading import Event
@@ -775,6 +776,27 @@ class OptionalLocalSetupTests(PublicHttpTestCase):
         ):
             cancelled = {item["id"]: item for item in optional.component_inventory(self.root)["components"]}
         self.assertEqual("cancelled", cancelled["piper-engine"]["status"])
+
+    def test_unsupported_piper_and_ocr_show_detected_runtime_setup_command(self):
+        with patch.object(optional, "resolve_command", return_value=None), \
+                patch.object(piper_runtime, "install_supported", return_value=False), \
+                patch.object(ocr_runtime, "host_available", return_value=False), \
+                patch.object(ocr_runtime, "ready", return_value=False), \
+                patch.object(ocr_runtime, "install_supported", return_value=False), \
+                patch.object(optional.importlib.util, "find_spec", return_value=None):
+            inventory = optional.component_inventory(self.root)
+            page = document(self.client.get(SETUP))
+
+        self.assertIn(platform.python_implementation(), inventory["python_runtime"])
+        self.assertIn(platform.python_version(), inventory["python_runtime"])
+        for component_id in ("piper-engine", "rapidocr-onnx"):
+            with self.subTest(component=component_id):
+                card = page.select_one(f"#{'piper-engine' if component_id == 'piper-engine' else 'ocr-runtime'}")
+                self.assertIsNotNone(card)
+                self.assertIn(inventory["python_runtime"], card.get_text(" ", strip=True))
+                commands = [node.get_text() for node in card.select("code")]
+                self.assertIn("./start.sh setup", commands)
+                self.assertNotIn("No verified installer is available", card.get_text(" ", strip=True))
 
     def test_non_admin_cannot_queue_install_all(self):
         member = app.test_client()
