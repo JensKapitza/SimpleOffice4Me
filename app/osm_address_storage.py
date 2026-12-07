@@ -17,6 +17,7 @@ from .sqlite_utils import connect as sqlite_connect
 import subprocess
 import threading
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -208,6 +209,9 @@ class LocalAddressIndex:
         db.execute("CREATE INDEX IF NOT EXISTS address_city ON address(city COLLATE NOCASE)")
         db.execute("CREATE INDEX IF NOT EXISTS address_street ON address(street COLLATE NOCASE)")
 
+    def _open_readonly_db(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True, timeout=5)
+
     def status(self) -> dict[str, Any]:
         status: dict[str, Any] = {"ready": False, "count": 0, "osmium": bool(shutil.which("osmium"))}
         status.update(self._stored_status())
@@ -227,13 +231,15 @@ class LocalAddressIndex:
         # writer is rebuilding it. The completed status always contains the
         # actual SELECT COUNT(*) result calculated inside the import transaction.
         active_states = {"downloading", "resuming", "retrying", "indexing"}
-        if self.db_path.is_file() and status.get("state") not in active_states:
+        if not self.db_path.is_file():
+            status.update(ready=False, count=0)
+        elif status.get("state") not in active_states:
             try:
-                with self._db() as db:
+                with closing(self._open_readonly_db()) as db:
                     status["count"] = int(db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
                 status["ready"] = status["count"] > 0
             except sqlite3.Error:
-                status["ready"] = False
+                status.update(ready=False, count=0)
         expected = int(status.get("expected_bytes", 0) or 0)
         downloaded = int(status.get("downloaded_bytes", 0) or 0)
         status["expected_size"] = human_bytes(expected)
@@ -256,6 +262,70 @@ class LocalAddressIndex:
         status["filtered_checkpoint_available"] = self.filtered_path.is_file()
         status["staging_checkpoint_available"] = self.staging_db_path.is_file()
         return status
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Inspect the published index without creating or changing database files."""
+        if not self.db_path.is_file():
+            return {"ready": False, "error": "no_index", "count": 0, "cities": 0, "postcodes": 0}
+        try:
+            with closing(self._open_readonly_db()) as db:
+                db.execute("PRAGMA query_only=ON")
+                db.execute("BEGIN")  # Keep all report queries on the same published snapshot.
+                tables = {row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )}
+                if "address" not in tables:
+                    return {"ready": False, "error": "missing_address_table", "count": 0, "cities": 0, "postcodes": 0}
+                integrity = str(db.execute("PRAGMA quick_check(1)").fetchone()[0])
+                columns = {row[1] for row in db.execute("PRAGMA table_info(address)")}
+                required = {"street", "house_number", "postal", "city", "country", "state", "lat", "lon",
+                            "osm_type", "osm_id", "normalized"}
+                if not required.issubset(columns):
+                    return {"ready": False, "error": "incomplete_schema", "integrity": integrity,
+                            "missing_columns": sorted(required - columns), "count": 0, "cities": 0, "postcodes": 0}
+                row = db.execute(
+                    """SELECT COUNT(*), COUNT(DISTINCT NULLIF(TRIM(city), '')),
+                              COUNT(DISTINCT NULLIF(TRIM(postal), '')),
+                              SUM(CASE WHEN TRIM(city) = '' THEN 1 ELSE 0 END),
+                              SUM(CASE WHEN TRIM(postal) = '' THEN 1 ELSE 0 END)
+                       FROM address"""
+                ).fetchone()
+                samples = [dict(zip(("street", "house_number", "postal", "city", "country", "state"), item))
+                           for item in db.execute(
+                               "SELECT street, house_number, postal, city, country, state FROM address ORDER BY city, street, house_number LIMIT 5"
+                           )]
+                index_rows = {item[1]: item for item in db.execute("PRAGMA index_list(address)")}
+                required_indexes = {"address_postal": ("postal", "BINARY"),
+                                    "address_city": ("city", "NOCASE"),
+                                    "address_street": ("street", "NOCASE")}
+                indexes = set(index_rows)
+                invalid_indexes = []
+                for name, expected in required_indexes.items():
+                    if name not in indexes:
+                        continue
+                    keys = list(db.execute(
+                        "SELECT name, UPPER(coll) FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno", (name,)
+                    ))
+                    if index_rows[name][4] or keys != [expected]:
+                        invalid_indexes.append(name)
+        except sqlite3.Error as exc:
+            return {"ready": False, "error": "database_error", "detail": type(exc).__name__,
+                    "count": 0, "cities": 0, "postcodes": 0}
+        missing_indexes = sorted(required_indexes.keys() - indexes)
+        count = int(row[0] or 0)
+        error = ("integrity_error" if integrity != "ok" else
+                 "missing_search_indexes" if missing_indexes else
+                 "invalid_search_indexes" if invalid_indexes else
+                 "empty_index" if not count else "")
+        return {
+            "ready": not error,
+            "error": error, "integrity": integrity,
+            "count": count, "cities": int(row[1] or 0), "postcodes": int(row[2] or 0),
+            "missing_city": int(row[3] or 0), "missing_postal": int(row[4] or 0),
+            "search_indexes": sorted(indexes), "required_indexes": sorted(required_indexes),
+            "missing_indexes": missing_indexes, "invalid_indexes": sorted(invalid_indexes),
+            "samples": samples,
+        }
 
     def _write_status(self, **values: Any) -> None:
         # Status writes must stay O(1). Calling status() here used to execute a

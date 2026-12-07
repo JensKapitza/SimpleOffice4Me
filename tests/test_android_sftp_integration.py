@@ -1,4 +1,5 @@
 """Exercise the Android adapter and client against the real shared SFTP engine."""
+import errno
 import os
 import socket
 import tempfile
@@ -249,9 +250,33 @@ if __name__ == "__main__":
 
 
 class _ApkSftpFixtureError(Exception):
-    def __init__(self, stage, kind):
-        self.code = f"{stage}/{kind}"
+    def __init__(self, stage, kind, cleanup_code=''):
+        self.stage, self.kind = stage, kind
+        self.code = f"{stage}/{kind}" + (f";{cleanup_code}" if cleanup_code else "")
         super().__init__(self.code)
+
+
+class _ApkSftpCleanupError(Exception):
+    """Fixed stage codes; original exception messages never cross to Java."""
+
+    def __init__(self, failures):
+        self.code = "cleanup/" + ",".join(failures)
+        super().__init__(self.code)
+
+
+_CLEANUP_ERRNOS = frozenset({"EACCES", "EBUSY", "EEXIST", "EIO", "EINVAL", "EMFILE", "ENOENT",
+                            "ENOSPC", "ENOTEMPTY", "EPERM", "EROFS", "ESTALE"})
+
+
+def _cleanup_failure(exc):
+    if isinstance(exc, OSError):
+        code = errno.errorcode.get(exc.errno)
+        return "filesystem-" + (code.lower() if code in _CLEANUP_ERRNOS else "other")
+    if isinstance(exc, AssertionError):
+        return "assertion"
+    if isinstance(exc, RuntimeError):
+        return "runtime"
+    return "unexpected"
 
 
 class _ApkSftpFixtureHttpError(Exception):
@@ -300,6 +325,19 @@ def _fixture_login(client, username, password):
         return token
 
 
+def _setup_failure(stage, exc, close):
+    cleanup_code = ""
+    try:
+        close()
+    except _ApkSftpCleanupError as cleanup:
+        cleanup_code = cleanup.code
+    if not isinstance(exc, Exception):
+        return exc
+    if isinstance(exc, _ApkSftpFixtureError):
+        return _ApkSftpFixtureError(exc.stage, exc.kind, cleanup_code)
+    return _ApkSftpFixtureError(stage, _fixture_failure_kind(exc), cleanup_code)
+
+
 def prepare_apk_sftp_lifecycle():
     """Report only bounded stage and type codes to the disposable test runner."""
     try:
@@ -312,6 +350,8 @@ def apk_sftp_fixture_status(action):
     """Report only fixed failure categories across the instrumentation boundary."""
     try:
         action()
+    except _ApkSftpCleanupError as exc:
+        return exc.code
     except AssertionError:
         return "assertion"
     except OSError:
@@ -373,10 +413,7 @@ class ApkSftpLifecycle:
             stage = "start"
             self.fingerprint = self._start()
         except BaseException as exc:
-            self.close()
-            if not isinstance(exc, Exception) or isinstance(exc, _ApkSftpFixtureError):
-                raise
-            raise _ApkSftpFixtureError(stage, _fixture_failure_kind(exc)) from None
+            raise _setup_failure(stage, exc, self.close) from None
 
     def _start(self):
         response = self.client.post("/api/mini-services/sftp/start",
@@ -410,12 +447,25 @@ class ApkSftpLifecycle:
         assert self._start() == self.fingerprint, "manual restart changed the SFTP host fingerprint"
 
     def close(self):
-        # Run every restoration step even when an earlier cleanup step fails.
-        with ExitStack() as cleanup:
-            cleanup.callback(self.temp.cleanup)
-            cleanup.callback(self.configuration.stop)
-            cleanup.callback(self.app.config.update, self.previous)
-            server.stop()
+        # Keep every restoration step and retain all bounded failures.
+        failures = []
+        steps = (
+            ("listener", server.stop, ()),
+            ("app-config", self.app.config.update, (self.previous,)),
+            ("environment", self.configuration.stop, ()),
+            ("temp-dir", self.temp.cleanup, ()),
+        )
+        def report(name, cleanup, args):
+            try:
+                cleanup(*args)
+            except Exception as exc:
+                failures.append(f"{name}={_cleanup_failure(exc)}")
+
+        with ExitStack() as stack:
+            for name, cleanup, args in reversed(steps):
+                stack.callback(report, name, cleanup, args)
+        if failures:
+            raise _ApkSftpCleanupError(failures) from None
 
 
 class ApkSftpFixtureCleanupTest(unittest.TestCase):
@@ -427,9 +477,30 @@ class ApkSftpFixtureCleanupTest(unittest.TestCase):
         fixture.configuration = SimpleNamespace(stop=lambda: steps.append("environment"))
         fixture.temp = SimpleNamespace(cleanup=lambda: steps.append("files"))
         with patch.object(server, "stop", side_effect=OSError("private detail")):
-            self.assertEqual("filesystem", apk_sftp_fixture_status(fixture.close))
+            self.assertEqual("cleanup/listener=filesystem-other", apk_sftp_fixture_status(fixture.close))
         self.assertEqual(fixture.previous, fixture.app.config)
         self.assertEqual(["environment", "files"], steps)
+
+    def test_cleanup_keeps_each_failure_and_attempts_all_four_steps(self):
+        calls = []
+
+        def error(name, exc):
+            def action(*args):
+                calls.append(name)
+                raise exc
+            return action
+
+        fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
+        fixture.previous = {}
+        fixture.app = SimpleNamespace(config=SimpleNamespace(update=error("config", RuntimeError("db.example"))))
+        fixture.configuration = SimpleNamespace(stop=error("env", AssertionError("SECRET")))
+        fixture.temp = SimpleNamespace(cleanup=error("files", OSError(errno.ENOTEMPTY, "detail", "/private/temp")))
+        with patch.object(server, "stop", side_effect=error("listener", OSError(errno.EBUSY, "private"))):
+            status = apk_sftp_fixture_status(fixture.close)
+        self.assertEqual("cleanup/listener=filesystem-ebusy,app-config=runtime,environment=assertion,temp-dir=filesystem-enotempty",
+                         status)
+        self.assertEqual(["listener", "config", "env", "files"], calls)
+        self.assertNotIn("private", status)
 
     def test_restart_and_cleanup_reports_exclude_exception_text(self):
         for error, category in ((AssertionError, "assertion"), (OSError, "filesystem"),
@@ -441,6 +512,32 @@ class ApkSftpFixtureCleanupTest(unittest.TestCase):
 
 
 class ApkSftpFixtureDiagnosticsTest(unittest.TestCase):
+    def test_setup_failure_retains_safe_cleanup_codes_and_original_stage(self):
+        for error, expected in (
+            (_ApkSftpFixtureError("login-submit", "http-403"), "login-submit/http-403"),
+            (RuntimeError("private setup detail"), "login/RuntimeError"),
+        ):
+            with self.subTest(expected=expected):
+                close = unittest.mock.Mock(side_effect=_ApkSftpCleanupError([
+                    "listener=filesystem-ebusy", "temp-dir=filesystem-enotempty",
+                ]))
+                failure = _setup_failure("login", error, close)
+                close.assert_called_once_with()
+                with patch(__name__ + ".ApkSftpLifecycle", side_effect=failure):
+                    self.assertEqual((None, expected + ";cleanup/listener=filesystem-ebusy,temp-dir=filesystem-enotempty"),
+                                     prepare_apk_sftp_lifecycle())
+
+    def test_setup_failure_without_cleanup_error_and_interrupt(self):
+        close = unittest.mock.Mock()
+        failure = _setup_failure("login", _ApkSftpFixtureError("login-submit", "http-403"), close)
+        self.assertEqual("login-submit/http-403", failure.code)
+        close.assert_called_once_with()
+        interrupt = KeyboardInterrupt()
+        close = unittest.mock.Mock(side_effect=_ApkSftpCleanupError(["temp-dir=filesystem-other"]))
+        self.assertIs(interrupt, _setup_failure("login", interrupt, close))
+        close.assert_called_once_with()
+
+
     def test_setup_notice_discards_private_response_and_exception_details(self):
         for status in (401, 403, 503):
             with self.subTest(status=status):
