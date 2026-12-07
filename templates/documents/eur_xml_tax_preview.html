@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main class="container py-4" id="main-content">
+  <h1 class="h3">{{ 'Review XRechnung tax amounts' if g.language == 'en' else 'Steuerbeträge aus XRechnung prüfen' }}</h1>
+  <p>{{ row.receipt_number }} · {{ row.party }} · {{ row.receipt_date }}</p>
+  <div class="table-responsive"><table class="table">
+    <thead><tr><th scope="col">{{ 'Amount' if g.language == 'en' else 'Betrag' }}</th><th scope="col">{{ 'Current' if g.language == 'en' else 'Bisher' }}</th><th scope="col">{{ 'From XRechnung' if g.language == 'en' else 'Aus XRechnung' }}</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">{{ 'Net' if g.language == 'en' else 'Netto' }}</th><td>{{ row.net }} EUR</td><td>{{ values.net }} EUR</td></tr>
+      <tr><th scope="row">{{ 'VAT' if g.language == 'en' else 'Umsatzsteuer' }}</th><td>{{ row.tax }} EUR</td><td>{{ values.tax }} EUR</td></tr>
+      <tr><th scope="row">{{ 'Gross' if g.language == 'en' else 'Brutto' }}</th><td>{{ row.gross }} EUR</td><td>{{ row.gross }} EUR</td></tr>
+    </tbody>
+  </table></div>
+  <p>{{ 'Originals and bank matches are not changed.' if g.language == 'en' else 'Originaldateien und Kontozuordnungen bleiben unverändert.' }}</p>
+  <form method="post" action="{{ url_for('eur.apply_receipt_xml_tax', receipt_id=row.receipt_id) }}">
+    {% for name, value in period_query.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="review_token" value="{{ token }}">
+    <button class="btn btn-primary" type="submit">{{ 'Apply these tax amounts' if g.language == 'en' else 'Diese Steuerbeträge übernehmen' }}</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('eur.receipts', **period_query) }}">{{ 'Back without changes' if g.language == 'en' else 'Zurück ohne Änderungen' }}</a>
+  </form>
+</main>
+{% endblock %}

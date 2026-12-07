@@ -14,7 +14,7 @@ import sqlite3
 from datetime import date
 from .sqlite_utils import connect as sqlite_connect
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -455,12 +455,18 @@ class FinanceStore:
         if not row: raise ValueError("bank transaction not found")
         return dict(row)
 
-    def bank_transactions(self, account_id: str, actor: str, *, limit: int = 500) -> list[dict[str, Any]]:
+    def bank_transactions(self, account_id: str, actor: str, *, limit: int = 500, offset: int = 0,
+                          booking_from: str = "", booking_to: str = "") -> list[dict[str, Any]]:
         actor, limit = self._actor(actor), max(1, min(int(limit), 5000))
         with self._db() as db:
             account = db.execute("SELECT owner FROM finance_account WHERE account_id=?", (text(account_id, 100),)).fetchone()
             if not account or str(account["owner"]) != actor: raise ValueError("account not found")
-            rows = db.execute("SELECT * FROM finance_bank_transaction WHERE account_id=? ORDER BY booking_date DESC,created_at DESC,transaction_id DESC LIMIT ?", (account_id, limit)).fetchall()
+            start = iso_date(booking_from, "booking_from") if booking_from else ""
+            end = iso_date(booking_to, "booking_to") if booking_to else "9999-12-31"
+            rows = db.execute("""SELECT * FROM finance_bank_transaction
+                WHERE account_id=? AND booking_date>=? AND booking_date<=?
+                ORDER BY booking_date DESC, created_at DESC, transaction_id DESC LIMIT ? OFFSET ?""",
+                (account_id, start, end, limit, max(0, int(offset)))).fetchall()
         return [dict(row) for row in rows]
 
     def create_entry(self, values: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -633,12 +639,19 @@ class FinanceStore:
             self._audit(db, actor, "obligation_activated" if active else "obligation_deactivated", "obligation", obligation_id, {})
 
     def confirm_transaction_match(self, transaction_id: str, source_type: str, source_id: str, actor: str, *, score: int = 0, allocated_cents: int = 0, note: str = "") -> dict[str, Any]:
+        from .eur_store import EurReceiptStore
+        from .file_lock import exclusive_file_lock
+        from .finance_eur_receipts import SOURCE_TYPE, eligible_cents
+
         actor = self._actor(actor); source_type = text(source_type, 40).casefold(); source_id = text(source_id, 200)
-        if source_type not in SOURCE_TYPES or source_type in {"manual", "bank_transaction", "internal_allocation"}:
+        if source_type not in SOURCE_TYPES | {SOURCE_TYPE} or source_type in {"manual", "bank_transaction", "internal_allocation"}:
             raise ValueError("match source type is invalid")
         if not source_id: raise ValueError("match source id is required")
         score = max(0, min(int(score), 100))
-        with self._db() as db:
+        receipts = EurReceiptStore(self.root) if source_type == SOURCE_TYPE else None
+        # Keep receipt validation in the same lock order as receipt editing.
+        with (exclusive_file_lock(receipts.lock) if receipts else nullcontext()), self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
             tx = db.execute("""SELECT t.* FROM finance_bank_transaction t
                                JOIN finance_account a ON a.account_id=t.account_id
                                WHERE t.transaction_id=? AND a.owner=?""", (text(transaction_id, 100), actor)).fetchone()
@@ -648,6 +661,15 @@ class FinanceStore:
             if allocated_cents <= 0: raise ValueError("allocated amount must be positive")
             existing = db.execute("SELECT * FROM finance_transaction_match WHERE owner=? AND transaction_id=? AND source_type=? AND source_id=?", (actor, transaction_id, source_type, source_id)).fetchone()
             if existing: return dict(existing)
+            if receipts is not None:
+                receipt = receipts.get(source_id, actor)
+                used_receipt = db.execute(
+                    "SELECT COALESCE(SUM(allocated_cents),0) FROM finance_transaction_match "
+                    "WHERE owner=? AND source_type=? AND source_id=? AND state='confirmed'",
+                    (actor, SOURCE_TYPE, source_id),
+                ).fetchone()[0]
+                if int(used_receipt) + allocated_cents > eligible_cents(receipt, tx):
+                    raise ValueError("Zuordnungsbetrag, Währung oder Richtung passt nicht zum Beleg")
             used = int(db.execute("SELECT COALESCE(SUM(allocated_cents),0) AS total FROM finance_transaction_match WHERE owner=? AND transaction_id=? AND state='confirmed'", (actor, transaction_id)).fetchone()["total"])
             if used + allocated_cents > tx_total:
                 raise ValueError("allocated amount exceeds bank transaction")
@@ -658,6 +680,24 @@ class FinanceStore:
                           VALUES(:match_id,:owner,:transaction_id,:source_type,:source_id,:score,:allocated_cents,:state,:note,:created_at)""", row)
             self._audit(db, actor, "transaction_match_confirmed", "bank_transaction", transaction_id, {"source_type": source_type, "source_id": source_id, "score": score, "allocated_cents": allocated_cents})
         return row
+
+    def eur_receipt_matches(self, actor: str, receipt_id: str = "") -> list[dict[str, Any]]:
+        from .finance_eur_receipts import SOURCE_TYPE
+
+        actor = self._actor(actor)
+        selected_id = text(receipt_id, 200)
+        with self._db() as db:
+            rows = db.execute(
+                """SELECT m.source_id,m.transaction_id,m.allocated_cents,t.booking_date
+                   FROM finance_transaction_match m
+                   JOIN finance_bank_transaction t ON t.transaction_id=m.transaction_id
+                   JOIN finance_account a ON a.account_id=t.account_id
+                   WHERE m.owner=? AND a.owner=? AND m.source_type=? AND m.state='confirmed'
+                     AND (?=0 OR m.source_id=?)
+                   ORDER BY t.booking_date,m.transaction_id""",
+                (actor, actor, SOURCE_TYPE, bool(receipt_id), selected_id),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def transaction_match_allocation(self, transaction_id: str, actor: str) -> dict[str, int]:
         transaction = self.bank_transaction(transaction_id, actor)
