@@ -1,0 +1,43 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}<main id="main-content" class="container-xl py-4">
+{% set en = g.language == 'en' %}
+{% set labels = {
+  'issue_date': ('Issue date', 'Rechnungsdatum'), 'service_date': ('Service date', 'Leistungsdatum'),
+  'service_date_from': ('Service from', 'Leistung ab'), 'service_date_to': ('Service until', 'Leistung bis'),
+  'payment_days': ('Payment days', 'Zahlungsfrist in Tagen'), 'currency': ('Currency', 'Währung'),
+  'payment_terms': ('Payment terms', 'Zahlungsbedingungen'), 'buyer_reference': ('Buyer reference', 'Käuferreferenz'),
+  'order_reference': ('Order reference', 'Bestellreferenz'), 'contract_reference': ('Contract reference', 'Vertragsreferenz'),
+  'description': ('Description', 'Beschreibung'), 'category': ('Category', 'Kategorie'),
+  'quantity': ('Quantity', 'Menge'), 'unit': ('Unit', 'Einheit'), 'net_unit_price': ('Net unit price', 'Netto-Einzelpreis'),
+  'vat_rate': ('VAT rate', 'Steuersatz'), 'discount_percent': ('Discount', 'Rabatt'),
+  'vat_category': ('VAT category', 'Steuerkategorie'), 'exemption_reason': ('Exemption reason', 'Befreiungsgrund')
+} %}
+<h1 class="h3">{{ 'Review invoice draft import' if en else 'Import des Rechnungsentwurfs prüfen' }}</h1>
+<p>{{ invoice.invoice_number }} · {{ invoice.buyer.name }}</p>
+<p>{{ 'Nothing has been saved yet. Confirming saves only the draft.' if en else 'Noch wurde nichts gespeichert. Die Übernahme speichert nur den Entwurf.' }}</p>
+<div class="table-responsive"><table class="table">
+<thead><tr><th scope="col">{{ 'Field' if en else 'Feld' }}</th><th scope="col">{{ 'Before' if en else 'Vorher' }}</th><th scope="col">{{ 'After' if en else 'Nachher' }}</th></tr></thead>
+<tbody>
+{% for key, old in previous.header.items() if old != proposed.header[key] %}
+<tr><th scope="row">{{ labels[key][0 if en else 1] }}</th><td class="text-break">{{ old or '—' }}</td><td class="text-break">{{ proposed.header[key] or '—' }}</td></tr>
+{% endfor %}
+{% for line in proposed.positions %}
+{% set before = previous.positions[line.position - 1] if line.position <= previous.positions|length else {} %}
+{% for key, new in line.items() if key != 'position' and before.get(key, '') != new %}
+<tr><th scope="row">{{ line.position }} · {{ labels[key][0 if en else 1] }}</th><td class="text-break">{{ before.get(key) or '—' }}</td><td class="text-break">{{ new or '—' }}</td></tr>
+{% endfor %}
+{% endfor %}
+<tr><th scope="row">{{ 'Net' if en else 'Netto' }}</th><td>{{ invoice.totals.net }} {{ invoice.currency }}</td><td>{{ candidate.totals.net }} {{ candidate.currency }}</td></tr>
+<tr><th scope="row">{{ 'VAT' if en else 'Umsatzsteuer' }}</th><td>{{ invoice.totals.tax }} {{ invoice.currency }}</td><td>{{ candidate.totals.tax }} {{ candidate.currency }}</td></tr>
+<tr><th scope="row">{{ 'Gross' if en else 'Brutto' }}</th><td>{{ invoice.totals.gross }} {{ invoice.currency }}</td><td>{{ candidate.totals.gross }} {{ candidate.currency }}</td></tr>
+<tr><th scope="row">{{ 'Credit planned' if en else 'Vorgesehenes Guthaben' }}</th><td>{{ invoice.get('settlement', {}).get('customer_credit', '—') }} {{ invoice.currency }}</td><td>{{ candidate.settlement.customer_credit }} {{ candidate.currency }}</td></tr>
+<tr><th scope="row">{{ 'Remaining amount due' if en else 'Verbleibender Zahlbetrag' }}</th><td>{{ invoice.get('settlement', {}).get('bank_due', '—') }} {{ invoice.currency }}</td><td>{{ candidate.settlement.bank_due }} {{ candidate.currency }}</td></tr>
+</tbody></table></div>
+<form method="post" action="{{ url_for('.invoice_draft_exchange_confirm', invoice_id=invoice.invoice_id) }}">
+<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="review_token" value="{{ review_token }}">
+<button class="btn btn-primary" type="submit">{{ 'Apply to draft' if en else 'In Entwurf übernehmen' }}</button>
+<a class="btn btn-outline-secondary" href="{{ url_for('contact_audit.business_documents.invoice_detail', invoice_id=invoice.invoice_id) }}">{{ 'Cancel' if en else 'Abbrechen' }}</a>
+</form>
+</main>{% endblock %}

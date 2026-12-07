@@ -786,11 +786,14 @@ def _invoice_totals(lines: list[dict[str, Any]]) -> dict[str, Any]:
     return {"net": f"{net.quantize(MONEY):.2f}", "tax": f"{tax.quantize(MONEY):.2f}", "gross": f"{gross.quantize(MONEY):.2f}", "due": f"{gross.quantize(MONEY):.2f}", "vat_groups": groups}
 
 
-def _invoice_content_pdf(row: dict[str, Any]) -> bytes:
+def _invoice_content_pdf(row: dict[str, Any], *, review: bool = False) -> bytes:
     target = io.BytesIO(); doc = _ContentDocTemplate(target); styles = getSampleStyleSheet(); normal = ParagraphStyle("InvoiceNormal", parent=styles["BodyText"], fontName="Helvetica", fontSize=9, leading=12); small = ParagraphStyle("InvoiceSmall", parent=normal, fontSize=8, leading=10); title = ParagraphStyle("InvoiceTitle", parent=styles["Heading1"], fontName="Helvetica-Bold", fontSize=16, leading=19)
-    flow: list[Any] = [Paragraph("Rechnung", title), Spacer(1, 3 * mm)]
-    buyer = row["buyer"]; seller = row["seller"]
+    flow: list[Any] = [Paragraph("Zur Freigabe - keine endgültige Rechnung" if review else "Rechnung", title), Spacer(1, 3 * mm)]
+    buyer = row["buyer"]; seller = row["seller"]; currency = row["currency"] if review else "€"
     header = [[Paragraph("<b>Rechnung an</b><br/>" + "<br/>".join(html.escape(x) for x in buyer["label"].splitlines()), normal), Paragraph(f"<b>Rechnungsnummer:</b> {html.escape(row['invoice_number'])}<br/><b>Rechnungsdatum:</b> {html.escape(row['issue_date'])}<br/><b>Leistungsdatum:</b> {html.escape(row['service_date'])}<br/><b>Fällig:</b> {html.escape(row['due_date'])}", normal)]]
+    if review:
+        header = [[Paragraph("<b>Für</b><br/>" + "<br/>".join(html.escape(x) for x in buyer["label"].splitlines()), normal),
+                   Paragraph("<b>Von</b><br/>" + html.escape(seller["name"]) + "<br/><b>Stand:</b> " + html.escape(row["issue_date"]) + "<br/><b>Leistungsdatum:</b> " + html.escape(row["service_date"]), normal)]]
     table = Table(header, colWidths=[95 * mm, 75 * mm]); table.setStyle(TableStyle([("VALIGN", (0,0), (-1,-1), "TOP"), ("BOTTOMPADDING", (0,0), (-1,-1), 6)])); flow += [table, Spacer(1, 5 * mm)]
     if row.get("reference_invoice_number"):
         flow += [
@@ -800,11 +803,11 @@ def _invoice_content_pdf(row: dict[str, Any]) -> bytes:
     rows = [["Pos.", "Beschreibung", "Menge", "Einheit", "Netto", "MwSt.", "Gesamt"]]
     for line in row["lines"]:
         description=(f"<b>{html.escape(line['category'])}</b><br/>" if line.get("category") else "")+html.escape(line["description"])
-        rows.append([str(line["line_id"]), Paragraph(description, small), line["quantity"], INVOICE_UNITS.get(line.get("unit", "C62"), INVOICE_UNITS["C62"])["de"], f"{line['net_unit_price']} €", f"{line['vat_rate']} %", f"{line['net_total']} €"])
+        rows.append([str(line["line_id"]), Paragraph(description, small), line["quantity"], INVOICE_UNITS.get(line.get("unit", "C62"), INVOICE_UNITS["C62"])["de"], f"{line['net_unit_price']} {currency}", f"{line['vat_rate']} %", f"{line['net_total']} {currency}"])
     positions = Table(rows, repeatRows=1, colWidths=[9*mm, 75*mm, 15*mm, 20*mm, 22*mm, 17*mm, 22*mm]); positions.setStyle(TableStyle([("FONT", (0,0), (-1,0), "Helvetica-Bold", 8), ("FONT", (0,1), (-1,-1), "Helvetica", 8), ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#eeeeee")), ("GRID", (0,0), (-1,-1), .25, colors.HexColor("#bbbbbb")), ("VALIGN", (0,0), (-1,-1), "TOP"), ("ALIGN", (2,1), (-1,-1), "RIGHT"), ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4)])); flow += [positions, Spacer(1, 5 * mm)]
     totals = row["totals"]; settlement = row.get("settlement", {}); credit = Decimal(str(settlement.get("customer_credit", "0"))); bank_due = Decimal(str(settlement.get("bank_due", totals["gross"])))
-    totals_rows = [["Nettosumme", f"{totals['net']} €"], ["Umsatzsteuer", f"{totals['tax']} €"], ["Gesamtbetrag", f"{totals['gross']} €"]]
-    if credit > 0: totals_rows += [["Verrechnung Kundenguthaben", f"- {credit:.2f} €"], ["Noch zu überweisen", f"{bank_due:.2f} €"]]
+    totals_rows = [["Nettosumme", f"{totals['net']} {currency}"], ["Umsatzsteuer", f"{totals['tax']} {currency}"], ["Gesamtbetrag", f"{totals['gross']} {currency}"]]
+    if credit > 0: totals_rows += [["Verrechnung Kundenguthaben", f"- {credit:.2f} {currency}"], ["Noch zu überweisen", f"{bank_due:.2f} {currency}"]]
     tt = Table(totals_rows, colWidths=[55*mm, 30*mm], hAlign="RIGHT"); tt.setStyle(TableStyle([("FONT", (0,0), (-1,-2), "Helvetica", 9), ("FONT", (0,-1), (-1,-1), "Helvetica-Bold", 10), ("ALIGN", (1,0), (1,-1), "RIGHT"), ("LINEABOVE", (0,2), (-1,2), .7, colors.black), ("TOPPADDING", (0,0), (-1,-1), 4)])); flow += [tt, Spacer(1, 5 * mm)]
     flow.append(Paragraph(f"<b>Zahlungsbedingungen:</b> {html.escape(row.get('payment_terms',''))}", normal))
     if seller.get("iban"):
