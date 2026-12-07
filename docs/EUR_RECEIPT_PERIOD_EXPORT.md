@@ -31,14 +31,19 @@
    offizieller DATEV-Transfer und ersetzt keinen Buchungsabschluss.
 5. **Stapel-PDF zum Drucken:** Ein getrennt erzeugtes, passives Druck-PDF
    enthält die Seiten der ausgewählten lesbaren PDFs (lokales Poppler) und
-   JPEG-/PNG-Bilder. Wenn ein Beleg nicht druckbar ist (z. B. XML oder EML) oder
-   eine Grenze überschritten wird, wird kein unvollständiges Druck-PDF
-   ausgegeben; das ZIP mit Originalen bleibt der passende Export. Das
-   Druck-PDF ist kein Ersatz für die archivierte E-Rechnung mit XML.
+   JPEG-/PNG-Bilder. XRechnung 3.0 (UBL und CII, Standardprofil) erscheint
+   als gekennzeichnete Lesefassung mit Rechnungsnummer, Datum, Parteien,
+   Positionen und Summen aus dem XML. Die Lesefassung zeigt Kerndaten und
+   prüft die Rechnung nicht technisch. Wenn ein Beleg nicht druckbar ist
+   (z. B. andere XML-Profile, nicht darstellbare Zeichen oder EML), oder eine
+   Grenze überschritten wird, wird kein unvollständiges Druck-PDF ausgegeben.
+   Das ZIP behält das unveränderte XML-Original; die Lesefassung ersetzt es
+   nicht. Feldzuordnung: [KoSIT XRechnung-Visualisierung](https://github.com/itplr-kosit/xrechnung-visualization).
 
 Das ZIP ist auf 500 Originale beziehungsweise 128 MiB unverpackte
 Originaldateien begrenzt. Der Stapeldruck ist auf 100 Seiten und 16 MiB pro
-Original begrenzt. Bei größeren Vorgängen einen kürzeren Zeitraum auswählen.
+Original begrenzt (XRechnung-XML: maximal 2 MiB und 500 Positionen).
+Bei größeren Vorgängen einen kürzeren Zeitraum auswählen.
 Die Rechteprüfung erfolgt für jeden Export neu; Bestätigungen sind
 kontogebunden und werden nicht für andere Benutzer exportiert. Es wird nichts
 automatisch an den Steuerberater übertragen.

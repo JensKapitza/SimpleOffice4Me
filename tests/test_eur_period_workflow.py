@@ -161,6 +161,73 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         stored = {item["document_sha256"] for item in self.receipts.list("owner")}
         self.assertIn(hashlib.sha256(pdf.getvalue()).hexdigest(), stored)
 
+    def test_xrechnung_reading_copies_join_image_batch_and_zip_keeps_exact_xml(self):
+        fixtures = Path(__file__).parent / "fixtures" / "xrechnung"
+        profile = b"urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
+        originals = {}
+        for file in ("ubl001-valid.xml", "cii-01.01a-valid.xml"):
+            data = (fixtures / file).read_bytes().replace(b"@xrechnung.spec.id@", profile)
+            originals[file] = data
+            self.upload(data, name=file)
+        image = io.BytesIO()
+        Image.new("RGB", (240, 300), "white").save(image, format="PNG")
+        self.upload(image.getvalue(), "2026-03-30", name="receipt.png")
+        query = "?year=2026&quarter=1"
+        with self.client.get(f"{RECEIPTS}/print.pdf{query}") as printed:
+            self.assertEqual(200, printed.status_code, printed.get_data(as_text=True) if printed.status_code != 200 else "")
+            self.assertEqual("private, no-store", printed.headers["Cache-Control"])
+            reader = PdfReader(io.BytesIO(printed.data))
+            self.assertTrue(all("/Annots" not in page for page in reader.pages))
+            self.assertEqual(1, sum(len(page.images) for page in reader.pages))
+            reading_pages = [page.extract_text() for page in reader.pages if not page.images]
+            self.assertTrue(reading_pages)
+            self.assertTrue(all("Original ist die XML-Datei" in page for page in reading_pages))
+            output = "\n".join(reading_pages)
+            self.assertIn("Rechnung: 12115118", output)
+            self.assertIn("Rechnung: 123456XX", output)
+            self.assertIn("Zahlbetrag: 250.33 EUR", output)
+            self.assertIn("Zahlbetrag: 336.9 EUR", output)
+            self.assertIn("PATAT FRITES 10MM 10KG", output)
+            self.assertIn("Zeitschrift", output)
+
+        with self.client.get(f"{RECEIPTS}/export.zip{query}") as archived:
+            with zipfile.ZipFile(io.BytesIO(archived.data)) as archive:
+                for file, data in originals.items():
+                    members = [name for name in archive.namelist() if name.endswith("_" + file)]
+                    self.assertEqual(1, len(members))
+                    self.assertEqual(data, archive.read(members[0]))
+
+        # A single well-formed invoice exhausts the page limit after rendering starts.
+        original = originals["ubl001-valid.xml"]
+        long_invoice = original.replace(b"PATAT FRITES 10MM 10KG", b"LANGER ARTIKELTEXT " * 204, 1)
+        self.assertNotEqual(original, long_invoice)
+        self.upload(long_invoice, "2026-06-01", name="long.xml")
+        june = "?year=2026&month=6"
+        with self.client.get(f"{RECEIPTS}/print.pdf{june}") as multi:
+            self.assertEqual(200, multi.status_code)
+            self.assertGreater(len(PdfReader(io.BytesIO(multi.data)).pages), 1)
+        with patch("app.eur_period_exports.MAX_PRINT_PAGES", 1):
+            with self.client.get(f"{RECEIPTS}/print.pdf{june}") as limited:
+                self.assertEqual(422, limited.status_code)
+                self.assertNotIn(b"%PDF-", limited.data)
+
+    def test_xrechnung_print_rejects_doctype_and_non_xrechnung_as_complete_batch(self):
+        fixtures = Path(__file__).parent / "fixtures" / "xrechnung"
+        data = (fixtures / "ubl001-valid.xml").read_bytes()
+        profile = b"urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
+        valid = data.replace(b"@xrechnung.spec.id@", profile)
+        self.upload(valid, "2026-04-01", name="valid.xml")
+        split = valid.index(b"?>") + 2
+        self.upload(valid[:split] + b"\n<!DOCTYPE Invoice>\n" + valid[split:], "2026-04-02", name="doctype.xml")
+        self.upload(data, "2026-05-01", name="unsupported.xml")
+        self.upload(b'<?xml version="1.0" encoding="unknown-encoding"?><Invoice/>',
+                    "2026-06-01", name="encoding.xml")
+        for month in (4, 5, 6):
+            with self.client.get(f"{RECEIPTS}/print.pdf?year=2026&month={month}") as printed:
+                self.assertEqual(422, printed.status_code)
+                self.assertNotIn(b"%PDF-", printed.data)
+                self.assertNotIn("Content-Disposition", printed.headers)
+
     @unittest.skipUnless(shutil.which("pdftoppm"), "requires Poppler for real PDF rendering")
     def test_disk_backed_exports_release_stream_when_download_disconnects(self):
         pdf = io.BytesIO()

@@ -42,7 +42,7 @@
   </form>
 
   {% if period.basis == 'booking' %}
-  <p class="alert alert-info" role="status">{{ 'Only confirmed assignments in this period are shown. Original receipt amounts are not period totals. Recorded payment dates stay unchanged.' if g.language == 'en' else 'Nur bestätigte Zuordnungen aus diesem Zeitraum werden angezeigt. Belegbeträge sind keine Periodensummen. Das erfasste Zahlungsdatum bleibt unverändert.' }}</p>
+  <p class="alert alert-info" role="status" aria-live="polite">{{ 'Only confirmed assignments in this period are shown. Original receipt amounts are not period totals. Recorded payment dates stay unchanged.' if g.language == 'en' else 'Nur bestätigte Zuordnungen aus diesem Zeitraum werden angezeigt. Belegbeträge sind keine Periodensummen. Das erfasste Zahlungsdatum bleibt unverändert.' }}</p>
   {% else %}
   <div class="row g-3 mb-4">
     <div class="col-6 col-lg"><div class="card card-body h-100"><span class="small text-secondary">{{ 'Income' if g.language == 'en' else 'Einnahmen' }}</span><strong class="fs-4 text-success">{{ summary.income }} EUR</strong></div></div>

@@ -239,7 +239,7 @@ def print_pdf():
         return response
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         current_app.logger.warning("Receipt print rejected (%s)", type(exc).__name__)
-        abort(422, description="Der Stapeldruck benötigt lesbare PDF-, JPEG- oder PNG-Belege. "
+        abort(422, description="Der Stapeldruck benötigt lesbare PDF-, JPEG-, PNG- oder unterstützte XRechnungs-Belege. "
                                "Bitte einen kürzeren Zeitraum wählen oder das ZIP mit Originaldateien verwenden.")
     finally:
         if not sent:

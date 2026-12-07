@@ -17,6 +17,7 @@ from datetime import date
 from pathlib import Path
 from typing import BinaryIO
 
+from .eur_invoice_print import print_xml_invoice
 from .eur_store import EurReceiptStore
 from .safe_paths import safe_filename
 from .v2.contracts import LogicalObjectId
@@ -228,7 +229,7 @@ def _print_image(path: Path, document) -> None:
 
 
 def write_print_pdf(root: Path, actor: str, rows: list[dict], target: BinaryIO) -> None:
-    """Rasterize local originals to a separate passive PDF; never modify receipts."""
+    """Render local originals to a separate passive PDF; never modify receipts."""
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen.canvas import Canvas
 
@@ -249,7 +250,13 @@ def write_print_pdf(root: Path, actor: str, rows: list[dict], target: BinaryIO) 
                 remaining -= write_receipt_original(storage, row, output, min(remaining, MAX_PRINT_INPUT_BYTES))
                 output.seek(0)
                 header = output.read(8)
-            pages = _render_pdf(source, work, pages_left, deadline) if header.startswith(b"%PDF-") else [source]
+            if header.startswith(b"%PDF-"):
+                pages = _render_pdf(source, work, pages_left, deadline)
+            elif header.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
+                pages = [source]
+            else:
+                pages_left -= print_xml_invoice(source, document, pages_left, deadline)
+                continue
             for image in pages:
                 if time.monotonic() > deadline:
                     raise ReceiptExportLimit("printing deadline exceeded")
