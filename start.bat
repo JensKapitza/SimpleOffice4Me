@@ -46,9 +46,11 @@ if errorlevel 1 goto :python_error
 if errorlevel 1 goto :python_error
 
 call ".venv\Scripts\activate.bat"
-rem An already prepared project venv does not need to contact a package index.
-rem A missing dependency or SFTP module still takes the existing repair path.
-python -c "from importlib.metadata import version; version('simpleoffice4me'); import paramiko, invoke" >nul 2>nul
+rem Check the current checkout, not just potentially stale installed metadata.
+rem A prepared venv needs no package index; outdated dependencies use the repair path.
+python "%ROOT%tools\check_start_requirements.py" >nul 2>nul
+if errorlevel 1 goto :install_project
+python -c "import paramiko, invoke" >nul 2>nul
 if errorlevel 1 goto :install_project
 python -m pip check >nul 2>nul
 if not errorlevel 1 goto :project_ready

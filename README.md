@@ -355,6 +355,11 @@ werden.
 die lokale Python-Umgebung, installieren die Anwendung und starten den
 Ersteinrichtungs-Assistenten. Anschließend läuft die Anwendung mit dem
 produktionsgeeigneten Waitress-WSGI-Server statt mit Flasks Entwicklungsserver.
+Unter Windows spart ein vorbereitetes Projekt-venv die erneute pip-Installation
+nur dann, wenn die Paketversionen auch die aktuelle `pyproject.toml` einschließlich
+SFTP erfüllen und `pip check` erfolgreich ist. Fehlende oder veraltete Pakete
+lösen die reguläre Installation aus; alte installierte Projektmetadaten reichen
+nicht als Nachweis.
 Konfiguration und Sicherheitsgrenzen stehen unter
 [Produktionsbetrieb mit Waitress](docs/PRODUKTIONSBETRIEB.md). Updates laufen
 mit `update.sh` oder `update.bat` ohne lokale Git-Abhängigkeit über ein
