@@ -1,6 +1,7 @@
 import json
 import io
 import os
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -56,6 +57,167 @@ class OsmAddressTests(unittest.TestCase):
     def test_search_does_not_use_network_without_local_index(self):
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual([], LocalAddressIndex(Path(root)).search("Musterstraße 12"))
+
+    def test_index_diagnostics_report_contents_and_use_read_only_database_access(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            report = index.diagnostics()
+            self.assertFalse(report["ready"])
+            self.assertEqual("no_index", report["error"])
+
+            with index._db() as db:
+                db.execute(
+                    "INSERT INTO address(street,house_number,postal,city,country,state,lat,lon,osm_type,osm_id,normalized) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    ("Teststraße", "12", "47137", "Duisburg", "DE", "NRW", "51.4", "6.7", "node", "1", "teststrasse 12 duisburg"),
+                )
+                db.execute(
+                    "INSERT INTO address(street,house_number,postal,city,country,state,lat,lon,osm_type,osm_id,normalized) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    ("Beispielweg", "3", "", "Duisburg", "DE", "NRW", "51.4", "6.7", "node", "2", "beispielweg 3 duisburg"),
+                )
+
+            report = index.diagnostics()
+            self.assertTrue(report["ready"])
+            self.assertEqual("ok", report["integrity"])
+            self.assertEqual((2, 1, 1), (report["count"], report["cities"], report["postcodes"]))
+            self.assertEqual(0, report["missing_city"])
+            self.assertEqual(1, report["missing_postal"])
+            self.assertEqual([], report["missing_indexes"])
+            self.assertEqual(2, len(report["samples"]))
+            with self.assertRaises(sqlite3.OperationalError):
+                with sqlite3.connect(index.db_path.as_uri() + "?mode=ro", uri=True) as db:
+                    db.execute("DELETE FROM address")
+
+    def test_index_diagnostics_rejects_missing_search_column_without_rewriting(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            index.db_path.parent.mkdir(parents=True)
+            with sqlite3.connect(index.db_path) as db:
+                db.executescript(
+                    "CREATE TABLE address (street TEXT, house_number TEXT, postal TEXT,"
+                    " city TEXT, country TEXT, state TEXT, lat TEXT, lon TEXT,"
+                    " osm_type TEXT, osm_id TEXT);"
+                    "INSERT INTO address VALUES ('Example', '1', '12345', 'Test City', 'DE',"
+                    " '', '', '', 'node', '1');"
+                )
+                index._create_search_indexes(db)
+            before = index.db_path.read_bytes()
+            report = index.diagnostics()
+            self.assertFalse(report["ready"])
+            self.assertEqual("incomplete_schema", report["error"])
+            self.assertEqual(["normalized"], report["missing_columns"])
+            self.assertEqual(before, index.db_path.read_bytes())
+
+    def test_index_status_does_not_create_missing_addresses_or_search_indexes(self):
+        from contextlib import closing
+
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            index.db_path.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(index.db_path)) as db:
+                db.execute("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)")
+                db.commit()
+            before = index.db_path.read_bytes()
+            self.assertFalse(index.status()["ready"])
+            self.assertEqual("missing_address_table", index.diagnostics()["error"])
+            self.assertEqual(before, index.db_path.read_bytes())
+            with closing(index._db()) as db:
+                self.assertEqual("empty_index", index.diagnostics()["error"])
+                db.execute("DROP INDEX address_city")
+                db.commit()
+            before = index.db_path.read_bytes()
+            index.status()
+            report = index.diagnostics()
+            self.assertEqual("missing_search_indexes", report["error"])
+            self.assertEqual(["address_city"], report["missing_indexes"])
+            self.assertEqual(before, index.db_path.read_bytes())
+
+    def test_index_diagnostics_rejects_incompatible_search_index_definitions(self):
+        from contextlib import closing
+
+        cases = (
+            ("address_city", "CREATE INDEX address_city ON address(street COLLATE NOCASE)"),
+            ("address_city", "CREATE INDEX address_city ON address(city)"),
+            ("address_street", "CREATE INDEX address_street ON address(street COLLATE NOCASE) WHERE city <> ''"),
+            ("address_postal", "CREATE INDEX address_postal ON address(lower(postal))"),
+        )
+        for name, ddl in cases:
+            with self.subTest(ddl=ddl), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(Path(root))
+                with closing(index._db()) as db:
+                    db.execute(
+                        "INSERT INTO address(street,house_number,postal,city,country,state,lat,lon,osm_type,osm_id,normalized) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        ("Example", "1", "12345", "City", "DE", "", "", "", "node", "1", "example"),
+                    )
+                    db.execute("DROP INDEX address_city")
+                    db.execute("CREATE INDEX address_city ON address(city COLLATE nocase)")
+                    db.commit()
+                    self.assertTrue(index.diagnostics()["ready"])
+                    db.execute("DROP INDEX " + name)
+                    db.execute(ddl)
+                    db.commit()
+                before = index.db_path.read_bytes()
+                report = index.diagnostics()
+                self.assertFalse(report["ready"])
+                self.assertEqual("invalid_search_indexes", report["error"])
+                self.assertEqual([name], report["invalid_indexes"])
+                self.assertEqual([], report["missing_indexes"])
+                self.assertEqual(before, index.db_path.read_bytes())
+
+    def test_index_status_clears_stale_readiness_when_database_is_missing(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            for state in ("ready", "indexing", "downloading"):
+                with self.subTest(state=state):
+                    index._write_status(ready=True, count=42, state=state)
+                    report = index.status()
+                    self.assertFalse(report["ready"])
+                    self.assertEqual(0, report["count"])
+                    self.assertEqual(state, report["state"])
+                    self.assertFalse(index.db_path.exists())
+
+    def test_index_status_preserves_cached_live_count_during_active_build(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            index.db_path.parent.mkdir(parents=True)
+            index.db_path.touch()
+            index._write_status(ready=True, count=42, state="indexing")
+            with patch.object(index, "_open_readonly_db", side_effect=AssertionError("unexpected scan")):
+                report = index.status()
+            self.assertTrue(report["ready"])
+            self.assertEqual(42, report["count"])
+
+    def test_index_diagnostics_uses_one_snapshot_during_concurrent_publication(self):
+        from contextlib import closing
+
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            with closing(index._db()) as writer:
+                writer.execute(
+                    "INSERT INTO address(street,house_number,postal,city,country,state,lat,lon,osm_type,osm_id,normalized) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    ("Old", "1", "12345", "Old City", "DE", "", "", "", "node", "1", "old"),
+                )
+                writer.commit()
+                open_readonly = index._open_readonly_db
+                published = []
+
+                def open_reader():
+                    db = open_readonly()
+
+                    def publish_before_samples(sql):
+                        if sql.startswith("SELECT street, house_number") and not published:
+                            writer.execute("DELETE FROM address")
+                            writer.commit()
+                            published.append(True)
+
+                    db.set_trace_callback(publish_before_samples)
+                    return db
+
+                with patch.object(index, "_open_readonly_db", side_effect=open_reader):
+                    report = index.diagnostics()
+                self.assertEqual([True], published)
+                self.assertEqual(1, report["count"])
+                self.assertEqual(["Old"], [item["street"] for item in report["samples"]])
+                self.assertEqual(0, index.diagnostics()["count"])
 
     def test_search_tolerates_missing_city_on_osm_address(self):
         with tempfile.TemporaryDirectory() as root:
