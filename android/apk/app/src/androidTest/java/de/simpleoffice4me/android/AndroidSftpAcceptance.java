@@ -16,6 +16,7 @@ final class AndroidSftpAcceptance {
     private AndroidSftpAcceptance() {}
 
     static void verify(Instrumentation test) throws Exception {
+        verifyDiagnosticCodes();
         Intent launch = new Intent(test.getTargetContext(), NavigationActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Activity activity = startFromLauncher(test);
@@ -39,8 +40,7 @@ final class AndroidSftpAcceptance {
             builtins.callAttr("exec", "lifecycle, lifecycle_status = prepare_apk_sftp_lifecycle()", scope);
             String lifecycleStatus = scope.callAttr("__getitem__", "lifecycle_status").toString();
             if (!"ok".equals(lifecycleStatus)) {
-                if (!lifecycleStatus.matches("(configure|database|login(?:-form|-submit|-session)?|permissions|port|settings|stopped|start)"
-                        + "/(http-[1-5][0-9]{2}|OSError|ValueError|RuntimeError|AssertionError|exception)")) {
+                if (!safeSetupStatus(lifecycleStatus)) {
                     lifecycleStatus = "unknown";
                 }
                 throw new AssertionError("SFTP setup stage: " + lifecycleStatus);
@@ -103,11 +103,42 @@ final class AndroidSftpAcceptance {
         if (!"ok".equals(status)) {
             String safeStatus = switch (status) {
                 case "assertion", "filesystem", "runtime", "unexpected" -> status;
-                default -> "unexpected";
+                default -> "close".equals(operation) ? summarizeCleanupStatus(status) : "unexpected";
             };
             android.util.Log.e("SftpApkAcceptance", operation + " failed: " + safeStatus);
             throw new AssertionError("SFTP lifecycle " + operation + " failed: " + safeStatus);
         }
+    }
+
+    private static String summarizeCleanupStatus(String status) {
+        if (!safeCleanupStatus(status)) return "unexpected";
+        // Keep the historical filesystem signature searchable for CI triage.
+        return status.contains("=filesystem-") ? "filesystem " + status : status;
+    }
+
+    private static boolean safeSetupStatus(String status) {
+        String[] parts = status.split(";", -1);
+        return parts.length <= 2 && parts[0].matches("(configure|database|login(?:-form|-submit|-session)?|permissions|port|settings|stopped|start)"
+                + "/(http-[1-5][0-9]{2}|OSError|ValueError|RuntimeError|AssertionError|exception)")
+                && (parts.length == 1 || safeCleanupStatus(parts[1]));
+    }
+
+    private static void verifyDiagnosticCodes() {
+        if (!safeSetupStatus("login-submit/http-403")
+                || !safeSetupStatus("start/OSError;cleanup/listener=filesystem-ebusy,temp-dir=filesystem-enotempty")
+                || safeSetupStatus("start/OSError;cleanup/temp-dir=filesystem-/private/path")
+                || safeSetupStatus("start/OSError;cleanup/temp-dir=runtime;extra")
+                || safeSetupStatus("start/OSError;")) {
+            throw new AssertionError("SFTP setup diagnostic allowlist regression");
+        }
+    }
+
+    private static boolean safeCleanupStatus(String status) {
+        String stage = "(?:listener|app-config|environment|temp-dir)";
+        String kind = "(?:assertion|runtime|unexpected|filesystem-(?:"
+                + "eacces|ebusy|eexist|eio|einval|emfile|enoent|enospc|enotempty|eperm|erofs|estale|other))";
+        return status.length() <= 160 && status.matches("cleanup/" + stage + "=" + kind
+                + "(?:," + stage + "=" + kind + "){0,3}");
     }
 
     private static Activity startFromLauncher(Instrumentation test) {

@@ -8,6 +8,7 @@ on:
       - 'setup.py'
       - 'tools/generate_sbom.py'
       - 'tests/test_security_baseline.py'
+      - 'tests/test_release_security_workflow.py'
       - '.github/workflows/release-security-protocol-performance.yml'
   workflow_dispatch:
   schedule:
@@ -15,7 +16,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: release-sp-${{ github.ref }}
+  # Scheduled or manual checks must not cancel a push check for the same ref.
+  group: release-sp-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   security-protocol:
@@ -32,6 +34,7 @@ jobs:
       - name: Security and protocol regression suites
         run: |
           set -euo pipefail
+          python -m unittest discover -s tests -p 'test_release_security_workflow.py' -v
           python -m unittest discover -s tests -p 'test_security_baseline.py' -v
           python -m unittest discover -s tests -p 'test_s3_overlay.py' -v
           python -m unittest discover -s tests -p 'test_v2_federation_multi_instance_policy.py' -v
