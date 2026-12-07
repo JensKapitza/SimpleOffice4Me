@@ -446,7 +446,7 @@ class ArchiveIndexerTest(unittest.TestCase):
     def test_memory_threshold_and_disk_reserve_fail_closed_at_configured_limits(self):
         with patch("app.archive_indexer.os.cpu_count", return_value=1), patch(
             "app.archive_indexer.os.getloadavg", return_value=(0.0, 0.0, 0.0), create=True,
-        ), patch("app.archive_indexer._free_memory_bytes", return_value=128 * 1024 * 1024):
+        ), patch("app.archive_indexer._free_memory_bytes", return_value=128 * 1024 * 1024) as memory:
             self.assertEqual((False, "resources available"), system_busy(True, 0.75, 64))
             busy, reason = system_busy(True, 0.75, 256)
             self.assertTrue(busy)
@@ -455,7 +455,8 @@ class ArchiveIndexerTest(unittest.TestCase):
                 (True, "archive memory threshold is invalid"),
                 system_busy(True, 0.75, True),
             )
-        with patch("app.archive_indexer._free_memory_bytes", return_value=None):
+            # Keep the CPU and load fixtures while isolating the missing-memory branch.
+            memory.return_value = None
             self.assertEqual(
                 (True, "available memory could not be determined"),
                 system_busy(True, 0.75, 512),
