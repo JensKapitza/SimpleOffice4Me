@@ -258,6 +258,20 @@ class AdminSecurityTest(unittest.TestCase):
         self.assertIn("osm-diagnostic-report", report.get_data(as_text=True))
         self.assertEqual(403, self.worker.post("/admin/osm-addresses/check").status_code)
 
+    def test_osm_diagnostics_available_when_no_index_is_ready(self):
+        from app.osm_address import LocalAddressIndex
+
+        index = LocalAddressIndex(app.config["DOCUMENT_ROOT"])
+        self.assertFalse(index.db_path.exists())
+        page = self.admin.get("/admin/osm-addresses")
+        self.assertEqual(200, page.status_code)
+        self.assertRegex(page.get_data(as_text=True),
+                         r'<button type="submit" class="btn btn-outline-primary">Indexinhalt prüfen</button>')
+        report = self.admin.post("/admin/osm-addresses/check")
+        self.assertEqual(200, report.status_code)
+        self.assertIn("Es gibt noch keinen veröffentlichten Adressindex.", report.get_data(as_text=True))
+        self.assertFalse(index.db_path.exists())
+
     def test_clamav_server_actions_require_explicit_security_admin_allowlist(self):
         # Application administrator alone is deliberately insufficient. Server
         # actions are a separate privilege configured through the security-admin

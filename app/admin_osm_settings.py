@@ -39,7 +39,7 @@ def check_osm_index():
     audit(
         "osm_address_index_checked", "service", "osm-addresses",
         outcome="success" if report.get("ready") else "failure",
-        detail={"count": report.get("count", 0), "integrity": report.get("integrity", report.get("error", "unknown"))},
+        detail={"count": report.get("count", 0), "integrity": report.get("error") or report.get("integrity", "unknown")},
     )
     return render_template(
         "admin/osm_address_index.html",

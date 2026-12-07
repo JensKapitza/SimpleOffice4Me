@@ -17,6 +17,7 @@ from .sqlite_utils import connect as sqlite_connect
 import subprocess
 import threading
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -208,6 +209,9 @@ class LocalAddressIndex:
         db.execute("CREATE INDEX IF NOT EXISTS address_city ON address(city COLLATE NOCASE)")
         db.execute("CREATE INDEX IF NOT EXISTS address_street ON address(street COLLATE NOCASE)")
 
+    def _open_readonly_db(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True, timeout=5)
+
     def status(self) -> dict[str, Any]:
         status: dict[str, Any] = {"ready": False, "count": 0, "osmium": bool(shutil.which("osmium"))}
         status.update(self._stored_status())
@@ -229,11 +233,11 @@ class LocalAddressIndex:
         active_states = {"downloading", "resuming", "retrying", "indexing"}
         if self.db_path.is_file() and status.get("state") not in active_states:
             try:
-                with self._db() as db:
+                with closing(self._open_readonly_db()) as db:
                     status["count"] = int(db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
                 status["ready"] = status["count"] > 0
             except sqlite3.Error:
-                status["ready"] = False
+                status.update(ready=False, count=0)
         expected = int(status.get("expected_bytes", 0) or 0)
         downloaded = int(status.get("downloaded_bytes", 0) or 0)
         status["expected_size"] = human_bytes(expected)
@@ -261,9 +265,8 @@ class LocalAddressIndex:
         """Inspect the published index without creating or changing database files."""
         if not self.db_path.is_file():
             return {"ready": False, "error": "no_index", "count": 0, "cities": 0, "postcodes": 0}
-        uri = self.db_path.as_uri() + "?mode=ro"
         try:
-            with sqlite3.connect(uri, uri=True, timeout=5) as db:
+            with closing(self._open_readonly_db()) as db:
                 db.execute("PRAGMA query_only=ON")
                 tables = {row[0] for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -294,10 +297,14 @@ class LocalAddressIndex:
                     "count": 0, "cities": 0, "postcodes": 0}
         required_indexes = {"address_postal", "address_city", "address_street"}
         missing_indexes = sorted(required_indexes - indexes)
+        count = int(row[0] or 0)
+        error = ("integrity_error" if integrity != "ok" else
+                 "missing_search_indexes" if missing_indexes else
+                 "empty_index" if not count else "")
         return {
-            "ready": integrity == "ok" and int(row[0] or 0) > 0 and not missing_indexes,
-            "integrity": integrity,
-            "count": int(row[0] or 0), "cities": int(row[1] or 0), "postcodes": int(row[2] or 0),
+            "ready": not error,
+            "error": error, "integrity": integrity,
+            "count": count, "cities": int(row[1] or 0), "postcodes": int(row[2] or 0),
             "missing_city": int(row[3] or 0), "missing_postal": int(row[4] or 0),
             "search_indexes": sorted(indexes), "required_indexes": sorted(required_indexes),
             "missing_indexes": missing_indexes,

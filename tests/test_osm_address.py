@@ -107,6 +107,30 @@ class OsmAddressTests(unittest.TestCase):
             self.assertEqual(["normalized"], report["missing_columns"])
             self.assertEqual(before, index.db_path.read_bytes())
 
+    def test_index_status_does_not_create_missing_addresses_or_search_indexes(self):
+        from contextlib import closing
+
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            index.db_path.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(index.db_path)) as db:
+                db.execute("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)")
+                db.commit()
+            before = index.db_path.read_bytes()
+            self.assertFalse(index.status()["ready"])
+            self.assertEqual("missing_address_table", index.diagnostics()["error"])
+            self.assertEqual(before, index.db_path.read_bytes())
+            with closing(index._db()) as db:
+                self.assertEqual("empty_index", index.diagnostics()["error"])
+                db.execute("DROP INDEX address_city")
+                db.commit()
+            before = index.db_path.read_bytes()
+            index.status()
+            report = index.diagnostics()
+            self.assertEqual("missing_search_indexes", report["error"])
+            self.assertEqual(["address_city"], report["missing_indexes"])
+            self.assertEqual(before, index.db_path.read_bytes())
+
     def test_search_tolerates_missing_city_on_osm_address(self):
         with tempfile.TemporaryDirectory() as root:
             index = LocalAddressIndex(Path(root))

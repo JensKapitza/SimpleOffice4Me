@@ -143,20 +143,32 @@
       </div>
       <form method="post" action="{{ url_for('admin_osm_settings.check_osm_index') }}" class="mt-3">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-        <button type="submit" class="btn btn-outline-primary" {% if not osm_status.ready %}disabled{% endif %}>{{ 'Test index contents' if g.language == 'en' else 'Indexinhalt prüfen' }}</button>
+        <button type="submit" class="btn btn-outline-primary">{{ 'Test index contents' if g.language == 'en' else 'Indexinhalt prüfen' }}</button>
         <span class="form-text d-block">{{ 'Runs a local SQLite integrity and content check. No network request or index change is made.' if g.language == 'en' else 'Prüft lokal die SQLite-Integrität und den Datenbestand. Es gibt keine Netzwerkanfrage und der Index wird nicht verändert.' }}</span>
       </form>
       {% if osm_report %}
-      <section class="border rounded p-3 mt-3" aria-live="polite" id="osm-diagnostic-report">
-        <h2 class="h5">{{ 'Index test' if g.language == 'en' else 'Indexprüfung' }}</h2>
+      <section class="border rounded p-3 mt-3" aria-live="polite" aria-labelledby="osm-diagnostic-heading" id="osm-diagnostic-report">
+        <h2 class="h5" id="osm-diagnostic-heading">{{ 'Index test' if g.language == 'en' else 'Indexprüfung' }}</h2>
         {% if osm_report.ready %}<div class="alert alert-success py-2">{{ 'The index is readable and passes the SQLite integrity check.' if g.language == 'en' else 'Der Index ist lesbar und besteht die SQLite-Integritätsprüfung.' }}</div>
-        {% else %}<div class="alert alert-warning py-2">{{ 'The index is missing, incomplete, or failed a check.' if g.language == 'en' else 'Der Index fehlt, ist unvollständig oder hat eine Prüfung nicht bestanden.' }} <code>{{ osm_report.error|default(osm_report.integrity|default('unknown')) }}</code></div>{% endif %}
+        {% else %}
+        {% set reasons = {
+          'no_index': ('No address index has been published yet.', 'Es gibt noch keinen veröffentlichten Adressindex.'),
+          'missing_address_table': ('The published index has no address table.', 'Im veröffentlichten Index fehlt die Adresstabelle.'),
+          'incomplete_schema': ('The address table is incomplete.', 'Die Adresstabelle ist unvollständig.'),
+          'missing_search_indexes': ('Required search indexes are missing.', 'Erforderliche Suchindizes fehlen.'),
+          'empty_index': ('The published index contains no addresses.', 'Der veröffentlichte Index enthält keine Adressen.'),
+          'integrity_error': ('The SQLite integrity check failed.', 'Die SQLite-Integritätsprüfung ist fehlgeschlagen.'),
+          'database_error': ('The published index could not be read.', 'Der veröffentlichte Index konnte nicht gelesen werden.')
+        } %}
+        <div class="alert alert-warning py-2">{{ reasons.get(osm_report.error,
+          ('The index check failed.', 'Die Indexprüfung ist fehlgeschlagen.'))[0 if g.language == 'en' else 1] }}</div>
+        {% endif %}
         {% if osm_report.count is defined %}
         <dl class="row small mb-2">
           <dt class="col-7">{{ 'Addresses' if g.language == 'en' else 'Adressen' }}</dt><dd class="col-5">{{ osm_report.count }}</dd>
           <dt class="col-7">{{ 'Distinct cities' if g.language == 'en' else 'Verschiedene Orte' }}</dt><dd class="col-5">{{ osm_report.cities }}</dd>
           <dt class="col-7">{{ 'Distinct postcodes' if g.language == 'en' else 'Verschiedene Postleitzahlen' }}</dt><dd class="col-5">{{ osm_report.postcodes }}</dd>
-          <dt class="col-7">{{ 'Entries without city / postcode' if g.language == 'en' else 'Einträge ohne Ort / Postleitzahl' }}</dt><dd class="col-5">{{ osm_report.missing_city }} / {{ osm_report.missing_postal }}</dd>
+          <dt class="col-7">{{ 'Entries without city / postcode' if g.language == 'en' else 'Einträge ohne Ort / Postleitzahl' }}</dt><dd class="col-5">{{ osm_report.missing_city|default('—') }} / {{ osm_report.missing_postal|default('—') }}</dd>
           <dt class="col-7">SQLite</dt><dd class="col-5"><code>{{ osm_report.integrity|default('—') }}</code></dd>
           <dt class="col-7">{{ 'Search indexes' if g.language == 'en' else 'Suchindizes' }}</dt><dd class="col-5">{% for name in osm_report.search_indexes|default([]) %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd>
           {% if osm_report.missing_columns %}<dt class="col-7">{{ 'Missing columns' if g.language == 'en' else 'Fehlende Spalten' }}</dt><dd class="col-5">{{ osm_report.missing_columns|join(', ') }}</dd>{% endif %}
