@@ -35,11 +35,10 @@ class WindowsRuntimeStartTests(unittest.TestCase):
                 'dependencies = ["fixture-web>=2,<3"]\n'
                 '[project.optional-dependencies]\nsftp = ["paramiko>=3.5,<6"]\n', encoding="utf-8")
             # The fixture venv intentionally has no pip; supply the parser from the test runtime.
-            try:
-                import packaging
-            except ImportError:
-                from pip._vendor import packaging
-            shutil.copytree(Path(packaging.__file__).parent, root / "packaging",
+            # The checkout's packaging/ directory can resolve as a namespace package.
+            from pip._vendor.packaging import requirements as requirement_parser
+
+            shutil.copytree(Path(requirement_parser.__file__).parent, root / "packaging",
                             ignore=shutil.ignore_patterns("__pycache__"))
             if prepared:
                 distributions = {"simpleoffice4me": "0.1", "paramiko": "5.1"}
