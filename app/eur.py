@@ -22,7 +22,7 @@ from .eur_period_exports import (
     write_print_pdf,
     write_receipt_original,
 )
-from .eur_store import EurReceiptStore
+from .eur_store import EurReceiptStore, ReceiptOriginalError
 from .finance_store import FinanceStore
 from .safe_paths import safe_filename
 from .v2.storage_runtime import storage_for
@@ -163,6 +163,31 @@ def create_receipt():
     return redirect(url_for("eur.receipts", **period.query()))
 
 
+@bp.post("/receipts/<receipt_id>/originals")
+@login_required
+def attach_receipt_original(receipt_id: str):
+    root, period = _root(), _period()
+    upload = request.files.get("alternate_file")
+    if upload is None or not upload.filename:
+        flash("Bitte das passende PDF oder XML auswählen.")
+        return redirect(url_for("eur.receipts", **period.query()))
+    try:
+        EurReceiptStore(root).attach_original(
+            receipt_id, request.form.get("revision", ""), upload.stream, upload.filename, _actor(),
+            max_bytes=int(current_app.config["MAX_CONTENT_LENGTH"]),
+        )
+    except PermissionError:
+        abort(404)
+    except ReceiptOriginalError as exc:
+        flash(str(exc))
+    except (OSError, RuntimeError, ValueError) as exc:
+        current_app.logger.warning("Receipt attachment rejected (%s)", type(exc).__name__)
+        flash("Die zweite Originaldatei konnte nicht geprüft oder gespeichert werden.")
+    else:
+        flash("Zweite Originaldatei gespeichert. Betrag und Kontozuordnungen bleiben unverändert.")
+    return redirect(url_for("eur.receipts", **period.query()))
+
+
 @bp.post("/receipts/<receipt_id>/review")
 @login_required
 def review_receipt(receipt_id: str):
@@ -267,8 +292,15 @@ def receipt_document(receipt_id: str):
     sent = False
     try:
         row = store.get(receipt_id, actor, is_admin=_is_admin())
-        write_receipt_original(storage_for(root, actor), row, target, MAX_ORIGINALS_BYTES)
-        response = _send_export(target, safe_filename(row["document_name"], fallback="Beleg"), "application/octet-stream")
+        variant = request.args.get("original", "primary")
+        if variant == "primary":
+            original = row
+        elif variant == "alternate" and row.get("alternate_document"):
+            original = row["alternate_document"]
+        else:
+            abort(404)
+        write_receipt_original(storage_for(root, actor), original, target, MAX_ORIGINALS_BYTES)
+        response = _send_export(target, safe_filename(original["document_name"], fallback="Beleg"), "application/octet-stream")
         sent = True
         return response
     except (OSError, RuntimeError, ValueError):

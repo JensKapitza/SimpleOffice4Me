@@ -113,14 +113,11 @@ def _cii(root):
     )
 
 
-def _invoice_rows(path: Path):
-    with path.open("rb") as source:
-        if path.stat().st_size > MAX_XML_BYTES:
-            raise ValueError("invoice exceeds XML print limit")
-        try:
-            root = parse(source, forbid_dtd=True, forbid_entities=True, forbid_external=True).getroot()
-        except (ParseError, DefusedXmlException, LookupError) as exc:
-            raise ValueError("invoice XML is not readable") from exc
+def _invoice_fields(source):
+    try:
+        root = parse(source, forbid_dtd=True, forbid_entities=True, forbid_external=True).getroot()
+    except (ParseError, DefusedXmlException, LookupError) as exc:
+        raise ValueError("invoice XML is not readable") from exc
     if root.tag == f"{{{UBL}Invoice-2}}Invoice":
         fields = _ubl(root, credit=False)
     elif root.tag == f"{{{UBL}CreditNote-2}}CreditNote":
@@ -129,6 +126,20 @@ def _invoice_rows(path: Path):
         fields = _cii(root)
     else:
         raise ValueError("unsupported invoice format")
+    return fields
+
+
+def invoice_identity(source) -> tuple[str, str, str, str, str, str]:
+    """Identity from bounded XRechnung input, not a financial validation."""
+    reference, issue, _, seller, buyer, currency, totals, _ = _invoice_fields(source)
+    return reference, issue, seller, buyer, currency, totals[1]
+
+
+def _invoice_rows(path: Path):
+    with path.open("rb") as source:
+        if path.stat().st_size > MAX_XML_BYTES:
+            raise ValueError("invoice exceeds XML print limit")
+        fields = _invoice_fields(source)
     reference, issue, title, seller, buyer, currency, totals, positions = fields
     if not re.fullmatch(r"[A-Z]{3}", currency):
         raise ValueError("invalid invoice currency")

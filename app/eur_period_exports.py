@@ -159,7 +159,7 @@ def write_archive(root: Path, actor: str, rows: list[dict], matches: list[dict],
         archive.writestr(f"EÜR-Belege-{period.label}.csv", EurReceiptStore.csv_bytes(rows))
         archive.writestr("Kontoabgleich.csv", receipt_matches_csv(matches))
         archive.writestr("Hinweise.txt", (
-            "Unveränderte Originaldateien mit SHA-256 im Belegverzeichnis.\n"
+            "Unveränderte Dateien in Belege und Weitere Originale; Belegdateien.csv ordnet sie mit SHA-256 zu.\n"
             "Kontoabgleich.csv enthält nur bestätigte Zuordnungen zu eigenen Kontoumsätzen.\n"
             "Die Zuordnung ersetzt keine Buchung und ändert kein Zahlungsdatum.\n"
             + {
@@ -169,12 +169,22 @@ def write_archive(root: Path, actor: str, rows: list[dict], matches: list[dict],
                            "Nur Zuordnungen dieses Zeitraums sind enthalten. Belegbeträge sind keine Periodensummen.\n",
             }[period.basis]
         ).encode("utf-8"))
-        for index, row in enumerate(rows):
-            filename = safe_filename(row["document_name"], fallback="Beleg")
-            # Counter prevents ZIP-name collisions even with equal sanitized filenames.
-            name = f"Belege/{row['receipt_date']}_{index + 1:04d}_{filename}"
-            with archive.open(name, "w") as member:
-                remaining -= write_receipt_original(storage, row, member, remaining)
+        index_csv = io.StringIO(newline="")
+        files = csv.writer(index_csv, delimiter=";")
+        files.writerow(["Beleg-ID", "Dateirolle", "Datei im ZIP", "SHA-256"])
+        for index, row in enumerate(rows, start=1):
+            originals = [("Belege", "Primär", row)]
+            if row.get("alternate_document"):
+                originals.append(("Weitere Originale", "Weitere Darstellung", row["alternate_document"]))
+            for folder, role, original in originals:
+                filename = safe_filename(original["document_name"], fallback="Beleg")
+                # Counter prevents ZIP-name collisions even with equal sanitized filenames.
+                name = f"{folder}/{row['receipt_date']}_{index:04d}_{filename}"
+                with archive.open(name, "w") as member:
+                    remaining -= write_receipt_original(storage, original, member, remaining)
+                files.writerow([EurReceiptStore._csv_safe_text(row["receipt_id"]), role,
+                                EurReceiptStore._csv_safe_text(name), original["document_sha256"]])
+        archive.writestr("Belegdateien.csv", ("\ufeff" + index_csv.getvalue()).encode("utf-8"))
 
 
 def _run_print_tool(argv: list[str], deadline: float) -> None:
@@ -247,7 +257,9 @@ def write_print_pdf(root: Path, actor: str, rows: list[dict], target: BinaryIO) 
             work = Path(directory)
             source = work / "receipt"
             with source.open("w+b") as output:
-                remaining -= write_receipt_original(storage, row, output, min(remaining, MAX_PRINT_INPUT_BYTES))
+                alternate = row.get("alternate_document") or {}
+                original = alternate if alternate.get("format") == "pdf" else row
+                remaining -= write_receipt_original(storage, original, output, min(remaining, MAX_PRINT_INPUT_BYTES))
                 output.seek(0)
                 header = output.read(8)
             if header.startswith(b"%PDF-"):

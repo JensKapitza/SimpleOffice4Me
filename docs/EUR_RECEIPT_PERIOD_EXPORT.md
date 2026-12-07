@@ -44,8 +44,17 @@
 **Erneuter Upload:** Identische Originalbytes zum selben Benutzer öffnen den
 bereits erfassten Beleg. Umbenennen, ein anderes Datum oder abweichende
 Beträge beim Versuch ersetzen keine vorhandenen Angaben oder Zuordnungen.
-PDF und separate XML-Datei haben unterschiedliche Bytes und werden nicht
-automatisch zusammengeführt. Eine Rechnung nicht doppelt als Ausgabe erfassen.
+PDF und separate XML-Datei werden nicht automatisch zusammengeführt. Statt
+beide als Ausgabe zu erfassen, beim bereits erfassten Beleg **Weitere
+Originaldatei hinzufügen** öffnen und das passende PDF oder die XRechnung im
+Standardprofil wählen. Die XML-Daten (Nummer, Belegdatum, Geschäftspartner,
+Währung und Bruttobetrag) müssen zum gespeicherten Beleg passen und bleiben
+danach geschützt. PDF und XML brauchen je eine eigene unveränderte Datei;
+das ZIP archiviert beide und listet sie mit Beleg-ID und SHA-256 in
+`Belegdateien.csv`. Kontoabgleich und Belegliste behalten einen Eintrag. Der
+Stapel-Ausdruck verwendet für dieses Paar nur das PDF. Pro Paar sind höchstens
+16 MiB pro Datei und 2 MiB für die XML vorgesehen. Die Zuordnung ersetzt
+keine technische oder steuerliche Rechnungsprüfung.
 
 Das ZIP ist auf 500 Originale beziehungsweise 128 MiB unverpackte
 Originaldateien begrenzt. Der Stapeldruck ist auf 100 Seiten und 16 MiB pro

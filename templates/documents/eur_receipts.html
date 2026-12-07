@@ -95,7 +95,23 @@
     {% for row in rows %}<tr id="receipt-{{ row.receipt_id }}">
       <td>{{ row.receipt_date }}<div class="small text-secondary">{{ 'paid' if g.language == 'en' else 'bezahlt' }} {{ row.payment_date or '—' }}</div></td>
       <td><span class="badge {{ 'text-bg-success' if row.direction == 'income' else 'text-bg-danger' }}">{{ ('Income' if row.direction == 'income' else 'Expense') if g.language == 'en' else ('Einnahme' if row.direction == 'income' else 'Ausgabe') }}</span></td>
-      <td><strong>{{ row.party or ('missing info' if g.language == 'en' else 'Angabe fehlt') }}</strong><div class="small text-secondary">{{ row.receipt_number or ('no receipt number' if g.language == 'en' else 'ohne Belegnummer') }} · <a href="{{ url_for('eur.receipt_document', receipt_id=row.receipt_id) }}">{{ row.document_name }}</a></div></td>
+      <td><strong>{{ row.party or ('missing info' if g.language == 'en' else 'Angabe fehlt') }}</strong><div class="small text-secondary">{{ row.receipt_number or ('no receipt number' if g.language == 'en' else 'ohne Belegnummer') }} · <a href="{{ url_for('eur.receipt_document', receipt_id=row.receipt_id) }}">{{ row.document_name }}</a></div>
+        {% if row.alternate_document %}
+        <div class="small"><a href="{{ url_for('eur.receipt_document', receipt_id=row.receipt_id, original='alternate') }}">{{ 'Second original' if g.language == 'en' else 'Zweites Original' }}: {{ row.alternate_document.document_name }}</a></div>
+        {% else %}
+        <details class="small mt-2">
+          <summary>{{ 'Add another original' if g.language == 'en' else 'Weitere Originaldatei hinzufügen' }}</summary>
+          <p class="mt-1 mb-1">{{ 'Attach the matching PDF or XRechnung to this receipt. This does not create another expense.' if g.language == 'en' else 'Passendes PDF oder passende XRechnung zu diesem Beleg hinzufügen. Es entsteht keine zweite Ausgabe.' }}</p>
+          <form method="post" enctype="multipart/form-data" action="{{ url_for('eur.attach_receipt_original', receipt_id=row.receipt_id) }}">
+            {% for name, value in period_query.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+            <input type="hidden" name="revision" value="{{ row.updated_at }}">
+            <label class="form-label" for="alternate-{{ row.receipt_id }}">{{ 'Second original (PDF or XML)' if g.language == 'en' else 'Zweites Original (PDF oder XML)' }}</label>
+            <input id="alternate-{{ row.receipt_id }}" type="file" name="alternate_file" class="form-control form-control-sm" accept=".pdf,.xml,application/pdf,application/xml" required>
+            <button type="submit" class="btn btn-outline-primary btn-sm mt-1">{{ 'Attach to this receipt' if g.language == 'en' else 'Diesem Beleg hinzufügen' }}</button>
+          </form>
+        </details>
+        {% endif %}
+      </td>
       <td>{{ row.category or '—' }}<div class="small text-secondary">{{ row.business_purpose or ('purpose missing' if g.language == 'en' else 'Zweck fehlt') }}</div></td>
       <td>{% if row.status == 'reviewed' %}<span class="badge text-bg-success">{{ 'Checked' if g.language == 'en' else 'Geprüft' }}</span>{% elif row.status == 'ready' %}<span class="badge text-bg-primary">{{ 'Ready to check' if g.language == 'en' else 'Prüfbereit' }}</span>{% else %}<span class="badge text-bg-warning">{{ 'Incomplete' if g.language == 'en' else 'Unvollständig' }}</span><div class="small text-secondary">{{ 'Missing:' if g.language == 'en' else 'Fehlt:' }} {% for key, ok in row.checks.items() if not ok %}{{ ({'document':'File','receipt_date':'Receipt date','payment_date':'Payment date','party':'Partner','amount':'Amount','category':'Category','business_purpose':'Purpose'} if g.language == 'en' else {'document':'Datei','receipt_date':'Belegdatum','payment_date':'Zahlungsdatum','party':'Geschäftspartner','amount':'Betrag','category':'Kategorie','business_purpose':'Zweck'})[key] }}{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}</td>
       <td class="text-end"><strong>{{ row.gross }} EUR</strong><div class="small text-secondary">{{ 'net' if g.language == 'en' else 'netto' }} {{ row.net }} · {{ 'VAT' if g.language == 'en' else 'USt.' }} {{ row.tax }}</div>

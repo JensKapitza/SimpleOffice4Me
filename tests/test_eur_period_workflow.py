@@ -45,11 +45,12 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         self._login(self.other, "other")
         self.other_csrf = self._csrf_headers(self.other)
 
-    def upload(self, payload, day="2026-03-31", paid="", *, client=None, name="invoice.pdf", gross="119"):
+    def upload(self, payload, day="2026-03-31", paid="", *, client=None, name="invoice.pdf", gross="119",
+               party="Synthetic Office Supplies", number="TEST-42"):
         client = client or self.client
         response = client.post(RECEIPTS, data={
             "year": "2026", "direction": "expense", "receipt_date": day,
-            "payment_date": paid, "party": "Synthetic Office Supplies", "receipt_number": "TEST-42",
+            "payment_date": paid, "party": party, "receipt_number": number,
             "gross": gross, "category": "Supplies", "business_purpose": "Paper",
             "payment_method": "bank", "vat_rate": "19", "receipt_file": (io.BytesIO(payload), name),
         }, headers=self.csrf if client is self.client else self.other_csrf)
@@ -369,6 +370,83 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual([302, 302], list(pool.map(upload_original, contexts)))
         self.assertEqual(1, len(self.receipts.list("owner")))
+        self.assertEqual(1, len(DocumentStore(self.root).list_documents()))
+
+    def _pair_fixture(self):
+        pdf = io.BytesIO()
+        painter = Canvas(pdf)
+        painter.drawString(40, 750, "Synthetic invoice 123456XX")
+        painter.save()
+        xml = (Path(__file__).parent / "fixtures" / "xrechnung" / "cii-01.01a-valid.xml").read_bytes()
+        return pdf.getvalue(), xml
+
+    def _attach(self, row, data, name, *, client=None, revision=None):
+        client = client or self.client
+        return client.post(f"{RECEIPTS}/{row['receipt_id']}/originals", data={
+            "year": "2016", "revision": row["updated_at"] if revision is None else revision,
+            "alternate_file": (io.BytesIO(data), name),
+        }, headers=self.csrf if client is self.client else self.other_csrf, follow_redirects=True)
+
+    def test_attach_matching_xml_keeps_confirmed_bank_match_and_both_originals(self):
+        pdf, xml = self._pair_fixture()
+        self.upload(pdf, "2016-04-04", gross="336.90", party="[Seller name]", number="123456XX")
+        before = self.receipts.list("owner")[0]
+        finance = FinanceStore(self.root)
+        account = finance.create_account({"name": "Synthetic giro"}, "owner")
+        transaction, _ = finance.import_bank_transaction({
+            "account_id": account["account_id"], "booking_date": "2016-04-05", "amount_cents": -33690,
+        }, "owner")
+        finance.confirm_transaction_match(transaction["transaction_id"], "eur_receipt", before["receipt_id"], "owner")
+        allocations = finance.eur_receipt_matches("owner")
+        received = self._attach(before, xml, "same.xml")
+        self.assertIn("Zweite Originaldatei gespeichert", received.get_data(as_text=True))
+        after = self.receipts.list("owner")[0]
+        self.assertEqual(before["receipt_id"], after["receipt_id"])
+        self.assertEqual(before["document_id"], after["document_id"])
+        self.assertEqual(before["gross"], after["gross"])
+        self.assertEqual(allocations, finance.eur_receipt_matches("owner"))
+        self.assertEqual(hashlib.sha256(xml).hexdigest(), after["alternate_document"]["document_sha256"])
+        self.assertEqual(1, len(self.receipts.list("owner")))
+        with self.client.get(f"{RECEIPTS}/{before['receipt_id']}/document?original=alternate") as document:
+            self.assertEqual(200, document.status_code)
+            self.assertEqual(xml, document.data)
+        self.assertEqual(404, self.other.get(
+            f"{RECEIPTS}/{before['receipt_id']}/document?original=alternate"
+        ).status_code)
+        with self.client.get(f"{RECEIPTS}/export.zip?year=2016&quarter=2") as response:
+            with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                files = [name for name in archive.namelist() if name.startswith(("Belege/", "Weitere Originale/"))]
+                self.assertEqual({pdf, xml}, {archive.read(name) for name in files})
+                self.assertEqual(2, len(files))
+                self.assertEqual(2, archive.read("EÜR-Belege-2016-Q2.csv").decode("utf-8-sig").count("\n"))
+                manifest = archive.read("Belegdateien.csv").decode("utf-8-sig")
+                for data in (pdf, xml):
+                    self.assertIn(hashlib.sha256(data).hexdigest(), manifest)
+        self.upload(xml, "2016-04-04", gross="336.90", party="[Seller name]", number="123456XX")
+        self.assertEqual([after], self.receipts.list("owner"))
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "requires Poppler for real pair printing")
+    def test_pdf_alternate_replaces_xml_only_in_printing_not_archive(self):
+        pdf, xml = self._pair_fixture()
+        self.upload(xml, "2016-04-04", name="original.xml", gross="336.90", party="[Seller name]", number="123456XX")
+        row = self.receipts.list("owner")[0]
+        self.assertIn("Zweite Originaldatei gespeichert", self._attach(row, pdf, "view.pdf").get_data(as_text=True))
+        with self.client.get(f"{RECEIPTS}/print.pdf?year=2016&quarter=2") as output:
+            self.assertEqual(200, output.status_code)
+            pages = PdfReader(io.BytesIO(output.data)).pages
+            self.assertEqual(1, len(pages))
+            self.assertEqual(1, len(pages[0].images))
+
+    def test_pairing_refuses_mismatch_stale_revision_and_other_owner_before_archive(self):
+        pdf, xml = self._pair_fixture()
+        self.upload(pdf, "2016-04-04", gross="336.90", party="[Seller name]", number="123456XX")
+        before = self.receipts.list("owner")[0]
+        self.assertEqual(404, self._attach(before, xml, "same.xml", client=self.other).status_code)
+        self.assertIn("Beleg wurde geändert", self._attach(before, xml, "same.xml", revision="old").get_data(as_text=True))
+        different = xml.replace(b"<ram:ID>123456XX</ram:ID>", b"<ram:ID>wrong</ram:ID>", 1)
+        self.assertNotEqual(xml, different)
+        self.assertIn("weichen ab", self._attach(before, different, "wrong.xml").get_data(as_text=True))
+        self.assertEqual([before], self.receipts.list("owner"))
         self.assertEqual(1, len(DocumentStore(self.root).list_documents()))
 
     def test_booking_period_filters_allocations_not_manual_payment_date(self):

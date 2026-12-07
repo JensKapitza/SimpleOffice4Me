@@ -6,11 +6,13 @@ import csv
 import hashlib
 import io
 import json
+import tempfile
 import uuid
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, BinaryIO
+from unicodedata import normalize
 
 from .document_store import CONTROL_DIR, DocumentStore, atomic_json_write, utc_now
 from .file_lock import exclusive_file_lock
@@ -40,6 +42,68 @@ def _iso_date(value: Any, label: str, *, required: bool = True) -> str:
         return date.fromisoformat(text).isoformat()
     except ValueError as exc:
         raise ValueError(f"{label} ist kein gültiges Datum") from exc
+
+
+MAX_PAIRED_ORIGINAL_BYTES = 16 * 1024 * 1024
+
+
+
+class ReceiptOriginalError(ValueError):
+    """Information safe to show to the owner attaching a receipt file."""
+
+
+def _fingerprint(stream: BinaryIO, max_bytes: int) -> str:
+    stream.seek(0)
+    digest, size = hashlib.sha256(), 0
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        size += len(chunk)
+        if size > max_bytes:
+            raise ReceiptOriginalError("Die Originaldatei überschreitet die zulässige Größe.")
+        digest.update(chunk)
+    if not size:
+        raise ReceiptOriginalError("Die Originaldatei ist leer.")
+    stream.seek(0)
+    return digest.hexdigest()
+
+
+def _archive_metadata(document: dict, fingerprint: str) -> dict[str, str]:
+    if document.get("sha256") != fingerprint:
+        raise ValueError("Die Prüfsumme der archivierten Datei stimmt nicht.")
+    return {"document_id": str(document["document_id"]), "document_sha256": fingerprint,
+            "document_name": Path(str(document.get("last_path", "Beleg"))).name}
+
+
+def _row_for_digest(rows: list[dict], actor: str, digest: str) -> dict | None:
+    return next((row for row in rows if row.get("owner") == actor and (
+        row.get("document_sha256") == digest or
+        (row.get("alternate_document") or {}).get("document_sha256") == digest
+    )), None)
+
+
+def _looks_like_pdf(source: BinaryIO) -> bool:
+    source.seek(0)
+    is_pdf = source.read(8).startswith(b"%PDF-")
+    source.seek(0)
+    return is_pdf
+
+
+def _verify_invoice_identity(source: BinaryIO, row: dict) -> None:
+    from .eur_invoice_print import MAX_XML_BYTES, invoice_identity
+
+    source.seek(0)
+    data = source.read(MAX_XML_BYTES + 1)
+    if len(data) > MAX_XML_BYTES:
+        raise ReceiptOriginalError("Die XRechnung ist größer als 2 MiB.")
+    try:
+        reference, issued, seller, buyer, currency, total = invoice_identity(io.BytesIO(data))
+    except ValueError as exc:
+        raise ReceiptOriginalError("Für dieses Paar wird eine lesbare XRechnung im Standardprofil benötigt.") from exc
+    party = seller if row["direction"] == "expense" else buyer
+    if (reference != row["receipt_number"] or issued != row["receipt_date"]
+            or currency != row["currency"] or Decimal(total) != Decimal(row["gross"])
+            or normalize("NFC", party).casefold() != normalize("NFC", " ".join(row["party"].split())).casefold()):
+        raise ReceiptOriginalError("Nummer, Belegdatum, Geschäftspartner, Währung oder Bruttobetrag der XRechnung weichen ab.")
+    source.seek(0)
 
 
 class EurReceiptStore:
@@ -111,28 +175,56 @@ class EurReceiptStore:
         from .v2.storage_runtime import import_document
 
         self.validate_create(values)
-        stream.seek(0)
-        digest, size = hashlib.sha256(), 0
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            size += len(chunk)
-            if size > max_bytes:
-                raise ValueError("receipt upload exceeds byte limit")
-            digest.update(chunk)
-        if not size:
-            raise ValueError("receipt upload is empty")
-        stream.seek(0)
-        fingerprint = digest.hexdigest()
+        fingerprint = _fingerprint(stream, max_bytes)
         # A fixed set of 16 locks protects same-hash arrivals without creating
         # a persistent lock for every uploaded file. Other writes use self.lock.
-        with exclusive_file_lock(self.lock.with_name(f".eur-intake-{fingerprint[0]}.lock")):
-            prior = next((row for row in self._read()["receipts"]
-                          if row.get("owner") == actor and row.get("document_sha256") == fingerprint), None)
+        with self._intake_lock(fingerprint):
+            prior = _row_for_digest(self._read()["receipts"], actor, fingerprint)
             if prior is not None:
                 return self.with_checks(prior), False
             document = import_document(self.root, actor, stream, filename, archive=True, max_bytes=max_bytes)
-            if document.get("sha256") != fingerprint:
-                raise ValueError("receipt archive hash differs from upload")
-            return self._create(values, document, actor), True
+            return self._create(values, _archive_metadata(document, fingerprint), actor), True
+
+    def _intake_lock(self, digest: str):
+        return exclusive_file_lock(self.lock.with_name(f".eur-intake-{digest[0]}.lock"))
+
+    def attach_original(self, receipt_id: str, revision: str, stream: BinaryIO, filename: str,
+                        actor: str, *, max_bytes: int) -> dict:
+        """Attach one complementary PDF or XML; keep the accounting record intact."""
+        from .eur_period_exports import write_receipt_original
+        from .v2.storage_runtime import import_document, storage_for
+
+        try:
+            self.get(receipt_id, actor)
+        except ValueError as exc:
+            raise PermissionError("Beleg nicht gefunden.") from exc
+        limit = min(max_bytes, MAX_PAIRED_ORIGINAL_BYTES)
+        fingerprint = _fingerprint(stream, limit)
+        upload_pdf = _looks_like_pdf(stream)
+        with self._intake_lock(fingerprint), exclusive_file_lock(self.lock):
+            payload = self._read()
+            rows = payload["receipts"]
+            row = next((item for item in rows if item.get("receipt_id") == receipt_id
+                        and item.get("owner") == actor), None)
+            if row is None:
+                raise PermissionError("Beleg nicht gefunden.")
+            if _row_for_digest(rows, actor, fingerprint) is not None:
+                raise ReceiptOriginalError("Diese Originaldatei ist bereits erfasst.")
+            if row.get("updated_at") != revision or row.get("alternate_document"):
+                raise ReceiptOriginalError("Der Beleg wurde geändert oder hat bereits eine zweite Originaldatei.")
+            # Check access and the exact archived bytes before linking anything.
+            with tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b") as primary:
+                write_receipt_original(storage_for(self.root, actor), row, primary, limit)
+                if _looks_like_pdf(primary) == upload_pdf:
+                    raise ReceiptOriginalError("Nur ein PDF und eine XRechnung können als Paar hinzugefügt werden.")
+                _verify_invoice_identity(primary if upload_pdf else stream, row)
+            document = import_document(self.root, actor, stream, filename, archive=True, max_bytes=limit)
+            alternate = {**_archive_metadata(document, fingerprint), "format": "pdf" if upload_pdf else "xml"}
+            row["alternate_document"] = alternate
+            row["updated_at"] = utc_now()
+            atomic_json_write(self.path, payload)
+        self.documents.history.record("eur_receipt_original_attached", actor, "eur-receipt", receipt_id, alternate)
+        return self.with_checks(row)
 
     def _create(self, values: dict[str, Any], document: dict[str, Any], actor: str) -> dict[str, Any]:
         direction, payment_method, gross, vat_rate, receipt_date, payment_date = self.validate_create(values)
@@ -152,8 +244,8 @@ class EurReceiptStore:
             "gross": f"{gross:.2f}", "net": f"{gross - tax:.2f}", "tax": f"{tax:.2f}", "vat_rate": f"{vat_rate.normalize():f}",
             "currency": "EUR",
             "document_id": str(document["document_id"]),
-            "document_name": Path(str(document.get("last_path", "Beleg"))).name,
-            "document_sha256": str(document.get("sha256", "")),
+            "document_name": str(document["document_name"]),
+            "document_sha256": str(document["document_sha256"]),
             "note": str(values.get("note", "")).strip()[:1000],
             "created_at": now, "created_by": actor, "updated_at": now,
             "reviewed_at": "", "reviewed_by": "",
@@ -192,6 +284,14 @@ class EurReceiptStore:
             payload = self._read(); row = next((item for item in payload["receipts"] if item.get("receipt_id") == receipt_id), None)
             if row is None or (not is_admin and row.get("owner") != actor): raise ValueError("Beleg nicht gefunden")
             if row.get("reviewed_at"): raise ValueError("Geprüfte Belege müssen vor einer Änderung wieder geöffnet werden")
+            identity = {
+                "direction": direction, "gross": f"{gross:.2f}",
+                "receipt_date": _iso_date(values.get("receipt_date"), "Belegdatum"),
+                "party": str(values.get("party", "")).strip()[:200],
+                "receipt_number": str(values.get("receipt_number", "")).strip()[:120],
+            }
+            if row.get("alternate_document") and any(row[key] != value for key, value in identity.items()):
+                raise ValueError("Die geprüften Identitätsdaten des Originalpaars bleiben unverändert.")
             if ((direction != row["direction"] or f"{gross:.2f}" != row["gross"]
                  or payment_method != row["payment_method"])
                     and (self.root / CONTROL_DIR / "finance.sqlite3").is_file()):
@@ -200,11 +300,10 @@ class EurReceiptStore:
                 if FinanceStore(self.root).eur_receipt_matches(row["owner"], receipt_id):
                     raise ValueError("Betrag, Art und Zahlungsart eines zugeordneten Belegs bleiben unverändert")
             row.update({
-                "direction": direction, "receipt_date": _iso_date(values.get("receipt_date"), "Belegdatum"),
+                **identity,
                 "payment_date": _iso_date(values.get("payment_date"), "Zahlungsdatum", required=False),
-                "party": str(values.get("party", "")).strip()[:200], "receipt_number": str(values.get("receipt_number", "")).strip()[:120],
                 "category": str(values.get("category", "")).strip()[:160], "business_purpose": str(values.get("business_purpose", "")).strip()[:500],
-                "payment_method": payment_method, "gross": f"{gross:.2f}", "net": f"{gross - tax:.2f}", "tax": f"{tax:.2f}",
+                "payment_method": payment_method, "net": f"{gross - tax:.2f}", "tax": f"{tax:.2f}",
                 "vat_rate": f"{vat_rate.normalize():f}", "note": str(values.get("note", "")).strip()[:1000], "updated_at": utc_now(),
             })
             atomic_json_write(self.path, payload)
