@@ -446,7 +446,7 @@ class ArchiveIndexerTest(unittest.TestCase):
     def test_memory_threshold_and_disk_reserve_fail_closed_at_configured_limits(self):
         with patch("app.archive_indexer.os.cpu_count", return_value=1), patch(
             "app.archive_indexer.os.getloadavg", return_value=(0.0, 0.0, 0.0), create=True,
-        ), patch("app.archive_indexer._free_memory_bytes", return_value=128 * 1024 * 1024) as memory:
+        ), patch("app.archive_indexer._free_memory_bytes", return_value=128 * 1024 * 1024):
             self.assertEqual((False, "resources available"), system_busy(True, 0.75, 64))
             busy, reason = system_busy(True, 0.75, 256)
             self.assertTrue(busy)
@@ -455,8 +455,10 @@ class ArchiveIndexerTest(unittest.TestCase):
                 (True, "archive memory threshold is invalid"),
                 system_busy(True, 0.75, True),
             )
-            # Keep the CPU and load fixtures while isolating the missing-memory branch.
-            memory.return_value = None
+        # Isolate the memory-probe failure from the preceding host-load check.
+        with patch("app.archive_indexer.os.cpu_count", return_value=1), patch(
+            "app.archive_indexer.os.getloadavg", return_value=(0.0, 0.0, 0.0), create=True,
+        ), patch("app.archive_indexer._free_memory_bytes", return_value=None):
             self.assertEqual(
                 (True, "available memory could not be determined"),
                 system_busy(True, 0.75, 512),
@@ -470,6 +472,16 @@ class ArchiveIndexerTest(unittest.TestCase):
             self.assertEqual(usage.free, free)
             self.assertEqual(512 * 1024 * 1024, budget)
             self.assertEqual((usage.free, 0), _disk_budget(Path(temporary), True))
+
+    def test_high_load_blocks_indexing_before_memory_probe(self):
+        with patch("app.archive_indexer.os.cpu_count", return_value=4), patch(
+            "app.archive_indexer.os.getloadavg", return_value=(3.06, 3.06, 3.06), create=True,
+        ), patch("app.archive_indexer._free_memory_bytes", return_value=None) as memory:
+            self.assertEqual(
+                (True, "system load 3.06 exceeds archive threshold"),
+                system_busy(True, 0.75, 512),
+            )
+            memory.assert_not_called()
 
     def test_windows_available_memory_probe_reads_physical_memory_and_handles_failure(self):
         class MemoryStatusFunction:

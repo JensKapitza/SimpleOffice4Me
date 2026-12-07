@@ -61,6 +61,59 @@ class ContactBirthdayReviewTests(PublicHttpTestCase):
         self.assertIn("Keine widersprüchlichen Geburtstage gefunden.", page.get_text())
         self.assertEqual("--05-01", store.get("first", "owner")["fields"]["birthday"])
 
+    def test_shared_imported_secondary_email_warns_without_touching_contacts(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        shared = "secondary@example.test"
+        for ident, primary, birth, owner in (
+            ("one", "one@example.test", "--05-12", "owner"),
+            ("two", "two@example.test", "1986-05-21", "owner"),
+            ("invisible", "three@example.test", "1986-05-22", "another-user"),
+        ):
+            value = shared.upper() if ident == "two" else shared
+            store.upsert({"display_name": ident, "email": primary, "birthday": birth,
+                          "custom_vcard_000_email": f'item1.EMAIL;X-LABEL="source:{ident}";TYPE=WORK:{value}'},
+                         owner, ident, {"provider": f"source-{ident}"})
+        store.upsert({"display_name": "Same name", "birthday": "--02-01"}, "owner", "unmatched-1")
+        store.upsert({"display_name": "Same name", "birthday": "--02-02"}, "owner", "unmatched-2")
+        before = store.contacts("owner")
+        page = self._page(self.path + "?view=review")
+        rows = page.select("main tbody tr")
+        self.assertEqual(2, len(rows))
+        for row in rows:
+            text = row.get_text(" ", strip=True)
+            for value in ("--05-12", "1986-05-21", "source-one", "source-two", "Geburtstag prüfen"):
+                self.assertIn(value, text)
+        self.assertNotIn("source-invisible", page.get_text())
+        self.assertNotIn(shared, page.get_text())
+        self.assertEqual(before, store.contacts("owner"))
+
+        for ident, birth in (("matching-yearless", "--12-03"), ("matching-dated", "1990-12-03")):
+            store.upsert({"display_name": ident, "birthday": birth,
+                          "custom_vcard_000_email": "EMAIL:compatible@example.test"}, "owner", ident)
+        page = self._page(self.path + "?view=review")
+        self.assertEqual(2, len(page.select("main tbody tr")))
+        self.assertNotIn("matching-yearless", page.get_text())
+
+    def test_imported_primary_email_and_phone_allow_quoted_parameter_colons(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        shared = "synthetic-address@example.test"
+        for ident, label, birth, phone in (
+            ("primary-first", "home:label", "--03-10", "tel:+49123456789"),
+            ("primary-second", "work:label", "1993-03-11", "tel:+49123456780"),
+        ):
+            card = "\r\n".join(("BEGIN:VCARD", "VERSION:4.0", "FN:Synthetic " + ident,
+                                f'EMAIL;X-LABEL="{label}":{shared}',
+                                f'TEL;X-LABEL="{label}":{phone}',
+                                "BDAY:" + birth, "END:VCARD", ""))
+            contact = store.upsert_vcard(card, "owner", ident)
+            self.assertEqual(shared, contact["fields"]["email"])
+            self.assertEqual(phone, contact["fields"]["phone"])
+        before = store.contacts("owner")
+        page = self._page(self.path + "?view=review")
+        self.assertEqual(2, len(page.select("main tbody tr")))
+        self.assertNotIn(shared, page.get_text())
+        self.assertEqual(before, store.contacts("owner"))
+
     def test_review_filter_stays_selected_when_paginating(self):
         store = ContactStore(app.config["DOCUMENT_ROOT"])
         for i in range(51):

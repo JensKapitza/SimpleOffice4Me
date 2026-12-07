@@ -25,7 +25,7 @@ RUNTIME_DEPENDENCIES = [
     "reportlab>=4.0,<6",
     "pypdf>=6.21.4,<8",
     "waitress>=3.0,<4",
-    "cryptography>=50.0.2,<51",
+    "cryptography>=50.0.2,<52",
     "watchdog>=6,<8",
     "tzdata>=2024.1",
 ]
@@ -86,7 +86,7 @@ setup(
     ],
     install_requires=RUNTIME_DEPENDENCIES,
     extras_require={
-        "web-export": ["playwright==1.65.2"],
+        "web-export": ["playwright==1.65.3"],
         "security": ["pip-audit>=2.7,<3"],
         "sbom": ["packaging>=26.3,<27"],
         "quality": ["ruff==0.17.6"],
