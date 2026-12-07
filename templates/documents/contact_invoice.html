@@ -17,7 +17,7 @@
       <button class="btn btn-outline-primary" type="submit" name="action" value="preview_template">{{ 'Preview line items' if g.language == 'en' else 'Positionen als Vorschau laden' }}</button>
     </form>
   </div></section>
-  {% if template_lines %}<p class="alert alert-info" role="status">{{ 'Template loaded, not saved. The template currency is preselected. Check dates, amounts and taxes for the new invoice.' if g.language == 'en' else 'Vorlage geladen, noch nicht gespeichert. Die Währung der Vorlage ist vorausgewählt. Bitte Daten, Beträge und Steuern für die neue Rechnung prüfen.' }}</p>{% endif %}
+  {% if template_lines %}<p class="alert alert-info" role="status" aria-live="polite">{{ 'Template loaded, not saved. The template currency is preselected. Check dates, amounts and taxes for the new invoice.' if g.language == 'en' else 'Vorlage geladen, noch nicht gespeichert. Die Währung der Vorlage ist vorausgewählt. Bitte Daten, Beträge und Steuern für die neue Rechnung prüfen.' }}</p>{% endif %}
   {% endif %}
   <form method="post" id="invoice-form"><input type="hidden" name="invoice_id" value="{{ draft.invoice_id if draft else '' }}"><input type="hidden" name="draft_updated_at" value="{{ draft.updated_at if draft else '' }}"><input type="hidden" name="task_id" value="{{ draft.task_id if draft else linked_task.id if linked_task else '' }}"><div class="row g-4">
     <section class="col-lg-8">

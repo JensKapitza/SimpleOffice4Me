@@ -76,6 +76,7 @@ class InvoiceDraftExchangeTests(PublicHttpTestCase):
         self.assertEqual(200, prepared.status_code)
         self.assertEqual("private, no-store", prepared.headers["Cache-Control"])
         self.assertIn(b"Independent Buyer", prepared.data)
+        self.assertIn(b'class="alert alert-info" role="status" aria-live="polite"', prepared.data)
         self.assertNotIn(b"Exchange Fixture", prepared.data)
         self.assertNotIn(b'name="action" value="finalize"', prepared.data)
         self.assertNotIn(b"2026-11-30", prepared.data)
