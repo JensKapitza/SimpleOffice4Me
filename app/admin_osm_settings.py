@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from flask import Blueprint, current_app, flash, g, redirect, request, url_for
+from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
 
 from .access_control import audit
 from .admin import admin_required
+from .osm_address import GEOFABRIK_REGIONS, LocalAddressIndex
 from .settings_store import (
     DEFAULT_SETTINGS,
     DEFAULT_OSM_DOWNLOAD_RETRIES,
@@ -28,6 +29,22 @@ from .translations import translate
 
 
 bp = Blueprint("admin_osm_settings", __name__, url_prefix="/admin")
+
+
+@bp.post("/osm-addresses/check")
+@admin_required
+def check_osm_index():
+    index = LocalAddressIndex(current_app.config["DOCUMENT_ROOT"])
+    report = index.diagnostics()
+    audit(
+        "osm_address_index_checked", "service", "osm-addresses",
+        outcome="success" if report.get("ready") else "failure",
+        detail={"count": report.get("count", 0), "integrity": report.get("error") or report.get("integrity", "unknown")},
+    )
+    return render_template(
+        "admin/osm_address_index.html",
+        osm_status=index.status(), osm_regions=GEOFABRIK_REGIONS, osm_report=report,
+    )
 
 
 @bp.post("/settings/integrations/osm")

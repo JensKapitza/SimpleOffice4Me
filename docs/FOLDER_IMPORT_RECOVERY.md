@@ -38,8 +38,15 @@ and are stored only as provenance, never used to set storage timestamps,
 authorize operations or replace content hashes. A replay can backfill a
 previously missing value, but a different reported value for the same
 import ID and path is a conflict, not an overwrite. A new import ID
-records a separate occurrence. The native Android SAF client does not yet
-send the manifest; unknown values are not fabricated.
+records a separate occurrence. The native Android SAF client also sends the manifest in the same order as
+each multipart batch. It reads the optional provider modification time into
+its temporary inventory, keeps unknown, non-integer or out-of-range values
+as null, and retries the provider query without the optional column if the
+projection is rejected. Retries within the inventory keep the original
+reported time. A new scan after an app restart may report changed metadata;
+the server's existing replay checks still reject incompatible known times.
+The timestamp remains untrusted provenance and is not proof that the bytes
+were unchanged.
 
 The catalog is read again after verifying the stored and incoming bytes.
 A changed document identity, destination, hash, or known byte count prevents
@@ -54,7 +61,7 @@ This is not yet a full folder migration or watched-directory service.
 The plain and encrypted V2 blob stores currently allocate separate physical
 chunk IDs, and V1 retains separate files; hashing is not physical
 deduplication. Reusing the existing storage authority safely across import
-occurrences remains open, as do native Android source times, aggregated
+occurrences remains open, as do aggregated
 occurrence history, OCR/metadata conflict resolution, preview and the
 four verified post-processing strategies in #1421. No source file is
 moved, renamed or deleted by this change.
@@ -111,3 +118,17 @@ False equal to 0). The checks cover the initial snapshot and both readbacks.
 Missing legacy size remains supported and the actual measured byte count
 is returned. Equal hashes do not justify accepting malformed sizes; failed
 verification does not acknowledge the import or overwrite the source bytes.
+
+The authenticated document detail displays the saved folder-import provenance
+under **Import source**, including for an import without a source-folder link.
+It shows the original file name, relative source path, source modification time
+and import time. Both times are labeled UTC; unknown values are shown as such.
+Unix epoch zero is a known source modification time, not an unknown value.
+Opening the detail does not create import history entries or activate an OCR
+version. Provenance follows the document's existing view permissions and is not
+added to public share views.
+
+The display also validates saved provenance against the canonical import path
+limits (UTF-8 byte length, segment and depth limits, NFC and portable names).
+Malformed legacy metadata is not rendered or interpreted as a filesystem path;
+the document remains unchanged and accessible under its usual permissions.

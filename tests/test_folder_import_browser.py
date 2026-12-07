@@ -97,6 +97,44 @@ class FolderImportBrowserTests(unittest.TestCase):
         executable = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH", "").strip() or None
         return playwright.chromium.launch(executable_path=executable)
 
+    def test_flat_import_source_is_visible_in_document_detail(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.document_store import DocumentStore
+
+        path = "source & details.txt"
+        manifest = {
+            "folder_import": "1", "import_id": "9" * 32,
+            "relative_paths": '["source & details.txt"]', "source_modified_ms": "[0]",
+            "files": {"name": path, "mimeType": "text/plain", "buffer": b"synthetic document"},
+        }
+        with sync_playwright() as playwright:
+            browser = self._launch_chromium(playwright)
+            context = browser.new_context(viewport={"width": 360, "height": 800})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                self.assertEqual(200, context.request.post(
+                    f"{self.base_url}/documents/upload", multipart=manifest,
+                ).status)
+                root = Path(app.config["DOCUMENT_ROOT"])
+                file = next(root.rglob(path))
+                document_id = DocumentStore(root).get_document(file)["document_id"]
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/{document_id}")
+                card = page.locator("[data-import-provenance]")
+                expect(card.locator("[data-import-name]")).not_to_be_visible()
+                card.locator("summary").click()
+                expect(card.locator("[data-import-name]")).to_have_text(path)
+                expect(card.locator("[data-import-source-path]")).to_have_text(path)
+                expect(card.locator("[data-import-modified] time")).to_have_attribute(
+                    "datetime", "1970-01-01T00:00:00.000+00:00",
+                )
+                expect(card.locator("[data-import-time] time")).to_be_visible()
+            finally:
+                browser.close()
+
     def test_manifest_and_upload_controls_switch_with_selected_source(self):
         from playwright.sync_api import expect, sync_playwright
 
