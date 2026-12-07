@@ -250,8 +250,9 @@ if __name__ == "__main__":
 
 
 class _ApkSftpFixtureError(Exception):
-    def __init__(self, stage, kind):
-        self.code = f"{stage}/{kind}"
+    def __init__(self, stage, kind, cleanup_code=''):
+        self.stage, self.kind = stage, kind
+        self.code = f"{stage}/{kind}" + (f";{cleanup_code}" if cleanup_code else "")
         super().__init__(self.code)
 
 
@@ -322,6 +323,19 @@ def _fixture_login(client, username, password):
         if not isinstance(token, str) or not token or not browser_session.get("user_id"):
             raise _ApkSftpFixtureError("login-session", "AssertionError")
         return token
+
+
+def _setup_failure(stage, exc, close):
+    cleanup_code = ""
+    try:
+        close()
+    except _ApkSftpCleanupError as cleanup:
+        cleanup_code = cleanup.code
+    if not isinstance(exc, Exception):
+        return exc
+    if isinstance(exc, _ApkSftpFixtureError):
+        return _ApkSftpFixtureError(exc.stage, exc.kind, cleanup_code)
+    return _ApkSftpFixtureError(stage, _fixture_failure_kind(exc), cleanup_code)
 
 
 def prepare_apk_sftp_lifecycle():
@@ -399,10 +413,7 @@ class ApkSftpLifecycle:
             stage = "start"
             self.fingerprint = self._start()
         except BaseException as exc:
-            self.close()
-            if not isinstance(exc, Exception) or isinstance(exc, _ApkSftpFixtureError):
-                raise
-            raise _ApkSftpFixtureError(stage, _fixture_failure_kind(exc)) from None
+            raise _setup_failure(stage, exc, self.close) from None
 
     def _start(self):
         response = self.client.post("/api/mini-services/sftp/start",
@@ -501,6 +512,32 @@ class ApkSftpFixtureCleanupTest(unittest.TestCase):
 
 
 class ApkSftpFixtureDiagnosticsTest(unittest.TestCase):
+    def test_setup_failure_retains_safe_cleanup_codes_and_original_stage(self):
+        for error, expected in (
+            (_ApkSftpFixtureError("login-submit", "http-403"), "login-submit/http-403"),
+            (RuntimeError("private setup detail"), "login/RuntimeError"),
+        ):
+            with self.subTest(expected=expected):
+                close = unittest.mock.Mock(side_effect=_ApkSftpCleanupError([
+                    "listener=filesystem-ebusy", "temp-dir=filesystem-enotempty",
+                ]))
+                failure = _setup_failure("login", error, close)
+                close.assert_called_once_with()
+                with patch(__name__ + ".ApkSftpLifecycle", side_effect=failure):
+                    self.assertEqual((None, expected + ";cleanup/listener=filesystem-ebusy,temp-dir=filesystem-enotempty"),
+                                     prepare_apk_sftp_lifecycle())
+
+    def test_setup_failure_without_cleanup_error_and_interrupt(self):
+        close = unittest.mock.Mock()
+        failure = _setup_failure("login", _ApkSftpFixtureError("login-submit", "http-403"), close)
+        self.assertEqual("login-submit/http-403", failure.code)
+        close.assert_called_once_with()
+        interrupt = KeyboardInterrupt()
+        close = unittest.mock.Mock(side_effect=_ApkSftpCleanupError(["temp-dir=filesystem-other"]))
+        self.assertIs(interrupt, _setup_failure("login", interrupt, close))
+        close.assert_called_once_with()
+
+
     def test_setup_notice_discards_private_response_and_exception_details(self):
         for status in (401, 403, 503):
             with self.subTest(status=status):
