@@ -239,6 +239,65 @@ class StagingTests(unittest.TestCase):
         with patch("station_health.shutil.which", return_value=None):
             self.assertEqual("unavailable", local_network_status()["network_probe"])
 
+    def test_redacted_snapshot_keeps_wifi_interfaces_and_manager_evidence_separate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fake = Path(temp)
+            addresses = []
+            for name, bus, state, local in (
+                ("wlan0", "sdio", "UP", "192.0.2.7"), ("wlan1", "usb", "DORMANT", ""),
+                ("wlan2", "usb", "DOWN", ""), ("wlan3", "pci", "UP", "2001:db8::2"),
+            ):
+                (fake / name / "wireless").mkdir(parents=True)
+                (fake / name / "device/subsystem").mkdir(parents=True)
+                (fake / name / "device/subsystem").rmdir()
+                (fake / bus).mkdir(exist_ok=True)
+                (fake / name / "device/subsystem").symlink_to(fake / bus)
+                family = "inet6" if ":" in local else "inet"
+                addresses.append({"ifname": name, "link_type": "ether", "operstate": state,
+                                  "addr_info": [{"family": family, "local": local, "scope": "global"}],
+                                  "ssid": "private-synthetic", "address": "never-display"})
+            def response(args, **kwargs):
+                if args[0].endswith("/ip"):
+                    return subprocess.CompletedProcess(args, 0, stdout=json.dumps(addresses).encode())
+                destination = args[args.index("--dest") + 1]
+                method = args[args.index("--method") + 1]
+                if method.endswith(".GetNameOwner"):
+                    self.assertEqual("org.freedesktop.DBus", destination)
+                    return subprocess.CompletedProcess(args, 0, stdout=b"(':1.6',)")
+                self.assertEqual(":1.6", destination)
+                if method.endswith(".GetDeviceByIpIface"):
+                    value = f"(objectpath '/org/freedesktop/NetworkManager/Devices/{args[-1][-1]}',)"
+                else:
+                    device = args[args.index("--object-path") + 1][-1]
+                    if args[-1] == "StateReason":
+                        state, reason = {"0": (100, 0), "1": (60, 7), "2": (120, 5), "3": (100, 0)}[device]
+                        value = f"(<(uint32 {state}, uint32 {reason})>,)"
+                    else:
+                        path = "/org/freedesktop/NetworkManager/DHCP4Config/4" if device == "0" else "/"
+                        value = f"(<objectpath '{path}'>,)"
+                return subprocess.CompletedProcess(args, 0, stdout=value.encode())
+
+            with patch("station_health.shutil.which", side_effect=lambda binary, **kwargs: "/usr/bin/" + binary), patch(
+                "station_health.subprocess.run", side_effect=response,
+            ) as calls:
+                report = local_network_status(fake, details=True)
+            radios = report["wifi_interfaces"]
+            self.assertEqual(["internal", "usb", "usb", "internal"], [row["bus"] for row in radios])
+            self.assertEqual(["connected", "authentication", "ip_failed", "connected"], [row["stage"] for row in radios])
+            self.assertEqual(["observed", "unknown", "unknown", "unknown"], [row["dhcp4"] for row in radios])
+            self.assertEqual("none_observed", radios[1]["ipv4"])
+            self.assertEqual("present", radios[3]["ipv6"])
+            self.assertRegex(report["observed_at"], r"^\d{4}-\d{2}-\d{2}T.*Z$")
+            for private in ("192.0.2.7", "2001:db8::2", "wlan0", "private-synthetic", "never-display", "DHCP4Config"):
+                self.assertNotIn(private, json.dumps(report))
+            self.assertTrue(all(call.kwargs["timeout"] <= 3 for call in calls.call_args_list))
+            with patch("station_health.shutil.which", side_effect=lambda name, **kwargs: "/usr/bin/ip" if name == "ip" else None), patch(
+                "station_health.subprocess.run", side_effect=response,
+            ):
+                legacy_evidence = local_network_status(fake, details=True)["wifi_interfaces"]
+            self.assertEqual(["unknown"] * 4, [row["stage"] for row in legacy_evidence])
+            self.assertEqual("present", legacy_evidence[0]["ipv4"])
+
     def test_network_timer_is_separate_and_only_writes_a_protected_snapshot(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

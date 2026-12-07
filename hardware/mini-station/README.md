@@ -563,3 +563,25 @@ ohne Router-Portweiterleitung. Der private SSH-Schlüssel bleibt am PC.
 Das Seed speichert kein WLAN-Passwort, aktiviert Cockpit nicht und ersetzt
 keine Netzwerkeinrichtung. Den Seed-Zugang auf dem echten Zero mit USB und
 Netzwerk noch prüfen.
+
+Die neuere, erweiterte Form von `network.json` enthält eine
+UTC-Beobachtungszeit und bis zu acht einzelne WLAN-Schnittstellen. Auf
+Stationen mit eingebautem und USB-WLAN verdeckt eine Adresse der einen
+Schnittstelle nicht mehr den fehlenden Verbindungsaufbau der anderen.
+Die Nummer gilt nur innerhalb der Momentaufnahme. Schnittstellennamen,
+SSID, MAC- und IP-Adressen und DHCP-Optionen werden nicht exportiert.
+Die Busart ist eine Sysfs-Beobachtung, keine Geräte-Identität.
+
+Manueller Bericht nach einem erneuten Verbindungsversuch:
+`python3 -I /usr/lib/simpleoffice-scanstation/station_health.py --network-details --network-status > network.json`.
+Die Station fragt ausschließlich lokal und lesend Kernelzustand und, wenn
+verfügbar, NetworkManager über D-Bus ab. Eine beobachtete DHCPv4-Konfiguration
+ist zusätzlich ausgewiesen. Eine statische IPv4-Adresse, IPv6 ohne IPv4
+oder fehlende D-Bus-Daten werden nicht als DHCP-Fehler gewertet. Der Bericht
+prüft keine Erreichbarkeit und startet weder WLAN noch Kopplung.
+Alte Berichte und der bisherige CLI-Aufruf ohne `--network-details`
+bleiben lesbar. Die Browseransicht lehnt ungültige UTC-Kalenderdaten ab,
+statt sie durch JavaScript stillschweigend in einen anderen Tag umzuwandeln.
+Die Abfrage verwendet das Debian-Werkzeug `gdbus` aus `libglib2.0-bin`.
+Fehlt NetworkManager oder der Zugriff auf den lokalen Systembus, bleiben
+nur die Kernelbeobachtungen sichtbar; es wird kein Netzwerkdienst gestartet.

@@ -20,11 +20,12 @@ printf 'MODULES=most\n' >/etc/initramfs-tools/conf.d/simpleoffice
 apt-get update -o APT::Update::Error-Mode=any
 apt-get install -y --no-install-recommends \
   systemd-sysv udev kmod initramfs-tools linux-image-rpi raspi-firmware \
-  python3 micropython iproute2 iw wpasupplicant network-manager \
+  python3 micropython iproute2 iw wpasupplicant network-manager libglib2.0-bin \
   firmware-brcm80211 firmware-realtek firmware-atheros firmware-ath9k-htc firmware-mediatek \
   gstreamer1.0-tools gstreamer1.0-libcamera gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
   libcamera-tools libcamera-ipa v4l-utils alsa-utils gpiod python3-libgpiod \
   cockpit openssh-server cloud-init sudo ca-certificates dosfstools e2fsprogs
+test -x /usr/bin/gdbus
 
 # Use the packaged Debian firmware hook so future kernel updates retain the same root.
 printf '\nROOTPART=PARTUUID=%s-02\nCONSOLES="tty0 ttyAMA0,115200"\n' \

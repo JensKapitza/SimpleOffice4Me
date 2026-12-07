@@ -16,7 +16,7 @@ case "$profile:$wifi_client:$csi_camera" in
 esac
 [[ "$(uname -m)" == "$arch" ]]
 sudo grep -Fx "VERSION_CODENAME=$codename" "$root/etc/os-release"
-packages=(cockpit)
+packages=(cockpit libglib2.0-bin)
 if [[ "$wifi_client" == 1 ]]; then packages+=(iw wpasupplicant); fi
 if [[ "$csi_camera" == 1 ]]; then
   packages+=(libcamera-tools libcamera-ipa gstreamer1.0-tools gstreamer1.0-libcamera
@@ -56,6 +56,7 @@ mask_unit cockpit.socket
 sudo test -f "$root/usr/lib/systemd/system/cockpit.socket"
 socket_state="$(sudo systemctl --root="$root" is-enabled cockpit.socket || true)"
 [[ "$socket_state" == masked ]]
+sudo test -x "$root/usr/bin/gdbus"
 sudo timeout 20s unshare --net chroot "$root" /usr/bin/cockpit-bridge --version
 if [[ "$wifi_client" == 1 ]]; then
   # The WLAN add-on stays available without auto-associating.
