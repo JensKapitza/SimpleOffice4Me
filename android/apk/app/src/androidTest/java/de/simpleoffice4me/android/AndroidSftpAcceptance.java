@@ -103,11 +103,25 @@ final class AndroidSftpAcceptance {
         if (!"ok".equals(status)) {
             String safeStatus = switch (status) {
                 case "assertion", "filesystem", "runtime", "unexpected" -> status;
-                default -> "unexpected";
+                default -> "close".equals(operation) ? summarizeCleanupStatus(status) : "unexpected";
             };
             android.util.Log.e("SftpApkAcceptance", operation + " failed: " + safeStatus);
             throw new AssertionError("SFTP lifecycle " + operation + " failed: " + safeStatus);
         }
+    }
+
+    private static String summarizeCleanupStatus(String status) {
+        if (!safeCleanupStatus(status)) return "unexpected";
+        // Keep the historical filesystem signature searchable for CI triage.
+        return status.contains("=filesystem-") ? "filesystem " + status : status;
+    }
+
+    private static boolean safeCleanupStatus(String status) {
+        String stage = "(?:listener|app-config|environment|temp-dir)";
+        String kind = "(?:assertion|runtime|unexpected|filesystem-(?:"
+                + "eacces|ebusy|eexist|eio|einval|emfile|enoent|enospc|enotempty|eperm|erofs|estale|other))";
+        return status.length() <= 160 && status.matches("cleanup/" + stage + "=" + kind
+                + "(?:," + stage + "=" + kind + "){0,3}");
     }
 
     private static Activity startFromLauncher(Instrumentation test) {
