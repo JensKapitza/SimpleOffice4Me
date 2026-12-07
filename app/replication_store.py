@@ -400,6 +400,7 @@ def init_app(app) -> None:
         federation_print_http,
         federation_software_http,
         fritzbox_contacts,
+        fritzbox_certificate_routes,
         gamification_federation_http,
         gamification_leaderboard_routes,
         license_routes,
@@ -447,4 +448,5 @@ def init_app(app) -> None:
     app.register_blueprint(rentals.bp)
     app.register_blueprint(mail_index_routes.bp)
     app.register_blueprint(fritzbox_contacts.bp)
+    app.register_blueprint(fritzbox_certificate_routes.bp)
     license_routes.init_app(app)

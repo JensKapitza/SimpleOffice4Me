@@ -3,14 +3,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import http.client
 import ipaddress
 import json
 import os
 import re
 import socket
 import ssl
-from functools import partial
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,6 +21,7 @@ from xml.sax.saxutils import escape
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography import x509
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring as safe_xml_fromstring
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
@@ -33,6 +32,11 @@ from .contact_store import ContactStore
 from .document_store import CONTROL_DIR, atomic_json_write, utc_now
 from .file_lock import exclusive_file_lock
 from .revision_history import RevisionHistory
+from .fritzbox_transport import (
+    FritzBoxError, NoRedirectHandler as _NoRedirectHandler,
+    PinnedHTTPHandler as _PinnedHTTPHandler, PinnedHTTPSHandler as _PinnedHTTPSHandler,
+    router_addresses as _router_addresses,
+)
 
 bp = Blueprint("fritzbox_contacts", __name__, url_prefix="/contacts/fritzbox")
 
@@ -52,10 +56,6 @@ PHONE_FIELDS = (
     ("phone_business", "work"),
     ("phone", "home"),
 )
-
-
-class FritzBoxError(RuntimeError):
-    """Actionable FRITZ!Box communication error without credentials."""
 
 
 class FritzBoxSecretBox:
@@ -130,57 +130,41 @@ def _safe_base_url(value: str) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Never forward router credentials to a redirect destination."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-class _PinnedHTTPConnection(http.client.HTTPConnection):
-    def __init__(self, host, *, connect_host, **kwargs):
-        self._connect_host = connect_host
-        super().__init__(host, **kwargs)
-
-    def connect(self):
-        self.sock = socket.create_connection((self._connect_host, self.port), self.timeout)
+def _validated_certificate_pin(url: str, pin: str) -> str:
+    if pin and not re.fullmatch(r"[0-9a-f]{64}", pin):
+        raise ValueError("ungültiger FRITZ!Box-Zertifikat-Fingerabdruck")
+    if pin and urllib.parse.urlsplit(url).scheme != "https":
+        raise ValueError("FRITZ!Box-Zertifikatsfreigabe ist nur mit HTTPS zulässig")
+    return pin
 
 
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    def __init__(self, host, *, connect_host, **kwargs):
-        self._connect_host = connect_host
-        super().__init__(host, **kwargs)
-
-    def connect(self):
-        raw_socket = socket.create_connection((self._connect_host, self.port), self.timeout)
-        self.sock = self._context.wrap_socket(raw_socket, server_hostname=self.host)
-
-
-class _PinnedHTTPHandler(urllib.request.HTTPHandler):
-    def __init__(self, hostname, port, connect_host):
-        super().__init__()
-        self.hostname, self.port, self.connect_host = hostname, port, connect_host
-
-    def http_open(self, req):
-        parsed = urllib.parse.urlsplit(req.full_url)
-        if parsed.hostname != self.hostname or (parsed.port or 80) != self.port:
-            raise urllib.error.URLError("router endpoint changed")
-        return self.do_open(partial(_PinnedHTTPConnection, connect_host=self.connect_host), req)
-
-
-class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
-    def __init__(self, hostname, port, connect_host, context):
-        super().__init__(context=context)
-        self.hostname, self.port, self.connect_host = hostname, port, connect_host
-
-    def https_open(self, req):
-        parsed = urllib.parse.urlsplit(req.full_url)
-        if parsed.hostname != self.hostname or (parsed.port or 443) != self.port:
-            raise urllib.error.URLError("router endpoint changed")
-        return self.do_open(
-            partial(_PinnedHTTPSConnection, connect_host=self.connect_host), req,
-            context=self._context,
-        )
+def probe_router_certificate(base_url: str, timeout: float = 8.0) -> dict[str, str]:
+    """Read certificate metadata only; never send an HTTP request or credentials."""
+    url = _safe_base_url(base_url)
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https":
+        raise ValueError("Nur HTTPS-Router haben ein zu prüfendes Zertifikat")
+    port = parsed.port or 443
+    address = _router_addresses(parsed.hostname or "", port, parsed.scheme)[0].compressed
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    try:
+        raw = socket.create_connection((address, port), timeout=max(1.0, min(float(timeout), 30.0)))
+        with context.wrap_socket(raw, server_hostname=parsed.hostname) as connection:
+            der = connection.getpeercert(binary_form=True)
+    except (OSError, ssl.SSLError) as exc:
+        raise FritzBoxError("FRITZ!Box-Zertifikat konnte nicht sicher gelesen werden") from exc
+    if not der:
+        raise FritzBoxError("FRITZ!Box hat kein lesbares TLS-Zertifikat geliefert")
+    certificate = x509.load_der_x509_certificate(der)
+    return {
+        "fingerprint": hashlib.sha256(der).hexdigest(),
+        "subject": certificate.subject.rfc4514_string() or "—",
+        "issuer": certificate.issuer.rfc4514_string() or "—",
+        "expires": certificate.not_valid_after_utc.isoformat(),
+    }
 
 
 def _as_bool(value: Any) -> bool | None:
@@ -244,11 +228,15 @@ def contact_entry_xml(contact: dict[str, Any], unique_id: int | None = None) -> 
 
 
 class FritzBoxClient:
-    def __init__(self, base_url: str, username: str, password: str, verify_tls: bool = True, timeout: float = 8.0):
+    def __init__(
+        self, base_url: str, username: str, password: str, verify_tls: bool = True,
+        timeout: float = 8.0, certificate_pin: str = "",
+    ):
         self.base_url = _safe_base_url(base_url)
         self.username = username.strip()
         self.password = password
         self.verify_tls = bool(verify_tls)
+        self.certificate_pin = _validated_certificate_pin(self.base_url, str(certificate_pin or "").lower())
         self.timeout = max(1.0, min(float(timeout), 30.0))
         if not self.username or not self.password:
             raise ValueError("FRITZ!Box-Benutzername und Passwort sind erforderlich")
@@ -258,6 +246,12 @@ class FritzBoxClient:
                 "kann stattdessen der von AVM vorgesehene TR-064-Endpunkt http://fritz.box:49000 verwendet werden."
             )
         context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        if self.certificate_pin:
+            # Explicitly accepted per-router certificate pin replaces public-CA
+            # validation only for this exact certificate and configured origin.
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
         manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
         manager.add_password(None, self.base_url + "/", self.username, self.password)
         self._password_manager = manager
@@ -300,28 +294,7 @@ class FritzBoxClient:
         if endpoint != base_endpoint:
             raise FritzBoxError("FRITZ!Box-Zieladresse muss der freigegebenen Basisadresse entsprechen")
         _, _, port = endpoint
-        try:
-            rows = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
-        except OSError as exc:
-            raise FritzBoxError("FRITZ!Box-Adresse konnte nicht sicher aufgelöst werden") from exc
-        addresses = []
-        for row in rows:
-            try:
-                address = ipaddress.ip_address(row[4][0].split("%", 1)[0])
-            except (ValueError, IndexError, TypeError):
-                continue
-            if address not in addresses:
-                addresses.append(address)
-        if not addresses:
-            raise FritzBoxError("FRITZ!Box-Adresse hat keine gültige Netzwerkadresse")
-        for address in addresses:
-            mapped_address = getattr(address, "ipv4_mapped", None)
-            if mapped_address is not None:
-                address = mapped_address
-            if address.is_loopback or address.is_link_local or address.is_multicast or address.is_unspecified or address.is_reserved:
-                raise FritzBoxError("FRITZ!Box-Adresse löst auf ein gesperrtes Netzwerkziel auf")
-            if parsed.scheme == "http" and not address.is_private:
-                raise FritzBoxError("Unverschlüsseltes TR-064 ist nur für private Router-Adressen erlaubt")
+        addresses = _router_addresses(parsed.hostname, port, parsed.scheme)
         connect_host = addresses[0].compressed
         handlers: list[Any] = [
             urllib.request.ProxyHandler({}),
@@ -330,7 +303,9 @@ class FritzBoxClient:
             _NoRedirectHandler(),
         ]
         if parsed.scheme == "https":
-            handlers.append(_PinnedHTTPSHandler(parsed.hostname, port, connect_host, self._tls_context))
+            handlers.append(_PinnedHTTPSHandler(
+                parsed.hostname, port, connect_host, self._tls_context, getattr(self, "certificate_pin", ""),
+            ))
         else:
             handlers.append(_PinnedHTTPHandler(parsed.hostname, port, connect_host))
         opener = urllib.request.build_opener(*handlers)
@@ -344,6 +319,11 @@ class FritzBoxClient:
         except urllib.error.URLError as exc:
             reason = getattr(exc, "reason", None)
             if isinstance(reason, ssl.SSLCertVerificationError):
+                if getattr(self, "certificate_pin", ""):
+                    raise FritzBoxError(
+                        "FRITZ!Box-Zertifikat ist nicht gültig oder stimmt nicht mit dem gespeicherten Fingerabdruck überein. "
+                        "Bitte Router-Uhrzeit und Zertifikat prüfen, dann ein gültiges Zertifikat freigeben."
+                    ) from exc
                 raise FritzBoxError(
                     "FRITZ!Box-Zertifikat ist nicht vertrauenswürdig. Die Prüfung bleibt aktiv. "
                     "Im lokalen Heimnetz kann TR-064 stattdessen über http://fritz.box:49000 verwendet werden."
@@ -624,6 +604,7 @@ class FritzBoxStore:
             "url": self._effective_url(row),
             "username": row.get("username", ""),
             "verify_tls": True,
+            "certificate_pin": str(row.get("certificate_pin", "")),
             "phonebook_id": row.get("phonebook_id", ""),
             "password_saved": bool(row.get("password")),
             "updated_at": row.get("updated_at", ""),
@@ -641,6 +622,9 @@ class FritzBoxStore:
         phonebook_id = int(phonebook_raw) if phonebook_raw else ""
         if phonebook_id != "" and not 0 <= int(phonebook_id) <= 9999:
             raise ValueError("ungültige Telefonbuch-ID")
+        requested_pin = _validated_certificate_pin(url, str(data.get("certificate_pin", "")).lower())
+        if requested_pin and validate is None:
+            raise ValueError("Zertifikatsfreigabe muss vor dem Speichern erneut geprüft werden")
         with exclusive_file_lock(self.path.with_suffix(".lock")):
             payload = self._read()
             previous = next((row for row in payload.get("connections", []) if row.get("owner") == actor), {})
@@ -671,6 +655,9 @@ class FritzBoxStore:
                 "username": username,
                 "password": stored_password,
                 "verify_tls": True,
+                "certificate_pin": _validated_certificate_pin(
+                    url, requested_pin or (str(previous.get("certificate_pin", "")) if not changed else ""),
+                ),
                 "phonebook_id": "" if changed else phonebook_id,
                 "mappings": {} if changed else dict(previous.get("mappings", {})),
                 "updated_at": utc_now(),
@@ -715,7 +702,10 @@ class FritzBoxStore:
                 raise FritzBoxError("Gespeichertes FRITZ!Box-Passwort nicht lesbar; bitte neu eingeben") from None
         if not plain:
             raise ValueError("FRITZ!Box-Passwort ist erforderlich")
-        return {**row, "url": self._effective_url(row), "verify_tls": True, "plain_password": plain}
+        return {
+            **row, "url": self._effective_url(row), "verify_tls": True,
+            "certificate_pin": str(row.get("certificate_pin", "")), "plain_password": plain,
+        }
 
     def mapping(self, actor: str, phonebook_id: int, contact_id: str, *, expected_id: str | None = None) -> int | None:
         row = self._row(actor)
@@ -765,6 +755,7 @@ def _contacts() -> list[dict[str, Any]]:
 def _client(credentials: dict[str, Any]) -> FritzBoxClient:
     return FritzBoxClient(
         credentials["url"], credentials["username"], credentials["plain_password"], verify_tls=True,
+        certificate_pin=str(credentials.get("certificate_pin", "")),
     )
 
 
@@ -783,6 +774,7 @@ def index():
         syncable_count=sum(bool(_contact_numbers(item)) for item in contacts),
         phonebooks=[],
         fritz_status=None,
+        certificate_offer=None,
     )
 
 
@@ -794,8 +786,8 @@ def discover():
     actor = str(g.user["username"])
     password = request.form.get("password", "")
     remember = request.form.get("remember") == "1"
+    store = _store()
     try:
-        store = _store()
         status: dict[str, Any] = {}
         books: list[dict[str, Any]] = []
 
@@ -819,9 +811,28 @@ def discover():
             "documents/fritzbox_contacts.html", config=config, phonebooks=books,
             contacts=[{**item, "syncable": bool(_contact_numbers(item))} for item in contacts],
             syncable_count=sum(bool(_contact_numbers(item)) for item in contacts),
-            fritz_status=status,
+            fritz_status=status, certificate_offer=None,
         )
     except (ValueError, FritzBoxError) as exc:
+        raw_url = request.form.get("url", "")
+        if "Zertifikat" in str(exc) and raw_url.lower().startswith("https://"):
+            try:
+                details = probe_router_certificate(raw_url)
+                offer_data = {
+                    "url": _safe_base_url(raw_url),
+                    "username": request.form.get("username", "").strip()[:128],
+                    "phonebook_id": request.form.get("phonebook_id", ""),
+                    "replace_target": "1" if request.form.get("replace_target") == "1" else "0",
+                }
+                flash(
+                    "The certificate is only displayed. Compare and confirm its fingerprint to trust it."
+                    if g.language == "en" else
+                    "Zertifikat wird nur angezeigt. Zur Freigabe den Fingerabdruck prüfen und bestätigen."
+                )
+                from .fritzbox_certificate_routes import render_certificate_offer
+                return render_certificate_offer(store, actor, offer_data, details)
+            except (ValueError, FritzBoxError) as probe_error:
+                current_app.logger.info("FRITZ!Box certificate inspection failed (%s)", type(probe_error).__name__)
         flash(str(exc))
         return redirect(url_for("fritzbox_contacts.index"))
 
