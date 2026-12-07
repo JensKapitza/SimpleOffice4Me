@@ -25,6 +25,21 @@ protokollierter Akt nach der Finalisierung.
 6. **Herunterladen**: PDF (bestehender Download) und XRechnung-XML
    (E-Rechnungs-Karte); **Protokoll** einsehen (Prüfer, Ergebnis, Hashes).
 
+## Entwurf außerhalb von SimpleOffice bearbeiten
+
+1. Im gespeicherten Entwurf **Entwurf exportieren (JSON)** wählen.
+2. In der Datei die gewünschten Kopfdaten oder Positionswerte bearbeiten.
+   Bestehende Positionen nicht umsortieren oder entfernen; das geht im
+   Rechnungseditor. Der Export enthält keine Bankdaten.
+3. Die Datei beim selben Entwurf hochladen. **Import prüfen** zeigt Änderungen
+   und neu berechnete Beträge. **In Entwurf übernehmen** speichert sie erst
+   nach der Bestätigung. Finalisieren und Freigeben bleiben getrennte Schritte.
+
+Hat sich der Entwurf inzwischen geändert, erst neu exportieren. Ist eine
+verknüpfte Projektleistung oder ein Abrechnungstermin nicht mehr verfügbar
+oder abrechenbar, bleibt der Entwurf unverändert. Die betroffene Position im
+Rechnungseditor prüfen und danach einen neuen Export verwenden.
+
 ## Grundsätze
 
 - Erneute Freigabe derselben Rechnung liefert dasselbe Ergebnis

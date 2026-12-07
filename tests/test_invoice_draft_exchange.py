@@ -10,6 +10,7 @@ from unittest.mock import patch
 from app import app
 from app.business_document_generation import _cii_xml, _invoice_content_pdf, _invoice_store_path, embed_invoice_xml
 from app.business_documents import invoice, save_invoice_draft
+from app.calendar_store import CalendarStore
 from app.contact_store import ContactStore
 from app.db import get_db
 from app.password_security import hash_password
@@ -135,6 +136,46 @@ class InvoiceDraftExchangeTests(PublicHttpTestCase):
         self.path.write_text(json.dumps(locked))
         self.assertEqual(409, self.download().status_code)
         self.assertEqual(409, self.confirm(token).status_code)
+
+    def test_confirm_rechecks_appointment_billing_after_preview(self):
+        calendar = CalendarStore(self.root)
+        customer = self.row["contact_id"]
+        date_from, date_until = "2026-11-30T10:00", "2026-11-30T11:00"
+        event = calendar.add(
+            "Wartung", "Technischer Termin", date_from, date_until, customer, "owner",
+            metadata={"billable": "1", "billing_net_price": "80"},
+        )
+        self.assertTrue(event["billing"]["billable"])
+        form = exchange_form(self.row, self.download().json)
+        form.setlist("line_source_type", ["calendar_event"])
+        form.setlist("line_source_id", [event["event_id"]])
+        linked = save_invoice_draft(self.root, customer, form, "owner", self.row["invoice_id"])
+        self.assertEqual(event["event_id"], linked["lines"][0]["source_id"])
+
+        payload = self.download().json
+        self.assertNotIn(event["event_id"], json.dumps(payload))
+        payload["positions"][0]["description"] = "Aufwand geprüft"
+        accepted = self.token(self.review(payload))
+        self.assertEqual(302, self.confirm(accepted).status_code)
+        accepted_draft = invoice(self.root, self.row["invoice_id"])
+        self.assertEqual(event["event_id"], accepted_draft["lines"][0]["source_id"])
+
+        payload = self.download().json
+        payload["positions"][0]["description"] = "Neue Vorschau"
+        old = self.token(self.review(payload))
+        before = self.path.read_bytes()
+        updated = calendar.update(
+            event["event_id"], "Wartung", "Technischer Termin", date_from, date_until,
+            customer, "owner", "private", "", [], metadata={"billable": "0"},
+        )
+        self.assertFalse(updated["billing"]["billable"])
+
+        response = self.confirm(old)
+        self.assertEqual(409, response.status_code)
+        self.assertRegex(response.get_data(as_text=True), r"Abrechnungstermin|billable appointment")
+        self.assertEqual(before, self.path.read_bytes())
+        self.assertFalse(invoice(self.root, self.row["invoice_id"]).get("document_id"))
+        self.assertEqual(422, self.review(payload).status_code)
 
     def test_another_account_cannot_export_or_confirm(self):
         before = self.path.read_bytes()

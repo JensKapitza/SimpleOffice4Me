@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from flask import Blueprint
+from flask import Blueprint, g, has_request_context
 from werkzeug.exceptions import Conflict
 
 from .access_control import has_feature
@@ -393,6 +393,15 @@ def save_invoice_draft(root: Path, contact_id: str, form, actor: str, invoice_id
             row = {**(existing or {}), **row}
             if not exchange_guard.matches_review(row):
                 raise Conflict(description="The reviewed invoice values changed. Preview the import again.")
+            try:
+                _validate_project_sources(root, row, actor)
+            except ValueError as exc:
+                en = has_request_context() and g.get("language") == "en"
+                raise Conflict(description=(
+                    "A linked project item or billable appointment has changed. Check the draft in the invoice editor."
+                    if en else "Eine verknüpfte Projektleistung oder ein Abrechnungstermin hat sich geändert. "
+                               "Bitte die Position im Rechnungseditor prüfen."
+                )) from exc
         atomic_json_write(_invoice_store_path(root,row["invoice_id"]),row)
         address_mode = str(form.get("address_mode", "")).strip()
         if address_mode == "manual" and form.get("save_billing_address") == "1":
