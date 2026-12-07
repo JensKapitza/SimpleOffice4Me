@@ -554,7 +554,7 @@ requirements = {
     "reportlab": ">=4.0,<6",
     "pypdf": ">=6.21.4,<8",
     "waitress": ">=3.0,<4",
-    "cryptography": ">=50.0.2,<51",
+    "cryptography": ">=50.0.2,<52",
     "watchdog": ">=6,<7",
     "tzdata": ">=2024.1",
 }
@@ -597,7 +597,7 @@ except ImportError:
     from pip._vendor.packaging.version import Version
 
 requirements = {
-    "cryptography": (">=50.0.2,<51", "cryptography"),
+    "cryptography": (">=50.0.2,<52", "cryptography"),
     "Pillow": (">=13.0.0,<14", "PIL"),
 }
 problems = []
@@ -863,7 +863,7 @@ install_optional_piper
 if [ "$IS_TERMUX" -eq 0 ] && [ "${SIMPLEOFFICE_WEB_EXPORT_INSTALL:-1}" != "0" ]; then
   echo "Webseitenexport: prüfe Playwright/Chromium in $VENV ..."
   if ! "$VENV/bin/python" -c 'import playwright.sync_api' >/dev/null 2>&1; then
-    if ! "$VENV/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: 'playwright==1.65.2'; then
+    if ! "$VENV/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: 'playwright==1.65.3'; then
       echo "WARNUNG: Playwright konnte nicht installiert werden; PDF/PNG-Webexport bleibt deaktiviert." >&2
     fi
   fi

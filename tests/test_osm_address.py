@@ -131,6 +131,62 @@ class OsmAddressTests(unittest.TestCase):
             self.assertEqual(["address_city"], report["missing_indexes"])
             self.assertEqual(before, index.db_path.read_bytes())
 
+    def test_index_status_clears_stale_readiness_when_database_is_missing(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            for state in ("ready", "indexing", "downloading"):
+                with self.subTest(state=state):
+                    index._write_status(ready=True, count=42, state=state)
+                    report = index.status()
+                    self.assertFalse(report["ready"])
+                    self.assertEqual(0, report["count"])
+                    self.assertEqual(state, report["state"])
+                    self.assertFalse(index.db_path.exists())
+
+    def test_index_status_preserves_cached_live_count_during_active_build(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            index.db_path.parent.mkdir(parents=True)
+            index.db_path.touch()
+            index._write_status(ready=True, count=42, state="indexing")
+            with patch.object(index, "_open_readonly_db", side_effect=AssertionError("unexpected scan")):
+                report = index.status()
+            self.assertTrue(report["ready"])
+            self.assertEqual(42, report["count"])
+
+    def test_index_diagnostics_uses_one_snapshot_during_concurrent_publication(self):
+        from contextlib import closing
+
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(Path(root))
+            with closing(index._db()) as writer:
+                writer.execute(
+                    "INSERT INTO address(street,house_number,postal,city,country,state,lat,lon,osm_type,osm_id,normalized) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    ("Old", "1", "12345", "Old City", "DE", "", "", "", "node", "1", "old"),
+                )
+                writer.commit()
+                open_readonly = index._open_readonly_db
+                published = []
+
+                def open_reader():
+                    db = open_readonly()
+
+                    def publish_before_samples(sql):
+                        if sql.startswith("SELECT street, house_number") and not published:
+                            writer.execute("DELETE FROM address")
+                            writer.commit()
+                            published.append(True)
+
+                    db.set_trace_callback(publish_before_samples)
+                    return db
+
+                with patch.object(index, "_open_readonly_db", side_effect=open_reader):
+                    report = index.diagnostics()
+                self.assertEqual([True], published)
+                self.assertEqual(1, report["count"])
+                self.assertEqual(["Old"], [item["street"] for item in report["samples"]])
+                self.assertEqual(0, index.diagnostics()["count"])
+
     def test_search_tolerates_missing_city_on_osm_address(self):
         with tempfile.TemporaryDirectory() as root:
             index = LocalAddressIndex(Path(root))

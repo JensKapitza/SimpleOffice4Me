@@ -231,7 +231,9 @@ class LocalAddressIndex:
         # writer is rebuilding it. The completed status always contains the
         # actual SELECT COUNT(*) result calculated inside the import transaction.
         active_states = {"downloading", "resuming", "retrying", "indexing"}
-        if self.db_path.is_file() and status.get("state") not in active_states:
+        if not self.db_path.is_file():
+            status.update(ready=False, count=0)
+        elif status.get("state") not in active_states:
             try:
                 with closing(self._open_readonly_db()) as db:
                     status["count"] = int(db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
@@ -268,6 +270,7 @@ class LocalAddressIndex:
         try:
             with closing(self._open_readonly_db()) as db:
                 db.execute("PRAGMA query_only=ON")
+                db.execute("BEGIN")  # Keep all report queries on the same published snapshot.
                 tables = {row[0] for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 )}
