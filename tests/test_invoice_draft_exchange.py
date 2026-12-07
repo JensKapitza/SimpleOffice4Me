@@ -61,6 +61,65 @@ class InvoiceDraftExchangeTests(PublicHttpTestCase):
         self.assertEqual(200, response.status_code, response.data[:1300])
         return re.search(rb'name="review_token" value="([^"]+)"', response.data)[1].decode()
 
+    def test_internal_file_prefills_new_independent_invoice_without_writing(self):
+        packaged = self.client.get(self.base + "/draft-exchange.zip")
+        self.assertEqual(200, packaged.status_code)
+        other_contact = ContactStore(self.root).upsert({"display_name": "Independent Buyer"}, "owner")
+        target = f"/documents/business/contacts/{other_contact['contact_id']}/invoice"
+        before = self.path.read_bytes()
+        files = set(self.path.parent.glob("*.json"))
+        form_data = {
+            "action": "preview_template",
+            "invoice_template": (io.BytesIO(packaged.data), "internal.zip"),
+        }
+        prepared = self.client.post(target, data=form_data, headers=self.headers)
+        self.assertEqual(200, prepared.status_code)
+        self.assertEqual("private, no-store", prepared.headers["Cache-Control"])
+        self.assertIn(b"Independent Buyer", prepared.data)
+        self.assertNotIn(b"Exchange Fixture", prepared.data)
+        self.assertNotIn(b'name="action" value="finalize"', prepared.data)
+        self.assertNotIn(b"2026-11-30", prepared.data)
+        lines = json.loads(re.search(rb'id="invoice-draft-lines" type="application/json">(.*?)</script>',
+                                     prepared.data, re.DOTALL)[1])
+        self.assertEqual(set(LINE), set(lines[0]))
+        self.assertEqual(self.row["lines"][0]["description"], lines[0]["description"])
+        self.assertEqual(files, set(self.path.parent.glob("*.json")))
+        form = _form()
+        form["action"] = "save_draft"
+        form.setlist("line_description", [lines[0]["description"]])
+        saved = self.client.post(target, data=form, headers=self.headers)
+        self.assertEqual(302, saved.status_code)
+        new_id = saved.headers["Location"].rsplit("/", 1)[-1]
+        self.assertNotEqual(self.row["invoice_id"], new_id)
+        new = invoice(self.root, new_id)
+        self.assertEqual("draft", new["status"])
+        self.assertEqual(other_contact["contact_id"], new["contact_id"])
+        self.assertFalse(new.get("document_id"))
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_portable_export_is_line_only_and_rejects_mixed_upload_action(self):
+        result = self.client.get(self.base + "/portable-template.json")
+        self.assertEqual(200, result.status_code)
+        self.assertEqual("private, no-store", result.headers["Cache-Control"])
+        self.assertEqual({"format", "positions", "currency"}, set(result.json))
+        self.assertNotIn(b"Exchange Fixture", result.data)
+        self.assertNotIn(b"DE893704", result.data)
+        before = self.path.read_bytes()
+        target = f"/documents/business/contacts/{self.row['contact_id']}/invoice"
+        for action, invoice_id, code in (("finalize", "", 400), ("preview_template", self.row["invoice_id"], 400)):
+            bad = self.client.post(target, data={
+                "action": action, "invoice_id": invoice_id,
+                "invoice_template": (io.BytesIO(result.data), "template.json"),
+            }, headers=self.headers)
+            self.assertEqual(code, bad.status_code)
+        self.assertEqual(before, self.path.read_bytes())
+        in_dollars = {**result.json, "currency": "USD"}
+        valid = self.client.post(target, data={
+            "action": "preview_template", "invoice_template": (io.BytesIO(json.dumps(in_dollars).encode()), "template.json"),
+        }, headers=self.headers)
+        self.assertEqual(200, valid.status_code)
+        self.assertIn(b'name="currency" value="USD"', valid.data)
+
     def test_internal_zip_roundtrip_keeps_existing_draft_binding(self):
         def pack(entries):
             result = io.BytesIO()

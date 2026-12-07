@@ -625,15 +625,15 @@ def _invoice_task(root: Path, task_id: str, actor: str, contact_id: str, *, requ
             abort(409)
         return None
     return task
-
 @bp.route("/contacts/<contact_id>/invoice",methods=("GET","POST"))
 @login_required
 def contact_invoice(contact_id:str):
+    from .invoice_portable_template import template_lines_from_request
     root,actor=_root(),_actor();contacts=ContactStore(root)
     try:contact=contacts.get(contact_id,actor)
     except ValueError:abort(404)
     if not contacts.can_manage_contact(contact,actor):abort(403)
-    draft_id=request.form.get("invoice_id","").strip() if request.method=="POST" else request.args.get("invoice_id","").strip(); draft=None
+    template_lines = template_lines_from_request(); draft_id=request.form.get("invoice_id","").strip() if request.method=="POST" else request.args.get("invoice_id","").strip(); draft=None
     if draft_id:
         try:draft=invoice(root,draft_id)
         except ValueError:abort(404)
@@ -642,7 +642,7 @@ def contact_invoice(contact_id:str):
                str((draft or {}).get("task_id") or request.args.get("task_id", "")).strip())
     linked_task = _invoice_task(root, task_id, actor, contact_id, required=not bool(draft))
     crm=ContactCRMStore(root).record(contact_id);selected=request.form.get("address","") if request.method=="POST" else (draft.get("buyer",{}).get("address_id","") if draft else request.args.get("address",""));address,addresses=address_labels(contact,crm,selected);settings=business_settings(root);invoice_templates=_business_template_choices(root,"invoice");seller_accounts=company_bank_accounts(settings);selected_template_id=preferred_template_id(crm,"invoice",invoice_templates,explicit_id=request.form.get("template_id","") if request.method=="POST" else "",existing_id=(draft or {}).get("template_id",""));selected_bank_account_id=preferred_bank_account_id(settings,crm,explicit_id=request.form.get("bank_account_id","") if request.method=="POST" else "",existing_id=(draft or {}).get("seller",{}).get("bank_account_id",""))
-    if request.method=="POST":
+    if request.method=="POST" and template_lines is None:
         try:
             if draft and task_id != str(draft.get("task_id", "")):
                 abort(409)
@@ -682,7 +682,7 @@ def contact_invoice(contact_id:str):
     return render_template(
         "documents/contact_invoice.html", contact=contact, crm=crm, address=address,
         addresses=addresses, templates=invoice_templates, business=settings, company_bank_accounts=seller_accounts, selected_template_id=selected_template_id, selected_bank_account_id=selected_bank_account_id, selected_bank_account=next((row for row in seller_accounts if row.get("account_id")==selected_bank_account_id),None),
-        payment_days=payment_days,
+        payment_days=payment_days, template_lines=template_lines,
         issue_date=draft.get("issue_date", date.today().isoformat()) if draft else date.today().isoformat(),
         service_date=draft.get("service_date", date.today().isoformat()) if draft else date.today().isoformat(),
         links=contact_links(root, contact_id), draft=draft, recipient=recipient,
@@ -691,7 +691,7 @@ def contact_invoice(contact_id:str):
         linked_task=linked_task,
         credit_hint=credit_hint,
         position_hints=position_hints,
-    )
+    ), 200, {"Cache-Control": "private, no-store"}
 
 @bp.get("/invoices/<invoice_id>/draft.pdf")
 @login_required

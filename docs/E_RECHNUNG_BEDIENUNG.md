@@ -108,3 +108,19 @@ Bearbeitete JSON oder ein ZIP mit genau dieser Datei wieder im selben
 Entwurf hochladen. Der Import zeigt eine Vorschau und schreibt erst
 nach Bestätigung. Bei fehlendem, inzwischen verändertem oder
 festgeschriebenem Entwurf findet kein Überschreiben statt.
+
+### Internen Entwurf als Vorlage für eine neue Rechnung verwenden
+
+**Interne Vorlage exportieren (nur Positionen)** gibt ausschließlich die
+wiederverwendbaren Positionsfelder aus. Für eine festgeschriebene Rechnung
+stammen diese aus dem archivierten, geprüften Rechnungsdatenstand.
+Alternativ kann ein vorhandenes internes Bearbeitungs-ZIP verwendet werden.
+
+Beim gewünschten Empfänger **Neue Rechnung** öffnen und unter **Interne
+Vorlage verwenden** hochladen. Es wird nur die Eingabemaske vorbereitet.
+Empfänger, Absender, Rechnungs- und Leistungsdaten, endgültige Nummer,
+Verknüpfungen und Zahlungsstatus werden nicht aus der Ursprungsrechnung
+kopiert. Beträge und Steueransätze für den neuen Vorgang prüfen und dann
+den neuen Entwurf bewusst speichern. Der ursprüngliche Beleg bleibt stehen.
+Die Währung der Vorlage bleibt vorausgewählt, damit Beträge nicht
+versehentlich in einer anderen Währung interpretiert werden.

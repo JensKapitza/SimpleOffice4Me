@@ -23,7 +23,12 @@
 
   const lines = JSON.parse(data.textContent || "[]");
   const number = value => Number(String(value || "0").replace(",", ".")) || 0;
-  const format = value => `${value.toFixed(2).replace(".", ",")} €`;
+  const currencyInput = document.getElementById("invoice-currency");
+  const format = value => {
+    const code = String(currencyInput?.value || "EUR").toUpperCase();
+    const label = /^[A-Z]{3}$/.test(code) && code !== "EUR" ? code : "€";
+    return `${value.toFixed(2).replace(".", ",")} ${label}`;
+  };
   const recalculate = () => {
     let net = 0;
     let tax = 0;
@@ -65,5 +70,6 @@
     row.querySelector(".remove-line").addEventListener("click", () => { row.remove(); recalculate(); });
     body.append(row);
   });
+  currencyInput?.addEventListener("input", recalculate);
   recalculate();
 })();

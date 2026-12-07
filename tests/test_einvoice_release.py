@@ -353,6 +353,23 @@ class ReleaseRouteTests(PublicHttpTestCase):
         self._grant_documents("intruder")
         return client
 
+    def test_portable_template_uses_frozen_lines_and_refuses_bad_snapshot(self):
+        root, row = self._setup_invoice()
+        archive = root / CONTROL_DIR / INVOICE_DIR
+        row["lines"][0]["description"] = "Live metadata must not become a template"
+        (archive / f"{row['invoice_id']}.json").write_text(json.dumps(row))
+        path = f"/documents/business/invoices/{row['invoice_id']}/portable-template.json"
+        response = self.client.get(path)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("Beratung", response.json["positions"][0]["description"])
+        self.assertEqual("EUR", response.json["currency"])
+        self.assertNotIn(b"LEITWEG", response.data)
+        self.assertNotIn(b"2026-0042", response.data)
+        self.assertIn(self._intruder_client().get(path).status_code, {403, 404})
+        frozen = archive / f"{row['invoice_id']}.snapshot.json"
+        frozen.write_bytes(frozen.read_bytes().replace(b"Beratung", b"Abweichung", 1))
+        self.assertEqual(409, self.client.get(path).status_code)
+
     def test_customer_zip_refuses_unrelated_pdf_attachment(self):
         from app.invoice_customer_package import _check_invoice_pdf
 

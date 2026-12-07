@@ -76,9 +76,14 @@ def read_exchange(raw: bytes) -> dict:
                 raise ValueError("date is not in YYYY-MM-DD format")
     if not re.fullmatch(r"[A-Z]{3}", header["currency"]) or not re.fullmatch(r"[0-9]{1,4}", header["payment_days"]):
         raise ValueError("invalid currency or payment days")
-    if not isinstance(body["positions"], list) or not 1 <= len(body["positions"]) <= MAX_LINES:
+    validate_exchange_positions(body["positions"])
+    return body
+
+
+def validate_exchange_positions(positions: object) -> None:
+    if not isinstance(positions, list) or not 1 <= len(positions) <= MAX_LINES:
         raise ValueError("invalid number of positions")
-    for index, line in enumerate(body["positions"], 1):
+    for index, line in enumerate(positions, 1):
         if not isinstance(line, dict) or type(line.get("position")) is not int or line["position"] != index:
             raise ValueError("positions must retain their original ordering")
         line = _text_fields({key: value for key, value in line.items() if key != "position"}, LINE)
@@ -87,8 +92,6 @@ def read_exchange(raw: bytes) -> dict:
             for key in ("quantity", "net_unit_price", "vat_rate", "discount_percent")
         ):
             raise ValueError("invalid position values")
-    return body
-
 
 def exchange_form(row: dict, body: dict) -> MultiDict:
     if body["invoice_id"] != row["invoice_id"] or body["base"] != snapshot_digest(row):

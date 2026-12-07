@@ -340,3 +340,35 @@ def invoice_customer_download(invoice_id: str):
     response.headers["Cache-Control"] = "private, no-store"
     response.call_on_close(target.close)
     return response
+
+
+@bp.get("/invoices/<invoice_id>/portable-template.json")
+@login_required
+def invoice_portable_template_download(invoice_id: str):
+    """Reuse only lines; neither a customer invoice nor a revision-bound edit."""
+    from .einvoice_snapshot import read_snapshot, snapshot_digest
+    from .invoice_customer_package import ISSUED_STATES
+    from .invoice_portable_template import write_invoice_template
+
+    if not has_feature(g.user, "documents"):
+        abort(403)
+    root, actor = _invoice_root(), _actor()
+    row = _managed_or_404(root, invoice_id, actor)
+    try:
+        if row.get("status") in ISSUED_STATES:
+            frozen = read_snapshot(root, invoice_id)
+            expected = (row.get("einvoice_snapshot") or {}).get("sha256")
+            if not expected or snapshot_digest(frozen) != expected:
+                abort(409, "Die festgeschriebenen Rechnungsdaten konnten nicht geprüft werden.")
+            source = frozen
+        elif row.get("status") == "draft":
+            source = row
+        else:
+            abort(409, "Rechnung ist nicht als Vorlage verfügbar.")
+        data = write_invoice_template(source["lines"], source["currency"])
+    except (ValueError, KeyError, TypeError, RecursionError):
+        abort(422, "Rechnungspositionen konnten nicht als Vorlage exportiert werden.")
+    response = send_file(io.BytesIO(data), as_attachment=True,
+                         download_name="Intern-Rechnungsvorlage.json", mimetype="application/json")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
