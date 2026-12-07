@@ -139,6 +139,7 @@ def probe_router_certificate(base_url: str, timeout: float = 8.0) -> dict[str, s
     port = parsed.port or 443
     address = _router_addresses(parsed.hostname or "", port, parsed.scheme)[0].compressed
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     try:
@@ -239,6 +240,7 @@ class FritzBoxClient:
                 "kann stattdessen der von AVM vorgesehene TR-064-Endpunkt http://fritz.box:49000 verwendet werden."
             )
         context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         if self.certificate_pin:
             # Explicitly accepted per-router certificate pin replaces public-CA
             # validation only for this exact certificate and configured origin.

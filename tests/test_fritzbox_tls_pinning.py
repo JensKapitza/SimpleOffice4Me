@@ -65,6 +65,8 @@ class FritzBoxTlsPinningTests(unittest.TestCase):
             serialization.NoEncryption(),
         ))
         server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        server_context.maximum_version = ssl.TLSVersion.TLSv1_2
         server_context.load_cert_chain(str(self.cert_path), str(self.key_path))
         self.server.socket = server_context.wrap_socket(self.server.socket, server_side=True)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -78,6 +80,7 @@ class FritzBoxTlsPinningTests(unittest.TestCase):
 
     def _client(self, pin):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         return _PinnedHTTPSConnection(
@@ -120,9 +123,22 @@ class FritzBoxTlsPinningTests(unittest.TestCase):
         def connect(_address, timeout=None):
             return real_connect(("127.0.0.1", self.server.server_port), timeout=timeout)
 
+        protocols = []
+        wrap_socket = ssl.SSLContext.wrap_socket
+
+        def observe_tls(context, *args, **kwargs):
+            if not kwargs.get("server_side"):
+                self.assertEqual(ssl.TLSVersion.TLSv1_2, context.minimum_version)
+            connection = wrap_socket(context, *args, **kwargs)
+            if not kwargs.get("server_side"):
+                protocols.append(connection.version())
+            return connection
+
         with patch("app.fritzbox_contacts._router_addresses", return_value=[address]), \
-                patch("app.fritzbox_contacts.socket.create_connection", side_effect=connect):
+                patch("app.fritzbox_contacts.socket.create_connection", side_effect=connect), \
+                patch.object(ssl.SSLContext, "wrap_socket", autospec=True, side_effect=observe_tls):
             details = probe_router_certificate(f"https://fritz.box:{self.server.server_port}")
+        self.assertEqual(["TLSv1.2"], protocols)
         self.assertEqual(sha256(self.der).hexdigest(), details["fingerprint"])
         self.assertIn("fritz.box", details["subject"])
         self.assertTrue(details["expires"])
