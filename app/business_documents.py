@@ -391,6 +391,7 @@ def save_invoice_draft(root: Path, contact_id: str, form, actor: str, invoice_id
         row = _invoice_row_from_form(root, contact_id, form, actor, existing)
         if exchange_guard is not None:
             row = {**(existing or {}), **row}
+            row.pop("draft_review", None)
             exchange_guard.require_review(root, row, actor)
         atomic_json_write(_invoice_store_path(root,row["invoice_id"]),row)
         address_mode = str(form.get("address_mode", "")).strip()
@@ -505,7 +506,7 @@ def finalize_invoice(root: Path, invoice_id: str, actor: str) -> tuple[dict[str,
                          next(reversed(timings), "unknown"), error_type)
             safe_error = "Rechnungsfinalisierung fehlgeschlagen. Bitte Serverprotokoll prüfen."
             row["status"] = "draft"; row["finalization_error"] = safe_error; row["finalization_timings_ms"] = timings; row["history"].append({"type": "finalization_failed", "at": utc_now(), "actor": actor, "error": safe_error, "error_type": error_type}); atomic_json_write(path, row); raise InvoiceFinalizationError(error_type) from None
-        row.pop("finalization_error", None); row["document_id"] = document["document_id"]; row["status"] = "open"; row["history"].append({"type": "issued", "at": utc_now(), "actor": actor})
+        row.pop("finalization_error", None); row.pop("draft_review", None); row["document_id"] = document["document_id"]; row["status"] = "open"; row["history"].append({"type": "issued", "at": utc_now(), "actor": actor})
         timed("invoice_and_project_links_save", lambda: atomic_json_write(path, row)); timed("audit_history_save", lambda: DocumentStore(root).history.record("invoice_created", actor, "invoice", invoice_id, {"invoice_number": number, "contact_id": row["contact_id"], "document_id": document["document_id"], "totals": row["totals"], "zugferd": row["zugferd"]})); row["finalization_timings_ms"] = timings; atomic_json_write(path, row)
     if Decimal(row.get("settlement", {}).get("customer_credit", "0")) > 0: row = timed("customer_credit_apply", lambda: apply_available_customer_credit(root, invoice_id, actor))
     total_ms = round((time.perf_counter() - started_total) * 1000, 1); row["finalization_timings_ms"] = {**timings, "total": total_ms}; logger.info("invoice_finalization total_ms=%.1f status=%s timings=%s", total_ms, row["zugferd"]["status"], timings); return row, document

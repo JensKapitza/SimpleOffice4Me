@@ -250,3 +250,59 @@ def invoice_draft_exchange_confirm(invoice_id: str):
     flash("Draft updated. Generate the e-invoice separately." if g.language == "en"
           else "Entwurf aktualisiert. Die E-Rechnung wird erst beim Finalisieren erzeugt.")
     return redirect(url_for("contact_audit.business_documents.invoice_detail", invoice_id=invoice_id))
+
+
+@bp.post("/invoices/<invoice_id>/draft-review")
+@login_required
+def invoice_draft_review_status(invoice_id: str):
+    """Mark a specific editable revision for discussion, without issuing it."""
+    from datetime import UTC, datetime
+
+    from flask import request
+
+    from .business_document_generation import _invoice_store_path
+    from .document_store import atomic_json_write
+    from .file_lock import exclusive_file_lock
+
+    root, actor, _ = _managed_draft(invoice_id)
+    action = request.form.get("action")
+    if action not in {"prepare", "reopen"}:
+        abort(400)
+    path = _invoice_store_path(root, invoice_id)
+    with exclusive_file_lock(path.with_suffix(".lock")):
+        _, _, row = _managed_draft(invoice_id)
+        if row.get("updated_at") != request.form.get("revision") or bool(row.get("draft_review")) != (action == "reopen"):
+            abort(409, "Der Entwurf wurde inzwischen geändert. Bitte neu laden.")
+        now = datetime.now(UTC).isoformat()
+        if action == "prepare":
+            row["draft_review"] = {"at": now, "actor": actor}
+        else:
+            row.pop("draft_review", None)
+        row.update(updated_at=now, updated_by=actor)
+        row["history"].append({"type": f"draft_review_{action}", "at": now, "actor": actor})
+        atomic_json_write(path, row)
+    return redirect(url_for("contact_audit.business_documents.invoice_detail", invoice_id=invoice_id))
+
+
+@bp.get("/invoices/<invoice_id>/draft-review.pdf")
+@login_required
+def invoice_draft_review_download(invoice_id: str):
+    """Shareable document; no JSON, embedded XML, payment data or sidecars."""
+    from reportlab.platypus.doctemplate import LayoutError
+
+    from .invoice_draft_exchange import MAX_LINES
+    from .invoice_review_pdf import invoice_review_pdf
+
+    _, _, row = _managed_draft(invoice_id)
+    if not row.get("draft_review"):
+        abort(409, "Diesen Entwurf zuerst zur Freigabe markieren.")
+    try:
+        if len(row["lines"]) > MAX_LINES:
+            raise ValueError("too many lines")
+        pdf = invoice_review_pdf(row)
+    except (ValueError, KeyError, TypeError, LayoutError):
+        abort(422, "Dieser Entwurf kann nicht als Freigabe-PDF gesetzt werden.")
+    response = send_file(io.BytesIO(pdf), as_attachment=True,
+                         download_name="Zur-Freigabe-keine-Rechnung.pdf", mimetype="application/pdf")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response

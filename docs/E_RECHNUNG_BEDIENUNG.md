@@ -74,3 +74,19 @@ Rechnungseditor prüfen und danach einen neuen Export verwenden.
   Minimaldaten (Nummern, Hashes), keine Inhaltsdaten.
 - Validatorbasis: siehe `docs/XRECHNUNG_VALIDATION.md`;
   Lückenanalyse: siehe `docs/E_RECHNUNG_GAP_ANALYSE.md`.
+
+### Freigabe-PDF zur Abstimmung
+
+In der Detailansicht eines Entwurfs **Zur Freigabe markieren**, dann
+**Freigabe-PDF herunterladen**. Die PDF dient zum manuellen Weitergeben.
+Jede Seite trägt „Keine Rechnung – nicht zahlen“. Die Datei enthält
+Adressblock, sichtbare Rechnungspositionen und Summen, aber keine
+Rechnungsnummer, Bankverbindung, Projektverknüpfungen, internen Anmerkungen
+oder E-Rechnungs-XML. Vor dem Versand bitte die sichtbaren Freitexte prüfen.
+Die Freigabe-PDF nutzt das Standardlayout ohne hochgeladene Vorlagendatei.
+
+**Zurück zum Entwurf** nimmt die Freigabe zurück. Auch ein speichernder
+Bearbeitungsschritt oder bestätigter JSON-Import beendet die Freigabe:
+Die geänderte Fassung muss erneut markiert werden. Festschreiben,
+endgültige Rechnungsnummer, Archivdateien und Zustellung bleiben getrennt.
+Das Herunterladen verschickt nichts und erzeugt keine Buchung.

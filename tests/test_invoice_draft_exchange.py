@@ -60,6 +60,43 @@ class InvoiceDraftExchangeTests(PublicHttpTestCase):
         self.assertEqual(200, response.status_code, response.data[:1300])
         return re.search(rb'name="review_token" value="([^"]+)"', response.data)[1].decode()
 
+    def test_shareable_review_pdf_only_for_current_approved_draft(self):
+        from pypdf import PdfReader
+
+        route = self.base + "/draft-review"
+        pdf_route = route + ".pdf"
+        unprepared = self.path.read_bytes()
+        self.assertEqual(409, self.client.get(pdf_route).status_code)
+        self.assertEqual(403, self.client.post(route, data={"action": "prepare"}).status_code)
+        self.assertEqual(unprepared, self.path.read_bytes())
+        payload = {"action": "prepare", "revision": self.row["updated_at"]}
+        self.assertEqual(302, self.client.post(route, data=payload, headers=self.headers).status_code)
+        self.assertEqual(409, self.client.post(route, data=payload, headers=self.headers).status_code)
+        row = invoice(self.root, self.row["invoice_id"])
+        self.assertEqual("draft", row["status"])
+        self.assertFalse(row.get("document_id"))
+        self.assertIn(pdf_route.encode(), self.client.get(self.base).data)
+        response = self.client.get(pdf_route)
+        self.assertEqual(200, response.status_code)
+        self.assertIn("attachment;", response.headers["Content-Disposition"])
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        pdf = PdfReader(io.BytesIO(response.data))
+        text = pdf.pages[0].extract_text()
+        self.assertIn("KEINE RECHNUNG", text)
+        self.assertNotIn("DE893704", text)
+        self.assertFalse(pdf.attachments)
+        self.assertEqual(302, self.client.post(route, headers=self.headers, data={
+            "action": "reopen", "revision": row["updated_at"],
+        }).status_code)
+        self.assertEqual(409, self.client.get(pdf_route).status_code)
+        current = invoice(self.root, self.row["invoice_id"])
+        self.assertEqual(302, self.client.post(route, headers=self.headers, data={
+            "action": "prepare", "revision": current["updated_at"],
+        }).status_code)
+        token = self.token(self.review(self.download().json))
+        self.assertEqual(302, self.confirm(token).status_code)
+        self.assertEqual(409, self.client.get(pdf_route).status_code)
+
     def test_roundtrip_recomputes_tax_and_builds_pdf_and_embedded_invoice_xml(self):
         original_file = self.path.read_bytes()
         detail = self.client.get(self.base)
@@ -188,6 +225,10 @@ class InvoiceDraftExchangeTests(PublicHttpTestCase):
         other = app.test_client()
         self._login(other, "outsider")
         self.assertIn(other.get(self.base + "/draft-exchange.json").status_code, {403, 404})
+        self.assertIn(other.get(self.base + "/draft-review.pdf").status_code, {403, 404})
+        self.assertIn(other.post(self.base + "/draft-review", data={
+            "action": "prepare", "revision": self.row["updated_at"],
+        }, headers=self._csrf_headers(other)).status_code, {403, 404})
         self.assertIn(other.post(self.base + "/draft-exchange/confirm",
                                  data={"review_token": token},
                                  headers=self._csrf_headers(other)).status_code, {403, 404})

@@ -160,6 +160,7 @@ def preview_exchange(root: Path, row: dict, payload: dict, actor: str) -> tuple[
 
     form = exchange_form(row, payload)
     candidate = {**row, **_invoice_row_from_form(root, row["contact_id"], form, actor, row)}
+    candidate.pop("draft_review", None)
     _validate_project_sources(root, candidate, actor)
     if any(candidate[key] != row.get(key) for key in ("buyer", "seller", "template_id")):
         raise ValueError("invoice address, issuer or template changed; review in the normal editor")
