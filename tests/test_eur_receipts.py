@@ -74,6 +74,7 @@ class EurReceiptsTest(unittest.TestCase):
         self._create()
         csv_response = self.client.get("/documents/accounting/receipts/export.csv?year=2026")
         zip_response = self.client.get("/documents/accounting/receipts/export.zip?year=2026")
+        self.addCleanup(zip_response.close)
 
         self.assertEqual(200, csv_response.status_code)
         self.assertIn("Bürohandel GmbH", csv_response.data.decode("utf-8-sig"))
@@ -94,6 +95,7 @@ class EurReceiptsTest(unittest.TestCase):
         self.assertIn("'-2+SUM(1,2)", text)
         self.assertIn("'@cmd", text)
         zip_response = self.client.get("/documents/accounting/receipts/export.zip?year=2026")
+        self.addCleanup(zip_response.close)
         with zipfile.ZipFile(io.BytesIO(zip_response.data)) as archive:
             csv_name = next(name for name in archive.namelist() if name.endswith(".csv"))
             self.assertEqual(csv_response.data, archive.read(csv_name))
