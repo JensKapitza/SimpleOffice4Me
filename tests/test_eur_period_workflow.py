@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import shutil
+import tempfile
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -91,7 +92,8 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
     def test_existing_export_link_rechecks_revoked_document_permissions(self):
         self.upload(b"restricted original", client=self.other)
         target = f"{RECEIPTS}/export.zip?year=2026&month=3"
-        self.assertEqual(200, self.other.get(target).status_code)
+        with self.other.get(target) as response:
+            self.assertEqual(200, response.status_code)
         with app.app_context():
             connection = db.get_db()
             connection.execute(
@@ -158,6 +160,32 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
             self.assertEqual(422, self.client.get(f"{RECEIPTS}/print.pdf?year=2026&month=3").status_code)
         stored = {item["document_sha256"] for item in self.receipts.list("owner")}
         self.assertIn(hashlib.sha256(pdf.getvalue()).hexdigest(), stored)
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "requires Poppler for real PDF rendering")
+    def test_disk_backed_exports_release_stream_when_download_disconnects(self):
+        pdf = io.BytesIO()
+        document = Canvas(pdf)
+        document.drawString(40, 750, "Synthetic receipt")
+        document.save()
+        self.upload(pdf.getvalue())
+        spool = tempfile.SpooledTemporaryFile
+        for export in ("export.zip", "print.pdf"):
+            opened = []
+
+            def disk_backed_spool(*args, **kwargs):
+                handle = spool(max_size=32, mode="w+b")
+                opened.append(handle)
+                return handle
+
+            with self.subTest(export=export), patch("app.eur.tempfile.SpooledTemporaryFile",
+                                                     side_effect=disk_backed_spool):
+                url = f"{RECEIPTS}/{export}?year=2026&quarter=1"
+                with self.client.get(url, buffered=False) as response:
+                    self.assertEqual(200, response.status_code)
+                    self.assertGreater(response.content_length, 32)
+                    self.assertFalse(opened[0].closed)
+                    self.assertTrue(next(iter(response.response)))
+                self.assertTrue(opened[0].closed)
 
     def test_confirmed_receipt_match_is_scoped_bounded_and_included_in_selected_zip(self):
         self.upload(b"original invoice")

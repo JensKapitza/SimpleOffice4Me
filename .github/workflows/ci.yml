@@ -62,13 +62,20 @@ jobs:
           tests.test_onvif_setup_http
           tests.test_onvif_setup_plan
           tests.test_onvif_media_probe
+      - name: Test receipt matching, original export and real PDF printing
+        run: |
+          if ! command -v pdftoppm >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends poppler-utils
+          fi
+          pdftoppm -v
+          python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
       - name: Run launcher, packaging, Android workflow and runtime regression tests
         run: |
           python -m unittest discover -s tests -p 'test_python_runtime_support.py' -v
           python -m unittest discover -s tests -p 'test_start_script.py' -v
           python -m unittest discover -s tests -p 'test_android_apk_build_matrix.py' -v
           python -m unittest tests.test_finance_fints_sync_http -v
-          python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest tests.test_inventory_station_setup -v
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http
           python -m unittest -v tests.test_frontend_route_contract.FrontendNavigationSmokeTests.test_all_parameterless_template_linked_get_endpoints_render

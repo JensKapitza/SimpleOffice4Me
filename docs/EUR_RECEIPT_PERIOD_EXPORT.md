@@ -44,6 +44,8 @@ und `tests.test_eur_period_workflow` aus. Die Tests verwenden ausschließlich
 synthetische Originale und lokal eingespielte Umsätze. Sie decken Monats- und
 Quartalsgrenzen, Rechteentzug, nicht vertrauenswürdige Zeitparameter,
 Prüfsummenabweichungen, bestätigte Teilzahlungen und parallele Zuordnungen ab.
-Bei installiertem Poppler werden außerdem tatsächliche PDF-Seiten gerendert
-und ein beschädigtes Original auf vollständiges Abbrechen des Druckexports
-geprüft.
+Die verpflichtenden Linux-PR-Jobs installieren Poppler bei Bedarf und prüfen
+auch das echte Rendern und das Abbrechen bei einem beschädigten Original.
+Ein weiterer Test schließt einen begonnenen ZIP- und PDF-Download und prüft,
+dass beide temporären Streams freigegeben werden. Lokale Läufe ohne Poppler
+können die Drucktests überspringen.
