@@ -10,6 +10,7 @@ known=/run/simpleoffice-test-known-hosts
 cleanup() { rm -f /run/simpleoffice-test-{accepted,rejected,known-hosts}; }
 trap cleanup EXIT
 umask 077
+printf '\n%s_started\n' "$marker" >"$serial"
 stage=service
 trap 'printf "\n%s_error=%s\n" "$marker" "$stage" >"$serial"' ERR
 systemctl is-active --quiet ssh.service
