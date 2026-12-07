@@ -24,9 +24,12 @@ Der Geburtstag kann vollständig oder als `--MM-TT` ohne Jahr gespeichert werden
 Für bekanntes Alter plus Tag, Monat und Stichtag gibt es eine Vorschau; das
 Datum wird erst durch Speichern übernommen. Bei widersprüchlichen Angaben
 einer möglichen Dublette zeigt **! Geburtstag prüfen** beide Werte und die
-verfügbaren Quellen. Namensgleichheit allein reicht nicht. Der optionale
-Geburtstagskalender übernimmt auch 29. Februar unverändert; sein technischer
-Serienanfang ist kein Geburtsjahr.
+verfügbaren Quellen. Eine gemeinsame zusätzliche E-Mail-Adresse kann ebenso
+wie die Hauptadresse auf einen Konflikt hinweisen. Namensgleichheit allein
+reicht nicht; Kontakte werden nicht automatisch zusammengeführt. Der optionale
+Geburtstagskalender berücksichtigt solche Hinweise, sofern E-Mail für den
+Export freigegeben ist, gibt aber keine E-Mail-Adressen weiter. Er übernimmt
+auch 29. Februar unverändert; sein technischer Serienanfang ist kein Geburtsjahr.
 
 Vor jedem Abgleich zeigt die APK zuerst die Anzahl der übertragbaren Kontakte
 bzw. Termine und beim Kalenderabgleich zusätzlich die Namen genau der

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .contact_birthdays import birthday_conflict, normal_birthday
+from .contact_property_values import property_values, raw_property_value
 from .contact_store import ContactStore
 from .document_store import atomic_json_write, utc_now
 from .file_lock import exclusive_file_lock
@@ -95,23 +96,9 @@ class ContactManagement:
         text = cls._collapse(value)
         return cls._collapse(cls.COPY_MARKER_RE.sub("", text).strip(" -–—,()[]"))
 
-    @staticmethod
-    def _raw_property_value(line: str) -> str:
-        return ContactStore._unescape_vcard_text(str(line).partition(":")[2]).strip()
-
     def _property_values(self, contact: dict[str, Any], field: str, property_name: str) -> list[str]:
-        values: list[str] = []
-        primary = self._collapse(contact.get("fields", {}).get(field))
-        if primary:
-            values.append(primary)
-        for key, raw in contact.get("fields", {}).items():
-            if not str(key).startswith("vcard_"):
-                continue
-            safe = ContactStore._safe_raw_vcard_line(str(raw))
-            if safe and ContactStore._vcard_property_name(safe) == property_name:
-                value = self._raw_property_value(safe)
-                if value:
-                    values.append(value)
+        fields = contact.get("fields", {})
+        values = property_values(dict(fields, **{field: self._collapse(fields.get(field))}), field, property_name)
         normalizer = self._norm_email if field == "email" else self._norm_phone if field == "phone" else self._norm_text
         result: list[str] = []
         seen: set[str] = set()
@@ -726,7 +713,7 @@ class ContactManagement:
                 property_name = ContactStore._vcard_property_name(safe)
                 if property_name in multi_seen:
                     normalizer = self._norm_email if property_name == "EMAIL" else self._norm_phone
-                    normalized = normalizer(self._raw_property_value(safe))
+                    normalized = normalizer(raw_property_value(safe))
                     if not normalized or normalized in multi_seen[property_name]:
                         continue
                     multi_seen[property_name].add(normalized)
@@ -736,8 +723,8 @@ class ContactManagement:
                     raw_lines.append(safe)
         for index, raw in enumerate(raw_lines):
             merged[f"vcard_merged_{index:03d}_{ContactStore._vcard_property_name(raw).casefold()}"] = raw
-        alternate_phones = [self._raw_property_value(raw) for raw in raw_lines if ContactStore._vcard_property_name(raw) == "TEL"]
-        alternate_emails = [self._raw_property_value(raw) for raw in raw_lines if ContactStore._vcard_property_name(raw) == "EMAIL"]
+        alternate_phones = [raw_property_value(raw) for raw in raw_lines if ContactStore._vcard_property_name(raw) == "TEL"]
+        alternate_emails = [raw_property_value(raw) for raw in raw_lines if ContactStore._vcard_property_name(raw) == "EMAIL"]
         if alternate_phones:
             merged["additional_phones"] = " · ".join(dict.fromkeys(alternate_phones))
         if alternate_emails:
