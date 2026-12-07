@@ -580,7 +580,8 @@ ist zusätzlich ausgewiesen. Eine statische IPv4-Adresse, IPv6 ohne IPv4
 oder fehlende D-Bus-Daten werden nicht als DHCP-Fehler gewertet. Der Bericht
 prüft keine Erreichbarkeit und startet weder WLAN noch Kopplung.
 Alte Berichte und der bisherige CLI-Aufruf ohne `--network-details`
-bleiben lesbar.
+bleiben lesbar. Die Browseransicht lehnt ungültige UTC-Kalenderdaten ab,
+statt sie durch JavaScript stillschweigend in einen anderen Tag umzuwandeln.
 Die Abfrage verwendet das Debian-Werkzeug `gdbus` aus `libglib2.0-bin`.
 Fehlt NetworkManager oder der Zugriff auf den lokalen Systembus, bleiben
 nur die Kernelbeobachtungen sichtbar; es wird kein Netzwerkdienst gestartet.

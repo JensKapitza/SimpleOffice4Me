@@ -216,6 +216,16 @@ class InventoryStationSetupBrowserTests(PublicHttpTestCase):
                 expect(device_table.locator("tbody tr").nth(1)).to_contain_text("USB")
                 expect(device_table.locator("tbody tr").nth(1)).not_to_contain_text("DHCPv4-Konfiguration beobachtet")
                 expect(network.locator("[data-network-observation-time] time")).to_have_text("2026-12-07 10:00:00 UTC")
+                read_network({**report_with_devices, "observed_at": "2026-02-29T10:00:00Z"})
+                expect(network_message).to_have_text(network.get_attribute("data-invalid"))
+                expect(device_table).to_be_hidden()
+                expect(network_details).to_be_hidden()
+                expect(network.locator("[data-network-observation-time]")).to_be_hidden()
+                read_network(network_status)
+                expect(network_message).to_have_text(network.get_attribute("data-observed"))
+                expect(network_details).to_be_visible()
+                expect(device_table).to_be_hidden()
+                expect(network.locator("[data-network-observation-time]")).to_be_hidden()
                 read_network({**report_with_devices, "wifi_interfaces": [
                     {**report_with_devices["wifi_interfaces"][0], "ssid": "never-display-this"},
                 ]})

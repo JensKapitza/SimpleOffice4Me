@@ -63,7 +63,9 @@
     if (hasInterfaceReport && (!observed || !detailed || !Array.isArray(radios) || radios.length > 8
         || typeof report.observed_at !== "string"
         || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(report.observed_at)
-        || !Number.isFinite(Date.parse(report.observed_at)))) throw new Error("invalid report");
+        || !Number.isFinite(Date.parse(report.observed_at))
+        || new Date(report.observed_at).toISOString() !== report.observed_at.replace(/Z$/, ".000Z")))
+      throw new Error("invalid report");
     for (const interfaceReport of radios) {
       if (!exactKeys(interfaceReport, ["bus", "stage", "dhcp4", "link", "ipv4", "ipv6"])
           || !["internal", "usb", "unknown"].includes(interfaceReport.bus)
@@ -75,8 +77,8 @@
           || [interfaceReport.ipv4, interfaceReport.ipv6].some(value => !["present", "none_observed"].includes(value)))
         throw new Error("invalid interface report");
     }
-    return {observed, wifi: report.wifi, ethernet: report.ethernet, radios,
-      observedAt: hasInterfaceReport ? report.observed_at : null};
+    const summary = {observed, wifi: report.wifi, ethernet: report.ethernet};
+    return hasInterfaceReport ? {...summary, radios, observedAt: report.observed_at} : summary;
   };
 
   const wifiReasons = ["iw_missing", "probe_timeout", "probe_failed", "output_too_large", "no_radio_reported"];
@@ -181,7 +183,8 @@
         timeLabel.textContent = report.observedAt.replace("T", " ").replace("Z", " UTC");
         timestamp.hidden = false;
       }
-      report.radios.forEach((radio, index) => {
+      const radios = report.radios ?? [];
+      radios.forEach((radio, index) => {
         const row = rows.insertRow();
         const header = document.createElement("th");
         header.scope = "row";
@@ -193,7 +196,7 @@
         row.insertCell().textContent = address[radio.ipv6];
         row.insertCell().textContent = labels.get(radio.dhcp4 === "observed" ? "dhcp-observed" : "unknown");
       });
-      deviceTable.hidden = report.radios.length === 0;
+      deviceTable.hidden = radios.length === 0;
     }, () => { message.textContent = network.dataset.invalid; });
   }
   const capabilities = document.querySelector("[data-station-wifi-capabilities]");
