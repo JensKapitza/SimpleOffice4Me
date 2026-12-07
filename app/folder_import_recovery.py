@@ -28,9 +28,9 @@ def _compatible_origin(origin, expected: dict) -> bool:
         and origin.get("source_identity", "") == expected.get("source_identity", "")
         and all(key not in origin or origin[key] == expected[key]
                 for key in ("folder_id", "source_name", "source_file_path", "source_file_name"))
-        and ("source_modified_ms" not in expected or "source_modified_ms" not in origin
-             or (valid_source_modified_ms(origin["source_modified_ms"])
-                 and origin["source_modified_ms"] == expected["source_modified_ms"]))
+        and valid_source_modified_ms(origin.get("source_modified_ms"))
+        and (origin.get("source_modified_ms") is None or "source_modified_ms" not in expected
+             or origin["source_modified_ms"] == expected["source_modified_ms"])
     )
 
 

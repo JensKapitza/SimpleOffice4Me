@@ -147,3 +147,12 @@ path; replacing them silently could change the associated Smart View or
 discard contradictory metadata. Missing legacy fields are still backfilled
 once, preserving unrelated metadata. A conflict leaves the existing origin
 and original bytes unchanged.
+
+A replay with an omitted modification-time manifest also validates any
+previously stored modification time. Invalid legacy values (including
+booleans, floats and out-of-range integers) are conflicts, not an
+acknowledged replay. An explicitly null legacy value means unknown, just
+like an omitted value, and may be backfilled by a valid reported time
+(including epoch zero). A known valid value is preserved when the client
+omits the time; a different known value remains a conflict. No existing
+source bytes are modified.

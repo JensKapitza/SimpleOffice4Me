@@ -42,13 +42,14 @@ class FolderImportRecoveryTests(unittest.TestCase):
         output.write(self.content)
         return SimpleNamespace(ok=True, value=SimpleNamespace(size=len(self.content)))
 
-    def replay(self, data=None):
+    def replay(self, data=None, *, source_modified_ms=None):
         stream = io.BytesIO(self.content if data is None else data)
         stream.seek(2)
         try:
             return existing_matching_folder_import(
                 self.store, self.storage, self.destination, self.path, self.import_id,
                 "owner", self.source_id, stream, self.logger,
+                source_modified_ms=source_modified_ms,
             )
         finally:
             self.assertEqual(2, stream.tell())
@@ -183,6 +184,29 @@ class FolderImportRecoveryTests(unittest.TestCase):
         expected = {**self.expected, "future_metadata": "keep"}
         self.assertEqual(expected, self.replay()["attributes"]["folder_import_origin"])
         self.assertEqual(expected, self.replay()["attributes"]["folder_import_origin"])
+        self.store.update_metadata.assert_called_once()
+
+    def test_malformed_stored_modification_time_is_not_acknowledged(self):
+        for value in (False, 0.0, "0", [], 253_402_300_800_000, -62_135_596_800_001):
+            for reported in (None, 0):
+                with self.subTest(value=value, reported=reported):
+                    origin = {**self.expected, "source_modified_ms": value}
+                    self.metadata["attributes"]["folder_import_origin"] = copy.deepcopy(origin)
+                    self.assertIsNone(self.replay(source_modified_ms=reported))
+                    self.assertEqual(origin, self.metadata["attributes"]["folder_import_origin"])
+                    self.store.update_metadata.assert_not_called()
+
+    def test_explicit_unknown_modification_time_can_be_backfilled(self):
+        origin = {**self.expected, "source_modified_ms": None, "future_metadata": "keep"}
+        self.metadata["attributes"]["folder_import_origin"] = copy.deepcopy(origin)
+        self.assertEqual(origin, self.replay()["attributes"]["folder_import_origin"])
+        self.store.update_metadata.assert_not_called()
+        expected = {**origin, "source_modified_ms": 0}
+        self.assertEqual(expected, self.replay(source_modified_ms=0)["attributes"]["folder_import_origin"])
+        self.assertEqual(expected, self.replay()["attributes"]["folder_import_origin"])
+        self.assertEqual(expected, self.replay(source_modified_ms=0)["attributes"]["folder_import_origin"])
+        self.assertIsNone(self.replay(source_modified_ms=1))
+        self.assertEqual(expected, self.metadata["attributes"]["folder_import_origin"])
         self.store.update_metadata.assert_called_once()
 
     def test_unknown_import_time_is_not_invented(self):
