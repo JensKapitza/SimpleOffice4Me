@@ -33,7 +33,16 @@
   {% if sources %}
   <section class="card my-3 p-3" aria-labelledby="managed-sync-title">
     <h2 class="h5" id="managed-sync-title">{{ 'Copy to Android' if g.language == 'en' else 'Mit Android abgleichen' }}</h2>
-    <p>{{ 'SimpleOffice copies selected data into its own account on this device. No second app is needed. To copy new Android contacts or appointments, use the separate imports above. Imported entries are not copied back to Android, avoiding duplicates. Changes to existing entries are not synchronized in both directions.' if g.language == 'en' else 'SimpleOffice übernimmt ausgewählte Daten ins eigene Konto auf diesem Gerät. Keine Zusatz-App erforderlich. Für neue Kontakte oder Termine aus Android nutze die separaten Importe oben. Importierte Einträge werden nicht erneut nach Android kopiert. Bestehende Einträge werden noch nicht in beide Richtungen abgeglichen.' }}</p>
+    <p>{{ 'This section copies selected SimpleOffice data into its own Android account. It does not copy entries previously imported from Android back to the device.' if g.language == 'en' else 'Dieser Abschnitt kopiert ausgewählte SimpleOffice-Daten in das eigene Android-Konto der App. Aus Android importierte Einträge werden hier nicht erneut aufs Gerät kopiert.' }}</p>
+    <p id="managed-sync-directions"><strong>{{ 'Already linked entries?' if g.language == 'en' else 'Einträge schon verknüpft?' }}</strong>
+      {{ 'Open the matching Android import above and choose Compare. Review changes and confirm one direction at a time. No background or deletion sync.' if g.language == 'en' else 'Öffne oben den passenden Android-Import und wähle Vergleichen. Prüfe Änderungen und bestätige jeweils eine Richtung. Kein Hintergrundabgleich und keine Lösch-Synchronisation.' }}
+      {% if 'contacts' in sources %}
+      <span class="d-block" id="managed-sync-contact-directions">{{ 'Contacts: writing back is limited to linked local device contacts without an Android account; correct an existing birthday or add phone numbers or email addresses.' if g.language == 'en' else 'Kontakte: Rückschreiben nur bei verknüpften lokalen Gerätekontakten ohne Android-Konto; bestehenden Geburtstag korrigieren oder Telefonnummern bzw. E-Mail-Adressen ergänzen.' }}</span>
+      {% endif %}
+      {% if 'calendar' in sources %}
+      <span class="d-block" id="managed-sync-calendar-directions">{{ 'Calendar: linked local single events only, not recurring events; for CalDAV changes, only the title.' if g.language == 'en' else 'Kalender: nur verknüpfte lokale Einzeltermine, keine Serien; bei CalDAV-Änderungen nur der Titel.' }}</span>
+      {% endif %}
+    </p>
     <p class="mb-2 small" data-managed-sync-status role="status" aria-live="polite" aria-atomic="true">{{ 'No transfer started.' if g.language == 'en' else 'Noch kein Abgleich gestartet.' }}</p>
     {% if 'contacts' in sources %}
     <button type="button" class="btn btn-outline-primary" data-managed-source="contacts" disabled>{{ 'Preview contacts for sync' if g.language == 'en' else 'Kontaktabgleich prüfen' }}</button>
