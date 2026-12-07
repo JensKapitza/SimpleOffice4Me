@@ -654,7 +654,12 @@ jobs:
             'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/ManagedContactsProviderAcceptance.java' \
             'tools/create_android_broadcast_test_identity.py')"
           if [[ -n "$audio_protected" ]]; then echo 'audio-protected=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$audio_rtp" || -n "$audio_protected" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+          saf="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/**/AndroidFolderImport*.java' \
+            'android/apk/app/src/main/java/**/FolderImportModifiedTimes.java' \
+            'android/apk/app/src/androidTest/java/**/FolderImport*.java')"
+          if [[ -n "$saf" ]]; then echo 'saf=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$changed" || -n "$audio_rtp" || -n "$audio_protected" || -n "$saf" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
 
       - name: Prepare disposable secure audio test identities
         if: steps.contacts-acceptance.outputs.audio-protected == 'true'
@@ -696,6 +701,7 @@ jobs:
         env:
           SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP: ${{ steps.contacts-acceptance.outputs.audio-rtp }}
           SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_PROTECTED: ${{ steps.contacts-acceptance.outputs.audio-protected }}
+          SIMPLEOFFICE_ANDROID_VERIFY_SAF: ${{ steps.contacts-acceptance.outputs.saf }}
         run: |
           bash tools/run_android_contacts_provider_acceptance.sh \
             android/apk/app/build/outputs/apk/debug/app-debug.apk \

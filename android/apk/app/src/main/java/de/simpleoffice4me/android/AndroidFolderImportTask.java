@@ -46,6 +46,7 @@ final class AndroidFolderImportTask implements Runnable {
     private static final int MAX_PATH_BYTES = 4096;
     private static final int MAX_MANIFEST_BYTES = 400000;
     private static final int MAX_SOURCE_IDS_BYTES = 100000;
+    private static final int MAX_MODIFIED_MANIFEST_BYTES = 32000;
     private static final int BUFFER_SIZE = 64 * 1024;
     private static final Pattern RESERVED_NAME = Pattern.compile(
             "^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$", Pattern.CASE_INSENSITIVE);
@@ -231,7 +232,7 @@ final class AndroidFolderImportTask implements Runnable {
                 int end = completedFiles + partFiles.size();
                 PreparedUpload part = prepareUpload(partFiles, importId);
                 upload(part.boundary, part.files, part.fileHeaders, part.folderField,
-                        part.manifestField, part.sourceIdsField, part.closing, part.bodyLength);
+                        part.manifestField, part.sourceIdsField, part.modifiedField, part.closing, part.bodyLength);
                 requestBodySent = false;
                 for (AndroidFolderImportInventory.Entry entry : partFiles) {
                     completedBytes = Math.addExact(completedBytes, entry.size);
@@ -336,7 +337,7 @@ final class AndroidFolderImportTask implements Runnable {
                     + " MiB aus " + treeUris.size()
                     + " Ordner(n). Import erfolgt in Teilpaketen. Bitte bestätigen.";
             return new PreparedUpload("", files, Collections.emptyList(), new byte[0],
-                    new byte[0], new byte[0], new byte[0], 0, totalBytes, preview);
+                    new byte[0], new byte[0], new byte[0], new byte[0], 0, totalBytes, preview);
         } catch (IOException | RuntimeException error) {
             files.close();
             throw error;
@@ -358,12 +359,14 @@ final class AndroidFolderImportTask implements Runnable {
         }
         JSONArray paths = new JSONArray();
         JSONArray sourceIds = new JSONArray();
+        List<Long> modifiedTimes = new ArrayList<>(files.size());
         long bodyLength = folderField.length;
         long totalBytes = 0;
         List<byte[]> fileHeaders = new ArrayList<>(files.size());
         for (AndroidFolderImportInventory.Entry entry : files) {
             paths.put(entry.relativePath);
             sourceIds.put(entry.sourceIdentity);
+            modifiedTimes.add(entry.sourceModifiedMs);
             byte[] header = fileHeader(boundary, entry.fileName());
             fileHeaders.add(header);
             bodyLength = Math.addExact(bodyLength, header.length);
@@ -373,9 +376,15 @@ final class AndroidFolderImportTask implements Runnable {
         }
         byte[] manifestField = formField(boundary, "relative_paths", paths.toString());
         byte[] sourceIdsField = formField(boundary, "source_ids", sourceIds.toString());
+        String modifiedManifest = FolderImportModifiedTimes.manifest(modifiedTimes);
+        if (modifiedManifest.getBytes(StandardCharsets.UTF_8).length > MAX_MODIFIED_MANIFEST_BYTES) {
+            throw new ImportFailure("Die Dateiänderungszeit-Liste ist zu groß.");
+        }
+        byte[] modifiedField = formField(boundary, "source_modified_ms", modifiedManifest);
         byte[] closing = ascii("--" + boundary + "--\r\n");
         bodyLength = Math.addExact(bodyLength, manifestField.length);
         bodyLength = Math.addExact(bodyLength, sourceIdsField.length);
+        bodyLength = Math.addExact(bodyLength, modifiedField.length);
         bodyLength = Math.addExact(bodyLength, closing.length);
         if (paths.toString().getBytes(StandardCharsets.UTF_8).length > MAX_MANIFEST_BYTES) {
             throw new ImportFailure("Die Pfadliste ist zu groß. Bitte einen kleineren Ordnerstapel auswählen.");
@@ -391,7 +400,7 @@ final class AndroidFolderImportTask implements Runnable {
                 + " MiB aus " + treeUris.size()
                 + " Ordner(n). Ziel: neuer eindeutiger Importordner. Bitte bestätigen.";
         return new PreparedUpload(boundary, files, fileHeaders, folderField,
-                manifestField, sourceIdsField, closing, bodyLength, totalBytes, preview);
+                manifestField, sourceIdsField, modifiedField, closing, bodyLength, totalBytes, preview);
     }
 
     private void releaseOwnedGrants() {
@@ -447,17 +456,13 @@ final class AndroidFolderImportTask implements Runnable {
         CancellationSignal querySignal = new CancellationSignal();
         activeQuery = querySignal;
         if (cancelled) querySignal.cancel();
-        try (Cursor cursor = resolver.query(childrenUri,
-                new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                        DocumentsContract.Document.COLUMN_MIME_TYPE,
-                        DocumentsContract.Document.COLUMN_SIZE},
-                null, null, null, querySignal)) {
+        try (Cursor cursor = queryChildren(resolver, childrenUri, querySignal)) {
             if (cursor == null) throw new ImportFailure("Android konnte den Ordnerinhalt nicht lesen.");
             int idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
             int nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
             int mimeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE);
             int sizeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE);
+            int modifiedColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
             while (cursor.moveToNext()) {
                 checkCancelled();
                 String childId = cursor.getString(idColumn);
@@ -483,13 +488,32 @@ final class AndroidFolderImportTask implements Runnable {
                     throw new ImportFailure("Android kann die Größe einer Datei nicht bestimmen. Bitte einen anderen Ordneranbieter verwenden.");
                 }
                 Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
+                Long modifiedMs = modifiedColumn >= 0
+                        && cursor.getType(modifiedColumn) == Cursor.FIELD_TYPE_INTEGER
+                        ? FolderImportModifiedTimes.normalize(cursor.getLong(modifiedColumn)) : null;
                 result.addEntry(new AndroidFolderImportInventory.Entry(
-                        fileUri, path, size, directory.sourceIdentity));
+                        fileUri, path, size, directory.sourceIdentity, modifiedMs));
             }
         } catch (IllegalArgumentException error) {
             throw new ImportFailure("Android konnte den Ordnerinhalt nicht lesen.");
         } finally {
             activeQuery = null;
+        }
+    }
+
+    private static Cursor queryChildren(ContentResolver resolver, Uri childrenUri,
+            CancellationSignal signal) {
+        String[] required = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE};
+        String[] withModified = java.util.Arrays.copyOf(required, required.length + 1);
+        withModified[required.length] = DocumentsContract.Document.COLUMN_LAST_MODIFIED;
+        try {
+            return resolver.query(childrenUri, withModified, null, null, null, signal);
+        } catch (IllegalArgumentException unsupportedProjection) {
+            // An older or nonconforming provider may reject the optional timestamp column.
+            Log.w("AndroidFolderImport", "Retrying SAF query without optional modification time.");
+            return resolver.query(childrenUri, required, null, null, null, signal);
         }
     }
 
@@ -557,7 +581,7 @@ final class AndroidFolderImportTask implements Runnable {
 
     private void upload(String boundary, List<AndroidFolderImportInventory.Entry> files, List<byte[]> headers,
             byte[] folderField, byte[] manifestField, byte[] sourceIdsField,
-            byte[] closing, long bodyLength)
+            byte[] modifiedField, byte[] closing, long bodyLength)
             throws IOException, ImportFailure {
         checkCancelled();
         requestBodySent = false;
@@ -581,6 +605,7 @@ final class AndroidFolderImportTask implements Runnable {
             output.write(folderField);
             output.write(manifestField);
             output.write(sourceIdsField);
+            output.write(modifiedField);
             byte[] buffer = new byte[BUFFER_SIZE];
             for (int index = 0; index < files.size(); index++) {
                 checkCancelled();
@@ -776,6 +801,7 @@ final class AndroidFolderImportTask implements Runnable {
         final byte[] folderField;
         final byte[] manifestField;
         final byte[] sourceIdsField;
+        final byte[] modifiedField;
         final byte[] closing;
         final long bodyLength;
         final long totalBytes;
@@ -783,7 +809,7 @@ final class AndroidFolderImportTask implements Runnable {
 
         PreparedUpload(String boundary, List<AndroidFolderImportInventory.Entry> files,
                 List<byte[]> fileHeaders,
-                byte[] folderField, byte[] manifestField, byte[] sourceIdsField, byte[] closing,
+                byte[] folderField, byte[] manifestField, byte[] sourceIdsField, byte[] modifiedField, byte[] closing,
                 long bodyLength, long totalBytes, String previewMessage) {
             this.boundary = boundary;
             this.files = files;
@@ -791,6 +817,7 @@ final class AndroidFolderImportTask implements Runnable {
             this.folderField = folderField;
             this.manifestField = manifestField;
             this.sourceIdsField = sourceIdsField;
+            this.modifiedField = modifiedField;
             this.closing = closing;
             this.bodyLength = bodyLength;
             this.totalBytes = totalBytes;
