@@ -41,6 +41,8 @@ jobs:
             artifact: windows
           - os: macos-15
             artifact: macos-arm64
+          - os: macos-15-intel
+            artifact: macos-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,6 +103,20 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_installable_release_artifacts.py
           node --test tests/desktop_lan_proxy.test.cjs tests/desktop_start_smoke.test.cjs tests/desktop_reveal.test.cjs
+      - name: Provision Intel OpenSSL for the frozen backend
+        if: matrix.artifact == 'macos-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(node -p 'process.arch')" = x64
+          if ! brew list --versions openssl@3 >/dev/null; then
+            brew install openssl@3
+          fi
+          prefix="$(brew --prefix openssl@3)"
+          test -f "$prefix/lib/libssl.a" && test -f "$prefix/lib/libcrypto.a"
+          rustc --version
+          printf 'OPENSSL_DIR=%s\n' "$prefix" >> "$GITHUB_ENV"
       - name: Build Python backend
         working-directory: desktop/electron
         run: npm run build:backend
@@ -275,7 +291,7 @@ jobs:
           set -euo pipefail
           case "${{ matrix.artifact }}" in
             macos-arm64) expected=arm64 ;;
-
+            macos-x64) expected=x64 ;;
             *) exit 1 ;;
           esac
           actual="$(node -p 'process.arch')"
@@ -288,6 +304,19 @@ jobs:
           cp "$1" "artifacts/macos/SimpleOffice4Me-macos-$expected.dmg"
           printf 'Verified macOS %s DMG size: %s bytes\n' "$expected" "$(stat -f%z "$1")"
           (cd artifacts/macos && shasum -a 256 *.dmg > SHA256SUMS)
+      - name: Verify the Intel DMG and launch the installed Electron app
+        if: matrix.artifact == 'macos-x64'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$(mktemp -d "$RUNNER_TEMP/simpleoffice-dmg.XXXXXX")"
+          trap 'hdiutil detach "$mount" -quiet || true; rmdir "$mount" || true' EXIT
+          hdiutil attach artifacts/macos/SimpleOffice4Me-macos-x64.dmg -nobrowse -readonly -mountpoint "$mount" -quiet
+          bundle="$mount/SimpleOffice4Me.app"
+          lipo "$bundle/Contents/MacOS/SimpleOffice4Me" -verify_arch x86_64
+          lipo "$bundle/Contents/Resources/backend/simpleoffice-python" -verify_arch x86_64
+          node desktop/ci/smoke-macos.cjs "$bundle"
       - name: Upload Linux Debian package
         if: matrix.artifact == 'linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
