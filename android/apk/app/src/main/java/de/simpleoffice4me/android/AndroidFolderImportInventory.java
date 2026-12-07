@@ -40,7 +40,8 @@ final class AndroidFolderImportInventory extends AbstractList<AndroidFolderImpor
         try {
             opened = SQLiteDatabase.openOrCreateDatabase(databaseFile, null);
             opened.execSQL("CREATE TABLE files (sort_key TEXT PRIMARY KEY, relative_path TEXT NOT NULL, "
-                    + "content_uri TEXT NOT NULL, file_size INTEGER NOT NULL, source_identity TEXT NOT NULL)");
+                    + "content_uri TEXT NOT NULL, file_size INTEGER NOT NULL, source_identity TEXT NOT NULL, "
+                    + "source_modified_ms INTEGER)");
             opened.execSQL("CREATE TABLE directories (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                     + "tree_uri TEXT NOT NULL, document_id TEXT NOT NULL, relative_path TEXT NOT NULL, "
                     + "source_identity TEXT NOT NULL, tree_key TEXT NOT NULL, depth INTEGER NOT NULL)");
@@ -109,6 +110,7 @@ final class AndroidFolderImportInventory extends AbstractList<AndroidFolderImpor
         values.put("content_uri", entry.uri.toString());
         values.put("file_size", entry.size);
         values.put("source_identity", entry.sourceIdentity);
+        values.put("source_modified_ms", entry.sourceModifiedMs);
         try {
             database.insertOrThrow("files", null, values);
         } catch (SQLiteConstraintException error) {
@@ -122,12 +124,12 @@ final class AndroidFolderImportInventory extends AbstractList<AndroidFolderImpor
     List<Entry> readRange(String afterSortKey, int limit) {
         List<Entry> entries = new ArrayList<>(Math.max(0, Math.min(limit, entryCount)));
         try (Cursor cursor = database.rawQuery(
-                "SELECT sort_key, relative_path, content_uri, file_size, source_identity FROM files "
+                "SELECT sort_key, relative_path, content_uri, file_size, source_identity, source_modified_ms FROM files "
                         + "WHERE sort_key>? ORDER BY sort_key LIMIT ?",
                 new String[]{afterSortKey, Integer.toString(limit)})) {
             while (cursor.moveToNext()) {
                 Entry entry = new Entry(Uri.parse(cursor.getString(2)), cursor.getString(1),
-                        cursor.getLong(3), cursor.getString(4));
+                        cursor.getLong(3), cursor.getString(4), cursor.isNull(5) ? null : cursor.getLong(5));
                 entry.sortKey = cursor.getString(0);
                 entries.add(entry);
             }
@@ -139,12 +141,12 @@ final class AndroidFolderImportInventory extends AbstractList<AndroidFolderImpor
     public Entry get(int index) {
         if (index < 0 || index >= entryCount) throw new IndexOutOfBoundsException();
         try (Cursor cursor = database.rawQuery(
-                "SELECT sort_key, relative_path, content_uri, file_size, source_identity FROM files "
+                "SELECT sort_key, relative_path, content_uri, file_size, source_identity, source_modified_ms FROM files "
                         + "ORDER BY sort_key LIMIT 1 OFFSET ?",
                 new String[]{Integer.toString(index)})) {
             if (!cursor.moveToFirst()) throw new IndexOutOfBoundsException();
             Entry entry = new Entry(Uri.parse(cursor.getString(2)), cursor.getString(1),
-                    cursor.getLong(3), cursor.getString(4));
+                    cursor.getLong(3), cursor.getString(4), cursor.isNull(5) ? null : cursor.getLong(5));
             entry.sortKey = cursor.getString(0);
             return entry;
         }
@@ -226,13 +228,15 @@ final class AndroidFolderImportInventory extends AbstractList<AndroidFolderImpor
         final String relativePath;
         final long size;
         final String sourceIdentity;
+        final Long sourceModifiedMs;
         String sortKey;
 
-        Entry(Uri uri, String relativePath, long size, String sourceIdentity) {
+        Entry(Uri uri, String relativePath, long size, String sourceIdentity, Long sourceModifiedMs) {
             this.uri = uri;
             this.relativePath = relativePath;
             this.size = size;
             this.sourceIdentity = sourceIdentity;
+            this.sourceModifiedMs = sourceModifiedMs;
         }
 
         String fileName() {

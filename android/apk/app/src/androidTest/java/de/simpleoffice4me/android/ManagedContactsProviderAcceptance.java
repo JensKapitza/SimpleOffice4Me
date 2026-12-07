@@ -44,6 +44,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     private boolean sftpAcceptance;
     private boolean verifyAudio;
     private boolean verifyProtectedAudio;
+    private boolean verifySaf;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
@@ -55,6 +56,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         sftpAcceptance = "yes".equals(arguments.getString("sftp"));
         verifyAudio = "yes".equals(arguments.getString("audio_rtp"));
         verifyProtectedAudio = "yes".equals(arguments.getString("audio_protected"));
+        verifySaf = "yes".equals(arguments.getString("saf"));
         start();
     }
 
@@ -84,6 +86,10 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             result.putString("simpleoffice_calendar_import_provider", "pass");
             AndroidCalendarImportClientAcceptance.verify();
             result.putString("simpleoffice_calendar_import_protocol", "pass");
+            if (verifySaf) {
+                FolderImportSafAcceptance.verify(getTargetContext());
+                result.putString("simpleoffice_folder_saf_timestamps", "pass");
+            }
             if (verifyAudio) {
                 AndroidAudioRtpAcceptance.verify(getTargetContext());
                 result.putString("simpleoffice_audio_rtp_restart", "pass");

@@ -21,7 +21,8 @@ class ContactBirthdayReviewBrowserTests(PublicHttpTestCase):
             ("one", "Synthetischer Kontakt", "--04-05", "Quelle A"),
             ("two", "Synthetischer Zweitkontakt", "1988-04-06", "Quelle B"),
         ):
-            store.upsert({"display_name": name, "email": "same@example.test", "birthday": birthday},
+            store.upsert({"display_name": name, "email": f"{ident}@example.test", "birthday": birthday,
+                          "custom_vcard_000_email": "EMAIL;TYPE=WORK:shared-secondary@example.test"},
                          "owner", ident, {"provider": source})
         with self.client.session_transaction() as state:
             state["simpleoffice_language"] = "de"
