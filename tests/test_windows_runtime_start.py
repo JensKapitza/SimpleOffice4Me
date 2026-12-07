@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(sys.platform == "win32", "requires cmd.exe and a Windows venv")
 class WindowsRuntimeStartTests(unittest.TestCase):
-    def run_starter(self, reject_venv=False, check_system=False):
+    def run_starter(self, reject_venv=False, check_system=False, prepared=False, broken_dependencies=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shutil.copyfile(ROOT / "start.bat", root / "start.bat")
@@ -24,7 +24,17 @@ class WindowsRuntimeStartTests(unittest.TestCase):
                 "import os, sys\nfrom pathlib import Path\n"
                 "Path('checked-runtime').write_text(sys.prefix)\n"
                 "sys.exit(1 if os.environ.get('REJECT_TEST_VENV') == '1' else 0)\n")
-            (root / "pip.py").write_text("from pathlib import Path\nPath('pip-used').touch()\n")
+            (root / "pip.py").write_text(
+                "import os, sys\nfrom pathlib import Path\n"
+                "checking = sys.argv[1:] == ['check']\n"
+                "Path('pip-checked' if checking else 'pip-used').touch()\n"
+                "sys.exit(int(checking and os.environ.get('BROKEN_TEST_DEPS') == '1'))\n")
+            if prepared:
+                metadata = root / "simpleoffice4me-0.1.dist-info"
+                metadata.mkdir()
+                (metadata / "METADATA").write_text("Name: simpleoffice4me\nVersion: 0.1\n")
+                for name in ("paramiko", "invoke"):
+                    (root / f"{name}.py").touch()
             tools = root / "tools"
             tools.mkdir()
             (tools / "__init__.py").touch()
@@ -32,15 +42,28 @@ class WindowsRuntimeStartTests(unittest.TestCase):
                 (tools / filename).write_text("pass\n")
             result = subprocess.run(["cmd.exe", "/d", "/c", "start.bat", *(["--check-system"] if check_system else [])], cwd=root,
                                     env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
-                                         "PYTHONPATH": str(root), "REJECT_TEST_VENV": str(int(reject_venv))},
+                                         "PYTHONPATH": str(root), "REJECT_TEST_VENV": str(int(reject_venv)),
+                                         "BROKEN_TEST_DEPS": str(int(broken_dependencies)),
+                                         "SIMPLEOFFICE_OCR_INSTALL": "0", "SIMPLEOFFICE_PIPER_INSTALL": "0"},
                                     capture_output=True, text=True, timeout=30)
             self.assertFalse((root / "launcher-used").exists(), result.stdout + result.stderr)
             self.assertEqual(root / ".venv", Path((root / "checked-runtime").read_text()))
-            self.assertEqual(not reject_venv and not check_system, (root / "pip-used").exists())
+            expect_check = prepared and not reject_venv and not check_system
+            self.assertEqual(expect_check, (root / "pip-checked").exists())
+            expect_install = not reject_venv and not check_system and (not prepared or broken_dependencies)
+            self.assertEqual(expect_install, (root / "pip-used").exists())
             return result
 
     def test_valid_existing_venv_precedes_newest_launcher_runtime(self):
         result = self.run_starter()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_prepared_venv_skips_pip_install(self):
+        result = self.run_starter(prepared=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_prepared_venv_with_broken_dependencies_uses_repair(self):
+        result = self.run_starter(prepared=True, broken_dependencies=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_invalid_existing_venv_stops_before_installation(self):

@@ -46,10 +46,18 @@ if errorlevel 1 goto :python_error
 if errorlevel 1 goto :python_error
 
 call ".venv\Scripts\activate.bat"
-rem Keep the project-owned venv complete on every start. This upgrades an
-rem existing base-only installation and installs Paramiko for SFTP support.
+rem An already prepared project venv does not need to contact a package index.
+rem A missing dependency or SFTP module still takes the existing repair path.
+python -c "from importlib.metadata import version; version('simpleoffice4me'); import paramiko, invoke" >nul 2>nul
+if errorlevel 1 goto :install_project
+python -m pip check >nul 2>nul
+if not errorlevel 1 goto :project_ready
+
+:install_project
 python -m pip install --disable-pip-version-check --editable "%ROOT%[sftp]"
 if errorlevel 1 goto :install_error
+
+:project_ready
 if not "%SIMPLEOFFICE_OCR_INSTALL%"=="0" (
   python -c "import rapidocr, onnxruntime" >nul 2>nul
   if errorlevel 1 (
