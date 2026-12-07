@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 
 from tools import smoke_federation_loopback as fixture
+from tools.workflow_smoke_timing import wait_for_initial_claim
 
 
 def _cli(root, tls, arguments):
@@ -321,10 +322,13 @@ def main():
         # A second click collides with the existing target; no new action may run.
         src.submit(form, {"destination_folder": "synthetic-copies", "_csrf_token":
                           detail.select_one('meta[name="csrf-token"]')["content"]})
-        assert len(src.page("/automation-v3").select('[data-delivery-state="peer_queued"]')) == 1
-        _work(root / a, tls)
-        _work(root / a, tls)
-        assert len(src.page("/automation-v3").select('[data-delivery-state="delivered"]')) == 4
+        queued, = src.page("/automation-v3").select('[data-delivery-state="peer_queued"]')
+        wait_for_initial_claim(queued)
+        for _ in range(2):
+            _work(root / a, tls)
+            receipts = src.page("/automation-v3").select("[data-delivery-state]")
+            states = [row["data-delivery-state"] for row in receipts]
+            assert states.count("delivered") == 4, f"Expected four delivered copy notices; states={states}"
         body = dst.request("/automation-v3/copy-notices")
         manual_inbox = json.loads(body)["notices"]
         assert len(manual_inbox) == 4
