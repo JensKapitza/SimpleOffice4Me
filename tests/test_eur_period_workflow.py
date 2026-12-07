@@ -253,6 +253,56 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
                 self.assertIn(f"{receipt_id};2026-04-01;80.00;", links)
                 self.assertIn(f"{receipt_id};2026-04-02;39.00;", links)
 
+    def test_booking_period_filters_allocations_not_manual_payment_date(self):
+        original = b"<Invoice>synthetic receipt archive fixture</Invoice>"
+        self.upload(original, day="2026-03-30", name="invoice.xml")
+        self.upload(b"no bank match", day="2026-03-31", paid="2026-04-04")
+        self.upload(b"other account document", client=self.other)
+        owner_receipts = self.receipts.list("owner")
+        receipt_id = next(item["receipt_id"] for item in owner_receipts if item["receipt_date"] == "2026-03-30")
+        untouched_id = next(item["receipt_id"] for item in owner_receipts if item["receipt_date"] == "2026-03-31")
+        finance = FinanceStore(self.root)
+        account = finance.create_account({"name": "Synthetic account"}, "owner")
+        transactions = []
+        for day, cents in (("2026-03-31", 8000), ("2026-04-02", 3900)):
+            txn, _ = finance.import_bank_transaction({
+                "account_id": account["account_id"], "booking_date": day,
+                "amount_cents": -cents, "counterparty_name": "Synthetic Office Supplies",
+            }, "owner")
+            finance.confirm_transaction_match(txn["transaction_id"], "eur_receipt", receipt_id, "owner",
+                                              allocated_cents=cents)
+            transactions.append(txn)
+        for quarter, wanted, excluded, cents in ((1, "2026-03-31", "2026-04-02", "80.00"),
+                                                 (2, "2026-04-02", "2026-03-31", "39.00")):
+            query = f"year=2026&quarter={quarter}&basis=booking"
+            with self.subTest(quarter=quarter):
+                page = self.client.get(f"{RECEIPTS}?{query}")
+                self.assertEqual(200, page.status_code)
+                self.assertIn(b"Bankbuchungsdatum", page.data)
+                self.assertIn(wanted.encode(), page.data)
+                self.assertNotIn(excluded.encode(), page.data)
+                self.assertNotIn(untouched_id.encode(), page.data)
+                self.assertNotIn(b'data-bank-match-state=', page.data)
+                with self.client.get(f"{RECEIPTS}/export.zip?{query}") as response:
+                    self.assertEqual(200, response.status_code)
+                    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                        originals = [name for name in archive.namelist() if name.startswith("Belege/")]
+                        self.assertEqual([original], [archive.read(name) for name in originals])
+                        csv = archive.read("Kontoabgleich.csv").decode("utf-8-sig")
+                        self.assertEqual(2, len(csv.splitlines()))
+                        self.assertIn(f"{receipt_id};{wanted};{cents};", csv)
+                        self.assertNotIn(excluded, csv)
+                with self.client.get(f"{RECEIPTS}/export.csv?{query}") as matching_csv:
+                    self.assertEqual(200, matching_csv.status_code)
+                    self.assertEqual(csv, matching_csv.data.decode("utf-8-sig"))
+                other_page = self.other.get(f"{RECEIPTS}?{query}")
+                self.assertEqual(200, other_page.status_code)
+                self.assertNotIn(receipt_id.encode(), other_page.data)
+                self.assertNotIn(wanted.encode(), other_page.data)
+        self.assertEqual("", self.receipts.get(receipt_id, "owner")["payment_date"])
+        for txn in transactions:
+            self.assertEqual(txn, finance.bank_transaction(txn["transaction_id"], "owner"))
+
     def test_two_parallel_transactions_cannot_both_consume_the_same_receipt_amount(self):
         self.upload(b"same source", gross="100")
         receipt_id = self.receipts.list("owner")[0]["receipt_id"]

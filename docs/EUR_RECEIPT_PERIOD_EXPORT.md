@@ -18,6 +18,12 @@
    auswählen. Die Auswahl nach Belegdatum oder nach erfasstem Zahlungsdatum
    wirkt gleichermaßen auf Liste, CSV, ZIP und Stapeldruck. Bei Zahlungsdatum
    werden Belege ohne erfasstes Datum nicht einbezogen.
+   **Bankbuchungsdatum (bestätigt)** filtert dagegen einzelne eigene,
+   bestätigte Zuordnungen nach Buchungsdatum, auch bei leerem Zahlungsdatum.
+   Verteilen sich Zahlungen auf zwei Quartale, enthält jedes Paket nur seine
+   Teilbeträge in `Kontoabgleich.csv`, aber jeweils das unveränderte Original
+   genau einmal. „Kontoabgleich CSV“ enthält dieselben gefilterten Zuordnungen
+   wie die CSV im ZIP. Die Beträge der Belegliste sind keine Periodensummen.
 4. **Steuerberater-ZIP:** Das Paket enthält die Belegliste (CSV), die
    unveränderten Originale sowie eine gesonderte CSV mit bestätigten
    Zuordnungen zu eigenen Kontoumsätzen. Der Download bricht ab, wenn auch nur

@@ -59,7 +59,7 @@ class ReceiptPeriod:
                 or month is not None and not 1 <= month <= 12
                 or quarter is not None and not 1 <= quarter <= 4
                 or month is not None and quarter is not None
-                or basis not in ("receipt", "payment")):
+                or basis not in ("receipt", "payment", "booking")):
             raise ValueError("invalid receipt period")
         return cls(year, month, quarter, basis)
 
@@ -72,6 +72,8 @@ class ReceiptPeriod:
             value += f"-Q{self.quarter}"
         if self.basis == "payment":
             value += "-Zahlungsdatum"
+        if self.basis == "booking":
+            value += "-Bankbuchungsdatum"
         return value
 
     def query(self) -> dict[str, int | str]:
@@ -84,11 +86,17 @@ class ReceiptPeriod:
             query["basis"] = self.basis
         return query
 
-    def select(self, rows: list[dict]) -> list[dict]:
+    def date_range(self) -> tuple[str, str]:
         first = self.month or ((self.quarter - 1) * 3 + 1 if self.quarter else 1)
         last = self.month or (self.quarter * 3 if self.quarter else 12)
         start = date(self.year, first, 1).isoformat()
         end = date(self.year, last, monthrange(self.year, last)[1]).isoformat()
+        return start, end
+
+    def select(self, rows: list[dict]) -> list[dict]:
+        if self.basis == "booking":
+            raise ValueError("confirmed allocations are required for booking-date selection")
+        start, end = self.date_range()
         key = "receipt_date" if self.basis == "receipt" else "payment_date"
         return sorted(
             (row for row in rows if start <= row.get(key, "") <= end),
@@ -130,7 +138,7 @@ def write_receipt_original(storage, row: dict, target: BinaryIO, limit: int) -> 
     return sink.size
 
 
-def _matches_csv(rows: list[dict]) -> bytes:
+def receipt_matches_csv(rows: list[dict]) -> bytes:
     output = io.StringIO(newline="")
     writer = csv.writer(output, delimiter=";")
     writer.writerow(["Beleg-ID", "Buchungsdatum", "Zuordnung EUR", "Bankumsatz-ID"])
@@ -148,13 +156,17 @@ def write_archive(root: Path, actor: str, rows: list[dict], matches: list[dict],
     storage, remaining = storage_for(root, actor), MAX_ORIGINALS_BYTES
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED) as archive:
         archive.writestr(f"EÜR-Belege-{period.label}.csv", EurReceiptStore.csv_bytes(rows))
-        archive.writestr("Kontoabgleich.csv", _matches_csv(matches))
+        archive.writestr("Kontoabgleich.csv", receipt_matches_csv(matches))
         archive.writestr("Hinweise.txt", (
             "Unveränderte Originaldateien mit SHA-256 im Belegverzeichnis.\n"
             "Kontoabgleich.csv enthält nur bestätigte Zuordnungen zu eigenen Kontoumsätzen.\n"
             "Die Zuordnung ersetzt keine Buchung und ändert kein Zahlungsdatum.\n"
-            "Die Auswahl beruht auf dem " + ("erfassten Zahlungsdatum.\n" if period.basis == "payment"
-                                            else "Belegdatum.\n")
+            + {
+                "receipt": "Die Auswahl beruht auf dem Belegdatum.\n",
+                "payment": "Die Auswahl beruht auf dem erfassten Zahlungsdatum.\n",
+                "booking": "Die Auswahl beruht auf dem Bankbuchungsdatum je bestätigter Zuordnung.\n"
+                           "Nur Zuordnungen dieses Zeitraums sind enthalten. Belegbeträge sind keine Periodensummen.\n",
+            }[period.basis]
         ).encode("utf-8"))
         for index, row in enumerate(rows):
             filename = safe_filename(row["document_name"], fallback="Beleg")

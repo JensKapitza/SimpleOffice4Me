@@ -5,7 +5,7 @@
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
     <div><h1 class="h2 mb-1">{{ 'EÜR receipts' if g.language == 'en' else 'EÜR-Belege' }} {{ period.label }}</h1><p class="text-secondary mb-0">{{ 'Capture and check income and expenses simply, and export them for the tax advisor.' if g.language == 'en' else 'Einnahmen und Ausgaben einfach erfassen, prüfen und für den Steuerberater exportieren.' }}</p></div>
     <div class="d-flex flex-wrap gap-2">
-      <a class="btn btn-outline-secondary" href="{{ url_for('eur.export_csv', **period_query) }}">CSV</a>
+      <a class="btn btn-outline-secondary" href="{{ url_for('eur.export_csv', **period_query) }}">{{ ('Bank matches CSV' if g.language == 'en' else 'Kontoabgleich CSV') if period.basis == 'booking' else 'CSV' }}</a>
       <a class="btn btn-primary" href="{{ url_for('eur.export_zip', **period_query) }}">{{ 'Tax-advisor ZIP' if g.language == 'en' else 'Steuerberater-ZIP' }}</a>
       <a class="btn btn-outline-primary" href="{{ url_for('eur.print_pdf', **period_query) }}">{{ 'Batch print PDF' if g.language == 'en' else 'Stapel-PDF zum Drucken' }}</a>
       <a class="btn btn-outline-secondary" href="{{ url_for('contact_audit.euer.finance.index') }}">{{ 'Match bank transactions' if g.language == 'en' else 'Bankumsätze abgleichen' }}</a>
@@ -33,6 +33,7 @@
         <select id="eur-basis" class="form-select" name="basis">
           <option value="receipt" {% if period.basis == 'receipt' %}selected{% endif %}>{{ 'Receipt date' if g.language == 'en' else 'Belegdatum' }}</option>
           <option value="payment" {% if period.basis == 'payment' %}selected{% endif %}>{{ 'Payment date' if g.language == 'en' else 'Zahlungsdatum' }}</option>
+          <option value="booking" {% if period.basis == 'booking' %}selected{% endif %}>{{ 'Confirmed bank booking date' if g.language == 'en' else 'Bankbuchungsdatum (bestätigt)' }}</option>
         </select>
       </div>
       <div class="col-auto"><button type="submit" class="btn btn-outline-primary">{{ 'Show' if g.language == 'en' else 'Anzeigen' }}</button></div>
@@ -40,12 +41,16 @@
     <p class="form-text mb-0">{{ 'Payment-date packages exclude receipts without a recorded payment date. The ZIP keeps the original files unchanged.' if g.language == 'en' else 'Beim Zahlungsdatum fehlen Belege ohne erfasstes Zahlungsdatum. Das ZIP enthält unveränderte Originaldateien.' }}</p>
   </form>
 
+  {% if period.basis == 'booking' %}
+  <p class="alert alert-info" role="status">{{ 'Only confirmed assignments in this period are shown. Original receipt amounts are not period totals. Recorded payment dates stay unchanged.' if g.language == 'en' else 'Nur bestätigte Zuordnungen aus diesem Zeitraum werden angezeigt. Belegbeträge sind keine Periodensummen. Das erfasste Zahlungsdatum bleibt unverändert.' }}</p>
+  {% else %}
   <div class="row g-3 mb-4">
     <div class="col-6 col-lg"><div class="card card-body h-100"><span class="small text-secondary">{{ 'Income' if g.language == 'en' else 'Einnahmen' }}</span><strong class="fs-4 text-success">{{ summary.income }} EUR</strong></div></div>
     <div class="col-6 col-lg"><div class="card card-body h-100"><span class="small text-secondary">{{ 'Expenses' if g.language == 'en' else 'Ausgaben' }}</span><strong class="fs-4 text-danger">{{ summary.expense }} EUR</strong></div></div>
     <div class="col-6 col-lg"><div class="card card-body h-100"><span class="small text-secondary">{{ 'Surplus' if g.language == 'en' else 'Überschuss' }}</span><strong class="fs-4">{{ summary.surplus }} EUR</strong></div></div>
     <div class="col-6 col-lg"><div class="card card-body h-100"><span class="small text-secondary">{{ 'Incomplete' if g.language == 'en' else 'Unvollständig' }}</span><strong class="fs-4 {% if summary.incomplete %}text-warning{% endif %}">{{ summary.incomplete }}</strong></div></div>
   </div>
+  {% endif %}
   {% if review_hints %}
   <div class="alert alert-info" role="status" aria-live="polite">
     <strong>{{ 'Review needed' if g.language == 'en' else 'Prüfbedarf' }} ({{ 'proposal only, nothing changed' if g.language == 'en' else 'nur Vorschlag, nichts geändert' }}):</strong>

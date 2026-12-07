@@ -17,6 +17,7 @@ from .document_store import CONTROL_DIR
 from .eur_period_exports import (
     MAX_ORIGINALS_BYTES,
     ReceiptPeriod,
+    receipt_matches_csv,
     write_archive,
     write_print_pdf,
     write_receipt_original,
@@ -52,16 +53,32 @@ def _period() -> ReceiptPeriod:
         abort(400, description="Ungültiger Zeitraum. Bitte ein Jahr und entweder einen Monat oder ein Quartal wählen.")
 
 
-def _rows(store: EurReceiptStore, period: ReceiptPeriod) -> list[dict]:
-    return period.select(store.list(_actor(), is_admin=_is_admin()))
-
-
 def _receipt_matches(root: Path, rows: list[dict]) -> list[dict]:
     actor = _actor()
     if not (root / CONTROL_DIR / "finance.sqlite3").is_file():
         return []
     ids = {row["receipt_id"] for row in rows if row["owner"] == actor}
     return [match for match in FinanceStore(root).eur_receipt_matches(actor) if match["source_id"] in ids]
+
+
+def _period_selection(store: EurReceiptStore, period: ReceiptPeriod, *,
+                      include_matches: bool = True) -> tuple[list[dict], list[dict]]:
+    rows = store.list(_actor(), is_admin=_is_admin())
+    if period.basis != "booking":
+        rows = period.select(rows)
+        return rows, _receipt_matches(store.root, rows) if include_matches else []
+    start, end = period.date_range()
+    matches = [
+        match for match in _receipt_matches(store.root, rows)
+        if start <= match["booking_date"] <= end
+    ]
+    first_booking = {}
+    for match in matches:
+        receipt_id = match["source_id"]
+        booked = match["booking_date"]
+        first_booking[receipt_id] = min(booked, first_booking.get(receipt_id, booked))
+    selected = (row for row in rows if row["receipt_id"] in first_booking)
+    return sorted(selected, key=lambda row: (first_booking[row["receipt_id"]], row["receipt_id"])), matches
 
 
 def _bank_match_summary(rows: list[dict], matches: dict[str, list[dict]], actor: str) -> dict[str, dict]:
@@ -96,14 +113,16 @@ def receipts():
 
     root, period = _root(), _period()
     store = EurReceiptStore(root)
-    rows = _rows(store, period)
+    rows, selected_matches = _period_selection(store, period)
     matches: dict[str, list[dict]] = {}
-    for match in _receipt_matches(root, rows):
+    for match in selected_matches:
         matches.setdefault(match["source_id"], []).append(match)
     return _private(make_response(render_template(
         "documents/eur_receipts.html", rows=rows, summary=store.summary(rows), year=period.year,
         today=date.today().isoformat(), period=period, period_query=period.query(),
-        bank_matches=matches, bank_match_summary=_bank_match_summary(rows, matches, _actor()),
+        bank_matches=matches, bank_match_summary=(
+            {} if period.basis == "booking" else _bank_match_summary(rows, matches, _actor())
+        ),
         review_hints=suggest_receipt_reviews(rows),
     )))
 
@@ -160,8 +179,15 @@ def update_receipt(receipt_id: str):
 @login_required
 def export_csv():
     period, store = _period(), EurReceiptStore(_root())
-    return _private(send_file(io.BytesIO(store.csv_bytes(_rows(store, period))), as_attachment=True,
-                              download_name=f"EÜR-Belege-{period.label}.csv", mimetype="text/csv; charset=utf-8"))
+    rows, matches = _period_selection(store, period, include_matches=False)
+    if period.basis == "booking":
+        data = receipt_matches_csv(matches)
+        name = f"Kontoabgleich-{period.label}.csv"
+    else:
+        data = store.csv_bytes(rows)
+        name = f"EÜR-Belege-{period.label}.csv"
+    return _private(send_file(io.BytesIO(data), as_attachment=True,
+                              download_name=name, mimetype="text/csv; charset=utf-8"))
 
 
 def _send_export(target, name, mimetype, *, attachment=True):
@@ -179,11 +205,11 @@ def _send_export(target, name, mimetype, *, attachment=True):
 def export_zip():
     root, period = _root(), _period()
     store = EurReceiptStore(root)
-    rows = _rows(store, period)
+    rows, matches = _period_selection(store, period)
     target = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b")
     sent = False
     try:
-        write_archive(root, _actor(), rows, _receipt_matches(root, rows), period, target)
+        write_archive(root, _actor(), rows, matches, period, target)
         store.documents.history.record("eur_export_created", _actor(), "eur-export", period.label, {
             **period.query(), "receipt_count": len(rows), "format": "zip",
         })
@@ -206,7 +232,8 @@ def print_pdf():
     target = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b")
     sent = False
     try:
-        write_print_pdf(root, _actor(), _rows(EurReceiptStore(root), period), target)
+        rows, _ = _period_selection(EurReceiptStore(root), period, include_matches=False)
+        write_print_pdf(root, _actor(), rows, target)
         response = _send_export(target, f"EÜR-Stapeldruck-{period.label}.pdf", "application/pdf", attachment=False)
         sent = True
         return response
