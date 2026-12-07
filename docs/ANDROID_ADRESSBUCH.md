@@ -2,8 +2,9 @@
 
 Im **nahtlos eingebauten** Einstieg **Gerätequellen → Mit Android abgleichen**
 verwaltet die APK ihre eigenen Kontakte und Kalender. Keine zweite App, kein
-separates App-Passwort. In diesem ersten Stand ist der Abgleich ausdrücklich
-eine Aktion im Vordergrund und läuft ausschließlich von SimpleOffice zu Android.
+separates App-Passwort. Dieser Sammelabgleich ist ausdrücklich eine Aktion
+im Vordergrund und läuft von SimpleOffice zu Android. Der getrennte bestätigte
+Folgeabgleich verknüpfter Einträge wird weiter unten beschrieben.
 
 1. In der APK in SimpleOffice anmelden. **Kontakte abgleichen** auswählen oder
    die gewünschten Kalender ankreuzen und **Ausgewählte Kalender abgleichen**
@@ -76,7 +77,8 @@ unterstützte Änderungen in beide Richtungen; anschließend nur eine Richtung
 ausdrücklich bestätigen. Es gibt keinen automatischen Hintergrundabgleich und
 keine Lösch-Synchronisation. Bei Kontakten kann der Rückweg einen vorhandenen
 Geburtstag korrigieren oder neue Nummern beziehungsweise E-Mail-Adressen
-ergänzen; er gilt nicht für fremde Android-Konten. Im Kalender betrifft der
+ergänzen; der Rückweg gilt nur für verknüpfte lokale Gerätekontakte ohne
+Android-Konto, nicht für Kontakte fremder Konten. Im Kalender betrifft der
 Folgeabgleich unterstützte Einzeltermine, nicht Serien; bei CalDAV-Änderungen
 ist er auf den Titel beschränkt. Die Geräteabnahme ist erst
 erfolgreich, wenn die normalen Kontakt- und Kalender-Apps die Daten anzeigen,
