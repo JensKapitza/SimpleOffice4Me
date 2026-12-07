@@ -113,11 +113,14 @@ def _cii(root):
     )
 
 
-def _invoice_fields(source):
+def _invoice_root(source):
     try:
-        root = parse(source, forbid_dtd=True, forbid_entities=True, forbid_external=True).getroot()
+        return parse(source, forbid_dtd=True, forbid_entities=True, forbid_external=True).getroot()
     except (ParseError, DefusedXmlException, LookupError) as exc:
         raise ValueError("invoice XML is not readable") from exc
+
+
+def _invoice_fields(root):
     if root.tag == f"{{{UBL}Invoice-2}}Invoice":
         fields = _ubl(root, credit=False)
     elif root.tag == f"{{{UBL}CreditNote-2}}CreditNote":
@@ -131,15 +134,35 @@ def _invoice_fields(source):
 
 def invoice_identity(source) -> tuple[str, str, str, str, str, str]:
     """Identity from bounded XRechnung input, not a financial validation."""
-    reference, issue, _, seller, buyer, currency, totals, _ = _invoice_fields(source)
+    reference, issue, _, seller, buyer, currency, totals, _ = _invoice_fields(_invoice_root(source))
     return reference, issue, seller, buyer, currency, totals[1]
+
+
+def invoice_tax_totals(source) -> tuple[tuple[str, str, str, str, str, str], str, str]:
+    """Read declared document-currency net and VAT without estimating a rate."""
+    root = _invoice_root(source)
+    reference, issue, _, seller, buyer, currency, totals, _ = _invoice_fields(root)
+    if root.tag == f"{{{NS['rsm']}}}CrossIndustryInvoice":
+        path = ("rsm:SupplyChainTradeTransaction/ram:ApplicableHeaderTradeSettlement/"
+                "ram:SpecifiedTradeSettlementHeaderMonetarySummation/ram:TaxTotalAmount")
+    else:
+        path = "cac:TaxTotal/cbc:TaxAmount"
+        for key in ("TaxExclusiveAmount", "TaxInclusiveAmount"):
+            element = root.find(f"cac:LegalMonetaryTotal/cbc:{key}", NS)
+            if element is None or element.get("currencyID") != currency:
+                raise ValueError("unmatched invoice total currency")
+    nodes = [node for node in root.findall(path, NS) if node.get("currencyID") == currency]
+    tax = (nodes[0].text or "").strip() if len(nodes) == 1 and not len(nodes[0]) else ""
+    if any(not re.fullmatch(r"[0-9]{1,14}(?:\.[0-9]{1,2})?", amount) for amount in (totals[0], totals[1], tax)):
+        raise ValueError("missing, ambiguous or non-cent totals in invoice currency")
+    return (reference, issue, seller, buyer, currency, totals[1]), totals[0], tax
 
 
 def _invoice_rows(path: Path):
     with path.open("rb") as source:
         if path.stat().st_size > MAX_XML_BYTES:
             raise ValueError("invoice exceeds XML print limit")
-        fields = _invoice_fields(source)
+        fields = _invoice_fields(_invoice_root(source))
     reference, issue, title, seller, buyer, currency, totals, positions = fields
     if not re.fullmatch(r"[A-Z]{3}", currency):
         raise ValueError("invalid invoice currency")

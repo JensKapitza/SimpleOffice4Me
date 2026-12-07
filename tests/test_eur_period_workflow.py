@@ -46,13 +46,14 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         self.other_csrf = self._csrf_headers(self.other)
 
     def upload(self, payload, day="2026-03-31", paid="", *, client=None, name="invoice.pdf", gross="119",
-               party="Synthetic Office Supplies", number="TEST-42"):
+               party="Synthetic Office Supplies", number="TEST-42", tax_source="manual"):
         client = client or self.client
         response = client.post(RECEIPTS, data={
             "year": "2026", "direction": "expense", "receipt_date": day,
             "payment_date": paid, "party": party, "receipt_number": number,
             "gross": gross, "category": "Supplies", "business_purpose": "Paper",
-            "payment_method": "bank", "vat_rate": "19", "receipt_file": (io.BytesIO(payload), name),
+            "payment_method": "bank", "vat_rate": "19", "tax_source": tax_source,
+            "receipt_file": (io.BytesIO(payload), name),
         }, headers=self.csrf if client is self.client else self.other_csrf)
         self.assertEqual(302, response.status_code)
         return response
@@ -447,6 +448,56 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         self.assertNotEqual(xml, different)
         self.assertIn("weichen ab", self._attach(before, different, "wrong.xml").get_data(as_text=True))
         self.assertEqual([before], self.receipts.list("owner"))
+        self.assertEqual(1, len(DocumentStore(self.root).list_documents()))
+
+    def _ubl_mixed_fixture(self):
+        file = Path(__file__).parent / "fixtures" / "xrechnung" / "ubl001-valid.xml"
+        return file.read_bytes().replace(
+            b"@xrechnung.spec.id@", b"urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
+        )
+
+    def test_adopt_declared_mixed_rate_tax_without_changing_original_or_estimated_rate(self):
+        xml = self._ubl_mixed_fixture()
+        self.upload(xml, "2015-01-09", name="mixed.xml", gross="250.33",
+                    party="De Koksmaat", number="12115118", tax_source="xrechnung")
+        row = self.receipts.list("owner")[0]
+        self.assertEqual(("229.60", "20.73", "", "xrechnung"),
+                         tuple(row.get(key) for key in ("net", "tax", "vat_rate", "tax_source")))
+        self.assertEqual("20.73", self.receipts.summary([row])["tax_expense"])
+        with self.client.get(f"{RECEIPTS}/export.zip?year=2015&month=1") as exported:
+            with zipfile.ZipFile(io.BytesIO(exported.data)) as archive:
+                csv_text = archive.read("EÜR-Belege-2015-01.csv").decode("utf-8-sig")
+                self.assertIn(";250.33;229.60;20.73;;bank;", csv_text)
+                self.assertIn(";XRechnung", csv_text)
+                self.assertEqual(xml, archive.read(next(name for name in archive.namelist() if name.startswith("Belege/"))))
+        url = f"{RECEIPTS}/{row['receipt_id']}/update"
+        data = {"year": "2015", "direction": "expense", "receipt_date": row["receipt_date"],
+                "party": row["party"], "receipt_number": row["receipt_number"], "gross": row["gross"],
+                "payment_method": "bank", "note": "nützliche Ergänzung", "category": "Supplies"}
+        self.client.post(url, data={**data, "vat_rate": "19"}, headers=self.csrf)
+        self.assertEqual(row, self.receipts.get(row["receipt_id"], "owner"))
+        self.client.post(url, data=data, headers=self.csrf)
+        edited = self.receipts.get(row["receipt_id"], "owner")
+        self.assertEqual("nützliche Ergänzung", edited["note"])
+        self.assertEqual(("229.60", "20.73"), (edited["net"], edited["tax"]))
+
+    def test_adopt_cii_tax_and_reject_bad_declared_totals_before_archive(self):
+        _, xml = self._pair_fixture()
+        self.upload(xml, "2016-04-04", name="single.xml", gross="336.90",
+                    party="[Seller name]", number="123456XX", tax_source="xrechnung")
+        row = self.receipts.list("owner")[0]
+        self.assertEqual(("314.86", "22.04"), (row["net"], row["tax"]))
+        ubl = self._ubl_mixed_fixture()
+        broken = ubl.replace(b'>20.73</cbc:TaxAmount>', b'>20.74</cbc:TaxAmount>', 1)
+        self.assertNotEqual(broken, ubl)
+        wrong_currency = ubl.replace(b'<cbc:TaxExclusiveAmount currencyID="EUR">',
+                                     b'<cbc:TaxExclusiveAmount currencyID="USD">', 1)
+        self.assertNotEqual(wrong_currency, ubl)
+        for data, gross in ((broken, "250.33"), (wrong_currency, "250.33"),
+                            (ubl, "251"), (b"%PDF-not-xml", "250.33")):
+            self.upload(data, "2015-01-09", name="invalid.xml", gross=gross,
+                        party="De Koksmaat", number="12115118", tax_source="xrechnung")
+        self.assertEqual([row], self.receipts.list("owner"))
         self.assertEqual(1, len(DocumentStore(self.root).list_documents()))
 
     def test_booking_period_filters_allocations_not_manual_payment_date(self):

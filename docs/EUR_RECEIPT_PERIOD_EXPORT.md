@@ -41,6 +41,16 @@
    nicht. Feldzuordnung: [KoSIT XRechnung-Visualisierung](https://github.com/itplr-kosit/xrechnung-visualization).
 
 
+**Umsatzsteuer aus XRechnung:** Beim ersten Upload einer XRechnung im
+Standardprofil (UBL oder CII) kann **Netto und Umsatzsteuer aus der XRechnung
+übernehmen** gewählt werden. Nummer, Datum, Geschäftspartner, Währung (EUR)
+und Bruttobetrag müssen passen. SimpleOffice übernimmt die ausgewiesenen
+Netto- und Steuerbeträge, ohne aus dem Brutto einen Steuersatz zu schätzen.
+Im CSV bleibt bei XML-Übernahme der einzelne Steuersatz leer, und die Spalte
+**USt.-Quelle** nennt XRechnung. Die vollständige Aufschlüsselung bleibt im
+XML-Original. Ein nachträglich zugeordnetes XML ändert keine schon erfassten
+Beträge. Dies ist eine Übernahme von Angaben, keine steuerliche Prüfung.
+
 **Erneuter Upload:** Identische Originalbytes zum selben Benutzer öffnen den
 bereits erfassten Beleg. Umbenennen, ein anderes Datum oder abweichende
 Beträge beim Versuch ersetzen keine vorhandenen Angaben oder Zuordnungen.

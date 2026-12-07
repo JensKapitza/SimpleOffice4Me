@@ -157,6 +157,8 @@ def create_receipt():
                 return redirect(url_for("eur.receipts", year=existing_date.year, month=existing_date.month))
         else:
             flash("Beleg gespeichert." if receipt["complete"] else "Beleg gespeichert; die Prüfung zeigt noch fehlende Angaben.")
+    except ReceiptOriginalError as exc:
+        flash(str(exc))
     except (OSError, RuntimeError, ValueError) as exc:
         current_app.logger.warning("Receipt import failed (%s)", type(exc).__name__)
         flash("Beleg konnte nicht gespeichert werden.")
