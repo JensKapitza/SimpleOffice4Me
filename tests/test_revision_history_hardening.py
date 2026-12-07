@@ -300,6 +300,33 @@ class RevisionHistoryHardeningTest(unittest.TestCase):
             self.assertTrue(history.verify_event_chain()["valid"])
 
     @unittest.skipUnless(shutil.which("git"), "real Git required for audit mirror regression")
+    def test_git_mirror_recovers_interrupted_write_while_git_unavailable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            history = RevisionHistory(Path(temp))
+            history.record("document_updated", "fixture", "documents", "old", {"position": 1})
+            tip = history._git("rev-parse", "HEAD:event-chain.json").strip()
+
+            def fail_before_event(path, value):
+                if path.parent.name == "events":
+                    raise OSError("synthetic event write interruption")
+                _write_json(path, value)
+
+            with patch("app.revision_history.shutil.which", return_value=None), patch(
+                "app.revision_history._write_json", side_effect=fail_before_event,
+            ):
+                with self.assertRaises(OSError):
+                    history.record("document_updated", "fixture", "documents", "old", {"position": 2})
+
+            self.assertEqual(tip, history._git("rev-parse", "HEAD:event-chain.json").strip())
+            with patch.object(history, "_git", wraps=history._git) as commands:
+                history.record("document_updated", "fixture", "documents", "new", {"position": 3})
+            commands.assert_any_call("add", "--", "snapshots", "events", "event-chain.json")
+            mirrored = json.loads(history._git("show", "HEAD:snapshots/documents/old.json"))
+            self.assertEqual(2, mirrored["position"])
+            self.assertFalse((history.root / ".git-mirror-pending").exists())
+            self.assertTrue(history.verify_event_chain()["valid"])
+
+    @unittest.skipUnless(shutil.which("git"), "real Git required for audit mirror regression")
     def test_git_mirror_reconciles_if_git_index_disappears(self):
         with tempfile.TemporaryDirectory() as temp:
             history = RevisionHistory(Path(temp))

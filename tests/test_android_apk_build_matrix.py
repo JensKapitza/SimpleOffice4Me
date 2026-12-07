@@ -256,6 +256,9 @@ case "$*" in
     if [[ "${TEST_AUDIO_PROTECTED:-missing}" != missing && "$*" == *" -e audio_protected yes "* ]]; then
       printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_audio_protected_policy_pcm=$TEST_AUDIO_PROTECTED"
     fi
+    if [[ "${TEST_SAF:-missing}" != missing && "$*" == *" -e saf yes "* ]]; then
+      printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_folder_saf_timestamps=$TEST_SAF"
+    fi
     printf '%s\n' "INSTRUMENTATION_CODE: $TEST_CODE" ;;
   'logcat -d -t 300 '*) printf '%s\n' 'CalendarProvider2: SQLiteConstraintException: private fixture value' ;;
   'shell am instrument'*) printf 'SIMPLEOFFICE_CONTACTS_PROVIDER_PASS\n' ;;
@@ -279,6 +282,9 @@ esac
                 ({"TEST_CODE": "0"}, 1),
                 ({"TEST_ABI": "x86_64"}, 2),
                 ({}, 0),
+                ({"SIMPLEOFFICE_ANDROID_VERIFY_SAF": "true", "TEST_SAF": "pass"}, 0),
+                ({"SIMPLEOFFICE_ANDROID_VERIFY_SAF": "true", "TEST_SAF": "fail"}, 1),
+                ({"SIMPLEOFFICE_ANDROID_VERIFY_SAF": "true", "TEST_SAF": "missing"}, 1),
             ]
             for marker in ("TEST_RESULT", "TEST_CALENDAR", "TEST_BULK", "TEST_BIRTHDAY", "TEST_PHOTO",
                            "TEST_CALENDAR_IMPORT", "TEST_CALENDAR_PROTOCOL", "TEST_CONTACT_IMPORT",

@@ -353,16 +353,15 @@ class RevisionHistory:
             event_name = f"{at.replace(':', '-')}-{event_id}.json"
 
             mirror_pending = self.root / ".git-mirror-pending"
-            incremental = False
-            if git_available:
-                # Leave a marker across interruption of any authoritative write
-                # or optional Git command. It isn't part of the mirror itself.
-                try:
-                    descriptor = os.open(mirror_pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                    os.close(descriptor)
-                    incremental = True
-                except OSError:
-                    incremental = False
+            # Record pending work even when Git is temporarily unavailable:
+            # a snapshot write may succeed before the event/chain write fails.
+            # The old Git tip would then still match the old chain on recovery.
+            try:
+                descriptor = os.open(mirror_pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                os.close(descriptor)
+                incremental = git_available
+            except OSError:
+                incremental = False
 
             _write_json(snapshot_path, safe_snapshot)
             _write_json(self.root / "events" / event_name, event)
