@@ -101,3 +101,25 @@ class OsmResumeRangeTests(unittest.TestCase):
                     index.download_region("germany")
             self.assertEqual(b"published", target.read_bytes())
             self.assertEqual(b"a" * 1024, partial.read_bytes())
+
+    def test_oversized_later_block_rolls_back_entire_response(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(root)
+            index.data_dir.mkdir(parents=True)
+            target = index.data_dir / "germany-latest.osm.pbf"
+            partial = index.data_dir / "germany-latest.osm.pbf.part"
+            target.write_bytes(b"published")
+            partial.write_bytes(b"a" * 1024)
+            end = 1024 + 1024 * 1024
+            response = self._response(206, {"Content-Range": f"bytes 1024-{end - 1}/{end}"}, b"")
+            response.read.side_effect = [b"b" * (1024 * 1024), b"!"]
+            with patch.object(index, "region_info", return_value={"bytes": end}), patch(
+                "app.osm_address_storage._open_geofabrik", return_value=response
+            ):
+                with self.assertRaisesRegex(ValueError, "exceeded its Content-Range"):
+                    index.download_region("germany")
+            self.assertEqual(b"published", target.read_bytes())
+            self.assertEqual(b"a" * 1024, partial.read_bytes())
+            status = index._stored_status()
+            self.assertEqual("error", status["state"])
+            self.assertEqual(1024, status["downloaded_bytes"])

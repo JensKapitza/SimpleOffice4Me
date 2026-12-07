@@ -499,6 +499,8 @@ class LocalAddressIndex:
                                     break
                                 total += len(block)
                                 if range_end is not None and total > range_end:
+                                    # Reject the entire invalid response, including earlier blocks.
+                                    output.truncate(resume_from)
                                     raise ValueError("OSM download exceeded its Content-Range")
                                 if total > max_bytes:
                                     raise ValueError("OSM download exceeds configured size limit")
