@@ -37,3 +37,25 @@ finalization routes retain the application's authenticated mutation/CSRF
 protections. The customer, address, line values, VAT rates, unit codes, and
 project/appointment sources continue to be validated by the existing invoice
 backend.
+
+## Edit a draft in an external editor
+
+Open a saved draft in the invoice overview and select **Export draft (JSON)**.
+Edit the header and position values in a JSON or text editor. Decimal values
+are strings (for example `"19.50"`). Keep the format marker, draft ID,
+revision and the numbered existing positions unchanged. New manual positions
+can be appended; use the standard editor to remove or reorder existing
+positions or change contact, address, template or bank details. The JSON is
+not an issued invoice and does not include bank details or internal notes.
+
+Upload it from the same draft's **Edit outside SimpleOffice** section.
+SimpleOffice recalculates net, VAT, gross and proposed credit allocation and
+shows changes before saving anything. **Apply to draft** performs the save;
+a concurrent change, an expired preview, or a separately finalized invoice
+blocks the import. Re-export a changed draft before applying external edits.
+
+Then reopen the draft and use the standard **Finalize** action to generate
+the invoice PDF with embedded ZUGFeRD data. The existing finalization and
+validation steps remain separate. The XRechnung XML, when needed, is available
+through the existing e-invoice release workflow. The import itself does not
+assign a final invoice number, release the invoice, or send it.

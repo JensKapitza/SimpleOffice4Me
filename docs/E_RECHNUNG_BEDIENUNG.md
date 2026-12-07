@@ -25,6 +25,21 @@ protokollierter Akt nach der Finalisierung.
 6. **Herunterladen**: PDF (bestehender Download) und XRechnung-XML
    (E-Rechnungs-Karte); **Protokoll** einsehen (Prüfer, Ergebnis, Hashes).
 
+## Entwurf außerhalb von SimpleOffice bearbeiten
+
+1. Im gespeicherten Entwurf **Entwurf exportieren (JSON)** wählen.
+2. In der Datei die gewünschten Kopfdaten oder Positionswerte bearbeiten.
+   Bestehende Positionen nicht umsortieren oder entfernen; das geht im
+   Rechnungseditor. Der Export enthält keine Bankdaten.
+3. Die Datei beim selben Entwurf hochladen. **Import prüfen** zeigt Änderungen
+   und neu berechnete Beträge. **In Entwurf übernehmen** speichert sie erst
+   nach der Bestätigung. Finalisieren und Freigeben bleiben getrennte Schritte.
+
+Hat sich der Entwurf inzwischen geändert, erst neu exportieren. Ist eine
+verknüpfte Projektleistung oder ein Abrechnungstermin nicht mehr verfügbar
+oder abrechenbar, bleibt der Entwurf unverändert. Die betroffene Position im
+Rechnungseditor prüfen und danach einen neuen Export verwenden.
+
 ## Grundsätze
 
 - Erneute Freigabe derselben Rechnung liefert dasselbe Ergebnis
@@ -59,3 +74,53 @@ protokollierter Akt nach der Finalisierung.
   Minimaldaten (Nummern, Hashes), keine Inhaltsdaten.
 - Validatorbasis: siehe `docs/XRECHNUNG_VALIDATION.md`;
   Lückenanalyse: siehe `docs/E_RECHNUNG_GAP_ANALYSE.md`.
+
+### Freigabe-PDF zur Abstimmung
+
+In der Detailansicht eines Entwurfs **Zur Freigabe markieren**, dann
+**Freigabe-PDF herunterladen**. Die PDF dient zum manuellen Weitergeben.
+Jede Seite trägt „Keine Rechnung – nicht zahlen“. Die Datei enthält
+Adressblock, sichtbare Rechnungspositionen und Summen, aber keine
+Rechnungsnummer, Bankverbindung, Projektverknüpfungen, internen Anmerkungen
+oder E-Rechnungs-XML. Vor dem Versand bitte die sichtbaren Freitexte prüfen.
+Die Freigabe-PDF nutzt das Standardlayout ohne hochgeladene Vorlagendatei.
+
+**Zurück zum Entwurf** nimmt die Freigabe zurück. Auch ein speichernder
+Bearbeitungsschritt oder bestätigter JSON-Import beendet die Freigabe:
+Die geänderte Fassung muss erneut markiert werden. Festschreiben,
+endgültige Rechnungsnummer, Archivdateien und Zustellung bleiben getrennt.
+Das Herunterladen verschickt nichts und erzeugt keine Buchung.
+
+### Eine festgeschriebene Rechnung als Kunden-ZIP
+
+**Kundenrechnung (ZIP)** in der Detailansicht lädt ausschließlich die
+archivierte Rechnungs-PDF und, falls bereits separat freigegeben, die
+XRechnung-XML herunter. Eine in der PDF eingebettete ZUGFeRD-Datei bleibt
+unverändert in der PDF. Interne Entwurfsdaten, Protokolle und Buchungen sind
+nicht Bestandteil des ZIP. Bei einer Abweichung im archivierten
+Freigabestand wird kein unvollständiges Paket gespeichert oder ausgeliefert.
+
+### Internes Bearbeitungspaket
+
+**Internes Bearbeitungspaket (ZIP)** im Rechnungsentwurf enthält nur
+`Rechnungsentwurf.json`. Es ist nicht zum Versand an Kunden gedacht.
+Bearbeitete JSON oder ein ZIP mit genau dieser Datei wieder im selben
+Entwurf hochladen. Der Import zeigt eine Vorschau und schreibt erst
+nach Bestätigung. Bei fehlendem, inzwischen verändertem oder
+festgeschriebenem Entwurf findet kein Überschreiben statt.
+
+### Internen Entwurf als Vorlage für eine neue Rechnung verwenden
+
+**Interne Vorlage exportieren (nur Positionen)** gibt ausschließlich die
+wiederverwendbaren Positionsfelder aus. Für eine festgeschriebene Rechnung
+stammen diese aus dem archivierten, geprüften Rechnungsdatenstand.
+Alternativ kann ein vorhandenes internes Bearbeitungs-ZIP verwendet werden.
+
+Beim gewünschten Empfänger **Neue Rechnung** öffnen und unter **Interne
+Vorlage verwenden** hochladen. Es wird nur die Eingabemaske vorbereitet.
+Empfänger, Absender, Rechnungs- und Leistungsdaten, endgültige Nummer,
+Verknüpfungen und Zahlungsstatus werden nicht aus der Ursprungsrechnung
+kopiert. Beträge und Steueransätze für den neuen Vorgang prüfen und dann
+den neuen Entwurf bewusst speichern. Der ursprüngliche Beleg bleibt stehen.
+Die Währung der Vorlage bleibt vorausgewählt, damit Beträge nicht
+versehentlich in einer anderen Währung interpretiert werden.

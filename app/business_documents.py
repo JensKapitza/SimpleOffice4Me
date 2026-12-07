@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import re
 import sqlite3
-
 from flask import Blueprint
 from werkzeug.exceptions import Conflict
 
@@ -33,6 +32,7 @@ from .einvoice_snapshot import freeze_snapshot, raise_for_einvoice_fields, stamp
 from .invoice_addresses import parse_free_text_invoice_address as _parse_free_text_invoice_address
 from .invoice_access import _managed_invoice  # noqa: F401 (re-exported facade for invoice_relation_routes)
 from .invoice_display import _display_invoice
+from .invoice_draft_exchange import DraftExchangeGuard
 from .invoice_overview_routes import register_invoice_overview_routes
 from .invoice_relations import (
     INVOICE_RELATION_TYPES,
@@ -55,7 +55,6 @@ from .v2.storage_runtime import result_or_raise, storage_for
 bp = Blueprint("business_documents", __name__, url_prefix="/documents/business")
 register_invoice_relation_routes(bp)
 register_template_editor_routes(bp, root_provider=_root, actor_provider=_actor, business_settings_provider=business_settings, business_settings_saver=save_business_settings)
-
 
 class InvoiceFinalizationError(RuntimeError):
     """Safe caller-facing failure; the original exception text may contain secrets."""
@@ -381,16 +380,19 @@ def _invoice_row_from_form(root: Path, contact_id: str, form, actor: str, existi
     raise_for_einvoice_fields(row)
     row["history"].append({"type":"draft_updated" if existing else "draft_created","at":now,"actor":actor})
     return row
-
-def save_invoice_draft(root: Path, contact_id: str, form, actor: str, invoice_id: str = "") -> dict[str, Any]:
+def save_invoice_draft(root: Path, contact_id: str, form, actor: str, invoice_id: str = "", *, exchange_guard: DraftExchangeGuard | None = None) -> dict[str, Any]:
     path = _invoice_store_path(root, invoice_id) if invoice_id else None
     lock_path = path.with_suffix(".lock") if path else root / CONTROL_DIR / INVOICE_DIR / ".create.lock"
     with exclusive_file_lock(lock_path):
         existing = invoice(root, invoice_id) if invoice_id else None
         if existing and (existing.get("status") != "draft" or existing.get("contact_id") != contact_id): raise ValueError("only a matching invoice draft can be edited")
-        if existing and str(form.get("draft_updated_at", "")) != str(existing.get("updated_at", "")):
+        if existing and (str(form.get("draft_updated_at", "")) != str(existing.get("updated_at", "")) or (exchange_guard is not None and not exchange_guard.matches_base(existing))):
             raise Conflict(description="This invoice draft changed in another session. Reload it before saving.")
         row = _invoice_row_from_form(root, contact_id, form, actor, existing)
+        if exchange_guard is not None:
+            row = {**(existing or {}), **row}
+            row.pop("draft_review", None)
+            exchange_guard.require_review(root, row, actor)
         atomic_json_write(_invoice_store_path(root,row["invoice_id"]),row)
         address_mode = str(form.get("address_mode", "")).strip()
         if address_mode == "manual" and form.get("save_billing_address") == "1":
@@ -416,7 +418,6 @@ def save_invoice_draft(root: Path, contact_id: str, form, actor: str, invoice_id
         },
     )
     return row
-
 def _draft_watermark(pdf: bytes) -> bytes:
     reader=PdfReader(io.BytesIO(pdf)); writer=PdfWriter()
     for source in reader.pages:
@@ -505,7 +506,7 @@ def finalize_invoice(root: Path, invoice_id: str, actor: str) -> tuple[dict[str,
                          next(reversed(timings), "unknown"), error_type)
             safe_error = "Rechnungsfinalisierung fehlgeschlagen. Bitte Serverprotokoll prüfen."
             row["status"] = "draft"; row["finalization_error"] = safe_error; row["finalization_timings_ms"] = timings; row["history"].append({"type": "finalization_failed", "at": utc_now(), "actor": actor, "error": safe_error, "error_type": error_type}); atomic_json_write(path, row); raise InvoiceFinalizationError(error_type) from None
-        row.pop("finalization_error", None); row["document_id"] = document["document_id"]; row["status"] = "open"; row["history"].append({"type": "issued", "at": utc_now(), "actor": actor})
+        row.pop("finalization_error", None); row.pop("draft_review", None); row["document_id"] = document["document_id"]; row["status"] = "open"; row["history"].append({"type": "issued", "at": utc_now(), "actor": actor})
         timed("invoice_and_project_links_save", lambda: atomic_json_write(path, row)); timed("audit_history_save", lambda: DocumentStore(root).history.record("invoice_created", actor, "invoice", invoice_id, {"invoice_number": number, "contact_id": row["contact_id"], "document_id": document["document_id"], "totals": row["totals"], "zugferd": row["zugferd"]})); row["finalization_timings_ms"] = timings; atomic_json_write(path, row)
     if Decimal(row.get("settlement", {}).get("customer_credit", "0")) > 0: row = timed("customer_credit_apply", lambda: apply_available_customer_credit(root, invoice_id, actor))
     total_ms = round((time.perf_counter() - started_total) * 1000, 1); row["finalization_timings_ms"] = {**timings, "total": total_ms}; logger.info("invoice_finalization total_ms=%.1f status=%s timings=%s", total_ms, row["zugferd"]["status"], timings); return row, document
@@ -624,15 +625,15 @@ def _invoice_task(root: Path, task_id: str, actor: str, contact_id: str, *, requ
             abort(409)
         return None
     return task
-
 @bp.route("/contacts/<contact_id>/invoice",methods=("GET","POST"))
 @login_required
 def contact_invoice(contact_id:str):
+    from .invoice_portable_template import template_lines_from_request
     root,actor=_root(),_actor();contacts=ContactStore(root)
     try:contact=contacts.get(contact_id,actor)
     except ValueError:abort(404)
     if not contacts.can_manage_contact(contact,actor):abort(403)
-    draft_id=request.form.get("invoice_id","").strip() if request.method=="POST" else request.args.get("invoice_id","").strip(); draft=None
+    template_lines = template_lines_from_request(); draft_id=request.form.get("invoice_id","").strip() if request.method=="POST" else request.args.get("invoice_id","").strip(); draft=None
     if draft_id:
         try:draft=invoice(root,draft_id)
         except ValueError:abort(404)
@@ -641,7 +642,7 @@ def contact_invoice(contact_id:str):
                str((draft or {}).get("task_id") or request.args.get("task_id", "")).strip())
     linked_task = _invoice_task(root, task_id, actor, contact_id, required=not bool(draft))
     crm=ContactCRMStore(root).record(contact_id);selected=request.form.get("address","") if request.method=="POST" else (draft.get("buyer",{}).get("address_id","") if draft else request.args.get("address",""));address,addresses=address_labels(contact,crm,selected);settings=business_settings(root);invoice_templates=_business_template_choices(root,"invoice");seller_accounts=company_bank_accounts(settings);selected_template_id=preferred_template_id(crm,"invoice",invoice_templates,explicit_id=request.form.get("template_id","") if request.method=="POST" else "",existing_id=(draft or {}).get("template_id",""));selected_bank_account_id=preferred_bank_account_id(settings,crm,explicit_id=request.form.get("bank_account_id","") if request.method=="POST" else "",existing_id=(draft or {}).get("seller",{}).get("bank_account_id",""))
-    if request.method=="POST":
+    if request.method=="POST" and template_lines is None:
         try:
             if draft and task_id != str(draft.get("task_id", "")):
                 abort(409)
@@ -681,7 +682,7 @@ def contact_invoice(contact_id:str):
     return render_template(
         "documents/contact_invoice.html", contact=contact, crm=crm, address=address,
         addresses=addresses, templates=invoice_templates, business=settings, company_bank_accounts=seller_accounts, selected_template_id=selected_template_id, selected_bank_account_id=selected_bank_account_id, selected_bank_account=next((row for row in seller_accounts if row.get("account_id")==selected_bank_account_id),None),
-        payment_days=payment_days,
+        payment_days=payment_days, template_lines=template_lines,
         issue_date=draft.get("issue_date", date.today().isoformat()) if draft else date.today().isoformat(),
         service_date=draft.get("service_date", date.today().isoformat()) if draft else date.today().isoformat(),
         links=contact_links(root, contact_id), draft=draft, recipient=recipient,
@@ -690,7 +691,7 @@ def contact_invoice(contact_id:str):
         linked_task=linked_task,
         credit_hint=credit_hint,
         position_hints=position_hints,
-    )
+    ), 200, {"Cache-Control": "private, no-store"}
 
 @bp.get("/invoices/<invoice_id>/draft.pdf")
 @login_required

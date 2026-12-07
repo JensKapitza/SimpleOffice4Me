@@ -72,8 +72,8 @@
     constructor(port, event, status, clocks = {}) {
       Object.assign(this, { port, event, status });
       this.now = clocks.now ?? (() => performance.now());
-      this.interval = clocks.interval ?? setInterval;
-      this.clear = clocks.clear ?? clearInterval;
+      this.interval = clocks.interval ?? ((callback, delay) => globalThis.setInterval(callback, delay));
+      this.clear = clocks.clear ?? (timer => globalThis.clearInterval(timer));
       this.epoch = clocks.epoch ?? epochFromCrypto();
       this.ready = false;
       this.closed = false;
