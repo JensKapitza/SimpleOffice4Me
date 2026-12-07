@@ -25,6 +25,7 @@ from .vcard_utils import (
     property_name as vcard_property_name,
     safe_resource_id,
     serialize_folded,
+    split_content_line,
     validate_single_vcard,
 )
 
@@ -485,7 +486,7 @@ class ContactStore(ContactRecovery):
 
     @staticmethod
     def _decode_embedded_photo_line(raw: str) -> tuple[bytes, str]:
-        header, separator, encoded = str(raw).partition(":")
+        header, separator, encoded = split_content_line(str(raw))
         if not separator:
             raise ValueError("contact has no embedded photo")
         params = header.upper().split(";")[1:]
@@ -779,7 +780,7 @@ class ContactStore(ContactRecovery):
 
     @staticmethod
     def _vcard_address(raw: str) -> dict[str, Any]:
-        header, separator, raw_value = raw.partition(":")
+        header, separator, raw_value = split_content_line(raw)
         if not separator:
             raise ValueError("ADR property is malformed")
         parts = ContactStore._split_vcard_components(raw_value)
@@ -822,7 +823,7 @@ class ContactStore(ContactRecovery):
         seen_uid = False
         extra_index = 0
         for raw in lines[2:-1]:
-            key, separator, raw_value = raw.partition(":")
+            header, separator, raw_value = split_content_line(raw)
             if not separator:
                 raise ValueError("vCard property is malformed")
             name = vcard_property_name(raw)
@@ -879,9 +880,8 @@ class ContactStore(ContactRecovery):
                 if name == "PHOTO":
                     if len(raw) > MAX_RAW_PHOTO_LINE_CHARS:
                         raise ValueError("embedded contact photo is too large")
-                    header = raw.partition(":")[0].upper().split(";")[1:]
-                    encoded = raw.partition(":")[2]
-                    if any(item in {"ENCODING=B", "ENCODING=BASE64"} for item in header) or encoded.casefold().startswith("data:image/"):
+                    params = header.upper().split(";")[1:]
+                    if any(item in {"ENCODING=B", "ENCODING=BASE64"} for item in params) or raw_value.casefold().startswith("data:image/"):
                         ContactStore._decode_embedded_photo_line(raw)
                 safe = ContactStore._safe_raw_vcard_line(raw)
                 if safe:

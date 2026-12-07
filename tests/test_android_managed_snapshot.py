@@ -260,6 +260,34 @@ class AndroidManagedSnapshotTests(fixture.AndroidDeviceSourceTests):
         self.assertEqual({c["contact_id"] for c in visible if conflicting_birthdays(c, visible)},
                          birthday_warning_ids(visible))
 
+    def test_birthday_snapshot_warns_using_allowed_secondary_email_only(self):
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        shared = "shared-secondary@example.test"
+        for ident, birth, owner in (
+            ("first", "--05-12", "owner"), ("second", "1986-05-21", "owner"),
+            ("private", "--05-22", "other"),
+        ):
+            store.upsert({"display_name": ident, "email": f"{ident}@example.test", "birthday": birth,
+                          "custom_vcard_000_email": f'EMAIL;X-LABEL="source:{ident}";TYPE=HOME:{shared}'},
+                         owner, ident)
+        selected = ["simpleoffice:birthdays"]
+        before = self._calendar_page(selected)
+        self.assertEqual(200, before.status_code)
+        self.assertEqual({"! Geburtstag prüfen: first", "! Geburtstag prüfen: second"},
+                         {row["title"] for row in before.get_json()["rows"]})
+        for payload in (before, self.snapshot("calendar", selected)):
+            self.assertNotIn(shared.encode(), payload.data)
+            self.assertNotIn(b"private@example.test", payload.data)
+        self.assertNotIn(shared.encode(), self._contact_page().data)
+
+        schema = store.schema()
+        aliases = dict(schema["aliases"])
+        aliases[VCARD_EXPORT_CONFIG_KEY] = sorted(store.vcard_export_fields() - {"email"})
+        store.save_schema(schema["required"], aliases, "owner")
+        after = self._calendar_page(selected).get_json()["rows"]
+        self.assertEqual({"Geburtstag: first", "Geburtstag: second"}, {row["title"] for row in after})
+        self.assertEqual({row["id"] for row in before.get_json()["rows"]}, {row["id"] for row in after})
+
     def test_paged_birthdays_are_not_truncated_at_the_old_contact_limit(self):
         store = ContactStore(app.config["DOCUMENT_ROOT"])
         selection = ["simpleoffice:birthdays"]

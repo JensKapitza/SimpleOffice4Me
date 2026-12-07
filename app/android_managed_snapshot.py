@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from flask import current_app
 from .android_sync_review import ANDROID_IMPORT_PROVIDER
 from .calendar_collections import CalendarCollections
-from .contact_birthdays import birthday_warning_ids, normal_birthday
+from .contact_birthdays import birthday_match_keys, birthday_warning_ids, normal_birthday
 from .contact_store import ContactStore
 
 MAX_ROWS = 100
@@ -34,12 +34,16 @@ def principal_id(user):
     return hmac.digest(key, identity, "sha256").hex()
 
 
-def contact_rows(root, actor, *, limit=MAX_ROWS, birthdays_only=False):
+def contact_rows(root, actor, *, limit=MAX_ROWS):
+    return [row for row, _ in _contact_projection(root, actor, limit=limit)]
+
+
+def _contact_projection(root, actor, *, limit, birthdays_only=False):
     store = ContactStore(root)
     allowed = store.vcard_export_fields()
     if birthdays_only and "birthday" not in allowed:
-        return []
-    result = []
+        return
+    count = 0
     for item in store.contacts(actor):
         source = item.get("source")
         if not birthdays_only and isinstance(source, dict) and source.get("provider") == ANDROID_IMPORT_PROVIDER:
@@ -53,14 +57,21 @@ def contact_rows(root, actor, *, limit=MAX_ROWS, birthdays_only=False):
         last = str(values.get("last_name", ""))[:120] if "name" in allowed else ""
         if not (name or first or last):
             continue
-        result.append({"id": str(item["contact_id"]), "name": name or f"{first} {last}".strip(),
+        row = {"id": str(item["contact_id"]), "name": name or f"{first} {last}".strip(),
                        "first_name": first, "last_name": last,
                        "phone": str(values.get("phone", ""))[:256] if "phone" in allowed else "",
                        "email": str(values.get("email", ""))[:320] if "email" in allowed else "",
-                       "birthday": birthday})
-        if len(result) > limit:
+                       "birthday": birthday}
+        count += 1
+        if count > limit:
             raise OverflowError("too many contact rows")
-    return result
+        keys = None
+        if birthdays_only:
+            # Secondary email participates only when export permits email.
+            # Match keys stay server-side; never include them in either payload.
+            match_fields = dict(values, email=row["email"], phone=row["phone"])
+            keys = birthday_match_keys(match_fields, allow_email="email" in allowed)
+        yield row, keys
 
 
 def contact_page(root, actor, principal, offset, revision):
@@ -128,9 +139,12 @@ def event_rows(calendar, event):
 
 
 def _birthday_rows(root, actor, limit, label):
-    projected = contact_rows(root, actor, limit=limit, birthdays_only=True)
-    warnings = birthday_warning_ids([{"contact_id": row["id"], "fields": row} for row in projected])
-    for row in projected:
+    projected = list(_contact_projection(root, actor, limit=limit, birthdays_only=True))
+    warnings = birthday_warning_ids(
+        [{"contact_id": row["id"], "fields": row} for row, _ in projected],
+        keys_by_id={row["id"]: keys for row, keys in projected},
+    )
+    for row, _ in projected:
         birthday = row["birthday"]
         # 2000 anchors yearly recurrence (including Feb 29) but is not a birth year.
         base = "2000-" + birthday[-5:]
