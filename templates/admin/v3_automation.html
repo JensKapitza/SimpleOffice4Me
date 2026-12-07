@@ -16,6 +16,20 @@
     <div class="alert alert-secondary">{{ 'The capability' if g.language == 'en' else 'Die Capability' }} <code>v3.automation</code> {{ 'is disabled.' if g.language == 'en' else 'ist deaktiviert.' }}</div>
   {% else %}
   {% if local_lamp is defined and local_lamp is not none %}{% include "admin/_local_copy_lamp.html" %}{% endif %}
+  {% if pico_task_authoring %}
+  <section class="card mb-4" id="pico-task-setup" aria-labelledby="pico-task-heading">
+    <div class="card-body">
+      <h2 class="h5" id="pico-task-heading">{{ 'Personal task for a Pico button' if g.language == 'en' else 'Persönliche Aufgabe für eine Pico-Taste' }}</h2>
+      <p>{{ 'Save a task title, then assign it to a button in the station profile. Saving this rule does not create a task.' if g.language == 'en' else 'Speichere einen Aufgabentitel und ordne ihn im Stationsprofil einer Taste zu. Beim Speichern der Regel wird noch keine Aufgabe angelegt.' }}</p>
+      <form method="post" action="{{ url_for('v3_automation.create_pico_task') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <label class="form-label" for="pico-task-title">{{ 'Task title' if g.language == 'en' else 'Aufgabentitel' }}</label>
+        <input class="form-control mb-2" id="pico-task-title" name="title" maxlength="160" required>
+        <button class="btn btn-outline-primary" type="submit">{{ 'Save Pico task' if g.language == 'en' else 'Pico-Aufgabe speichern' }}</button>
+      </form>
+    </div>
+  </section>
+  {% endif %}
   {% if copy_notices_enabled %}
   <section class="card mb-4" aria-labelledby="copy-notices-heading" data-copy-notice-feed
            data-endpoint="{{ url_for('v3_automation.copy_notices_feed') }}"

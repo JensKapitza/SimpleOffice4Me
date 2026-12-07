@@ -67,6 +67,7 @@ PERSISTENCE_COVERAGE = {
     "v3_federation": "excluded:federation envelopes, replay state and peer capabilities require trust-scoped access",
     # Auth, credentials, keys, encrypted payloads and recovery material.
     "android_auth": "excluded:authentication factors and device secrets",
+    "kids_reaction_pico_workflow_arm": "excluded:short-lived one-use device workflow authorization is bound to the local sign-in and browser; never expose or migrate it through S3",
     "db": "excluded:account hashes, session state and authorization records",
     "repository_workspace_store": "excluded:encrypted GitHub tokens, device grants and visitor authentication state must never be projected through generic S3",
     "repository_workspace_data": "excluded:visitor-scoped private GitHub snapshots are transient authorization-bound cache data, not a generic S3 read model",

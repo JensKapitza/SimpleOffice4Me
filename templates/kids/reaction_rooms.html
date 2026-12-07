@@ -9,7 +9,9 @@
 <main id="main-content" class="container py-3 reaction-room" data-reaction-room
       data-en="{{ 1 if en else 0 }}" data-csrf="{{ csrf_token() }}"
       data-api="{{ url_for('kids_reaction.room_api') }}"
-      data-qr="{{ url_for('kids_reaction.room_qr') }}">
+      data-qr="{{ url_for('kids_reaction.room_qr') }}"
+      data-pico-profile="{{ url_for('kids_reaction.room_pico_profile', identity='0000000000000000') }}"{% if pico_task_choices %}
+      data-pico-workflow="{{ url_for('kids_reaction.room_pico_workflow', identity='0000000000000000') }}"{% endif %}>
   <h1>{{ 'Reaction rooms' if en else 'Reaktionsräume' }}</h1>
   <p><a href="{{ url_for('kids_reaction.index') }}">{{ 'Play on this device only' if en else 'Nur auf diesem Gerät spielen' }}</a></p>
   <p>{{ 'Play together in one room with two or three phones or computers. Stay in a clear space and do not run.' if en else 'Spielt gemeinsam im selben Raum mit zwei bis drei Handys oder PCs. Haltet den Bereich frei und rennt nicht.' }}</p>
@@ -20,6 +22,62 @@
   </div>
   {% else %}
   <section class="card card-body mb-3" data-room-entry>
+    <div class="mb-2">
+      <div class="mb-2" data-room-usb-protocol-wrap hidden>
+        <label for="reaction-pico-type" class="form-label">{{ 'Pico type' if en else 'Pico-Typ' }}</label>
+        <select id="reaction-pico-type" class="form-select w-auto" data-room-usb-protocol data-no-help="true">
+          <option value="single">{{ 'Single button (game)' if en else 'Einzeltaster (Spiel)' }}</option>
+          <option value="array">{{ 'Button array' if en else 'Taster-Array' }}</option>
+        </select>
+      </div>
+      <button type="button" class="btn btn-outline-secondary" data-room-usb hidden aria-describedby="reaction-room-usb-status">{{ 'Connect Pico (adult setup)' if en else 'Pico verbinden (mit Erwachsenen)' }}</button>
+      <p id="reaction-room-usb-status" data-room-usb-status class="small" role="status"></p>
+      <section data-room-usb-array hidden>
+        <h2 class="h5">{{ 'Array setup' if en else 'Taster-Array einrichten' }}</h2>
+        <p data-room-usb-array-identity></p>
+        <p data-room-usb-array-status role="status"></p>
+        <div class="d-flex gap-2 flex-wrap">
+          <button type="button" class="btn btn-outline-secondary" data-room-usb-array-locate disabled>{{ 'Find this Pico' if en else 'Diesen Pico finden' }}</button>
+          <button type="button" class="btn btn-outline-secondary" data-room-usb-array-game disabled>{{ 'Select game mode' if en else 'Spielmodus wählen' }}</button>
+          <button type="button" class="btn btn-outline-secondary" data-room-usb-array-shortcut disabled>{{ 'Select shortcut mode' if en else 'Shortcut-Modus wählen' }}</button>
+        </div>
+        <p class="small mt-2">{{ 'Shortcut mode checks buttons without running actions. A room needs game mode enabled and confirmed by the Pico.' if en else 'Der Shortcut-Modus prüft Tasten, ohne Aktionen auszuführen. Für einen Raum muss der Pico den Spielbetrieb freigeben und bestätigen.' }}</p>
+        <p data-room-usb-array-note role="status"></p>
+        <details data-room-pico-profile hidden>
+          <summary>{{ 'Name and shortcuts' if en else 'Name und Shortcuts' }}</summary>
+          <p class="small mt-2">{{ 'Shortcuts open only named app pages, in this tab. Connecting or saving does not enable them.' if en else 'Shortcuts öffnen nur die gewählten App-Seiten in diesem Tab. Verbinden oder Speichern schaltet sie nicht ein.' }}</p>
+          <p data-room-pico-profile-status role="status"></p>
+          {% if pico_task_setup %}
+          <p class="small"><a href="{{ url_for('v3_automation.index', _anchor='pico-task-setup') }}">{{ 'Set up a personal task' if en else 'Persönliche Aufgabe einrichten' }}</a></p>
+          {% endif %}
+          <label for="pico-profile-name">{{ 'Station name' if en else 'Stationsname' }}</label>
+          <input id="pico-profile-name" data-room-pico-profile-name data-no-help="true" class="form-control mb-2" maxlength="48">
+          <div class="d-flex flex-wrap gap-2 mb-2" data-room-pico-bindings>
+            {% for number in range(1, 8) %}
+            <div data-pico-binding-row>
+              <label for="pico-button-{{ number }}">{{ ('Button ' if en else 'Taste ') ~ number }}</label>
+              <select id="pico-button-{{ number }}" data-pico-button="{{ number }}" data-no-help="true" class="form-select">
+                <option value="">{{ 'No action' if en else 'Keine Aktion' }}</option>
+                {% for action, (endpoint, label_en, label_de) in pico_page_actions.items() %}
+                <option value="{{ action }}" data-pico-url="{{ url_for(endpoint) }}">{{ label_en if en else label_de }}</option>
+                {% endfor %}
+                {% for key, name in pico_task_choices.items() %}
+                <option value="task:{{ key }}" data-pico-workflow-action>{{ 'Task' if en else 'Aufgabe' }}: {{ name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            {% endfor %}
+          </div>
+          <button type="button" data-room-pico-profile-save class="btn btn-outline-secondary">{{ 'Save profile' if en else 'Profil speichern' }}</button>
+          <button type="button" data-room-pico-profile-arm class="btn btn-outline-primary" aria-pressed="false" disabled>{{ 'Enable shortcuts in this tab' if en else 'Shortcuts in diesem Tab aktivieren' }}</button>
+        </details>
+      </section>
+    </div>
+    <details class="small mb-3">
+      <summary>{{ 'Pico wiring safety (adult setup)' if en else 'Pico-Aufbau und Sicherheit (Erwachsene)' }}</summary>
+      <p class="mt-2">{{ 'Use 3.3 V logic only. Never connect mains or 5/12 V directly to a Pico GPIO. A separate driver must keep the load off during reset and power loss.' if en else 'Nur 3,3-V-Logik verwenden. Netzspannung sowie 5/12 V niemals direkt mit einem Pico-GPIO verbinden. Ein separater Treiber muss die Last bei Neustart und Stromausfall ausgeschaltet halten.' }}</p>
+      <a href="https://github.com/JensKapitza/SimpleOffice4Me/blob/main/hardware/kids-reaction-pico/README.md" target="_blank" rel="noopener noreferrer">{{ 'Full wiring and test guide' if en else 'Vollständige Anschluss- und Testanleitung' }}</a>
+    </details>
     <h2 class="h4">{{ 'Open or join a room' if en else 'Raum öffnen oder beitreten' }}</h2>
     <p>{{ 'Everyone signs in on their own browser and opens this page on the same SimpleOffice server. The host reads out the short code.' if en else 'Alle melden sich im eigenen Browser an und öffnen diese Seite auf demselben SimpleOffice-Server. Der Host liest den kurzen Code vor.' }}</p>
     {% if room_lan_url %}<p><a href="{{ room_lan_url }}">{{ 'Page for other devices' if en else 'Seite für weitere Geräte' }}</a></p>{% endif %}
@@ -28,7 +86,7 @@
       <label for="reaction-room-code" class="form-label">{{ 'Room code' if en else 'Raumcode' }}</label>
       <div class="d-flex flex-wrap gap-2">
         <input type="text" id="reaction-room-code" class="form-control w-auto" data-room-code required maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false">
-        <button type="submit" class="btn btn-outline-primary">{{ 'Join as a station' if en else 'Als Station beitreten' }}</button>
+        <button type="submit" class="btn btn-outline-primary" data-room-join-submit>{{ 'Join as a station' if en else 'Als Station beitreten' }}</button>
       </div>
     </form>
   </section>
@@ -65,13 +123,15 @@
     <h2 class="h4">{{ 'Shared results' if en else 'Gemeinsames Ergebnis' }}</h2>
     <p data-room-result></p>
     <ol data-room-times></ol>
-    <p class="small mb-0">{{ 'Reaction time is estimated locally in each browser. The devices are not time-synchronized. Results are temporary; reloading, switching away or disconnecting can stop the room.' if en else 'Die Reaktionszeit wird im jeweiligen Browser geschätzt. Die Geräte sind nicht zeitsynchronisiert. Ergebnisse sind vorübergehend; Neuladen, Tabwechsel oder eine unterbrochene Verbindung können den Raum beenden.' }}</p>
+    <p class="small mb-0">{{ 'Reaction time is measured locally by the button station or estimated by the browser. The devices are not time-synchronized. Results are temporary; reloading, switching away or disconnecting can stop the room.' if en else 'Die Tasterstation misst die Reaktionszeit lokal; im Browser wird sie geschätzt. Die Geräte sind nicht zeitsynchronisiert. Ergebnisse sind vorübergehend; Neuladen, Tabwechsel oder eine unterbrochene Verbindung können den Raum beenden.' }}</p>
   </section>
   <noscript><p>{{ 'JavaScript is required for this game.' if en else 'Für das Spiel ist JavaScript erforderlich.' }}</p></noscript>
   {% endif %}
 </main>
 {% if rooms_allowed %}
 <script defer src="{{ url_for('static', filename='js/kids_reaction_game.js', v=app_build.version) }}"></script>
-<script defer src="{{ url_for('static', filename='js/kids_reaction_rooms.js', v=app_build.version) }}"></script>
+<script defer src="{{ url_for('static', filename='js/kids_reaction_usb.js', v=app_build.version, serial_schema=2) }}"></script>
+<script defer src="{{ url_for('static', filename='js/kids_reaction_array_usb.js', v=app_build.version) }}"></script>
+<script defer src="{{ url_for('static', filename='js/kids_reaction_rooms.js', v=app_build.version, pico_schema=3) }}"></script>
 {% endif %}
 {% endblock %}
