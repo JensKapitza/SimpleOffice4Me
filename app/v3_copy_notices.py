@@ -36,6 +36,8 @@ def dispatch_copy_notice(root, event: DomainEvent) -> None:
     if event.event_type == COPY_EVENT and event.source == "browser.document_copy":
         _dispatch(root, event, event.actor)
         dispatch_peer_notice(root, event, event.actor)
+        from .workflow_local_lamp import dispatch as dispatch_lamp
+        dispatch_lamp(root, event, event.actor)
 
 
 def dispatch_replication_notice(root, event_id: str, actor: str, recipient: str) -> None:
@@ -45,6 +47,8 @@ def dispatch_replication_notice(root, event_id: str, actor: str, recipient: str)
         if event and event.event_type == JOB_EVENT_NAME and event.source == "replication.batch":
             _dispatch(root, event, recipient)
             dispatch_peer_notice(root, event, recipient)
+            from .workflow_local_lamp import dispatch as dispatch_lamp
+            dispatch_lamp(root, event, recipient)
     except (OSError, sqlite3.Error, ValueError) as exc:
         LOG.warning("replication notice could not be processed: %s", type(exc).__name__)
 

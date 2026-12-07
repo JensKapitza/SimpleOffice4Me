@@ -679,7 +679,7 @@ class AutomationEngine:
         return rows
 
 
-def default_action_registry(root: str | Path) -> ActionRegistry:
+def default_action_registry(root: str | Path, *, require_private_default: bool = False) -> ActionRegistry:
     registry = ActionRegistry()
 
     def task_allowed(principal: str, payload: Mapping[str, Any]) -> bool:
@@ -699,6 +699,7 @@ def default_action_registry(root: str | Path) -> ActionRegistry:
         return TodoStore(root).add(
             str(payload.get("title", "")), principal, values,
             automation_operation_id=str(context.get("automation_operation_id", "")),
+            require_private_default=require_private_default,
         )
 
     registry.register("task.create", task_create, authorizer=task_allowed)
