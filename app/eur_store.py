@@ -257,6 +257,48 @@ class EurReceiptStore:
         self.documents.history.record("eur_receipt_original_attached", actor, "eur-receipt", receipt_id, alternate)
         return self.with_checks(row)
 
+    @staticmethod
+    def _tax_preview_revision(row: dict) -> str:
+        # A same-second edit still invalidates the preview.
+        values = {key: value for key, value in row.items() if key not in {"checks", "complete", "status"}}
+        return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+    def _read_archived_tax(self, row: dict, actor: str) -> dict[str, str]:
+        from .eur_invoice_print import MAX_XML_BYTES
+        from .eur_period_exports import write_receipt_original
+        from .v2.storage_runtime import storage_for
+
+        if row.get("reviewed_at") or row.get("tax_source") == "xrechnung":
+            raise ReceiptOriginalError("Nur offene Belege mit manuell erfasster Steuer lassen sich übernehmen.")
+        alternate = row.get("alternate_document") or {}
+        target = alternate if alternate.get("format") == "xml" else row
+        with tempfile.SpooledTemporaryFile(max_size=MAX_XML_BYTES, mode="w+b") as source:
+            write_receipt_original(storage_for(self.root, actor), target, source, MAX_XML_BYTES)
+            return _verify_invoice_identity(source, row, take_tax=True)
+
+    def preview_archived_tax(self, receipt_id: str, actor: str) -> tuple[dict, dict, str]:
+        try:
+            row = self.get(receipt_id, actor)
+        except ValueError as exc:
+            raise PermissionError("Beleg nicht gefunden.") from exc
+        return row, self._read_archived_tax(row, actor), self._tax_preview_revision(row)
+
+    def apply_archived_tax(self, receipt_id: str, actor: str, revision: str) -> None:
+        with exclusive_file_lock(self.lock):
+            payload = self._read()
+            row = next((item for item in payload["receipts"] if item.get("receipt_id") == receipt_id
+                        and item.get("owner") == actor), None)
+            if row is None:
+                raise PermissionError("Beleg nicht gefunden.")
+            if self._tax_preview_revision(row) != revision:
+                raise ReceiptOriginalError("Der Beleg wurde seit der Vorschau geändert. Bitte erneut prüfen.")
+            taxes = self._read_archived_tax(row, actor)
+            before = {key: row.get(key) for key in ("net", "tax", "vat_rate")}
+            row.update(taxes, updated_at=utc_now())
+            atomic_json_write(self.path, payload)
+        self.documents.history.record("eur_receipt_xml_tax_applied", actor, "eur-receipt", receipt_id,
+                                      {"before": before, "after": taxes})
+
     def _create(self, values: dict[str, Any], document: dict[str, Any], actor: str, taxes: dict[str, str]) -> dict[str, Any]:
         direction, payment_method, gross, vat_rate, receipt_date, payment_date = self.validate_create(values)
         now = utc_now()

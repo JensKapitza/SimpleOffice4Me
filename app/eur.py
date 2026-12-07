@@ -310,3 +310,56 @@ def receipt_document(receipt_id: str):
     finally:
         if not sent:
             target.close()
+
+
+def _archived_tax_signer(actor: str):
+    from itsdangerous import URLSafeTimedSerializer
+
+    from .security_controls import csrf_token
+
+    return URLSafeTimedSerializer(current_app.secret_key, salt=f"eur-tax-preview-v1:{actor}:{csrf_token()}")
+
+
+@bp.get("/receipts/<receipt_id>/xml-tax")
+@login_required
+def preview_receipt_xml_tax(receipt_id: str):
+    root, period, actor = _root(), _period(), _actor()
+    store = EurReceiptStore(root)
+    try:
+        row, values, revision = store.preview_archived_tax(receipt_id, actor)
+    except PermissionError:
+        abort(404)
+    except ReceiptOriginalError as exc:
+        abort(422, description=str(exc))
+    except (OSError, RuntimeError, ValueError):
+        abort(422, description="Das archivierte Original konnte nicht geprüft werden.")
+    token = _archived_tax_signer(actor).dumps([receipt_id, revision])
+    return _private(make_response(render_template("documents/eur_xml_tax_preview.html",
+                                                  row=row, values=values, token=token, period_query=period.query())))
+
+
+@bp.post("/receipts/<receipt_id>/xml-tax")
+@login_required
+def apply_receipt_xml_tax(receipt_id: str):
+    from itsdangerous import BadData
+
+    root, period, actor = _root(), _period(), _actor()
+    token = request.form.get("review_token", "")
+    if not token or len(token) > 1024:
+        abort(400)
+    try:
+        selected, revision = _archived_tax_signer(actor).loads(token, max_age=900)
+    except (BadData, ValueError, TypeError):
+        abort(400)
+    if selected != receipt_id or not isinstance(revision, str):
+        abort(400)
+    try:
+        EurReceiptStore(root).apply_archived_tax(receipt_id, actor, revision)
+    except PermissionError:
+        abort(404)
+    except ReceiptOriginalError as exc:
+        abort(409, description=str(exc))
+    except (OSError, RuntimeError, ValueError):
+        abort(422, description="Das archivierte Original konnte nicht geprüft werden.")
+    flash("Netto und Umsatzsteuer übernommen. Brutto und Kontozuordnungen bleiben unverändert.")
+    return redirect(url_for("eur.receipts", **period.query(), _anchor=f"receipt-{receipt_id}"))

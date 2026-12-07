@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import shutil
 import tempfile
 import unittest
@@ -455,6 +456,80 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         return file.read_bytes().replace(
             b"@xrechnung.spec.id@", b"urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
         )
+
+    def test_preview_and_confirm_archived_mixed_tax_without_changing_bank_match(self):
+        pdf, _ = self._pair_fixture()
+        xml = self._ubl_mixed_fixture()
+        self.upload(pdf, "2015-01-09", gross="250.33", party="De Koksmaat", number="12115118")
+        row = self.receipts.list("owner")[0]
+        self.assertIn("Zweite Originaldatei gespeichert", self._attach(row, xml, "mixed.xml").get_data(as_text=True))
+        finance = FinanceStore(self.root)
+        account = finance.create_account({"name": "Synthetic giro"}, "owner")
+        transaction, _ = finance.import_bank_transaction({
+            "account_id": account["account_id"], "booking_date": "2015-01-10", "amount_cents": -25033,
+        }, "owner")
+        finance.confirm_transaction_match(transaction["transaction_id"], "eur_receipt", row["receipt_id"], "owner")
+        allocations = finance.eur_receipt_matches("owner")
+        url = f"{RECEIPTS}/{row['receipt_id']}/xml-tax?year=2015&month=1"
+        before = self.receipts.get(row["receipt_id"], "owner")
+        self.assertIn(url.replace("&", "&amp;").encode(),
+                      self.client.get(f"{RECEIPTS}?year=2015&month=1").data)
+        preview = self.client.get(url)
+        self.assertEqual(200, preview.status_code)
+        self.assertEqual("private, no-store", preview.headers["Cache-Control"])
+        for value in (b"210.36", b"39.97", b"229.60", b"20.73"):
+            self.assertIn(value, preview.data)
+        token = re.search(rb'name="review_token" value="([^"]+)"', preview.data)[1].decode()
+        self.assertEqual(before, self.receipts.get(row["receipt_id"], "owner"))
+        self.assertEqual(404, self.other.get(url).status_code)
+        self.assertEqual(400, self.other.post(url, data={"review_token": token}, headers=self.other_csrf).status_code)
+        self.assertEqual(403, self.client.post(url, data={"review_token": token}).status_code)
+        self.assertEqual(302, self.client.post(url, data={"review_token": token}, headers=self.csrf).status_code)
+        self.assertEqual(409, self.client.post(url, data={"review_token": token}, headers=self.csrf).status_code)
+        updated = self.receipts.get(row["receipt_id"], "owner")
+        self.assertEqual(("229.60", "20.73", "", "xrechnung"),
+                         tuple(updated[key] for key in ("net", "tax", "vat_rate", "tax_source")))
+        for key in ("receipt_id", "gross", "document_sha256", "alternate_document", "payment_date"):
+            self.assertEqual(before[key], updated[key])
+        self.assertEqual(allocations, finance.eur_receipt_matches("owner"))
+        with self.client.get(f"{RECEIPTS}/export.zip?year=2015&month=1") as result:
+            with zipfile.ZipFile(io.BytesIO(result.data)) as archive:
+                files = [n for n in archive.namelist() if n.startswith(("Belege/", "Weitere Originale/"))]
+                self.assertEqual({pdf, xml}, {archive.read(n) for n in files})
+                self.assertIn(b";250.33;229.60;20.73;;bank;", archive.read("EÜR-Belege-2015-01.csv"))
+
+    def test_xml_tax_confirmation_rechecks_archived_original(self):
+        xml = self._ubl_mixed_fixture()
+        self.upload(xml, "2015-01-09", name="mixed.xml", gross="250.33",
+                    party="De Koksmaat", number="12115118")
+        row = self.receipts.list("owner")[0]
+        url = f"{RECEIPTS}/{row['receipt_id']}/xml-tax?year=2015"
+        page = self.client.get(url)
+        self.assertEqual(200, page.status_code)
+        token = re.search(rb'name="review_token" value="([^"]+)"', page.data)[1].decode()
+        file = Path(DocumentStore(self.root).get_document(row["document_id"])["last_path"])
+        if not file.is_absolute():
+            file = self.root / file
+        changed = xml.replace(b"20.73", b"30.73", 1)
+        self.assertNotEqual(xml, changed)
+        file.write_bytes(changed)
+        self.assertIn(self.client.post(url, data={"review_token": token}, headers=self.csrf).status_code, {409, 422})
+        self.assertEqual(row, self.receipts.get(row["receipt_id"], "owner"))
+
+    def test_xml_tax_confirmation_rechecks_state_under_lock(self):
+        self.upload(self._ubl_mixed_fixture(), "2015-01-09", name="mixed.xml", gross="250.33",
+                    party="De Koksmaat", number="12115118")
+        row = self.receipts.list("owner")[0]
+        url = f"{RECEIPTS}/{row['receipt_id']}/xml-tax?year=2015"
+        page = self.client.get(url)
+        self.assertEqual(200, page.status_code)
+        token = re.search(rb'name="review_token" value="([^"]+)"', page.data)[1].decode()
+        self.receipts.update(row["receipt_id"], {**row, "note": "Changed after review", "payment_date": "2015-01-11"}, "owner")
+        current = self.receipts.get(row["receipt_id"], "owner")
+        self.assertEqual(409, self.client.post(url, data={"review_token": token}, headers=self.csrf).status_code)
+        self.assertEqual(current, self.receipts.get(row["receipt_id"], "owner"))
+        self.receipts.set_reviewed(row["receipt_id"], True, "owner")
+        self.assertEqual(422, self.client.get(url).status_code)
 
     def test_adopt_declared_mixed_rate_tax_without_changing_original_or_estimated_rate(self):
         xml = self._ubl_mixed_fixture()

@@ -86,3 +86,13 @@ auch das echte Rendern und das Abbrechen bei einem beschädigten Original.
 Ein weiterer Test schließt einen begonnenen ZIP- und PDF-Download und prüft,
 dass beide temporären Streams freigegeben werden. Lokale Läufe ohne Poppler
 können die Drucktests überspringen.
+
+### Steuerbeträge bei einem vorhandenen Beleg prüfen
+
+Bei einem offenen, bisher manuell erfassten Beleg mit XRechnung öffnet
+**XML-Steuer prüfen** den Vergleich von Netto, Umsatzsteuer und Brutto.
+Erst **Diese Steuerbeträge übernehmen** ersetzt die manuell berechneten
+Netto- und Steuerwerte. Systemseitig werden der archivierte Datei-Hash,
+Belegidentität, Währung und Summen erneut geprüft. Bei inzwischen
+geänderten oder geprüften Belegen wird nichts geschrieben. Originale,
+Bruttobetrag und bestätigte Kontozuordnungen werden nicht verändert.
