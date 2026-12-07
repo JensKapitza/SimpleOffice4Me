@@ -33,7 +33,10 @@
   {% if sources %}
   <section class="card my-3 p-3" aria-labelledby="managed-sync-title">
     <h2 class="h5" id="managed-sync-title">{{ 'Copy to Android' if g.language == 'en' else 'Mit Android abgleichen' }}</h2>
-    <p>{{ 'SimpleOffice copies selected data into its own account on this device. No second app is needed. To copy new Android contacts or appointments, use the separate imports above. Imported entries are not copied back to Android, avoiding duplicates. Changes to existing entries are not synchronized in both directions.' if g.language == 'en' else 'SimpleOffice übernimmt ausgewählte Daten ins eigene Konto auf diesem Gerät. Keine Zusatz-App erforderlich. Für neue Kontakte oder Termine aus Android nutze die separaten Importe oben. Importierte Einträge werden nicht erneut nach Android kopiert. Bestehende Einträge werden noch nicht in beide Richtungen abgeglichen.' }}</p>
+    <p>{{ 'This section copies selected SimpleOffice data into its own Android account. It does not copy entries previously imported from Android back to the device.' if g.language == 'en' else 'Dieser Abschnitt kopiert ausgewählte SimpleOffice-Daten in das eigene Android-Konto der App. Aus Android importierte Einträge werden hier nicht erneut aufs Gerät kopiert.' }}</p>
+    <p id="managed-sync-directions"><strong>{{ 'Already linked entries?' if g.language == 'en' else 'Einträge schon verknüpft?' }}</strong>
+      {{ 'Open the matching Android import above and choose Compare. For supported contacts and appointments, review changes in either direction and confirm one direction at a time. Nothing is deleted or synced in the background.' if g.language == 'en' else 'Öffne oben den passenden Android-Import und wähle Vergleichen. Bei unterstützten Kontakten und Terminen kannst du Änderungen in beide Richtungen prüfen und jeweils eine Richtung bestätigen. Es wird nichts gelöscht oder im Hintergrund abgeglichen.' }}
+    </p>
     <p class="mb-2 small" data-managed-sync-status role="status" aria-live="polite" aria-atomic="true">{{ 'No transfer started.' if g.language == 'en' else 'Noch kein Abgleich gestartet.' }}</p>
     {% if 'contacts' in sources %}
     <button type="button" class="btn btn-outline-primary" data-managed-source="contacts" disabled>{{ 'Preview contacts for sync' if g.language == 'en' else 'Kontaktabgleich prüfen' }}</button>

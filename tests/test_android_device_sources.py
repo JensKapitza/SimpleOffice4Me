@@ -48,6 +48,9 @@ class AndroidDeviceSourceTests(PublicHttpTestCase):
         self.assertEqual(200, page.status_code)
         self.assertEqual("no-store", page.headers["Cache-Control"])
         self.assertIn(b'data-managed-sync-status role="status" aria-live="polite" aria-atomic="true"', page.data)
+        self.assertIn(b'id="managed-sync-directions"', page.data)
+        self.assertNotIn(b'Changes to existing entries are not synchronized in both directions.', page.data)
+        self.assertNotIn(b'Bestehende Eintr\xc3\xa4ge werden noch nicht in beide Richtungen abgeglichen.', page.data)
         for source in ("calendar", "contacts"):
             self.assertIn(f'data-device-source="{source}" disabled', page.get_data(as_text=True))
             response = self.gate(source)

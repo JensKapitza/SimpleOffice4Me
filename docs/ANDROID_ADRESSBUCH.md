@@ -69,7 +69,16 @@ Prüfe bei mehr als 1.000 Zeilen weniger Kalender pro Abgleich.
 Noch nicht abgedeckt: automatischer Hintergrundabgleich und Entfernen nicht
 mehr gelieferter Kontakte, Termine oder Serienausnahmen. Unvollständige oder
 zu große Antworten führen nicht zu automatischen Löschungen. Kein Rückschreiben
-und keine Änderungen an fremden Android-Konten. Die Geräteabnahme ist erst
+in diesem Sammelabgleich und keine Änderungen an fremden Android-Konten.
+Für bereits verknüpfte lokale Einträge gibt es einen getrennten Weg:
+**Gerätequellen → passender Android-Import → Vergleichen**. Die Vorschau zeigt
+unterstützte Änderungen in beide Richtungen; anschließend nur eine Richtung
+ausdrücklich bestätigen. Es gibt keinen automatischen Hintergrundabgleich und
+keine Lösch-Synchronisation. Bei Kontakten kann der Rückweg einen vorhandenen
+Geburtstag korrigieren oder neue Nummern beziehungsweise E-Mail-Adressen
+ergänzen; er gilt nicht für fremde Android-Konten. Im Kalender betrifft der
+Folgeabgleich unterstützte Einzeltermine, nicht Serien; bei CalDAV-Änderungen
+ist er auf den Titel beschränkt. Die Geräteabnahme ist erst
 erfolgreich, wenn die normalen Kontakt- und Kalender-Apps die Daten anzeigen,
 nicht bereits wenn serverseitige Tests grün sind.
 
