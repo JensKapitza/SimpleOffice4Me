@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import uuid
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from .document_store import CONTROL_DIR, DocumentStore, atomic_json_write, utc_now
 from .file_lock import exclusive_file_lock
@@ -103,7 +104,37 @@ class EurReceiptStore:
         payment_date = _iso_date(values.get("payment_date"), "Zahlungsdatum", required=False)
         return direction, payment_method, gross, vat_rate, receipt_date, payment_date
 
-    def create(self, values: dict[str, Any], document: dict[str, Any], actor: str) -> dict[str, Any]:
+    def create_from_upload(
+        self, values: dict[str, Any], stream: BinaryIO, filename: str, actor: str, *, max_bytes: int,
+    ) -> tuple[dict[str, Any], bool]:
+        """Archive once per owner and original bytes, even on parallel retries."""
+        from .v2.storage_runtime import import_document
+
+        self.validate_create(values)
+        stream.seek(0)
+        digest, size = hashlib.sha256(), 0
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            size += len(chunk)
+            if size > max_bytes:
+                raise ValueError("receipt upload exceeds byte limit")
+            digest.update(chunk)
+        if not size:
+            raise ValueError("receipt upload is empty")
+        stream.seek(0)
+        fingerprint = digest.hexdigest()
+        # A fixed set of 16 locks protects same-hash arrivals without creating
+        # a persistent lock for every uploaded file. Other writes use self.lock.
+        with exclusive_file_lock(self.lock.with_name(f".eur-intake-{fingerprint[0]}.lock")):
+            prior = next((row for row in self._read()["receipts"]
+                          if row.get("owner") == actor and row.get("document_sha256") == fingerprint), None)
+            if prior is not None:
+                return self.with_checks(prior), False
+            document = import_document(self.root, actor, stream, filename, archive=True, max_bytes=max_bytes)
+            if document.get("sha256") != fingerprint:
+                raise ValueError("receipt archive hash differs from upload")
+            return self._create(values, document, actor), True
+
+    def _create(self, values: dict[str, Any], document: dict[str, Any], actor: str) -> dict[str, Any]:
         direction, payment_method, gross, vat_rate, receipt_date, payment_date = self.validate_create(values)
         tax = (gross * vat_rate / (Decimal("100") + vat_rate)).quantize(MONEY, rounding=ROUND_HALF_UP) if vat_rate else Decimal("0.00")
         now = utc_now()

@@ -40,6 +40,13 @@
    Das ZIP behält das unveränderte XML-Original; die Lesefassung ersetzt es
    nicht. Feldzuordnung: [KoSIT XRechnung-Visualisierung](https://github.com/itplr-kosit/xrechnung-visualization).
 
+
+**Erneuter Upload:** Identische Originalbytes zum selben Benutzer öffnen den
+bereits erfassten Beleg. Umbenennen, ein anderes Datum oder abweichende
+Beträge beim Versuch ersetzen keine vorhandenen Angaben oder Zuordnungen.
+PDF und separate XML-Datei haben unterschiedliche Bytes und werden nicht
+automatisch zusammengeführt. Eine Rechnung nicht doppelt als Ausgabe erfassen.
+
 Das ZIP ist auf 500 Originale beziehungsweise 128 MiB unverpackte
 Originaldateien begrenzt. Der Stapeldruck ist auf 100 Seiten und 16 MiB pro
 Original begrenzt (XRechnung-XML: maximal 2 MiB und 500 Positionen).

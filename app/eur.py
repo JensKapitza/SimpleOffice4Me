@@ -25,7 +25,7 @@ from .eur_period_exports import (
 from .eur_store import EurReceiptStore
 from .finance_store import FinanceStore
 from .safe_paths import safe_filename
-from .v2.storage_runtime import import_document, storage_for
+from .v2.storage_runtime import storage_for
 
 
 bp = Blueprint("eur", __name__, url_prefix="/documents/accounting")
@@ -142,9 +142,21 @@ def create_receipt():
         flash(str(exc))
         return redirect(url_for("eur.receipts", **period.query()))
     try:
-        document = import_document(root, _actor(), upload, upload.filename, archive=True, max_bytes=int(current_app.config["MAX_CONTENT_LENGTH"]))
-        receipt = store.create(request.form, document, _actor())
-        flash("Beleg gespeichert." if receipt["complete"] else "Beleg gespeichert; die Prüfung zeigt noch fehlende Angaben.")
+        receipt, created = store.create_from_upload(
+            request.form, upload.stream, upload.filename, _actor(),
+            max_bytes=int(current_app.config["MAX_CONTENT_LENGTH"]),
+        )
+        if not created:
+            flash((receipt["receipt_id"],
+                   "This original is already recorded. The receipt and any bank matches stay unchanged."
+                   if g.language == "en" else
+                   "Dieses Original ist bereits erfasst. Beleg und Kontozuordnungen bleiben unverändert."),
+                  "eur_original_retry")
+            existing_date = date.fromisoformat(receipt["receipt_date"])
+            if 2000 <= existing_date.year <= 2100:
+                return redirect(url_for("eur.receipts", year=existing_date.year, month=existing_date.month))
+        else:
+            flash("Beleg gespeichert." if receipt["complete"] else "Beleg gespeichert; die Prüfung zeigt noch fehlende Angaben.")
     except (OSError, RuntimeError, ValueError) as exc:
         current_app.logger.warning("Receipt import failed (%s)", type(exc).__name__)
         flash("Beleg konnte nicht gespeichert werden.")

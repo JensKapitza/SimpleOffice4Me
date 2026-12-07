@@ -54,6 +54,7 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
             "payment_method": "bank", "vat_rate": "19", "receipt_file": (io.BytesIO(payload), name),
         }, headers=self.csrf if client is self.client else self.other_csrf)
         self.assertEqual(302, response.status_code)
+        return response
 
     def test_calendar_boundaries_basis_and_owner_isolation_use_same_data_as_list_and_zip(self):
         self.upload(b"february", "2026-02-28", "2026-03-01")
@@ -137,7 +138,7 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         Image.new("RGB", (240, 300), "white").save(image, format="PNG")
         self.upload(image.getvalue(), "2026-03-30", name="receipt.png")
         self.upload(b"<Invoice/>", "2026-04-01", name="other.xml")
-        self.upload(pdf.getvalue(), "2026-05-01")
+        self.upload(pdf.getvalue() + b"\n% separate synthetic PDF\n", "2026-05-01")
         self.upload(b"%PDF-1.4\nnot a PDF document", "2026-05-02", name="broken.pdf")
 
         with self.client.get(f"{RECEIPTS}/print.pdf?year=2026&month=3") as printed:
@@ -319,6 +320,56 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
                 links = archive.read("Kontoabgleich.csv").decode("utf-8-sig")
                 self.assertIn(f"{receipt_id};2026-04-01;80.00;", links)
                 self.assertIn(f"{receipt_id};2026-04-02;39.00;", links)
+
+    def test_repeated_original_keeps_one_receipt_and_one_bank_candidate(self):
+        fixture = Path(__file__).parent / "fixtures" / "xrechnung" / "cii-01.01a-valid.xml"
+        original = fixture.read_bytes()
+        self.upload(original, name="invoice.xml", gross="336.90")
+        saved = self.receipts.list("owner")[0]
+        retry = self.upload(original, day="2026-04-04", name="renamed.xml", gross="99.00")
+        self.assertTrue(retry.location.endswith("year=2026&month=3"))
+        with self.client.get(retry.location) as found:
+            self.assertIn(f'id="receipt-{saved["receipt_id"]}"'.encode(), found.data)
+            self.assertIn(f'href="#receipt-{saved["receipt_id"]}"'.encode(), found.data)
+            self.assertRegex(found.get_data(as_text=True), r"already recorded|bereits erfasst")
+        self.assertEqual([saved], self.receipts.list("owner"))
+        self.assertEqual(1, len(DocumentStore(self.root).list_documents()))
+
+        from app.finance_eur_receipts import candidates
+        matches = candidates(self.root, "owner", {"amount_cents": -33690, "currency": "EUR"}, {})
+        self.assertEqual([saved["receipt_id"]], [match.source_id for match in matches])
+        with self.client.get(f"{RECEIPTS}/export.zip?year=2026&quarter=1") as response:
+            with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                files = [name for name in archive.namelist() if name.startswith("Belege/")]
+                self.assertEqual(1, len(files))
+                self.assertEqual(original, archive.read(files[0]))
+        self.upload(original, name="other.xml", gross="336.90", client=self.other)
+        self.assertEqual([saved], self.receipts.list("owner"))
+        self.assertEqual(1, len(self.receipts.list("other")))
+        self.assertNotEqual(saved["receipt_id"], self.receipts.list("other")[0]["receipt_id"])
+
+    def test_two_parallel_uploads_of_same_original_only_archive_once(self):
+        original = b"<Invoice>synthetic repeated bytes</Invoice>"
+        clients = [app.test_client(), app.test_client()]
+        for client in clients:
+            self._login(client, "owner")
+        contexts = [(client, self._csrf_headers(client)) for client in clients]
+        barrier = Barrier(2)
+
+        def upload_original(context):
+            client, headers = context
+            barrier.wait(timeout=5)
+            response = client.post(RECEIPTS, data={
+                "year": "2026", "direction": "expense", "receipt_date": "2026-03-31",
+                "party": "Synthetic supplier", "gross": "119", "payment_method": "bank",
+                "vat_rate": "19", "receipt_file": (io.BytesIO(original), "parallel.xml"),
+            }, headers=headers)
+            return response.status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual([302, 302], list(pool.map(upload_original, contexts)))
+        self.assertEqual(1, len(self.receipts.list("owner")))
+        self.assertEqual(1, len(DocumentStore(self.root).list_documents()))
 
     def test_booking_period_filters_allocations_not_manual_payment_date(self):
         original = b"<Invoice>synthetic receipt archive fixture</Invoice>"

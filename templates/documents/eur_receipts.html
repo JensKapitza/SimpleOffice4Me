@@ -12,6 +12,16 @@
     </div>
   </div>
 
+  {% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="alert alert-info" role="status" aria-live="polite">
+    {% if category == 'eur_original_retry' %}
+      {{ message[1] }}
+      {% if rows | selectattr('receipt_id', 'eq', message[0]) | first %}
+      <a class="alert-link" href="#receipt-{{ message[0] }}">{{ 'Go to the existing receipt' if g.language == 'en' else 'Zum vorhandenen Beleg' }}</a>
+      {% endif %}
+    {% else %}{{ message }}{% endif %}
+  </div>
+  {% endfor %}
   <form method="get" class="card card-body mb-4">
     <div class="row align-items-end g-2">
       <div class="col-sm-3"><label class="form-label" for="eur-year">{{ 'Year' if g.language == 'en' else 'Jahr' }}</label>
@@ -82,7 +92,7 @@
   </div></section>
 
   <section aria-labelledby="receipt-list-heading"><h2 class="h4" id="receipt-list-heading">{{ 'Recorded receipts' if g.language == 'en' else 'Erfasste Belege' }}</h2><div class="table-responsive"><table class="table table-hover align-middle"><thead><tr><th scope="col">{{ 'Date' if g.language == 'en' else 'Datum' }}</th><th scope="col">{{ 'Type' if g.language == 'en' else 'Art' }}</th><th scope="col">{{ 'Partner / receipt' if g.language == 'en' else 'Geschäftspartner / Beleg' }}</th><th scope="col">{{ 'Category' if g.language == 'en' else 'Kategorie' }}</th><th scope="col">{{ 'Check' if g.language == 'en' else 'Prüfung' }}</th><th scope="col" class="text-end">{{ 'Gross' if g.language == 'en' else 'Brutto' }}</th><th scope="col"></th></tr></thead><tbody>
-    {% for row in rows %}<tr>
+    {% for row in rows %}<tr id="receipt-{{ row.receipt_id }}">
       <td>{{ row.receipt_date }}<div class="small text-secondary">{{ 'paid' if g.language == 'en' else 'bezahlt' }} {{ row.payment_date or '—' }}</div></td>
       <td><span class="badge {{ 'text-bg-success' if row.direction == 'income' else 'text-bg-danger' }}">{{ ('Income' if row.direction == 'income' else 'Expense') if g.language == 'en' else ('Einnahme' if row.direction == 'income' else 'Ausgabe') }}</span></td>
       <td><strong>{{ row.party or ('missing info' if g.language == 'en' else 'Angabe fehlt') }}</strong><div class="small text-secondary">{{ row.receipt_number or ('no receipt number' if g.language == 'en' else 'ohne Belegnummer') }} · <a href="{{ url_for('eur.receipt_document', receipt_id=row.receipt_id) }}">{{ row.document_name }}</a></div></td>
