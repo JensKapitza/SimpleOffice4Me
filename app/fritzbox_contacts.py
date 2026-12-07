@@ -130,6 +130,14 @@ def _safe_base_url(value: str) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
 
 
+def _validated_certificate_pin(url: str, pin: str) -> str:
+    if pin and not re.fullmatch(r"[0-9a-f]{64}", pin):
+        raise ValueError("ungültiger FRITZ!Box-Zertifikat-Fingerabdruck")
+    if pin and urllib.parse.urlsplit(url).scheme != "https":
+        raise ValueError("FRITZ!Box-Zertifikatsfreigabe ist nur mit HTTPS zulässig")
+    return pin
+
+
 def probe_router_certificate(base_url: str, timeout: float = 8.0) -> dict[str, str]:
     """Read certificate metadata only; never send an HTTP request or credentials."""
     url = _safe_base_url(base_url)
@@ -228,9 +236,7 @@ class FritzBoxClient:
         self.username = username.strip()
         self.password = password
         self.verify_tls = bool(verify_tls)
-        self.certificate_pin = str(certificate_pin or "").lower()
-        if self.certificate_pin and not re.fullmatch(r"[0-9a-f]{64}", self.certificate_pin):
-            raise ValueError("ungültiger FRITZ!Box-Zertifikat-Fingerabdruck")
+        self.certificate_pin = _validated_certificate_pin(self.base_url, str(certificate_pin or "").lower())
         self.timeout = max(1.0, min(float(timeout), 30.0))
         if not self.username or not self.password:
             raise ValueError("FRITZ!Box-Benutzername und Passwort sind erforderlich")
@@ -616,9 +622,7 @@ class FritzBoxStore:
         phonebook_id = int(phonebook_raw) if phonebook_raw else ""
         if phonebook_id != "" and not 0 <= int(phonebook_id) <= 9999:
             raise ValueError("ungültige Telefonbuch-ID")
-        requested_pin = str(data.get("certificate_pin", "")).lower()
-        if requested_pin and not re.fullmatch(r"[0-9a-f]{64}", requested_pin):
-            raise ValueError("ungültiger FRITZ!Box-Zertifikat-Fingerabdruck")
+        requested_pin = _validated_certificate_pin(url, str(data.get("certificate_pin", "")).lower())
         if requested_pin and validate is None:
             raise ValueError("Zertifikatsfreigabe muss vor dem Speichern erneut geprüft werden")
         with exclusive_file_lock(self.path.with_suffix(".lock")):
@@ -651,7 +655,9 @@ class FritzBoxStore:
                 "username": username,
                 "password": stored_password,
                 "verify_tls": True,
-                "certificate_pin": requested_pin or (str(previous.get("certificate_pin", "")) if not changed else ""),
+                "certificate_pin": _validated_certificate_pin(
+                    url, requested_pin or (str(previous.get("certificate_pin", "")) if not changed else ""),
+                ),
                 "phonebook_id": "" if changed else phonebook_id,
                 "mappings": {} if changed else dict(previous.get("mappings", {})),
                 "updated_at": utc_now(),

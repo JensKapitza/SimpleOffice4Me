@@ -235,6 +235,39 @@ class FritzBoxContactTests(unittest.TestCase):
             self.assertEqual(store.mapping("alice", 0, "contact-1"), 17)
             self.assertIsNone(store.mapping("alice", 1, "contact-1"))
 
+    def test_certificate_pin_requires_https_before_discovery(self):
+        with patch.object(FritzBoxClient, "_discover") as discover:
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                FritzBoxClient("http://fritz.box:49000", "alice", "test-secret", certificate_pin="ab" * 32)
+            discover.assert_not_called()
+            local = FritzBoxClient("http://fritz.box:49000", "alice", "test-secret")
+            self.assertEqual("", local.certificate_pin)
+            self.assertEqual(ssl.CERT_REQUIRED, local._tls_context.verify_mode)
+            secure = FritzBoxClient("https://fritz.box:49443", "alice", "test-secret", certificate_pin="AB" * 32)
+            self.assertEqual("ab" * 32, secure.certificate_pin)
+            self.assertEqual(2, discover.call_count)
+
+    def test_store_rejects_http_certificate_pin_before_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FritzBoxStore(directory, b"installation-key-long-enough-for-tests")
+            config = {"url": "http://fritz.box:49000", "username": "alice", "phonebook_id": "0"}
+            validate = MagicMock()
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                store.save_config("alice", {**config, "certificate_pin": "ab" * 32},
+                                  "test-secret", True, validate=validate)
+            validate.assert_not_called()
+            self.assertFalse(store.path.exists())
+
+            store.save_config("alice", config, "test-secret", True)
+            payload = json.loads(store.path.read_text(encoding="utf-8"))
+            payload["connections"][0]["certificate_pin"] = "ab" * 32
+            store.path.write_text(json.dumps(payload), encoding="utf-8")
+            before = store.path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                store.save_config("alice", config, "test-secret", True, validate=validate)
+            validate.assert_not_called()
+            self.assertEqual(before, store.path.read_bytes())
+
     def test_explicit_certificate_pin_is_committed_only_after_validation_and_scoped_to_target(self):
         with tempfile.TemporaryDirectory() as directory:
             store = FritzBoxStore(Path(directory), b"installation-key-long-enough-for-tests")
