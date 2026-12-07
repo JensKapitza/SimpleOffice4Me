@@ -35,8 +35,8 @@ class DesktopOcrDependenciesTests(unittest.TestCase):
         crypto = [req for req in requirements if req.name == "cryptography"]
         self.assertEqual(1, len(crypto))
         for platform, machine, expected in (
-            ("darwin", "arm64", "<51,>=50.0.2"),
-            ("linux", "x86_64", "<51,>=50.0.2"),
+            ("darwin", "arm64", "<52,>=50.0.2"),
+            ("linux", "x86_64", "<52,>=50.0.2"),
         ):
             with self.subTest(platform=platform, machine=machine):
                 environment = {"sys_platform": platform, "platform_machine": machine}

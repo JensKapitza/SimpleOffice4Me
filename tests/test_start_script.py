@@ -95,7 +95,7 @@ class StartScriptTests(unittest.TestCase):
             '"reportlab": ">=4.0,<6"',
             '"pypdf": ">=6.21.4,<8"',
             '"waitress": ">=3.0,<4"',
-            '"cryptography": ">=50.0.2,<51"',
+            '"cryptography": ">=50.0.2,<52"',
             '"watchdog": ">=6,<7"',
             '"tzdata": ">=2024.1"',
         ):
