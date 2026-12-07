@@ -1,0 +1,18 @@
+<form class="card-body row g-2 align-items-end" method="get" action="{{ url_for('.index', _anchor='bank-bookings') }}">
+  <input type="hidden" name="account_id" value="{{ selected_account_id }}">
+  <div class="col-sm-4">
+    <label class="form-label" for="booking-from">{{ 'Booking date from' if g.language == 'en' else 'Buchungsdatum von' }}</label>
+    <input class="form-control" id="booking-from" type="date" name="booking_from" value="{{ booking_view.start }}">
+  </div>
+  <div class="col-sm-4">
+    <label class="form-label" for="booking-to">{{ 'Booking date to' if g.language == 'en' else 'Buchungsdatum bis' }}</label>
+    <input class="form-control" id="booking-to" type="date" name="booking_to" value="{{ booking_view.end }}">
+  </div>
+  <div class="col-sm-4 d-flex flex-wrap gap-2">
+    <button class="btn btn-primary" type="submit">{{ 'Filter' if g.language == 'en' else 'Filtern' }}</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('.index', account_id=selected_account_id, _anchor='bank-bookings') }}">{{ 'Reset' if g.language == 'en' else 'Zurücksetzen' }}</a>
+  </div>
+  {% if booking_view.invalid %}
+  <p class="col-12 text-danger mb-0" role="alert">{{ 'Use valid booking dates in order and a valid page number.' if g.language == 'en' else 'Bitte gültige Buchungsdaten in aufsteigender Reihenfolge und eine gültige Seitennummer wählen.' }}</p>
+  {% endif %}
+</form>

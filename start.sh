@@ -70,20 +70,24 @@ Die gefundenen Python-Pakete werden vor dem Dependency-Install gegen die
 SimpleOffice-Versionsanforderungen geprüft. Nur fehlende oder zu alte Pakete
 fallen anschließend auf pip in der lokalen .venv zurück.
 
-Der normale Webstart installiert ausdrücklich keine optionalen SFTP/SSH-Pakete.
-Paramiko, PyNaCl und bcrypt werden erst von ./start-sftp.sh benötigt und dort
-separat installiert. Unter Termux kommt cryptography weiterhin bevorzugt aus
-pkg; pip probiert für die übrigen Laufzeitpakete zuerst fertige Wheels.
+Der normale Webstart ergänzt fehlende optionale Wheels in der Projekt-.venv:
+Piper, RapidOCR/ONNX Runtime und Paramiko/Invoke. Installationen verwenden nur
+fertige Wheels, bauen also keine nativen Pakete aus Quellcode. Nicht passende
+Plattformen überspringen diese Extras mit einer Warnung; Systemfunktionen wie
+Tesseract bleiben verfügbar. Unter Termux bleiben native Pakete bei pkg und
+SFTP nutzt weiterhin ./start-sftp.sh.
 
 Native Paketinstallation kann mit SIMPLEOFFICE_NATIVE_PACKAGES=0 deaktiviert
 werden. Eine vorhandene .venv wird nur dann neu erzeugt, wenn native Pakete
 sonst durch ihre Isolation nicht sichtbar wären.
 
-Optionale Linux-Engines werden nur auf ausdrücklichen Wunsch installiert:
-  SIMPLEOFFICE_PIPER_INSTALL=1 ./start.sh setup
-  SIMPLEOFFICE_OCR_INSTALL=1 ./start.sh setup
-Stimmenmodelle bleiben separat. Termux überspringt beide Wheel-Installationen.
-run und --check-system installieren keine Engines.
+Optionale Wheels werden beim normalen Setup versucht. Das kann bei fehlender
+Internetverbindung den Start verlängern. Deaktivieren:
+  SIMPLEOFFICE_PIPER_INSTALL=0 ./start.sh
+  SIMPLEOFFICE_OCR_INSTALL=0 ./start.sh
+  SIMPLEOFFICE_SFTP_INSTALL=0 ./start.sh
+Stimmenmodelle bleiben separat. Termux überspringt Piper/OCR-Wheels. run und
+--check-system installieren keine Pakete.
 
 Beispiele:
   ./start.sh --google-json /etc/simpleoffice/google-oauth.json \
@@ -525,11 +529,15 @@ piper_available() {
 
 optional_engines_ready() {
   [ "$IS_TERMUX" -eq 1 ] && return 0
-  if [ "${SIMPLEOFFICE_PIPER_INSTALL:-0}" = "1" ] && ! piper_available; then
+  if [ "${SIMPLEOFFICE_PIPER_INSTALL:-1}" = "1" ] && ! piper_available; then
     return 1
   fi
-  if [ "${SIMPLEOFFICE_OCR_INSTALL:-0}" = "1" ] &&
+  if [ "${SIMPLEOFFICE_OCR_INSTALL:-1}" = "1" ] &&
      ! "$VENV/bin/python" -c 'import rapidocr, onnxruntime' >/dev/null 2>&1; then
+    return 1
+  fi
+  if [ "${SIMPLEOFFICE_SFTP_INSTALL:-1}" = "1" ] &&
+     ! "$VENV/bin/python" -c 'import invoke, paramiko' >/dev/null 2>&1; then
     return 1
   fi
   return 0
@@ -805,7 +813,7 @@ install_optional_piper() {
     echo "Piper-CLI wird unter Termux übersprungen (keine unterstützte Wheel-Installation)."
     return 0
   }
-  [ "${SIMPLEOFFICE_PIPER_INSTALL:-0}" = "1" ] || {
+  [ "${SIMPLEOFFICE_PIPER_INSTALL:-1}" = "1" ] || {
     echo "Optionale Piper-Installation ist deaktiviert (SIMPLEOFFICE_PIPER_INSTALL=1 aktiviert sie)."
     return 0
   }
@@ -832,7 +840,7 @@ install_optional_ocr() {
     echo "RapidOCR/ONNX Runtime werden unter Termux übersprungen; dort bleibt Tesseract verfügbar."
     return 0
   }
-  [ "${SIMPLEOFFICE_OCR_INSTALL:-0}" = "1" ] || {
+  [ "${SIMPLEOFFICE_OCR_INSTALL:-1}" = "1" ] || {
     echo "Optionale RapidOCR-Installation ist deaktiviert (SIMPLEOFFICE_OCR_INSTALL=1 aktiviert sie)."
     return 0
   }
@@ -854,6 +862,34 @@ install_optional_ocr() {
   echo "RapidOCR und ONNX Runtime sind bereit. Modelle werden bei der Installation nicht geladen."
 }
 
+install_optional_sftp() {
+  [ "$IS_TERMUX" -eq 0 ] || {
+    echo "Paramiko wird unter Termux separat durch ./start-sftp.sh mit nativen pkg-Paketen eingerichtet."
+    return 0
+  }
+  [ "${SIMPLEOFFICE_SFTP_INSTALL:-1}" = "1" ] || {
+    echo "Optionale Paramiko-Installation ist deaktiviert (SIMPLEOFFICE_SFTP_INSTALL=1 aktiviert sie)."
+    return 0
+  }
+  if "$VENV/bin/python" -c 'import invoke, paramiko' >/dev/null 2>&1; then
+    echo "Paramiko und Invoke sind in $VENV verfügbar."
+    return 0
+  fi
+
+  echo "Installiere optionale Paramiko/Invoke-Wheels in $VENV ..."
+  if ! "$VENV/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: \
+      'paramiko>=3.5,<6' 'invoke>=2.0'; then
+    echo "WARNUNG: Paramiko/Invoke konnten nicht installiert werden; SFTP bleibt deaktiviert." >&2
+    return 0
+  fi
+  if ! "$VENV/bin/python" -c 'import invoke, paramiko' >/dev/null 2>&1; then
+    echo "WARNUNG: Paramiko/Invoke wurden installiert, lassen sich aber nicht importieren." >&2
+    return 0
+  fi
+  echo "Paramiko und Invoke sind bereit."
+}
+
+install_optional_sftp
 install_optional_ocr
 install_optional_piper
 

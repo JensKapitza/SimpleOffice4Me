@@ -149,3 +149,20 @@ Ein Code-Rollback entfernt die Waitress-Abhängigkeit; Daten bleiben
 unverändert. Für eine kurzfristige lokale Fehlersuche kann Flask weiterhin
 manuell mit `python -m flask --app app run` gestartet werden. Dieser Weg ist
 nur für Entwicklung vorgesehen und zeigt deshalb wieder die Warnung an.
+
+## Electron-Testpaket für Intel-Macs
+
+Der Desktop-Workflow baut die Intel-DMG `SimpleOffice4Me-macos-x64.dmg`
+getrennt von `SimpleOffice4Me-macos-arm64.dmg`. Für Intel die
+`x64`-Variante aus dem erfolgreichen Build verwenden und ihre Prüfsumme
+mit der beigelegten `SHA256SUMS` vergleichen. Die Python-Anwendung ist
+enthalten. Sie benötigt beim Endnutzer weder Homebrew noch System-Python,
+bleibt lokal auf Loopback und verwendet den lokalen Benutzer-Datenordner.
+Ein CI-Artefakt ist keine signierte oder notarisierte Veröffentlichung;
+keine macOS-Schutzfunktionen dafür abschalten.
+
+RapidOCR ist im Intel-Paket nicht eingebaut: Das aktuell eingesetzte
+ONNX Runtime liefert kein passendes macOS-Intel-Wheel. Andere Pakete
+bleiben unverändert. `cryptography` wird für Intel ohne Versionsrückschritt
+mit statischem OpenSSL gebaut. Der Workflow prüft beide Binärarchitekturen
+und startet die App aus der eingebundenen DMG mit einem Wegwerfprofil.

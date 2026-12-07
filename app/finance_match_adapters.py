@@ -9,6 +9,7 @@ from typing import Any
 from .business_documents import invoice_state, invoices
 from .finance_matching import MatchCandidate, propose_matches
 from .finance_store import FinanceStore
+from .finance_eur_receipts import SOURCE_TYPE as EUR_RECEIPT_SOURCE, candidates as eur_receipt_candidates
 from .euer_store import EuerStore
 from .rental_billing import RentalBillingStore
 from .contact_store import ContactStore
@@ -109,12 +110,31 @@ def rental_candidates(root: Path, actor: str) -> list[MatchCandidate]:
     return result
 
 
-def proposals_for_transaction(root: Path, store: FinanceStore, transaction_id: str, actor: str, *, limit: int = 12) -> list[dict[str, Any]]:
+def proposals_for_transaction(root: Path, store: FinanceStore, transaction_id: str, actor: str, *, limit: int = 12, include_eur_receipts: bool = True) -> list[dict[str, Any]]:
     transaction = store.bank_transaction(transaction_id, actor)
+    allocated: dict[str, int] = {}
+    for match in store.eur_receipt_matches(actor) if include_eur_receipts else []:
+        key = match["source_id"]
+        allocated[key] = allocated.get(key, 0) + match["allocated_cents"]
+    eur = ({item.source_id: item for item in eur_receipt_candidates(root, actor, transaction, allocated)}
+           if include_eur_receipts else {})
+    remaining = store.transaction_match_allocation(transaction_id, actor)["remaining_cents"] if eur else 0
+    confirmed = {item["source_id"] for item in store.transaction_matches(transaction_id, actor)
+                 if item["source_type"] == EUR_RECEIPT_SOURCE} if eur else set()
     candidates = (
         invoice_candidates(root, actor)
         + obligation_candidates(store, actor)
         + receipt_candidates(root, actor)
         + rental_candidates(root, actor)
+        + [item for key, item in eur.items() if remaining and key not in confirmed]
     )
-    return [item.as_dict() for item in propose_matches(transaction, candidates, limit=limit)]
+    result = []
+    for item in propose_matches(transaction, candidates, limit=limit):
+        proposal = item.as_dict()
+        if item.source_type == EUR_RECEIPT_SOURCE:
+            receipt = eur[item.source_id]
+            cents = min(remaining, receipt.amount_cents)
+            proposal.update(label=receipt.counterparty_name, receipt_number=receipt.reference,
+                            suggested_amount=f"{cents // 100}.{cents % 100:02d}")
+        result.append(proposal)
+    return result

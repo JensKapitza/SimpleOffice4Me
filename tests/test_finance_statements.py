@@ -35,6 +35,51 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual("already_imported", again["status"])
         self.assertEqual(2, len(self.store.bank_transactions(self.account["account_id"], "jens")))
 
+    def test_csv_uses_the_party_for_the_direction_not_own_iban(self):
+        own, sender, recipient = "DE89370400440532013000", "DE12500105170648489890", "DE44500105175407324931"
+        raw = (
+            f"IBAN: {own}\n"
+            "Buchungstag;Betrag;IBAN;Auftraggeber;Auftraggeber-IBAN;Empfänger;Empfänger-IBAN\n"
+            f"30.09.2026;119,00;{own};Kunde A;{sender};Eigener Name;{own}\n"
+            f"01.10.2026;-35,00;{own};Eigener Name;{own};Lieferant B;{recipient}\n"
+            f"02.10.2026;42,00;{own};Kunde C;;Eigener Name;{own}\n"
+        ).encode()
+        parsed = parse_statement_bytes(raw, "multiple-ibans.csv")[0]
+        self.assertEqual(own, parsed.account_iban)
+        self.assertEqual([("Kunde A", sender), ("Lieferant B", recipient), ("Kunde C", "")],
+                         [(row["counterparty_name"], row["counterparty_iban"]) for row in parsed.transactions])
+        self.assertEqual(own, parsed.transactions[0]["raw"]["IBAN"])
+        self.assertEqual(sender, parsed.transactions[0]["raw"]["Auftraggeber-IBAN"])
+        self.assertEqual(3, self.importer.commit(raw, "multiple-ibans.csv", "jens")["created"])
+        saved = self.store.bank_transactions(self.account["account_id"], "jens")
+        self.assertEqual(["", recipient, sender], [row["counterparty_iban"] for row in saved])
+
+    def test_csv_generic_iban_remains_compatible_except_known_own_account(self):
+        own, sender = "DE89370400440532013000", "DE12500105170648489890"
+        raw = (f"IBAN: {own}\nBuchungstag;Betrag;IBAN\n"
+               f"30.09.2026;119,00;{sender}\n01.10.2026;30,00;{own}\n").encode()
+        rows = parse_statement_bytes(raw, "legacy.csv")[0].transactions
+        self.assertEqual([sender, ""], [row["counterparty_iban"] for row in rows])
+
+    def test_camt_total_has_no_single_sender_or_component_reference(self):
+        raw = b"""<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><Stmt>
+<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>
+<Ntry><Amt Ccy="EUR">119.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><BookgDt><Dt>2026-09-30</Dt></BookgDt>
+<AcctSvcrRef>TOTAL-1</AcctSvcrRef><AddtlNtryInf>Two incoming credits</AddtlNtryInf><NtryDtls>
+<TxDtls><Refs><AcctSvcrRef>PART-1</AcctSvcrRef><EndToEndId>PART-E2E</EndToEndId></Refs>
+<RltdPties><Dbtr><Nm>Sender One</Nm></Dbtr><DbtrAcct><Id><IBAN>DE12500105170648489890</IBAN></Id></DbtrAcct>
+</RltdPties><RmtInf><Ustrd>Invoice 581</Ustrd></RmtInf></TxDtls>
+<TxDtls><RltdPties><Dbtr><Nm>Sender Two</Nm></Dbtr></RltdPties></TxDtls>
+</NtryDtls></Ntry></Stmt></Document>"""
+        statement = parse_statement_bytes(raw, "aggregate.xml")[0]
+        self.assertEqual("DE89370400440532013000", statement.account_iban)
+        self.assertEqual(1, len(statement.transactions))
+        row = statement.transactions[0]
+        self.assertEqual((11900, "TOTAL-1", "Two incoming credits"),
+                         (row["amount_cents"], row["bank_transaction_id"], row["purpose"]))
+        self.assertEqual(("", "", ""), (row["counterparty_name"], row["counterparty_iban"], row["end_to_end_id"]))
+        self.assertIs(row["raw"]["camt_aggregate"], True)
+
     def test_csv_preamble_iban_accepts_long_separator_whitespace(self):
         raw = (
             "IBAN" + (" " * 100_000) + "DE89370400440532013000\n"
