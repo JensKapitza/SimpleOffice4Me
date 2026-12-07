@@ -132,3 +132,27 @@ The display also validates saved provenance against the canonical import path
 limits (UTF-8 byte length, segment and depth limits, NFC and portable names).
 Malformed legacy metadata is not rendered or interpreted as a filesystem path;
 the document remains unchanged and accessible under its usual permissions.
+
+The folder-upload preflight now uses the same canonical relative-path
+validator as the saved provenance display. In particular, ASCII DEL
+(U+007F) in a directory or basename rejects the whole multipart batch
+before inbox or storage operations, rather than importing a path that
+cannot subsequently be displayed as provenance. Normalized Windows path
+separators, interior whitespace and ordinary Unicode remain supported.
+Existing documents and legacy flat-upload validation are unchanged.
+
+An identical replay also refuses a conflicting recorded folder ID or source
+folder name. These fields are derived from the validated source identity and
+path; replacing them silently could change the associated Smart View or
+discard contradictory metadata. Missing legacy fields are still backfilled
+once, preserving unrelated metadata. A conflict leaves the existing origin
+and original bytes unchanged.
+
+A replay with an omitted modification-time manifest also validates any
+previously stored modification time. Invalid legacy values (including
+booleans, floats and out-of-range integers) are conflicts, not an
+acknowledged replay. An explicitly null legacy value means unknown, just
+like an omitted value, and may be backfilled by a valid reported time
+(including epoch zero). A known valid value is preserved when the client
+omits the time; a different known value remains a conflict. No existing
+source bytes are modified.

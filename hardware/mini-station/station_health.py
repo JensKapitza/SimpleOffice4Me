@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 from ipaddress import ip_address
 import json
 import os
@@ -12,6 +13,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 
 SUPPORTED = ("Raspberry Pi Zero 2 W", "Raspberry Pi Zero W", "Raspberry Pi Zero",
              "Raspberry Pi 3 Model B Plus", "Raspberry Pi 3 Model B", "Raspberry Pi 5 Model B",
@@ -144,38 +146,145 @@ def classify_network(rows, sys_net: Path) -> dict:
         if transport is not None:
             paths[transport].append(row)
 
-    status = {}
-    for transport, interfaces in paths.items():
-        states = {str(row.get("operstate", "")) for row in interfaces}
-        # Link status is an observation, not a WLAN authentication diagnosis.
-        if not interfaces:
-            link = "not_detected"
-        elif "UP" in states:
-            link = "up"
-        elif "DORMANT" in states:
-            link = "waiting"
-        elif states <= {"DOWN", "LOWERLAYERDOWN", "NOTPRESENT"}:
-            link = "down"
-        else:
-            link = "unknown"
-        entries = (row["addr_info"] for row in interfaces if isinstance(row.get("addr_info"), list))
-        families = {entry["family"] for addresses in entries for entry in addresses if _usable_address(entry)}
-        status[transport] = {
-            "link": link, "ip": "present" if families else "none_observed",
-            "ipv4": "present" if "inet" in families else "none_observed",
-            "ipv6": "present" if "inet6" in families else "none_observed",
-        }
+    status = {transport: _transport_status(interfaces) for transport, interfaces in paths.items()}
     return {"network_probe": "observed", "pairing": "not_implemented", **status}
 
 
-def local_network_status(sys_net: Path = Path("/sys/class/net")) -> dict:
+def _transport_status(interfaces: list[dict]) -> dict[str, str]:
+    states = {str(row.get("operstate", "")) for row in interfaces}
+    if not interfaces:
+        link = "not_detected"
+    elif "UP" in states:
+        link = "up"
+    elif "DORMANT" in states:
+        link = "waiting"
+    elif states <= {"DOWN", "LOWERLAYERDOWN", "NOTPRESENT"}:
+        link = "down"
+    else:
+        link = "unknown"
+    entries = (row["addr_info"] for row in interfaces if isinstance(row.get("addr_info"), list))
+    families = {entry["family"] for addresses in entries for entry in addresses if _usable_address(entry)}
+    return {"link": link, "ip": "present" if families else "none_observed",
+            "ipv4": "present" if "inet" in families else "none_observed",
+            "ipv6": "present" if "inet6" in families else "none_observed"}
+
+
+_NM = "org.freedesktop.NetworkManager"
+_NM_PATH = "/org/freedesktop/NetworkManager"
+_NM_DEVICE = re.compile(r"/org/freedesktop/NetworkManager/Devices/[0-9]+")
+_LOCAL_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+_MAX_RADIOS = 8
+
+
+def _radio_bus(interface: Path) -> str:
+    try:
+        bus = (interface / "device/subsystem").resolve(strict=True).name
+    except (OSError, RuntimeError):
+        return "unknown"
+    return "usb" if bus == "usb" else "internal" if bus in {"sdio", "platform", "pci"} else "unknown"
+
+
+def _dbus_call(gdbus: str, destination: str, obj: str, method: str, arguments: list[str], deadline: float) -> str:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("local network probe deadline")
+    command = [gdbus, "call", "--system", "--dest", destination, "--object-path", obj,
+               "--method", method, "--timeout", "1", *arguments]
+    work = subprocess.run(command, check=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, timeout=min(remaining, 1))
+    if len(work.stdout) > 1024:
+        raise ValueError("unexpected local network reply")
+    return work.stdout.decode("ascii").strip()
+
+
+def _nm_owner(gdbus: str | None, deadline: float) -> str | None:
+    if not gdbus:
+        return None
+    try:
+        # Address only the already running daemon's unique bus name. Calling a
+        # well-known service directly may activate it when it is not running.
+        reply = _dbus_call(gdbus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                           "org.freedesktop.DBus.GetNameOwner", [_NM], deadline)
+        match = re.fullmatch(r"\('(:[0-9]+\.[0-9]+)',\)", reply)
+        return match[1] if match else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _nm_radio(gdbus: str | None, owner: str | None, name: str, deadline: float) -> tuple[str, str]:
+    if not gdbus or not owner:
+        return "unknown", "unknown"
+    try:
+        device = _dbus_call(gdbus, owner, _NM_PATH, _NM + ".GetDeviceByIpIface", [name], deadline)
+        match = re.fullmatch(r"\(objectpath '([^']+)',\)", device)
+        if not match or not _NM_DEVICE.fullmatch(match[1]):
+            raise ValueError("unexpected NetworkManager device")
+        path = match[1]
+        state_reply = _dbus_call(gdbus, owner, path, "org.freedesktop.DBus.Properties.Get",
+                                 [_NM + ".Device", "StateReason"], deadline)
+        state_reason = re.fullmatch(r"\(<\(uint32 ([0-9]{1,10}), uint32 ([0-9]{1,10})\)>,\)", state_reply)
+        if not state_reason:
+            raise ValueError("unexpected NetworkManager device state")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "unknown", "unknown"
+    state, reason = map(int, state_reason.groups())
+    if state in {30, 120} and reason in {7, 8, 9, 10, 11}:
+        stage = "authentication_failed"
+    elif state in {30, 120} and reason in {5, 6, 15, 16, 17}:
+        stage = "ip_failed"
+    else:
+        stage = {10: "unmanaged", 20: "unavailable", 30: "disconnected", 40: "connecting",
+                 50: "connecting", 60: "authentication", 70: "ip_config", 80: "ip_config",
+                 90: "ip_config", 100: "connected", 110: "disconnected", 120: "failed"}.get(state, "unknown")
+    dhcp = "unknown"
+    if state in {80, 90, 100}:
+        try:
+            config = _dbus_call(gdbus, owner, path, "org.freedesktop.DBus.Properties.Get",
+                                [_NM + ".Device", "Dhcp4Config"], deadline)
+            if re.fullmatch(r"\(<objectpath '/org/freedesktop/NetworkManager/DHCP4Config/[0-9]+'>,\)", config):
+                dhcp = "observed"
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return stage, dhcp
+
+
+def _wifi_observations(rows: list, sys_net: Path) -> list[dict]:
+    selected = {}
+    for row in rows:
+        name = row.get("ifname")
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}", name)
+                or row.get("link_type") != "ether"):
+            continue
+        interface = sys_net / name
+        if (interface / "wireless").is_dir() or (interface / "phy80211").exists():
+            selected[name] = row
+    if not selected:
+        return []
+    gdbus = shutil.which("gdbus", path=_LOCAL_PATH)
+    deadline = time.monotonic() + 2.5
+    owner = _nm_owner(gdbus, deadline)
+    output = []
+    for name in sorted(selected)[:_MAX_RADIOS]:
+        stage, dhcp = _nm_radio(gdbus, owner, name, deadline)
+        status = _transport_status([selected[name]])
+        del status["ip"]
+        output.append({"bus": _radio_bus(sys_net / name), "stage": stage, "dhcp4": dhcp, **status})
+    return output
+
+
+def local_network_status(sys_net: Path = Path("/sys/class/net"), *, details: bool = False) -> dict:
     """Read kernel state without joining, testing a remote endpoint or returning addresses."""
-    ip = shutil.which("ip", path="/usr/sbin:/usr/bin:/sbin:/bin")
+    ip = shutil.which("ip", path=_LOCAL_PATH)
     if ip is not None:
         try:
             result = subprocess.run([ip, "-json", "address", "show"],
                                     check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3)
-            return classify_network(json.loads(result.stdout), sys_net)
+            rows = json.loads(result.stdout)
+            status = classify_network(rows, sys_net)
+            if details:
+                status.update(observed_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                              wifi_interfaces=_wifi_observations(rows, sys_net))
+            return status
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
     return {"network_probe": "unavailable", "pairing": "not_implemented",
@@ -207,12 +316,13 @@ def main(argv=None) -> int:
     mode.add_argument("--network-report", type=Path, help="Write redacted network state without connecting")
     parser.add_argument("--plan", default="/etc/simpleoffice-scanstation/plan.json", type=Path)
     parser.add_argument("--image-profile-path", default=IMAGE_PROFILE_PATH, type=Path)
+    parser.add_argument("--network-details", action="store_true", help="Include redacted local interface observations")
     args = parser.parse_args(argv)
     if args.network_status:
-        print(json.dumps(local_network_status(), ensure_ascii=True, sort_keys=True))
+        print(json.dumps(local_network_status(details=True) if args.network_details else local_network_status(), ensure_ascii=True, sort_keys=True))
         return 0
     if args.network_report:
-        write_status(args.network_report, local_network_status())
+        write_status(args.network_report, local_network_status(details=True) if args.network_details else local_network_status())
         return 0
     status = boot_status(args.model_path)
     status.update(image_model_status(args.image_profile_path, status["hardware"]))

@@ -2,8 +2,9 @@
 
 Im **nahtlos eingebauten** Einstieg **Gerätequellen → Mit Android abgleichen**
 verwaltet die APK ihre eigenen Kontakte und Kalender. Keine zweite App, kein
-separates App-Passwort. In diesem ersten Stand ist der Abgleich ausdrücklich
-eine Aktion im Vordergrund und läuft ausschließlich von SimpleOffice zu Android.
+separates App-Passwort. Dieser Sammelabgleich ist ausdrücklich eine Aktion
+im Vordergrund und läuft von SimpleOffice zu Android. Der getrennte bestätigte
+Folgeabgleich verknüpfter Einträge wird weiter unten beschrieben.
 
 1. In der APK in SimpleOffice anmelden. **Kontakte abgleichen** auswählen oder
    die gewünschten Kalender ankreuzen und **Ausgewählte Kalender abgleichen**
@@ -69,7 +70,17 @@ Prüfe bei mehr als 1.000 Zeilen weniger Kalender pro Abgleich.
 Noch nicht abgedeckt: automatischer Hintergrundabgleich und Entfernen nicht
 mehr gelieferter Kontakte, Termine oder Serienausnahmen. Unvollständige oder
 zu große Antworten führen nicht zu automatischen Löschungen. Kein Rückschreiben
-und keine Änderungen an fremden Android-Konten. Die Geräteabnahme ist erst
+in diesem Sammelabgleich und keine Änderungen an fremden Android-Konten.
+Für bereits verknüpfte lokale Einträge gibt es einen getrennten Weg:
+**Gerätequellen → passender Android-Import → Vergleichen**. Die Vorschau zeigt
+unterstützte Änderungen in beide Richtungen; anschließend nur eine Richtung
+ausdrücklich bestätigen. Es gibt keinen automatischen Hintergrundabgleich und
+keine Lösch-Synchronisation. Bei Kontakten kann der Rückweg einen vorhandenen
+Geburtstag korrigieren oder neue Nummern beziehungsweise E-Mail-Adressen
+ergänzen; der Rückweg gilt nur für verknüpfte lokale Gerätekontakte ohne
+Android-Konto, nicht für Kontakte fremder Konten. Im Kalender betrifft der
+Folgeabgleich unterstützte Einzeltermine, nicht Serien; bei CalDAV-Änderungen
+ist er auf den Titel beschränkt. Die Geräteabnahme ist erst
 erfolgreich, wenn die normalen Kontakt- und Kalender-Apps die Daten anzeigen,
 nicht bereits wenn serverseitige Tests grün sind.
 
