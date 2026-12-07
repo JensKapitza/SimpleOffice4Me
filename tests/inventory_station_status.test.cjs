@@ -106,3 +106,18 @@ test("network viewer distinguishes IPv6-only links from IPv4 and checks aggregat
     ["wifi", {...wireless, ipv4: "192.0.2.25"}], ["ethernet", {link: "up", ip: "present"}],
   ]) assert.throws(() => viewNetwork({...current, [transport]: report}));
 });
+
+test("extended network observations require a real canonical UTC date", () => {
+  const radio = {bus: "internal", stage: "connected", dhcp4: "observed",
+    link: "up", ipv4: "present", ipv6: "none_observed"};
+  const report = {...network, wifi: {link: "up", ip: "present", ipv4: "present", ipv6: "none_observed"},
+    ethernet: {link: "not_detected", ip: "none_observed", ipv4: "none_observed", ipv6: "none_observed"},
+    wifi_interfaces: [radio]};
+  const timestamp = "2024-02-29T23:59:59Z";
+  assert.deepEqual(readNetwork({...report, observed_at: timestamp}),
+    {observed: true, wifi: report.wifi, ethernet: report.ethernet, radios: [radio], observedAt: timestamp});
+  for (const invalid of ["2026-02-29T10:00:00Z", "2026-04-31T10:00:00Z", "2026-12-07T24:00:00Z",
+    "2026-13-01T10:00:00Z", "2026-12-07T10:00:00+00:00"]) {
+    assert.throws(() => readNetwork({...report, observed_at: invalid}), /invalid report/, invalid);
+  }
+});

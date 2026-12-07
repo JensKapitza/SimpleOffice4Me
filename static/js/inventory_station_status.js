@@ -40,7 +40,9 @@
   const projectNetwork = (raw) => {
     if (typeof raw !== "string" || !raw.length || raw.length > 4096) throw new Error("invalid report");
     const report = JSON.parse(raw);
-    if (!exactKeys(report, ["network_probe", "pairing", "wifi", "ethernet"])
+    const baseKeys = ["network_probe", "pairing", "wifi", "ethernet"];
+    const hasInterfaceReport = exactKeys(report, [...baseKeys, "observed_at", "wifi_interfaces"]);
+    if (!(exactKeys(report, baseKeys) || hasInterfaceReport)
         || !["observed", "unavailable"].includes(report.network_probe)
         || report.pairing !== "not_implemented") throw new Error("invalid report");
     const observed = report.network_probe === "observed";
@@ -57,7 +59,26 @@
         throw new Error("invalid report");
       }
     }
-    return {observed, wifi: report.wifi, ethernet: report.ethernet};
+    const radios = hasInterfaceReport ? report.wifi_interfaces : [];
+    if (hasInterfaceReport && (!observed || !detailed || !Array.isArray(radios) || radios.length > 8
+        || typeof report.observed_at !== "string"
+        || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(report.observed_at)
+        || !Number.isFinite(Date.parse(report.observed_at))
+        || new Date(report.observed_at).toISOString() !== report.observed_at.replace(/Z$/, ".000Z")))
+      throw new Error("invalid report");
+    for (const interfaceReport of radios) {
+      if (!exactKeys(interfaceReport, ["bus", "stage", "dhcp4", "link", "ipv4", "ipv6"])
+          || !["internal", "usb", "unknown"].includes(interfaceReport.bus)
+          || !["unknown", "unmanaged", "unavailable", "disconnected", "connecting",
+            "authentication", "authentication_failed", "ip_config", "ip_failed", "connected", "failed"]
+            .includes(interfaceReport.stage)
+          || !["observed", "unknown"].includes(interfaceReport.dhcp4)
+          || !["down", "waiting", "unknown", "up"].includes(interfaceReport.link)
+          || [interfaceReport.ipv4, interfaceReport.ipv6].some(value => !["present", "none_observed"].includes(value)))
+        throw new Error("invalid interface report");
+    }
+    const summary = {observed, wifi: report.wifi, ethernet: report.ethernet};
+    return hasInterfaceReport ? {...summary, radios, observedAt: report.observed_at} : summary;
   };
 
   const wifiReasons = ["iw_missing", "probe_timeout", "probe_failed", "output_too_large", "no_radio_reported"];
@@ -133,10 +154,19 @@
     const {up, down, waiting, absent, unknown, present, missing} = network.dataset;
     const link = {up, down, waiting, not_detected: absent, unknown};
     const address = {present, none_observed: missing, unknown};
+    const deviceTable = network.querySelector("[data-network-interfaces]");
+    const rows = deviceTable.querySelector("tbody");
+    const timestamp = network.querySelector("[data-network-observation-time]");
+    const labels = new Map(Array.from(network.querySelectorAll("[data-network-label]"),
+      item => [item.dataset.networkLabel, item.content.textContent.trim()]));
     bindFile(network.querySelector("[data-network-file]"), () => {
       table.hidden = true;
       message.textContent = "";
       for (const cell of cells) cell.textContent = "";
+      deviceTable.hidden = true;
+      timestamp.hidden = true;
+      timestamp.querySelector("time").textContent = "";
+      rows.replaceChildren();
     }, raw => {
       const report = projectNetwork(raw);
       message.textContent = report.observed ? network.dataset.observed : network.dataset.unavailable;
@@ -147,6 +177,26 @@
         cell.textContent = stage === "link" ? link[status.link] : address[status[stage] ?? "unknown"];
       }
       table.hidden = false;
+      if (report.observedAt) {
+        const timeLabel = timestamp.querySelector("time");
+        timeLabel.dateTime = report.observedAt;
+        timeLabel.textContent = report.observedAt.replace("T", " ").replace("Z", " UTC");
+        timestamp.hidden = false;
+      }
+      const radios = report.radios ?? [];
+      radios.forEach((radio, index) => {
+        const row = rows.insertRow();
+        const header = document.createElement("th");
+        header.scope = "row";
+        header.textContent = `${index + 1} · ${labels.get(radio.bus)}`;
+        row.append(header);
+        row.insertCell().textContent = link[radio.link];
+        row.insertCell().textContent = labels.get(radio.stage);
+        row.insertCell().textContent = address[radio.ipv4];
+        row.insertCell().textContent = address[radio.ipv6];
+        row.insertCell().textContent = labels.get(radio.dhcp4 === "observed" ? "dhcp-observed" : "unknown");
+      });
+      deviceTable.hidden = radios.length === 0;
     }, () => { message.textContent = network.dataset.invalid; });
   }
   const capabilities = document.querySelector("[data-station-wifi-capabilities]");
