@@ -455,12 +455,18 @@ class FinanceStore:
         if not row: raise ValueError("bank transaction not found")
         return dict(row)
 
-    def bank_transactions(self, account_id: str, actor: str, *, limit: int = 500) -> list[dict[str, Any]]:
+    def bank_transactions(self, account_id: str, actor: str, *, limit: int = 500, offset: int = 0,
+                          booking_from: str = "", booking_to: str = "") -> list[dict[str, Any]]:
         actor, limit = self._actor(actor), max(1, min(int(limit), 5000))
         with self._db() as db:
             account = db.execute("SELECT owner FROM finance_account WHERE account_id=?", (text(account_id, 100),)).fetchone()
             if not account or str(account["owner"]) != actor: raise ValueError("account not found")
-            rows = db.execute("SELECT * FROM finance_bank_transaction WHERE account_id=? ORDER BY booking_date DESC,created_at DESC,transaction_id DESC LIMIT ?", (account_id, limit)).fetchall()
+            start = iso_date(booking_from, "booking_from") if booking_from else ""
+            end = iso_date(booking_to, "booking_to") if booking_to else "9999-12-31"
+            rows = db.execute("""SELECT * FROM finance_bank_transaction
+                WHERE account_id=? AND booking_date>=? AND booking_date<=?
+                ORDER BY booking_date DESC, created_at DESC, transaction_id DESC LIMIT ? OFFSET ?""",
+                (account_id, start, end, limit, max(0, int(offset)))).fetchall()
         return [dict(row) for row in rows]
 
     def create_entry(self, values: dict[str, Any], actor: str) -> dict[str, Any]:

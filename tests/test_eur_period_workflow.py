@@ -258,6 +258,59 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
                     self.assertTrue(next(iter(response.response)))
                 self.assertTrue(opened[0].closed)
 
+    def test_import_find_and_match_a_booking_older_than_first_page(self):
+        original = b"synthetic September receipt"
+        self.upload(original, day="2026-09-30")
+        receipt_id = self.receipts.list("owner")[0]["receipt_id"]
+        finance = FinanceStore(self.root)
+        iban = "DE89370400440532013000"
+        account_id = finance.create_account({"name": "Synthetic giro", "iban": iban}, "owner")["account_id"]
+        rows = [f"IBAN: {iban}", "Buchungstag;Betrag;Verwendungszweck;EndToEndId",
+                "30.09.2026;-119,00;Older payment TEST-42;SEPT-PAY"]
+        rows.extend(f"01.10.2026;-{number},00;Later sample {number};OCT-{number}" for number in range(1, 101))
+        contents = ("\n".join(rows) + "\n").encode()
+        base = MATCHES.rsplit("/", 1)[0]
+        preview = self.client.post(f"{base}/statements/preview", headers=self.csrf,
+                                   data={"statement": (io.BytesIO(contents), "monthly.csv")})
+        self.assertEqual(200, preview.status_code)
+        self.assertIn(f'value="{account_id}" selected'.encode(), preview.data)
+        token = re.search(rb'name="stage_token" value="([a-f0-9]{64})"', preview.data)[1].decode()
+        form = {"account_id": account_id, "stage_token": token, "filename": "monthly.csv", "statement_index": "0"}
+        for _ in range(2):
+            imported = self.client.post(f"{base}/statements/commit", data=form, headers=self.csrf)
+            self.assertEqual(302, imported.status_code)
+            self.assertIn(f"account_id={account_id}", imported.location)
+        self.assertEqual(101, len(finance.bank_transactions(account_id, "owner")))
+        recent = self.client.get(base, query_string={"account_id": account_id})
+        self.assertNotIn(b"Older payment TEST-42", recent.data)
+        self.assertIn(b'rel="next"', recent.data)
+        second = self.client.get(base, query_string={"account_id": account_id, "booking_page": 2})
+        self.assertIn(b"Older payment TEST-42", second.data)
+        self.assertNotIn(b"Later sample", second.data)
+        self.assertIn(b'rel="prev"', second.data)
+        bounds = {"account_id": account_id, "booking_from": "2026-09-30", "booking_to": "2026-09-30"}
+        filtered = self.client.get(base, query_string=bounds)
+        self.assertIn(b"Older payment TEST-42", filtered.data)
+        self.assertNotIn(b"Later sample", filtered.data)
+        self.assertNotIn(b"Older payment TEST-42", self.other.get(base, query_string=bounds).data)
+        invalid = self.client.get(base, query_string={**bounds, "booking_to": "2026-09-29"})
+        self.assertNotIn(b"Older payment TEST-42", invalid.data)
+        self.assertNotIn(b"Later sample", invalid.data)
+        self.assertRegex(invalid.data, rb"valid booking dates|Buchungsdaten in aufsteigender")
+        paths = re.findall(rb'href="([^"]+/matches)"', filtered.data)
+        self.assertEqual(1, len(paths))
+        match_url = paths[0].decode()
+        self.assertIn(receipt_id.encode(), self.client.get(match_url).data)
+        match = self.client.post(match_url, headers=self.csrf,
+                                 data={"source_type": "eur_receipt", "source_id": receipt_id, "allocated_amount": "119"})
+        self.assertEqual(302, match.status_code)
+        exported = self.client.get(f"{RECEIPTS}/export.zip?year=2026&quarter=3&basis=booking")
+        self.assertEqual(200, exported.status_code)
+        with zipfile.ZipFile(io.BytesIO(exported.data)) as archive:
+            links = archive.read("Kontoabgleich.csv").decode("utf-8-sig")
+            self.assertIn(f"{receipt_id};2026-09-30;119.00;", links)
+            self.assertEqual([original], [archive.read(f) for f in archive.namelist() if f.startswith("Belege/")])
+
     def test_confirmed_receipt_match_is_scoped_bounded_and_included_in_selected_zip(self):
         self.upload(b"original invoice")
         self.upload(b"unrelated", client=self.other)

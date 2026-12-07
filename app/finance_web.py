@@ -8,7 +8,7 @@ import os
 import time
 from pathlib import Path
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from datetime import datetime
+from datetime import date, datetime
 from urllib.parse import urlsplit
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -133,6 +133,32 @@ def _read_stage(token: str, actor: str) -> bytes:
     return data
 
 
+def _bank_booking_view(store, actor, selected):
+    start, end = (request.args.get(field, "").strip() for field in ("booking_from", "booking_to"))
+    raw_page = request.args.get("booking_page", "1")
+    view = {"start": start[:10], "end": end[:10], "page": 1, "more": False, "invalid": False}
+    if not selected:
+        return [], view
+    try:
+        if any(value and (len(value) != 10 or date.fromisoformat(value).isoformat() != value) for value in (start, end)):
+            raise ValueError
+        if start and end and start > end:
+            raise ValueError
+        if not raw_page.isascii() or not raw_page.isdecimal() or not 1 <= len(raw_page) <= 5:
+            raise ValueError
+        page = int(raw_page)
+        if page < 1:
+            raise ValueError
+    except ValueError:
+        view["invalid"] = True
+        return [], view
+    size = 100
+    rows = store.bank_transactions(selected, actor, limit=size + 1, offset=(page - 1) * size,
+                                   booking_from=start, booking_to=end)
+    view.update(page=page, more=len(rows) > size)
+    return rows[:size], view
+
+
 @bp.get("")
 @login_required
 def index():
@@ -152,7 +178,7 @@ def index():
     selected = request.args.get("account_id", "").strip()
     if selected and selected not in {row["account_id"] for row in accounts}:
         selected = ""
-    transactions = store.bank_transactions(selected, actor, limit=100) if selected else []
+    transactions, booking_view = _bank_booking_view(store, actor, selected)
     return render_template(
         "finance/index.html",
         accounts=accounts,
@@ -162,6 +188,7 @@ def index():
         bank_account_mappings=bank_account_mappings,
         selected_account_id=selected,
         transactions=transactions,
+        booking_view=booking_view,
         mapping_hints=suggest_unmapped_connections(connections, bank_account_mappings),
         bank_browser_enabled=_bank_browser_setting(),
         bank_browser_timeout_seconds=_bank_browser_timeout_seconds(),
