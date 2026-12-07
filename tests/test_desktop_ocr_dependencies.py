@@ -51,12 +51,26 @@ class DesktopOcrDependenciesTests(unittest.TestCase):
         project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertIn("rapidocr==3.10.0", project["project"]["optional-dependencies"]["ocr"])
 
-    def test_intel_macos_builds_are_not_offered(self):
+    def test_electron_intel_macos_requires_native_installer_and_runtime_checks(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
-        for name in ("desktop-build.yml", "tauri-desktop-crossplatform.yml"):
-            with self.subTest(workflow=name):
-                workflow = (workflows / name).read_text(encoding="utf-8")
-                self.assertNotIn("macos-15-intel", workflow)
+        electron = (workflows / "desktop-build.yml").read_text(encoding="utf-8")
+        for value in ("os: macos-15-intel", "artifact: macos-x64", "macos-x64) expected=x64",
+                      "lipo -verify_arch x86_64", "smoke-macos.cjs", "SimpleOffice4Me-macos-x64.dmg"):
+            with self.subTest(value=value):
+                self.assertIn(value, electron)
+        self.assertNotIn("macos-15-intel", (workflows / "tauri-desktop-crossplatform.yml").read_text())
+
+    def test_intel_only_omits_native_ocr_and_uses_current_source_cryptography(self):
+        import runpy
+        root = Path(__file__).resolve().parents[1]
+        builder = runpy.run_path(str(root / "desktop/python-setup/build_backend.py"))
+        intel = builder["is_intel_macos"]
+        settings = builder["backend_install_args"]
+        self.assertTrue(intel("darwin", "x86_64"))
+        for system, machine in (("darwin", "arm64"), ("linux", "x86_64"), ("win32", "AMD64")):
+            self.assertFalse(intel(system, machine))
+        self.assertEqual(("--no-binary=cryptography", str(root)), settings(True))
+        self.assertEqual(("--only-binary=cryptography", f"{root}[ocr]"), settings(False))
 
     def test_electron_macos_installer_uses_bash_32_compatible_dmg_discovery(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")

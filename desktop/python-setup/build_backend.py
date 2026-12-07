@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -23,11 +24,26 @@ def python_in_venv() -> Path:
     return BUILD_VENV / "bin" / "python"
 
 
+def is_intel_macos(system: str, machine: str) -> bool:
+    return system == "darwin" and machine.casefold() in {"x86_64", "amd64"}
+
+
+def backend_install_args(intel_macos: bool) -> tuple[str, str]:
+    # Current ONNX wheels are not published for Intel macOS. Leave RapidOCR
+    # optional on this build instead of downgrading native dependencies.
+    return ("--no-binary=cryptography", str(REPO)) if intel_macos else (
+        "--only-binary=cryptography", f"{REPO}[ocr]"
+    )
+
+
+
 def build_environment() -> dict[str, str]:
     """Use UTF-8 for all build subprocesses, including PyInstaller isolation."""
     environment = os.environ.copy()
     environment["PYTHONUTF8"] = "1"
     environment["PYTHONIOENCODING"] = "utf-8"
+    if is_intel_macos(sys.platform, platform.machine()):
+        environment["OPENSSL_STATIC"] = "1"
     return environment
 
 
@@ -50,11 +66,25 @@ def main() -> None:
     if not python_in_venv().is_file():
         venv.EnvBuilder(with_pip=True, clear=True).create(BUILD_VENV)
     python = str(python_in_venv())
+    intel_macos = is_intel_macos(sys.platform, platform.machine())
+    if intel_macos:
+        openssl = Path(os.environ.get("OPENSSL_DIR", "")) if os.environ.get("OPENSSL_DIR") else None
+        if not openssl or not all((openssl / "lib" / library).is_file()
+                                 for library in ("libssl.a", "libcrypto.a")):
+            raise SystemExit("Intel-macOS-Build benötigt statisches OpenSSL 3; OPENSSL_DIR setzen.")
 
     run(python, "-m", "pip", "install", "--upgrade", "pip")
     # A source-built cryptography extension may link against runner OpenSSL, while
     # PyInstaller bundles a different libssl. Require a self-contained wheel.
-    run(python, "-m", "pip", "install", "--only-binary=cryptography", f"{REPO}[ocr]")
+    run(python, "-m", "pip", "install", *backend_install_args(intel_macos))
+    if intel_macos:
+        binding = subprocess.check_output(
+            [python, "-c", "from cryptography.hazmat.bindings import _rust; print(_rust.__file__)"],
+            text=True,
+        ).strip()
+        linked = subprocess.check_output(["otool", "-L", binding], text=True)
+        if any("libssl." in line or "libcrypto." in line for line in linked.splitlines()[1:]):
+            raise SystemExit("Intel-macOS-cryptography darf OpenSSL nicht dynamisch verlinken.")
     run(python, "-m", "pip", "install", "-r", str(HERE / "requirements-build.txt"))
 
     shutil.rmtree(DIST, ignore_errors=True)
@@ -80,12 +110,12 @@ def main() -> None:
         # ReportLab barcode widgets import their implementations dynamically.
         "--collect-submodules", "reportlab.graphics.barcode",
         "--collect-data", "reportlab",
-        # ObjectVision imports RapidOCR lazily so Android can use the same
-        # application package without desktop-only native dependencies. Make
-        # the desktop bundle explicit: include OCR models plus ONNX native
-        # libraries even though PyInstaller cannot discover the lazy import.
-        "--collect-all", "rapidocr",
-        "--collect-all", "onnxruntime",
+        # OCR is optional; the Intel package cannot load distribution-native
+        # ONNX. All existing platforms still bundle the lazy imports.
+        *([] if intel_macos else [
+            "--collect-all", "rapidocr",
+            "--collect-all", "onnxruntime",
+        ]),
         "--add-data", add_data(REPO / "templates", "templates"),
         "--add-data", add_data(REPO / "static", "static"),
         str(ENTRY),

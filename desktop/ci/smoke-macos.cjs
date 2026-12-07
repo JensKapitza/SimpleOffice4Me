@@ -1,0 +1,105 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {spawn} = require('node:child_process');
+const {setTimeout: delay} = require('node:timers/promises');
+const {Inspector} = require('./inspector.cjs');
+
+async function waitFor(probe, timeout, label) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = await probe();
+    if (value) return value;
+    await delay(200);
+  }
+  throw new Error(`Timed out: ${label}`);
+}
+
+async function main() {
+  assert.equal(process.platform, 'darwin');
+  assert.equal(process.arch, 'x64');
+  const executable = fs.realpathSync(path.join(process.argv[2], 'Contents/MacOS/SimpleOffice4Me'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'simpleoffice-macos-smoke-'));
+  for (const name of ['userData', 'sessionData', 'documents']) fs.mkdirSync(path.join(root, name));
+  const child = spawn(executable, ['--inspect-brk=127.0.0.1:0', '--enable-logging=stderr',
+    `--user-data-dir=${path.join(root, 'userData')}`], {
+    cwd: root, env: {...process.env, PYTHONHOME: '', PYTHONPATH: '', PATH: '/usr/bin:/bin:/usr/sbin:/sbin'},
+    stdio: ['ignore', 'pipe', 'pipe'], detached: true,
+  });
+  let socket;
+  let output = '';
+  let exited = false;
+  let launchError;
+  child.on('error', error => { launchError = error; });
+  child.on('exit', () => { exited = true; });
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', chunk => { output = (output + chunk.toString()).slice(-65536); });
+  }
+  try {
+    const endpoint = await waitFor(() => {
+      if (launchError) throw launchError;
+      assert.ok(!exited, 'Packaged Electron quit before its inspector was ready');
+      return output.match(/ws:\/\/127\.0\.0\.1:\d+\/[\w-]+/)?.[0];
+    }, 20000, 'loopback inspector');
+    socket = await Inspector.connect(endpoint);
+    await socket.send('Runtime.enable');
+    await socket.send('Debugger.enable');
+    await socket.send('Debugger.setBreakpointByUrl', {urlRegex: String.raw`app\.asar[/\\]main\.js$`, lineNumber: 0});
+    await socket.send('Runtime.runIfWaitingForDebugger');
+    let frame;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const paused = await socket.waitFor('Debugger.paused');
+      const current = paused.callFrames[0];
+      const parsed = socket.events.find(event => event.method === 'Debugger.scriptParsed'
+        && event.params.scriptId === current.location.scriptId);
+      if (/app\.asar[/\\]main\.js$/.test(current.url || parsed?.params.url || '')) {
+        frame = current;
+        break;
+      }
+      await socket.send('Debugger.resume');
+    }
+    assert.ok(frame, 'Packaged Electron never reached its real main entry');
+    await socket.evaluate(`(() => {
+      const electron = require('electron');
+      if (electron.app.isReady() || !electron.app.isPackaged || process.arch !== 'x64') throw Error('Wrong runtime');
+      globalThis.__miniSmokeElectron = electron;
+      const root = ${JSON.stringify(root)};
+      for (const name of ['userData', 'sessionData', 'documents']) {
+        electron.app.setPath(name, require('node:path').join(root, name));
+      }
+      return true;
+    })()`, frame.callFrameId);
+    await socket.send('Debugger.resume');
+    await waitFor(async () => {
+      assert.ok(!exited, 'Packaged Electron quit during startup');
+      const info = await socket.evaluate(`(() => {
+        const {app, BrowserWindow} = __miniSmokeElectron;
+        return {executable: process.execPath, windows: app.isReady()
+          ? BrowserWindow.getAllWindows().map(w => ({url: w.webContents.getURL(), loading: w.webContents.isLoading()}))
+          : []};
+      })()`);
+      assert.equal(fs.realpathSync(info.executable), executable);
+      const window = info.windows.find(w => /^http:\/\/127\.0\.0\.1:\d+\//.test(w.url) && !w.loading);
+      if (!window) return false;
+      const response = await fetch(window.url, {redirect: 'manual', signal: AbortSignal.timeout(3000)});
+      assert.equal(response.status, 200);
+      assert.match(await response.text(), /SimpleOffice4Me/);
+      assert.match(response.headers.get('content-type'), /charset=utf-8/i);
+      return true;
+    }, 90000, 'native application window and bundled Python');
+    console.log('Intel macOS DMG smoke: packaged window and bundled backend served the application over loopback');
+  } finally {
+    socket?.close();
+    if (child.pid) {
+      try { process.kill(-child.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      await delay(500);
+      try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+    }
+    fs.rmSync(root, {recursive: true, force: true});
+  }
+}
+
+main().catch(error => { console.error(error.message); process.exitCode = 1; });
