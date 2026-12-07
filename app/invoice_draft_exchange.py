@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from flask import g, has_request_context
 from werkzeug.datastructures import MultiDict
+from werkzeug.exceptions import Conflict
 
 from .einvoice_snapshot import snapshot_digest
 
@@ -135,8 +137,21 @@ class DraftExchangeGuard:
     def matches_base(self, row: dict) -> bool:
         return snapshot_digest(row) == self.base_digest
 
-    def matches_review(self, row: dict) -> bool:
-        return reviewed_digest(row) == self.candidate_digest
+    def require_review(self, root: Path, row: dict, actor: str) -> None:
+        """Recheck the preview and live source eligibility under the draft lock."""
+        from .business_document_generation import _validate_project_sources
+
+        if reviewed_digest(row) != self.candidate_digest:
+            raise Conflict(description="The reviewed invoice values changed. Preview the import again.")
+        try:
+            _validate_project_sources(root, row, actor)
+        except ValueError as exc:
+            en = has_request_context() and g.get("language") == "en"
+            raise Conflict(description=(
+                "A linked project item or billable appointment has changed. Check the draft in the invoice editor."
+                if en else "Eine verknüpfte Projektleistung oder ein Abrechnungstermin hat sich geändert. "
+                           "Bitte die Position im Rechnungseditor prüfen."
+            )) from exc
 
 
 def preview_exchange(root: Path, row: dict, payload: dict, actor: str) -> tuple[MultiDict, dict]:
