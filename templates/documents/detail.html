@@ -17,6 +17,21 @@
 <h1 class="h3 mb-1 text-break" title="{{ document.last_path }}">{{ document_path_parts[-1] if document_path_parts else document.last_path }}</h1>
 <p class="text-secondary mb-0">ID: <code>{{ document.document_id }}</code>
 </p>
+{% if import_provenance %}
+<details class="small mt-2" data-import-provenance>
+<summary>{{ 'Import source' if g.language == 'en' else 'Importherkunft' }}</summary>
+<dl class="mb-1 mt-2">
+<dt>{{ 'Original file name' if g.language == 'en' else 'Ursprünglicher Dateiname' }}</dt>
+<dd class="text-break" data-import-name>{{ import_provenance.name }}</dd>
+<dt>{{ 'Relative source path' if g.language == 'en' else 'Relativer Quellpfad' }}</dt>
+<dd class="text-break" data-import-source-path>{{ import_provenance.path }}</dd>
+<dt>{{ 'Source last modified' if g.language == 'en' else 'Quelle zuletzt geändert' }}</dt>
+<dd data-import-modified>{% if import_provenance.modified_at is not none %}<time datetime="{{ import_provenance.modified_at.isoformat(timespec='milliseconds') }}">{{ import_provenance.modified_at.isoformat(sep=' ', timespec='milliseconds')[:-6] }} UTC</time>{% else %}{{ 'Unknown' if g.language == 'en' else 'Unbekannt' }}{% endif %}</dd>
+<dt>{{ 'Imported at' if g.language == 'en' else 'Importiert am' }}</dt>
+<dd data-import-time>{% if import_provenance.imported_at is not none %}<time datetime="{{ import_provenance.imported_at.isoformat(timespec='milliseconds') }}">{{ import_provenance.imported_at.isoformat(sep=' ', timespec='milliseconds')[:-6] }} UTC</time>{% else %}{{ 'Unknown' if g.language == 'en' else 'Unbekannt' }}{% endif %}</dd>
+</dl>
+</details>
+{% endif %}
 {% if import_origin_path %}<p class="small mb-0"><a href="{{ url_for('documents.smart_folder_view', folder=import_origin_path) }}">{{ 'Source folder:' if g.language == 'en' else 'Ursprungsordner:' }} {{ import_origin_path.rsplit('/', 1)[-1] }}</a></p>{% endif %}
 </div>
 <div class="d-flex flex-wrap justify-content-end gap-2 align-self-start">
