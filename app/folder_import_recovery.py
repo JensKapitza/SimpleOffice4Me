@@ -156,7 +156,14 @@ def existing_matching_folder_import(
                 return None
             stored.seek(0)
             stored_digest, stored_size = _fingerprint(stored)
-            if not _same_byte_count(copied.value.size, stored_size):
+            # The verified copy must describe the same logical object, bytes
+            # and location as the catalog snapshot, not merely the same length.
+            if (
+                not _same_byte_count(copied.value.size, stored_size)
+                or copied.value.object_id.value != metadata.get("document_id")
+                or copied.value.version != stored_digest
+                or copied.value.location.relative_path != relative_path
+            ):
                 return None
     except (OSError, RuntimeError, ValueError, AttributeError):
         return None

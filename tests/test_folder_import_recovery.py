@@ -40,7 +40,11 @@ class FolderImportRecoveryTests(unittest.TestCase):
     def copy_bytes(self, reference, output):
         self.assertEqual("doc-id", reference.value)
         output.write(self.content)
-        return SimpleNamespace(ok=True, value=SimpleNamespace(size=len(self.content)))
+        return SimpleNamespace(ok=True, value=SimpleNamespace(
+            size=len(self.content), object_id=reference,
+            version=hashlib.sha256(self.content).hexdigest(),
+            location=SimpleNamespace(relative_path=self.destination),
+        ))
 
     def replay(self, data=None, *, source_modified_ms=None):
         stream = io.BytesIO(self.content if data is None else data)
