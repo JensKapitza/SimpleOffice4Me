@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 from http.client import HTTPConnection, HTTPException
 import json
 import re
@@ -136,7 +137,10 @@ def main():
     cli.add_argument("--photo-capture", action="store_true", help="Also verify native camera and gallery launches")
     cli.add_argument("--device-source-dialogs", action="store_true")
     cli.add_argument("--contact-preview", action="store_true")
+    cli.add_argument("--calendar-roundtrip-day", type=date.fromisoformat)
     args = cli.parse_args()
+    if args.contact_preview and args.calendar_roundtrip_day is not None:
+        cli.error("Use separate disposable emulators for the calendar and contact scenarios")
     serial = args.serial
     if not re.fullmatch(r"emulator-\d+", serial):
         cli.error("Only a fresh disposable emulator serial is accepted")
@@ -190,6 +194,11 @@ def main():
                 verify_contact_import(page, NativeSourceDevice("adb", serial), verify_write=True)
                 print("simpleoffice_contact_preview_import=pass", flush=True)
                 print("simpleoffice_contact_birthday_webview_write=pass", flush=True)
+            if args.calendar_roundtrip_day is not None:
+                from tools.android_calendar_roundtrip_acceptance import CalendarRoundtrip
+
+                CalendarRoundtrip(page, NativeSourceDevice("adb", serial), args.calendar_roundtrip_day).verify()
+                print("simpleoffice_calendar_webview_write=pass", flush=True)
     finally:
         _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
 
