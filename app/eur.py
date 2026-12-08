@@ -88,17 +88,20 @@ def _receipt_ledger_view(root: Path, period: ReceiptPeriod, rows: list[dict]) ->
         return {}, []  # This filter refers only to confirmed bank allocations.
     linked = {}
     standalone = []
-    docs = {row["document_id"] for row in rows}
+    docs = {row["document_id"] for row in rows if row.get("document_id")}
     for row in rows:
-        if row.get("alternate_document"):
-            docs.add(row["alternate_document"]["document_id"])
+        alternate = row.get("alternate_document") or {}
+        if alternate.get("document_id"):
+            docs.add(alternate["document_id"])
     start, end = period.date_range()
     date_key = "document_date" if period.basis == "receipt" else "booking_date"
     for booking in EuerStore(root).bookings(actor=_actor(), is_admin=_is_admin(), include_reversed=True):
         document_id = booking.get("document_id")
+        if not document_id:
+            continue
         if document_id in docs:
             linked.setdefault(document_id, []).append(booking)
-        elif document_id and start <= booking.get(date_key, "") <= end:
+        elif start <= booking.get(date_key, "") <= end:
             standalone.append(booking)
     return linked, standalone
 

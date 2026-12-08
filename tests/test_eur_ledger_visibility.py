@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import io
+import json
 import unittest
 import zipfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 from werkzeug.security import generate_password_hash
 
 from app import app, db
 from app.document_store import DocumentStore
+from app.eur import _receipt_ledger_view
+from app.eur_period_exports import ReceiptPeriod
 from app.eur_store import EurReceiptStore
 from app.euer_store import EuerStore
 from tests.http_api_fixture import PublicHttpTestCase
@@ -115,6 +120,41 @@ class EurLedgerVisibilityTests(PublicHttpTestCase):
         self.assertEqual(200, response.status_code)
         self.assertNotIn(booking["booking_id"].encode(), response.data)
         self.assertNotIn(b"SYN-123", response.data)
+
+
+class ReceiptLedgerIncompleteOriginalTests(unittest.TestCase):
+    def test_incomplete_receipts_do_not_link_unrelated_manual_bookings(self):
+        with (
+            TemporaryDirectory() as directory,
+            patch("app.eur._actor", return_value="owner"),
+            patch("app.eur._is_admin", return_value=False),
+        ):
+            root = Path(directory)
+            ledger = EuerStore(root)
+            ledger.path.parent.mkdir(parents=True, exist_ok=True)
+            common = {"created_by": "owner", "document_date": "2026-12-28",
+                      "booking_date": "2027-01-03", "status": "posted"}
+            bookings = [
+                {**common, "booking_id": "empty", "document_id": ""},
+                {**common, "booking_id": "null", "document_id": None},
+                {**common, "booking_id": "missing"},
+                {**common, "booking_id": "primary", "document_id": "primary"},
+                {**common, "booking_id": "alternate", "document_id": "alternate"},
+                {**common, "booking_id": "standalone", "document_id": "other"},
+                {**common, "booking_id": "foreign", "document_id": "primary", "created_by": "observer"},
+            ]
+            ledger.path.write_text(json.dumps({"bookings": bookings}), encoding="utf-8")
+            before = ledger.path.read_bytes()
+            rows = [{"document_id": ""}, {"document_id": None},
+                    {"document_id": "primary", "alternate_document": {"document_id": "alternate"}}]
+            period = ReceiptPeriod(2026, None, None, "receipt")
+            for incomplete in ([], [{}], [{"document_id": "", "alternate_document": {"document_name": "legacy.xml"}}]):
+                with self.subTest(incomplete=incomplete):
+                    linked, standalone = _receipt_ledger_view(root, period, rows + incomplete)
+                    self.assertEqual({"primary": ["primary"], "alternate": ["alternate"]},
+                                     {key: [item["booking_id"] for item in value] for key, value in linked.items()})
+                    self.assertEqual(["standalone"], [item["booking_id"] for item in standalone])
+                    self.assertEqual(before, ledger.path.read_bytes())
 
 
 if __name__ == "__main__":

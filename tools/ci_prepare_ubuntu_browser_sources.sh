@@ -8,7 +8,7 @@ prepare_sources() {
     prepared=$(mktemp "$RUNNER_TEMP/ubuntu-browser-sources.XXXXXX")
     python tools/ci_ubuntu_browser_sources.py "$@" "$source" > "$prepared"
     if ! cmp -s "$source" "$prepared"; then
-      echo "Using the canonical Ubuntu archive instead of the regional EC2 mirror."
+      echo "Using the canonical Ubuntu archive instead of the regional runner mirror."
       sudo install -m 0644 "$prepared" "$source"
     fi
     rm -f "$prepared"
