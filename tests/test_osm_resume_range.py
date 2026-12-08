@@ -1,9 +1,19 @@
 """Regression coverage for validating OSM resumed downloads before publication."""
+import json
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
 from app.osm_address_storage import LocalAddressIndex, _resume_range
+
+
+URL = "https://download.geofabrik.de/europe/germany/germany-261206.osm.pbf"
+TAG = '"version-a"'
+
+
+def _seed_partial(path):
+    path.write_bytes(b"a" * 1024)
+    path.with_suffix(".snapshot.json").write_text(json.dumps({"version": 1, "url": URL, "etag": TAG}))
 
 
 class OsmResumeRangeTests(unittest.TestCase):
@@ -37,7 +47,8 @@ class OsmResumeRangeTests(unittest.TestCase):
         response.__exit__.return_value = False
         response.status = status
         response.getcode.return_value = status
-        response.headers = headers
+        response.headers = {"ETag": TAG, **headers}
+        response.geturl.return_value = URL
         response.read.side_effect = [body, b""]
         return response
 
@@ -53,7 +64,7 @@ class OsmResumeRangeTests(unittest.TestCase):
                 target = index.data_dir / "germany-latest.osm.pbf"
                 partial = index.data_dir / "germany-latest.osm.pbf.part"
                 target.write_bytes(b"published")
-                partial.write_bytes(b"a" * 1024)
+                _seed_partial(partial)
                 response = self._response(206, headers, b"b" * 1024)
                 with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
                     "app.osm_address_storage._open_geofabrik", return_value=response
@@ -75,7 +86,7 @@ class OsmResumeRangeTests(unittest.TestCase):
                 index = LocalAddressIndex(root)
                 index.data_dir.mkdir(parents=True)
                 partial = index.data_dir / "germany-latest.osm.pbf.part"
-                partial.write_bytes(b"a" * 1024)
+                _seed_partial(partial)
                 response = self._response(status, headers, body)
                 with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
                     "app.osm_address_storage._open_geofabrik", return_value=response
@@ -92,7 +103,7 @@ class OsmResumeRangeTests(unittest.TestCase):
             target = index.data_dir / "germany-latest.osm.pbf"
             partial = index.data_dir / "germany-latest.osm.pbf.part"
             target.write_bytes(b"published")
-            partial.write_bytes(b"a" * 1024)
+            _seed_partial(partial)
             response = self._response(206, {"Content-Range": "bytes 1024-2047/2048"}, b"b" * 1025)
             with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
                 "app.osm_address_storage._open_geofabrik", return_value=response
@@ -109,7 +120,7 @@ class OsmResumeRangeTests(unittest.TestCase):
             target = index.data_dir / "germany-latest.osm.pbf"
             partial = index.data_dir / "germany-latest.osm.pbf.part"
             target.write_bytes(b"published")
-            partial.write_bytes(b"a" * 1024)
+            _seed_partial(partial)
             end = 1024 + 1024 * 1024
             response = self._response(206, {"Content-Range": f"bytes 1024-{end - 1}/{end}"}, b"")
             response.read.side_effect = [b"b" * (1024 * 1024), b"!"]
