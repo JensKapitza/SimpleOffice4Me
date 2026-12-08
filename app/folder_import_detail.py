@@ -21,6 +21,8 @@ def folder_import_detail(document: dict) -> dict | None:
     if modified_ms is not None and valid_source_modified_ms(modified_ms):
         modified_at = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=modified_ms)
 
-    imported_at = parse_imported_at(origin.get("imported_at"))
+    # Match replay recovery: use the original index clock only for missing legacy fields.
+    # Explicit invalid/unknown origin clocks remain unknown and are never overwritten.
+    imported_at = parse_imported_at(origin.get("imported_at", document.get("first_seen_at")))
 
     return {"name": name, "path": path, "modified_at": modified_at, "imported_at": imported_at}
