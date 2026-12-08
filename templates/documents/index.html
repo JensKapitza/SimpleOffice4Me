@@ -101,7 +101,9 @@
     previewFailed: '{{ 'Preview failed: ' if g.language == 'en' else 'Vorschau fehlgeschlagen: ' }}',
     previewSummary: '{{ ' files, ' if g.language == 'en' else ' Dateien, ' }}',
     previewDuplicates: '{{ ' duplicates already stored.' if g.language == 'en' else ' Duplikate bereits gespeichert.' }}',
-    previewDuplicatesUnknown: '{{ 'Duplicate check unavailable for large libraries.' if g.language == 'en' else 'Duplikatprüfung bei großen Beständen nicht verfügbar.' }}',
+    previewDuplicatesUnknown: '{{ 'Library duplicate check unavailable.' if g.language == 'en' else 'Duplikatprüfung im Bestand nicht verfügbar.' }}',
+    previewBatchDuplicates: '{{ ' repeated contents in this selection.' if g.language == 'en' else ' wiederholte Inhalte in dieser Auswahl.' }}',
+    previewBatchDuplicate: '{{ 'repeated in selection' if g.language == 'en' else 'in Auswahl wiederholt' }}',
     previewNew: '{{ 'new' if g.language == 'en' else 'neu' }}',
     previewDuplicate: '{{ 'duplicate' if g.language == 'en' else 'Duplikat' }}',
     previewUnknown: '{{ 'unknown' if g.language == 'en' else 'unbekannt' }}',
@@ -634,8 +636,10 @@
         throw new Error(payload && payload.error || STR.batchRejectedMid + response.status + STR.batchRejectedSuffix);
       }
       let duplicates = 0;
+      let batchDuplicates = 0;
       for (const entry of payload.files) {
         if (entry.duplicate === true) duplicates++;
+        if (entry.duplicate_in_batch === true) batchDuplicates++;
         const row = previewRows.insertRow();
         const name = document.createElement('th');
         name.scope = 'row';
@@ -653,11 +657,12 @@
         const state = row.insertCell();
         state.textContent = entry.duplicate === true ? STR.previewDuplicate
           : entry.duplicate === false ? STR.previewNew : STR.previewUnknown;
+        if (entry.duplicate_in_batch === true) state.textContent += ' / ' + STR.previewBatchDuplicate;
       }
       previewSummary.textContent = payload.batch.count + STR.previewSummary +
         (payload.batch.bytes / 1048576).toFixed(1) + ' MiB, ' +
         (payload.batch.duplicates_unknown ? STR.previewDuplicatesUnknown
-          : duplicates + STR.previewDuplicates);
+          : duplicates + STR.previewDuplicates) + ' ' + batchDuplicates + STR.previewBatchDuplicates;
       if (payload.defaults) {
         previewTags.placeholder = (payload.defaults.tags || []).join(', ');
         previewState.placeholder = payload.defaults.state || '';
