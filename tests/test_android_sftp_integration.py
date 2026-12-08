@@ -280,6 +280,34 @@ def _cleanup_failure(exc):
     return "unexpected"
 
 
+def _temp_cleanup_failure(exc, root):
+    kind = _cleanup_failure(exc)
+    if kind != "filesystem-enotempty" or root is None:
+        return kind
+    # Observe only the disposable fixture's immediate namespace. Do not retry
+    # deletion, read file contents, or report a filename, path or exception.
+    categories = set()
+    try:
+        with os.scandir(root) as children:
+            for index, child in enumerate(children):
+                if index == 32:
+                    return kind + "-limited"
+                if child.name == "archive":
+                    categories.add("archive")
+                elif child.name in {"auth.sqlite", "auth.sqlite-wal", "auth.sqlite-shm", "auth.sqlite-journal"}:
+                    categories.add("database")
+                elif child.name == "mini-services.json":
+                    categories.add("configuration")
+                else:
+                    categories.add("other")
+    except FileNotFoundError:
+        return kind + "-empty"
+    except OSError:
+        return kind + "-unavailable"
+    suffix = "mixed" if len(categories) > 1 else next(iter(categories), "empty")
+    return kind + "-" + suffix
+
+
 class _ApkSftpFixtureHttpError(Exception):
     def __init__(self, status):
         self.status = status
@@ -486,7 +514,9 @@ class ApkSftpLifecycle:
             try:
                 cleanup(*args)
             except Exception as exc:
-                failures.append(f"{name}={_cleanup_failure(exc)}")
+                kind = (_temp_cleanup_failure(exc, getattr(self.temp, "name", None))
+                        if name == "temp-dir" else _cleanup_failure(exc))
+                failures.append(f"{name}={kind}")
 
         with ExitStack() as stack:
             for name, cleanup, args in reversed(steps):
@@ -496,6 +526,25 @@ class ApkSftpLifecycle:
 
 
 class ApkSftpFixtureCleanupTest(unittest.TestCase):
+    def test_enotempty_reports_only_known_fixture_categories(self):
+        exc = OSError(errno.ENOTEMPTY, "fixture detail", "/private/temp")
+        cases = {
+            (): "empty", ("archive",): "archive", ("auth.sqlite-wal",): "database",
+            ("mini-services.json",): "configuration", ("custom-private.txt",): "other",
+            ("archive", "auth.sqlite"): "mixed",
+            tuple(f"private-{i}" for i in range(33)): "limited",
+        }
+        for names, suffix in cases.items():
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as root:
+                for name in names:
+                    (Path(root) / name).touch()
+                self.assertEqual(f"filesystem-enotempty-{suffix}", _temp_cleanup_failure(exc, root))
+                self.assertEqual(set(names), {path.name for path in Path(root).iterdir()})
+        with patch.object(os, "scandir", side_effect=PermissionError("private")):
+            self.assertEqual("filesystem-enotempty-unavailable", _temp_cleanup_failure(exc, "fixture"))
+            self.assertEqual("filesystem-ebusy", _temp_cleanup_failure(OSError(errno.EBUSY, "busy"), "fixture"))
+
+
     def test_cleanup_waits_for_replaced_listener_before_restoring_config(self):
         fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
         old = SimpleNamespace(lock=threading.Lock(), clients={object()})
