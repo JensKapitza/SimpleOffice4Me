@@ -6,17 +6,22 @@
 {% macro location_name(value) -%}
   {{ value.name or value.code or value.id if value else 'Nicht zugeordnet' }}
 {%- endmacro %}
+{% macro object_select(id, name, selected, choices) -%}
+  <select id="{{ id }}" name="{{ name }}" class="form-select mb-2" required>
+    <option value=""{% if not selected %} selected{% endif %}>Objekt auswählen</option>
+    {% for item in choices %}
+      <option value="{{ item.object_id }}"{% if item.object_id == selected %} selected{% endif %}>{{ item.label }}</option>
+    {% endfor %}
+  </select>
+{%- endmacro %}
 {% block body %}
 <main id="main-content" class="container-xl py-4">
-  <h1 class="h2">Chargen und Gewichte</h1>
+  <h1 class="h2">Chargen und Gewichte{% if selected_lot %}: {{ selected_lot.label }}{% endif %}</h1>
   <p>Dokumentiert Wareneingang, Teilung oder Nachwiegen mit vorhandenen Inventarobjekten. Es werden keine Artikel, Lagerorte oder Rechnungen angelegt. Bis zur Bestätigung wird nichts gebucht.</p>
   {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
-  <datalist id="lot-inventory-choices">
-    {% for item in choices %}<option value="{{ item.object_id }}">{{ item.name }}</option>{% endfor %}
-  </datalist>
   <form method="get" action="{{ url_for('library.lot_movements') }}" class="d-flex flex-wrap gap-2 mb-4 align-items-end">
     <div><label class="form-label" for="find-lot">Inventarobjekt nachsehen</label>
-      <input id="find-lot" name="lot" list="lot-inventory-choices" maxlength="96" class="form-control" value="{{ lot_id }}" required></div>
+      {{ object_select('find-lot', 'lot', selected_lot.object_id if selected_lot else '', choices) }}</div>
     <button class="btn btn-outline-primary" type="submit">Herkunft anzeigen</button>
   </form>
   <section class="card card-body mb-4" aria-labelledby="lot-inventory-search">
@@ -24,7 +29,7 @@
     <form method="get" action="{{ url_for('library.lot_movements', _anchor='lot-inventory-search') }}" class="d-flex flex-wrap gap-2 mb-2 align-items-end">
       {% if lot_id %}<input type="hidden" name="lot" value="{{ lot_id }}">{% endif %}
       {% for field, item in picks.items() %}<input type="hidden" name="{{ field }}" value="{{ item.object_id }}">{% endfor %}
-      <div><label for="lot-inventory-query" class="form-label">Name oder Inventarnummer</label>
+      <div><label for="lot-inventory-query" class="form-label">Name, #Inventarnummer oder Losnummer</label>
         <input id="lot-inventory-query" name="q" value="{{ query }}" maxlength="96" class="form-control" required></div>
       <button class="btn btn-outline-primary" type="submit">Suchen</button>
     </form>
@@ -36,15 +41,15 @@
         <ul class="list-group list-group-flush" aria-label="Inventartreffer">
           {% for item in matches %}
             <li class="list-group-item px-0">
-              <strong>{{ item.name }}</strong> · Inventarnummer {{ item.display_id }}
+              <strong>{{ item.label }}</strong>
               <div class="d-flex flex-wrap gap-2 mt-1">
                 {% set a = picks.get('target_a', {}).get('object_id') %}
                 {% set b = picks.get('target_b', {}).get('object_id') %}
                 {% set receipt = picks.get('receipt', {}).get('object_id') %}
-                <a class="btn btn-sm btn-outline-secondary" aria-label="Herkunft anzeigen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=item.object_id, q=query, receipt=receipt, target_a=a, target_b=b, _anchor='find-lot') }}">Herkunft anzeigen</a>
-                <a class="btn btn-sm btn-outline-secondary" aria-label="Für Wareneingang auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=item.object_id, target_a=a, target_b=b, _anchor='receipt-lot') }}">Für Wareneingang</a>
-                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel A auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=item.object_id, target_b=b, _anchor='split-target-a') }}">Als Ziel A</a>
-                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel B auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=a, target_b=item.object_id, _anchor='split-target-b') }}">Als Ziel B</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Herkunft anzeigen: {{ item.label }}" href="{{ url_for('library.lot_movements', lot=item.object_id, q=query, receipt=receipt, target_a=a, target_b=b, _anchor='find-lot') }}">Herkunft anzeigen</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Für Wareneingang auswählen: {{ item.label }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=item.object_id, target_a=a, target_b=b, _anchor='receipt-lot') }}">Für Wareneingang</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel A auswählen: {{ item.label }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=item.object_id, target_b=b, _anchor='split-target-a') }}">Als Ziel A</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel B auswählen: {{ item.label }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=a, target_b=item.object_id, _anchor='split-target-b') }}">Als Ziel B</a>
               </div>
             </li>
           {% endfor %}
@@ -246,8 +251,7 @@
       <fieldset class="border rounded p-3"><legend class="h5">Wareneingang erfassen</legend>
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="operation" value="receipt">
         <label class="form-label" for="receipt-lot">Vorhandenes Inventarobjekt</label>
-        <input id="receipt-lot" name="lot" value="{{ picks.get('receipt', {}).get('object_id', '') }}" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" required>
-        {% if picks.receipt %}<p class="form-text">Ausgewählt: {{ picks.receipt.name }} ({{ picks.receipt.display_id }})</p>{% endif %}
+        {{ object_select('receipt-lot', 'lot', picks.get('receipt', {}).get('object_id', ''), choices) }}
         <label class="form-label" for="ordered-mass">Bestellte Nettomasse (kg)</label>
         <input id="ordered-mass" name="ordered" class="form-control mb-2" maxlength="16" inputmode="decimal" required>
         <label class="form-label" for="received-mass">Mit der Waage ermittelte Nettomasse (kg)</label>
@@ -259,12 +263,11 @@
       <fieldset class="border rounded p-3"><legend class="h5">Ein Los in zwei vorhandene Objekte aufteilen</legend>
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="operation" value="split">
         <label class="form-label" for="split-lot">Erfasstes Ausgangslos</label>
-        <input name="lot" id="split-lot" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" value="{{ lot_id }}" required>
+        {{ object_select('split-lot', 'lot', selected_lot.object_id if selected_lot else '', choices) }}
         {% for slot, letter in [('a','A'),('b','B')] %}
           <label class="form-label" for="split-target-{{ slot }}">Vorhandenes Zielobjekt {{ letter }}</label>
-          <input name="target_{{ slot }}" id="split-target-{{ slot }}" value="{{ picks.get('target_' ~ slot, {}).get('object_id', '') }}" list="lot-inventory-choices" maxlength="96" class="form-control mb-2" required>
-          {% set target = picks.get('target_' ~ slot) %}
-          {% if target %}<p class="form-text">Ausgewählt: {{ target.name }} ({{ target.display_id }})</p>{% endif %}
+          {{ object_select('split-target-' ~ slot, 'target_' ~ slot,
+                           picks.get('target_' ~ slot, {}).get('object_id', ''), choices) }}
           <label class="form-label" for="split-weight-{{ slot }}">Gewogene Nettomasse {{ letter }} (kg)</label>
           <input name="weight_{{ slot }}" id="split-weight-{{ slot }}" maxlength="16" inputmode="decimal" class="form-control mb-2">
         {% endfor %}
