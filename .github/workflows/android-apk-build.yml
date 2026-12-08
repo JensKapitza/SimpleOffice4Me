@@ -8,6 +8,9 @@ on:
       - 'tools/run_android_contacts_provider_acceptance.sh'
       - 'templates/android/device_sources.html'
       - 'static/js/android_managed_calendar_selection.js'
+      - 'app/android_device_sources.py'
+      - 'app/android_managed_snapshot.py'
+      - 'app/android_sync_*.py'
       # This shared setup runs inside the APK WebView as well as on the server.
       - 'app/optional_local_setup.py'
       - 'app/optional_setup_routes.py'
@@ -652,6 +655,11 @@ jobs:
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidContactImport*.java' \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidDeviceImport*.java' \
             'android/apk/app/src/androidTest/**' 'android/apk/app/build.gradle' \
+            'app/android_device_sources.py' \
+            'app/android_managed_snapshot.py' \
+            'app/android_sync_*.py' \
+            'templates/android/device_sources.html' \
+            'static/js/android_managed_calendar_selection.js' \
             '.github/workflows/android-apk-build.yml' 'tools/run_android_contacts_provider_acceptance.sh')"
           audio_rtp="$(git diff --name-only HEAD^1 HEAD -- \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidAudio*.java' \

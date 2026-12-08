@@ -3,6 +3,7 @@ import errno
 import os
 import socket
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import ExitStack
@@ -374,6 +375,7 @@ class ApkSftpLifecycle:
         self.temp = tempfile.TemporaryDirectory()
         self.previous = {key: app.config.get(key) for key in ("DATABASE", "DOCUMENT_ROOT")}
         self.app = app
+        self.listeners = []
         self.configuration = patch.dict(os.environ, {
             "SIMPLEOFFICE_MINI_SERVICES_CONFIG": str(Path(self.temp.name) / "mini-services.json"),
         })
@@ -416,8 +418,15 @@ class ApkSftpLifecycle:
             raise _setup_failure(stage, exc, self.close) from None
 
     def _start(self):
-        response = self.client.post("/api/mini-services/sftp/start",
-                                    headers={"X-CSRF-Token": self.token})
+        try:
+            response = self.client.post("/api/mini-services/sftp/start",
+                                        headers={"X-CSRF-Token": self.token})
+        finally:
+            # Even a failed HTTP response can have started the listener.
+            with server._LOCK:
+                listener = server._instance
+                if listener is not None and listener not in self.listeners:
+                    self.listeners.append(listener)
         _expect_fixture_status(response, {200})
         data = response.get_json()
         assert data["state"] == "running" and data["host_fingerprint"].startswith("SHA256:")
@@ -446,11 +455,29 @@ class ApkSftpLifecycle:
         self._assert_stopped()
         assert self._start() == self.fingerprint, "manual restart changed the SFTP host fingerprint"
 
+    def _stop_and_drain(self, timeout=5):
+        # Backgrounding closes sockets and drops the global listener reference,
+        # but its client workers may still be unwinding. Wait for every listener
+        # started by this fixture, including the one replaced during restart.
+        server.stop()
+        deadline = time.monotonic() + timeout
+        while True:
+            active = False
+            for listener in self.listeners:
+                with listener.lock:
+                    active |= bool(listener.clients)
+            if not active:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("SFTP fixture workers did not finish")
+            time.sleep(min(.02, remaining))
+
     def close(self):
         # Keep every restoration step and retain all bounded failures.
         failures = []
         steps = (
-            ("listener", server.stop, ()),
+            ("listener", self._stop_and_drain, ()),
             ("app-config", self.app.config.update, (self.previous,)),
             ("environment", self.configuration.stop, ()),
             ("temp-dir", self.temp.cleanup, ()),
@@ -469,8 +496,39 @@ class ApkSftpLifecycle:
 
 
 class ApkSftpFixtureCleanupTest(unittest.TestCase):
+    def test_cleanup_waits_for_replaced_listener_before_restoring_config(self):
+        fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
+        old = SimpleNamespace(lock=threading.Lock(), clients={object()})
+        current = SimpleNamespace(lock=threading.Lock(), clients=set())
+        fixture.listeners = [old, current]
+        fixture.previous = {"DATABASE": "original-db"}
+        fixture.app = SimpleNamespace(config={"DATABASE": "temporary"})
+        fixture.configuration = SimpleNamespace(stop=lambda: None)
+        fixture.temp = SimpleNamespace(cleanup=lambda: None)
+        observed = []
+
+        def release_worker(_delay):
+            observed.append(fixture.app.config["DATABASE"])
+            with old.lock:
+                old.clients.clear()
+
+        with patch.object(server, "stop") as stop, patch.object(time, "sleep", side_effect=release_worker):
+            self.assertEqual("ok", apk_sftp_fixture_status(fixture.close))
+        stop.assert_called_once_with()
+        self.assertEqual(["temporary"], observed)
+        self.assertEqual(fixture.previous, fixture.app.config)
+
+    def test_stuck_worker_remains_a_bounded_failure(self):
+        fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
+        fixture.listeners = [SimpleNamespace(lock=threading.Lock(), clients={object()})]
+        with patch.object(server, "stop"), patch.object(time, "sleep") as sleep:
+            with self.assertRaises(RuntimeError):
+                fixture._stop_and_drain(timeout=0)
+        sleep.assert_not_called()
+
     def test_listener_failure_does_not_skip_fixture_restoration(self):
         fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
+        fixture.listeners = []
         fixture.previous = {"DATABASE": "original-db", "DOCUMENT_ROOT": "original-root"}
         fixture.app = SimpleNamespace(config={"DATABASE": "temporary"})
         steps = []
@@ -491,6 +549,7 @@ class ApkSftpFixtureCleanupTest(unittest.TestCase):
             return action
 
         fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
+        fixture.listeners = []
         fixture.previous = {}
         fixture.app = SimpleNamespace(config=SimpleNamespace(update=error("config", RuntimeError("db.example"))))
         fixture.configuration = SimpleNamespace(stop=error("env", AssertionError("SECRET")))
