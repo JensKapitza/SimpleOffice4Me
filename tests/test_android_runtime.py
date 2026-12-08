@@ -225,5 +225,103 @@ class AndroidRuntimeTests(unittest.TestCase):
             configure_lan.assert_not_called()
 
 
+
+class AndroidFixtureHttpIsolationTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("android_runtime_http_isolation_test", RUNTIME)
+        self.runtime = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.runtime)
+
+    def test_real_http_drains_and_blocks_fixture_root(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from urllib.error import HTTPError
+        from urllib.request import urlopen
+        from wsgiref.simple_server import make_server
+
+        from tests.test_android_sftp_integration import _isolate_apk_http
+
+        started, release, isolated = (threading.Event() for _ in range(3))
+        observed = []
+        state = {"root": "original"}
+
+        def app(environ, start_response):
+            if environ["PATH_INFO"] == "/hold":
+                started.set()
+                if not release.wait(5):
+                    raise RuntimeError("test timeout")
+            observed.append(state["root"])
+            start_response("200 OK", [("Content-Length", "2")])
+            return [b"ok"]
+
+        with make_server("127.0.0.1", 0, app, server_class=self.runtime.PooledServer) as live:
+            worker = threading.Thread(target=live.serve_forever, daemon=True)
+            worker.start()
+            base = f"http://127.0.0.1:{live.server_port}"
+
+            def fetch(path):
+                with urlopen(base + path, timeout=5) as response:
+                    return response.status
+
+            def fixture():
+                with _isolate_apk_http(live, self.runtime.MAX_PENDING_REQUESTS, timeout=5):
+                    state["root"] = "fixture"
+                    isolated.set()
+                    try:
+                        with self.assertRaises(HTTPError) as err:
+                            fetch("/new")
+                        self.assertEqual(503, err.exception.code)
+                    finally:
+                        state["root"] = "original"
+
+            try:
+                with ThreadPoolExecutor(2) as pool:
+                    request = pool.submit(fetch, "/hold")
+                    try:
+                        self.assertTrue(started.wait(2))
+                        gate = pool.submit(fixture)
+                        self.assertFalse(isolated.wait(.1))
+                    finally:
+                        release.set()
+                    self.assertEqual(200, request.result(5))
+                    gate.result(5)
+                    self.assertTrue(isolated.is_set())
+                self.assertEqual(200, fetch("/restored"))
+                self.assertEqual(["original", "original"], observed)
+            finally:
+                release.set()
+                live.shutdown()
+                worker.join(2)
+
+    def test_timeout_and_exception_restore_application_and_permits(self):
+        from wsgiref.simple_server import make_server
+
+        from tests.test_android_sftp_integration import _isolate_apk_http
+
+        def app(*_args):
+            return []
+
+        capacity = self.runtime.MAX_PENDING_REQUESTS
+        with make_server("127.0.0.1", 0, app, server_class=self.runtime.PooledServer) as live:
+            slots = live._request_slots
+            slots.acquire()
+            try:
+                with self.assertRaises(RuntimeError):
+                    with _isolate_apk_http(live, capacity, timeout=0):
+                        self.fail("entered with outstanding request")
+                self.assertIs(app, live.get_app())
+                for _ in range(capacity - 1):
+                    self.assertTrue(slots.acquire(blocking=False))
+                self.assertFalse(slots.acquire(blocking=False))
+                for _ in range(capacity - 1):
+                    slots.release()
+            finally:
+                slots.release()
+            with self.assertRaises(ValueError):
+                with _isolate_apk_http(live, capacity):
+                    raise ValueError("synthetic")
+            self.assertIs(app, live.get_app())
+
+
 if __name__ == "__main__":
     unittest.main()
