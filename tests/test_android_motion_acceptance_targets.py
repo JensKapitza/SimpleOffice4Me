@@ -38,10 +38,10 @@ class MotionTargetSelectionTest(unittest.TestCase):
         stale.evaluate.assert_not_called()
         outside.evaluate.assert_not_called()
 
-    def test_sms_archive_page_uses_foreground_wait_instead_of_context_index(self):
+    def test_sms_archive_page_requires_an_observed_local_webview_before_navigation(self):
         import contextlib
         from unittest.mock import Mock, patch
-        from tools.android_sms_download_acceptance import LOCAL, archive_page
+        from tools.android_sms_download_acceptance import ARCHIVE_STARTUP_SECONDS, LOCAL, archive_page
 
         device = Mock()
         device.adb.side_effect = ("ranchu", "Status: ok", "")
@@ -50,14 +50,35 @@ class MotionTargetSelectionTest(unittest.TestCase):
         runtime = Mock()
         runtime.chromium.connect_over_cdp.return_value = browser
         with patch("tools.android_sms_download_acceptance.sync_playwright", return_value=contextlib.nullcontext(runtime)), \
-                patch("tools.android_motion_acceptance.foreground_page") as foreground:
+                patch("tools.android_sms_download_acceptance.wait_for_archive_webview") as wait_for_view, \
+                patch("tools.android_sms_download_acceptance.time.monotonic", side_effect=[10, 170, 172]):
+            # A local target that appears after 150 seconds still gets a real
+            # connection, but only the unused part of the one shared budget.
             with archive_page(device) as page:
-                self.assertIs(foreground.return_value, page)
-            foreground.assert_called_once_with(browser, seconds=60)
+                self.assertIs(wait_for_view.return_value, page)
+            device.forwarded_socket.assert_called_once_with(require_local_page=True, timeout=ARCHIVE_STARTUP_SECONDS)
+            wait_for_view.assert_called_once_with(browser, timeout=108)
             runtime.chromium.connect_over_cdp.assert_called_once_with("http://127.0.0.1:45678", no_defaults=True,
                                                                       timeout=15000)
-            page.wait_for_url.assert_called_once_with(f"{LOCAL}/**", timeout=150000)
+            page.wait_for_url.assert_called_once_with(f"{LOCAL}/**", timeout=20000)
             page.goto.assert_called_once_with(f"{LOCAL}/communication/sms", wait_until="domcontentloaded")
+        device.adb.assert_called_with("forward", "--remove", "tcp:45678")
+
+    def test_sms_archive_does_not_connect_after_the_shared_deadline(self):
+        import contextlib
+        from unittest.mock import Mock, patch
+        from tools.android_sms_download_acceptance import archive_page
+
+        device = Mock()
+        device.adb.side_effect = ("ranchu", "Status: ok", "")
+        device.forwarded_socket.return_value = 45678
+        runtime = Mock()
+        with patch("tools.android_sms_download_acceptance.sync_playwright", return_value=contextlib.nullcontext(runtime)), \
+                patch("tools.android_sms_download_acceptance.time.monotonic", side_effect=[10, 281]):
+            with self.assertRaisesRegex(AssertionError, "deadline elapsed"):
+                with archive_page(device):
+                    self.fail("An expired startup must not expose a WebView")
+        runtime.chromium.connect_over_cdp.assert_not_called()
         device.adb.assert_called_with("forward", "--remove", "tcp:45678")
 
     def test_only_resumed_navigation_matches_launcher_readiness(self):
