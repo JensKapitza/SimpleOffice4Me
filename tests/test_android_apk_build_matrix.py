@@ -1,10 +1,11 @@
 import os
 import shutil
 import subprocess
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
 
@@ -388,13 +389,14 @@ if __name__ == "__main__":
 class AndroidArchiveWebviewReadinessTest(unittest.TestCase):
     def setUp(self):
         try:
-            from tools.android_sms_download_acceptance import LOCAL, wait_for_archive_webview
+            from tools import android_sms_download_acceptance as sms_acceptance
         except ModuleNotFoundError as error:
             if error.name not in {"playwright", "defusedxml"}:
                 raise
             self.skipTest("Browser acceptance dependencies are not installed")
-        self.wait_for_webview = wait_for_archive_webview
-        self.local_url = LOCAL + "/"
+        self.sms_acceptance = sms_acceptance
+        self.wait_for_webview = sms_acceptance.wait_for_archive_webview
+        self.local_url = sms_acceptance.LOCAL + "/"
         self.context = Mock(pages=[])
         self.browser = Mock(contexts=[self.context])
         self.browser.is_connected.return_value = True
@@ -403,6 +405,37 @@ class AndroidArchiveWebviewReadinessTest(unittest.TestCase):
         page = Mock(url=url)
         page.is_closed.return_value = False
         return page
+
+    def test_archive_forward_does_not_attach_to_bootstrap_or_external_target(self):
+        module = self.sms_acceptance
+        device = module.Device("adb", "emulator-5562")
+        responses = [
+            [{"type": "page", "url": "about:blank"}],
+            [{"type": "page", "url": "http://127.0.0.1:87650/"}],
+            [{"type": "page", "url": self.local_url + "communication/sms"}],
+        ]
+        connection = Mock()
+        response = connection.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = [json.dumps(payload).encode() for payload in responses]
+        ports = iter(("9222", "9223", "9224"))
+
+        def run(*args, **kwargs):
+            if args[:2] == ("shell", "pidof"):
+                return "42"
+            if args[:2] == ("forward", "--remove"):
+                return ""
+            return next(ports)
+
+        with patch.object(device, "adb", side_effect=run), patch.object(
+            module, "HTTPConnection", return_value=connection,
+        ), patch.object(module.time, "sleep"):
+            self.assertEqual(9224, device.forwarded_socket(require_local_page=True))
+            calls = [call.args for call in device.adb.call_args_list]
+            self.assertIn(("forward", "--remove", "tcp:9222"), calls)
+            self.assertIn(("forward", "--remove", "tcp:9223"), calls)
+            self.assertNotIn(("forward", "--remove", "tcp:9224"), calls)
+        self.assertEqual(3, connection.close.call_count)
 
     def test_waits_when_connected_before_cdp_has_a_page(self):
         page = self.page(self.local_url)
