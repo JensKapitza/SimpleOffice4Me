@@ -38,3 +38,31 @@ Dieses Abbild ist für den ursprünglichen Zero, Zero W und Zero WH
    USB-WLAN-Stick. Eine USB-Kamera und ein WLAN-Stick gemeinsam
    benötigen am Zero einen USB-OTG-Hub, bei Bedarf mit eigener
    Stromversorgung.
+
+## Optionale WLAN-Testkopie ohne Tastatur am Pi
+
+Das veröffentlichte Image bleibt ohne WLAN-Zugang. Die NoCloud-Testdateien
+schalten die Netzwerkkonfiguration nicht ein. Wenn du auf einem Linux-PC eine
+**private Kopie** vorbereitest, kannst du vor dem ersten Start im lokalen
+Terminal ein NetworkManager-Profil erzeugen:
+
+```sh
+python3 hardware/mini-station/prepare_wifi_client.py --network-manager "$HOME/simpleoffice-test.nmconnection"
+```
+
+Der WPA2-Schlüssel wird verdeckt abgefragt, nicht als Kommandozeilenargument
+angenommen. Die Datei enthält den abgeleiteten Schlüssel und ist genauso
+vertraulich wie das Passwort. Kopiere sie nur auf die bereits eindeutig
+identifizierte Linux-Rootpartition **deiner privaten Testkopie**, nach
+`/etc/NetworkManager/system-connections/`, mit Eigentümer root und Modus
+`0600`. Nicht auf die FAT-Bootpartition, nicht in veröffentlichte Images,
+GitHub-Artefakte, Logs oder Messenger. Die Vorbereitung startet weder WLAN
+noch einen Dienst. Sie schreibt selbst kein Image und formatiert keine Karte.
+
+Das Profil verwendet WPA2 und DHCPv4 im lokalen WLAN, ohne Router-Standardroute
+oder DNS zu übernehmen; es schreibt keinen Gerätenamen ins DHCP. Auf dem
+originalen Zero ist weiterhin ein kompatibler USB-WLAN-Adapter erforderlich.
+Prüfe am echten Gerät zuerst WLAN-Verbindung, dann IP-Erhalt und lokale
+Erreichbarkeit, danach separat die Kopplung. SSH und Cockpit bleiben
+unverändert und sind für die WLAN-Profilprüfung nicht nötig. Im Emulator
+geprüfter Boot ersetzt keinen Funk- oder Hardwaretest.

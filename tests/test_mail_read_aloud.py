@@ -113,6 +113,33 @@ class MailReadAloudTests(unittest.TestCase):
         message.set_content(text)
         return self.mail.archive_outbound("alice", self.account, message.as_bytes(), "sent", {})
 
+    def test_english_selection_uses_the_rendered_eml_voice_without_changing_ui_locale(self):
+        with self.alice.session_transaction() as browser:
+            browser["simpleoffice_language"] = "de"
+        message = EmailMessage()
+        message.set_content("An English body sentence.")
+        doc = DocumentStore(self.root).import_upload(io.BytesIO(message.as_bytes()), "english.eml", "alice")
+        url = f"/documents/{doc['document_id']}/eml-preview"
+        html = BeautifulSoup(self.alice.get(url).data, "html.parser")
+        self.assertIn("App-Standard", html.select_one("[data-speech-language]").get_text())
+        player = self._control(self.alice, url)
+        with patch("app.private_read_aloud.configured_piper_model",
+                   return_value=str(self.root.parent / "fixture.onnx")) as model:
+            self._assert_wav(self._post(self.alice, player, voice_language="en"))
+            model.assert_called_once_with("en", explicit=True)
+            self.assertEqual(["An English body sentence."], self.spoken)
+        self.assertEqual(400, self._post(self.alice, player, voice_language="fr").status_code)
+        archive = self._archived_message("Another English sentence. " * 250)
+        archived = self._control(self.alice, "/documents/mail/reader", query_string={
+            "account": self.account, "mode": "archive", "mail": archive["sha512"],
+        })
+        with patch("app.private_read_aloud.configured_piper_model",
+                   return_value=str(self.root.parent / "fixture.onnx")) as model:
+            self.assertEqual(404, self._post(self.bob, archived, voice_language="en").status_code)
+            self._assert_wav(self._post(self.alice, archived, voice_language="en", page=2))
+            model.assert_called_with("en", explicit=True)
+            self.assertIn("Another English sentence.", self.spoken[-1])
+
     def test_mail_limit_links_to_readable_body_and_offers_copy_only_for_complete_preview(self):
         from app.mail_reader import MAX_PREVIEW_TEXT
 

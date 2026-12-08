@@ -18,8 +18,8 @@ from .document_store import DocumentStore
 from .epub_reader import EpubBook, MAX_EPUB_BYTES
 from .pdf_limits import MAX_PDF_BYTES
 from .private_read_aloud import (
-    ReadAloudError, private_audio_response, private_ocr_text_response, read_aloud_epub_request, read_aloud_error,
-    read_aloud_ocr_request, read_aloud_request,
+    ReadAloudError, private_audio_response, private_ocr_text_response, read_aloud_error,
+    read_aloud_ocr_request, read_speech_locator,
 )
 from .reader_page_ocr import pdf_page_has_images, recognize_pdf_page, supplement_native_text
 from .reader_speech_text import (
@@ -389,15 +389,11 @@ def _read_aloud(document_id: str, *, allow_ocr: bool, text_only: bool = False):
         document, suffix = _speech_document(document_id)
         if allow_ocr and suffix != ".pdf":
             raise ReadAloudError("document_unavailable", 404)
-        if allow_ocr:
+        if text_only:
             page, version, clockwise = read_aloud_ocr_request()
-            segment = 1
-        elif suffix == ".epub":
-            page, version, segment = read_aloud_epub_request()
-            clockwise = 0
+            segment, voice = 1, None
         else:
-            page, version = read_aloud_request()
-            clockwise, segment = 0, 1
+            page, version, clockwise, segment, voice = read_speech_locator(ocr=allow_ocr, epub=suffix == ".epub")
         if version != reader_version(document):
             raise ReadAloudError("document_changed", 409)
 
@@ -425,7 +421,8 @@ def _read_aloud(document_id: str, *, allow_ocr: bool, text_only: bool = False):
             return sections[page - 1]
 
         response = (private_ocr_text_response(load_text) if text_only else
-                    private_audio_response(load_text, language=g.language, allow_device_voice=True))
+                    private_audio_response(load_text, language=voice or g.language, allow_device_voice=True,
+                                           explicit_language=voice is not None))
         if response.status_code == 200:
             current, _ = _speech_document(document_id)
             if version != reader_version(current):

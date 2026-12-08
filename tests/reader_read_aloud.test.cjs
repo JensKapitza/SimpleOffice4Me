@@ -64,6 +64,8 @@ function fixture({
   reader.querySelector = selector => selector === '[data-reader-position]' ? position : null;
   root.closest = () => reader;
   const controls = Object.fromEntries(['start', 'pause', 'stop', 'status'].map(key => [key, new Element()]));
+  controls.language = new Element();
+  controls.language.value = '';
   if (ocrUrl !== undefined) controls.ocr = new Element();
   if (textUrl !== undefined) {
     for (const key of ['ocr-text', 'ocr-result', 'ocr-output', 'ocr-select']) controls[key] = new Element();
@@ -824,4 +826,31 @@ test('OCR text rejects an excessive declared length and invalid UTF-8', async ()
     assert.equal(f['ocr-output'].value, '');
     assert.equal(f.requests[0].opts.signal.aborted, true);
   }
+});
+
+test('explicit voice applies to playback and not the readable OCR preview', async () => {
+  const ui = fixture({ocrUrl: ocrEndpoint, textUrl: '/reader/book/speech/ocr/text'});
+  ui.language.value = 'en';
+  ui.start.fire('click');
+  assert.equal(JSON.parse(ui.requests[0].opts.body).voice_language, 'en');
+  ui.stop.fire('click');
+  ui.ocr.fire('click');
+  assert.equal(JSON.parse(ui.requests[1].opts.body).voice_language, 'en');
+  ui.stop.fire('click');
+  ui['ocr-text'].fire('click');
+  assert.equal(Object.hasOwn(JSON.parse(ui.requests[2].opts.body), 'voice_language'), false);
+});
+
+test('continuous playback keeps the explicitly selected voice for its whole run', async () => {
+  const f = pdfRun();
+  f.language.value = 'en';
+  await respond(f, f.continuous.fire('click'));
+  assert.equal(JSON.parse(f.requests[0].opts.body).voice_language, 'en');
+  assert.equal(f.language.disabled, true);
+  f.language.value = 'de'; // even programmatic changes do not switch a run midway
+  const next = f.audios[0].fire('ended');
+  assert.equal(JSON.parse(f.requests[1].opts.body).voice_language, 'en');
+  await respond(f, next);
+  f.stop.fire('click');
+  assert.equal(f.language.disabled, false);
 });
