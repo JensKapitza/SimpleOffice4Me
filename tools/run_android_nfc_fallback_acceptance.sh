@@ -17,6 +17,13 @@ if [[ -n "$contact_preview_apk" ]]; then
     echo 'Contact preview fixtures require a newly provisioned disposable CI emulator.' >&2; exit 2;
   }
 fi
+calendar_roundtrip_apk=${SIMPLEOFFICE_ANDROID_CALENDAR_ROUNDTRIP_TEST_APK:-}
+if [[ -n "$calendar_roundtrip_apk" ]]; then
+  test -f "$calendar_roundtrip_apk"
+  [[ -z "$contact_preview_apk" && -z "$serial" && "${GITHUB_ACTIONS:-}" == true ]] || {
+    echo 'Calendar roundtrip requires a separate, newly provisioned disposable CI emulator.' >&2; exit 2;
+  }
+fi
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [[ -n "$sdk" ]]; then export PATH="$sdk/platform-tools:$PATH"; fi
 
@@ -93,6 +100,11 @@ if [[ -n "$contact_preview_apk" ]]; then
     tadb shell pm clear-permission-flags de.simpleoffice4me.android "android.permission.$permission" user-set user-fixed
   done
 fi
+if [[ -n "$calendar_roundtrip_apk" ]]; then
+  calendar_day=$(python -c 'from datetime import datetime, timedelta, timezone; print(datetime.now(timezone.utc).date() + timedelta(days=3))')
+  tadb install -t "$calendar_roundtrip_apk"
+  bash tools/run_android_calendar_roundtrip_fixture.sh "$serial" seed "$calendar_day"
+fi
 tadb shell run-as de.simpleoffice4me.android mkdir -p shared_prefs
 tadb shell -T "run-as de.simpleoffice4me.android sh -c 'umask 077; cat > shared_prefs/simpleoffice-android-identity.xml'" <<'XML'
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
@@ -116,7 +128,12 @@ if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" == true ]]; then extra+=(--ph
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" == true ]]; then extra+=(--photo-capture); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then extra+=(--device-source-dialogs); fi
 if [[ -n "$contact_preview_apk" ]]; then extra+=(--contact-preview); fi
+if [[ -n "$calendar_roundtrip_apk" ]]; then extra+=(--calendar-roundtrip-day "$calendar_day"); fi
 timeout 400 python -m tools.android_nfc_fallback_acceptance --serial "$serial" "${extra[@]}"
+if [[ -n "$calendar_roundtrip_apk" ]]; then
+  bash tools/run_android_calendar_roundtrip_fixture.sh "$serial" verify-exported "$calendar_day"
+  tadb uninstall de.simpleoffice4me.android.test
+fi
 if [[ -n "$contact_preview_apk" ]]; then
   contact_fixture verify-exported
   tadb uninstall de.simpleoffice4me.android.test

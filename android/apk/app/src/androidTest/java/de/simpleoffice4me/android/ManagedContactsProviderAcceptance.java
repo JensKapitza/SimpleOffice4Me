@@ -46,6 +46,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     private static final String ROUNDTRIP_EXPORTED_BIRTHDAY = "--08-09";
 
     private String contactRoundtripStage;
+    private String calendarRoundtripStage;
+    private String calendarRoundtripDate;
     private boolean sftpAcceptance;
     private boolean verifyAudio;
     private boolean verifyProtectedAudio;
@@ -59,6 +61,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             return;
         }
         contactRoundtripStage = arguments.getString("contact_roundtrip_stage");
+        calendarRoundtripStage = arguments.getString("calendar_roundtrip_stage");
+        calendarRoundtripDate = arguments.getString("calendar_roundtrip_date");
         sftpAcceptance = "yes".equals(arguments.getString("sftp"));
         verifyAudio = "yes".equals(arguments.getString("audio_rtp"));
         verifyProtectedAudio = "yes".equals(arguments.getString("audio_protected"));
@@ -69,6 +73,13 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (calendarRoundtripStage != null) {
+                AndroidCalendarRoundtripFixture.run(getTargetContext(), getContext(), getUiAutomation(),
+                        calendarRoundtripStage, calendarRoundtripDate);
+                result.putString("simpleoffice_calendar_roundtrip_fixture", "pass");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (contactRoundtripStage != null) {
                 verifyContactRoundtripFixture(getTargetContext(), contactRoundtripStage);
                 result.putString("simpleoffice_contacts_roundtrip_fixture", "pass");
