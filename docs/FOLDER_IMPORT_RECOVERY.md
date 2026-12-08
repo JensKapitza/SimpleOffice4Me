@@ -163,3 +163,12 @@ be represented in UTC (including offset overflow at year boundaries) or exceeds
 64 characters is treated as unknown, not persisted as a new import timestamp.
 An already recorded legacy value is retained unchanged; retry time is never
 substituted. Valid offsets and UTC boundary values remain supported.
+
+Folder-upload preflight additionally rejects Windows device aliases (including
+superscript COM/LPT digits, CONIN$, CONOUT$ and spaces before a device-name
+extension) and Windows-forbidden filename characters in every destination
+segment. The portable destination policy is applied on every host before
+inbox/storage operations, with no silent renaming. Existing POSIX provenance
+remains displayable, and legacy non-folder uploads are unchanged. Retrying
+an older folder manifest containing a now-rejected name requires correcting
+the source selection; existing documents and original bytes are not changed.
