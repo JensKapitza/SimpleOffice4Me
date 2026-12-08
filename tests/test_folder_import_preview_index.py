@@ -112,3 +112,31 @@ class FolderImportPreviewIndexTests(unittest.TestCase):
         self.store.index_path.write_bytes(b"not a database")
         self.assertEqual((set(), True), preview_content_hashes(self.store, 10))
         self.assertEqual(b"not a database", self.store.index_path.read_bytes())
+
+    def test_invalid_visibility_metadata_is_unknown_without_writes(self):
+        self.create_index({"document_id": "ordinary", "sha256": "ab" * 32},
+                          {"document_id": "suspect", "sha256": "cd" * 32})
+        path = self.store.documents / "suspect.json"
+        original = json.loads(path.read_text(encoding="utf-8"))
+        for attributes in (None, [], "chat", {"chat_attachment": None},
+                           {"chat_attachment": {}}, {"chat_attachment": {"visibility": "unknown"}},
+                           {"chat_attachment": {"visibility": []}}, {"mail_case_attachment": {}},
+                           {"mail_case_attachment": None}):
+            with self.subTest(attributes=attributes):
+                path.write_text(json.dumps({**original, "attributes": attributes}), encoding="utf-8")
+                before = {p: p.read_bytes() for p in self.store.root.rglob("*") if p.is_file()}
+                self.assertEqual((set(), True), preview_content_hashes(self.store, 10))
+                self.assertEqual(before, {p: p.read_bytes() for p in self.store.root.rglob("*") if p.is_file()})
+
+    def test_explicit_shared_chat_and_legacy_ordinary_documents_match(self):
+        self.create_index(
+            {"document_id": "legacy", "sha256": "ab" * 32},
+            {"document_id": "shared", "sha256": "cd" * 32,
+             "attributes": {"chat_attachment": {"visibility": "documents"}}},
+            {"document_id": "private", "sha256": "ef" * 32,
+             "attributes": {"chat_attachment": {"visibility": "chat"}}},
+            {"document_id": "mail", "sha256": "12" * 32,
+             "attributes": {"mail_case_attachment": {"case_id": "a" * 32}}},
+        )
+        self.assertEqual(({("ab" * 32, 5), ("cd" * 32, 5)}, False),
+                         preview_content_hashes(self.store, 10))
