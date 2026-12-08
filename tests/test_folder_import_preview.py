@@ -1,0 +1,160 @@
+"""Preview a folder batch without storing, then import it with batch metadata."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import unittest
+from unittest.mock import patch
+from werkzeug.datastructures import MultiDict
+
+from app import app
+from app.document_store import DocumentStore
+from tests.http_api_fixture import PublicHttpTestCase
+
+
+def folder_batch(paths, contents, *, folder_import="1", extra=None):
+    data = MultiDict([("folder_import", folder_import),
+                      ("relative_paths", json.dumps(paths))])
+    for content, full in zip(contents, paths):
+        data.add("files", (io.BytesIO(content), full.rsplit("/", 1)[-1]))
+    for key, value in (extra or {}).items():
+        data[key] = value
+    return data
+
+
+class FolderImportPreviewTests(PublicHttpTestCase):
+    def setUp(self):
+        super().setUp()
+        self.root = app.config["DOCUMENT_ROOT"]
+        self.headers = self._csrf_headers(self.client, "/documents/")
+
+    def stored_count(self):
+        return len(DocumentStore(self.root).list_documents())
+
+    def test_preview_describes_valid_batch_without_storing(self):
+        before = self.stored_count()
+        data = folder_batch(
+            ["root/a.txt", "root/sub/b.txt"], [b"alpha", b"beta" * 100],
+            extra={"source_modified_ms": json.dumps([1700000000000, None])},
+        )
+        response = self.client.post("/documents/upload/preview", data=data, headers=self.headers)
+        self.assertEqual(200, response.status_code)
+        payload = response.get_json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(2, payload["batch"]["count"])
+        self.assertEqual(5 + 400, payload["batch"]["bytes"])
+        first, second = payload["files"]
+        self.assertEqual("a.txt", first["name"])
+        self.assertEqual("root/a.txt", first["path"])
+        self.assertEqual(hashlib.sha256(b"alpha").hexdigest()[:16], first["sha256"])
+        self.assertEqual(1700000000000, first["modified_ms"])
+        self.assertIsNone(second["modified_ms"])
+        self.assertFalse(first["duplicate"])
+        self.assertIn("tags", payload["defaults"])
+        self.assertIn("state", payload["defaults"])
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        self.assertEqual(before, self.stored_count())
+
+    def test_preview_matches_upload_validation_error(self):
+        data = folder_batch(["root/ok.txt", "/absolute/evil.txt"], [b"a", b"b"])
+        preview = self.client.post("/documents/upload/preview", data=data, headers=self.headers)
+        self.assertEqual(400, preview.status_code)
+        expected = preview.get_json()["error"]
+        retry = folder_batch(["root/ok.txt", "/absolute/evil.txt"], [b"a", b"b"],
+                             extra={"batch_upload": "1"})
+        upload = self.client.post("/documents/upload", data=retry, headers=self.headers)
+        self.assertEqual(400, upload.status_code)
+        self.assertEqual(expected, upload.get_json()["error"])
+        self.assertEqual(0, self.stored_count())
+
+    def test_duplicate_detected_across_shared_library(self):
+        content = b"shared bytes"
+        upload = folder_batch(["root/mine.txt"], [content], extra={"batch_upload": "1"})
+        response = self.client.post("/documents/upload", data=upload, headers=self.headers)
+        self.assertEqual(200, response.status_code)
+        preview = self.client.post(
+            "/documents/upload/preview",
+            data=folder_batch(["other/copy.txt"], [content]), headers=self.headers)
+        self.assertTrue(preview.get_json()["files"][0]["duplicate"])
+        member = app.test_client()
+        self._register(self.client, "member")
+        self._login(member, "member")
+        foreign = member.post(
+            "/documents/upload/preview",
+            data=folder_batch(["other/copy.txt"], [content]),
+            headers=self._csrf_headers(member, "/documents/"))
+        self.assertEqual(200, foreign.status_code)
+        self.assertTrue(foreign.get_json()["files"][0]["duplicate"])
+
+    def test_duplicates_unknown_beyond_scan_cap(self):
+        from app.documents_routes_upload import _library_content_hashes as hashes_of
+
+        pages = [
+            [{"document_id": f"doc-{page}-{index}", "created_by": "owner",
+              "sha256": "ab" * 32} for index in range(1000)]
+            for page in range(3)
+        ]
+
+        class PagedStore:
+            def list_documents_after(self, cursor="", limit=1000):
+                # Faithful inclusive lower bound like the real listing.
+                flat = [row for page in pages for row in page]
+                rows = [row for row in flat if row["document_id"] >= cursor] if cursor else flat
+                return rows[:limit]
+
+        with patch("app.documents_routes_upload.PREVIEW_DUP_SCAN_CAP", 1500):
+            known, unknown = hashes_of(PagedStore())
+        self.assertTrue(unknown)
+        self.assertEqual({"ab" * 32}, known)
+        known, unknown = hashes_of(PagedStore())
+        self.assertFalse(unknown)
+
+    def test_import_applies_batch_overrides_without_changing_settings(self):
+        data = folder_batch(["root/a.txt"], [b"alpha"],
+                            extra={"batch_upload": "1", "preview_tags": "scan, 2026",
+                                   "preview_state": "reviewed"})
+        response = self.client.post("/documents/upload", data=data, headers=self.headers)
+        self.assertEqual(200, response.status_code)
+        stored = DocumentStore(self.root).list_documents()
+        self.assertEqual(1, len(stored))
+        self.assertEqual(["2026", "a", "scan"], stored[0]["tags"])
+        self.assertEqual("reviewed", stored[0]["state"])
+        fresh = self.client.post(
+            "/documents/upload/preview", data=folder_batch(["root/b.txt"], [b"beta"]),
+            headers=self.headers)
+        self.assertEqual([], fresh.get_json()["defaults"]["tags"])
+        self.assertEqual("new", fresh.get_json()["defaults"]["state"])
+
+    def test_invalid_overrides_reject_batch_before_storage(self):
+        for extra in ({"preview_tags": ",".join(f"t{i}" for i in range(11))},
+                      {"preview_tags": "bad\x01tag"},
+                      {"preview_tags": "x" * 41},
+                      {"preview_state": "no/such state!"}):
+            with self.subTest(extra=extra):
+                data = folder_batch(["root/a.txt"], [b"alpha"],
+                                    extra={"batch_upload": "1", **extra})
+                response = self.client.post("/documents/upload", data=data, headers=self.headers)
+                self.assertEqual(400, response.status_code)
+        self.assertEqual(0, self.stored_count())
+
+    def test_preview_rejects_flat_selection_and_anonymous_callers(self):
+        flat = MultiDict([("folder_import", "0")])
+        flat.add("files", (io.BytesIO(b"x"), "x.txt"))
+        response = self.client.post("/documents/upload/preview", data=flat, headers=self.headers)
+        self.assertEqual(400, response.status_code)
+        anonymous = app.test_client()
+        data = folder_batch(["root/a.txt"], [b"alpha"])
+        denied = anonymous.post("/documents/upload/preview", data=data)
+        self.assertIn(denied.status_code, (302, 401, 403))
+
+    def test_preview_file_count_is_bounded(self):
+        paths = [f"root/f{i}.txt" for i in range(1001)]
+        data = folder_batch(paths, [b"x"] * 1001)
+        response = self.client.post("/documents/upload/preview", data=data, headers=self.headers)
+        self.assertEqual(400, response.status_code)
+        self.assertIn("1000", response.get_json()["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()
