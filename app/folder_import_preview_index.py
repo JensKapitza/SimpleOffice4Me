@@ -7,7 +7,7 @@ import re
 import sqlite3
 from contextlib import closing
 
-from .chat_access import is_private_chat_document
+from .chat_access import CHAT_ATTRIBUTE, PRIVATE_VISIBILITY, is_private_chat_document
 from .mail_document_access import private_mail_document
 from .safe_paths import SAFE_DOCUMENT_ID, open_file_under
 
@@ -44,6 +44,17 @@ def preview_content_hashes(store, limit: int) -> tuple[set[tuple[str, int]], boo
                 # attachment existence, even by a single boolean hash match.
                 if private_mail_document(metadata) or is_private_chat_document(metadata):
                     continue
+                # The access helpers tolerate malformed attributes in other contexts.
+                # Here an ambiguous policy cannot establish a shared-library match.
+                attributes = metadata.get("attributes", {})
+                if not isinstance(attributes, dict) or "mail_case_attachment" in attributes:
+                    raise ValueError("invalid document visibility metadata")
+                if CHAT_ATTRIBUTE in attributes:
+                    policy = attributes[CHAT_ATTRIBUTE]
+                    if not isinstance(policy, dict) or policy.get("visibility") not in (
+                        PRIVATE_VISIBILITY, "documents",
+                    ):
+                        raise ValueError("invalid chat visibility metadata")
                 digest = metadata.get("sha256")
                 if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
                     raise ValueError("invalid document hash")
