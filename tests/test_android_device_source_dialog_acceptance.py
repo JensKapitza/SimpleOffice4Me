@@ -153,11 +153,12 @@ class AndroidDialogHarnessTest(unittest.TestCase):
 
             git("init", "-q")
             git("commit", "-q", "--allow-empty", "-m", "base")
-            for path, should_run in (
-                ("tools/android_device_source_dialog_acceptance.py", True),
-                ("templates/android/device_sources.html", True),
-                ("app/android_sync_calendar_import.py", True),
-                ("app/android_image_ocr.py", False),
+            for path, should_run, contact in (
+                ("tools/android_device_source_dialog_acceptance.py", True, False),
+                ("templates/android/device_sources.html", True, True),
+                ("app/android_sync_calendar_import.py", True, False),
+                ("tools/android_contact_preview_acceptance.py", False, True),
+                ("app/android_image_ocr.py", False, False),
             ):
                 with self.subTest(path=path):
                     fixture = root / path
@@ -173,3 +174,4 @@ class AndroidDialogHarnessTest(unittest.TestCase):
                     markers = output.read_text(encoding="utf-8").splitlines()
                     self.assertIn("needed=true", markers)
                     self.assertEqual("device-source-dialogs=true" in markers, should_run)
+                    self.assertEqual("contact-preview=true" in markers, contact)

@@ -10,6 +10,13 @@ motion=${3:-}
 test -f "$apk"
 pdf_ocr_apk=${SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK:-}
 if [[ -n "$pdf_ocr_apk" ]]; then test -f "$pdf_ocr_apk"; fi
+contact_preview_apk=${SIMPLEOFFICE_ANDROID_CONTACT_PREVIEW_TEST_APK:-}
+if [[ -n "$contact_preview_apk" ]]; then
+  test -f "$contact_preview_apk"
+  [[ -z "$serial" && "${GITHUB_ACTIONS:-}" == true ]] || {
+    echo 'Contact preview fixtures require a newly provisioned disposable CI emulator.' >&2; exit 2;
+  }
+fi
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [[ -n "$sdk" ]]; then export PATH="$sdk/platform-tools:$PATH"; fi
 
@@ -66,6 +73,26 @@ abis="$(tadb shell getprop ro.product.cpu.abilist | tr -d '\r')"
 installed="$(tadb shell pm list packages de.simpleoffice4me.android | tr -d '\r')"
 [[ -z "$installed" ]] || { echo 'Use a fresh emulator with no SimpleOffice data.' >&2; exit 2; }
 tadb install "$apk"
+contact_runner=de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance
+contact_fixture() {
+  local result
+  result="$(timeout 60 adb -s "$serial" shell am instrument -w -r -e disposable yes \
+    -e contact_roundtrip_stage "$1" "$contact_runner" | tr -d '\r')"
+  grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_contacts_roundtrip_fixture=pass' <<<"$result" \
+    && grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result" || {
+    echo "Android synthetic contact fixture failed at $1" >&2; return 1;
+  }
+}
+if [[ -n "$contact_preview_apk" ]]; then
+  tadb install -t "$contact_preview_apk"
+  registered="$(tadb shell pm list instrumentation de.simpleoffice4me.android | tr -d '\r')"
+  grep -Fxq "instrumentation:$contact_runner (target=de.simpleoffice4me.android)" <<<"$registered"
+  contact_fixture seed
+  for permission in READ_CONTACTS WRITE_CONTACTS; do
+    tadb shell pm revoke de.simpleoffice4me.android "android.permission.$permission"
+    tadb shell pm clear-permission-flags de.simpleoffice4me.android "android.permission.$permission" user-set user-fixed
+  done
+fi
 tadb shell run-as de.simpleoffice4me.android mkdir -p shared_prefs
 tadb shell -T "run-as de.simpleoffice4me.android sh -c 'umask 077; cat > shared_prefs/simpleoffice-android-identity.xml'" <<'XML'
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
@@ -88,7 +115,12 @@ extra=()
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" == true ]]; then extra+=(--photo-ocr); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" == true ]]; then extra+=(--photo-capture); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then extra+=(--device-source-dialogs); fi
+if [[ -n "$contact_preview_apk" ]]; then extra+=(--contact-preview); fi
 timeout 400 python -m tools.android_nfc_fallback_acceptance --serial "$serial" "${extra[@]}"
+if [[ -n "$contact_preview_apk" ]]; then
+  contact_fixture verify-initial
+  tadb uninstall de.simpleoffice4me.android.test
+fi
 
 if [[ "$motion" == "--motion" ]]; then
   if timeout 240 python -m tools.android_motion_acceptance --serial "$serial"; then
