@@ -409,6 +409,38 @@ def _discard_incomplete_runtime(runtime: Path) -> bool:
     return True
 
 
+def _recover_previous_abi(components: Path, runtime: Path, wrapper: Path, content: bytes, record) -> bool:
+    """Restore only a generated previous launcher whose hash is still recorded."""
+    if (not isinstance(record, dict) or record.get("version") != VERSION
+            or record.get("filename") != "piper" or record.get("path") != "bin/piper"):
+        return False
+    current = _launcher_content(runtime)
+    for tag in PYTHON_VERSIONS.values():
+        previous = components / f"piper-{VERSION}-{tag}-linux-x86_64"
+        if previous == runtime or previous.is_symlink() or not previous.is_dir():
+            continue
+        command = _launcher_content(previous)
+        if hashlib.sha256(command).hexdigest() != record.get("sha256"):
+            continue
+        if content == command:
+            return True  # Interrupted before updating the launcher.
+        if content != current:
+            return False  # Unknown executable: leave the launcher and both runtimes alone.
+        fd, name = tempfile.mkstemp(prefix=".piper-recover-", dir=wrapper.parent)
+        temporary = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as output:
+                output.write(command)
+                output.flush()
+                os.fsync(output.fileno())
+            temporary.chmod(0o700)
+            os.replace(temporary, wrapper)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return True
+    return False
+
+
 def _recover_interrupted_install(components: Path, runtime: Path) -> str | None:
     """Reconcile a crash between placing the launcher and committing its manifest."""
     marker = runtime / _INCOMPLETE_MARKER
@@ -432,16 +464,15 @@ def _recover_interrupted_install(components: Path, runtime: Path) -> str | None:
         content = wrapper.read_bytes()
         digest = hashlib.sha256(content).hexdigest()
         expected = hashlib.sha256(_launcher_content(runtime)).hexdigest()
-        if digest != expected:
+        if digest == expected and record is None:
+            wrapper.unlink()
+        elif digest == expected and isinstance(record, dict) and record.get("version") == VERSION and (
+            _managed_wrapper(components)[0] is not None
+        ):
+            marker.unlink()
+            return "ready"
+        elif not _recover_previous_abi(components, runtime, wrapper, content, record):
             return "failed"
-        if record is not None:
-            known_wrapper, known_record = _managed_wrapper(components)
-            if (known_wrapper is not None and known_record is not None
-                    and known_record.get("version") == VERSION):
-                marker.unlink()
-                return "ready"
-            return "failed"
-        wrapper.unlink()
     elif record is not None:
         return "failed"
     if not _discard_incomplete_runtime(runtime):

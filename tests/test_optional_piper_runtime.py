@@ -167,6 +167,35 @@ class ManagedPiperCommandTests(unittest.TestCase):
             self.assertTrue(runtime._managed_wrapper(components)[0])
             self.assertFalse((runtime_dir / runtime._INCOMPLETE_MARKER).exists())
 
+    def test_interrupted_abi_upgrade_keeps_verified_previous_launcher_and_allows_retry(self):
+        for state in ("before-launcher", "after-launcher", "unexpected-launcher"):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
+                components = Path(temporary)
+                previous = components / f"piper-{runtime.VERSION}-cp312-linux-x86_64"
+                target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+                previous.mkdir()
+                (previous / "keep").write_text("do not remove old runtime")
+                target.mkdir()
+                (target / runtime._INCOMPLETE_MARKER).write_text(runtime.VERSION, encoding="ascii")
+                wrapper = components / "bin" / "piper"
+                runtime._write_manifest(components, wrapper, previous)
+                manifest = (components / "installed.json").read_bytes()
+                if state == "after-launcher":
+                    wrapper.write_bytes(runtime._launcher_content(target))
+                elif state == "unexpected-launcher":
+                    wrapper.write_bytes(b"unknown executable")
+                expected = "failed" if state == "unexpected-launcher" else "retry"
+                self.assertEqual(expected, runtime._recover_interrupted_install(components, target))
+                self.assertTrue((previous / "keep").is_file())
+                self.assertEqual(manifest, (components / "installed.json").read_bytes())
+                if expected == "retry":
+                    self.assertFalse(target.exists())
+                    self.assertEqual(runtime._launcher_content(previous), wrapper.read_bytes())
+                    self.assertEqual(wrapper, runtime._managed_wrapper(components)[0])
+                else:
+                    self.assertTrue(target.is_dir())
+                    self.assertEqual(b"unknown executable", wrapper.read_bytes())
+
     def test_install_promotes_only_after_offline_dependency_and_cli_checks(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "documents"
