@@ -33,6 +33,17 @@ def _identifier(value):
     return found["object_id"]
 
 
+def _lot_choice(item):
+    """Human label plus the existing immutable reference used in form values."""
+    fields = {key.casefold(): value for key, value in item.get("fields", {}).items()}
+    lot_number = next((fields[key].strip()[:80] for key in ("losnummer", "chargennummer", "lot_number")
+                       if isinstance(fields.get(key), str) and fields[key].strip()), "")
+    number = item["sequence_id"]
+    label = f"{item['name']} · #{number}" if number else item["name"]
+    return {"object_id": item["object_id"], "name": item["name"], "number": number,
+            "lot_number": lot_number, "label": f"{label} · Los {lot_number}" if lot_number else label}
+
+
 def _inventory_matches(query):
     folded = query.casefold()
     if not folded:
@@ -41,8 +52,9 @@ def _inventory_matches(query):
     def rank(item):
         name = item["name"].casefold()
         sequence = str(item.get("sequence_id") or "")
-        exact_id = folded in (item["object_id"], item.get("display_id"), sequence)
-        if exact_id or folded in name:
+        exact_id = folded in (item["object_id"], item.get("display_id"), sequence, "#" + sequence)
+        lot = _lot_choice(item)["lot_number"].casefold()
+        if exact_id or folded in name or folded in lot:
             return (0 if exact_id else 1 if name == folded else 2, name, item["object_id"])
         return None
 
@@ -50,7 +62,7 @@ def _inventory_matches(query):
         for item in _objects().iter_objects():
             key = rank(item)
             if key is not None:
-                yield key, {field: item[field] for field in ("object_id", "name", "display_id")}
+                yield key, _lot_choice(item)
 
     results = nsmallest(26, matches(), key=lambda entry: entry[0])
     return [entry[1] for entry in results[:25]], len(results) > 25
@@ -59,23 +71,25 @@ def _inventory_matches(query):
 def _screen(*, lot_id="", preview=None, token="", error="", status=200, incident_search=None, focus=None):
     query = request.args.get("q", "")[:96].strip() if request.method == "GET" else ""
     matches, more = _inventory_matches(query)
-    objects = matches if query else list(islice(_objects().iter_objects(), 120))
+    objects = matches if query else [_lot_choice(item) for item in islice(_objects().iter_objects(), 120)]
     picks = {}
-    if request.method == "GET":
-        for field in ("receipt", "target_a", "target_b"):
-            reference = request.args.get(field, "")[:96]
-            if reference:
-                try:
-                    item = _objects().object(reference)
-                except ValueError:
-                    error = error or "Das ausgewählte Inventarobjekt ist nicht mehr verfügbar."
-                else:
-                    picks[field] = {key: item[key] for key in ("object_id", "name", "display_id")}
+    selected = None
+    references = (request.args if request.method == "GET" else
+                  {**request.form, "receipt": request.form.get("lot", "")}
+                  if request.form.get("operation") == "receipt" else request.form)
+    for field in ("receipt", "target_a", "target_b"):
+        reference = references.get(field, "")[:96]
+        if reference:
+            try:
+                picks[field] = _lot_choice(_objects().object(reference))
+            except ValueError:
+                error = error or "Das ausgewählte Inventarobjekt ist nicht mehr verfügbar."
     found = None
     timeline_names = {}
     if lot_id:
         try:
-            lot_id = _identifier(lot_id)
+            selected = _lot_choice(_objects().object(lot_id))
+            lot_id = selected["object_id"]
             page = request.args.get("timeline", "")[:6] if request.method == "GET" else ""
             timeline_page = int(page) if page.isascii() and page.isdecimal() else None
             event_view = request.args.get("events") if request.method == "GET" else None
@@ -98,8 +112,14 @@ def _screen(*, lot_id="", preview=None, token="", error="", status=200, incident
             if focus is not None:
                 abort(404)
             error = error or "Zu diesem Objekt sind keine Chargenvorgänge erfasst."
+    choices = {item["object_id"]: item for item in objects}
+    for item in (*picks.values(), selected):
+        if item:
+            choices.setdefault(item["object_id"], item)
     response = make_response(render_template(
-        "library/lot_movements.html", choices=objects, lot_id=lot_id, found=found, preview=preview,
+        "library/lot_movements.html", choices=sorted(choices.values(),
+            key=lambda item: (item["name"].casefold(), item["number"])),
+        lot_id=lot_id, selected_lot=selected, found=found, preview=preview,
         token=token, error=error, labels=SOURCE_LABELS, return_reasons=RETURN_REASONS,
         query=query, matches=matches, more=more, picks=picks, timeline_names=timeline_names,
         incident_reasons=INCIDENT_REASONS, incident_outcomes=INCIDENT_OUTCOMES, incident_search=incident_search,
@@ -161,7 +181,7 @@ def lot_movement_review():
     operation = data.get("operation", "")
     try:
         lot_id = _identifier(data.get("lot"))
-        source_name = _objects().object(lot_id)["name"]
+        source_name = _lot_choice(_objects().object(lot_id))["label"]
         payload = {"actor": actor, "id": event_id, "lot": lot_id, "operation": operation}
         if operation == "receipt":
             ordered = _reading(data.get("ordered", ""), "entered", event_id + ":order")
@@ -185,7 +205,7 @@ def lot_movement_review():
                            revision=revision)
             allowed = checked.status in {"within_tolerance", "calculated_pending_measurement"}
             preview = {"operation": operation, "source_name": source_name,
-                       "outputs": [(_objects().object(target)["name"], _mass_record(mass) if mass else None)
+                       "outputs": [(_lot_choice(_objects().object(target))["label"], _mass_record(mass) if mass else None)
                                    for target, mass in checked.outputs],
                        "difference": checked.difference_grams, "allowed": allowed,
                        "note": ("Berechneter Rest ist keine unabhängige Messung." if checked.status == "calculated_pending_measurement"
