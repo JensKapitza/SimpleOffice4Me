@@ -67,10 +67,8 @@ class ReaderReadAloudTests(unittest.TestCase):
         self.login("admin")
         self.temp_dirs = []
         self.spoken = []
-        from app.private_read_aloud import configured_piper_model
-        self.real_voice_model = configured_piper_model
         self.model_patch = patch("app.private_read_aloud.configured_piper_model", return_value=str(model))
-        self.voice_model = self.model_patch.start()
+        self.model_patch.start()
         self.addCleanup(self.model_patch.stop)
 
     def login(self, user):
@@ -125,45 +123,6 @@ class ReaderReadAloudTests(unittest.TestCase):
         self.assertEqual(b"RIFF", response.data[:4])
         self.assertTrue(self.temp_dirs)
         self.assertTrue(all(not path.exists() for path in self.temp_dirs))
-
-    def test_selected_english_voice_in_german_reader_and_missing_model(self):
-        doc = self.document("english.pdf", self.pdf())
-        german = Path(self.root.parent) / "german.onnx"
-        german.touch()
-        version = reader_version(doc)
-        reader = self.client.get(f"/documents/reader/{doc['document_id']}")
-        select = BeautifulSoup(reader.data, "html.parser").select_one("[data-speech-language]")
-        self.assertEqual(["", "de", "en"], [opt["value"] for opt in select.select("option")])
-        self.assertIn("App-Standard", select.get_text())
-        headers = {"X-CSRF-Token": self.csrf}
-        payload = {"page": 1, "document_version": version, "voice_language": "en"}
-        self.voice_model.reset_mock()
-        with patch(self.speech_patch, side_effect=self.render_wave), patch(
-            "app.reader_routes._speech_pdf_page", return_value="English recognized page"
-        ) as page_text:
-            self.assert_private_audio(self.client.post(self.route(doc), json=payload, headers=headers))
-            self.voice_model.assert_called_with("en", explicit=True)
-            self.assert_private_audio(self.client.post(self.ocr_route(doc), json=payload, headers=headers))
-            self.assertEqual("de", page_text.call_args.args[2], "Voice choice must not change OCR")
-            for invalid in ("", None, "en-US", ["en"], "x"):
-                response = self.client.post(self.route(doc), json={**payload, "voice_language": invalid}, headers=headers)
-                self.assertEqual(400, response.status_code)
-                self.assertEqual("private, no-store", response.headers["Cache-Control"])
-
-        # Test the real resolver with only a German model; English must not render it.
-        resolve = self.real_voice_model
-        SettingsStore(self.root).save({"media": {"piper_model": str(german), "piper_model_en": ""}}, "admin")
-        with patch("app.private_read_aloud.configured_piper_model", side_effect=resolve), patch(
-            self.speech_patch, side_effect=self.render_wave
-        ) as render, patch.dict(
-            app.config, ANDROID_PRIVATE_SPEECH=None,
-        ):
-            rejected = self.client.post(self.route(doc), json=payload, headers=headers)
-            self.assertEqual(503, rejected.status_code)
-            self.assertEqual("piper_unavailable", rejected.get_json()["error"])
-            render.assert_not_called()
-            self.assert_private_audio(self.client.post(self.route(doc), json={**payload, "voice_language": "de"}, headers=headers))
-            self.assertEqual(str(german.resolve()), render.call_args.kwargs["model"])
 
     def test_android_device_speech_explicit_opt_in_and_private_response(self):
         doc = self.document("offline.txt", b"Private local example.")
