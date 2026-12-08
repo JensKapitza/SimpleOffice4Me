@@ -2,6 +2,7 @@ from contextlib import contextmanager, redirect_stdout
 from datetime import date
 import io
 import subprocess
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -11,6 +12,19 @@ from tools import android_nfc_fallback_acceptance as runner
 
 
 class AndroidCalendarLaterEditAcceptanceTests(unittest.TestCase):
+    def test_scanner_image_can_collect_without_playwright(self):
+        probe = """
+import builtins
+original_import = builtins.__import__
+def without_playwright(name, *args, **kwargs):
+    if name.partition(".")[0] == "playwright":
+        raise ModuleNotFoundError("Playwright is not installed")
+    return original_import(name, *args, **kwargs)
+builtins.__import__ = without_playwright
+import tests.test_android_calendar_later_edit_acceptance
+"""
+        subprocess.run([sys.executable, "-c", probe], check=True, timeout=10)
+
     def test_instrumentation_runs_outside_webview_and_relaunches_with_the_same_identity(self):
         order = []
 

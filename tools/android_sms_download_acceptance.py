@@ -11,9 +11,8 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from defusedxml import ElementTree
 
-from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
+from defusedxml import ElementTree
 
 APP = "de.simpleoffice4me.android"
 LOCAL = "http://127.0.0.1:8765"
@@ -334,6 +333,8 @@ def system_save(node):
 
 def wait_for_archive_webview(browser, timeout=150):
     """Wait for CDP to expose exactly one live page on the bundled app origin."""
+    from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
+
     deadline = time.monotonic() + timeout
     contexts = browser.contexts
     if len(contexts) != 1:
@@ -362,8 +363,17 @@ def wait_for_archive_webview(browser, timeout=150):
     raise AssertionError("Timed out waiting for the local Android archive WebView")
 
 
+def sync_playwright():
+    """Only WebView operations require the optional browser runtime."""
+    from playwright.sync_api import sync_playwright as browser_runtime
+
+    return browser_runtime()
+
+
 @contextmanager
 def archive_page(device):
+    from playwright.sync_api import Error as PlaywrightError
+
     if device.adb("shell", "getprop", "ro.hardware") not in {"ranchu", "goldfish"}:
         raise AssertionError("This acceptance runs on an Android emulator only")
     result = device.adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
@@ -459,6 +469,8 @@ def system_file(node):
 
 
 def choose_recovery_file(page, device, *, input_id="sms-backup", purpose="restore"):
+    from playwright.sync_api import Error as PlaywrightError
+
     upload = page.locator(f"#{input_id}")
     # After restore's 303 the flash and the input may render before Android
     # has finished presenting the new WebView document. Wait for the same

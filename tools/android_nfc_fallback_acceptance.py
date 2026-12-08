@@ -10,8 +10,6 @@ import re
 import subprocess
 import time
 
-from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
-
 from tools.android_emulator_smoke import _adb
 from tools.android_sms_download_acceptance import Device
 
@@ -80,6 +78,8 @@ def wait_native_nfc(page, *, timeout=15000):
 
 
 def verify(page):
+    from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
+
     console_errors, script_errors = [], []
     page.on("console", lambda message: console_errors.append(True) if message.type == "error" else None)
     page.on("pageerror", lambda _error: script_errors.append(True))
@@ -133,6 +133,8 @@ def verify(page):
 
 @contextmanager
 def apk_webview(serial):
+    from playwright.sync_api import sync_playwright
+
     launch = _adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
                   "-c", "android.intent.category.LAUNCHER", "-n", f"{APP}/.BootstrapActivity",
                   serial=serial, timeout=45)
