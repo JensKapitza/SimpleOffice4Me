@@ -81,14 +81,15 @@ def persist_folder_import_origin(store, metadata: dict, expected: dict | None, a
         expected = {**expected, "imported_at": imported_at}
     if _verified_origin(origin, expected):
         return metadata
+    merged_origin = {**(origin or {}), **expected}
     try:
         store.update_metadata(
             metadata["document_id"],
-            attributes={"folder_import_origin": {**(origin or {}), **expected}},
+            attributes={"folder_import_origin": merged_origin},
             author=actor,
         )
         confirmed = store.get_document(metadata["document_id"])
-        if not _same_document_content(metadata, confirmed) or not _verified_origin(_origin(confirmed), expected):
+        if not _same_document_content(metadata, confirmed) or not _verified_origin(_origin(confirmed), merged_origin):
             raise ValueError("unconfirmed folder import provenance")
     except (OSError, RuntimeError, ValueError) as exc:
         logger.warning(

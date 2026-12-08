@@ -154,8 +154,12 @@ booleans, floats and out-of-range integers) are conflicts, not an
 acknowledged replay. An explicitly null legacy value means unknown, just
 like an omitted value, and may be backfilled by a valid reported time
 (including epoch zero). A known valid value is preserved when the client
-omits the time; a different known value remains a conflict. No existing
-source bytes are modified.
+omits the time; a different known value remains a conflict. When missing
+origin fields are backfilled, the readback must confirm the complete merged
+origin, including a known omitted modification time and additional legacy
+fields. Lost or changed values cause an incomplete, retryable import rather
+than an acknowledgement. This detects a mismatching readback; it does not
+make concurrent metadata updates atomic. No existing source bytes are modified.
 
 The import clock now uses the same bounded timezone-aware UTC parser for
 provenance recording and document detail. A first-seen timestamp that cannot
