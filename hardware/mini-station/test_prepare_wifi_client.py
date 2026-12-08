@@ -1,3 +1,4 @@
+from configparser import ConfigParser
 from pathlib import Path
 import errno
 import os
@@ -8,10 +9,10 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 import unittest
 
-from prepare_wifi_client import dhcp_network, render, write_new
+from prepare_wifi_client import dhcp_network, render, render_networkmanager, write_new
 
 
-def run_wpa2_terminal(script, target, responses):
+def run_wpa2_terminal(script, target, responses, *options):
     # The child has a tty for getpass but no access to the caller's terminal.
     import pty
 
@@ -19,7 +20,7 @@ def run_wpa2_terminal(script, target, responses):
     transcript = bytearray()
     deadline = monotonic() + 8
     try:
-        with subprocess.Popen([sys.executable, "-I", str(script), str(target)],
+        with subprocess.Popen([sys.executable, "-I", str(script), str(target), *options],
                               stdin=terminal, stdout=terminal, stderr=terminal,
                               start_new_session=True) as process:
             os.close(terminal)
@@ -68,6 +69,43 @@ class WifiClientPreparationTest(unittest.TestCase):
                              ("test", "short"), ("test", "password\n"), ("test", "x" * 64)):
             with self.subTest(ssid=ssid, length=len(phrase)), self.assertRaises(ValueError):
                 render(ssid, phrase)
+
+    def test_nm_profile_keeps_literal_ssid_and_joins_only_the_local_subnet(self):
+        ssid = ' Gärtner ;= # '
+        config = ConfigParser(interpolation=None)
+        config.read_string(render_networkmanager(ssid, "synthetic-only"))
+        decoded = bytes(int(value) for value in config["wifi"]["ssid"].split(";") if value)
+        self.assertEqual(ssid.encode("utf-8"), decoded)
+        self.assertEqual("wifi", config["connection"]["type"])
+        self.assertTrue(config["connection"].getboolean("autoconnect"))
+        self.assertNotIn("interface-name", config["connection"])
+        self.assertEqual("wpa-psk", config["wifi-security"]["key-mgmt"])
+        self.assertEqual("rsn;", config["wifi-security"]["proto"])
+        self.assertEqual("1", config["wifi-security"]["wps-method"])
+        self.assertRegex(config["wifi-security"]["psk"], r"^[0-9a-f]{64}$")
+        self.assertEqual("auto", config["ipv4"]["method"])
+        for flag in ("never-default", "ignore-auto-dns", "ignore-auto-routes"):
+            self.assertTrue(config["ipv4"].getboolean(flag))
+        self.assertFalse(config["ipv4"].getboolean("dhcp-send-hostname"))
+        self.assertEqual("disabled", config["ipv6"]["method"])
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux pseudo-terminal needed")
+    def test_nm_profile_terminal_keeps_key_private(self):
+        script = Path(__file__).with_name("prepare_wifi_client.py").resolve()
+        key = b"synthetic-nm-fixture"
+        with TemporaryDirectory() as work:
+            target = Path(work) / "station.nmconnection"
+            status, transcript = run_wpa2_terminal(script, target, (
+                (b"Name des Test-WLANs:", b"synthetic-nm-ssid"),
+                (b"WPA2-Passphrase (versteckt):", key),
+                (b"Passphrase wiederholen:", key),
+            ), "--network-manager")
+            self.assertEqual(0, status)
+            contents = target.read_text()
+            self.assertEqual(0o600, target.stat().st_mode & 0o777)
+            self.assertNotIn(key, transcript)
+            self.assertNotIn(contents.split("psk=")[1].splitlines()[0].encode(), transcript)
+            self.assertEqual({target}, set(Path(work).iterdir()))
 
     def test_private_atomic_write_and_no_overwrite(self):
         with TemporaryDirectory() as work:

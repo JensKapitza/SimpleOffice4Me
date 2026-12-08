@@ -222,3 +222,11 @@ Metadaten-Größe muss ebenfalls übereinstimmen. Fehlende oder widersprüchlich
 Dokumente bleiben ausgeschlossen. Der Treffer beschreibt den Indexstand,
 keine erneute Verifikation der gespeicherten Datei und keine physische
 Deduplizierung.
+
+Kann eine temporäre Uploaddatei während der Vorschau nicht gelesen oder
+zurückgespult werden, wird die gesamte Vorschau mit HTTP 503 und der
+Position der betroffenen Datei abgebrochen. Es gibt keine Teilvorschau
+oder Erfolgsbestätigung; die Auswahl kann erneut versucht werden. Die
+Diagnose protokolliert nur den Ausnahmetyp, keine Dateiinhalte oder
+Ausnahmetexte. Der Größenlimit-Fehler bleibt HTTP 400. Es werden weder
+Dokumente gespeichert noch Herkunftsdaten geändert.

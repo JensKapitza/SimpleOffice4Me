@@ -106,6 +106,69 @@ class InventoryLibraryCaptureHttpContracts(unittest.TestCase):
         self.assertEqual(other["location_id"], assignment["location_id"])
         self.assertIn(f"location={other['location_id']}", response.location)
 
+    def test_edition_isbn_cannot_move_either_identical_copy(self):
+        library = LibraryStore(self.document_root)
+        second = library.create_location("Regal B", "capture-member")
+        target = library.create_location("Regal C", "capture-member")
+        for token, place, title in (
+            ("a" * 32, self.location, "Handbuch, Exemplar A"),
+            ("b" * 32, second, "Handbuch, Exemplar B"),
+        ):
+            response = self.client.post("/inventory/items", data=self.capture_form(
+                library_location_id=place["location_id"], capture_request_id=token,
+                title=title, allow_duplicate="1",
+            ))
+            self.assertEqual(302, response.status_code)
+        books = self.book_items()
+        self.assertEqual(2, len(books))
+        before = {item["object_id"]: library.assignment(item["object_id"]) for item in books}
+
+        response = self.client.post("/inventory/items", data=self.capture_form(
+            library_location_id=target["location_id"], capture_request_id="c" * 32,
+            response_format="json",
+        ))
+
+        self.assertEqual(before, {key: library.assignment(key) for key in before})
+        self.assertEqual(409, response.status_code)
+        self.assertFalse(response.json["assigned"])
+        rows = {row["title"]: row for row in response.json["copies"]}
+        self.assertEqual({"Regal A", "Regal B"}, {row["location"] for row in rows.values()})
+
+        review = self.client.post("/inventory/items", data=self.capture_form(
+            library_location_id=target["location_id"], capture_request_id="c" * 32,
+        ))
+        self.assertEqual(409, review.status_code)
+        self.assertIn("Gewähltes Ziel: <strong>Regal C</strong>".encode(), review.data)
+        self.assertEqual(before, {key: library.assignment(key) for key in before})
+        copy_a, copy_b = (rows[f"Handbuch, Exemplar {letter}"] for letter in ("A", "B"))
+        moved = self.client.post("/library/scan", data={
+            "_csrf_token": "inventory-capture-csrf-token-long-enough",
+            "mode": "einlagern", "target": target["location_id"], "code": f"#{copy_b['reference']}",
+        }, headers={"Accept": "application/json"})
+        self.assertEqual((200, copy_b["object_id"]), (moved.status_code, moved.json["object_id"]))
+        self.assertEqual(target["location_id"], library.assignment(copy_b["object_id"])["location_id"])
+        self.assertEqual(before[copy_a["object_id"]], library.assignment(copy_a["object_id"]))
+        self.assertEqual(2, len(self.book_items()))
+
+    def test_shelf_isbn_uses_owned_copy_not_another_actors_record(self):
+        library = LibraryStore(self.document_root)
+        second = library.create_location("Regal B", "capture-member")
+        other = ObjectStore(self.document_root).create(
+            {"name": "Unrelated personal book", "type": "book", "identifier": "9780131103627"},
+            "other-owner",
+        )
+        self.assertEqual(302, self.client.post("/inventory/items", data=self.capture_form()).status_code)
+        owned, = [item for item in self.book_items() if item["created_by"] == "capture-member"]
+        response = self.client.post("/inventory/items", data=self.capture_form(
+            library_location_id=second["location_id"], capture_request_id="b" * 32,
+            response_format="json",
+        ))
+        self.assertEqual((200, owned["object_id"]), (response.status_code, response.json["object_id"]))
+        self.assertNotIn(other["object_id"], response.get_data(as_text=True))
+        self.assertIsNone(library.assignment(other["object_id"]))
+        self.assertEqual(second["location_id"], library.assignment(owned["object_id"])["location_id"])
+        self.assertEqual(2, len(self.book_items()))
+
     def test_same_capture_request_is_idempotent_even_when_duplicate_option_is_checked(self):
         form = self.capture_form(allow_duplicate="1")
         first = self.client.post("/inventory/items", data=form)

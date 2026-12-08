@@ -89,6 +89,7 @@
 
     const position = reader?.querySelector('[data-reader-position]');
     const epub = reader?.dataset.format === 'epub';
+    const voice = root.querySelector('[data-speech-language]');
     const previousSegment = root.querySelector('[data-speech-prev-segment]');
     const nextSegment = root.querySelector('[data-speech-next-segment]');
     const segmentStatus = root.querySelector('[data-speech-part]');
@@ -123,6 +124,7 @@
       const clockwise = request.ocr && rotation ? Number(rotation.value) : 0;
       if (clockwise === 90 || clockwise === 270) locator.ocr_clockwise = clockwise;
       if (epub) locator.segment = request.segment;
+      if (!request.textOnly && request.voiceLanguage) locator.voice_language = request.voiceLanguage;
       return locator;
     }
 
@@ -139,6 +141,7 @@
             .replace('{current}', String(segment)).replace('{total}', String(total))
         : pageNumber() ? label('speechNoText', 'No readable text in this chapter.') : '';
       start.disabled = !canStart;
+      if (voice) voice.disabled = !canStart;
       if (ocr) ocr.disabled = !canStart || !ocrUrl;
       if (continuous) continuous.disabled = !canStart || !lastPage || pageNumber() >= lastPage;
       if (jump) {
@@ -242,6 +245,8 @@
             ? label('speechBusy', 'Local read-aloud is busy. Wait a moment, then try again.')
             : label('speechTimeout', 'Preparing local audio took too long. Wait a moment, then try again.');
           release('error', guidance, request.continuing && request.page !== request.anchorPage ? request.page : null);
+        } else if (code === 'piper_unavailable' && request.voiceLanguage) {
+          release('unavailable', label('speechVoiceUnavailable', 'Check that the selected offline voice is installed.'), null, true);
         } else if (code === 'speech_disabled' || code === 'android_speech_unavailable') {
           const message = code === 'speech_disabled'
             ? label('speechDisabled', 'Read aloud is turned off in Local extras.')
@@ -282,7 +287,8 @@
       }
       release();
       return fetchPage({endpoint: request.endpoint, anchorPage: request.anchorPage,
-        endPage: request.endPage, page: request.page + 1, ocr: false, continuing: true});
+        endPage: request.endPage, page: request.page + 1, ocr: false, continuing: true,
+        voiceLanguage: request.voiceLanguage});
     }
 
     function startPage(endpoint, button) {
@@ -297,6 +303,7 @@
       if (textOnly) clearOcrText();
       return fetchPage({
         endpoint, page, anchorPage: page, ocr: button === ocr || textOnly, textOnly, continuing,
+        voiceLanguage: !textOnly && ['de', 'en'].includes(voice?.value) ? voice.value : '',
         endPage: continuing ? Math.min(lastPage, page + maxPagesPerRun - 1) : page,
       });
     }

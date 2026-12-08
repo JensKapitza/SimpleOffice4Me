@@ -23,7 +23,7 @@ from .mail_case_attachments import MailCaseAttachmentStore
 from .mail_attachment_download import latest_scan_for_sha256, scan_attachment_for_download
 from .mail_client import MAX_MESSAGE_BYTES, MailStore, SmtpDeliveryStateUnknown, SmtpSubmission, _mail_ui_features
 from .mail_reader import MAX_PREVIEW_TEXT, MailReader
-from .mail_read_aloud import archive_mail_text, live_mail_text, requested_mail_selection, requested_mail_version
+from .mail_read_aloud import archive_mail_text, live_mail_text, requested_mail_selection
 from .mail_signatures import get_signature_or_default
 from .mail_webclient import ImapWebClient, MailAccountPolicy, MailReadOnlyError, contact_recipients
 from .private_read_aloud import ReadAloudError, private_audio_response, read_aloud_error
@@ -419,7 +419,7 @@ def live_read_aloud():
     if not has_feature(g.user, "mail"):
         return read_aloud_error("source_unavailable", 404)
     try:
-        version = requested_mail_version(128)
+        _, version, voice = requested_mail_selection(128)
     except ReadAloudError as exc:
         return read_aloud_error(exc.code, exc.status)
     return private_audio_response(
@@ -427,7 +427,7 @@ def live_read_aloud():
             _store(), _actor(), request.args.get("account", ""),
             request.args.get("folder", ""), request.args.get("uid", ""), version,
         ),
-        language=g.language, recheck_source=True, allow_device_voice=True,
+        language=voice or g.language, recheck_source=True, allow_device_voice=True, explicit_language=voice is not None,
     )
 
 
@@ -437,12 +437,12 @@ def archive_read_aloud(archive_id: str):
     if not has_feature(g.user, "mail"):
         return read_aloud_error("source_unavailable", 404)
     try:
-        part, version = requested_mail_selection(128, parts=request.args.get("parts") == "1")
+        part, version, voice = requested_mail_selection(128, parts=request.args.get("parts") == "1")
     except ReadAloudError as exc:
         return read_aloud_error(exc.code, exc.status)
     return private_audio_response(
         lambda: archive_mail_text(_store(), _actor(), request.args.get("account", ""), archive_id, version, part=part),
-        language=g.language, recheck_source=True, allow_device_voice=True,
+        language=voice or g.language, recheck_source=True, allow_device_voice=True, explicit_language=voice is not None,
     )
 
 
@@ -452,7 +452,7 @@ def case_read_aloud(case_id: str, archive_id: str):
     if not has_feature(g.user, "mail"):
         return read_aloud_error("source_unavailable", 404)
     try:
-        version = requested_mail_version(128)
+        _, version, voice = requested_mail_selection(128)
     except ReadAloudError as exc:
         return read_aloud_error(exc.code, exc.status)
 
@@ -469,7 +469,7 @@ def case_read_aloud(case_id: str, archive_id: str):
             raise ReadAloudError("source_unavailable", 404) from None
         return archive_mail_text(store, case["account_owner"], account_id, archive_id, version)
 
-    return private_audio_response(load_case_message, language=g.language, recheck_source=True, allow_device_voice=True)
+    return private_audio_response(load_case_message, language=voice or g.language, recheck_source=True, allow_device_voice=True, explicit_language=voice is not None)
 
 
 @bp.get("/contacts")
