@@ -1,3 +1,4 @@
+import importlib.util
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -5,8 +6,6 @@ from types import SimpleNamespace
 import unittest
 
 from tools.android_contact_preview_acceptance import NAME, fixture_review, system_allow, verify_contact_import
-from tools.android_nfc_fallback_acceptance import NativeSourceDevice
-from tools.android_sms_download_acceptance import Device
 from tools.android_device_source_dialog_acceptance import APP, IMPORT_CONSENT, PAGE, SOURCE_GRANTS
 
 
@@ -25,7 +24,11 @@ def review(linked=False):
 
 
 class ContactPreviewAcceptanceTest(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "Playwright browser extra is required")
     def test_interrupted_hierarchy_is_not_a_permission_observation(self):
+        from tools.android_nfc_fallback_acceptance import NativeSourceDevice
+        from tools.android_sms_download_acceptance import Device
+
         device = NativeSourceDevice("adb", "emulator-5564")
         killed = subprocess.CalledProcessError(137, ["adb", "shell", "uiautomator", "dump", "/tmp/fixture"])
         unrelated = subprocess.CalledProcessError(137, ["adb", "shell", "input", "tap", "10", "20"])
