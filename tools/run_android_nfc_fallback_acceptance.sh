@@ -87,6 +87,7 @@ tadb shell wm dismiss-keyguard
 extra=()
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" == true ]]; then extra+=(--photo-ocr); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" == true ]]; then extra+=(--photo-capture); fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then extra+=(--device-source-dialogs); fi
 timeout 400 python -m tools.android_nfc_fallback_acceptance --serial "$serial" "${extra[@]}"
 
 if [[ "$motion" == "--motion" ]]; then

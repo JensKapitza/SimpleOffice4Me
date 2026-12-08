@@ -1,0 +1,83 @@
+"""Verify real Android device-source consent UI on a fresh disposable emulator."""
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+
+from tools.android_sms_download_acceptance import APP, LOCAL, Device
+
+PAGE = f"{LOCAL}/android/device-sources/"
+PERMISSION_CONTROLLERS = {"com.android.permissioncontroller", "com.google.android.permissioncontroller"}
+SOURCE_GRANTS = {"READ_CONTACTS", "WRITE_CONTACTS", "READ_CALENDAR", "WRITE_CALENDAR"}
+IMPORT_CONSENT = {
+    "Allow access to read this source. Nothing is copied until you confirm the import.",
+    "Erlaube lesenden Zugriff. Erst nach deiner Bestätigung werden Einträge übernommen.",
+}
+DENIAL = {
+    "Android access was not granted. Check app permissions in Settings.",
+    "Der Android-Zugriff wurde nicht erteilt. Prüfe die App-Berechtigungen in den Einstellungen.",
+}
+
+
+def source_grants(package_dump: str) -> dict[str, bool]:
+    matches = re.findall(
+        r"(?m)^\s*android\.permission\.(READ_CONTACTS|WRITE_CONTACTS|READ_CALENDAR|WRITE_CALENDAR): granted=(true|false)\b",
+        package_dump,
+    )
+    if len(matches) != len(SOURCE_GRANTS) or {name for name, _ in matches} != SOURCE_GRANTS:
+        raise AssertionError("Expected one primary-user grant state per device-source permission")
+    return {name: granted == "true" for name, granted in matches}
+
+
+def assert_no_source_grants(device: Device) -> None:
+    if any(source_grants(device.adb("shell", "dumpsys", "package", APP)).values()):
+        raise AssertionError("Device-source permissions must remain ungranted in this disposable emulator")
+
+
+def app_control(node: Mapping[str, str], resource: str, phrases: set[str]) -> bool:
+    return (node.get("package") == APP and node.get("resource-id") == f"android:id/{resource}"
+            and node.get("enabled") == "true" and node.get("text") in phrases)
+
+
+def system_deny(node: Mapping[str, str]) -> bool:
+    package = node.get("package", "")
+    return (package in PERMISSION_CONTROLLERS and node.get("enabled") == "true"
+            and node.get("resource-id") == f"{package}:id/permission_deny_button")
+
+
+def verify_dialogs(page, device: Device) -> None:
+    if device.adb("shell", "getprop", "ro.hardware") not in {"ranchu", "goldfish"}:
+        raise AssertionError("This acceptance runs on a disposable Android emulator only")
+    assert_no_source_grants(device)
+    response = page.goto(PAGE, wait_until="domcontentloaded")
+    if response is None or response.status != 200 or page.url != PAGE:
+        raise AssertionError("The ordinary APK did not open the local device-source page")
+
+    def click_button(resource: str, *phrases: str) -> None:
+        device.click(device.wait_node(lambda n: app_control(n, resource, set(phrases)), resource))
+
+    def wait_message(phrases: set[str], label: str) -> None:
+        device.wait_node(lambda n: app_control(n, "message", phrases), label)
+
+    contacts = page.locator('[data-device-source="contacts-import"]')
+    calendar = page.locator('[data-device-source="calendar-import"]')
+    contacts.click()
+    device.wait_node(lambda n: app_control(n, "alertTitle", {"Contacts", "Kontakte"}), "contacts dialog title")
+    wait_message(IMPORT_CONSENT, "in-app contacts consent")
+    click_button("button2", "Close", "Schließen")
+    assert_no_source_grants(device)
+
+    calendar.click()
+    device.wait_node(lambda n: app_control(n, "alertTitle", {"Calendar", "Kalender"}), "calendar dialog title")
+    wait_message(IMPORT_CONSENT, "in-app calendar consent")
+    click_button("button1", "Request access", "Zugriff anfragen")
+    device.click(device.wait_node(system_deny, "Android calendar deny button"))
+    wait_message(DENIAL, "in-app calendar permission denied")
+    click_button("button2", "Close", "Schließen")
+    assert_no_source_grants(device)
+
+    # Nothing crosses to the other source after denial.
+    contacts.click()
+    wait_message(IMPORT_CONSENT, "contacts still offered separately after calendar denial")
+    click_button("button2", "Close", "Schließen")
+    assert_no_source_grants(device)
