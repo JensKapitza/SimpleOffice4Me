@@ -1,0 +1,29 @@
+"""Use Ubuntu's canonical archive for the browser job's EC2 mirror entries."""
+
+import re
+import sys
+from pathlib import Path
+
+_EC2_ARCHIVE = re.compile(
+    r"(?<!\S)https?://[a-z0-9-]+\.ec2\.archive\.ubuntu\.com/ubuntu/?(?=\s|$)"
+)
+
+
+def canonical_archive(sources: str) -> str:
+    """Replace only complete archive URI tokens in deb822 URIs fields."""
+    result = []
+    uris = False
+    for line in sources.splitlines(keepends=True):
+        if line.startswith("URIs:"):
+            uris = True
+            line = "URIs:" + _EC2_ARCHIVE.sub("https://archive.ubuntu.com/ubuntu/", line[5:])
+        elif uris and line.startswith((" ", "\t")) and line.strip() and not line.lstrip().startswith("#"):
+            line = _EC2_ARCHIVE.sub("https://archive.ubuntu.com/ubuntu/", line)
+        else:
+            uris = False
+        result.append(line)
+    return "".join(result)
+
+
+if __name__ == "__main__":
+    sys.stdout.write(canonical_archive(Path(sys.argv[1]).read_text(encoding="utf-8")))
