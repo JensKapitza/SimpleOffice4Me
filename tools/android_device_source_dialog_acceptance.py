@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 APP = "de.simpleoffice4me.android"
 PAGE = "http://127.0.0.1:8765/android/device-sources/"
 PERMISSION_CONTROLLERS = {"com.android.permissioncontroller", "com.google.android.permissioncontroller"}
+DENY_RESOURCES = {f"{package}:id/permission_deny_button" for package in PERMISSION_CONTROLLERS}
 SOURCE_GRANTS = {"READ_CONTACTS", "WRITE_CONTACTS", "READ_CALENDAR", "WRITE_CALENDAR"}
 IMPORT_CONSENT = {
     "Allow access to read this source. Nothing is copied until you confirm the import.",
@@ -46,9 +47,9 @@ def app_control(node: Mapping[str, str], resource: str, phrases: set[str]) -> bo
 
 
 def system_deny(node: Mapping[str, str]) -> bool:
-    package = node.get("package", "")
-    return (package in PERMISSION_CONTROLLERS and node.get("enabled") == "true"
-            and node.get("resource-id") == f"{package}:id/permission_deny_button")
+    # Google system builds can use the AOSP resource namespace in a Google package.
+    return (node.get("package") in PERMISSION_CONTROLLERS and node.get("enabled") == "true"
+            and node.get("resource-id") in DENY_RESOURCES)
 
 
 def calendar_prompt_state(nodes: list[Mapping[str, str]]) -> str:
@@ -59,6 +60,11 @@ def calendar_prompt_state(nodes: list[Mapping[str, str]]) -> str:
             n.get("resource-id") == f"{p}:id/permission_deny_button"
             for n in nodes for p in PERMISSION_CONTROLLERS
         ),
+        "controller-deny-trusted-node": any(
+            n.get("package") in PERMISSION_CONTROLLERS and n.get("resource-id") in DENY_RESOURCES
+            for n in nodes
+        ),
+        "controller-deny-enabled-node": any(system_deny(n) for n in nodes),
         "controller-locked-deny-resource": any(
             n.get("resource-id") == f"{p}:id/permission_deny_and_dont_ask_again_button"
             for n in nodes for p in PERMISSION_CONTROLLERS

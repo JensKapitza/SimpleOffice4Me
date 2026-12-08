@@ -33,6 +33,31 @@ class AndroidDialogHarnessTest(unittest.TestCase):
         self.assertFalse(system_deny(control("permission_allow_button", "Don't allow", permission)))
         self.assertFalse(system_deny(control("permission_deny_button", "Don't allow", "example.unrelated")))
 
+    def test_deny_button_accepts_only_trusted_controller_and_exact_resource(self):
+        from xml.etree import ElementTree
+
+        controllers = ("com.android.permissioncontroller", "com.google.android.permissioncontroller")
+        for package in controllers:
+            for namespace in controllers:
+                with self.subTest(package=package, namespace=namespace):
+                    node = ElementTree.Element("node", {
+                        "package": package, "resource-id": f"{namespace}:id/permission_deny_button",
+                        "enabled": "true",
+                    })
+                    self.assertTrue(system_deny(node))
+                    node.set("enabled", "false")
+                    self.assertFalse(system_deny(node))
+        for package, resource in (
+            ("example.unrelated", "com.android.permissioncontroller:id/permission_deny_button"),
+            (controllers[1], "com.android.permissioncontroller:id/permission_allow_button"),
+            (controllers[0], "example.unrelated:id/permission_deny_button"),
+            (controllers[0], "com.android.permissioncontroller:id/permission_deny_and_dont_ask_again_button"),
+        ):
+            with self.subTest(package=package, resource=resource):
+                self.assertFalse(system_deny(ElementTree.Element("node", {
+                    "package": package, "resource-id": resource, "enabled": "true",
+                })))
+
     def test_prompt_state_emits_only_fixed_boolean_signals(self):
         permission = "com.google.android.permissioncontroller"
         actual = calendar_prompt_state([
@@ -41,6 +66,7 @@ class AndroidDialogHarnessTest(unittest.TestCase):
             control("private-resource-id", "private-contact-data", "private-package"),
         ])
         self.assertEqual(actual, "controller-visible=1, controller-deny-resource=0, "
+                         "controller-deny-trusted-node=0, controller-deny-enabled-node=0, "
                          "controller-locked-deny-resource=1, app-request-visible=0, "
                          "app-denial-visible=1, app-permission-unavailable=0")
 
