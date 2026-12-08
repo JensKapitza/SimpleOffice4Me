@@ -12,9 +12,9 @@ from .mail_document_access import private_mail_document
 from .safe_paths import SAFE_DOCUMENT_ID, open_file_under
 
 
-def preview_content_hashes(store, limit: int) -> tuple[set[str], bool]:
-    """Return shared hashes or unknown without initializing or repairing storage."""
-    known: set[str] = set()
+def preview_content_hashes(store, limit: int) -> tuple[set[tuple[str, int]], bool]:
+    """Return shared hash/size pairs or unknown without initializing or repairing storage."""
+    known: set[tuple[str, int]] = set()
     try:
         index = store.index_path
         if not index.is_file() or index.resolve(strict=True) != index:
@@ -23,10 +23,14 @@ def preview_content_hashes(store, limit: int) -> tuple[set[str], bool]:
         with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
             db.execute("PRAGMA query_only=ON")
             rows = db.execute(
-                "SELECT document_id FROM document_listing ORDER BY document_id LIMIT ?",
+                """SELECT listing.document_id, listing.path, scan.sha256, scan.size
+                   FROM document_listing AS listing
+                   LEFT JOIN scan_file AS scan ON scan.relative_path = listing.path
+                       AND scan.document_id = listing.document_id
+                   ORDER BY listing.document_id LIMIT ?""",
                 (limit + 1,),
             )
-            for position, (document_id,) in enumerate(rows):
+            for position, (document_id, indexed_path, indexed_digest, indexed_size) in enumerate(rows):
                 if position == limit:
                     return set(), True
                 if not isinstance(document_id, str) or not SAFE_DOCUMENT_ID.fullmatch(document_id):
@@ -43,7 +47,16 @@ def preview_content_hashes(store, limit: int) -> tuple[set[str], bool]:
                 digest = metadata.get("sha256")
                 if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
                     raise ValueError("invalid document hash")
-                known.add(digest)
+                if (
+                    metadata.get("last_path") != indexed_path
+                    or digest != indexed_digest
+                    or type(indexed_size) is not int or indexed_size < 0
+                    or ("size" in metadata and (
+                        type(metadata["size"]) is not int or metadata["size"] != indexed_size
+                    ))
+                ):
+                    raise ValueError("inconsistent document scan entry")
+                known.add((digest, indexed_size))
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         logging.getLogger(__name__).warning("Folder preview index unavailable (%s)", type(exc).__name__)
         return set(), True
