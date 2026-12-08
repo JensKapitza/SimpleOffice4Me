@@ -51,6 +51,8 @@ class AndroidDeviceSourceTests(PublicHttpTestCase):
         self.assertIn(b'id="managed-sync-directions"', page.data)
         self.assertIn(b'id="managed-sync-contact-directions"', page.data)
         self.assertIn(b'id="managed-sync-calendar-directions"', page.data)
+        self.assertRegex(page.get_data(as_text=True), r"Review updates|Änderungen prüfen")
+        self.assertNotRegex(page.get_data(as_text=True), r"choose Compare|wähle Vergleichen")
         self.assertRegex(page.get_data(as_text=True), r"without an Android account|ohne Android-Konto")
         self.assertRegex(page.get_data(as_text=True), r"only the title|nur der Titel")
         self.assertNotIn(b'Changes to existing entries are not synchronized in both directions.', page.data)
