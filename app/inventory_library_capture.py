@@ -12,10 +12,11 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from flask import current_app, flash, g, jsonify, redirect, request, url_for
+from flask import current_app, flash, g, jsonify, make_response, redirect, render_template, request, url_for
 
 from .document_store import CONTROL_DIR, atomic_json_write, utc_now
 from .file_lock import exclusive_file_lock
+from .inventory_intake_matches import match_key, matching_owned_copies
 
 
 def _inventory_module():
@@ -320,6 +321,21 @@ def _capture_success_redirect(item: dict[str, Any], location_id: str):
     return redirect(_capture_success_url(item, location_id))
 
 
+def _ambiguous_capture_isbn(copies: list[dict[str, Any]], isbn: str, capture: dict[str, Any],
+                            token: str, wants_json: bool):
+    message = "Diese ISBN gehört zu mehreren Exemplaren. Nichts wurde umgelagert. Bitte die eindeutige Exemplar-Nummer (#…) in der Bibliothek verwenden."
+    rows = [{**row, "url": url_for("inventory.item_detail", object_id=row["object_id"])} for row in copies]
+    if wants_json:
+        return _json_response({"ok": False, "assigned": False, "error": message, "copies": rows}, 409)
+    response = make_response(render_template(
+        "inventory/capture_isbn_choices.html", copies=rows, isbn=isbn, message=message,
+        capture_url=_capture_index_url(capture, token), target=capture["location_path"] or capture["location_name"],
+        library_scan_url=url_for("library.index", location=capture["location_id"], _anchor="scan"),
+    ), 409)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def _create_inventory_item(
     inventory,
     capture: dict[str, Any] | None = None,
@@ -360,7 +376,22 @@ def _create_inventory_item(
         item_type = "book"
     identifier = isbn or barcode
     nfc_id = inventory._single_line(form.get("nfc_id", ""), 240)
-    duplicate = inventory._find_exact(identifier, nfc_id)
+    if capture and isbn and form.get("allow_duplicate") != "1":
+        objects = inventory._objects()
+        key = match_key(isbn)
+        candidates = matching_owned_copies(objects, _library_store(), actor, {key}).get(key, [])
+        if len(candidates) > 1:
+            return _ambiguous_capture_isbn(candidates, isbn, capture, capture_token, wants_json)
+        try:
+            duplicate = objects.object(candidates[0]["object_id"]) if candidates else None
+        except ValueError:
+            message = "Das Exemplar ist nicht mehr verfügbar. Bitte erneut prüfen."
+            if wants_json:
+                return _json_response({"ok": False, "assigned": False, "error": message}, 409)
+            flash(message)
+            return redirect(_capture_index_url(capture, capture_token))
+    else:
+        duplicate = inventory._find_exact(identifier, nfc_id)
     if duplicate and form.get("allow_duplicate") != "1":
         if capture:
             from .library.routes import assign_object_to_location

@@ -118,7 +118,7 @@ if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then 
 if [[ -n "$contact_preview_apk" ]]; then extra+=(--contact-preview); fi
 timeout 400 python -m tools.android_nfc_fallback_acceptance --serial "$serial" "${extra[@]}"
 if [[ -n "$contact_preview_apk" ]]; then
-  contact_fixture verify-initial
+  contact_fixture verify-exported
   tadb uninstall de.simpleoffice4me.android.test
 fi
 

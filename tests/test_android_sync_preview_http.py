@@ -359,7 +359,16 @@ class AndroidImportReviewHttpTests(AndroidImportReviewHttpFixture):
             same_name, self.review("contacts", same_name).json["review"]).status_code)
         other, = (row for row in store.contacts("owner") if row["contact_id"] != key)
         old_baseline = item["source"]["baseline_v1"]
-        store.patch_fields(key, {"birthday": "--08-09"}, "owner")
+        detail_url = f"/documents/contacts/{key}"
+        form = {"contact_id": key, "display_name": "Same Name", "phone": "555-1234",
+                "custom_vcard_000_tel": "TEL:555-2345", "birthday": "--08-09"}
+        saved = self.client.post("/documents/contacts", data=form,
+                                 headers=self._csrf_headers(self.client, detail_url))
+        self.assertEqual((302, detail_url), (saved.status_code, saved.location))
+        saved_contact = store.get(key, "owner")
+        self.assertEqual({**item["fields"], "birthday": "--08-09"}, saved_contact["fields"])
+        self.assertEqual(item["source"], saved_contact["source"])
+        self.assertEqual("export", self._compare("contacts", body).json["rows"][0]["state"])
         expected_present = {**first, "birthday": "--08-09"}
         before = store.contacts_path.read_bytes()
         denied = self._birthday_export("review", body, headers=APK)
