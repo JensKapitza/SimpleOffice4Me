@@ -110,6 +110,32 @@ class MigrationImportsTest(unittest.TestCase):
             self.assertEqual(1, store.import_vcards(other, "bob"))
             self.assertEqual(1, len(store.contacts("bob")))
 
+    def test_compact_ldif_and_vcard_birthdays_survive_import_and_retry(self):
+        from app.contact_birthdays import normal_birthday
+
+        fixtures = (
+            (b"birthdate: 19960415", None, "1996-04-15", "1996-04-15"),
+            (b"birthmonth: 2\nbirthday: 29", None, "--02-29", "--02-29"),
+            (None, "--0229", "--02-29", "--02-29"),
+            (b"birthdate: 19990229", None, "19990229", ""),
+        )
+        for field, compact, stored, projected in fixtures:
+            with self.subTest(field=field, vcard=compact), tempfile.TemporaryDirectory() as directory:
+                store = ContactStore(directory)
+                if field is not None:
+                    ldif = b"dn: cn=Fixture,dc=example\ncn: Fixture\n" + field + b"\n\n"
+                    cards, _ = convert_ldif(ldif, "alice", "SOGo birthday fixture")
+                else:
+                    cards = ("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:fixture-compact\r\n"
+                             f"FN:Fixture\r\nBDAY:{compact}\r\nEND:VCARD\r\n")
+                self.assertEqual(1, store.import_vcards(cards, "alice"))
+                first, = store.contacts("alice")
+                self.assertEqual(1, store.import_vcards(cards, "alice"))
+                result, = store.contacts("alice")
+                self.assertEqual(first["contact_id"], result["contact_id"])
+                self.assertEqual(stored, result["fields"]["birthday"])
+                self.assertEqual(projected, normal_birthday(result["fields"]["birthday"]))
+
     def test_ldif_rejects_external_values_changes_and_distribution_lists(self):
         for suffix in (
             b"jpegPhoto:< file:///etc/passwd\n",

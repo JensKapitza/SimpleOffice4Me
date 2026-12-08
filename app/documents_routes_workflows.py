@@ -6,7 +6,7 @@ from flask import make_response
 from .android_image_ocr import configured as android_image_ocr_configured
 from .documents_core import *  # noqa: F401,F403
 from .smart_folder_views import SmartFolderViews
-from .contact_birthdays import birthday_review_page, conflicting_birthdays, normal_birthday
+from .contact_birthdays import birthday_display_contact, birthday_review_page, conflicting_birthdays, normal_birthday
 from .contact_company_data import company_data_metadata_from_form, company_search_items
 from .mail_document_access import private_mail_document
 from .form_store import StockAdjustmentCommittedError
@@ -537,7 +537,8 @@ def contacts():
 @login_required
 def contact_birthdays():
     visible = _contacts().contacts(str(g.user["username"]))
-    eligible = [item for item in visible if normal_birthday(item.get("fields", {}).get("birthday"))]
+    eligible = [birthday_display_contact(item) for item in visible
+                if normal_birthday(item.get("fields", {}).get("birthday"))]
     eligible.sort(key=lambda item: (item["fields"]["birthday"][-5:], item["fields"].get("display_name", "").casefold()))
     review_only = request.args.get("view") == "review"
     try:
@@ -663,10 +664,10 @@ def contact_detail(contact_id: str):
             task_id = str(row.get("task_id", ""))
             if task_id and row.get("contact_id") == contact_id:
                 task_invoices.setdefault(task_id, []).append(row)
-    return render_template("documents/contact_detail.html", contact=contact, users=users, has_photo=store.has_photo(contact), is_owner=not contact.get("owner") or contact.get("owner") == actor,
+    return render_template("documents/contact_detail.html", contact=birthday_display_contact(contact), users=users, has_photo=store.has_photo(contact), is_owner=not contact.get("owner") or contact.get("owner") == actor,
                            contact_tasks=contact_tasks, task_invoices=task_invoices, task_lists=_todos().lists(actor), company_contacts=company_contacts,
                            company_people=store.company_people(contact, actor), linked_company=linked_company,
-                           birthday_conflicts=conflicting_birthdays(contact, visible)[:20])
+                           birthday_conflicts=[birthday_display_contact(item) for item in conflicting_birthdays(contact, visible)[:20]])
 
 
 @bp.get("/contacts/company-search")
@@ -730,10 +731,11 @@ def save_contact():
     try:
         store = _contacts(); actor = str(g.user["username"]); values = request.form.to_dict(); company_id = values.get("company_contact_id", "").strip()
         raw_birthday = values.get("birthday", "").strip()
-        if raw_birthday and not normal_birthday(raw_birthday):
+        birthday = normal_birthday(raw_birthday)
+        if raw_birthday and not birthday:
             raise ValueError("Geburtstag als JJJJ-MM-TT oder --MM-TT eingeben.")
         if "birthday" in values:
-            values["birthday"] = raw_birthday
+            values["birthday"] = birthday
         existing = None
         if contact_id:
             existing = store.get(contact_id, actor)

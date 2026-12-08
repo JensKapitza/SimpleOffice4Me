@@ -20,6 +20,13 @@ repaired. A different file is not substituted or overwritten. A batch without
 a stable client import ID cannot automatically resume at the previous
 destination; inspect the saved documents before repeating it.
 
+If the incoming replay stream cannot report its position, be read or be
+rewound, the existing retryable incomplete-import response is used rather
+than an unhandled server error. The failed file is not acknowledged, and
+no provenance is written for it. Other files retain the normal batch
+semantics. Diagnostics contain the exception type only; a byte mismatch
+remains a conflict rather than an I/O failure.
+
 Each folder-import document now also retains its validated source-relative
 file path and original basename in `folder_import_origin`. The time of
 first indexing, where available and timezone-aware, is recorded as
@@ -170,6 +177,12 @@ be represented in UTC (including offset overflow at year boundaries) or exceeds
 An already recorded legacy value is retained unchanged; retry time is never
 substituted. Valid offsets and UTC boundary values remain supported.
 
+For legacy folder provenance with no `imported_at` field, the authenticated
+detail uses the document's original indexed `first_seen_at`, exactly as replay
+recovery does. Explicit null or invalid origin timestamps remain unknown; a
+valid recorded origin timestamp takes precedence. The display never substitutes
+the last access time or writes a missing field back to the document.
+
 Folder-upload preflight additionally rejects Windows device aliases (including
 superscript COM/LPT digits, CONIN$, CONOUT$ and spaces before a device-name
 extension) and Windows-forbidden filename characters in every destination
@@ -212,7 +225,11 @@ Nur bei übereinstimmendem Metadatenpfad, vollständigem SHA-256 und einer
 gültigen indizierten Bytezahl ist ein Treffer möglich. Eine vorhandene
 Metadaten-Größe muss ebenfalls übereinstimmen. Fehlende oder widersprüchliche
 öffentliche Einträge ergeben einen unbekannten Bestandsstatus; private
-Dokumente bleiben ausgeschlossen. Der Treffer beschreibt den Indexstand,
+Dokumente bleiben ausgeschlossen. Auch eine nicht eindeutig lesbare
+Sichtbarkeitskennzeichnung wird nicht als gemeinsamer Bestand interpretiert;
+der Bestandsstatus bleibt dann unbekannt. Historische Dokumente ohne
+Attributfeld und explizit gemeinsam freigegebene Chat-Anhänge bleiben
+vergleichbar. Der Treffer beschreibt den Indexstand,
 keine erneute Verifikation der gespeicherten Datei und keine physische
 Deduplizierung.
 
