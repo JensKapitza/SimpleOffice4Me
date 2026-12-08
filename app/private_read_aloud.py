@@ -54,19 +54,20 @@ def limit_read_aloud_request() -> Response | None:
 
 def read_aloud_request() -> tuple[int, str]:
     """Parse the shared player's small locator envelope; never accept text."""
-    page, version, _, _ = _read_locator()
+    page, version, _, _, _ = _read_locator()
     return page, version
 
 
 def read_aloud_ocr_request() -> tuple[int, str, int]:
     """Accept an optional fixed quarter-turn only for the explicit Reader OCR."""
-    page, version, clockwise, _ = _read_locator(allow_ocr_rotation=True)
+    page, version, clockwise, _, _ = _read_locator(allow_ocr_rotation=True)
     return page, version, clockwise
 
 
 def _read_locator(
-    *, allow_ocr_rotation: bool = False, include_segment: bool = False
-) -> tuple[int, str, int, int]:
+    *, allow_ocr_rotation: bool = False, include_segment: bool = False,
+    include_voice: bool = False,
+) -> tuple[int, str, int, int, str | None]:
     if not request.is_json:
         raise ReadAloudError("invalid_request", 400)
     if request.content_length is not None and request.content_length > _MAX_REQUEST_BYTES:
@@ -81,6 +82,11 @@ def _read_locator(
     if not isinstance(value, dict):
         raise ReadAloudError("invalid_request", 400)
     clockwise = value.pop("ocr_clockwise", 0) if allow_ocr_rotation else 0
+    voice = None
+    if include_voice and "voice_language" in value:
+        voice = value.pop("voice_language")
+        if not isinstance(voice, str) or voice not in ("de", "en"):
+            raise ReadAloudError("invalid_request", 400)
     keys = {"page", "document_version", "segment"} if include_segment else {"page", "document_version"}
     if set(value) != keys:
         raise ReadAloudError("invalid_request", 400)
@@ -94,15 +100,15 @@ def _read_locator(
     segment = value.get("segment", 1)
     if type(segment) is not int or not 1 <= segment <= 10_000:
         raise ReadAloudError("invalid_segment", 400)
-    return page, version, clockwise, segment
+    return page, version, clockwise, segment, voice
 
 
-def read_aloud_epub_request() -> tuple[int, str, int]:
-    page, version, _, segment = _read_locator(include_segment=True)
-    return page, version, segment
+def read_speech_locator(*, ocr: bool = False, epub: bool = False) -> tuple[int, str, int, int, str | None]:
+    """Accept an allowlisted language only on endpoints that render speech."""
+    return _read_locator(allow_ocr_rotation=ocr, include_segment=epub, include_voice=True)
 
 
-def configured_piper_model(language: str) -> str:
+def configured_piper_model(language: str, *, explicit: bool = False) -> str:
     root = current_app.config["DOCUMENT_ROOT"]
     media = SettingsStore(root).settings()["media"]
     locale = language.lower()
@@ -115,7 +121,8 @@ def configured_piper_model(language: str) -> str:
             raise ReadAloudError("piper_unavailable", 503)
         return model
     model = media.get("piper_model_en", "") if locale.startswith("en") else ""
-    configured = str(model or media.get("piper_model", "")).strip()
+    fallback = "" if explicit and locale.startswith("en") else media.get("piper_model", "")
+    configured = str(model or fallback).strip()
     if not configured or "://" in configured or configured.startswith(("//", "\\")):
         raise ReadAloudError("piper_unavailable", 503)
     path = Path(configured).expanduser()
@@ -226,13 +233,18 @@ def private_ocr_text_response(load_text: Callable[[], str]) -> Response:
 def private_audio_response(
     load_text: Callable[[], str], *, language: str = "", recheck_source: bool = False,
     allow_device_voice: bool = False, device_scope: str | None = None, piper_model=None,
+    explicit_language: bool = False,
 ) -> Response:
     """Run a server-selected text loader with local audio and no shared cache."""
     if not _slots.acquire(blocking=False):
         return read_aloud_error("read_aloud_busy", 503)
     try:
         scope = device_scope or ("reader" if allow_device_voice else None)
-        model, device = _speech_choice(scope, language, piper_model or configured_piper_model)
+        model_for_language = piper_model or (
+            (lambda chosen: configured_piper_model(chosen, explicit=True))
+            if explicit_language else configured_piper_model
+        )
+        model, device = _speech_choice(scope, language, model_for_language)
         use_device_voice = device is not None
         text = " ".join(load_text().split())
         if not text:
