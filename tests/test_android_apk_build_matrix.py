@@ -123,6 +123,55 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             self.assertIn(f"grep -F 'assets/simpleoffice/{path}' /tmp/apk-files.txt", workflow)
             self.assertTrue(Path(path).is_file())
 
+    @unittest.skipUnless(shutil.which("git") and shutil.which("bash"), "needs git and bash")
+    def test_shared_device_source_changes_run_native_provider_acceptance(self):
+        from fnmatch import fnmatchcase
+        from textwrap import dedent
+
+        workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
+        pr_filters = workflow.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
+        patterns = [line.strip()[3:-1] for line in pr_filters.splitlines() if line.strip().startswith("- '")]
+        shell = workflow.split("id: contacts-acceptance\n", 1)[1].split("      - name:", 1)[0]
+        gate = dedent(shell.split("        run: |\n", 1)[1])
+        paths = {
+            "app/android_device_sources.py": True,
+            "app/android_managed_snapshot.py": True,
+            "app/android_sync_baseline.py": True,
+            "app/android_sync_contact_update.py": True,
+            "app/android_sync_calendar_import.py": True,
+            "templates/android/device_sources.html": True,
+            "static/js/android_managed_calendar_selection.js": True,
+            "app/android_image_ocr.py": False,
+        }
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "github-output"
+
+            def git(*args):
+                subprocess.run(
+                    ["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=CI fixture",
+                     "-c", "user.email=ci@example.invalid", "-c", "commit.gpgsign=false", *args],
+                    cwd=root, check=True, capture_output=True, timeout=10,
+                )
+
+            git("init", "-q")
+            git("commit", "-q", "--allow-empty", "-m", "base")
+            for path, should_run in paths.items():
+                with self.subTest(path=path):
+                    if should_run:
+                        self.assertTrue(any(fnmatchcase(path, pattern) for pattern in patterns))
+                    fixture = root / path
+                    fixture.parent.mkdir(parents=True, exist_ok=True)
+                    fixture.write_text("synthetic\n", encoding="utf-8")
+                    git("add", "--", path)
+                    git("commit", "-q", "-m", path)
+                    output.write_text("", encoding="utf-8")
+                    subprocess.run(
+                        ["bash", "-c", 'export GITHUB_OUTPUT="$1"\n' + gate, "provider-gate", str(output)],
+                        cwd=root, check=True, capture_output=True, timeout=10,
+                    )
+                    self.assertEqual(output.read_text(encoding="utf-8"), "needed=true\n" if should_run else "")
+
     def test_native_camera_routing_changes_run_android_capture_acceptance(self):
         workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
         photo_gate = workflow.split('photo_capture_changed="$(git diff', 1)[1].split(')"', 1)[0]
