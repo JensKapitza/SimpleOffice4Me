@@ -200,7 +200,7 @@ class UpscaleSmallCaptureTests(unittest.TestCase):
 
         seen: dict[str, tuple[int, int]] = {}
 
-        def fake_analyze(path):
+        def fake_analyze(path, **_kwargs):
             with Image.open(path) as frame:
                 seen["size"] = (frame.width, frame.height)
             return {"text": "", "engine": "rapidocr", "status": "completed",

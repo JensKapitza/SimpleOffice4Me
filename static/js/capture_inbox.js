@@ -27,6 +27,11 @@
     analyzeAgain: EN ? 'Analyze again' : 'Erneut analysieren',
     analysisFailed: EN ? 'Analysis failed.' : 'Analyse fehlgeschlagen.',
     kindBook: EN ? 'Book' : 'Buch', kindObject: EN ? 'Object' : 'Gegenstand',
+    ocrText: EN ? 'Show OCR text' : 'OCR-Text anzeigen',
+    ocrConfidence: EN ? 'confidence' : 'Konfidenz',
+    ocrAlternatives: EN ? 'Other readings (check the photo):' : 'Abweichende Lesarten (bitte am Foto prüfen):',
+    ocrIsbnConflict: EN ? 'Different ISBN candidates. Check the photo:' : 'Unterschiedliche ISBN-Vorschläge. Bitte am Foto prüfen:',
+    ocrBlocks: EN ? 'text blocks' : 'Textblöcke',
     mlUnavailable: EN ? 'not available' : 'nicht verfügbar',
     alreadyThere: (id, name) => EN ? `Already exists: #${id} ${name} ` : `Bereits vorhanden: #${id} ${name} `,
     open: EN ? 'Open' : 'Öffnen',
@@ -347,9 +352,33 @@
     backends.className = 'small text-secondary mb-1';
     const ocr = analysis.ocr || {};
     const ml = analysis.ml || {};
-    backends.textContent = `OCR: ${ocr.engine || '–'} (${ocr.status || '–'}) · `
+    const confidence = Number.isFinite(ocr.confidence) ? ` · ${STR.ocrConfidence} ${ocr.confidence}` : '';
+    const blocks = Number.isSafeInteger(ocr.block_count) && ocr.block_count > 0
+      ? ` · ${ocr.block_count} ${STR.ocrBlocks}` : '';
+    backends.textContent = `OCR: ${ocr.engine || '–'} (${ocr.status || '–'})${confidence}${blocks} · `
       + (ml.available ? `ML: ${cleanText(ml.label)} · ${cleanText(ml.provider_label)} · ${cleanText(ml.model)}` : `ML: ${cleanText(ml.error) || STR.mlUnavailable}`);
     body.appendChild(backends);
+    if (Array.isArray(ocr.engines) && ocr.engines.length) {
+      const engines = document.createElement('p');
+      engines.className = 'small text-secondary mb-1';
+      engines.textContent = ocr.engines.map((engine) =>
+        `${cleanText(engine.engine)}: ${cleanText(engine.status)} (${Number(engine.characters) || 0})`).join(' · ');
+      body.appendChild(engines);
+    }
+    if (typeof ocr.text === 'string' && ocr.text.trim()) {
+      const details = document.createElement('details');
+      details.className = 'small mt-1';
+      details.dataset.captureOcrText = '';
+      const summary = document.createElement('summary');
+      summary.textContent = STR.ocrText;
+      const text = document.createElement('pre');
+      text.className = 'text-wrap overflow-auto border rounded p-2 mt-1';
+      text.style.maxHeight = '16rem';
+      text.textContent = ocr.text;
+      details.appendChild(summary);
+      details.appendChild(text);
+      body.appendChild(details);
+    }
     if (analysis.isbn) {
       const isbnLine = document.createElement('p');
       isbnLine.className = 'small mb-1';
@@ -381,7 +410,22 @@
       addField(STR.fieldYear, 'published_date', prefill.year);
       addField(STR.fieldPublisher, 'publisher', prefill.publisher);
       addField(STR.fieldIsbn, 'isbn', prefill.isbn);
-      (prefill.title_lines || []).slice(0, 3).forEach((line) => {
+      if (Array.isArray(ocr.isbn_conflict) && ocr.isbn_conflict.length > 1) {
+        const warning = document.createElement('p');
+        warning.className = 'small text-warning mb-0';
+        warning.textContent = `${STR.ocrIsbnConflict} ${ocr.isbn_conflict.join(' · ')}`;
+        form.appendChild(warning);
+      }
+      const alternatives = prefill.ocr_alternatives || {};
+      Object.entries({title: STR.fieldTitle, authors: STR.fieldAuthors, publisher: STR.fieldPublisher,
+                      year: STR.fieldYear}).forEach(([field, label]) => {
+        if (!Array.isArray(alternatives[field]) || alternatives[field].length < 2) return;
+        const row = document.createElement('p');
+        row.className = 'small text-warning mb-0';
+        row.textContent = `${STR.ocrAlternatives} ${label}: ${alternatives[field].join(' · ')}`;
+        form.appendChild(row);
+      });
+      (prefill.title_lines || []).slice(0, 8).forEach((line) => {
         if (!line || line === prefill.title) return;
         const chip = document.createElement('button');
         chip.type = 'button';
