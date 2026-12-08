@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from .folder_import_validation import valid_source_modified_ms, valid_stored_source_path
+from .folder_import_validation import parse_imported_at, valid_source_modified_ms, valid_stored_source_path
 
 
 def folder_import_detail(document: dict) -> dict | None:
@@ -21,14 +21,6 @@ def folder_import_detail(document: dict) -> dict | None:
     if modified_ms is not None and valid_source_modified_ms(modified_ms):
         modified_at = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=modified_ms)
 
-    raw_import_time = origin.get("imported_at")
-    imported_at = None
-    if isinstance(raw_import_time, str) and len(raw_import_time) <= 64:
-        try:
-            candidate = datetime.fromisoformat(raw_import_time)
-            if candidate.utcoffset() is not None:
-                imported_at = candidate.astimezone(UTC)
-        except (ValueError, OverflowError):
-            imported_at = None
+    imported_at = parse_imported_at(origin.get("imported_at"))
 
     return {"name": name, "path": path, "modified_at": modified_at, "imported_at": imported_at}

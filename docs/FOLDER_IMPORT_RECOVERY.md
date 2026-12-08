@@ -156,3 +156,10 @@ like an omitted value, and may be backfilled by a valid reported time
 (including epoch zero). A known valid value is preserved when the client
 omits the time; a different known value remains a conflict. No existing
 source bytes are modified.
+
+The import clock now uses the same bounded timezone-aware UTC parser for
+provenance recording and document detail. A first-seen timestamp that cannot
+be represented in UTC (including offset overflow at year boundaries) or exceeds
+64 characters is treated as unknown, not persisted as a new import timestamp.
+An already recorded legacy value is retained unchanged; retry time is never
+substituted. Valid offsets and UTC boundary values remain supported.

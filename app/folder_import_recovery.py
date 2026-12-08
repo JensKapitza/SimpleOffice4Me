@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
 from pathlib import PurePosixPath
 from tempfile import SpooledTemporaryFile
 from typing import BinaryIO
 from uuid import UUID, uuid5
 
-from .folder_import_validation import valid_source_modified_ms
+from .folder_import_validation import parse_imported_at, valid_source_modified_ms
 from .v2.contracts import LogicalObjectId
 
 
@@ -44,13 +43,7 @@ def _verified_origin(origin, expected: dict) -> bool:
 def _import_time(metadata: dict, origin: dict | None) -> str | None:
     """Use the original indexed import time, never the retry time."""
     value = origin.get("imported_at") if origin and "imported_at" in origin else metadata.get("first_seen_at")
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return value if parsed.utcoffset() is not None else None
+    return value if parse_imported_at(value) is not None else None
 
 
 def _same_byte_count(value: object, expected: object) -> bool:
