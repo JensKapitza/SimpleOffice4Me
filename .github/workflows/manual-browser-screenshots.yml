@@ -39,6 +39,9 @@ on:
       - docs/FEDERATION_PROTOCOL.md
       - app/v3_inbox*.py
       - templates/documents/index.html
+      - templates/inventory/intake_station_setup.html
+      - static/js/inventory_station_status.js
+      - tests/test_inventory_station_setup_browser.py
   workflow_dispatch:
     inputs:
       scope:
