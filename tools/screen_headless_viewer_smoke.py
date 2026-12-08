@@ -6,6 +6,8 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from functools import partial
 from pathlib import Path
+import socket
+import sys
 import tempfile
 from threading import Thread
 from unittest.mock import patch
@@ -13,6 +15,7 @@ from unittest.mock import patch
 from werkzeug.serving import make_server
 
 from app import screen_share
+from app.screen_headless_channel import connect_private_channel, serve_private_channel
 from app.screen_headless_peer import open_private_video_peer
 from app.screen_headless_source import LocalAppProfile, private_x11_frames
 from app.screen_headless_worker import run_headless_view
@@ -45,6 +48,37 @@ async def private_application_peer(reported, *, chromium_only: bool):
         async with open_private_video_peer(source, local_ip="127.0.0.1", viewer_ip="127.0.0.1") as peer:
             yield peer
         reported.append(peer._peer.connectionState)
+
+
+@asynccontextmanager
+async def separate_application_peer(reported, *, chromium_only: bool):
+    parent, child = socket.socketpair()
+    with parent, child:
+        command = [sys.executable, "-m", "tools.screen_headless_viewer_smoke", "--worker-fd", str(child.fileno())]
+        if chromium_only:
+            command.append("--chromium-only")
+        process = await asyncio.create_subprocess_exec(*command, pass_fds=(child.fileno(),))
+        child.close()
+        try:
+            async with connect_private_channel(parent) as peer:
+                yield peer
+            assert await asyncio.wait_for(process.wait(), 6) == 0
+            reported.append("closed")
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
+
+async def _run_child(worker_fd: int, *, chromium_only: bool):
+    reported = []
+    with socket.socket(fileno=worker_fd) as endpoint, patch(
+        "aioice.ice.get_host_addresses", return_value=["127.0.0.1"]
+    ):
+        endpoint.set_inheritable(False)
+        opener = partial(private_application_peer, reported, chromium_only=chromium_only)
+        assert await serve_private_channel(endpoint, opener, lifetime_seconds=40) == "closed"
+        assert reported == ["closed"]
 
 
 _HAS_RED = """() => {
@@ -108,7 +142,7 @@ async def smoke(executable, *, chromium_only: bool):
         origin = f"http://127.0.0.1:{server.server_port}"
         client = app.test_client()
         offered, closed = asyncio.Queue(), []
-        opener = partial(private_application_peer, closed, chromium_only=chromium_only)
+        opener = partial(separate_application_peer, closed, chromium_only=chromium_only)
         managed = asyncio.create_task(run_headless_view(
             "owner", "viewer", opener, offered.put_nowait, lifetime_seconds=35))
         try:
@@ -132,13 +166,18 @@ async def smoke(executable, *, chromium_only: bool):
             thread.join(timeout=3)
             screen_share._sessions.clear()
     print("screen_headless_" + ("synthetic" if chromium_only else "xvfb") + "_to_browser=pass", flush=True)
+    print("screen_headless_separate_worker=pass", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium-executable", type=lambda x: str(Path(x).resolve(strict=True)))
     parser.add_argument("--chromium-only", action="store_true", help="Use synthetic frames, not a Linux app.")
+    parser.add_argument("--worker-fd", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.worker_fd is not None:
+        asyncio.run(_run_child(args.worker_fd, chromium_only=args.chromium_only))
+        return
     asyncio.run(asyncio.wait_for(smoke(args.chromium_executable, chromium_only=args.chromium_only), 52))
 
 

@@ -41,13 +41,16 @@ async def run_headless_view(
             try:
                 on_created(view)
                 after = 0
-                while (signals := screen_share.headless_receiver_signals(session_id, after)) is not None:
+                while getattr(peer, "closed", False) is not True:
+                    signals = screen_share.headless_receiver_signals(session_id, after)
+                    if signals is None:
+                        return "closed"
                     for signal in signals:
                         if signal["type"] in {"answer", "ice"}:
                             await peer.accept_receiver_signal(signal)
                         after = signal["seq"]
                     await asyncio.sleep(.1)
-                return "closed"
+                return "worker-closed"
             finally:
                 screen_share.unregister_headless_view(session_id)
     except TimeoutError:
