@@ -287,7 +287,7 @@ def edit_intake(entry_id):
 @bp.post("/capture/intake/<entry_id>/ocr")
 @login_required
 def ocr_intake(entry_id):
-    from .object_vision import _run_tesseract
+    from .object_vision import MAX_OCR_TEXT, analyze_ocr
 
     try:
         row = _entry(entry_id)
@@ -300,12 +300,12 @@ def ocr_intake(entry_id):
         if not _LOCAL_ANALYSIS.acquire(blocking=False):
             return _result(error="Lokale Erkennung läuft bereits. Bitte später erneut versuchen.", code=429)
         try:
-            result = _run_tesseract(path, timeout=10)
+            result = analyze_ocr(path, tesseract_timeout=10, collect_all=True)
         finally:
             _LOCAL_ANALYSIS.release()
-        snippet = result.get("text", "")[:3000]
+        snippet = result.get("text", "")[:MAX_OCR_TEXT]
         evidence = {
-            "source": "tesseract", "status": result["status"] if snippet or result["status"] != "completed" else "empty",
+            "source": result.get("engine", ""), "status": result["status"] if snippet or result["status"] != "completed" else "empty",
             "text": snippet, "fields": ocr_fields(snippet),
         }
         def apply(state):

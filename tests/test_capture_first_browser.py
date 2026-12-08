@@ -85,7 +85,7 @@ class CaptureFirstBrowserTests(unittest.TestCase):
         release = {name: threading.Event() for name in started}
         decisions = {}
 
-        def analyze(raw, _entry_id, *, consent_meta, root):
+        def analyze(raw, _entry_id, *, consent_meta, root, book_hint):
             name = names[raw]
             decisions[name] = consent_meta
             if name in started:
@@ -150,6 +150,42 @@ class CaptureFirstBrowserTests(unittest.TestCase):
             "a-cover": False, "a-imprint": False, "b-cover": True,
             "c-cover": True, "c-imprint": False,
         }, decisions)
+
+    def test_capture_shows_both_ocr_engines_and_verbatim_text_without_markup(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        text = "Autor: Anna Muster\n<script>synthetic cover text</script>"
+        rapid = {"engine": "rapidocr", "status": "completed", "text": "Titel: Das Testbuch",
+                 "confidence": 0.98, "blocks": []}
+        classic = {"engine": "tesseract", "status": "completed", "text": text, "confidence": None}
+        with (
+            patch("app.object_vision._run_rapidocr", return_value=rapid),
+            patch("app.object_vision._run_tesseract", return_value=classic),
+            sync_playwright() as playwright,
+        ):
+            browser = playwright.chromium.launch(executable_path=os.environ.get("SIMPLEOFFICE_TEST_CHROMIUM") or None)
+            context = browser.new_context(**playwright.devices["Pixel 7"])
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(self.base_url + "/inventory/capture")
+                page.locator("#capture-choose-input").set_input_files({
+                    "name": "cover.jpg", "mimeType": "image/jpeg", "buffer": self._jpeg_bytes(20),
+                })
+                card = page.locator("#capture-cards [data-entry-id]")
+                expect(card).to_have_count(1)
+                expect(card).to_contain_text("rapidocr: completed")
+                expect(card).to_contain_text("tesseract: completed")
+                detail = card.locator("[data-capture-ocr-text]")
+                detail.locator("summary").click()
+                expect(detail.locator("pre")).to_contain_text(text)
+                expect(detail.locator("script")).to_have_count(0)
+            finally:
+                context.close()
+                browser.close()
 
     def test_inventory_upload_skips_large_photo_before_network_on_mobile(self):
         from playwright.sync_api import expect, sync_playwright

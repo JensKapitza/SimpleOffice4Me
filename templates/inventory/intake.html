@@ -314,9 +314,9 @@
           {% endif %}
           {% if draft.ocr %}
             <details class="mt-2 border rounded p-2">
-              <summary>OCR · {{ 'Erkannter Text' if draft.ocr.text else 'Kein Text erkannt' }}</summary>
+              <summary>OCR{% if draft.ocr.source %} · {{ draft.ocr.source }}{% endif %} · {{ 'Erkannter Text' if draft.ocr.text else 'Kein Text erkannt' }}</summary>
               {% if draft.ocr.text %}<pre class="text-wrap my-2">{{ draft.ocr.text }}</pre>{% else %}
-                <p>Fotoqualität und lokales Tesseract prüfen oder manuell weiterarbeiten.</p>
+                <p>Fotoqualität und lokale OCR prüfen oder manuell weiterarbeiten.</p>
               {% endif %}
             </details>
           {% endif %}

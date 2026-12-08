@@ -162,6 +162,95 @@ class CaptureRouteTests(unittest.TestCase):
         response = app.test_client().get("/inventory/capture")
         self.assertEqual(response.status_code, 302)
 
+    def test_both_ocr_engines_read_the_original_and_expose_book_fields(self) -> None:
+        from PIL import Image
+        from app.library.object_care import ObjectCareStore
+        from app.object_store import ObjectStore
+
+        image = io.BytesIO()
+        Image.new("RGB", (271, 420), "white").save(image, format="JPEG")
+        raw = image.getvalue()
+        rapid_text = "Titel: Das Testbuch\nAutor: Anna Muster\nISBN 9783161484100"
+        tesseract_text = ("Titel: Das Testbuch\nVerlag: Demo Verlag\nJahr: 2021"
+                          "\nISBN 9780262033848\n<script>synthetic text only</script>")
+
+        def read_original(text, engine):
+            def recognize(path, **_kwargs):
+                self.assertEqual(raw, path.read_bytes())
+                self.assertEqual(".jpg", path.suffix)
+                return {"text": text, "status": "completed", "engine": engine,
+                        "confidence": 0.98 if engine == "rapidocr" else None, "blocks": []}
+            return recognize
+
+        root = app.config["DOCUMENT_ROOT"]
+        book = ObjectStore(root).create({"name": "Buchfoto-Test", "type": "book"}, "admin")
+        care = ObjectCareStore(root)
+        url = f"/library/objects/{book['object_id']}/care/photos"
+        with (
+            mock.patch("app.object_vision._run_rapidocr", side_effect=read_original(rapid_text, "rapidocr")) as rapid,
+            mock.patch("app.object_vision._run_tesseract",
+                       side_effect=read_original(tesseract_text, "tesseract")) as classic,
+        ):
+            preview = self.post_photo(raw, "verified-ocr-original")
+            self.assertEqual(200, preview.status_code)
+            data = preview.json
+            self.assertEqual("book", data["kind"])
+            self.assertEqual("Das Testbuch", data["prefill"]["title"])
+            self.assertEqual(["Anna Muster"], data["prefill"]["authors"])
+            self.assertEqual("Demo Verlag", data["prefill"]["publisher"])
+            self.assertEqual("2021", data["prefill"]["year"])
+            self.assertEqual("", data["prefill"]["isbn"])
+            self.assertEqual(["9783161484100", "9780262033848"], data["ocr"]["isbn_conflict"])
+            self.assertEqual(1, data["ocr"]["text"].count("Titel: Das Testbuch"))
+            self.assertIn("synthetic text only", data["ocr"]["text"])
+            self.assertEqual(["rapidocr", "tesseract"], [x["engine"] for x in data["ocr"]["engines"]])
+
+            upload = {"_csrf_token": self.csrf(), "photo": (io.BytesIO(raw), "fixture.jpg")}
+            self.assertEqual(302, self.client.post(url, data=upload).status_code)
+            rapid.assert_called_once()
+            classic.assert_called_once()
+            saved, = care.object_meta(book["object_id"])["photos"]
+            self.assertNotIn("analysis", saved)
+            condition = self.client.post(url.removesuffix("/photos") + "/conditions", data={
+                "_csrf_token": self.csrf(), "photo": (io.BytesIO(raw), "condition.jpg"),
+                "state": "good", "rating": "4",
+            })
+            self.assertEqual(302, condition.status_code)
+            self.assertEqual(2, len(care.object_meta(book["object_id"])["photos"]))
+            rapid.assert_called_once()
+            classic.assert_called_once()
+
+            upload.update(photo=(io.BytesIO(raw), "fixture.jpg"), analyze="1")
+            self.assertEqual(302, self.client.post(url, data=upload).status_code)
+            photos = care.object_meta(book["object_id"])["photos"]
+            recognized, = [p["analysis"] for p in photos if "analysis" in p]
+            self.assertEqual(data["ocr"]["text"], recognized["ocr_text"])
+            self.assertEqual(data["ocr"]["engines"], recognized["ocr_engines"])
+            self.assertEqual(2, rapid.call_count)
+            self.assertEqual(2, classic.call_count)
+
+    def test_book_group_keeps_cover_hierarchy_without_isbn_or_vision(self) -> None:
+        def block(text, top, height):
+            return {"text": text, "confidence": 0.96,
+                    "box": [[10, top], [200, top], [200, top + height], [10, top + height]]}
+
+        words = "Anna Muster\nEine Reise\nzum Mond\nEine Geschichte"
+        ocr = {"engine": "rapidocr", "status": "completed", "text": words, "confidence": 0.96,
+               "blocks": [block("Anna Muster", 16, 12), block("Eine Reise", 54, 35),
+                          block("zum Mond", 92, 35), block("Eine Geschichte", 150, 13)]}
+        with mock.patch("app.inventory_capture.capture_ocr", return_value=ocr):
+            response = self.client.post("/inventory/capture/upload", data={
+                "photo": (io.BytesIO(PNG_1PX), "synthetic.png"),
+                "client_request_id": "a" * 32, "batch_id": "b" * 32, "_csrf_token": self.csrf(),
+            })
+        self.assertIn(response.status_code, (200, 201))
+        result = response.json["entry"]["analysis"]
+        self.assertEqual("book", result["kind"])
+        self.assertEqual("", result["isbn"])
+        self.assertEqual(words, result["ocr"]["text"])
+        self.assertEqual("Eine Reise zum Mond", result["prefill"]["title"])
+        self.assertIn("Anna Muster", result["prefill"]["authors"])
+
     def test_book_via_isbn_with_duplicate_hint(self) -> None:
         # No block geometry in this OCR mock, so no line may become the
         # title without typographic evidence: the title stays empty and
