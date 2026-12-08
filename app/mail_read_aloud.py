@@ -13,7 +13,7 @@ from .document_store import DocumentStore
 from .mail_archive_storage import archive_document, archive_path_by_id
 from .mail_client import MailStore
 from .mail_message_cache import message_cache
-from .private_read_aloud import MAX_SPEECH_CHARS, ReadAloudError, read_aloud_request
+from .private_read_aloud import MAX_SPEECH_CHARS, ReadAloudError, read_speech_locator
 from .reader_speech_text import verified_speech_source
 from .v2.storage_runtime import storage_for
 
@@ -177,15 +177,11 @@ def _mail_speech_text(raw: bytes, part: int | None) -> str:
     return sections[part - 1].strip()
 
 
-def requested_mail_selection(length: int, *, parts: bool = False) -> tuple[int | None, str]:
-    page, version = read_aloud_request()
+def requested_mail_selection(length: int, *, parts: bool = False) -> tuple[int | None, str, str | None]:
+    page, version, _, _, voice = read_speech_locator()
     if not 1 <= page <= (MAX_MAIL_SECTIONS + 1 if parts else 1) or not re.fullmatch(rf"[0-9a-f]{{{length}}}", version):
         raise ReadAloudError("invalid_request", 400)
-    return (page - 1 if parts and page > 1 else None), version
-
-
-def requested_mail_version(length: int) -> str:
-    return requested_mail_selection(length)[1]
+    return (page - 1 if parts and page > 1 else None), version, voice
 
 
 def live_mail_text(store: MailStore, actor: str, account_id: str, folder: str, uid: str, version: str) -> str:

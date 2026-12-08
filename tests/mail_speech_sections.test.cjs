@@ -42,7 +42,7 @@ function player() {
   window.location = new URL('https://test.invalid/mail');
   const requests = [];
   const context = vm.createContext({
-    window, URL: LocalUrl, Audio, AbortController,
+    window, URL: LocalUrl, Audio, AbortController, Blob, TextDecoder,
     CustomEvent: class { constructor(type, {detail}) { this.type = type; this.detail = detail; } },
     document: {
       querySelectorAll: tag => tag === '[data-mail-speech-section]' ? [selector] : [page],
