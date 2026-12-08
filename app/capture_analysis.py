@@ -42,6 +42,53 @@ def isbn_from_text(text: str) -> str:
     return ""
 
 
+def isbn_candidates_from_text(text: str, limit: int = 8) -> list[str]:
+    """Collect valid visible ISBNs without mistaking an overlapping substring for another ISBN."""
+    candidates: list[str] = []
+    accepted_spans: list[tuple[int, int]] = []
+    for pattern in (_ISBN13_RE, _ISBN13_LOOSE_RE, _ISBN10_RE, _ISBN10_LOOSE_RE):
+        for match in pattern.finditer(text[:20_000]):
+            start, end = match.span()
+            if any(start < previous_end and end > previous_start for previous_start, previous_end in accepted_spans):
+                continue
+            try:
+                code = normalize_isbn(_SEP_RE.sub("", match.group(1)))
+            except ValueError:
+                continue
+            accepted_spans.append((start, end))
+            if code not in candidates:
+                candidates.append(code)
+            if len(candidates) >= limit:
+                return candidates
+    return candidates
+
+
+def labelled_book_candidates(samples: list[str]) -> dict[str, list[str]]:
+    """Only explicit labels here; uncertain cover hierarchy stays a separate source."""
+    labels = {
+        "titel": "title", "title": "title", "autor": "authors", "autoren": "authors",
+        "author": "authors", "authors": "authors", "verlag": "publisher", "publisher": "publisher",
+        "erscheinungsjahr": "year", "jahr": "year", "year": "year",
+        "untertitel": "subtitle", "subtitle": "subtitle",
+    }
+    found: dict[str, list[str]] = {}
+    seen: dict[str, set[str]] = {}
+    for sample in samples:
+        for line in str(sample or "")[:20_000].splitlines():
+            label, separator, raw = line.partition(":")
+            field = labels.get(label.strip().casefold())
+            if not field or not separator:
+                continue
+            value = " ".join(raw.split())[:300]
+            if field == "year":
+                value = value if re.fullmatch(r"[0-9]{4}", value) and extract_year(value) else ""
+            if value and value.casefold() not in seen.setdefault(field, set()):
+                if len(found.setdefault(field, [])) < 8:
+                    found[field].append(value)
+                    seen[field].add(value.casefold())
+    return found
+
+
 def extract_year(text: str) -> str:
     """Return the first plausible publication year in free text, else ""."""
     current = datetime.now().year

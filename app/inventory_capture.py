@@ -23,7 +23,9 @@ from .inventory_capture_shelf import (
 from .capture_analysis import (
     combine_batch_analyses,
     extract_year,
+    isbn_candidates_from_text,
     isbn_from_text,
+    labelled_book_candidates,
     missing_book_fields,
     route_kind,
     split_cover_hierarchy,
@@ -98,6 +100,7 @@ def analyze_photo(
     *,
     consent_meta: bool = False,
     root: object = None,
+    book_hint: bool = False,
 ) -> dict[str, Any]:
     """Analyze one inbox photo and return the JSON payload (no storage).
 
@@ -109,24 +112,46 @@ def analyze_photo(
 
     optimized, _ = optimize_upload(raw)
     digest = hashlib.sha256(raw).hexdigest()
-    ocr = capture_ocr(optimized)
+    ocr = capture_ocr(raw, optimized=optimized)
     text = ocr.get("text", "")
-    isbn = isbn_from_text(text)
+    source_isbns = list(dict.fromkeys(
+        code for sample in ocr.get("source_texts", []) for code in isbn_candidates_from_text(sample)
+    ))[:8]
+    isbn_conflict = len(source_isbns) > 1
+    isbn = "" if isbn_conflict else isbn_from_text(text)
     ml_result = capture_ml_label(
         optimized, isbn, consent_meta=consent_meta is True, root=root)
-    if not isbn and ml_result.get("isbn"):
+    if not isbn and not isbn_conflict and ml_result.get("isbn"):
         isbn = ml_result["isbn"]
-    route = route_kind(isbn, ml_result.get("label", ""),
+    route = route_kind(isbn or (source_isbns[0] if isbn_conflict else ""), ml_result.get("label", ""),
                        ml_result["available"], ml_result.get("item_type", ""))
     duplicates = capture_duplicates(isbn)
     metadata = capture_metadata(isbn)
-    lines = title_lines(text)
+    lines = list(dict.fromkeys(
+        candidate for sample in [text, *ocr.get("source_texts", [])] for candidate in title_lines(sample)
+    ))[:8]
     hierarchy = split_cover_hierarchy(ocr.get("blocks", []))
-    year = str(metadata.get("year", "") or "") or extract_year(text)
+    labelled = labelled_book_candidates(ocr.get("source_texts") or [text])
+    if book_hint and route["kind"] != "book":
+        route = {"kind": "book", "reason": "Buchgruppe ausgewählt", "needs_name": False}
+    elif route["kind"] != "book" and labelled.get("title") and (labelled.get("authors") or labelled.get("publisher")):
+        route = {"kind": "book", "reason": "Beschriftete Buchangaben im OCR-Text", "needs_name": False}
+
+    def agreed(field, default=""):
+        values = labelled.get(field, [])
+        return values[0] if len(values) == 1 else default if not values else ""
+
+    year = str(metadata.get("year", "") or "") or agreed("year", extract_year(text))
     ml_label = str(ml_result.get("label", "") or "")
     if str(metadata.get("title", "") or ""):
         title = str(metadata.get("title", "") or "")
         title_source = "cache"
+    elif len(labelled.get("title", [])) > 1:
+        title = ""
+        title_source = "ocr"
+    elif agreed("title"):
+        title = agreed("title")
+        title_source = "ocr-beschriftet"
     elif hierarchy.get("title_confident") and hierarchy.get("title"):
         title = str(hierarchy["title"])
         title_source = "ocr-hierarchie"
@@ -141,8 +166,9 @@ def analyze_photo(
         if isinstance(ml_tags, list) else []
     description = str(ml_result.get("note", "") or "")
     subtitle = str(ml_result.get("subtitle", "") or "").strip()
-    if not subtitle and hierarchy.get("title_confident"):
-        subtitle = str(hierarchy.get("subtitle", "") or "").strip()
+    if not subtitle:
+        subtitle = agreed("subtitle", str(hierarchy.get("subtitle", "") or "").strip()
+                          if hierarchy.get("title_confident") else "")
     if subtitle and subtitle.casefold() not in description.casefold():
         description = (description + "\nUntertitel: " + subtitle).strip()
     prefill: dict[str, Any] = {
@@ -154,13 +180,14 @@ def analyze_photo(
         prefill.update({
             "title": title,
             "authors": (
-                metadata.get("authors") or ml_result.get("authors", [])
-                or hierarchy.get("authors", [])
+                metadata.get("authors") or ([agreed("authors")] if agreed("authors") else [])
+                or ([] if labelled.get("authors") else ml_result.get("authors", []) or hierarchy.get("authors", []))
             ),
             "subtitle": subtitle,
             "year": year,
-            "publisher": metadata.get("publisher", ""),
-            "title_lines": lines,
+            "publisher": metadata.get("publisher") or agreed("publisher"),
+            "title_lines": list(dict.fromkeys([*labelled.get("title", []), *lines]))[:8],
+            "ocr_alternatives": {key: values for key, values in labelled.items() if len(values) > 1},
             "metadata_source": title_source,
             "title_evidence": str(hierarchy.get("title_evidence", "") or ""),
         })
@@ -179,8 +206,11 @@ def analyze_photo(
         "prefill": prefill,
         "ocr": {
             key: ocr.get(key)
-            for key in ("engine", "status", "characters", "confidence")
+            for key in ("engine", "status", "characters", "confidence", "text")
         } | {
+            "block_count": len(ocr.get("blocks") or []),
+            "engines": ocr.get("engines") or [],
+            "isbn_conflict": source_isbns if isbn_conflict else [],
             "error": (
                 "Lokale OCR-Auswertung fehlgeschlagen."
                 if ocr.get("error") else ""
@@ -302,7 +332,7 @@ def reanalyze_entry(
     except OSError as exc:
         raise ValueError("Original ist nicht verfügbar") from exc
     payload = analyze_photo(
-        raw, entry_id, consent_meta=consent_meta is True, root=root)
+        raw, entry_id, consent_meta=consent_meta is True, root=root, book_hint=bool(entry.get("batch_id")))
     updated = store.save_analysis(entry_id, actor, payload)
     if updated is None:
         raise ValueError("Erfassung ist nicht verfügbar")
@@ -589,7 +619,7 @@ def analyze_batch(
             continue
         try:
             payload = analyze_photo(
-                raw, entry_id, consent_meta=consent_meta is True, root=root)
+                raw, entry_id, consent_meta=consent_meta is True, root=root, book_hint=True)
         except ValueError:
             errors[entry_id] = "Fotoanalyse fehlgeschlagen."
             continue

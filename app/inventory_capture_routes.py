@@ -187,7 +187,7 @@ def capture_upload():
     analysis_error = ""
     try:
         payload = analyze_photo(
-            raw, entry["entry_id"], consent_meta=consent, root=root)
+            raw, entry["entry_id"], consent_meta=consent, root=root, book_hint=bool(entry.get("batch_id")))
         _localize_ml_error(payload)
     except ValueError as exc:
         payload = {}

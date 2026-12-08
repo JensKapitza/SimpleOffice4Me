@@ -187,6 +187,7 @@ def _merge_ocr_analysis(analysis: dict[str, Any], ocr: dict[str, Any]) -> None:
     analysis["ocr_text"] = str(ocr.get("text", ""))
     analysis["ocr_characters"] = int(ocr.get("characters", len(analysis["ocr_text"])) or 0)
     analysis["ocr_confidence"] = ocr.get("confidence")
+    analysis["ocr_engines"] = ocr.get("engines") or []
     analysis["ocr_blocks"] = ocr.get("blocks", []) if isinstance(ocr.get("blocks"), list) else []
     for key in (
         "error",
@@ -287,7 +288,7 @@ class ObjectCareStore(InventoryEnrichmentStore):
             "analyzed_by": actor,
             **_image_metadata(path),
         }
-        ocr = analyze_ocr(path)
+        ocr = analyze_ocr(path, collect_all=True)
         _merge_ocr_analysis(analysis, ocr)
         analysis.update(_analysis_suggestions(str(ocr.get("text", ""))))
         with exclusive_file_lock(self.lock_path):
@@ -379,7 +380,7 @@ def object_care_add_photo(object_id: str):
         photo = store.save_photo(item["object_id"], request.files.get("photo"), actor)
         if photo is None:
             raise ValueError("Kein Foto ausgewählt")
-        if request.form.get("analyze", "1") == "1":
+        if request.form.get("analyze") == "1":
             analysis = store.analyze_photo(item["object_id"], str(photo["filename"]), actor)
             _apply_analysis(item["object_id"], analysis, actor)
             flash("Foto gespeichert, lokal analysiert und erkannte Merkmale übernommen.")
@@ -412,7 +413,7 @@ def object_care_condition(object_id: str):
         item = _objects().object(object_id)
         store = _care()
         photo = store.save_photo(item["object_id"], request.files.get("photo"), actor)
-        if photo and request.form.get("analyze", "1") == "1":
+        if photo and request.form.get("analyze") == "1":
             analysis = store.analyze_photo(item["object_id"], str(photo["filename"]), actor)
             _apply_analysis(item["object_id"], analysis, actor)
         store.record_condition(
