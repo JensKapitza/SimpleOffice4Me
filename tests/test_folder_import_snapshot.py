@@ -125,6 +125,78 @@ class FolderImportSnapshotTests(unittest.TestCase):
                     )
                 self.assertEqual(value, self.metadata[key])
 
+
+    def test_backfill_readback_must_preserve_existing_optional_origin_fields(self):
+        for field, value in (("source_modified_ms", 0), ("legacy_note", {"history": ["old"]})):
+            for change in ("drop", "replace"):
+                with self.subTest(field=field, change=change):
+                    before = {**self.origin, field: value}
+                    del before["source_file_name"]
+                    self.metadata["attributes"]["folder_import_origin"] = copy.deepcopy(before)
+
+                    def incomplete_persist(*args, **kwargs):
+                        self.persist(*args, **kwargs)
+                        persisted = self.metadata["attributes"]["folder_import_origin"]
+                        if change == "drop":
+                            del persisted[field]
+                        else:
+                            persisted[field] = 1 if field == "source_modified_ms" else {"history": []}
+
+                    self.store.update_metadata.side_effect = incomplete_persist
+                    with self.assertRaises(FolderImportProvenanceError):
+                        persist_folder_import_origin(
+                            self.store, copy.deepcopy(self.metadata), self.origin, "owner", self.logger,
+                        )
+
+    def test_backfill_detects_missing_null_and_equal_but_differently_typed_values(self):
+        for value, actual in ((None, None), ({"flags": [0]}, {"flags": [False]}), (1, 1.0)):
+            with self.subTest(value=value, actual=actual):
+                origin = {**self.origin, "legacy": value}
+                del origin["source_file_name"]
+                self.metadata["attributes"]["folder_import_origin"] = copy.deepcopy(origin)
+
+                def changed_persist(*args, **kwargs):
+                    self.persist(*args, **kwargs)
+                    loaded = self.metadata["attributes"]["folder_import_origin"]
+                    if actual is None:
+                        del loaded["legacy"]
+                    else:
+                        loaded["legacy"] = actual
+
+                self.store.update_metadata.side_effect = changed_persist
+                with self.assertRaises(FolderImportProvenanceError):
+                    persist_folder_import_origin(self.store, copy.deepcopy(self.metadata), self.origin,
+                                                 "owner", self.logger)
+
+    def test_backfill_snapshot_is_not_changed_by_mutation_inside_the_writer(self):
+        origin = {**self.origin, "legacy": {"kept": [0]}}
+        del origin["source_file_name"]
+        self.metadata["attributes"]["folder_import_origin"] = copy.deepcopy(origin)
+
+        def changed_persist(*args, **kwargs):
+            kwargs["attributes"]["folder_import_origin"]["legacy"]["kept"][0] = 9
+            self.persist(*args, **kwargs)
+
+        self.store.update_metadata.side_effect = changed_persist
+        with self.assertRaises(FolderImportProvenanceError):
+            persist_folder_import_origin(self.store, copy.deepcopy(self.metadata), self.origin,
+                                         "owner", self.logger)
+
+    def test_backfill_preserves_known_time_and_legacy_fields(self):
+        before = {**self.origin, "source_modified_ms": 0,
+                  "legacy_note": {"history": ["old"], "flags": [False, 0, 0.0]}, "legacy_null": None}
+        del before["source_file_name"]
+        self.metadata["attributes"]["folder_import_origin"] = copy.deepcopy(before)
+        result = persist_folder_import_origin(
+            self.store, copy.deepcopy(self.metadata), self.origin, "owner", self.logger,
+        )
+        self.assertEqual({**before, "source_file_name": self.origin["source_file_name"]},
+                         result["attributes"]["folder_import_origin"])
+        self.assertEqual(result, persist_folder_import_origin(
+            self.store, copy.deepcopy(result), self.origin, "owner", self.logger,
+        ))
+        self.store.update_metadata.assert_called_once()
+
     def test_legacy_replay_rejects_new_inconsistent_size(self):
         del self.metadata["size"]
 
