@@ -98,15 +98,22 @@ def upload_preview():
     total_bytes = 0
     for item_index, item in enumerate(files):
         digest, size = hashlib.sha256(), 0
-        item.stream.seek(0)
-        while True:
-            block = item.stream.read(1024 * 1024)
-            if not block:
-                break
-            size += len(block)
-            if size > max_bytes:
-                return jsonify({"ok": False, "error": f"{item.filename}: Datei zu groß."}), 400
-            digest.update(block)
+        try:
+            item.stream.seek(0)
+            while True:
+                block = item.stream.read(1024 * 1024)
+                if not block:
+                    break
+                size += len(block)
+                if size > max_bytes:
+                    return jsonify({"ok": False, "error": f"{item.filename}: Datei zu groß."}), 400
+                digest.update(block)
+        except (OSError, ValueError) as exc:
+            current_app.logger.warning("Folder preview could not read upload (%s)", type(exc).__name__)
+            return jsonify({
+                "ok": False,
+                "error": f"Datei {item_index + 1} konnte nicht gelesen werden. Bitte erneut versuchen.",
+            }), 503
         total_bytes += size
         hex_digest = digest.hexdigest()
         content_key = (hex_digest, size)

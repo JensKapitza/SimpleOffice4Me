@@ -5,7 +5,9 @@ from unittest.mock import patch
 from types import SimpleNamespace
 import unittest
 
-from tools.android_contact_preview_acceptance import NAME, fixture_review, system_allow, verify_contact_import
+from tools.android_contact_preview_acceptance import (
+    NAME, _verify_birthday_write, birthday_review, fixture_review, system_allow, verify_contact_import,
+)
 from tools.android_device_source_dialog_acceptance import APP, IMPORT_CONSENT, PAGE, SOURCE_GRANTS
 
 
@@ -105,3 +107,43 @@ class ContactPreviewAcceptanceTest(unittest.TestCase):
         self.assertEqual(tapped.count("Close"), 3)
         self.assertEqual(granted, {"READ_CONTACTS"})
         self.assertEqual(expected, [])
+
+
+    def test_write_permission_never_applies_the_old_birthday_review(self):
+        title = control("alertTitle", "Choose an Android contact account")
+        details = control("message", "Birthday on Android: --02-29\nBirthday in SimpleOffice: --08-09")
+        synced = dict(review(True), text=review(True)["text"] + "\n  Same on both sides")
+        self.assertTrue(birthday_review(details))
+        self.assertFalse(birthday_review(dict(details, package="other")))
+        self.assertFalse(birthday_review(dict(details, text=details["text"].replace("--02-29", "--08-09"))))
+        for gate in (system(), title):
+            with self.subTest(system_dialog=gate is not title):
+                timeline = []
+
+                class Device:
+                    def wait_node(self, predicate, label):
+                        observed = gate if "permission" in label else synced
+                        self_test.assertTrue(predicate(observed), label)
+                        return observed
+
+                    def click(self, node):
+                        timeline.append("system-allow" if system_allow(node) else node["text"])
+
+                self_test = self
+                with patch("tools.android_contact_preview_acceptance._review_birthday",
+                           side_effect=lambda *args: timeline.append("review unchanged old and new values")):
+                    _verify_birthday_write(
+                        Device(), lambda resource, phrases, label: control(resource, label),
+                        lambda *, wait_title: timeline.append(("reopen exact source", wait_title)),
+                        lambda *, write=False: timeline.append(("check grants", write)),
+                        lambda: timeline.append("close"),
+                    )
+                self.assertEqual(timeline, [
+                    "review unchanged old and new values", ("check grants", False),
+                    "request a separate Android write permission",
+                    *(["system-allow"] if gate is not title else []),
+                    ("reopen exact source", gate is not title), ("check grants", True),
+                    "review unchanged old and new values",
+                    "explicitly confirm writing the same linked contact",
+                    "compare app and provider again", ("check grants", True), "close",
+                ])
