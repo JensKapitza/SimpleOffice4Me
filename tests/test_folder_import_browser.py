@@ -97,6 +97,49 @@ class FolderImportBrowserTests(unittest.TestCase):
         executable = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH", "").strip() or None
         return playwright.chromium.launch(executable_path=executable)
 
+    def test_native_folder_queue_uses_its_own_check_instead_of_browser_preview(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = self._launch_chromium(playwright)
+            try:
+                for native in (True, False):
+                    args = {"viewport": {"width": 360, "height": 800}}
+                    if native:
+                        args["user_agent"] = "Mozilla/5.0 SimpleOffice4Me-Android/test"
+                    with browser.new_context(**args) as context:
+                        context.add_cookies([{
+                            "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                            "value": self.cookie, "url": self.base_url,
+                        }])
+                        page = context.new_page()
+                        if native:
+                            page.add_init_script("""window.SimpleOfficeFolderImport = {
+                                count: () => 1, running: () => false, prepared: () => false,
+                                start: () => { window.nativeCheckCalls = (window.nativeCheckCalls || 0) + 1;
+                                               return 'pending'; }
+                            };""")
+                        page.goto(f"{self.base_url}/documents/")
+                        button = page.locator("#preview-folder-import")
+                        if native:
+                            expect(button).to_be_hidden()
+                            check = page.locator("#start-folder-import")
+                            expect(check).to_have_text(re.compile("Check queued folders|Vorgemerkte Ordner prüfen"))
+                            expect(page.locator("#native-folder-precheck-hint")).to_be_visible()
+                            check.click()
+                            self.assertEqual(1, page.evaluate("window.nativeCheckCalls"))
+                            expect(page.locator("#folder-import-preview")).to_be_hidden()
+                        else:
+                            expect(button).to_be_visible()
+                            expect(page.locator("#native-folder-precheck-hint")).to_be_hidden()
+                            self._select_folder_files(page, ["Root/preview.txt"])
+                            with page.expect_response(re.compile(r"/documents/upload/preview$")) as response:
+                                button.click()
+                            self.assertEqual(200, response.value.status)
+                            expect(page.locator("#folder-import-preview tbody")).to_contain_text("preview.txt")
+            finally:
+                browser.close()
+
     def test_flat_import_source_is_visible_in_document_detail(self):
         from playwright.sync_api import expect, sync_playwright
         from app.document_store import DocumentStore

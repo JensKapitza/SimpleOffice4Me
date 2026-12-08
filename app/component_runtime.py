@@ -169,6 +169,11 @@ def _managed_executable(name: str, document_root: str | Path | None) -> str | No
         fingerprint = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
         if not _verified_digest(path, digest, fingerprint):
             return None
+        if name == "piper":
+            from .optional_piper_runtime import managed_launcher_usable
+
+            if not managed_launcher_usable(path, components):
+                return None
         return str(path.resolve(strict=True))
     except (FileNotFoundError, NotADirectoryError, OSError, RuntimeError, ValueError,
             UnicodeError, json.JSONDecodeError, AttributeError, KeyError, TypeError):
