@@ -26,6 +26,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .document_store import CONTROL_DIR, utc_now
 from .file_lock import exclusive_file_lock
+from .osm_download_snapshot import load_snapshot_identity, save_snapshot_identity
 from .settings_store import SettingsStore
 
 
@@ -162,26 +163,6 @@ def _snapshot_identity(url: Any, etag: Any) -> tuple[str, str] | None:
         return _geofabrik_target(url), etag
     except ValueError:
         return None
-
-
-def _load_snapshot_identity(path: Path) -> tuple[str, str] | None:
-    try:
-        with path.open(encoding="utf-8") as fp:
-            value = json.loads(fp.read(4096))
-        if isinstance(value, dict) and value.get("version") == 1:
-            return _snapshot_identity(value.get("url"), value.get("etag"))
-    except (OSError, ValueError):
-        pass
-    return None
-
-
-def _save_snapshot_identity(path: Path, identity: tuple[str, str]) -> None:
-    tmp = path.with_suffix(".tmp")
-    try:
-        tmp.write_text(json.dumps({"version": 1, "url": identity[0], "etag": identity[1]}), encoding="utf-8")
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 class LocalAddressIndex:
@@ -517,7 +498,7 @@ class LocalAddressIndex:
                 identity_path.unlink(missing_ok=True)
                 partial.unlink(missing_ok=True)
                 total = 0
-            elif total and _load_snapshot_identity(identity_path) is None:
+            elif total and load_snapshot_identity(identity_path, _snapshot_identity) is None:
                 total = 0
 
             self._write_status(
@@ -538,7 +519,7 @@ class LocalAddressIndex:
             for attempt in range(1, max_attempts + 1):
                 resume_from = partial.stat().st_size if partial.is_file() else 0
                 headers = {"User-Agent": "SimpleOffice4Me/1.0 local-address-index"}
-                saved_identity = _load_snapshot_identity(identity_path) if resume_from else None
+                saved_identity = load_snapshot_identity(identity_path, _snapshot_identity) if resume_from else None
                 if saved_identity is None:
                     resume_from = 0
                 else:
@@ -571,7 +552,7 @@ class LocalAddressIndex:
                             identity_path.unlink(missing_ok=True)
                         with partial.open(mode) as output:
                             if not can_resume and response_identity is not None:
-                                _save_snapshot_identity(identity_path, response_identity)
+                                save_snapshot_identity(identity_path, response_identity)
                             while True:
                                 block = response.read(1024 * 1024)
                                 if not block:
