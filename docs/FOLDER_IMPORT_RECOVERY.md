@@ -20,6 +20,13 @@ repaired. A different file is not substituted or overwritten. A batch without
 a stable client import ID cannot automatically resume at the previous
 destination; inspect the saved documents before repeating it.
 
+If the incoming replay stream cannot report its position, be read or be
+rewound, the existing retryable incomplete-import response is used rather
+than an unhandled server error. The failed file is not acknowledged, and
+no provenance is written for it. Other files retain the normal batch
+semantics. Diagnostics contain the exception type only; a byte mismatch
+remains a conflict rather than an I/O failure.
+
 Each folder-import document now also retains its validated source-relative
 file path and original basename in `folder_import_origin`. The time of
 first indexing, where available and timezone-aware, is recorded as

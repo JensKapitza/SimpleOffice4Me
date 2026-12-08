@@ -185,12 +185,16 @@ def existing_matching_folder_import(
                 return None
     except (OSError, RuntimeError, ValueError, AttributeError):
         return None
-    incoming_position = content.tell()
     try:
-        content.seek(0)
-        incoming_digest, incoming_size = _fingerprint(content)
-    finally:
-        content.seek(incoming_position)
+        incoming_position = content.tell()
+        try:
+            content.seek(0)
+            incoming_digest, incoming_size = _fingerprint(content)
+        finally:
+            content.seek(incoming_position)
+    except (OSError, ValueError) as exc:
+        logger.warning("Folder import replay stream could not be verified (%s)", type(exc).__name__)
+        raise FolderImportProvenanceError("folder import replay stream not verified") from exc
     if (
         (incoming_digest, incoming_size) != (stored_digest, stored_size)
         or metadata.get("sha256") != stored_digest
