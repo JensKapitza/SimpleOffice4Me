@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, uuid5
 
 _RESERVED = re.compile(r"(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", re.I)
@@ -73,6 +74,19 @@ def decode_source_identity_manifest(value: object, expected_count: int) -> tuple
     ):
         return None, "Ordnerimport unvollständig: Herkunfts-IDs fehlen oder sind ungültig."
     return identities, None
+
+
+def parse_imported_at(value: object) -> datetime | None:
+    """Return a bounded, timezone-aware import timestamp representable in UTC."""
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.utcoffset() is not None:
+            return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        pass
+    return None
 
 
 def valid_source_modified_ms(value: object) -> bool:
