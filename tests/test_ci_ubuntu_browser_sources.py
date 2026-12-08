@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from tools.ci_ubuntu_browser_sources import canonical_archive
+from tools.ci_ubuntu_browser_sources import canonical_archive, canonical_mirror_list
 
 
 class UbuntuBrowserPackageSourcesTests(unittest.TestCase):
@@ -37,6 +37,21 @@ class UbuntuBrowserPackageSourcesTests(unittest.TestCase):
             "Extra: http://us-east-1.ec2.archive.ubuntu.com/ubuntu/\n"
         )
         self.assertEqual(source, canonical_archive(source))
+
+    def test_azure_archive_changes_in_only_allowed_uri_positions(self):
+        azure = "http://azure.archive.ubuntu.com/ubuntu"
+        canonical = "https://archive.ubuntu.com/ubuntu/"
+        untouched = (
+            "URIs: https://azure.archive.ubuntu.com.example.test/ubuntu/\n"
+            "URIs: https://azure.archive.ubuntu.com/ubuntu/other\n"
+            "URIs: https://security.ubuntu.com/ubuntu/\n"
+            "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
+        )
+        self.assertEqual(f"URIs: {canonical}\n{untouched}", canonical_archive(f"URIs: {azure}\n{untouched}"))
+        self.assertEqual(
+            f"# {azure}\n  {canonical}\tpriority:7\n{untouched}",
+            canonical_mirror_list(f"# {azure}\n  {azure}\tpriority:7\n{untouched}"),
+        )
 
     def test_cli_changes_a_continued_uri_without_modifying_input(self):
         source = "URIs: https://archive.ubuntu.com/ubuntu/\n http://eu-west-1.ec2.archive.ubuntu.com/ubuntu/\n"
