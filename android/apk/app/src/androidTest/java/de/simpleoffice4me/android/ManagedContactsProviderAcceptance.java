@@ -43,6 +43,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
 
     private static final String ROUNDTRIP_CONTACT = "SimpleOffice Acceptance Contact 721";
     private static final String ROUNDTRIP_INITIAL_BIRTHDAY = "--02-29";
+    private static final String ROUNDTRIP_EXPORTED_BIRTHDAY = "--08-09";
 
     private String contactRoundtripStage;
     private boolean sftpAcceptance;
@@ -478,9 +479,12 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     }
 
     private void verifyContactRoundtripFixture(Context context, String stage) {
-        require("seed".equals(stage) || "verify-initial".equals(stage),
+        require("seed".equals(stage) || "verify-exported".equals(stage),
                 "Unknown disposable contact fixture stage");
-        grantContacts(context);
+        if ("seed".equals(stage)) grantContacts(context);
+        else require(context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED,
+                "The ordinary flow must already hold its approved Android read access");
         var resolver = context.getContentResolver();
         try (Cursor rows = resolver.query(RawContacts.CONTENT_URI, new String[]{RawContacts._ID},
                 RawContacts.DELETED + "=0", null, null)) {
@@ -501,7 +505,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         require(page.rows().size() == 1 && page.skipped() == 0 && !page.more(),
                 "Disposable contact fixture is not the only readable row");
         var row = page.rows().get(0);
-        require(ROUNDTRIP_CONTACT.equals(row.name()) && ROUNDTRIP_INITIAL_BIRTHDAY.equals(row.birthday()),
+        String expectedBirthday = "seed".equals(stage) ? ROUNDTRIP_INITIAL_BIRTHDAY : ROUNDTRIP_EXPORTED_BIRTHDAY;
+        require(ROUNDTRIP_CONTACT.equals(row.name()) && expectedBirthday.equals(row.birthday()),
                 "Disposable contact fixture changed unexpectedly");
     }
 

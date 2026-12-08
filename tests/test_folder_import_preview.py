@@ -58,6 +58,44 @@ class FolderImportPreviewTests(PublicHttpTestCase):
         self.assertEqual("private, no-store", response.headers["Cache-Control"])
         self.assertEqual(before, self.stored_count())
 
+    def test_preview_read_failure_rejects_whole_batch_without_writes(self):
+        class ReadFailure(io.BytesIO):
+            def read(self, size=-1):
+                if self.tell():
+                    raise OSError("private diagnostic")
+                return super().read(min(size, 1))
+
+        class SeekFailure(io.BytesIO):
+            def __init__(self):
+                super().__init__()
+                self.seek_count = 0
+
+            def seek(self, *args):
+                self.seek_count += 1
+                if self.seek_count > 1:
+                    raise ValueError("private diagnostic")
+                return super().seek(*args)
+
+        before = self.stored_count()
+        for failure in (ReadFailure, SeekFailure):
+            with self.subTest(failure=failure.__name__):
+                # The multipart parser writes each upload and seeks to zero.
+                # Fail only during the later preview, after a valid first file.
+                with patch.object(app.request_class, "_get_file_stream",
+                                  side_effect=[io.BytesIO(), failure()]):
+                    response = self.client.post(
+                        "/documents/upload/preview",
+                        data=folder_batch(["root/ok.txt", "root/bad.txt"], [b"ok", b"broken"]),
+                        headers=self.headers,
+                    )
+                self.assertEqual(503, response.status_code)
+                payload = response.get_json()
+                self.assertFalse(payload["ok"])
+                self.assertNotIn("files", payload)
+                self.assertIn("Datei 2", payload["error"])
+                self.assertNotIn("private diagnostic", response.get_data(as_text=True))
+                self.assertEqual(before, self.stored_count())
+
     def test_preview_matches_upload_validation_error(self):
         data = folder_batch(["root/ok.txt", "/absolute/evil.txt"], [b"a", b"b"])
         preview = self.client.post("/documents/upload/preview", data=data, headers=self.headers)

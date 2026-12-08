@@ -187,8 +187,9 @@ def main():
             if args.contact_preview:
                 from tools.android_contact_preview_acceptance import verify_contact_import
 
-                verify_contact_import(page, NativeSourceDevice("adb", serial))
+                verify_contact_import(page, NativeSourceDevice("adb", serial), verify_write=True)
                 print("simpleoffice_contact_preview_import=pass", flush=True)
+                print("simpleoffice_contact_birthday_webview_write=pass", flush=True)
     finally:
         _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
 
