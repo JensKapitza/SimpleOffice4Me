@@ -492,6 +492,7 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
          "required_bytes": _PIPER_ENGINE_INSTALL_SPACE if not piper and optional_piper_runtime.install_supported() else 0,
          "version": optional_piper_runtime.installed_version(root),
          "license": optional_piper_runtime.LICENSE,
+         "wheel_python": optional_piper_runtime.wheel_python_version(),
          "wheels": [{"name": item.filename, "size": item.size, "sha256": item.digest,
                      "url": item.url} for item in optional_piper_runtime.manifest()],
          "detail": "app-managed" if piper_from_app else "host" if piper else
