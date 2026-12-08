@@ -51,6 +51,28 @@ def system_deny(node: Mapping[str, str]) -> bool:
             and node.get("resource-id") == f"{package}:id/permission_deny_button")
 
 
+def calendar_prompt_state(nodes: list[Mapping[str, str]]) -> str:
+    # Never include arbitrary UI text, bounds, resource IDs, or package names.
+    signals = {
+        "controller-visible": any(n.get("package") in PERMISSION_CONTROLLERS for n in nodes),
+        "controller-deny-resource": any(
+            n.get("resource-id") == f"{p}:id/permission_deny_button"
+            for n in nodes for p in PERMISSION_CONTROLLERS
+        ),
+        "controller-locked-deny-resource": any(
+            n.get("resource-id") == f"{p}:id/permission_deny_and_dont_ask_again_button"
+            for n in nodes for p in PERMISSION_CONTROLLERS
+        ),
+        "app-request-visible": any(app_control(n, "message", IMPORT_CONSENT) for n in nodes),
+        "app-denial-visible": any(app_control(n, "message", DENIAL) for n in nodes),
+        "app-permission-unavailable": any(app_control(n, "message", {
+            "The Android permission dialog is unavailable.",
+            "Der Android-Berechtigungsdialog ist nicht verfügbar.",
+        }) for n in nodes),
+    }
+    return ", ".join(f"{key}={int(value)}" for key, value in signals.items())
+
+
 def verify_dialogs(page, device: Device) -> None:
     if device.adb("shell", "getprop", "ro.hardware") not in {"ranchu", "goldfish"}:
         raise AssertionError("This acceptance runs on a disposable Android emulator only")
@@ -88,7 +110,16 @@ def verify_dialogs(page, device: Device) -> None:
     device.wait_node(lambda n: app_control(n, "alertTitle", {"Calendar", "Kalender"}), "calendar dialog title")
     wait_message(IMPORT_CONSENT, "in-app calendar consent")
     click_button("button1", "Request access", "Zugriff anfragen")
-    device.click(device.wait_node(system_deny, "Android calendar deny button"))
+    try:
+        deny = device.wait_node(system_deny, "Android calendar deny button")
+    except AssertionError as error:
+        # Keep the original assertion and add only closed-set state evidence.
+        try:
+            state = calendar_prompt_state(device.nodes())
+        except Exception:
+            state = "hierarchy-unavailable"
+        raise AssertionError(f"Android calendar deny button was not found ({state})") from error
+    device.click(deny)
     wait_message(DENIAL, "in-app calendar permission denied")
     dismiss_dialog({"Calendar", "Kalender"})
     assert_no_source_grants(device)

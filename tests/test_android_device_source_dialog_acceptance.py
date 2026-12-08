@@ -7,7 +7,7 @@ import subprocess
 import unittest
 
 from tools.android_device_source_dialog_acceptance import (
-    APP, DENIAL, IMPORT_CONSENT, PAGE, SOURCE_GRANTS, source_grants, system_deny, verify_dialogs,
+    APP, DENIAL, IMPORT_CONSENT, PAGE, SOURCE_GRANTS, calendar_prompt_state, source_grants, system_deny, verify_dialogs,
 )
 
 def grant_dump(granted=None):
@@ -32,6 +32,17 @@ class AndroidDialogHarnessTest(unittest.TestCase):
         self.assertTrue(system_deny(control("permission_deny_button", "Don't allow", permission)))
         self.assertFalse(system_deny(control("permission_allow_button", "Don't allow", permission)))
         self.assertFalse(system_deny(control("permission_deny_button", "Don't allow", "example.unrelated")))
+
+    def test_prompt_state_emits_only_fixed_boolean_signals(self):
+        permission = "com.google.android.permissioncontroller"
+        actual = calendar_prompt_state([
+            control("permission_deny_and_dont_ask_again_button", "Ignore this raw text", permission),
+            control("message", sorted(DENIAL)[0]),
+            control("private-resource-id", "private-contact-data", "private-package"),
+        ])
+        self.assertEqual(actual, "controller-visible=1, controller-deny-resource=0, "
+                         "controller-locked-deny-resource=1, app-request-visible=0, "
+                         "app-denial-visible=1, app-permission-unavailable=0")
 
     def test_physical_hardware_is_rejected_before_inspecting_permissions_or_webview(self):
         calls = []
