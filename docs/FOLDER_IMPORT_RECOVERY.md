@@ -180,8 +180,13 @@ geprüft werden: `POST /documents/upload/preview` validiert dieselben Manifeste
 wie der Import, hasht die Dateien im Stream und meldet je Datei Name, Pfad,
 Größe, Änderungszeit, SHA-256-Kürzel und Duplikatstatus (Hash bereits im
 gemeinsamen Bestand). Maximal 1000 Dateien je Vorschau; die Duplikatsuche ist
-auf 10.000 Dokumente begrenzt und meldet darüber hinaus „unbekannt“ statt zu
-raten. Optional lassen sich Tags (maximal 10, je 40 Zeichen) und ein Status
+auf 10.000 Indexeinträge begrenzt. Ein fehlender, inkonsistenter oder nicht
+lesbarer Index meldet wie ein überschrittenes Limit „unbekannt“. Die Vorschau
+öffnet den vorhandenen SQLite-Index ausschließlich lesend; Initialisierung,
+Reparatur und Wiederherstellung bleiben dem normalen Speicherbetrieb vorbehalten.
+Private Mail- und Chatdokumente zählen nicht zum gemeinsamen Duplikatabgleich.
+SQLite kann dabei betriebsübliche WAL-/Shared-Memory-Leseverwaltung ausführen;
+Dokumente, Herkunftsmetadaten und Audit werden durch den Abgleich nicht verändert. Optional lassen sich Tags (maximal 10, je 40 Zeichen) und ein Status
 für genau diesen Import mitgeben; gespeicherte Standardeinstellungen bleiben
 unverändert. Die Bestätigung nutzt den normalen Importablauf erneut — die
 Vorschau legt keine Zwischendaten auf dem Server ab.

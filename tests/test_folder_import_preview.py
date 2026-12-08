@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from werkzeug.datastructures import MultiDict
 
@@ -87,28 +89,33 @@ class FolderImportPreviewTests(PublicHttpTestCase):
         self.assertEqual(200, foreign.status_code)
         self.assertTrue(foreign.get_json()["files"][0]["duplicate"])
 
-    def test_duplicates_unknown_beyond_scan_cap(self):
-        from app.documents_routes_upload import _library_content_hashes as hashes_of
+    def test_preview_fresh_store_stays_uninitialized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "fresh"
+            with patch("app.documents_routes_upload._store", return_value=DocumentStore(root)):
+                response = self.client.post(
+                    "/documents/upload/preview",
+                    data=folder_batch(["root/a.txt"], [b"alpha"]), headers=self.headers)
+            self.assertEqual(200, response.status_code)
+            self.assertIsNone(response.get_json()["files"][0]["duplicate"])
+            self.assertTrue(response.get_json()["batch"]["duplicates_unknown"])
+            self.assertFalse(root.exists())
 
-        pages = [
-            [{"document_id": f"doc-{page}-{index}", "created_by": "owner",
-              "sha256": "ab" * 32} for index in range(1000)]
-            for page in range(3)
-        ]
-
-        class PagedStore:
-            def list_documents_after(self, cursor="", limit=1000):
-                # Faithful inclusive lower bound like the real listing.
-                flat = [row for page in pages for row in page]
-                rows = [row for row in flat if row["document_id"] >= cursor] if cursor else flat
-                return rows[:limit]
-
-        with patch("app.documents_routes_upload.PREVIEW_DUP_SCAN_CAP", 1500):
-            known, unknown = hashes_of(PagedStore())
-        self.assertTrue(unknown)
-        self.assertEqual({"ab" * 32}, known)
-        known, unknown = hashes_of(PagedStore())
-        self.assertFalse(unknown)
+    def test_preview_does_not_recover_pending_collection_deletion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = DocumentStore(Path(directory) / "existing")
+            store.initialize()
+            manifest = store.control / "webdav-collection-trash" / "pending" / "manifest.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('{"state":"pending"}', encoding="utf-8")
+            before = manifest.read_bytes()
+            with patch("app.documents_routes_upload._store", return_value=store):
+                response = self.client.post(
+                    "/documents/upload/preview",
+                    data=folder_batch(["root/a.txt"], [b"alpha"]), headers=self.headers)
+            self.assertEqual(200, response.status_code)
+            self.assertFalse(response.get_json()["files"][0]["duplicate"])
+            self.assertEqual(before, manifest.read_bytes())
 
     def test_import_applies_batch_overrides_without_changing_settings(self):
         data = folder_batch(["root/a.txt"], [b"alpha"],

@@ -67,25 +67,10 @@ def _parse_preview_overrides(form):
 
 
 def _library_content_hashes(document_store):
-    """Collect the shared library's hashes; unknown when it exceeds the cap."""
-    known, unknown, cursor, scanned = set(), False, "", 0
-    while True:
-        raw = document_store.list_documents_after(cursor, 1000)
-        complete = len(raw) < 1000
-        page = [row for row in raw if not cursor or row.get("document_id") != cursor]
-        for metadata in page:
-            digest = metadata.get("sha256", "")
-            if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
-                known.add(digest)
-        scanned += len(page)
-        if raw:
-            cursor = raw[-1].get("document_id", "")
-        if scanned >= PREVIEW_DUP_SCAN_CAP:
-            unknown = not complete
-            break
-        if complete or not cursor:
-            break
-    return known, unknown
+    """Read the bounded shared index without initializing or recovering it."""
+    from .folder_import_preview_index import preview_content_hashes
+
+    return preview_content_hashes(document_store, PREVIEW_DUP_SCAN_CAP)
 
 
 @bp.post("/upload/preview")
