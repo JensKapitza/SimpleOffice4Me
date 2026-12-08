@@ -17,6 +17,7 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 
 APP = "de.simpleoffice4me.android"
 LOCAL = "http://127.0.0.1:8765"
+ARCHIVE_STARTUP_SECONDS = 270
 BACKUP_NAME = "simpleoffice-sms-backup.json"
 TARGET = f"/sdcard/Download/{BACKUP_NAME}"
 DOCS_UI = {"com.google.android.documentsui", "com.android.documentsui"}
@@ -199,7 +200,7 @@ class Device:
         except (OSError, subprocess.SubprocessError):
             print("WebView provider: unavailable", flush=True)
 
-    def forwarded_socket(self, *, require_local_page=False):
+    def forwarded_socket(self, *, require_local_page=False, timeout=120):
         # Android restricts /proc/net/unix to privileged callers. Ask adb to
         # forward the exact known WebView socket instead and probe it over TCP.
         seen_process = False
@@ -253,7 +254,7 @@ class Device:
 
         try:
             label = "local debug WebView target through adb" if require_local_page else "debug WebView target through adb"
-            return wait_for(locate, label, 150 if require_local_page else 120)
+            return wait_for(locate, label, timeout)
         except AssertionError as error:
             details = "App process exists" if seen_process else "App process did not stay alive"
             print(details, flush=True)
@@ -371,16 +372,26 @@ def archive_page(device):
         raise AssertionError("Android did not start the SimpleOffice activity")
     print("Android launcher started; waiting for local WebView", flush=True)
     device.foreground("after launcher start")
-    port = device.forwarded_socket(require_local_page=True)
+    # Keep one budget across startup and CDP selection. The old two stages
+    # allowed 120 seconds to see a target and another 150 to see a local page.
+    # Since selection is now intentionally stricter before attaching, the
+    # first stage can use the remaining budget without weakening origin checks.
+    deadline = time.monotonic() + ARCHIVE_STARTUP_SECONDS
+    port = device.forwarded_socket(require_local_page=True, timeout=ARCHIVE_STARTUP_SECONDS)
     try:
         url = f"http://127.0.0.1:{port}"
         with sync_playwright() as playwright:
             # Android WebView does not implement browser-wide download context
             # management. The default Playwright override would fail to attach and
             # must never replace the actual Android DownloadListener/picker.
-            browser = playwright.chromium.connect_over_cdp(url, no_defaults=True, timeout=15000)
             try:
-                page = wait_for_archive_webview(browser)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AssertionError("Android archive startup deadline elapsed before CDP attachment")
+                browser = playwright.chromium.connect_over_cdp(
+                    url, no_defaults=True, timeout=max(1, min(15000, int(remaining * 1000))),
+                )
+                page = wait_for_archive_webview(browser, timeout=max(0.0, deadline - time.monotonic()))
             except (AssertionError, PlaywrightError):
                 device.diagnose_startup("cdp-local-page")
                 raise
