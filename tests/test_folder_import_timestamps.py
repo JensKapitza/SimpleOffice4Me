@@ -6,11 +6,11 @@ import hashlib
 import io
 import json
 import unittest
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 from app import folder_import_validation as validation
 from app.folder_import_recovery import existing_matching_folder_import, folder_import_origin
+from app.v2.contracts import OperationResult, StorageLocation, StoredObject
 
 
 class FolderImportTimestampTests(unittest.TestCase):
@@ -60,7 +60,11 @@ class FolderImportTimestampTests(unittest.TestCase):
 
         def copy_bytes(reference, target):
             target.write(content)
-            return SimpleNamespace(ok=True, value=SimpleNamespace(size=len(content)))
+            self.assertEqual("doc-id", reference.value)
+            return OperationResult.success(StoredObject(
+                object_id=reference, version=hashlib.sha256(content).hexdigest(),
+                size=len(content), location=StorageLocation(destination),
+            ))
 
         store.update_metadata.side_effect = persist
         storage.copy_verified_to.side_effect = copy_bytes
