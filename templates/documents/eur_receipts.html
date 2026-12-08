@@ -5,6 +5,10 @@
     {{ ('Reversed in EÜR' if g.language == 'en' else 'In der EÜR storniert') if booking.status == 'reversed' else ('Booked in EÜR' if g.language == 'en' else 'In der EÜR gebucht') }}
     · {{ booking.booking_date }}
   </a>
+  {% set start, end = period.date_range() %}
+  {% if booking.booking_date < start or booking.booking_date > end %}
+    <span class="text-secondary">({{ 'Booking date outside this period' if g.language == 'en' else 'Buchungsdatum außerhalb dieses Zeitraums' }})</span>
+  {% endif %}
 {%- endmacro %}
 {% block body %}
 <main id="main-content" class="container-xl py-4">

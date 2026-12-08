@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import unittest
+import zipfile
 from pathlib import Path
 
 from bs4 import BeautifulSoup
@@ -65,7 +66,7 @@ class EurLedgerVisibilityTests(PublicHttpTestCase):
     def test_already_collected_original_shows_link_once_and_reversal_is_visible(self):
         created = self.client.post(RECEIPTS, headers=self.csrf, data={
             "year": "2026", "direction": "expense", "receipt_date": "2026-12-28",
-            "payment_date": "2027-01-03", "party": "Synthetic seller", "receipt_number": "R-1",
+            "payment_date": "2026-12-29", "party": "Synthetic seller", "receipt_number": "R-1",
             "gross": "119", "category": "Supplies", "business_purpose": "Paper",
             "payment_method": "bank", "vat_rate": "19",
             "receipt_file": (io.BytesIO(b"fake-pdf"), "synthetic.pdf"),
@@ -78,6 +79,20 @@ class EurLedgerVisibilityTests(PublicHttpTestCase):
         self.assertEqual(1, response.get_data(as_text=True).count(link))
         self.assertNotIn(b"Synthetic double visibility", response.data)
         self.assertIn(b"Synthetic seller", response.data)
+        self.assertIn(b"Booking date outside this period", response.data)
+        december = self.client.get(f"{RECEIPTS}?year=2026&month=12&basis=payment").data
+        self.assertIn(b"Booking date outside this period", december)
+        self.assertIn(b"Synthetic seller", december)
+        january = self.client.get(f"{RECEIPTS}?year=2027&month=1&basis=payment").data
+        self.assertNotIn(b"Booking date outside this period", january)
+        self.assertIn(b"Synthetic double visibility", january)
+        self.assertNotIn(b"Synthetic seller", january)
+        for year, month, expected in ((2026, 12, [b"fake-pdf"]), (2027, 1, [])):
+            with self.subTest(export=(year, month)), self.client.get(
+                f"{RECEIPTS}/export.zip?year={year}&month={month}&basis=payment"
+            ) as export, zipfile.ZipFile(io.BytesIO(export.data)) as archive:
+                self.assertEqual(expected, [archive.read(name) for name in archive.namelist()
+                                            if name.startswith("Belege/")])
         self.ledger.reverse(booking["booking_id"], "Synthetic correction", "owner")
         result = self.client.get(f"{RECEIPTS}?year=2026&basis=receipt").data
         self.assertIn(b"Reversed in E", result)
