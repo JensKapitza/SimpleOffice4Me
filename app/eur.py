@@ -23,6 +23,7 @@ from .eur_period_exports import (
     write_receipt_original,
 )
 from .eur_store import EurReceiptStore, ReceiptOriginalError
+from .euer_store import EuerStore
 from .finance_store import FinanceStore
 from .safe_paths import safe_filename
 from .v2.storage_runtime import storage_for
@@ -81,6 +82,27 @@ def _period_selection(store: EurReceiptStore, period: ReceiptPeriod, *,
     return sorted(selected, key=lambda row: (first_booking[row["receipt_id"]], row["receipt_id"])), matches
 
 
+def _receipt_ledger_view(root: Path, period: ReceiptPeriod, rows: list[dict]) -> tuple[dict, list[dict]]:
+    """Read the EÜR ledger without treating bookings as uploaded originals."""
+    if period.basis == "booking":
+        return {}, []  # This filter refers only to confirmed bank allocations.
+    linked = {}
+    standalone = []
+    docs = {row["document_id"] for row in rows}
+    for row in rows:
+        if row.get("alternate_document"):
+            docs.add(row["alternate_document"]["document_id"])
+    start, end = period.date_range()
+    date_key = "document_date" if period.basis == "receipt" else "booking_date"
+    for booking in EuerStore(root).bookings(actor=_actor(), is_admin=_is_admin(), include_reversed=True):
+        document_id = booking.get("document_id")
+        if document_id in docs:
+            linked.setdefault(document_id, []).append(booking)
+        elif document_id and start <= booking.get(date_key, "") <= end:
+            standalone.append(booking)
+    return linked, standalone
+
+
 def _bank_match_summary(rows: list[dict], matches: dict[str, list[dict]], actor: str) -> dict[str, dict]:
     summary = {}
     for row in rows:
@@ -117,13 +139,14 @@ def receipts():
     matches: dict[str, list[dict]] = {}
     for match in selected_matches:
         matches.setdefault(match["source_id"], []).append(match)
+    linked_bookings, ledger_only = _receipt_ledger_view(root, period, rows)
     return _private(make_response(render_template(
         "documents/eur_receipts.html", rows=rows, summary=store.summary(rows), year=period.year,
         today=date.today().isoformat(), period=period, period_query=period.query(),
         bank_matches=matches, bank_match_summary=(
             {} if period.basis == "booking" else _bank_match_summary(rows, matches, _actor())
         ),
-        review_hints=suggest_receipt_reviews(rows),
+        review_hints=suggest_receipt_reviews(rows), linked_bookings=linked_bookings, ledger_only=ledger_only,
     )))
 
 
