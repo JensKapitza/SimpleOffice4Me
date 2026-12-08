@@ -46,6 +46,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     private static final String ROUNDTRIP_EXPORTED_BIRTHDAY = "--08-09";
 
     private String contactRoundtripStage;
+    private String calendarRoundtripStage;
+    private String calendarRoundtripDate;
     private boolean sftpAcceptance;
     private boolean verifyAudio;
     private boolean verifyProtectedAudio;
@@ -59,6 +61,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             return;
         }
         contactRoundtripStage = arguments.getString("contact_roundtrip_stage");
+        calendarRoundtripStage = arguments.getString("calendar_roundtrip_stage");
+        calendarRoundtripDate = arguments.getString("calendar_roundtrip_date");
         sftpAcceptance = "yes".equals(arguments.getString("sftp"));
         verifyAudio = "yes".equals(arguments.getString("audio_rtp"));
         verifyProtectedAudio = "yes".equals(arguments.getString("audio_protected"));
@@ -69,6 +73,13 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (calendarRoundtripStage != null) {
+                AndroidCalendarRoundtripFixture.run(getTargetContext(), getUiAutomation(),
+                        calendarRoundtripStage, calendarRoundtripDate);
+                result.putString("simpleoffice_calendar_roundtrip_fixture", "pass");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (contactRoundtripStage != null) {
                 verifyContactRoundtripFixture(getTargetContext(), contactRoundtripStage);
                 result.putString("simpleoffice_contacts_roundtrip_fixture", "pass");
@@ -112,6 +123,11 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             }
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
+            if (calendarRoundtripStage != null) {
+                result.putString("simpleoffice_calendar_roundtrip_diagnostic", calendarFixtureDiagnostic(failure));
+                finish(Activity.RESULT_CANCELED, result);
+                return;
+            }
             String stage = sftpAcceptance ? "SFTP" : result.containsKey("simpleoffice_photo_provider") ? "calendar"
                     : result.containsKey("simpleoffice_contacts_import_provider") ? "photo" : "contacts";
             if ((verifyAudio || verifyProtectedAudio) && result.containsKey("simpleoffice_calendar_import_protocol")) {
@@ -123,6 +139,18 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         } finally {
             AndroidManagedSyncAccount.clear();
         }
+    }
+
+    private static String calendarFixtureDiagnostic(Throwable failure) {
+        // Only code locations are exposed. A platform exception can contain calendar data.
+        for (StackTraceElement frame : failure.getStackTrace()) {
+            if (!frame.getClassName().equals(AndroidCalendarRoundtripFixture.class.getName())
+                    || "require".equals(frame.getMethodName())) continue;
+            if (frame.getMethodName().matches("[A-Za-z0-9_]+") && frame.getLineNumber() > 0) {
+                return failure.getClass().getSimpleName() + ":" + frame.getMethodName() + ":" + frame.getLineNumber();
+            }
+        }
+        return "CalendarFixtureFailure";
     }
 
     private static String describe(Throwable failure) {

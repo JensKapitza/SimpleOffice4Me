@@ -653,8 +653,13 @@ class AndroidImportReviewHttpTests(AndroidImportReviewHttpFixture):
         body = payload([first], office="own-phone")
         self.assertEqual(200, self.commit_calendar(body, self.review("calendar", body).json["review"]).status_code)
         item, = collections.events.events("owner", "own-phone")
-        collections.events.update(item["event_id"], "Office title", item["reason"], item["start"], item["end"], "",
-                                  "owner", "private", "", [], "own-phone", {"location": ""})
+        calendar_url = "/documents/calendar?month=2026-03"
+        saved = self.client.post(f"/documents/calendar/{item['event_id']}",
+                                 data={"title": "Office title", "reason": item["reason"], "start": item["start"],
+                                       "end": item["end"], "calendar_id": "own-phone", "location": ""},
+                                 headers=self._csrf_headers(self.client, calendar_url))
+        self.assertEqual((302, "/documents/calendar"), (saved.status_code, saved.location))
+        self.assertEqual("export", self._compare("calendar", body).json["rows"][0]["state"])
         current, = collections.events.events("owner", "own-phone")
         _, dav_before = report()
         before = collections.events.path.read_bytes()
