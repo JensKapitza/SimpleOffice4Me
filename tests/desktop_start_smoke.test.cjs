@@ -250,3 +250,26 @@ test('quit without a backend does not start a shutdown', () => {
   assert.equal(quitRequest(handler), false);
   assert.equal(marks, 1);
 });
+
+const {quitPackagedApp} = require('../desktop/ci/smoke-macos.cjs');
+
+test('macOS smoke requests normal quit, disconnects debugger, drains streams and checks backend', async () => {
+  const stages = [];
+  const inspector = {
+    evaluate: async expression => { assert.match(expression, /__miniSmokeElectron\.app\.quit\(\)/); stages.push('quit'); },
+    close: () => stages.push('disconnect')
+  };
+  const wait = async (probe, _timeout, label) => { stages.push(label); return probe(); };
+  await quitPackagedApp(inspector, () => ({code: 0, signal: null}), () => true,
+    'http://127.0.0.1:1234/', wait, async url => { assert.equal(url, 'http://127.0.0.1:1234/'); return true; });
+  assert.deepEqual(stages, ['quit', 'disconnect', 'normal Electron exit', 'Electron stdout/stderr drained', 'backend listener closed']);
+});
+
+test('macOS smoke rejects abnormal exit and a surviving backend listener', async () => {
+  const inspector = {evaluate: async () => true, close() {}};
+  const wait = async (probe, _timeout, label) => { const result = await probe(); if (!result) throw new Error(label); return result; };
+  await assert.rejects(quitPackagedApp(inspector, () => ({code: 1}), () => true,
+    'http://127.0.0.1:1234/', wait, () => assert.fail('must not pass abnormal exit')), /Unexpected Electron exit/);
+  await assert.rejects(quitPackagedApp(inspector, () => ({code: 0}), () => true,
+    'http://127.0.0.1:1234/', wait, async () => false), /backend listener closed/);
+});

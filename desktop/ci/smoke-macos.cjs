@@ -7,6 +7,7 @@ const path = require('node:path');
 const {spawn} = require('node:child_process');
 const {setTimeout: delay} = require('node:timers/promises');
 const {Inspector} = require('./inspector.cjs');
+const {listenerClosed} = require('./smoke-windows.cjs'); // Portable loopback TCP probe.
 
 async function waitFor(probe, timeout, label) {
   const end = Date.now() + timeout;
@@ -16,6 +17,15 @@ async function waitFor(probe, timeout, label) {
     await delay(200);
   }
   throw new Error(`Timed out: ${label}`);
+}
+
+async function quitPackagedApp(inspector, getExit, isClosed, backendUrl, wait, probe) {
+  await inspector.evaluate('setTimeout(() => __miniSmokeElectron.app.quit(), 100); true');
+  inspector.close();
+  const exit = await wait(getExit, 20000, 'normal Electron exit');
+  await wait(isClosed, 5000, 'Electron stdout/stderr drained');
+  assert.equal(exit.code, 0, `Unexpected Electron exit: ${JSON.stringify(exit)}`);
+  await wait(() => probe(backendUrl), 15000, 'backend listener closed');
 }
 
 async function main() {
@@ -31,17 +41,20 @@ async function main() {
   });
   let socket;
   let output = '';
-  let exited = false;
+  let exit = null;
+  let closed = false;
+  let backendUrl;
   let launchError;
   child.on('error', error => { launchError = error; });
-  child.on('exit', () => { exited = true; });
+  child.on('exit', (code, signal) => { exit = {code, signal}; });
+  child.on('close', () => { closed = true; });
   for (const stream of [child.stdout, child.stderr]) {
     stream.on('data', chunk => { output = (output + chunk.toString()).slice(-65536); });
   }
   try {
     const endpoint = await waitFor(() => {
       if (launchError) throw launchError;
-      assert.ok(!exited, 'Packaged Electron quit before its inspector was ready');
+      assert.ok(!exit, 'Packaged Electron quit before its inspector was ready');
       return output.match(/ws:\/\/127\.0\.0\.1:\d+\/[\w-]+/)?.[0];
     }, 20000, 'loopback inspector');
     socket = await Inspector.connect(endpoint);
@@ -74,7 +87,7 @@ async function main() {
     })()`, frame.callFrameId);
     await socket.send('Debugger.resume');
     await waitFor(async () => {
-      assert.ok(!exited, 'Packaged Electron quit during startup');
+      assert.ok(!exit, 'Packaged Electron quit during startup');
       const info = await socket.evaluate(`(() => {
         const {app, BrowserWindow} = __miniSmokeElectron;
         return {executable: process.execPath, windows: app.isReady()
@@ -88,18 +101,26 @@ async function main() {
       assert.equal(response.status, 200);
       assert.match(await response.text(), /SimpleOffice4Me/);
       assert.match(response.headers.get('content-type'), /charset=utf-8/i);
+      backendUrl = window.url;
       return true;
     }, 90000, 'native application window and bundled Python');
-    console.log('Intel macOS DMG smoke: packaged window and bundled backend served the application over loopback');
+    await quitPackagedApp(socket, () => exit, () => closed, backendUrl, waitFor, listenerClosed);
+    socket = null;
+    console.log('Intel macOS DMG smoke: packaged window and bundled backend served the application over loopback and shut down normally');
   } finally {
     socket?.close();
-    if (child.pid) {
+    // Forced cleanup is only a fallback after a failed smoke test, never the success path.
+    if (child.pid && !exit) {
       try { process.kill(-child.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
       await delay(500);
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      if (!exit) {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      }
     }
+    if (child.pid && !closed) await waitFor(() => closed, 5000, 'cleanup stdout/stderr drained');
     fs.rmSync(root, {recursive: true, force: true});
   }
 }
 
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+module.exports = {quitPackagedApp};
+if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
