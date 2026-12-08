@@ -356,7 +356,7 @@ def _run_tesseract(path: Path, *, timeout: float = 90) -> dict[str, Any]:
             "characters": 0,
             "confidence": None,
             "blocks": [],
-            "error": "OCR-Zeitlimit von 90 Sekunden überschritten",
+            "error": f"OCR-Zeitlimit von {timeout} Sekunden überschritten",
         }
     if result.returncode != 0:
         return {
@@ -379,15 +379,47 @@ def _run_tesseract(path: Path, *, timeout: float = 90) -> dict[str, Any]:
     }
 
 
-def analyze_ocr(path: Path, *, fallback_tesseract: bool = True) -> dict[str, Any]:
+def _combined_photo_ocr(*results: dict[str, Any]) -> dict[str, Any]:
+    """Keep useful primary block geometry and add independent recognizable lines."""
+    usable = [result for result in results if result.get("status") == "completed" and
+              str(result.get("text") or "").strip()]
+    if usable:
+        combined = dict(usable[0])
+        lines, seen = [], set()
+        for result in usable:
+            for raw in str(result.get("text", ""))[:MAX_OCR_TEXT].splitlines():
+                line = raw.strip()
+                key = " ".join(line.split()).casefold()
+                if key and key not in seen:
+                    seen.add(key)
+                    lines.append(line)
+        combined["text"] = "\n".join(lines)[:MAX_OCR_TEXT]
+        combined["characters"] = len(combined["text"])
+    else:
+        combined = dict(next((r for r in results if r.get("status") == "completed"), results[0]))
+    combined["engines"] = [
+        {"engine": name, "status": result.get("status", "failed"),
+         "characters": len(str(result.get("text") or "")[:MAX_OCR_TEXT]),
+         "confidence": result.get("confidence")}
+        for result, name in zip(results, ("rapidocr", "tesseract"))
+    ]
+    combined["source_texts"] = [str(result.get("text", ""))[:MAX_OCR_TEXT] for result in usable]
+    return combined
+
+
+def analyze_ocr(path: Path, *, fallback_tesseract: bool = True, tesseract_timeout: int = 90,
+                collect_all: bool = False) -> dict[str, Any]:
     """Run local ML OCR, optionally falling back to Tesseract."""
     ml_result = _run_rapidocr(path)
+    if collect_all and fallback_tesseract:
+        classic = _run_tesseract(path) if tesseract_timeout == 90 else _run_tesseract(path, timeout=tesseract_timeout)
+        return _combined_photo_ocr(ml_result, classic)
     if ml_result["status"] == "completed" and str(ml_result.get("text", "")).strip():
         return ml_result
     if not fallback_tesseract:
         return ml_result
 
-    fallback = _run_tesseract(path)
+    fallback = _run_tesseract(path) if tesseract_timeout == 90 else _run_tesseract(path, timeout=tesseract_timeout)
     if fallback["status"] == "completed" and str(fallback.get("text", "")).strip():
         fallback["fallback_from"] = "rapidocr"
         fallback["fallback_reason"] = (

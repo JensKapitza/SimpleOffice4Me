@@ -179,6 +179,7 @@ def lot_movement_review():
     data = request.form
     actor, event_id, at = _actor(), str(uuid4()), datetime.now(timezone.utc)
     operation = data.get("operation", "")
+    lot_id = ""
     try:
         lot_id = _identifier(data.get("lot"))
         source_name = _lot_choice(_objects().object(lot_id))["label"]
@@ -250,7 +251,7 @@ def lot_movement_review():
         else:
             raise ValueError("Unbekannter Vorgang.")
     except ValueError as exc:
-        return _screen(error=str(exc), status=400)
+        return _screen(lot_id=lot_id if operation == "split" else "", error=str(exc), status=400)
     token = _signer().dumps(payload) if preview["allowed"] else ""
     return _screen(lot_id=lot_id if operation != "receipt" else "", preview=preview, token=token)
 

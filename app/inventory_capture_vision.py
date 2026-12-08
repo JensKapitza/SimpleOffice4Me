@@ -52,15 +52,40 @@ def upscale_small_capture(png: bytes) -> bytes:
         return png
 
 
-def capture_ocr(png: bytes) -> dict[str, Any]:
-    """Run local OCR on optimized bytes; never raises, reports honestly."""
+def _recognize_capture(raw: bytes, optimized: bytes | None, directory: Path) -> dict[str, Any]:
+    from .inventory import _image_extension
     from .object_vision import analyze_ocr
 
     try:
+        suffix = _image_extension(raw)
+    except ValueError:
+        # Legacy explicit analysis also accepts PDF/page images rasterized by optimize_upload.
+        if optimized is None:
+            raise
+        path = directory / "prepared.png"
+        path.write_bytes(upscale_small_capture(optimized))
+        return analyze_ocr(path)
+    path = directory / f"original{suffix}"
+    path.write_bytes(raw)
+    result = analyze_ocr(path, collect_all=True)
+    # Keep the original result whenever it contains text. Preprocessing is
+    # only a fallback, not a way to replace a useful result or compare engines.
+    if not str(result.get("text") or "").strip() and result.get("status") in {"completed", "failed"}:
+        prepared = upscale_small_capture(optimized if optimized is not None else raw)
+        if prepared != raw and prepared.startswith(b"\x89PNG\r\n\x1a\n"):
+            path = directory / "prepared.png"
+            path.write_bytes(prepared)
+            retry = analyze_ocr(path)
+            if str(retry.get("text") or "").strip():
+                return retry
+    return result
+
+
+def capture_ocr(raw: bytes, *, optimized: bytes | None = None) -> dict[str, Any]:
+    """Use the original photo like the saved object, then sanitize local OCR."""
+    try:
         with tempfile.TemporaryDirectory(prefix="capture-ocr-") as directory:
-            path = Path(directory) / "capture.png"
-            path.write_bytes(upscale_small_capture(png))
-            result = analyze_ocr(path)
+            result = _recognize_capture(raw, optimized, Path(directory))
     except (OSError, ValueError) as exc:
         if has_app_context():
             current_app.logger.info(
@@ -99,6 +124,8 @@ def capture_ocr(png: bytes) -> dict[str, Any]:
         "characters": int(result.get("characters", 0) or 0),
         "confidence": result.get("confidence"),
         "blocks": blocks,
+        "engines": result.get("engines") or [],
+        "source_texts": result.get("source_texts") or [],
         "error": (
             "Lokale OCR-Auswertung fehlgeschlagen."
             if result.get("error") else ""

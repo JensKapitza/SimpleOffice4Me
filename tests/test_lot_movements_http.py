@@ -632,6 +632,28 @@ class LotMovementsHttpTests(PublicHttpTestCase):
         for query in ("BUCH-7", f"#{b['sequence_id']}"):
             search = self.client.get(self.endpoint, query_string={"q": query})
             self.assertIn("Los BUCH-7", search.get_data(as_text=True))
+        results = BeautifulSoup(self.client.get(self.endpoint, query_string={"q": "Bildung"}).data, "html.parser")
+        for action in ("Herkunft anzeigen", "Für Wareneingang auswählen", "Als Ziel A auswählen", "Als Ziel B auswählen"):
+            names = {link["aria-label"] for link in results.select(f'a[aria-label^="{action}:"]')}
+            self.assertEqual({f"{action}: Bildung · #{a['sequence_id']}",
+                              f"{action}: Bildung · #{b['sequence_id']} · Los BUCH-7"}, names)
+        self.assertEqual(before, library._read())
+
+    def test_invalid_split_keeps_selected_source_and_targets_without_booking(self):
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        source, a, b = [objects.create({"name": name, "type": "item"}, "owner")["object_id"]
+                        for name in ("Palette", "Ziel A", "Ziel B")]
+        library = LibraryStore(app.config["DOCUMENT_ROOT"])
+        self.assertEqual(303, self.confirm(self.review(
+            {"operation": "receipt", "lot": source, "ordered": "10", "delivered": "10"})).status_code)
+        before = library._read()
+        response = self.review({"operation": "split", "lot": source, "target_a": a,
+                                "target_b": b, "weight_a": "invalid", "weight_b": "2"})
+        self.assertEqual(400, response.status_code)
+        page = BeautifulSoup(response.data, "html.parser")
+        for selector, expected in (("#split-lot", source), ("#split-target-a", a), ("#split-target-b", b)):
+            self.assertEqual(expected, page.select_one(selector + " option[selected]")["value"])
+        self.assertIsNone(page.select_one('input[name="confirmation"]'))
         self.assertEqual(before, library._read())
 
     def test_inventory_search_prefills_late_objects_without_booking(self):

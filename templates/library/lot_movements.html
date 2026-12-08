@@ -46,10 +46,10 @@
                 {% set a = picks.get('target_a', {}).get('object_id') %}
                 {% set b = picks.get('target_b', {}).get('object_id') %}
                 {% set receipt = picks.get('receipt', {}).get('object_id') %}
-                <a class="btn btn-sm btn-outline-secondary" aria-label="Herkunft anzeigen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=item.object_id, q=query, receipt=receipt, target_a=a, target_b=b, _anchor='find-lot') }}">Herkunft anzeigen</a>
-                <a class="btn btn-sm btn-outline-secondary" aria-label="Für Wareneingang auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=item.object_id, target_a=a, target_b=b, _anchor='receipt-lot') }}">Für Wareneingang</a>
-                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel A auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=item.object_id, target_b=b, _anchor='split-target-a') }}">Als Ziel A</a>
-                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel B auswählen: {{ item.name }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=a, target_b=item.object_id, _anchor='split-target-b') }}">Als Ziel B</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Herkunft anzeigen: {{ item.label }}" href="{{ url_for('library.lot_movements', lot=item.object_id, q=query, receipt=receipt, target_a=a, target_b=b, _anchor='find-lot') }}">Herkunft anzeigen</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Für Wareneingang auswählen: {{ item.label }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=item.object_id, target_a=a, target_b=b, _anchor='receipt-lot') }}">Für Wareneingang</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel A auswählen: {{ item.label }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=item.object_id, target_b=b, _anchor='split-target-a') }}">Als Ziel A</a>
+                <a class="btn btn-sm btn-outline-secondary" aria-label="Als Ziel B auswählen: {{ item.label }}" href="{{ url_for('library.lot_movements', lot=lot_id, q=query, receipt=receipt, target_a=a, target_b=item.object_id, _anchor='split-target-b') }}">Als Ziel B</a>
               </div>
             </li>
           {% endfor %}
