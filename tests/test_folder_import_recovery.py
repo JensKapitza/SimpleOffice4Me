@@ -210,12 +210,36 @@ class FolderImportRecoveryTests(unittest.TestCase):
         self.store.update_metadata.assert_called_once()
 
     def test_unknown_import_time_is_not_invented(self):
-        for value in (None, "not-a-date", "2026-12-04T10:00:00"):
+        for value in (
+            None, "not-a-date", "2026-12-04T10:00:00",
+            "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00",
+            "2026-12-04T10:00:00." + "1" * 70 + "+00:00",
+        ):
             with self.subTest(value=value):
                 self.metadata["first_seen_at"] = value
                 self.metadata["attributes"] = {}
                 origin = self.replay()["attributes"]["folder_import_origin"]
                 self.assertNotIn("imported_at", origin)
+
+    def test_valid_import_clock_preserved_without_replacing_with_retry_time(self):
+        for value in ("0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z",
+                      "2026-12-04T11:00:00+01:00"):
+            with self.subTest(value=value):
+                self.setUp()
+                self.metadata["first_seen_at"] = value
+                first = self.replay()["attributes"]["folder_import_origin"]
+                self.assertEqual(value, first["imported_at"])
+                self.metadata["first_seen_at"] = "2026-12-05T00:00:00Z"
+                self.assertEqual(first, self.replay()["attributes"]["folder_import_origin"])
+                self.store.update_metadata.assert_called_once()
+
+    def test_invalid_legacy_import_clock_is_not_rewritten(self):
+        self.metadata["first_seen_at"] = "2026-12-05T00:00:00Z"
+        origin = {**self.expected, "imported_at": "0001-01-01T00:00:00+01:00",
+                  "future_metadata": "keep"}
+        self.metadata["attributes"]["folder_import_origin"] = copy.deepcopy(origin)
+        self.assertEqual(origin, self.replay()["attributes"]["folder_import_origin"])
+        self.store.update_metadata.assert_not_called()
 
 
 if __name__ == "__main__":

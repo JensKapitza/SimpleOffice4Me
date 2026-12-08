@@ -121,7 +121,7 @@
         <tr><th scope="row">{{ name }}</th><td data-transport="{{ transport }}" data-stage="link"></td><td data-transport="{{ transport }}" data-stage="ip"></td><td data-transport="{{ transport }}" data-stage="ipv4"></td><td data-transport="{{ transport }}" data-stage="ipv6"></td></tr>
       {% endfor %}</tbody>
     </table>
-    <p class="small mt-2" data-network-observation-time hidden>{{ 'Observation time:' if en else 'Beobachtungszeit:' }} <time></time></p>
+    <p class="small mt-2" data-network-observation-time hidden>{{ 'Observation time:' if en else 'Beobachtungszeit:' }} <span data-network-observation-value></span></p>
     <div class="table-responsive">
       <table class="table table-sm mt-2" data-network-interfaces hidden>
         <caption>{{ 'Wi-Fi interfaces (local snapshot)' if en else 'WLAN-Schnittstellen (lokale Momentaufnahme)' }}</caption>

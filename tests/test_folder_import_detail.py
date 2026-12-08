@@ -21,7 +21,14 @@ class FolderImportDetailTests(unittest.TestCase):
             "imported_at": datetime(2026, 12, 6, 20, tzinfo=UTC),
         }, projected)
         self.assertIsNone(self.projection(source_modified_ms=True, imported_at="2026-12-06")["modified_at"])
-        self.assertIsNone(self.projection(imported_at="0001-01-01T00:00:00+01:00")["imported_at"])
+        for value in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00",
+                      "2026-12-04T10:00:00." + "1" * 70 + "+00:00"):
+            with self.subTest(value=value):
+                self.assertIsNone(self.projection(imported_at=value)["imported_at"])
+        self.assertEqual(datetime.min.replace(tzinfo=UTC),
+                         self.projection(imported_at="0001-01-01T00:00:00Z")["imported_at"])
+        self.assertEqual(datetime.max.replace(tzinfo=UTC),
+                         self.projection(imported_at="9999-12-31T23:59:59.999999Z")["imported_at"])
 
     def test_malformed_absolute_and_traversal_paths_are_not_projected(self):
         for path in ("/tmp/sample.txt", "C:/sample.txt", "../sample.txt", "bad//sample.txt", "mismatch.txt"):
