@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+{% block title %}Buch-Exemplar prüfen{% endblock %}
+{% block body %}
+<main class="container py-4">
+  <h1>Welches Exemplar meinst du?</h1>
+  <p>ISBN <strong>{{ isbn }}</strong>. {{ message }}</p>
+  <p>Gewähltes Ziel: <strong>{{ target }}</strong></p>
+  <div class="table-responsive"><table class="table">
+    <caption>Vorhandene Exemplare und ihre aktuellen Lagerorte</caption>
+    <thead><tr><th scope="col">Exemplar</th><th scope="col">Lagerort</th><th scope="col">Kennung</th></tr></thead>
+    <tbody>
+      {% for copy in copies %}
+      <tr>
+        <td><a href="{{ copy.url }}">#{{ copy.reference }} {{ copy.title }}</a></td>
+        <td>{{ copy.location or 'Nicht zugeordnet' }}</td>
+        <td><code>{{ copy.copy_id }}</code></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  <p><a href="{{ library_scan_url }}">Mit der Exemplar-Nummer zur Bibliothek</a></p>
+  <p><a href="{{ capture_url }}">Zurück zur Erfassung</a></p>
+</main>
+{% endblock %}
