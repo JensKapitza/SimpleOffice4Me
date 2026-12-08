@@ -457,17 +457,28 @@ final class ManagedCalendarProviderAcceptance {
         }
     }
 
-    private static long readLocalCalendarFixtureId(ContentResolver resolver) {
+    private record LocalCalendarProbe(long id, boolean visible, boolean syncEnabled) {
+        boolean usable() {
+            return id > 0 && visible && syncEnabled;
+        }
+
+        String state() {
+            // Fixed flags only; don't expose provider rows or identifiers.
+            return "row-present=" + (id > 0) + ", visible=" + visible + ", sync-enabled=" + syncEnabled;
+        }
+    }
+
+    private static LocalCalendarProbe readLocalCalendarFixture(ContentResolver resolver) {
         try (Cursor rows = resolver.query(Calendars.CONTENT_URI,
                 new String[]{Calendars._ID, Calendars.VISIBLE, Calendars.SYNC_EVENTS},
                 Calendars.ACCOUNT_NAME + "=? AND " + Calendars.ACCOUNT_TYPE + "=? AND " + Calendars.NAME + "=?",
                 new String[]{LOCAL_NAME, CalendarContract.ACCOUNT_TYPE_LOCAL, LOCAL_NAME}, null)) {
             require(rows != null, "Independent LOCAL fixture query failed");
-            if (!rows.moveToFirst()) return 0;
-            long id = rows.getLong(0);
-            boolean usable = rows.getInt(1) == 1 && rows.getInt(2) == 1;
-            require(id > 0 && !rows.moveToNext(), "Invalid or duplicate independent LOCAL calendar");
-            return usable ? id : 0;
+            if (!rows.moveToFirst()) return new LocalCalendarProbe(0, false, false);
+            LocalCalendarProbe probe = new LocalCalendarProbe(rows.getLong(0),
+                    rows.getInt(1) == 1, rows.getInt(2) == 1);
+            require(probe.id() > 0 && !rows.moveToNext(), "Invalid or duplicate independent LOCAL calendar");
+            return probe;
         }
     }
 
@@ -475,15 +486,21 @@ final class ManagedCalendarProviderAcceptance {
         // The returned URI can report zero; use the actual unique provider row,
         // never a guessed ID, missing-row fallback, or a repeated insert.
         long deadline = SystemClock.elapsedRealtime() + FIXTURE_VISIBLE_TIMEOUT_MS;
+        boolean everPresent = false;
+        LocalCalendarProbe probe;
         do {
-            long id = readLocalCalendarFixtureId(resolver);
-            if (id > 0) {
-                require(returnedId == 0 || returnedId == id, "LOCAL calendar insert did not match persisted identity");
-                return id;
+            probe = readLocalCalendarFixture(resolver);
+            everPresent |= probe.id() > 0;
+            if (probe.usable()) {
+                require(returnedId == 0 || returnedId == probe.id(),
+                        "LOCAL calendar insert did not match persisted identity");
+                return probe.id();
             }
             SystemClock.sleep(200);
         } while (SystemClock.elapsedRealtime() < deadline);
-        throw new AssertionError("Calendar: Independent LOCAL calendar was not persisted and visible before sync");
+        throw new AssertionError("Calendar: Independent LOCAL calendar was not persisted and visible before sync"
+                + " | insert-returned-id=" + (returnedId > 0) + ", ever-present=" + everPresent + ", "
+                + probe.state());
     }
 
     private static void verifyLocalFixture(ContentResolver resolver, LocalFixture fixture, String phase) {
