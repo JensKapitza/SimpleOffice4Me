@@ -38,7 +38,7 @@ class MotionTargetSelectionTest(unittest.TestCase):
         stale.evaluate.assert_not_called()
         outside.evaluate.assert_not_called()
 
-    def test_sms_archive_page_uses_foreground_wait_instead_of_context_index(self):
+    def test_sms_archive_page_requires_an_observed_local_webview_before_navigation(self):
         import contextlib
         from unittest.mock import Mock, patch
         from tools.android_sms_download_acceptance import LOCAL, archive_page
@@ -50,13 +50,14 @@ class MotionTargetSelectionTest(unittest.TestCase):
         runtime = Mock()
         runtime.chromium.connect_over_cdp.return_value = browser
         with patch("tools.android_sms_download_acceptance.sync_playwright", return_value=contextlib.nullcontext(runtime)), \
-                patch("tools.android_motion_acceptance.foreground_page") as foreground:
+                patch("tools.android_sms_download_acceptance.wait_for_archive_webview") as wait_for_view:
             with archive_page(device) as page:
-                self.assertIs(foreground.return_value, page)
-            foreground.assert_called_once_with(browser, seconds=60)
+                self.assertIs(wait_for_view.return_value, page)
+            device.forwarded_socket.assert_called_once_with(require_local_page=True)
+            wait_for_view.assert_called_once_with(browser)
             runtime.chromium.connect_over_cdp.assert_called_once_with("http://127.0.0.1:45678", no_defaults=True,
                                                                       timeout=15000)
-            page.wait_for_url.assert_called_once_with(f"{LOCAL}/**", timeout=150000)
+            page.wait_for_url.assert_called_once_with(f"{LOCAL}/**", timeout=20000)
             page.goto.assert_called_once_with(f"{LOCAL}/communication/sms", wait_until="domcontentloaded")
         device.adb.assert_called_with("forward", "--remove", "tcp:45678")
 

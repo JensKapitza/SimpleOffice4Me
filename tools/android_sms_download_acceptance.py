@@ -199,7 +199,7 @@ class Device:
         except (OSError, subprocess.SubprocessError):
             print("WebView provider: unavailable", flush=True)
 
-    def forwarded_socket(self):
+    def forwarded_socket(self, *, require_local_page=False):
         # Android restricts /proc/net/unix to privileged callers. Ask adb to
         # forward the exact known WebView socket instead and probe it over TCP.
         seen_process = False
@@ -222,8 +222,25 @@ class Device:
                     probe = f"HTTP-{response.status}"
                     if response.status == 200:
                         targets = json.loads(response.read(65536))
-                        ready = any(item.get("type") == "page" for item in targets)
-                        probe = "valid-page" if ready else "no-WebView-target"
+                        if not isinstance(targets, list):
+                            probe = "invalid-targets"
+                            return None
+                        pages = [item for item in targets
+                                 if isinstance(item, dict) and item.get("type") == "page"]
+                        if require_local_page:
+                            # Bootstrap and Navigation can briefly expose different
+                            # targets. Don't let a blank or unrelated target decide
+                            # which app process to attach Playwright to.
+                            local_pages = sum(isinstance(item.get("url"), str)
+                                              and item["url"].startswith(f"{LOCAL}/") for item in pages)
+                            if local_pages > 1:
+                                probe = "multiple-local-pages"
+                                raise AssertionError("Multiple Android WebViews on the bundled app origin")
+                            ready = local_pages == 1
+                            probe = "valid-local-page" if ready else "nonlocal-page" if pages else "no-WebView-target"
+                        else:
+                            ready = bool(pages)
+                            probe = "valid-page" if ready else "no-WebView-target"
                 finally:
                     connection.close()
                 return port if ready else None
@@ -235,7 +252,8 @@ class Device:
                     self.adb("forward", "--remove", f"tcp:{port}")
 
         try:
-            return wait_for(locate, "debug WebView target through adb", 120)
+            label = "local debug WebView target through adb" if require_local_page else "debug WebView target through adb"
+            return wait_for(locate, label, 150 if require_local_page else 120)
         except AssertionError as error:
             details = "App process exists" if seen_process else "App process did not stay alive"
             print(details, flush=True)
@@ -353,7 +371,7 @@ def archive_page(device):
         raise AssertionError("Android did not start the SimpleOffice activity")
     print("Android launcher started; waiting for local WebView", flush=True)
     device.foreground("after launcher start")
-    port = device.forwarded_socket()
+    port = device.forwarded_socket(require_local_page=True)
     try:
         url = f"http://127.0.0.1:{port}"
         with sync_playwright() as playwright:
