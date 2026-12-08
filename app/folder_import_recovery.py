@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import PurePosixPath
 from tempfile import SpooledTemporaryFile
 from typing import BinaryIO
@@ -38,6 +39,11 @@ def _verified_origin(origin, expected: dict) -> bool:
         isinstance(origin, dict) and _compatible_origin(origin, expected)
         and all(origin.get(key) == value for key, value in expected.items())
     )
+
+
+def _origin_snapshot(origin: dict) -> str:
+    """Compare persisted JSON values without bool/int or null/absent coercion."""
+    return json.dumps(origin, sort_keys=True, allow_nan=False, separators=(",", ":"))
 
 
 def _import_time(metadata: dict, origin: dict | None) -> str | None:
@@ -83,15 +89,26 @@ def persist_folder_import_origin(store, metadata: dict, expected: dict | None, a
         return metadata
     merged_origin = {**(origin or {}), **expected}
     try:
+        # Capture the requested values before handing the nested object to the writer.
+        required_keys = tuple(merged_origin)
+        snapshot = _origin_snapshot(merged_origin)
         store.update_metadata(
             metadata["document_id"],
             attributes={"folder_import_origin": merged_origin},
             author=actor,
         )
         confirmed = store.get_document(metadata["document_id"])
-        if not _same_document_content(metadata, confirmed) or not _verified_origin(_origin(confirmed), merged_origin):
+        if not _same_document_content(metadata, confirmed):
+            raise ValueError("unconfirmed folder import document")
+        observed = _origin(confirmed)
+        if (
+            not isinstance(observed, dict)
+            or not _compatible_origin(observed, expected)
+            or any(key not in observed for key in required_keys)
+            or _origin_snapshot({key: observed[key] for key in required_keys}) != snapshot
+        ):
             raise ValueError("unconfirmed folder import provenance")
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
         logger.warning(
             "Folder import provenance could not be confirmed for document %s (%s)",
             metadata.get("document_id", "unknown"), type(exc).__name__,

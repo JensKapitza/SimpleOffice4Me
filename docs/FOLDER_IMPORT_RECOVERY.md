@@ -157,7 +157,9 @@ like an omitted value, and may be backfilled by a valid reported time
 omits the time; a different known value remains a conflict. When missing
 origin fields are backfilled, the readback must confirm the complete merged
 origin, including a known omitted modification time and additional legacy
-fields. Lost or changed values cause an incomplete, retryable import rather
+fields. A missing field is not an explicit JSON null; booleans, integers,
+and floating-point values must retain their JSON type, even inside legacy
+objects. Lost or changed values cause an incomplete, retryable import rather
 than an acknowledgement. This detects a mismatching readback; it does not
 make concurrent metadata updates atomic. No existing source bytes are modified.
 
