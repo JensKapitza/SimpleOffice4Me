@@ -67,7 +67,6 @@ class MotionTargetSelectionTest(unittest.TestCase):
     def test_sms_archive_does_not_connect_after_the_shared_deadline(self):
         import contextlib
         from unittest.mock import Mock, patch
-        import contextlib
         from tools.android_sms_download_acceptance import archive_page
 
         device = Mock()
