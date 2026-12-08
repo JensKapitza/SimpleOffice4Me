@@ -701,17 +701,20 @@ jobs:
           if [[ -n "$changed" || -n "$audio_rtp" || -n "$audio_protected" || -n "$saf" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
 
       - name: Prepare disposable secure audio test identities
-        if: steps.contacts-acceptance.outputs.audio-protected == 'true'
+        id: prepare-protected-audio-identities
+        # The independent provider gate still runs after an unrelated emulator
+        # failure, so its synthetic assets must be prepared under the same rule.
+        if: ${{ !cancelled() && steps.contacts-acceptance.outcome == 'success' && steps.contacts-acceptance.outputs.audio-protected == 'true' }}
         run: python3 tools/create_android_broadcast_test_identity.py android/apk/app/src/androidTest/assets/broadcast-acceptance
 
       - name: Verify native protected audio policy unit tests
-        if: steps.contacts-acceptance.outputs.audio-protected == 'true'
+        if: ${{ !cancelled() && steps.contacts-acceptance.outcome == 'success' && steps.contacts-acceptance.outputs.audio-protected == 'true' }}
         working-directory: android/apk
         run: gradle --no-daemon testDebugUnitTest --tests 'de.simpleoffice4me.android.AndroidBroadcast*Test'
 
       - name: Build isolated contacts instrumentation APK
         id: build-contacts-test
-        if: ${{ !cancelled() && steps.contacts-acceptance.outcome == 'success' && steps.contacts-acceptance.outputs.needed == 'true' }}
+        if: ${{ !cancelled() && steps.contacts-acceptance.outcome == 'success' && steps.contacts-acceptance.outputs.needed == 'true' && (steps.contacts-acceptance.outputs.audio-protected != 'true' || steps.prepare-protected-audio-identities.outcome == 'success') }}
         working-directory: android/apk
         run: gradle --no-daemon assembleDebugAndroidTest
 

@@ -11,12 +11,26 @@ import time
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
 
 from tools.android_emulator_smoke import _adb
+from tools.android_sms_download_acceptance import Device
 
 APP = "de.simpleoffice4me.android"
 ORIGIN = "http://127.0.0.1:8765"
 LOOKUP = "/inventory/nfc-find"
 FIXTURE = "04AA12FF"
 READER_FALLBACK = re.compile(r"No direct NFC reader|Kein NFC-Direktleser|Enable NFC in Android|NFC in den Android-Einstellungen")
+
+
+class NativeSourceDevice(Device):
+    def nodes(self):
+        try:
+            return super().nodes()
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 137 or error.cmd[-4:-1] != ["shell", "uiautomator", "dump"]:
+                raise
+            # A killed dump is no observation. Read the hierarchy once more;
+            # never replay a tap or turn a second failure into a pass.
+            time.sleep(0.35)
+            return super().nodes()
 
 
 def webview_port(serial):
@@ -167,15 +181,13 @@ def main():
                 print("simpleoffice_android_native_capture_intents=pass", flush=True)
             if args.device_source_dialogs:
                 from tools.android_device_source_dialog_acceptance import verify_dialogs
-                from tools.android_sms_download_acceptance import Device
 
-                verify_dialogs(page, Device("adb", serial))
+                verify_dialogs(page, NativeSourceDevice("adb", serial))
                 print("simpleoffice_device_source_consent_dialogs=pass", flush=True)
             if args.contact_preview:
                 from tools.android_contact_preview_acceptance import verify_contact_import
-                from tools.android_sms_download_acceptance import Device
 
-                verify_contact_import(page, Device("adb", serial))
+                verify_contact_import(page, NativeSourceDevice("adb", serial))
                 print("simpleoffice_contact_preview_import=pass", flush=True)
     finally:
         _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
