@@ -33,24 +33,39 @@ class AndroidDialogHarnessTest(unittest.TestCase):
         self.assertFalse(system_deny(control("permission_allow_button", "Don't allow", permission)))
         self.assertFalse(system_deny(control("permission_deny_button", "Don't allow", "example.unrelated")))
 
+    def test_physical_hardware_is_rejected_before_inspecting_permissions_or_webview(self):
+        calls = []
+
+        def adb(*args):
+            calls.append(args)
+            return "retail-hardware"
+
+        with self.assertRaisesRegex(AssertionError, "disposable Android emulator"):
+            verify_dialogs(None, SimpleNamespace(adb=adb))
+        self.assertEqual(calls, [("shell", "getprop", "ro.hardware")])
+
     def test_synthetic_sequence_uses_separate_dialogs_and_never_grants(self):
         c = sorted(IMPORT_CONSENT)[0]
         d = sorted(DENIAL)[0]
         expected = [
-            control("alertTitle", "Kontakte"), control("message", c), control("button2", "Schließen"),
-            control("alertTitle", "Kalender"), control("message", c), control("button1", "Zugriff anfragen"),
+            control("alertTitle", "Kontakte"), control("message", c),
+            control("alertTitle", "Kalender"), control("message", c), control("button1", "ZUGRIFF ANFRAGEN"),
             control("permission_deny_button", "Don't allow", "com.android.permissioncontroller"),
-            control("message", d), control("button2", "Schließen"),
-            control("message", c), control("button2", "Schließen"),
+            control("message", d),
+            control("message", c),
         ]
         clicked = []
         taps = []
+        backs = []
         snapshots = []
         owner = self
         class SyntheticDevice:
             def adb(self, *args):
                 if args == ("shell", "getprop", "ro.hardware"):
                     return "ranchu"
+                if args == ("shell", "input", "keyevent", "KEYCODE_BACK"):
+                    backs.append(tuple(clicked))
+                    return ""
                 owner.assertEqual(args, ("shell", "dumpsys", "package", APP))
                 snapshots.append(tuple(clicked))
                 return grant_dump()
@@ -58,6 +73,8 @@ class AndroidDialogHarnessTest(unittest.TestCase):
                 node = expected.pop(0)
                 owner.assertTrue(predicate(node), label)
                 return node
+            def nodes(self):
+                return []  # Following the synthetic Back, no native dialog remains.
             def click(self, node):
                 taps.append(node["resource-id"])
         class SyntheticPage:
@@ -75,7 +92,8 @@ class AndroidDialogHarnessTest(unittest.TestCase):
             '[data-device-source="contacts-import"]',
         ])
         self.assertEqual(taps.count("android:id/button1"), 1)
-        self.assertEqual(taps.count("android:id/button2"), 3)
+        self.assertEqual(len(backs), 3)
+        self.assertNotIn("android:id/button2", taps)
 
     @unittest.skipUnless(shutil.which("git") and shutil.which("bash"), "needs git and bash")
     def test_existing_avd_runs_dialogs_only_for_relevant_changes(self):

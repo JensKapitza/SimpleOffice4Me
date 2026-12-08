@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Mapping
 
-from tools.android_sms_download_acceptance import APP, LOCAL, Device
+from typing import TYPE_CHECKING
 
-PAGE = f"{LOCAL}/android/device-sources/"
+if TYPE_CHECKING:
+    from tools.android_sms_download_acceptance import Device
+
+APP = "de.simpleoffice4me.android"
+PAGE = "http://127.0.0.1:8765/android/device-sources/"
 PERMISSION_CONTROLLERS = {"com.android.permissioncontroller", "com.google.android.permissioncontroller"}
 SOURCE_GRANTS = {"READ_CONTACTS", "WRITE_CONTACTS", "READ_CALENDAR", "WRITE_CALENDAR"}
 IMPORT_CONSENT = {
@@ -36,7 +41,8 @@ def assert_no_source_grants(device: Device) -> None:
 
 def app_control(node: Mapping[str, str], resource: str, phrases: set[str]) -> bool:
     return (node.get("package") == APP and node.get("resource-id") == f"android:id/{resource}"
-            and node.get("enabled") == "true" and node.get("text") in phrases)
+            and node.get("enabled") == "true"
+            and (node.get("text") or "").strip().casefold() in {phrase.casefold() for phrase in phrases})
 
 
 def system_deny(node: Mapping[str, str]) -> bool:
@@ -56,6 +62,17 @@ def verify_dialogs(page, device: Device) -> None:
     def click_button(resource: str, *phrases: str) -> None:
         device.click(device.wait_node(lambda n: app_control(n, resource, set(phrases)), resource))
 
+    def dismiss_dialog(titles: set[str]) -> None:
+        # Back is a native user action and does not depend on the theme's
+        # rendering or text casing for the negative button.
+        device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if not any(app_control(n, "alertTitle", titles) for n in device.nodes()):
+                return
+            time.sleep(0.25)
+        raise AssertionError("Android permission explanation remained open after Back")
+
     def wait_message(phrases: set[str], label: str) -> None:
         device.wait_node(lambda n: app_control(n, "message", phrases), label)
 
@@ -64,7 +81,7 @@ def verify_dialogs(page, device: Device) -> None:
     contacts.click()
     device.wait_node(lambda n: app_control(n, "alertTitle", {"Contacts", "Kontakte"}), "contacts dialog title")
     wait_message(IMPORT_CONSENT, "in-app contacts consent")
-    click_button("button2", "Close", "Schließen")
+    dismiss_dialog({"Contacts", "Kontakte"})
     assert_no_source_grants(device)
 
     calendar.click()
@@ -73,11 +90,11 @@ def verify_dialogs(page, device: Device) -> None:
     click_button("button1", "Request access", "Zugriff anfragen")
     device.click(device.wait_node(system_deny, "Android calendar deny button"))
     wait_message(DENIAL, "in-app calendar permission denied")
-    click_button("button2", "Close", "Schließen")
+    dismiss_dialog({"Calendar", "Kalender"})
     assert_no_source_grants(device)
 
     # Nothing crosses to the other source after denial.
     contacts.click()
     wait_message(IMPORT_CONSENT, "contacts still offered separately after calendar denial")
-    click_button("button2", "Close", "Schließen")
+    dismiss_dialog({"Contacts", "Kontakte"})
     assert_no_source_grants(device)
