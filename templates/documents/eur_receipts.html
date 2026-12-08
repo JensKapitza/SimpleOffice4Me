@@ -1,5 +1,15 @@
 {% extends "layout.html" %}
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% macro booking_link(booking) -%}
+  <a href="{{ url_for('contact_audit.euer.overview', year=booking.booking_date[:4], _anchor='euer-booking-' ~ booking.booking_id) }}">
+    {{ ('Reversed in EÜR' if g.language == 'en' else 'In der EÜR storniert') if booking.status == 'reversed' else ('Booked in EÜR' if g.language == 'en' else 'In der EÜR gebucht') }}
+    · {{ booking.booking_date }}
+  </a>
+  {% set start, end = period.date_range() %}
+  {% if booking.booking_date < start or booking.booking_date > end %}
+    <span class="text-secondary">({{ 'Booking date outside this period' if g.language == 'en' else 'Buchungsdatum außerhalb dieses Zeitraums' }})</span>
+  {% endif %}
+{%- endmacro %}
 {% block body %}
 <main id="main-content" class="container-xl py-4">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
@@ -61,6 +71,9 @@
     <div class="col-6 col-lg"><div class="card card-body h-100"><span class="small text-secondary">{{ 'Incomplete' if g.language == 'en' else 'Unvollständig' }}</span><strong class="fs-4 {% if summary.incomplete %}text-warning{% endif %}">{{ summary.incomplete }}</strong></div></div>
   </div>
   {% endif %}
+  {% if ledger_only %}
+  <p class="mb-3"><a href="#receipt-ledger-heading">{{ ledger_only|length }} {{ 'bookings from the EÜR ledger' if g.language == 'en' else 'Buchungen aus der EÜR-Auswertung' }}</a></p>
+  {% endif %}
   {% if review_hints %}
   <div class="alert alert-info" role="status" aria-live="polite">
     <strong>{{ 'Review needed' if g.language == 'en' else 'Prüfbedarf' }} ({{ 'proposal only, nothing changed' if g.language == 'en' else 'nur Vorschlag, nichts geändert' }}):</strong>
@@ -101,6 +114,10 @@
       <td>{{ row.receipt_date }}<div class="small text-secondary">{{ 'paid' if g.language == 'en' else 'bezahlt' }} {{ row.payment_date or '—' }}</div></td>
       <td><span class="badge {{ 'text-bg-success' if row.direction == 'income' else 'text-bg-danger' }}">{{ ('Income' if row.direction == 'income' else 'Expense') if g.language == 'en' else ('Einnahme' if row.direction == 'income' else 'Ausgabe') }}</span></td>
       <td><strong>{{ row.party or ('missing info' if g.language == 'en' else 'Angabe fehlt') }}</strong><div class="small text-secondary">{{ row.receipt_number or ('no receipt number' if g.language == 'en' else 'ohne Belegnummer') }} · <a href="{{ url_for('eur.receipt_document', receipt_id=row.receipt_id) }}">{{ row.document_name }}</a></div>
+        {% if period.basis != 'booking' %}
+          {% set receipt_bookings = linked_bookings.get(row.document_id, []) + (linked_bookings.get(row.alternate_document.document_id, []) if row.alternate_document else []) %}
+          {% for booking in receipt_bookings %}<div class="small">{{ booking_link(booking) }}</div>{% endfor %}
+        {% endif %}
         {% if row.alternate_document %}
         <div class="small"><a href="{{ url_for('eur.receipt_document', receipt_id=row.receipt_id, original='alternate') }}">{{ 'Second original' if g.language == 'en' else 'Zweites Original' }}: {{ row.alternate_document.document_name }}</a></div>
         {% else %}
@@ -141,6 +158,27 @@
       <td class="text-end"><div class="d-flex flex-column gap-1"><form method="post" action="{{ url_for('eur.review_receipt', receipt_id=row.receipt_id) }}">{% for name, value in period_query.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<input type="hidden" name="reviewed" value="{{ '0' if row.status == 'reviewed' else '1' }}"><button type="submit" class="btn btn-sm {{ 'btn-outline-secondary' if row.status == 'reviewed' else 'btn-outline-success' }}" {% if row.status == 'incomplete' %}disabled{% endif %}>{{ 'Reopen' if row.status == 'reviewed' else ('Mark as checked' if g.language == 'en' else 'Als geprüft markieren') }}</button></form>{% if row.status != 'reviewed' %}<button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-{{ row.receipt_id }}" aria-expanded="false" aria-controls="edit-{{ row.receipt_id }}">{{ 'Edit' if g.language == 'en' else 'Bearbeiten' }}</button>{% endif %}</div></td>
     </tr>{% if row.status != 'reviewed' %}<tr class="collapse" id="edit-{{ row.receipt_id }}"><td colspan="7"><form method="post" action="{{ url_for('eur.update_receipt', receipt_id=row.receipt_id) }}" class="row g-2 py-2">{% for name, value in period_query.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<div class="col-md-2"><label class="form-label small">{{ 'Type' if g.language == 'en' else 'Art' }}</label><select class="form-select form-select-sm" name="direction"><option value="expense" {% if row.direction == 'expense' %}selected{% endif %}>{{ 'Expense' if g.language == 'en' else 'Ausgabe' }}</option><option value="income" {% if row.direction == 'income' %}selected{% endif %}>{{ 'Income' if g.language == 'en' else 'Einnahme' }}</option></select></div><div class="col-md-2"><label class="form-label small">{{ 'Receipt date' if g.language == 'en' else 'Belegdatum' }}</label><input required class="form-control form-control-sm" type="date" name="receipt_date" value="{{ row.receipt_date }}"></div><div class="col-md-2"><label class="form-label small">{{ 'Payment date' if g.language == 'en' else 'Zahlungsdatum' }}</label><input class="form-control form-control-sm" type="date" name="payment_date" value="{{ row.payment_date }}"></div><div class="col-md-3"><label class="form-label small">{{ 'Partner' if g.language == 'en' else 'Geschäftspartner' }}</label><input class="form-control form-control-sm" name="party" value="{{ row.party }}"></div><div class="col-md-3"><label class="form-label small">{{ 'Receipt number' if g.language == 'en' else 'Belegnummer' }}</label><input class="form-control form-control-sm" name="receipt_number" value="{{ row.receipt_number }}"></div><div class="col-md-3"><label class="form-label small">{{ 'Category' if g.language == 'en' else 'Kategorie' }}</label><input class="form-control form-control-sm" name="category" value="{{ row.category }}"></div><div class="col-md-4"><label class="form-label small">{{ 'Business purpose' if g.language == 'en' else 'Betrieblicher Zweck' }}</label><input class="form-control form-control-sm" name="business_purpose" value="{{ row.business_purpose }}"></div><div class="col-md-2"><label class="form-label small">{{ 'Gross EUR' if g.language == 'en' else 'Brutto EUR' }}</label><input required class="form-control form-control-sm" name="gross" value="{{ row.gross }}"></div><div class="col-md-1"><label class="form-label small">{{ 'VAT %' if g.language == 'en' else 'USt. %' }}</label>{% if row.tax_source == 'xrechnung' %}<span class="form-text">XRechnung</span>{% else %}<input required class="form-control form-control-sm" name="vat_rate" value="{{ row.vat_rate }}">{% endif %}</div><div class="col-md-2"><label class="form-label small">{{ 'Payment method' if g.language == 'en' else 'Zahlungsart' }}</label><select class="form-select form-select-sm" name="payment_method">{% for value, label_en, label_de in [('bank','Bank','Bank'),('card','Card','Karte'),('cash','Cash','Bar'),('paypal','PayPal','PayPal'),('other','Other','Sonstige')] %}<option value="{{ value }}" {% if row.payment_method == value %}selected{% endif %}>{{ label_en if g.language == 'en' else label_de }}</option>{% endfor %}</select></div><div class="col-md-10"><label class="form-label small">{{ 'Note' if g.language == 'en' else 'Notiz' }}</label><input class="form-control form-control-sm" name="note" value="{{ row.note }}"></div><div class="col-md-2 align-self-end"><button type="submit" class="btn btn-sm btn-primary w-100">{{ 'Save changes' if g.language == 'en' else 'Änderungen speichern' }}</button></div></form></td></tr>{% endif %}{% else %}<tr><td colspan="7" class="text-secondary">{{ 'No receipts recorded for' if g.language == 'en' else 'Für' }} {{ period.label }} {{ 'yet.' if g.language == 'en' else 'wurden noch keine Belege erfasst.' }}</td></tr>{% endfor %}
   </tbody></table></div></section>
+  {% if period.basis != 'booking' %}
+  <section class="card mt-4" aria-labelledby="receipt-ledger-heading">
+    <div class="card-body">
+      <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+        <h2 class="h5" id="receipt-ledger-heading">{{ 'Receipt bookings in the EÜR ledger' if g.language == 'en' else 'Belegbuchungen in der EÜR' }}</h2>
+        <a href="{{ url_for('contact_audit.euer.overview', year=year) }}">{{ 'Open EÜR report' if g.language == 'en' else 'EÜR-Auswertung öffnen' }}</a>
+      </div>
+      <p class="small text-secondary mb-2">{{ 'Bookings shown here are not counted again in the receipt totals or included in the receipt ZIP. The EÜR report contains the ledger totals.' if g.language == 'en' else 'Diese Buchungen werden in den Belegsummen nicht zusätzlich gezählt und sind nicht im Beleg-ZIP. Die Buchungssummen stehen in der EÜR-Auswertung.' }}</p>
+      {% if ledger_only %}
+      <ul class="list-group list-group-flush">
+        {% for booking in ledger_only %}
+        <li class="list-group-item px-0 d-flex flex-wrap justify-content-between gap-2">
+          <div><strong>{{ booking.description }}</strong>{% if booking.reference %}<span class="ms-2 text-secondary">{{ booking.reference }}</span>{% endif %}<div class="small">{{ booking_link(booking) }}</div></div>
+          <div>{{ booking.gross }} EUR</div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
   <div class="alert alert-info mt-4 mb-0" role="status" aria-live="polite"><strong>{{ 'Note:' if g.language == 'en' else 'Hinweis:' }}</strong> {{ 'This overview supports receipt collection and pre-checks. Tax classification and the final EÜR closing stay with the tax advisor.' if g.language == 'en' else 'Die Übersicht unterstützt die Belegsammlung und Vorprüfung. Die steuerliche Einordnung und den endgültigen EÜR-Abschluss übernimmt weiterhin der Steuerberater.' }}</div>
 </main>
 {% endblock %}
