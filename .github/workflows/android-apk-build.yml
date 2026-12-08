@@ -38,6 +38,8 @@ on:
       - 'tests/test_android_device_source_dialog_acceptance.py'
       - 'tools/android_contact_preview_acceptance.py'
       - 'tests/test_android_contact_preview_acceptance.py'
+      - 'tools/*android_calendar_roundtrip*'
+      - 'tests/test_android_calendar_roundtrip_acceptance.py'
       - 'tools/android_photo_ocr_acceptance.py'
       - 'tools/android_photo_capture_acceptance.py'
       - 'tools/prepare_android_ocr_models.py'
@@ -556,6 +558,13 @@ jobs:
             'tools/android_contact_preview_acceptance.py' 'tests/test_android_contact_preview_acceptance.py' \
             'android/apk/app/src/androidTest/**/ManagedContactsProviderAcceptance.java' \
             'android/apk/app/src/main/**/AndroidContactImport*.java' 'android/apk/app/src/main/**/AndroidDeviceImportFlow.java')"
+          calendar_roundtrip="$(git diff --name-only HEAD^1 HEAD -- \
+            'app/android_sync_calendar*.py' 'app/android_device_sources.py' \
+            'tools/*android_calendar_roundtrip*' 'tests/test_android_calendar_roundtrip_acceptance.py' \
+            'android/apk/app/src/androidTest/**/AndroidCalendarRoundtripFixture.java' \
+            'android/apk/app/src/main/**/AndroidCalendarImport*.java' \
+            'android/apk/app/src/main/**/AndroidLocalAppointmentWriter.java')"
+          if [[ -n "$calendar_roundtrip" ]]; then echo 'calendar-roundtrip=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$contact_preview" ]]; then echo 'contact-preview=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$device_dialogs" ]]; then echo 'device-source-dialogs=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_capture_changed" ]]; then echo 'photo-capture=true' >> "$GITHUB_OUTPUT"; fi
@@ -567,12 +576,12 @@ jobs:
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: steps.nfc-fallback.outputs.needed == 'true'
+        if: steps.nfc-fallback.outputs.needed == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true'
         with:
           python-version: '3.12'
 
       - name: Build contact fixture instrumentation APK for the disposable emulator
-        if: steps.nfc-fallback.outputs.contact-preview == 'true'
+        if: steps.nfc-fallback.outputs.contact-preview == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true'
         working-directory: android/apk
         run: |
           set -euo pipefail
@@ -608,6 +617,17 @@ jobs:
           if [[ "$MOTION_ACCEPTANCE" == true ]]; then args=("" --motion); fi
           bash tools/run_android_nfc_fallback_acceptance.sh \
             android/apk/app/build/outputs/apk/debug/app-debug.apk "${args[@]}"
+
+      - name: Verify native calendar return on an isolated fresh emulator
+        if: steps.nfc-fallback.outputs.calendar-roundtrip == 'true'
+        timeout-minutes: 22
+        shell: bash
+        env:
+          SIMPLEOFFICE_ANDROID_CALENDAR_ROUNDTRIP_TEST_APK: ${{ runner.temp }}/simpleoffice-contact-preview-test.apk
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
+          bash tools/run_android_nfc_fallback_acceptance.sh android/apk/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Check whether Android SMS backup acceptance is affected
         id: sms-backup-acceptance
