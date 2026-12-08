@@ -108,6 +108,21 @@ class FolderImportPreviewTests(PublicHttpTestCase):
         self.assertEqual([False, False, True, True], [entry["duplicate_in_batch"] for entry in files])
         self.assertEqual(1, self.stored_count())
 
+    def test_preview_library_match_requires_the_indexed_byte_count(self):
+        content = b"shared bytes"
+        digest = hashlib.sha256(content).hexdigest()
+        for size, expected in ((len(content), True), (len(content) + 1, False)):
+            with self.subTest(size=size):
+                with patch("app.documents_routes_upload._library_content_hashes",
+                           return_value=({(digest, size)}, False)):
+                    response = self.client.post(
+                        "/documents/upload/preview",
+                        data=folder_batch(["root/a.txt"], [content]), headers=self.headers,
+                    )
+                self.assertEqual(200, response.status_code)
+                self.assertIs(expected, response.get_json()["files"][0]["duplicate"])
+        self.assertEqual(0, self.stored_count())
+
     def test_preview_batch_duplicates_are_known_when_library_index_is_unavailable(self):
         paths = ["root/a.txt", "root/b.txt", "root/sub/a.txt", "root/c.txt"]
         contents = [b"", b"", b"x", b"y"]
