@@ -24,7 +24,8 @@ class HeadlessChannelTests(unittest.IsolatedAsyncioTestCase):
         @asynccontextmanager
         async def opener():
             try:
-                yield Mock(offer="offer", accept_receiver_signal=AsyncMock(side_effect=receive))
+                yield Mock(offer="offer", accept_receiver_signal=AsyncMock(side_effect=receive),
+                           wait_closed=asyncio.Event().wait)
             finally:
                 stopped()
 
@@ -48,13 +49,37 @@ class HeadlessChannelTests(unittest.IsolatedAsyncioTestCase):
         @asynccontextmanager
         async def opener():
             try:
-                yield Mock(offer="offer")
+                yield Mock(offer="offer", wait_closed=asyncio.Event().wait)
             finally:
                 stopped()
 
         child_task = asyncio.create_task(serve_private_channel(worker, opener, lifetime_seconds=.1))
         async with connect_private_channel(parent) as peer:
             self.assertEqual("expired", await asyncio.wait_for(child_task, 1))
+            for _ in range(10):
+                if peer.closed:
+                    break
+                await asyncio.sleep(.01)
+            self.assertTrue(peer.closed)
+        stopped.assert_called_once()
+
+    async def test_ended_media_closes_parent_without_a_receiver_signal(self):
+        parent, worker = socket.socketpair()
+        ended = asyncio.Event()
+        stopped = Mock()
+
+        @asynccontextmanager
+        async def opener():
+            try:
+                yield Mock(offer="offer", wait_closed=ended.wait)
+            finally:
+                stopped()
+
+        child_task = asyncio.create_task(serve_private_channel(worker, opener, lifetime_seconds=2))
+        async with connect_private_channel(parent) as peer:
+            self.assertFalse(peer.closed)
+            ended.set()
+            self.assertEqual("closed", await asyncio.wait_for(child_task, 1))
             for _ in range(10):
                 if peer.closed:
                     break

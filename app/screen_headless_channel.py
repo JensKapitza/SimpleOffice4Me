@@ -97,16 +97,33 @@ async def connect_private_channel(endpoint):
                 await disconnected
 
 
+async def _receive_signals(reader, peer):
+    while (body := await _read(reader)) is not None:
+        await peer.accept_receiver_signal(_receiver_signal(body))
+
+
+async def _until_source_or_channel_ends(reader, peer):
+    incoming = asyncio.create_task(_receive_signals(reader, peer))
+    source_ended = asyncio.create_task(peer.wait_closed())
+    try:
+        done, _ = await asyncio.wait((incoming, source_ended), return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    finally:
+        for task in (incoming, source_ended):
+            task.cancel()
+        await asyncio.gather(incoming, source_ended, return_exceptions=True)
+
+
 async def serve_private_channel(endpoint, open_peer, *, lifetime_seconds=300):
-    """Worker-side bridge. EOF or the absolute deadline ends capture and video."""
+    """Worker-side bridge. Source end, channel EOF or the deadline closes the stream."""
     if not 0 < lifetime_seconds <= 300:
         raise ValueError("A bounded worker lifetime is required")
     timer = asyncio.timeout(lifetime_seconds)
     try:
         async with timer, _connection(endpoint) as (reader, writer), open_peer() as peer:
             await _write(writer, {"type": "offer", "sdp": peer.offer})
-            while (body := await _read(reader)) is not None:
-                await peer.accept_receiver_signal(_receiver_signal(body))
+            await _until_source_or_channel_ends(reader, peer)
         return "closed"
     except TimeoutError:
         if not timer.expired():

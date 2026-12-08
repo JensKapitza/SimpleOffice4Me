@@ -66,3 +66,4 @@ jobs:
           python -m unittest -v tests.test_screen_headless_source tests.test_screen_headless_peer tests.test_screen_headless_media tests.test_screen_headless_worker tests.test_screen_share tests.test_screen_headless_channel
           python -m tools.screen_headless_viewer_smoke
           python -m tools.screen_headless_viewer_smoke --worker-expires
+          python -m tools.screen_headless_viewer_smoke --chromium-only --source-ends

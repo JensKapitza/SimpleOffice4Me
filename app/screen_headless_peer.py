@@ -1,6 +1,7 @@
 """Private, send-only WebRTC peer for a deployment-selected viewer address."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from ipaddress import IPv4Address, IPv4Network
 
@@ -77,6 +78,13 @@ class PrivateVideoPeer:
         self._seen: set[tuple[str, int]] = set()
         self._pending = []
         self._answered = False
+        self._ended = asyncio.Event()
+
+    async def wait_closed(self) -> None:
+        await self._ended.wait()
+
+    def source_ended(self) -> None:
+        self._ended.set()
 
     async def accept_receiver_signal(self, signal: dict) -> None:
         payload = signal["payload"]
@@ -127,7 +135,9 @@ async def open_private_video_peer(source, *, local_ip: str, viewer_ip: str):
     try:
         peer.addTransceiver(track, direction="sendonly")
         await peer.setLocalDescription(await peer.createOffer())
-        yield PrivateVideoPeer(peer, _offer_for_viewer(peer.localDescription.sdp, local_ip), viewer_ip)
+        video = PrivateVideoPeer(peer, _offer_for_viewer(peer.localDescription.sdp, local_ip), viewer_ip)
+        track.on("ended", video.source_ended)
+        yield video
     finally:
         track.stop()
         await peer.close()
