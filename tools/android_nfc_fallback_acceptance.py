@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from datetime import date
 from http.client import HTTPConnection, HTTPException
 import json
@@ -130,6 +131,33 @@ def verify(page):
     print("simpleoffice_nfc_native_fallback=pass", flush=True)
 
 
+@contextmanager
+def apk_webview(serial):
+    launch = _adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                  "-c", "android.intent.category.LAUNCHER", "-n", f"{APP}/.BootstrapActivity",
+                  serial=serial, timeout=45)
+    if "Status: ok" not in launch:
+        raise AssertionError("Android launcher did not start the APK")
+    port = webview_port(serial)
+    try:
+        with sync_playwright() as runtime:
+            browser = runtime.chromium.connect_over_cdp(
+                f"http://127.0.0.1:{port}", no_defaults=True, timeout=15000,
+            )
+            pages = browser.contexts[0].pages
+            if len(pages) != 1:
+                pages = [p for p in pages if p.url.startswith(ORIGIN + "/") and
+                         p.evaluate("() => document.visibilityState === 'visible' && document.hasFocus()")]
+            if len(pages) != 1:
+                raise AssertionError("Exactly one active bundled WebView is required")
+            page = pages[0]
+            page.set_default_timeout(25000)
+            page.wait_for_url(f"{ORIGIN}/**", timeout=120000)
+            yield page
+    finally:
+        _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--serial", required=True)
@@ -152,55 +180,52 @@ def main():
         _adb("shell", "svc", "data", "disable", serial=serial, timeout=15)
         if _adb("shell", "settings", "get", "global", "airplane_mode_on", serial=serial, timeout=15).strip() != "1":
             raise AssertionError("Android must be in airplane mode before first app launch")
-    launch = _adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
-                  "-c", "android.intent.category.LAUNCHER", "-n", f"{APP}/.BootstrapActivity",
-                  serial=serial, timeout=45)
-    if "Status: ok" not in launch:
-        raise AssertionError("Android launcher did not start the APK")
-    port = webview_port(serial)
-    try:
-        with sync_playwright() as runtime:
-            browser = runtime.chromium.connect_over_cdp(
-                f"http://127.0.0.1:{port}", no_defaults=True, timeout=15000,
+    with apk_webview(serial) as page:
+        if args.photo_ocr:
+            from tools.android_photo_ocr_acceptance import verify as verify_photo_ocr
+
+            verify_photo_ocr(page)
+            print("simpleoffice_android_native_photo_ocr_offline=pass", flush=True)
+        verify(page)
+        if args.photo_capture:
+            from tools.android_photo_capture_acceptance import verify as verify_photo_capture
+
+            verify_photo_capture(page, serial)
+            print("simpleoffice_android_native_capture_intents=pass", flush=True)
+        if args.device_source_dialogs:
+            from tools.android_device_source_dialog_acceptance import verify_dialogs
+
+            verify_dialogs(page, NativeSourceDevice("adb", serial))
+            print("simpleoffice_device_source_consent_dialogs=pass", flush=True)
+        if args.contact_preview:
+            from tools.android_contact_preview_acceptance import verify_contact_import
+
+            verify_contact_import(page, NativeSourceDevice("adb", serial), verify_write=True)
+            print("simpleoffice_contact_preview_import=pass", flush=True)
+            print("simpleoffice_contact_birthday_webview_write=pass", flush=True)
+        if args.calendar_roundtrip_day is not None:
+            from tools.android_calendar_roundtrip_acceptance import CalendarRoundtrip
+
+            identity = CalendarRoundtrip(page, NativeSourceDevice("adb", serial), args.calendar_roundtrip_day).verify()
+            print("simpleoffice_calendar_webview_write=pass", flush=True)
+
+    if args.calendar_roundtrip_day is not None:
+        from tools.android_calendar_later_edit_acceptance import verify_later_android_edit
+
+        def fixture(stage):
+            subprocess.run(
+                ["bash", "tools/run_android_calendar_roundtrip_fixture.sh", serial, stage,
+                 args.calendar_roundtrip_day.isoformat()], check=True, timeout=100,
             )
-            pages = browser.contexts[0].pages
-            if len(pages) != 1:
-                pages = [p for p in pages if p.url.startswith(ORIGIN + "/") and
-                         p.evaluate("() => document.visibilityState === 'visible' && document.hasFocus()")]
-            if len(pages) != 1:
-                raise AssertionError("Exactly one active bundled WebView is required")
-            page = pages[0]
-            page.set_default_timeout(25000)
-            page.wait_for_url(f"{ORIGIN}/**", timeout=120000)
-            if args.photo_ocr:
-                from tools.android_photo_ocr_acceptance import verify as verify_photo_ocr
 
-                verify_photo_ocr(page)
-                print("simpleoffice_android_native_photo_ocr_offline=pass", flush=True)
-            verify(page)
-            if args.photo_capture:
-                from tools.android_photo_capture_acceptance import verify as verify_photo_capture
-
-                verify_photo_capture(page, serial)
-                print("simpleoffice_android_native_capture_intents=pass", flush=True)
-            if args.device_source_dialogs:
-                from tools.android_device_source_dialog_acceptance import verify_dialogs
-
-                verify_dialogs(page, NativeSourceDevice("adb", serial))
-                print("simpleoffice_device_source_consent_dialogs=pass", flush=True)
-            if args.contact_preview:
-                from tools.android_contact_preview_acceptance import verify_contact_import
-
-                verify_contact_import(page, NativeSourceDevice("adb", serial), verify_write=True)
-                print("simpleoffice_contact_preview_import=pass", flush=True)
-                print("simpleoffice_contact_birthday_webview_write=pass", flush=True)
-            if args.calendar_roundtrip_day is not None:
-                from tools.android_calendar_roundtrip_acceptance import CalendarRoundtrip
-
-                CalendarRoundtrip(page, NativeSourceDevice("adb", serial), args.calendar_roundtrip_day).verify()
-                print("simpleoffice_calendar_webview_write=pass", flush=True)
-    finally:
-        _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
+        fixture("verify-exported")
+        fixture("mutate-android")
+        # Instrumentation stops the target process; launch a fresh WebView without clearing data.
+        with apk_webview(serial) as page:
+            verify_later_android_edit(CalendarRoundtrip(page, NativeSourceDevice("adb", serial),
+                                                       args.calendar_roundtrip_day), identity)
+        fixture("verify-android-edited")
+        print("simpleoffice_calendar_later_android_edit=pass", flush=True)
 
 
 if __name__ == "__main__":

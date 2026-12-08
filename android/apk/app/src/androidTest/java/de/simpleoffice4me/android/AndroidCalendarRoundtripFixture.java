@@ -23,6 +23,7 @@ final class AndroidCalendarRoundtripFixture {
     private static final String UNRELATED = "SimpleOffice Unselected Calendar 724";
     private static final String TITLE = "SimpleOffice Acceptance Appointment 724";
     private static final String CHANGED = "[PRIVAT] SimpleOffice Reviewed Appointment 724";
+    private static final String ANDROID_EDITED = "SimpleOffice Android Edited Appointment 724";
     private static final String ROOM = "Synthetic room 724";
     private static final String UTC = "UTC";
 
@@ -31,7 +32,8 @@ final class AndroidCalendarRoundtripFixture {
     private AndroidCalendarRoundtripFixture() {}
 
     static void run(Context target, UiAutomation automation, String stage, String date) {
-        require("seed".equals(stage) || "verify-initial".equals(stage) || "verify-exported".equals(stage),
+        require("seed".equals(stage) || "verify-initial".equals(stage) || "verify-exported".equals(stage)
+                        || "mutate-android".equals(stage) || "verify-android-edited".equals(stage),
                 "Unknown calendar fixture stage");
         require(date != null && date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"), "Invalid calendar fixture date");
         LocalDate day = LocalDate.parse(date);
@@ -59,7 +61,7 @@ final class AndroidCalendarRoundtripFixture {
                             .putLong("unrelated-event", unrelated.event()).commit(),
                     "Could not save independent test fixture identities");
         } else {
-            // Verification never grants access or adjusts provider data.
+            // Only the explicit synthetic edit stage may write. No stage here grants access.
             require(target.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED,
                     "The app did not already have its separately approved read permission");
             require(date.equals(state.getString("day", "")), "Calendar fixture date or seed changed");
@@ -69,8 +71,25 @@ final class AndroidCalendarRoundtripFixture {
         require(count(resolver, Calendars.CONTENT_URI, Calendars._ID) == 2
                         && count(resolver, Events.CONTENT_URI, Events._ID) == 2,
                 "Calendar fixture gained or lost a calendar or appointment");
-        verify(resolver, picked, PICKED, "verify-exported".equals(stage) ? CHANGED : TITLE, start, end);
         verify(resolver, unrelated, UNRELATED, TITLE, start, end);
+        String expected = switch (stage) {
+            case "verify-exported", "mutate-android" -> CHANGED;
+            case "verify-android-edited" -> ANDROID_EDITED;
+            default -> TITLE;
+        };
+        verify(resolver, picked, PICKED, expected, start, end);
+        if ("mutate-android".equals(stage)) {
+            require(target.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED,
+                    "The app did not already have its separately approved write permission");
+            ContentValues edit = new ContentValues();
+            edit.put(Events.TITLE, ANDROID_EDITED);
+            int changed = resolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, picked.event()), edit,
+                    Events.CALENDAR_ID + " = ? AND " + Events.TITLE + " = ?",
+                    new String[]{Long.toString(picked.calendar()), CHANGED});
+            require(changed == 1, "The synthetic edit must update exactly the recorded Android event");
+            verify(resolver, picked, PICKED, ANDROID_EDITED, start, end);
+            verify(resolver, unrelated, UNRELATED, TITLE, start, end);
+        }
     }
 
     private static int count(ContentResolver resolver, Uri uri, String key) {

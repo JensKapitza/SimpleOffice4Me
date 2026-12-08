@@ -129,9 +129,10 @@ if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" == true ]]; then extra+=(
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then extra+=(--device-source-dialogs); fi
 if [[ -n "$contact_preview_apk" ]]; then extra+=(--contact-preview); fi
 if [[ -n "$calendar_roundtrip_apk" ]]; then extra+=(--calendar-roundtrip-day "$calendar_day"); fi
-timeout 400 python -m tools.android_nfc_fallback_acceptance --serial "$serial" "${extra[@]}"
+acceptance_timeout=400
+if [[ -n "$calendar_roundtrip_apk" ]]; then acceptance_timeout=680; fi
+timeout "$acceptance_timeout" python -m tools.android_nfc_fallback_acceptance --serial "$serial" "${extra[@]}"
 if [[ -n "$calendar_roundtrip_apk" ]]; then
-  bash tools/run_android_calendar_roundtrip_fixture.sh "$serial" verify-exported "$calendar_day"
   tadb uninstall de.simpleoffice4me.android.test
 fi
 if [[ -n "$contact_preview_apk" ]]; then

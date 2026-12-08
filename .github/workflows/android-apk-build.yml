@@ -561,6 +561,7 @@ jobs:
           calendar_roundtrip="$(git diff --name-only HEAD^1 HEAD -- \
             'app/android_sync_calendar*.py' 'app/android_device_sources.py' \
             'tools/*android_calendar_roundtrip*' 'tests/test_android_calendar_roundtrip_acceptance.py' \
+            'tools/android_calendar_later_edit_acceptance.py' 'tests/test_android_calendar_later_edit_acceptance.py' \
             'android/apk/app/src/androidTest/**/AndroidCalendarRoundtripFixture.java' \
             'android/apk/app/src/main/**/AndroidCalendarImport*.java' \
             'android/apk/app/src/main/**/AndroidLocalAppointmentWriter.java')"
@@ -627,6 +628,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
+          python -m unittest -v tests.test_android_calendar_roundtrip_acceptance tests.test_android_calendar_later_edit_acceptance
           bash tools/run_android_nfc_fallback_acceptance.sh android/apk/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Check whether Android SMS backup acceptance is affected
