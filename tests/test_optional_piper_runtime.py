@@ -46,6 +46,35 @@ class PiperRuntimeManifestTests(unittest.TestCase):
             self.assertEqual("files.pythonhosted.org", urlsplit(wheel.url).hostname)
             self.assertGreater(wheel.size, 0)
 
+    def test_installer_picks_regular_cp314_binary_wheels_and_refuses_free_threading(self):
+        with patch.object(runtime.sys, "version_info", (3, 14, 10)), \
+                patch.object(runtime.platform, "system", return_value="Linux"), \
+                patch.object(runtime.platform, "machine", return_value="x86_64"), \
+                patch.object(runtime.platform, "libc_ver", return_value=("glibc", "2.41")), \
+                patch.object(runtime.sysconfig, "get_config_var", return_value=0) as config:
+            self.assertTrue(runtime.install_supported())
+            self.assertEqual("3.14", runtime.wheel_python_version())
+            native = [w.filename for w in runtime.manifest() if w.requirement.startswith(("numpy", "onnxruntime"))]
+            self.assertEqual(2, len(native))
+            self.assertTrue(all("-cp314-cp314-" in filename for filename in native))
+            config.return_value = 1
+            self.assertFalse(runtime.install_supported())
+
+    def test_known_cp312_launcher_is_not_advertised_on_a_cp314_upgrade(self):
+        with tempfile.TemporaryDirectory() as directory:
+            components = Path(directory) / "components"
+            old = components / f"piper-{runtime.VERSION}-cp312-linux-x86_64"
+            (old / "bin").mkdir(parents=True)
+            for name in ("python", "piper"):
+                (old / "bin" / name).write_text("fixture", encoding="utf-8")
+            wrapper = components / "bin" / "piper"
+            runtime._write_manifest(components, wrapper, old)
+            before = wrapper.read_bytes()
+            with patch.object(runtime, "install_supported", return_value=True), \
+                    patch.object(runtime, "_runtime_tag", return_value="cp314"):
+                self.assertFalse(runtime.managed_launcher_usable(wrapper, components))
+            self.assertEqual(before, wrapper.read_bytes())
+
     def test_installer_refuses_unsupported_windows_runtime(self):
         with patch.object(runtime.platform, "system", return_value="Windows"):
             self.assertFalse(runtime.install_supported())
@@ -101,6 +130,11 @@ class PiperWheelDownloadTests(unittest.TestCase):
 
 
 class ManagedPiperCommandTests(unittest.TestCase):
+    def setUp(self):
+        tag = patch.object(runtime, "_runtime_tag", return_value="cp312")
+        tag.start()
+        self.addCleanup(tag.stop)
+
     def test_install_retry_recovers_crash_after_launcher_replace_before_manifest(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "documents"

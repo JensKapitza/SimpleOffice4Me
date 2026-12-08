@@ -1,4 +1,4 @@
-"""Pinned Linux x86_64 / CPython 3.12 Piper runtime installer.
+"""Pinned Linux x86_64 / CPython 3.12 and 3.14 Piper runtime installer.
 
 Only pre-verified PyPI wheels are installed, offline, into a private app-data
 virtual environment. This intentionally does not treat Linux wheels as Android
@@ -15,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ from .document_store_core import CONTROL_DIR
 from .file_lock import exclusive_file_lock
 
 VERSION = "1.8.0"
-PYTHON_VERSION = (3, 12)
+PYTHON_VERSIONS = {(3, 12): "cp312", (3, 14): "cp314"}
 ARCHITECTURE = "x86_64"
 LICENSE = "GPL-3.0-or-later"
 _HOST = "files.pythonhosted.org"
@@ -81,8 +82,28 @@ _WHEELS = (
 )
 
 
+_CP314_WHEELS = (
+    Wheel("onnxruntime-1.32.0-cp314-cp314-manylinux_2_28_x86_64.whl",
+          27780528, "48b878f9551d465aa79ee94ecaf49a1f6b5d27f2975efa775ded374db14d0af1",
+          "https://files.pythonhosted.org/packages/94/b5/cd55e7f1dfcf2e5fbf3a6915a8c6b4cf81df091e81de2db40e58357ffba4/onnxruntime-1.32.0-cp314-cp314-manylinux_2_28_x86_64.whl",
+          "onnxruntime==1.32.0"),
+    Wheel("numpy-2.5.5-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+          15718051, "c48960d420e90cf305cb1fde0d4e6082cc90512cda87a9acf0b6e04e91cf4abe",
+          "https://files.pythonhosted.org/packages/a4/1f/fcdce1061fba2bfb2e9bfda01fbd8132d5f7522a4f7c8e2b2f629d54ee38/numpy-2.5.5-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+          "numpy==2.5.5"),
+)
+
+
+def _runtime_tag() -> str:
+    return PYTHON_VERSIONS.get(sys.version_info[:2], "cp312")
+
+
+def wheel_python_version() -> str:
+    return "3.14" if _runtime_tag() == "cp314" else "3.12"
+
+
 def install_supported() -> bool:
-    """The wheel set is only valid for CPython 3.12 on Linux x86_64."""
+    """Only ordinary CPython on supported Linux x86_64 ABIs."""
     libc_name, libc_version = platform.libc_ver()
     try:
         glibc = tuple(int(part) for part in libc_version.split(".")[:2])
@@ -90,7 +111,8 @@ def install_supported() -> bool:
         glibc = ()
     return (
         sys.implementation.name == "cpython"
-        and sys.version_info[:2] == PYTHON_VERSION
+        and sys.version_info[:2] in PYTHON_VERSIONS
+        and not sysconfig.get_config_var("Py_GIL_DISABLED")
         and platform.system() == "Linux"
         and platform.machine().casefold() in {"x86_64", "amd64"}
         and libc_name.casefold() == "glibc"
@@ -100,7 +122,7 @@ def install_supported() -> bool:
 
 
 def manifest() -> tuple[Wheel, ...]:
-    return _WHEELS
+    return (_WHEELS[0], *_CP314_WHEELS, *_WHEELS[3:]) if _runtime_tag() == "cp314" else _WHEELS
 
 
 class _TrustedRedirects(HTTPRedirectHandler):
@@ -117,7 +139,7 @@ def _paths(root: str | Path) -> tuple[Path, Path, Path]:
     document_root = Path(root).expanduser().resolve()
     control = document_root / CONTROL_DIR
     components = control / "components"
-    runtime = components / f"piper-{VERSION}-cp312-linux-x86_64"
+    runtime = components / f"piper-{VERSION}-{_runtime_tag()}-linux-x86_64"
     if (control.is_symlink() or components.is_symlink()
             or (control.exists() and control.resolve() != control)
             or (components.exists() and components.resolve() != components)):
@@ -158,6 +180,20 @@ def _launcher_content(runtime: Path) -> bytes:
         f"exec \"$COMPONENT_ROOT/{runtime.name}/bin/python\" "
         f"\"$COMPONENT_ROOT/{runtime.name}/bin/piper\" \"$@\"\n"
     ).encode("utf-8")
+
+
+def managed_launcher_usable(wrapper: Path, components: Path) -> bool:
+    """Do not advertise our old venv after a container Python ABI upgrade."""
+    if wrapper.stat().st_size > 4096:
+        return True  # A separately managed native binary is not our shell launcher.
+    content = wrapper.read_bytes()
+    for tag in PYTHON_VERSIONS.values():
+        runtime = components / f"piper-{VERSION}-{tag}-linux-x86_64"
+        if content == _launcher_content(runtime):
+            return ((not install_supported() or tag == _runtime_tag())
+                    and not runtime.is_symlink() and (runtime / "bin" / "python").is_file()
+                    and (runtime / "bin" / "piper").is_file())
+    return True
 
 
 def _download(wheel: Wheel, destination: Path, deadline: float, *, progress=None, cancel_event=None,
@@ -458,6 +494,7 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                 if runtime.exists():
                     ready = bool(known_wrapper and known_record
                                  and known_record.get("version") == VERSION
+                                 and known_wrapper.read_bytes() == _launcher_content(runtime)
                                  and (runtime / "bin" / "python").is_file())
                     if ready:
                         marker = runtime / _INCOMPLETE_MARKER
@@ -479,14 +516,15 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                 if cancel_event is not None and cancel_event.is_set():
                     return "cancelled"
                 deadline = time.monotonic() + _TIMEOUT
-                total = sum(wheel.size for wheel in _WHEELS)
+                wheels = manifest()
+                total = sum(wheel.size for wheel in wheels)
                 offset = 0
                 promoted_runtime = False
                 with tempfile.TemporaryDirectory(prefix=".piper-install-stage-", dir=components) as temp_dir:
                     stage = Path(temp_dir)
                     wheelhouse = stage / "wheels"
                     wheelhouse.mkdir(mode=0o700)
-                    for wheel in _WHEELS:
+                    for wheel in wheels:
                         report = None
                         if progress is not None:
                             report = lambda name, got, _size, base=offset: progress(name, base + got, total)
@@ -501,7 +539,7 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                     _run([sys.executable, "-m", "venv", str(runtime_stage)], cancel_event=cancel_event, timeout=60)
                     requirements = stage / "requirements.txt"
                     requirements.write_text("\n".join(
-                        wheel.requirement + " --hash=sha256:" + wheel.digest for wheel in _WHEELS
+                        wheel.requirement + " --hash=sha256:" + wheel.digest for wheel in wheels
                     ) + "\n", encoding="utf-8")
                     python = runtime_stage / "bin" / "python"
                     if progress is not None:
@@ -546,6 +584,8 @@ def installed_version(root: str | Path) -> str:
         _, _, runtime = _paths(root)
         components = runtime.parent
         wrapper, record = _managed_wrapper(components)
-        return VERSION if wrapper and record and record.get("version") == VERSION and (runtime / "bin" / "python").is_file() else ""
+        return VERSION if (wrapper and record and record.get("version") == VERSION
+                           and wrapper.read_bytes() == _launcher_content(runtime)
+                           and (runtime / "bin" / "python").is_file()) else ""
     except (OSError, RuntimeError, ValueError):
         return ""
