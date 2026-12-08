@@ -41,6 +41,10 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     private static final String SOURCE = "so4me-provider-acceptance";
     private static final String LOCAL_NAME = "Local Fixture Outside SimpleOffice";
 
+    private static final String ROUNDTRIP_CONTACT = "SimpleOffice Acceptance Contact 721";
+    private static final String ROUNDTRIP_INITIAL_BIRTHDAY = "--02-29";
+
+    private String contactRoundtripStage;
     private boolean sftpAcceptance;
     private boolean verifyAudio;
     private boolean verifyProtectedAudio;
@@ -53,6 +57,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             finish(Activity.RESULT_CANCELED, report("Refused: fresh disposable Android emulator required"));
             return;
         }
+        contactRoundtripStage = arguments.getString("contact_roundtrip_stage");
         sftpAcceptance = "yes".equals(arguments.getString("sftp"));
         verifyAudio = "yes".equals(arguments.getString("audio_rtp"));
         verifyProtectedAudio = "yes".equals(arguments.getString("audio_protected"));
@@ -63,6 +68,12 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (contactRoundtripStage != null) {
+                verifyContactRoundtripFixture(getTargetContext(), contactRoundtripStage);
+                result.putString("simpleoffice_contacts_roundtrip_fixture", "pass");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (sftpAcceptance) {
                 AndroidSftpAcceptance.verify(this);
                 result.putString("simpleoffice_sftp_apk", "pass");
@@ -466,7 +477,39 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         getUiAutomation().grantRuntimePermission(context.getPackageName(), android.Manifest.permission.WRITE_CONTACTS);
     }
 
+    private void verifyContactRoundtripFixture(Context context, String stage) {
+        require("seed".equals(stage) || "verify-initial".equals(stage),
+                "Unknown disposable contact fixture stage");
+        grantContacts(context);
+        var resolver = context.getContentResolver();
+        try (Cursor rows = resolver.query(RawContacts.CONTENT_URI, new String[]{RawContacts._ID},
+                RawContacts.DELETED + "=0", null, null)) {
+            require(rows != null && rows.getCount() == ("seed".equals(stage) ? 0 : 1),
+                    "Disposable contact fixture saw an unexpected provider row count");
+        }
+        if ("seed".equals(stage)) {
+            long id = localContact(resolver, ROUNDTRIP_CONTACT);
+            contactDetail(resolver, id, Event.CONTENT_ITEM_TYPE, ROUNDTRIP_INITIAL_BIRTHDAY, Event.TYPE_BIRTHDAY);
+        }
+        var signal = new CancellationSignal();
+        var provider = new AndroidContactImportProvider(resolver, context.getApplicationContext());
+        var sources = provider.sources(signal);
+        require(sources.size() == 1
+                        && sources.get(0).kind() == AndroidContactImportProvider.SourceKind.DEVICE_ACCOUNT_FREE,
+                "Disposable contact fixture is not the only account-free source");
+        var page = provider.read(sources.get(0), 0, signal);
+        require(page.rows().size() == 1 && page.skipped() == 0 && !page.more(),
+                "Disposable contact fixture is not the only readable row");
+        var row = page.rows().get(0);
+        require(ROUNDTRIP_CONTACT.equals(row.name()) && ROUNDTRIP_INITIAL_BIRTHDAY.equals(row.birthday()),
+                "Disposable contact fixture changed unexpectedly");
+    }
+
     private static long localContact(ContentResolver resolver) {
+        return localContact(resolver, LOCAL_NAME);
+    }
+
+    private static long localContact(ContentResolver resolver, String displayName) {
         ContentValues raw = new ContentValues();
         raw.putNull(RawContacts.ACCOUNT_NAME);
         raw.putNull(RawContacts.ACCOUNT_TYPE);
@@ -476,7 +519,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         ContentValues name = new ContentValues();
         name.put(Data.RAW_CONTACT_ID, id);
         name.put(Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE);
-        name.put(StructuredName.DISPLAY_NAME, LOCAL_NAME);
+        name.put(StructuredName.DISPLAY_NAME, displayName);
         require(resolver.insert(Data.CONTENT_URI, name) != null, "Local contact fixture has no name");
         return id;
     }
