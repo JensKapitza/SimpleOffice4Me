@@ -26,6 +26,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .document_store import CONTROL_DIR, utc_now
 from .file_lock import exclusive_file_lock
+from .osm_download_snapshot import load_snapshot_identity, save_snapshot_identity
 from .settings_store import SettingsStore
 
 
@@ -150,6 +151,18 @@ def _resume_range(headers: Any, resume_from: int) -> tuple[int, int]:
     if length is not None and (not re.fullmatch(r"[0-9]+", str(length)) or int(length) != end - start + 1):
         raise ValueError("OSM download returned an inconsistent Content-Length")
     return end + 1, total
+
+
+def _snapshot_identity(url: Any, etag: Any) -> tuple[str, str] | None:
+    """Bind staged bytes to the strong validator of one approved resource."""
+    if not isinstance(url, str) or not isinstance(etag, str):
+        return None
+    if not re.fullmatch(r'"[\x21\x23-\x7e\x80-\xff]{0,255}"', etag):
+        return None
+    try:
+        return _geofabrik_target(url), etag
+    except ValueError:
+        return None
 
 
 class LocalAddressIndex:
@@ -467,11 +480,13 @@ class LocalAddressIndex:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         target = self.data_dir / f"{region}-latest.osm.pbf"
         partial = self.data_dir / f"{region}-latest.osm.pbf.part"
+        identity_path = partial.with_suffix(".snapshot.json")
         legacy_partial = target.with_suffix(".download")
         read_timeout = integrations["osm_download_read_timeout_seconds"]
 
         with exclusive_file_lock(self.download_lock):
             if legacy_partial.is_file() and not partial.exists():
+                identity_path.unlink(missing_ok=True)
                 legacy_partial.replace(partial)
 
             info = self.region_info(region)
@@ -480,7 +495,10 @@ class LocalAddressIndex:
                 raise ValueError("OSM download exceeds configured size limit")
             total = partial.stat().st_size if partial.is_file() else 0
             if total > max_bytes:
+                identity_path.unlink(missing_ok=True)
                 partial.unlink(missing_ok=True)
+                total = 0
+            elif total and load_snapshot_identity(identity_path, _snapshot_identity) is None:
                 total = 0
 
             self._write_status(
@@ -501,21 +519,26 @@ class LocalAddressIndex:
             for attempt in range(1, max_attempts + 1):
                 resume_from = partial.stat().st_size if partial.is_file() else 0
                 headers = {"User-Agent": "SimpleOffice4Me/1.0 local-address-index"}
-                if resume_from:
+                saved_identity = load_snapshot_identity(identity_path, _snapshot_identity) if resume_from else None
+                if saved_identity is None:
+                    resume_from = 0
+                else:
                     headers["Range"] = f"bytes={resume_from}-"
-                    if info.get("last_modified"):
-                        headers["If-Range"] = str(info["last_modified"])
+                    headers["If-Range"] = saved_identity[1]
                 request = Request(url, headers=headers)
                 try:
                     with _open_geofabrik(request, timeout=read_timeout) as response:
                         status_code = int(getattr(response, "status", response.getcode()) or 0)
                         can_resume = bool(resume_from and status_code == 206)
+                        response_identity = _snapshot_identity(response.geturl(), response.headers.get("ETag"))
                         if resume_from and not can_resume:
                             resume_from = 0
                         total = resume_from
                         range_end = None
                         if status_code == 206:
                             range_end, response_total = _resume_range(response.headers, resume_from)
+                            if response_identity is None or response_identity != saved_identity:
+                                raise ValueError("OSM download changed snapshot while resuming")
                         else:
                             response_total = _remote_total(response.headers)
                         if response_total:
@@ -524,7 +547,12 @@ class LocalAddressIndex:
                             raise ValueError("OSM download exceeds configured size limit")
                         mode = "ab" if can_resume else "wb"
                         next_status = total + 8 * 1024 * 1024
+                        if not can_resume:
+                            # Never associate old bytes with the new validator.
+                            identity_path.unlink(missing_ok=True)
                         with partial.open(mode) as output:
+                            if not can_resume and response_identity is not None:
+                                save_snapshot_identity(identity_path, response_identity)
                             while True:
                                 block = response.read(1024 * 1024)
                                 if not block:
@@ -555,6 +583,7 @@ class LocalAddressIndex:
                     if not partial.is_file():
                         raise RuntimeError("OSM partial download disappeared unexpectedly")
                     partial.replace(target)
+                    identity_path.unlink(missing_ok=True)
                     self._write_status(
                         state="downloaded",
                         downloaded_at=utc_now(),

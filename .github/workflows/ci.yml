@@ -64,6 +64,12 @@ jobs:
           tests.test_onvif_setup_http
           tests.test_onvif_setup_plan
           tests.test_onvif_media_probe
+      - name: Verify Geofabrik download and resumption
+        run: >-
+          python -m unittest -v
+          tests.test_osm_redirect_vendor
+          tests.test_osm_resume_range
+          tests.test_osm_resume_identity
       - name: Test receipt matching, original export and real PDF printing
         run: |
           if ! command -v pdftoppm >/dev/null; then
