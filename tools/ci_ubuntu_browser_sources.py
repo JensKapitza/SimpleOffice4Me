@@ -25,5 +25,19 @@ def canonical_archive(sources: str) -> str:
     return "".join(result)
 
 
+def canonical_mirror_list(sources: str) -> str:
+    """Replace only the leading EC2 archive URI in APT mirror-list entries."""
+    result = []
+    for line in sources.splitlines(keepends=True):
+        start = len(line) - len(line.lstrip(" \t"))
+        match = _EC2_ARCHIVE.match(line, start)
+        if match:
+            line = line[:start] + "https://archive.ubuntu.com/ubuntu/" + line[match.end():]
+        result.append(line)
+    return "".join(result)
+
+
 if __name__ == "__main__":
-    sys.stdout.write(canonical_archive(Path(sys.argv[1]).read_text(encoding="utf-8")))
+    mirror_list = sys.argv[1] == "--mirror-list"
+    rewrite = canonical_mirror_list if mirror_list else canonical_archive
+    sys.stdout.write(rewrite(Path(sys.argv[2] if mirror_list else sys.argv[1]).read_text(encoding="utf-8")))

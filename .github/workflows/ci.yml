@@ -172,18 +172,7 @@ jobs:
       - name: Install Chromium and WebKit browsers
         timeout-minutes: 12
         run: |
-          set -euo pipefail
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          if test -f "$sources"; then
-            prepared=$(mktemp "$RUNNER_TEMP/ubuntu-browser-sources.XXXXXX")
-            python tools/ci_ubuntu_browser_sources.py "$sources" > "$prepared"
-            if ! cmp -s "$sources" "$prepared"; then
-              echo "Using the canonical Ubuntu archive instead of the regional EC2 mirror."
-              sudo install -m 0644 "$prepared" "$sources"
-            fi
-          fi
-          printf '%s\n' 'Acquire::http::Timeout "12";' 'Acquire::https::Timeout "12";' 'Acquire::Retries "1";' \
-            | sudo tee /etc/apt/apt.conf.d/99simpleoffice-browser-network >/dev/null
+          bash tools/ci_prepare_ubuntu_browser_sources.sh
           python -m playwright install --with-deps chromium webkit
       - name: Test desktop/mobile search, capture, invoice icons, media previews and reports
         env:

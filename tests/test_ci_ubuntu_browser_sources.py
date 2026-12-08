@@ -49,3 +49,27 @@ class UbuntuBrowserPackageSourcesTests(unittest.TestCase):
             ).stdout
             self.assertEqual(source, path.read_text(encoding="utf-8"))
         self.assertEqual("URIs: https://archive.ubuntu.com/ubuntu/\n https://archive.ubuntu.com/ubuntu/\n", output)
+
+    def test_runner_mirror_list_cli_preserves_priorities_and_other_entries(self):
+        source = (
+            "# http://us-west-2.ec2.archive.ubuntu.com/ubuntu/\n"
+            "http://us-west-2.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+            "https://archive.ubuntu.com/ubuntu/ priority:2\n"
+            "https://security.ubuntu.com/ubuntu/ priority:3\n"
+            "https://us-west-2.ec2.archive.ubuntu.com.example.test/ubuntu/\n"
+            "https://us-west-2.ec2.archive.ubuntu.com/ubuntu/other\n"
+        )
+        expected = source.replace(
+            "http://us-west-2.ec2.archive.ubuntu.com/ubuntu/\tpriority:1",
+            "https://archive.ubuntu.com/ubuntu/\tpriority:1",
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "apt-mirrors.txt"
+            path.write_text(source, encoding="utf-8")
+            command = [sys.executable, "-m", "tools.ci_ubuntu_browser_sources", "--mirror-list", str(path)]
+            result = subprocess.run(command, capture_output=True, encoding="utf-8")
+            self.assertEqual(0, result.returncode)
+            self.assertEqual(expected, result.stdout)
+            self.assertEqual(source, path.read_text(encoding="utf-8"))
+            path.write_text(result.stdout, encoding="utf-8")
+            self.assertEqual(expected, subprocess.check_output(command, encoding="utf-8"))
