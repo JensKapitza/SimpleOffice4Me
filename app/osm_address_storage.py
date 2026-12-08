@@ -21,8 +21,8 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
-from urllib.request import Request, build_opener
+from urllib.parse import urlparse, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .document_store import CONTROL_DIR, utc_now
 from .file_lock import exclusive_file_lock
@@ -30,35 +30,67 @@ from .settings_store import SettingsStore
 
 
 GEOFABRIK_REGIONS = {
-    "germany": ("Deutschland", "https://download.geofabrik.de/europe/germany-latest.osm.pbf"),
-    "baden-wuerttemberg": ("Baden-Württemberg", "https://download.geofabrik.de/europe/germany/baden-wuerttemberg-latest.osm.pbf"),
-    "bayern": ("Bayern", "https://download.geofabrik.de/europe/germany/bayern-latest.osm.pbf"),
-    "berlin": ("Berlin", "https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf"),
-    "brandenburg": ("Brandenburg", "https://download.geofabrik.de/europe/germany/brandenburg-latest.osm.pbf"),
-    "bremen": ("Bremen", "https://download.geofabrik.de/europe/germany/bremen-latest.osm.pbf"),
-    "hamburg": ("Hamburg", "https://download.geofabrik.de/europe/germany/hamburg-latest.osm.pbf"),
-    "hessen": ("Hessen", "https://download.geofabrik.de/europe/germany/hessen-latest.osm.pbf"),
-    "mecklenburg-vorpommern": ("Mecklenburg-Vorpommern", "https://download.geofabrik.de/europe/germany/mecklenburg-vorpommern-latest.osm.pbf"),
-    "niedersachsen": ("Niedersachsen", "https://download.geofabrik.de/europe/germany/niedersachsen-latest.osm.pbf"),
-    "nordrhein-westfalen": ("Nordrhein-Westfalen", "https://download.geofabrik.de/europe/germany/nordrhein-westfalen-latest.osm.pbf"),
-    "rheinland-pfalz": ("Rheinland-Pfalz", "https://download.geofabrik.de/europe/germany/rheinland-pfalz-latest.osm.pbf"),
-    "saarland": ("Saarland", "https://download.geofabrik.de/europe/germany/saarland-latest.osm.pbf"),
-    "sachsen": ("Sachsen", "https://download.geofabrik.de/europe/germany/sachsen-latest.osm.pbf"),
-    "sachsen-anhalt": ("Sachsen-Anhalt", "https://download.geofabrik.de/europe/germany/sachsen-anhalt-latest.osm.pbf"),
-    "schleswig-holstein": ("Schleswig-Holstein", "https://download.geofabrik.de/europe/germany/schleswig-holstein-latest.osm.pbf"),
-    "thueringen": ("Thüringen", "https://download.geofabrik.de/europe/germany/thueringen-latest.osm.pbf"),
+    "germany": ("Deutschland", "https://download.geofabrik.de/europe/germany/germany-latest.osm.pbf"),
+    "baden-wuerttemberg": ("Baden-Württemberg", "https://download.geofabrik.de/europe/germany/baden-wuerttemberg/baden-wuerttemberg-latest.osm.pbf"),
+    "bayern": ("Bayern", "https://download.geofabrik.de/europe/germany/bayern/bayern-latest.osm.pbf"),
+    "berlin": ("Berlin", "https://download.geofabrik.de/europe/germany/berlin/berlin-latest.osm.pbf"),
+    "brandenburg": ("Brandenburg", "https://download.geofabrik.de/europe/germany/brandenburg/brandenburg-latest.osm.pbf"),
+    "bremen": ("Bremen", "https://download.geofabrik.de/europe/germany/bremen/bremen-latest.osm.pbf"),
+    "hamburg": ("Hamburg", "https://download.geofabrik.de/europe/germany/hamburg/hamburg-latest.osm.pbf"),
+    "hessen": ("Hessen", "https://download.geofabrik.de/europe/germany/hessen/hessen-latest.osm.pbf"),
+    "mecklenburg-vorpommern": ("Mecklenburg-Vorpommern", "https://download.geofabrik.de/europe/germany/mecklenburg-vorpommern/mecklenburg-vorpommern-latest.osm.pbf"),
+    "niedersachsen": ("Niedersachsen", "https://download.geofabrik.de/europe/germany/niedersachsen/niedersachsen-latest.osm.pbf"),
+    "nordrhein-westfalen": ("Nordrhein-Westfalen", "https://download.geofabrik.de/europe/germany/nordrhein-westfalen/nordrhein-westfalen-latest.osm.pbf"),
+    "rheinland-pfalz": ("Rheinland-Pfalz", "https://download.geofabrik.de/europe/germany/rheinland-pfalz/rheinland-pfalz-latest.osm.pbf"),
+    "saarland": ("Saarland", "https://download.geofabrik.de/europe/germany/saarland/saarland-latest.osm.pbf"),
+    "sachsen": ("Sachsen", "https://download.geofabrik.de/europe/germany/sachsen/sachsen-latest.osm.pbf"),
+    "sachsen-anhalt": ("Sachsen-Anhalt", "https://download.geofabrik.de/europe/germany/sachsen-anhalt/sachsen-anhalt-latest.osm.pbf"),
+    "schleswig-holstein": ("Schleswig-Holstein", "https://download.geofabrik.de/europe/germany/schleswig-holstein/schleswig-holstein-latest.osm.pbf"),
+    "thueringen": ("Thüringen", "https://download.geofabrik.de/europe/germany/thueringen/thueringen-latest.osm.pbf"),
 }
 
 
+def _geofabrik_target(url: str, *, upgrade_redirect: bool = False) -> str:
+    parsed = urlsplit(url)
+    if (
+        parsed.netloc.lower() != "download.geofabrik.de"
+        or not parsed.path.startswith("/europe/")
+        or not parsed.path.endswith(".osm.pbf")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("OSM request must target an approved Geofabrik extract")
+    if parsed.scheme == "http" and upgrade_redirect:
+        # Geofabrik emits an absolute HTTP Location for some HTTPS latest links.
+        # Upgrade before the redirect is sent; never connect over HTTP.
+        return parsed._replace(scheme="https").geturl()
+    if parsed.scheme != "https":
+        raise ValueError("OSM request must use HTTPS")
+    return url
+
+
+class _GeofabrikRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            target = _geofabrik_target(newurl, upgrade_redirect=True)
+        except ValueError:
+            if fp is not None:
+                fp.close()
+            raise
+        request = super().redirect_request(req, fp, code, msg, headers, target)
+        if request is not None and req.get_method() == "HEAD":
+            request.method = "HEAD"
+        return request
+
+
 def _open_geofabrik(request: Request, timeout: float):
-    parsed = urlparse(request.full_url)
-    if parsed.scheme != "https" or parsed.hostname != "download.geofabrik.de" or parsed.username or parsed.password:
-        raise ValueError("OSM request must target approved Geofabrik HTTPS host")
-    response = build_opener().open(request, timeout=timeout)
-    final = urlparse(response.geturl())
-    if final.scheme != "https" or final.hostname != "download.geofabrik.de" or final.username or final.password:
+    _geofabrik_target(request.full_url)
+    response = build_opener(_GeofabrikRedirectHandler()).open(request, timeout=timeout)
+    try:
+        _geofabrik_target(response.geturl())
+    except ValueError:
         response.close()
-        raise ValueError("OSM redirect left approved Geofabrik HTTPS host")
+        raise
     return response
 
 
