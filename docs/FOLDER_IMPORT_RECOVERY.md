@@ -225,7 +225,11 @@ Nur bei übereinstimmendem Metadatenpfad, vollständigem SHA-256 und einer
 gültigen indizierten Bytezahl ist ein Treffer möglich. Eine vorhandene
 Metadaten-Größe muss ebenfalls übereinstimmen. Fehlende oder widersprüchliche
 öffentliche Einträge ergeben einen unbekannten Bestandsstatus; private
-Dokumente bleiben ausgeschlossen. Der Treffer beschreibt den Indexstand,
+Dokumente bleiben ausgeschlossen. Auch eine nicht eindeutig lesbare
+Sichtbarkeitskennzeichnung wird nicht als gemeinsamer Bestand interpretiert;
+der Bestandsstatus bleibt dann unbekannt. Historische Dokumente ohne
+Attributfeld und explizit gemeinsam freigegebene Chat-Anhänge bleiben
+vergleichbar. Der Treffer beschreibt den Indexstand,
 keine erneute Verifikation der gespeicherten Datei und keine physische
 Deduplizierung.
 
