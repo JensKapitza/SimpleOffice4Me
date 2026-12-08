@@ -61,6 +61,31 @@ class ContactBirthdayReviewTests(PublicHttpTestCase):
         self.assertIn("Keine widersprüchlichen Geburtstage gefunden.", page.get_text())
         self.assertEqual("--05-01", store.get("first", "owner")["fields"]["birthday"])
 
+    def test_legacy_compact_dates_render_and_can_be_edited_without_guessing_a_year(self):
+        from app.android_managed_snapshot import contact_rows
+
+        store = ContactStore(app.config["DOCUMENT_ROOT"])
+        store.upsert({"display_name": "Legacy leap", "birthday": "--0229"}, "owner", "legacy")
+        store.upsert({"display_name": "Compact August", "birthday": "19960802"}, "owner", "august")
+        store.upsert({"display_name": "Invalid non-leap", "birthday": "19990229"}, "owner", "invalid")
+        before = store.contacts_path.read_bytes()
+        rows = self._page(self.path).select("main tbody tr")
+        self.assertEqual(["--02-29", "1996-08-02"], [row.select("td")[1].get_text(" ", strip=True).split()[0] for row in rows])
+        detail_url = "/documents/contacts/legacy"
+        detail = BeautifulSoup(self.client.get(detail_url).data, "html.parser")
+        field = detail.select_one("#contact-birthday")
+        self.assertEqual("--02-29", field["value"])
+        projected = {row["id"]: row["birthday"] for row in contact_rows(app.config["DOCUMENT_ROOT"], "owner")}
+        self.assertEqual({"legacy": "--02-29", "august": "1996-08-02", "invalid": ""}, projected)
+        self.assertEqual(before, store.contacts_path.read_bytes())
+        reply = self.client.post("/documents/contacts", headers=self._csrf_headers(self.client, detail_url), data={
+            "contact_id": "legacy", "display_name": "Edited name", "birthday": field["value"],
+        })
+        self.assertEqual((302, detail_url), (reply.status_code, reply.location))
+        fields = store.get("legacy", "owner")["fields"]
+        self.assertEqual(("Edited name", "--02-29"), (fields["display_name"], fields["birthday"]))
+        self.assertEqual("19990229", store.get("invalid", "owner")["fields"]["birthday"])
+
     def test_shared_imported_secondary_email_warns_without_touching_contacts(self):
         store = ContactStore(app.config["DOCUMENT_ROOT"])
         shared = "secondary@example.test"

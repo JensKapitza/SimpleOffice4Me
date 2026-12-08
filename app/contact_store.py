@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .contact_company_data import append_company_data_addresses, append_company_data_source, company_name as _company_name, company_people_for_store
+from .contact_date_values import normal_birthday
 from .contact_recovery import ContactConflict, ContactRecovery
 from .document_store import CONTROL_DIR, atomic_json_write, utc_now
 from .revision_history import RevisionHistory
@@ -843,7 +844,7 @@ class ContactStore(ContactRecovery):
                 values["phone"] = value
                 seen_phone = True
             elif name == "BDAY":
-                values["birthday"] = value
+                values["birthday"] = normal_birthday(value) or value
             elif name == "ORG":
                 parts = ContactStore._split_vcard_components(raw_value)
                 values["company"] = parts[0] if parts else ""
