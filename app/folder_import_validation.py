@@ -163,6 +163,16 @@ def valid_stored_source_path(path: object, name: object) -> bool:
     return len(path.encode("utf-8")) <= 4096
 
 
+def _windows_reserved_segment(segment: str) -> bool:
+    """Reject Windows device aliases and forbidden destination characters."""
+    stem = segment.partition(".")[0].rstrip(" ").upper()
+    return (
+        any(char in '<>"|?*' for char in segment)
+        or stem in {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+        or bool(re.fullmatch(r"(?:COM|LPT)[1-9\u00b9\u00b2\u00b3]", stem))
+    )
+
+
 def validate_upload_batch(files, relative_paths, *, folder_import: bool) -> str | None:
     if folder_import and any(not isinstance(path, str) or len(path) > 4096 for path in relative_paths):
         return "Relativer Ordnerpfad ist ungültig oder zu lang."
@@ -191,6 +201,8 @@ def validate_upload_batch(files, relative_paths, *, folder_import: bool) -> str 
         # Require the same canonical path that the saved provenance can display.
         # Keep legacy flat uploads and the normalized separator behavior unchanged.
         if not valid_stored_source_path(relative, filename.rsplit("/", 1)[-1]):
+            return "Ungültiger relativer Ordnerpfad."
+        if any(_windows_reserved_segment(segment) for segment in segments):
             return "Ungültiger relativer Ordnerpfad."
         key = relative.casefold()
         if key in seen:
