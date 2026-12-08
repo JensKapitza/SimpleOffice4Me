@@ -165,6 +165,8 @@ jobs:
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci-browser.txt
           python -m pip install --editable .
+          python -m unittest -v tests.test_ci_ubuntu_browser_sources
+          bash tools/ci_prepare_ubuntu_browser_sources.sh
           python -m playwright install --with-deps chromium
       - name: Verify navigation, consent, notices and history in Chromium
         run: python tests/browser/screen_support_smoke.py

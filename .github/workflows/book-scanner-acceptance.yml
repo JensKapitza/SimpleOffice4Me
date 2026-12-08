@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths: &scanner_paths
       - '.github/workflows/book-scanner-acceptance.yml'
+      - 'tools/ci_prepare_ubuntu_browser_sources.sh'
+      - 'tools/ci_ubuntu_browser_sources.py'
       - 'Dockerfile'
       - '.dockerignore'
       - 'deploy/docker/entrypoint.sh'
@@ -153,6 +155,7 @@ jobs:
           Dir::Etc::sourceparts "-";
           APT
           sudo install -m 0644 "$apt_scope" "$runner_scope"
+          bash tools/ci_prepare_ubuntu_browser_sources.sh
           python -m playwright install --with-deps --no-shell chromium
       - name: Scan synthetic barcodes and share a reviewed PDF without reselecting it
         env:

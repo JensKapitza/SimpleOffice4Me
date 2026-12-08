@@ -468,11 +468,11 @@ final class ManagedCalendarProviderAcceptance {
         }
     }
 
-    private static LocalCalendarProbe readLocalCalendarFixture(ContentResolver resolver) {
+    private static LocalCalendarProbe readLocalCalendarFixture(ContentResolver resolver, String name) {
         try (Cursor rows = resolver.query(Calendars.CONTENT_URI,
                 new String[]{Calendars._ID, Calendars.VISIBLE, Calendars.SYNC_EVENTS},
                 Calendars.ACCOUNT_NAME + "=? AND " + Calendars.ACCOUNT_TYPE + "=? AND " + Calendars.NAME + "=?",
-                new String[]{LOCAL_NAME, CalendarContract.ACCOUNT_TYPE_LOCAL, LOCAL_NAME}, null)) {
+                new String[]{name, CalendarContract.ACCOUNT_TYPE_LOCAL, name}, null)) {
             require(rows != null, "Independent LOCAL fixture query failed");
             if (!rows.moveToFirst()) return new LocalCalendarProbe(0, false, false);
             LocalCalendarProbe probe = new LocalCalendarProbe(rows.getLong(0),
@@ -482,14 +482,14 @@ final class ManagedCalendarProviderAcceptance {
         }
     }
 
-    private static long awaitLocalCalendarFixture(ContentResolver resolver, long returnedId) {
+    static long awaitLocalCalendarFixture(ContentResolver resolver, long returnedId, String name) {
         // The returned URI can report zero; use the actual unique provider row,
         // never a guessed ID, missing-row fallback, or a repeated insert.
         long deadline = SystemClock.elapsedRealtime() + FIXTURE_VISIBLE_TIMEOUT_MS;
         boolean everPresent = false;
         LocalCalendarProbe probe;
         do {
-            probe = readLocalCalendarFixture(resolver);
+            probe = readLocalCalendarFixture(resolver, name);
             everPresent |= probe.id() > 0;
             if (probe.usable()) {
                 require(returnedId == 0 || returnedId == probe.id(),
@@ -553,7 +553,7 @@ final class ManagedCalendarProviderAcceptance {
         require(calendarUri != null, "Android refused to insert the independent LOCAL test calendar");
         long returnedId = ContentUris.parseId(calendarUri);
         require(returnedId >= 0, "Android returned an invalid LOCAL calendar URI");
-        long calendarId = awaitLocalCalendarFixture(resolver, returnedId);
+        long calendarId = awaitLocalCalendarFixture(resolver, returnedId, LOCAL_NAME);
 
         ContentValues event = new ContentValues();
         event.put(Events.CALENDAR_ID, calendarId);
