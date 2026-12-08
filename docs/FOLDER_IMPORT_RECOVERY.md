@@ -170,6 +170,12 @@ be represented in UTC (including offset overflow at year boundaries) or exceeds
 An already recorded legacy value is retained unchanged; retry time is never
 substituted. Valid offsets and UTC boundary values remain supported.
 
+For legacy folder provenance with no `imported_at` field, the authenticated
+detail uses the document's original indexed `first_seen_at`, exactly as replay
+recovery does. Explicit null or invalid origin timestamps remain unknown; a
+valid recorded origin timestamp takes precedence. The display never substitutes
+the last access time or writes a missing field back to the document.
+
 Folder-upload preflight additionally rejects Windows device aliases (including
 superscript COM/LPT digits, CONIN$, CONOUT$ and spaces before a device-name
 extension) and Windows-forbidden filename characters in every destination

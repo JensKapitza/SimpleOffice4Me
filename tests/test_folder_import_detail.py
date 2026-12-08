@@ -51,3 +51,32 @@ class FolderImportDetailTests(unittest.TestCase):
         projected = self.projection(source_file_path=path, source_file_name=path.rsplit("/", 1)[-1])
         self.assertEqual(path, projected["path"])
         self.assertEqual(path.encode("utf-8"), projected["path"].encode("utf-8"))
+
+    def test_legacy_missing_import_clock_uses_original_document_index_time(self):
+        origin = {"source_file_name": "sample.txt", "source_file_path": "Inbox/sample.txt"}
+        document = {"first_seen_at": "2026-12-04T10:00:00+01:00",
+                    "last_seen_at": "2026-12-08T15:00:00Z",
+                    "attributes": {"folder_import_origin": origin}}
+        for _ in range(2):
+            self.assertEqual(datetime(2026, 12, 4, 9, tzinfo=UTC),
+                             folder_import_detail(document)["imported_at"])
+        self.assertNotIn("imported_at", origin)
+
+    def test_explicit_origin_clock_takes_precedence_and_unknown_stays_unknown(self):
+        origin = {"source_file_name": "sample.txt", "source_file_path": "Inbox/sample.txt"}
+        document = {"first_seen_at": "2026-12-04T10:00:00Z",
+                    "attributes": {"folder_import_origin": origin}}
+        for value, expected in (("2026-12-05T13:00:00Z", datetime(2026, 12, 5, 13, tzinfo=UTC)),
+                                (None, None), ("invalid", None)):
+            with self.subTest(value=value):
+                origin["imported_at"] = value
+                self.assertEqual(expected, folder_import_detail(document)["imported_at"])
+                self.assertEqual(value, origin["imported_at"])
+        del origin["imported_at"]
+        for value in (None, "2026-12-04", "0001-01-01T00:00:00+01:00"):
+            with self.subTest(first_seen=value):
+                document["first_seen_at"] = value
+                self.assertIsNone(folder_import_detail(document)["imported_at"])
+        document["first_seen_at"] = "2026-12-04T10:00:00Z"
+        document["attributes"] = {}
+        self.assertIsNone(folder_import_detail(document))
