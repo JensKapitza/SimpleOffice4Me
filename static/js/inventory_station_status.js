@@ -157,6 +157,7 @@
     const deviceTable = network.querySelector("[data-network-interfaces]");
     const rows = deviceTable.querySelector("tbody");
     const timestamp = network.querySelector("[data-network-observation-time]");
+    const timestampValue = timestamp.querySelector("[data-network-observation-value]");
     const labels = new Map(Array.from(network.querySelectorAll("[data-network-label]"),
       item => [item.dataset.networkLabel, item.content.textContent.trim()]));
     bindFile(network.querySelector("[data-network-file]"), () => {
@@ -165,7 +166,7 @@
       for (const cell of cells) cell.textContent = "";
       deviceTable.hidden = true;
       timestamp.hidden = true;
-      timestamp.querySelector("time").textContent = "";
+      timestampValue.replaceChildren();
       rows.replaceChildren();
     }, raw => {
       const report = projectNetwork(raw);
@@ -178,9 +179,10 @@
       }
       table.hidden = false;
       if (report.observedAt) {
-        const timeLabel = timestamp.querySelector("time");
+        const timeLabel = document.createElement("time");
         timeLabel.dateTime = report.observedAt;
         timeLabel.textContent = report.observedAt.replace("T", " ").replace("Z", " UTC");
+        timestampValue.replaceChildren(timeLabel);
         timestamp.hidden = false;
       }
       const radios = report.radios ?? [];
