@@ -12,16 +12,22 @@ from tools import android_nfc_fallback_acceptance as runner
 
 
 class AndroidCalendarLaterEditAcceptanceTests(unittest.TestCase):
-    def test_scanner_image_can_collect_without_playwright(self):
+    def test_host_calendar_and_archive_checks_run_without_playwright(self):
         probe = """
 import builtins
 original_import = builtins.__import__
 def without_playwright(name, *args, **kwargs):
     if name.partition(".")[0] == "playwright":
-        raise ModuleNotFoundError("Playwright is not installed")
+        raise ModuleNotFoundError("Playwright is not installed", name="playwright")
     return original_import(name, *args, **kwargs)
 builtins.__import__ = without_playwright
 import tests.test_android_calendar_later_edit_acceptance
+import unittest
+from tests.test_android_apk_build_matrix import AndroidArchiveWebviewReadinessTest
+suite = unittest.defaultTestLoader.loadTestsFromTestCase(AndroidArchiveWebviewReadinessTest)
+expected = suite.countTestCases()
+result = unittest.TextTestRunner().run(suite)
+assert result.wasSuccessful() and not result.skipped and result.testsRun == expected
 """
         subprocess.run([sys.executable, "-c", probe], check=True, timeout=10)
 
