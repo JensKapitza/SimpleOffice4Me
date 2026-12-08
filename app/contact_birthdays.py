@@ -1,23 +1,18 @@
 """Birthdays remain dates; a missing year is not a guessed one."""
-from datetime import date
 import re
 
+from .contact_date_values import normal_birthday as normal_birthday
 from .contact_property_values import property_values
 
 
-def normal_birthday(value):
-    if not isinstance(value, str) or not value:
-        return ""
-    try:
-        if re.fullmatch(r"--[0-9]{2}-[0-9]{2}", value):
-            date.fromisoformat("2000-" + value[2:])
-        elif re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-            date.fromisoformat(value)
-        else:
-            return ""
-        return value
-    except ValueError:
-        return ""
+def birthday_display_contact(contact):
+    """Format legacy dates for display without rewriting the saved contact."""
+    fields = contact.get("fields", {})
+    original = fields.get("birthday")
+    birthday = normal_birthday(original)
+    if not birthday or birthday == original:
+        return contact
+    return {**contact, "fields": {**fields, "birthday": birthday}}
 
 
 def birthday_conflict(left, right):

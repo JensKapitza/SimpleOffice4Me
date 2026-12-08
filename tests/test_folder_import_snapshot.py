@@ -61,6 +61,48 @@ class FolderImportSnapshotTests(unittest.TestCase):
         finally:
             self.assertEqual(2, stream.tell())
 
+    def test_incoming_stream_failures_are_retryable_without_provenance_write(self):
+        for failure in ("tell", "seek", "read", "restore", "closed"):
+            with self.subTest(failure=failure):
+                self.logger.reset_mock()
+                raw = io.BytesIO(self.content)
+                raw.seek(2)
+                stream = Mock(wraps=raw)
+                if failure == "restore":
+                    def seek(position):
+                        if position == 2:
+                            raise OSError("private synthetic path")
+                        return raw.seek(position)
+                    stream.seek.side_effect = seek
+                elif failure == "closed":
+                    raw.close()
+                elif failure == "read":
+                    stream.read.side_effect = [raw.read(1), OSError("private synthetic path")]
+                    raw.seek(2)
+                else:
+                    getattr(stream, failure).side_effect = OSError("private synthetic path")
+                with self.assertRaises(FolderImportProvenanceError):
+                    existing_matching_folder_import(
+                        self.store, self.storage, self.destination, self.source,
+                        self.import_id, "owner", "", stream, self.logger,
+                    )
+                self.store.update_metadata.assert_not_called()
+                self.logger.warning.assert_called_once()
+                self.assertNotIn("private synthetic path", str(self.logger.warning.call_args))
+                if failure == "read":
+                    self.assertEqual(2, raw.tell())
+
+    def test_different_bytes_are_still_a_conflict_and_position_is_restored(self):
+        stream = io.BytesIO(b"different bytes")
+        stream.seek(2)
+        self.assertIsNone(existing_matching_folder_import(
+            self.store, self.storage, self.destination, self.source,
+            self.import_id, "owner", "", stream, self.logger,
+        ))
+        self.assertEqual(2, stream.tell())
+        self.store.update_metadata.assert_not_called()
+        self.logger.warning.assert_not_called()
+
     def test_verified_copy_must_describe_the_same_object_version_and_location(self):
         for key, value in (
             ("object_id", SimpleNamespace(value="other-doc")),
