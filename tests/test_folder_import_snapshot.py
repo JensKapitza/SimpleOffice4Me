@@ -44,7 +44,11 @@ class FolderImportSnapshotTests(unittest.TestCase):
     def copy_bytes(self, reference, target):
         self.assertEqual("doc-id", reference.value)
         target.write(self.content)
-        return SimpleNamespace(ok=True, value=SimpleNamespace(size=len(self.content)))
+        return SimpleNamespace(ok=True, value=SimpleNamespace(
+            size=len(self.content), object_id=reference,
+            version=hashlib.sha256(self.content).hexdigest(),
+            location=SimpleNamespace(relative_path=self.destination),
+        ))
 
     def replay(self):
         stream = io.BytesIO(self.content)
@@ -56,6 +60,22 @@ class FolderImportSnapshotTests(unittest.TestCase):
             )
         finally:
             self.assertEqual(2, stream.tell())
+
+    def test_verified_copy_must_describe_the_same_object_version_and_location(self):
+        for key, value in (
+            ("object_id", SimpleNamespace(value="other-doc")),
+            ("version", "0" * 64),
+            ("location", SimpleNamespace(relative_path="other.txt")),
+        ):
+            with self.subTest(key=key):
+                def mismatched_copy(reference, target):
+                    result = self.copy_bytes(reference, target)
+                    setattr(result.value, key, value)
+                    return result
+
+                self.storage.copy_verified_to.side_effect = mismatched_copy
+                self.assertIsNone(self.replay())
+                self.store.update_metadata.assert_not_called()
 
     def test_change_during_verified_copy_prevents_success_and_provenance_write(self):
         before = copy.deepcopy(self.metadata)
