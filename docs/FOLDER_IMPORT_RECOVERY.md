@@ -178,7 +178,7 @@ the source selection; existing documents and original bytes are not changed.
 Vor dem Speichern kann eine Ordnerauswahl über „Ordnervorschau“ schreibfrei
 geprüft werden: `POST /documents/upload/preview` validiert dieselben Manifeste
 wie der Import, hasht die Dateien im Stream und meldet je Datei Name, Pfad,
-Größe, Änderungszeit, SHA-256-Kürzel und Duplikatstatus (Hash bereits im
+Größe, Änderungszeit, SHA-256-Kürzel und Duplikatstatus (vollständiger Hash und Bytezahl bereits im
 gemeinsamen Bestand). Maximal 1000 Dateien je Vorschau; die Duplikatsuche ist
 auf 10.000 Indexeinträge begrenzt. Ein fehlender, inkonsistenter oder nicht
 lesbarer Index meldet wie ein überschrittenes Limit „unbekannt“. Die Vorschau
@@ -195,7 +195,17 @@ Innerhalb der Auswahl erkennt die Vorschau zusätzlich wiederholte Inhalte
 anhand des vollständigen SHA-256 und der Bytezahl. Nur weitere Vorkommen
 nach der ersten Datei erhalten `duplicate_in_batch: true`; die Anzeige und
 Summen unterscheiden dies von bereits im gemeinsamen Bestand gefundenen
-Hashes (`duplicate`). Der Stapelabgleich funktioniert auch ohne lesbaren
+Inhalten (`duplicate`). Der Stapelabgleich funktioniert auch ohne lesbaren
 Bestandsindex. Dateiname und gekürzte Anzeige-Hashes sind keine Identität.
 Diese Vorschau überspringt keine Dateien und ändert weder Speichern noch
 physische Deduplizierung.
+
+Der Bestandsabgleich verbindet die vorhandenen SQLite-Projektionen
+`document_listing` und `scan_file` über Dokument-ID und relativen Pfad.
+Nur bei übereinstimmendem Metadatenpfad, vollständigem SHA-256 und einer
+gültigen indizierten Bytezahl ist ein Treffer möglich. Eine vorhandene
+Metadaten-Größe muss ebenfalls übereinstimmen. Fehlende oder widersprüchliche
+öffentliche Einträge ergeben einen unbekannten Bestandsstatus; private
+Dokumente bleiben ausgeschlossen. Der Treffer beschreibt den Indexstand,
+keine erneute Verifikation der gespeicherten Datei und keine physische
+Deduplizierung.

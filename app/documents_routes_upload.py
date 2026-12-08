@@ -119,7 +119,7 @@ def upload_preview():
             "size": size,
             "sha256": hex_digest[:16],
             "modified_ms": modified if isinstance(modified, int) else None,
-            "duplicate": None if dup_unknown else hex_digest in known,
+            "duplicate": None if dup_unknown else content_key in known,
             "duplicate_in_batch": duplicate_in_batch,
         })
     defaults = _settings().settings()["documents"]
