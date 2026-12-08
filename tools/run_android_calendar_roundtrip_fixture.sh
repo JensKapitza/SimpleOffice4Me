@@ -21,11 +21,19 @@ hardware=$(tadb shell getprop ro.hardware | tr -d '\r')
 registered=$(tadb shell pm list instrumentation "$app" | tr -d '\r')
 grep -Fxq "instrumentation:$runner (target=$app)" <<<"$registered"
 
-result=$(timeout 60 adb -s "$serial" shell am instrument -w -r -e disposable yes \
-  -e calendar_roundtrip_stage "$stage" -e calendar_roundtrip_date "$day" "$runner" | tr -d '\r')
+if ! result=$(timeout 60 adb -s "$serial" shell am instrument -w -r -e disposable yes \
+  -e calendar_roundtrip_stage "$stage" -e calendar_roundtrip_date "$day" "$runner" | tr -d '\r'); then
+  echo "Android synthetic calendar fixture command failed at $stage" >&2
+  exit 1
+fi
 if ! grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_calendar_roundtrip_fixture=pass' <<<"$result" \
    || ! grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"; then
-  echo "Android synthetic calendar fixture failed at $stage" >&2
+  reason=$(sed -nE 's/^INSTRUMENTATION_RESULT: simpleoffice_calendar_roundtrip_diagnostic=([A-Za-z0-9_]{1,60}:[A-Za-z0-9_]{1,60}:[0-9]{1,5}|CalendarFixtureFailure)$/\1/p' <<<"$result")
+  if [[ -n "$reason" && "$reason" != *$'\n'* ]]; then
+    printf 'Android synthetic calendar fixture failed at %s (%s)\n' "$stage" "$reason" >&2
+  else
+    printf 'Android synthetic calendar fixture failed at %s\n' "$stage" >&2
+  fi
   exit 1
 fi
 

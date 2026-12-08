@@ -30,7 +30,7 @@ final class AndroidCalendarRoundtripFixture {
 
     private AndroidCalendarRoundtripFixture() {}
 
-    static void run(Context target, Context test, UiAutomation automation, String stage, String date) {
+    static void run(Context target, UiAutomation automation, String stage, String date) {
         require("seed".equals(stage) || "verify-initial".equals(stage) || "verify-exported".equals(stage),
                 "Unknown calendar fixture stage");
         require(date != null && date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"), "Invalid calendar fixture date");
@@ -38,7 +38,8 @@ final class AndroidCalendarRoundtripFixture {
         require(day.toString().equals(date) && day.getYear() >= 2026 && day.getYear() < 2100,
                 "Invalid calendar fixture date");
         ContentResolver resolver = target.getContentResolver();
-        SharedPreferences state = test.getSharedPreferences("calendar-roundtrip-acceptance", Context.MODE_PRIVATE);
+        // This instrumentation executes as the target APK's UID, not the test package's UID.
+        SharedPreferences state = target.getSharedPreferences("calendar-roundtrip-acceptance", Context.MODE_PRIVATE);
         long start = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
         long end = day.plusDays(2).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
         Fixture picked;
@@ -95,7 +96,11 @@ final class AndroidCalendarRoundtripFixture {
                 .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
                 .appendQueryParameter(Calendars.ACCOUNT_NAME, name)
                 .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL).build();
-        long calendarId = positiveId(resolver.insert(scope, calendar));
+        Uri inserted = resolver.insert(scope, calendar);
+        require(inserted != null, "Calendar fixture insert was refused");
+        long returnedId = ContentUris.parseId(inserted);
+        require(returnedId >= 0, "Calendar fixture returned an invalid calendar identity");
+        long calendarId = ManagedCalendarProviderAcceptance.awaitLocalCalendarFixture(resolver, returnedId, name);
         ContentValues appointment = new ContentValues();
         appointment.put(Events.CALENDAR_ID, calendarId);
         appointment.put(Events.TITLE, TITLE);

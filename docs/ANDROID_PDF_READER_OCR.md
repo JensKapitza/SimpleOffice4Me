@@ -107,3 +107,18 @@ der Stream abgebrochen, es wird kein Audio-Objekt für Teilbytes erzeugt und
 keine Fehlermeldung aus dem Teilinhalt ausgewählt. Gültige WAV-Signatur,
 MIME-Typ und serverseitige Zugriffsprüfungen bleiben unverändert. Nach einem
 Fehler ist ein ausdrücklicher erneuter Versuch möglich.
+
+### Vorlesesprache unabhängig von der Oberfläche
+
+Über **Vorlesesprache** im Vorlesefeld kannst du **App-Standard**, **Deutsch**
+oder **English** wählen. Das gilt auch für die Vorlesefunktion in Mail- und
+EML-Vorschauen. Die Auswahl gilt für das aktuelle Vorlesen, bei mehreren
+PDF-Seiten für den gesamten Durchlauf. Sie stellt weder die Oberfläche noch
+die Texterkennung um.
+
+Wird Englisch ausdrücklich gewählt, verwendet Piper das konfigurierte
+englische Modell, nicht stillschweigend das Standardmodell. Ist es nicht
+vorhanden, kann die App nur dann mit einer englischen Android-Offlinestimme
+vorlesen, wenn diese Betriebsart bzw. der Android-Ersatz bereits freigegeben
+ist. Sonst erscheint ein Hinweis. Erkannten Text kannst du unabhängig von
+einer Stimme anzeigen.

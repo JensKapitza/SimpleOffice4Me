@@ -1,3 +1,6 @@
+import os
+import subprocess
+import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
@@ -47,6 +50,55 @@ class CalendarAcceptanceTests(unittest.TestCase):
         readback = runner.index('run_android_calendar_roundtrip_fixture.sh "$serial" verify-exported')
         self.assertLess(seed, launch)
         self.assertLess(launch, readback)
+
+    def test_fixture_uses_target_private_storage_and_resolves_persisted_calendar(self):
+        src = Path("android/apk/app/src/androidTest/java/de/simpleoffice4me/android")
+        fixture = (src / "AndroidCalendarRoundtripFixture.java").read_text()
+        instrumentation = (src / "ManagedContactsProviderAcceptance.java").read_text()
+        self.assertIn('target.getSharedPreferences("calendar-roundtrip-acceptance", Context.MODE_PRIVATE)', fixture)
+        self.assertNotIn("test.getSharedPreferences", fixture)
+        self.assertIn("AndroidCalendarRoundtripFixture.run(getTargetContext(), getUiAutomation(),", instrumentation)
+        self.assertIn("awaitLocalCalendarFixture(resolver, returnedId, name)", fixture)
+        self.assertIn("verify(resolver, unrelated, UNRELATED, TITLE, start, end)", fixture)
+
+    def test_fixture_reports_only_one_allowlisted_code_location(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / "adb"
+            fake.write_text(
+                '#!/bin/bash\n'
+                'case "$*" in\n'
+                '  *ro.hardware) echo ranchu ;;\n'
+                '  *list[[:space:]]instrumentation*) echo "instrumentation:de.simpleoffice4me.android.test/'
+                'de.simpleoffice4me.android.ManagedContactsProviderAcceptance (target=de.simpleoffice4me.android)" ;;\n'
+                '  *instrument*) printf "%s\\n" "$FIXTURE_RESULT"; exit "$FIXTURE_STATUS" ;;\n'
+                '  *) exit 91 ;;\n'
+                'esac\n',
+                encoding="utf-8",
+            )
+            fake.chmod(0o700)
+            for status, diagnostics, expected in (
+                ("0", "AssertionError:create:71", "failed at seed (AssertionError:create:71)"),
+                ("0", "/private/unrelated-data", "fixture failed at seed"),
+                ("0", "AssertionError:create:71\nINSTRUMENTATION_RESULT: "
+                      "simpleoffice_calendar_roundtrip_diagnostic=IllegalStateException:run:52", "fixture failed at seed"),
+                ("2", "AssertionError:create:71", "fixture command failed at seed"),
+            ):
+                with self.subTest(status=status, expected=expected):
+                    fixture_result = (
+                        f"INSTRUMENTATION_RESULT: simpleoffice_calendar_roundtrip_diagnostic={diagnostics}\n"
+                        "INSTRUMENTATION_CODE: 0\nINSTRUMENTATION_RESULT: private=must-not-log"
+                    )
+                    output = subprocess.run(
+                        ["bash", "tools/run_android_calendar_roundtrip_fixture.sh", "emulator-5564", "seed", str(DAY)],
+                        env={**os.environ, "PATH": f"{directory}:{os.environ['PATH']}",
+                             "FIXTURE_RESULT": fixture_result, "FIXTURE_STATUS": status},
+                        capture_output=True, encoding="utf-8", check=False,
+                    )
+                    self.assertEqual(1, output.returncode)
+                    self.assertIn(expected, output.stderr)
+                    self.assertNotIn("private", output.stderr)
+                    if expected.endswith("seed"):
+                        self.assertNotIn("AssertionError", output.stderr)
 
     def test_preview_and_write_approval_are_bound_to_actual_choice_and_identity(self):
         self.assertEqual("13", _calendar_preview_id(review_row(), DAY, INITIAL, linked=False))

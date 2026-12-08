@@ -573,7 +573,7 @@ def register(bp) -> None:
         if not has_feature(g.user, "documents"):
             return read_aloud_error("source_unavailable", 404)
         try:
-            part, version = requested_mail_selection(64, parts=request.args.get("parts") == "1")
+            part, version, voice = requested_mail_selection(64, parts=request.args.get("parts") == "1")
         except ReadAloudError as exc:
             return read_aloud_error(exc.code, exc.status)
         return private_audio_response(
@@ -581,7 +581,7 @@ def register(bp) -> None:
                 Path(current_app.config["DOCUMENT_ROOT"]), str(g.user["username"]),
                 document_id, version, part=part,
             ),
-            language=g.language, recheck_source=True, allow_device_voice=True,
+            language=voice or g.language, recheck_source=True, allow_device_voice=True, explicit_language=voice is not None,
         )
 
     @bp.get("/documents/<document_id>/eml-metadata.json", endpoint="eml_metadata")
