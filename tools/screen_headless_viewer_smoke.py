@@ -51,12 +51,14 @@ async def private_application_peer(reported, *, chromium_only: bool):
 
 
 @asynccontextmanager
-async def separate_application_peer(reported, *, chromium_only: bool):
+async def separate_application_peer(reported, *, chromium_only: bool, worker_expires: bool):
     parent, child = socket.socketpair()
     with parent, child:
         command = [sys.executable, "-m", "tools.screen_headless_viewer_smoke", "--worker-fd", str(child.fileno())]
         if chromium_only:
             command.append("--chromium-only")
+        if worker_expires:
+            command.append("--worker-expires")
         process = await asyncio.create_subprocess_exec(*command, pass_fds=(child.fileno(),))
         child.close()
         try:
@@ -70,15 +72,18 @@ async def separate_application_peer(reported, *, chromium_only: bool):
                 await process.wait()
 
 
-async def _run_child(worker_fd: int, *, chromium_only: bool):
+async def _run_child(worker_fd: int, *, chromium_only: bool, worker_expires: bool):
     reported = []
     with socket.socket(fileno=worker_fd) as endpoint, patch(
         "aioice.ice.get_host_addresses", return_value=["127.0.0.1"]
     ):
         endpoint.set_inheritable(False)
         opener = partial(private_application_peer, reported, chromium_only=chromium_only)
-        assert await serve_private_channel(endpoint, opener, lifetime_seconds=40) == "closed"
-        assert reported == ["closed"]
+        deadline = 20 if worker_expires else 40
+        result = await serve_private_channel(endpoint, opener, lifetime_seconds=deadline)
+        assert result == ("expired" if worker_expires else "closed"), result
+        if not worker_expires:
+            assert reported == ["closed"]
 
 
 _HAS_RED = """() => {
@@ -131,7 +136,7 @@ async def wait_view(published, managed):
                 await ready
 
 
-async def smoke(executable, *, chromium_only: bool):
+async def smoke(executable, *, chromium_only: bool, worker_expires: bool):
     # This fixture has no external interfaces, real accounts or access to a host desktop.
     with (tempfile.TemporaryDirectory() as state, patch.object(screen_share, "audit"),
           patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"])):
@@ -142,7 +147,8 @@ async def smoke(executable, *, chromium_only: bool):
         origin = f"http://127.0.0.1:{server.server_port}"
         client = app.test_client()
         offered, closed = asyncio.Queue(), []
-        opener = partial(separate_application_peer, closed, chromium_only=chromium_only)
+        opener = partial(separate_application_peer, closed, chromium_only=chromium_only,
+                         worker_expires=worker_expires)
         managed = asyncio.create_task(run_headless_view(
             "owner", "viewer", opener, offered.put_nowait, lifetime_seconds=35))
         try:
@@ -153,10 +159,14 @@ async def smoke(executable, *, chromium_only: bool):
                 assert client.get(path, headers={"X-Test-Actor": actor}).status_code == 404
             async with check_viewer(origin, view, executable) as page:
                 assert client.delete(endpoint, headers={"X-Test-Actor": "viewer", "X-CSRF-Token": TOKEN}).status_code == 403
-                assert client.delete(endpoint, headers={"X-Test-Actor": "owner", "X-CSRF-Token": TOKEN}).status_code == 200
-                assert "closed" == await asyncio.wait_for(managed, 4)
+                if worker_expires:
+                    assert "worker-closed" == await asyncio.wait_for(managed, 23)
+                else:
+                    assert client.delete(endpoint, headers={"X-Test-Actor": "owner", "X-CSRF-Token": TOKEN}).status_code == 200
+                    assert "closed" == await asyncio.wait_for(managed, 4)
                 await page.wait_for_function("document.querySelector('#screen-remote-video').srcObject === null")
                 assert not screen_share.headless_receiver_signals(view["session_id"], 0)
+                assert client.get(path, headers={"X-Test-Actor": "viewer"}).status_code == 404
                 assert closed == ["closed"]
         finally:
             managed.cancel()
@@ -167,6 +177,8 @@ async def smoke(executable, *, chromium_only: bool):
             screen_share._sessions.clear()
     print("screen_headless_" + ("synthetic" if chromium_only else "xvfb") + "_to_browser=pass", flush=True)
     print("screen_headless_separate_worker=pass", flush=True)
+    if worker_expires:
+        print("screen_headless_worker_expiry_revokes_browser=pass", flush=True)
 
 
 def main():
@@ -174,11 +186,14 @@ def main():
     parser.add_argument("--chromium-executable", type=lambda x: str(Path(x).resolve(strict=True)))
     parser.add_argument("--chromium-only", action="store_true", help="Use synthetic frames, not a Linux app.")
     parser.add_argument("--worker-fd", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--worker-expires", action="store_true", help="Verify receiver cleanup after worker expiry.")
     args = parser.parse_args()
     if args.worker_fd is not None:
-        asyncio.run(_run_child(args.worker_fd, chromium_only=args.chromium_only))
+        asyncio.run(_run_child(args.worker_fd, chromium_only=args.chromium_only, worker_expires=args.worker_expires))
         return
-    asyncio.run(asyncio.wait_for(smoke(args.chromium_executable, chromium_only=args.chromium_only), 52))
+    asyncio.run(asyncio.wait_for(smoke(
+        args.chromium_executable, chromium_only=args.chromium_only, worker_expires=args.worker_expires
+    ), 52))
 
 
 if __name__ == "__main__":
