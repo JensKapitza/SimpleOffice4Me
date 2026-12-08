@@ -120,6 +120,7 @@ def main():
     cli.add_argument("--serial", required=True)
     cli.add_argument("--photo-ocr", action="store_true", help="Also verify bundled photo OCR offline")
     cli.add_argument("--photo-capture", action="store_true", help="Also verify native camera and gallery launches")
+    cli.add_argument("--device-source-dialogs", action="store_true")
     args = cli.parse_args()
     serial = args.serial
     if not re.fullmatch(r"emulator-\d+", serial):
@@ -163,6 +164,12 @@ def main():
 
                 verify_photo_capture(page, serial)
                 print("simpleoffice_android_native_capture_intents=pass", flush=True)
+            if args.device_source_dialogs:
+                from tools.android_device_source_dialog_acceptance import verify_dialogs
+                from tools.android_sms_download_acceptance import Device
+
+                verify_dialogs(page, Device("adb", serial))
+                print("simpleoffice_device_source_consent_dialogs=pass", flush=True)
     finally:
         _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
 
