@@ -190,3 +190,12 @@ Dokumente, Herkunftsmetadaten und Audit werden durch den Abgleich nicht verände
 für genau diesen Import mitgeben; gespeicherte Standardeinstellungen bleiben
 unverändert. Die Bestätigung nutzt den normalen Importablauf erneut — die
 Vorschau legt keine Zwischendaten auf dem Server ab.
+
+Innerhalb der Auswahl erkennt die Vorschau zusätzlich wiederholte Inhalte
+anhand des vollständigen SHA-256 und der Bytezahl. Nur weitere Vorkommen
+nach der ersten Datei erhalten `duplicate_in_batch: true`; die Anzeige und
+Summen unterscheiden dies von bereits im gemeinsamen Bestand gefundenen
+Hashes (`duplicate`). Der Stapelabgleich funktioniert auch ohne lesbaren
+Bestandsindex. Dateiname und gekürzte Anzeige-Hashes sind keine Identität.
+Diese Vorschau überspringt keine Dateien und ändert weder Speichern noch
+physische Deduplizierung.

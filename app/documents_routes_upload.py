@@ -94,6 +94,7 @@ def upload_preview():
     max_bytes = int(current_app.config["MAX_CONTENT_LENGTH"])
     known, dup_unknown = _library_content_hashes(_store())
     described = []
+    seen_content: set[tuple[str, int]] = set()
     total_bytes = 0
     for item_index, item in enumerate(files):
         digest, size = hashlib.sha256(), 0
@@ -108,6 +109,9 @@ def upload_preview():
             digest.update(block)
         total_bytes += size
         hex_digest = digest.hexdigest()
+        content_key = (hex_digest, size)
+        duplicate_in_batch = content_key in seen_content
+        seen_content.add(content_key)
         modified = source_modified_times[item_index]
         described.append({
             "name": item.filename.replace(chr(92), "/").rsplit("/", 1)[-1],
@@ -116,6 +120,7 @@ def upload_preview():
             "sha256": hex_digest[:16],
             "modified_ms": modified if isinstance(modified, int) else None,
             "duplicate": None if dup_unknown else hex_digest in known,
+            "duplicate_in_batch": duplicate_in_batch,
         })
     defaults = _settings().settings()["documents"]
     response = jsonify({"ok": True, "files": described,

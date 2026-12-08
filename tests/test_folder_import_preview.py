@@ -89,6 +89,41 @@ class FolderImportPreviewTests(PublicHttpTestCase):
         self.assertEqual(200, foreign.status_code)
         self.assertTrue(foreign.get_json()["files"][0]["duplicate"])
 
+    def test_preview_distinguishes_batch_duplicates_from_library_matches(self):
+        content = b"shared bytes"
+        response = self.client.post(
+            "/documents/upload",
+            data=folder_batch(["root/stored.txt"], [content], extra={"batch_upload": "1"}),
+            headers=self.headers,
+        )
+        self.assertEqual(200, response.status_code)
+        paths = ["root/a.txt", "root/b.txt", "root/sub/a.txt", "root/c.txt"]
+        contents = [content, b"other", b"other", content]
+        response = self.client.post(
+            "/documents/upload/preview", data=folder_batch(paths, contents), headers=self.headers,
+        )
+        self.assertEqual(200, response.status_code)
+        files = response.get_json()["files"]
+        self.assertEqual([True, False, False, True], [entry["duplicate"] for entry in files])
+        self.assertEqual([False, False, True, True], [entry["duplicate_in_batch"] for entry in files])
+        self.assertEqual(1, self.stored_count())
+
+    def test_preview_batch_duplicates_are_known_when_library_index_is_unavailable(self):
+        paths = ["root/a.txt", "root/b.txt", "root/sub/a.txt", "root/c.txt"]
+        contents = [b"", b"", b"x", b"y"]
+        with patch("app.documents_routes_upload._library_content_hashes", return_value=(set(), True)):
+            response = self.client.post(
+                "/documents/upload/preview", data=folder_batch(paths, contents), headers=self.headers,
+            )
+        self.assertEqual(200, response.status_code)
+        payload = response.get_json()
+        self.assertTrue(payload["batch"]["duplicates_unknown"])
+        self.assertEqual([None] * 4, [entry["duplicate"] for entry in payload["files"]])
+        self.assertEqual(
+            [False, True, False, False], [entry["duplicate_in_batch"] for entry in payload["files"]],
+        )
+        self.assertEqual(0, self.stored_count())
+
     def test_preview_fresh_store_stays_uninitialized(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "fresh"
