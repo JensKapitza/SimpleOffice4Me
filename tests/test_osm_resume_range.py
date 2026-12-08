@@ -1,0 +1,125 @@
+"""Regression coverage for validating OSM resumed downloads before publication."""
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+from app.osm_address_storage import LocalAddressIndex, _resume_range
+
+
+class OsmResumeRangeTests(unittest.TestCase):
+    def test_valid_ranges(self):
+        for headers in (
+            {"Content-Range": "bytes 1024-2047/2048", "Content-Length": "1024"},
+            {"Content-Range": "bytes 1024-2047/2048"},
+        ):
+            with self.subTest(headers=headers):
+                self.assertEqual((2048, 2048), _resume_range(headers, 1024))
+        self.assertEqual((1536, 2048), _resume_range({"Content-Range": "bytes 1024-1535/2048"}, 1024))
+
+    def test_invalid_ranges(self):
+        for headers, offset in (
+            ({}, 1024),
+            ({"Content-Range": "bytes 0-1023/2048"}, 1024),
+            ({"Content-Range": "bytes 1025-2047/2048"}, 1024),
+            ({"Content-Range": "bytes 1024-2048/2048"}, 1024),
+            ({"Content-Range": "bytes 1024-1023/2048"}, 1024),
+            ({"Content-Range": "bytes 1024-2047/*"}, 1024),
+            ({"Content-Range": "bytes 1024-2047/2048", "Content-Length": "2048"}, 1024),
+            ({"Content-Range": "bytes 0-2047/2048"}, 0),
+        ):
+            with self.subTest(headers=headers, offset=offset), self.assertRaises(ValueError):
+                _resume_range(headers, offset)
+
+    @staticmethod
+    def _response(status, headers, body):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
+        response.status = status
+        response.getcode.return_value = status
+        response.headers = headers
+        response.read.side_effect = [body, b""]
+        return response
+
+    def test_rejects_wrong_range_before_touching_partial_or_published_file(self):
+        for headers in (
+            {"Content-Range": "bytes 0-1023/2048", "Content-Length": "1024"},
+            {"Content-Length": "1024"},
+            {"Content-Range": "bytes 1024-2048/2048", "Content-Length": "1024"},
+        ):
+            with self.subTest(headers=headers), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(root)
+                index.data_dir.mkdir(parents=True)
+                target = index.data_dir / "germany-latest.osm.pbf"
+                partial = index.data_dir / "germany-latest.osm.pbf.part"
+                target.write_bytes(b"published")
+                partial.write_bytes(b"a" * 1024)
+                response = self._response(206, headers, b"b" * 1024)
+                with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ):
+                    with self.assertRaisesRegex(ValueError, "OSM download returned"):
+                        index.download_region("germany")
+                response.read.assert_not_called()
+                self.assertEqual(b"published", target.read_bytes())
+                self.assertEqual(b"a" * 1024, partial.read_bytes())
+                self.assertEqual("error", index._stored_status()["state"])
+
+    def test_valid_resume_and_full_response_fallback_publish_expected_bytes(self):
+        for status, headers, body, expected in (
+            (206, {"Content-Range": "bytes 1024-2047/2048", "Content-Length": "1024"}, b"b" * 1024,
+             b"a" * 1024 + b"b" * 1024),
+            (200, {"Content-Length": "2048"}, b"c" * 2048, b"c" * 2048),
+        ):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(root)
+                index.data_dir.mkdir(parents=True)
+                partial = index.data_dir / "germany-latest.osm.pbf.part"
+                partial.write_bytes(b"a" * 1024)
+                response = self._response(status, headers, body)
+                with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ) as open_source:
+                    target = index.download_region("germany")
+                self.assertEqual("bytes=1024-", open_source.call_args.args[0].get_header("Range"))
+                self.assertEqual(expected, target.read_bytes())
+                self.assertFalse(partial.exists())
+
+    def test_oversized_range_body_is_not_published_or_appended(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(root)
+            index.data_dir.mkdir(parents=True)
+            target = index.data_dir / "germany-latest.osm.pbf"
+            partial = index.data_dir / "germany-latest.osm.pbf.part"
+            target.write_bytes(b"published")
+            partial.write_bytes(b"a" * 1024)
+            response = self._response(206, {"Content-Range": "bytes 1024-2047/2048"}, b"b" * 1025)
+            with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
+                "app.osm_address_storage._open_geofabrik", return_value=response
+            ):
+                with self.assertRaisesRegex(ValueError, "exceeded its Content-Range"):
+                    index.download_region("germany")
+            self.assertEqual(b"published", target.read_bytes())
+            self.assertEqual(b"a" * 1024, partial.read_bytes())
+
+    def test_oversized_later_block_rolls_back_entire_response(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(root)
+            index.data_dir.mkdir(parents=True)
+            target = index.data_dir / "germany-latest.osm.pbf"
+            partial = index.data_dir / "germany-latest.osm.pbf.part"
+            target.write_bytes(b"published")
+            partial.write_bytes(b"a" * 1024)
+            end = 1024 + 1024 * 1024
+            response = self._response(206, {"Content-Range": f"bytes 1024-{end - 1}/{end}"}, b"")
+            response.read.side_effect = [b"b" * (1024 * 1024), b"!"]
+            with patch.object(index, "region_info", return_value={"bytes": end}), patch(
+                "app.osm_address_storage._open_geofabrik", return_value=response
+            ):
+                with self.assertRaisesRegex(ValueError, "exceeded its Content-Range"):
+                    index.download_region("germany")
+            self.assertEqual(b"published", target.read_bytes())
+            self.assertEqual(b"a" * 1024, partial.read_bytes())
+            status = index._stored_status()
+            self.assertEqual("error", status["state"])
+            self.assertEqual(1024, status["downloaded_bytes"])
