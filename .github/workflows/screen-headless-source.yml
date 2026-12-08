@@ -3,7 +3,14 @@ name: Linux headless screen source
 on:
   pull_request:
     paths:
-      - app/screen_headless_source.py
+      - app/screen_headless_*.py
+      - app/screen_share.py
+      - app/screen_support.py
+      - requirements-ci-headless-screen.*
+      - static/js/screen_share.js
+      - templates/screen/index.html
+      - tools/screen_headless_viewer_smoke.py
+      - tests/test_screen_headless_*.py
       - tools/screen_headless_source_smoke.py
       - tests/test_screen_headless_source.py
       - .github/workflows/screen-headless-source.yml
@@ -27,3 +34,34 @@ jobs:
           sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::http::Timeout=15 install -y --no-install-recommends xvfb ffmpeg x11-utils xfonts-base
       - name: Capture the fixed test windows without a desktop session
         run: python3 tools/screen_headless_source_smoke.py
+
+
+  viewer-pipeline:
+    name: Fixed Linux test app through the private Screen viewer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Install signed Ubuntu graphics packages
+        run: |
+          bash tools/ci_prepare_ubuntu_browser_sources.sh
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::http::Timeout=15 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::http::Timeout=15 install -y --no-install-recommends xvfb ffmpeg x11-utils xfonts-base
+      - name: Install locked media test tooling and Chromium
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci-browser.txt -r requirements-ci-headless-screen.txt
+          python -m pip install --editable .
+          python -m playwright install --with-deps chromium
+      - name: Verify the isolated test app reaches only its intended browser account
+        env:
+          SIMPLEOFFICE_DISABLE_BACKGROUND_TASKS: '1'
+        run: |
+          export SIMPLEOFFICE_STATE_DIR="$(mktemp -d)"
+          export SIMPLEOFFICE_DOCUMENT_ROOT="$SIMPLEOFFICE_STATE_DIR/documents"
+          python -m unittest -v tests.test_screen_headless_source tests.test_screen_headless_peer tests.test_screen_headless_media tests.test_screen_headless_worker tests.test_screen_share
+          python -m tools.screen_headless_viewer_smoke
