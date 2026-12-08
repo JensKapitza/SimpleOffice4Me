@@ -50,3 +50,13 @@ class PullRequestRuntimeMatrixTests(unittest.TestCase):
             "run:", ">-", "python", "-m", "unittest", "-v",
             "tests.test_onvif_setup_http", "tests.test_onvif_setup_plan", "tests.test_onvif_media_probe",
         ])
+
+    def test_osm_download_regressions_run_on_both_runtimes(self):
+        step = re.search(
+            r"(?ms)^      - name: Verify Geofabrik download and resumption\n"
+            r"(.*?)(?=^      - |\Z)", self.job)
+        self.assertIsNotNone(step, "Geofabrik download regression step is missing")
+        self.assertEqual(step.group(1).split(), [
+            "run:", ">-", "python", "-m", "unittest", "-v",
+            "tests.test_osm_redirect_vendor", "tests.test_osm_resume_range", "tests.test_osm_resume_identity",
+        ])
