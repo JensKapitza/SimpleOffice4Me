@@ -21,3 +21,10 @@ def normal_birthday(value):
         return value
     except ValueError:
         return ""
+
+
+def vcard4_birthday(value):
+    """Use RFC 6350 basic-form dates while leaving an unknown year unknown."""
+    canonical = normal_birthday(value)
+    prefix = "--" if canonical.startswith("--") else ""
+    return prefix + canonical.replace("-", "")
