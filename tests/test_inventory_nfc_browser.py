@@ -213,5 +213,26 @@ class InventoryNfcBrowserTests(PublicHttpTestCase):
                 expect(page.locator("#title")).to_have_value("New object if submitted")
                 self.assertEqual(origin + "/inventory", page.url)
                 self.assertEqual(2, len(objects.objects()))
+
+                # Manual entry wins over a delayed result from an already started scan.
+                page.evaluate("""() => {
+                    window.SimpleOfficeNativeNfc.start = id => { window.currentNfcRequest = id; return 'ok'; };
+                    window.SimpleOfficeNativeNfc.stop = id => { window.stoppedNfcRequest = id; };
+                }""")
+                capture_scan = page.locator("#scan-nfc")
+                capture_scan.click()
+                expect(capture_scan).to_have_attribute("aria-busy", "true")
+                capture.fill("AABB")
+                before = len(responses)
+                self.assertTrue(page.evaluate("""() => {
+                    window.dispatchEvent(new CustomEvent('simpleoffice:nfc', {
+                        detail: {requestId: window.currentNfcRequest, state:'ok', serial:'DEAD'}
+                    }));
+                    return window.stoppedNfcRequest === window.currentNfcRequest;
+                }"""))
+                expect(capture_scan).not_to_have_attribute("aria-busy", "true")
+                expect(capture).to_have_value("AABB")
+                self.assertEqual(before, len(responses))
+                self.assertEqual(2, len(objects.objects()))
             finally:
                 browser.close()

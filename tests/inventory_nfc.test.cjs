@@ -335,3 +335,63 @@ test('only a fresh exact no-match can deliberately copy UID into an empty captur
   await tick();
   assert.equal(use.hidden,true,'incomplete lookup cannot create an offer');
 });
+
+test('typing a tag in the draft cancels an active scan and preserves the manual input', async () => {
+  const {helper, readers, reading} = setup();
+  const field = new EventTarget();
+  field.value = 'AABB';
+  const button = Object.assign(new EventTarget(), {setAttribute() {}, removeAttribute() {}});
+  const found = [], statuses = [];
+  const controls = helper.bindControls({
+    nfc: field, nfcButton: button, page: new EventTarget(), english: true,
+    setStatus(message, kind) { statuses.push([message, kind]); },
+    duplicateProbe(uid) { found.push(uid); },
+  });
+  button.dispatchEvent(new Event('click'));
+  field.value = 'CCDD';
+  field.dispatchEvent(new Event('input'));
+  readers[0].dispatchEvent(reading('12:34'));
+  await new Promise(setImmediate);
+  assert.equal(controls.isScanning(), false);
+  assert.equal(field.value, 'CCDD');
+  assert.deepEqual(found, []);
+  assert.equal(readers[0].signal.aborted, true);
+  assert.deepEqual(statuses.at(-1), ['NFC scan cancelled.', 'warning']);
+  button.dispatchEvent(new Event('click'));
+  readers[1].dispatchEvent(reading('55:66'));
+  await new Promise(setImmediate);
+  assert.equal(field.value, '5566');
+  assert.deepEqual(found, ['5566']);
+  assert.deepEqual(statuses.at(-1), ['NFC ID entered. Review and save the form.', 'success']);
+
+  button.dispatchEvent(new Event('click'));
+  readers[2].dispatchEvent(reading('77:88'));
+  field.value = 'EEFF';
+  field.dispatchEvent(new Event('input'));
+  await new Promise(setImmediate);
+  assert.equal(controls.isScanning(), false);
+  assert.equal(field.value, 'EEFF', 'typed input wins even if a result just resolved');
+  assert.deepEqual(found, ['5566']);
+  assert.deepEqual(statuses.at(-1), ['NFC scan cancelled.', 'warning']);
+});
+
+test('switching to keyboard mode after a scan resolves keeps the keyboard instructions', async () => {
+  const {helper, readers, reading} = setup();
+  const field = Object.assign(new EventTarget(), {value: 'AABB', focus() {}, select() {}});
+  const button = Object.assign(new EventTarget(), {setAttribute() {}, removeAttribute() {}});
+  const keyboard = new EventTarget();
+  const found = [], statuses = [];
+  const controls = helper.bindControls({
+    nfc: field, nfcButton: button, keyboardButton: keyboard, page: new EventTarget(), english: true,
+    setStatus(message, kind) { statuses.push([message, kind]); },
+    duplicateProbe(uid) { found.push(uid); },
+  });
+  button.dispatchEvent(new Event('click'));
+  readers[0].dispatchEvent(reading('77:88'));
+  keyboard.dispatchEvent(new Event('click'));
+  await new Promise(setImmediate);
+  assert.equal(controls.isScanning(), false);
+  assert.equal(field.value, 'AABB');
+  assert.deepEqual(found, []);
+  assert.deepEqual(statuses.at(-1), ['Hold the tag to the USB reader. Its ID appears in this field.', 'primary']);
+});
