@@ -84,6 +84,30 @@ durchgehend verbunden; für die Abschaltprüfung nur SimpleOffice stoppen.
   schaltet nach bestätigter Testkopie, der Aktor schaltet ohne SimpleOffice ab.
   Nicht beobachtete Schritte als offen markieren, nicht aus der Quittung ableiten.
 
+### Geplante Kopie getrennt abnehmen
+
+Für den geplanten Auslöser muss der Kopierjob mit `--notify-account`
+das exakte freigegebene lokale SimpleOffice-Konto angeben. `--actor`
+ist nur für das Kopierprotokoll und ersetzt den Empfänger nicht. Ohne
+Empfänger kann die Kopie also erfolgreich sein, ohne dass ein Schaltjob
+entsteht. `--run-id` weglassen, damit jeder Aufruf eine neue Kennung
+bekommt, oder pro geplantem Lauf eine neue Kennung vergeben. Dieselbe
+Kennung nur für echte Wiederholungsversuche desselben Laufs verwenden.
+
+Vor der Hardwareabnahme eine getrennte Test-Spiegelung einrichten und
+den Aktor zunächst ausgeschaltet lassen. Über den tatsächlichen
+Zeitplan eine Änderung an einer Testdatei kopieren lassen und prüfen,
+ob genau der freigegebene Aktor einschaltet. Einen späteren Lauf mit
+anderer Änderung und neuer Kennung getrennt prüfen. Einen unveränderten
+Lauf und einen Wiederholungsversuch mit derselben Kennung nicht als
+neues Signal werten. Einen Teillauf mit einem nicht verfügbaren zweiten
+Ziel ebenfalls ohne Schaltsignal prüfen. Erst ein vollständig erfolgreicher
+Wiederholungsversuch mit tatsächlich kopierten Dateien darf signalisieren.
+Falls ein Abschalt-Countdown vorausgesetzt wird,
+an der Testlampe auch das Abschalten bei getrenntem SimpleOffice
+beobachten. Die automatische Ausführung und der beobachtete Schaltzustand
+sind zwei getrennte Abnahmepunkte.
+
 ## Verlauf nach Änderung einer Regel
 
 Jeder neue Versuch speichert, ob die freigegebene Regel ein- oder ausschalten wollte. Der Verlauf zeigt die ursprüngliche Auslösezeit und Frist mit gespeicherter Absenderzeitzone. Hat der Hintergrunddienst den Job beendet, erscheint auch dessen Abschlusszeit in derselben Zeitzone. Eine wartende Aktion ohne Abschluss erhält keinen erfundenen Zeitstempel. Ältere Aufträge ohne Aufzeichnung werden nicht als Ein- oder Ausschalten geraten. Aufträge einer inzwischen geänderten Regel werden als blockiert gezeigt. „Vom Gateway angenommen“ bedeutet keine Bestätigung des physischen Zustands.
