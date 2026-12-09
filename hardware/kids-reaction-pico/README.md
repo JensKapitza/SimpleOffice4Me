@@ -123,10 +123,11 @@ ein per Langdruck vorgemerkter Wechsel wird erst dann angewendet.
 
 `station_display.py` und `display_refresh.py` verbinden die Firmware mit
 einem **optional selbst bereitgestellten Anzeigeadapter**. Standardmäßig bleiben
-`DISPLAY_FACTORY` und `DISPLAY_KEY` auf `None`. Es ist noch kein
-I²C-/SPI-Treiber für ein konkretes E-Paper-Display enthalten.
+`DISPLAY_FACTORY` und `DISPLAY_KEY` auf `None`. Für ein bekanntes SSD1306-I²C-OLED
+gibt es das optionale Profil unten. E-Paper- und SPI-Modelle sind dadurch nicht
+abgedeckt.
 
-Für einen geprüften lokalen Adapter: Beide Module auf das Board kopieren und
+Für einen eigenen lokalen Adapter: Beide Module auf das Board kopieren und
 in `array_profile.py` eine `DISPLAY_FACTORY` hinterlegen, die ein Objekt mit
 `columns`, `rows`, `busy()` und `start(lines)` liefert. `busy()` ist eine
 einzelne Abfrage; `start(lines)` startet höchstens einen kurzen, begrenzten
@@ -149,6 +150,38 @@ bleibt die Blättertaste reserviert und löst keine andere Aktion aus.
 `HOLD_MS` muss zwischen 1000 und 5000 liegen. Die Abnahme verwendet Testdoubles;
 elektrische Anschlüsse, BUSY-Polarität und Transferdauer für ein bestimmtes
 Panel sind nicht verifiziert.
+
+#### Optional: SSD1306-I²C-OLED (128 × 32 oder 128 × 64)
+
+Nur verwenden, wenn das Datenblatt des Moduls SSD1306, die Auflösung, die
+I²C-Adresse und 3,3-V-Kompatibilität bestätigt. Auf dem Pico: SDA = GP6,
+SCL = GP7, zusätzlich GND; Versorgung und Pull-ups nach dem Modul-Datenblatt
+für 3,3 V anschließen. GPIOs sind keine physischen Pin-Nummern. Kein Anschluss an
+5-V-Pull-ups. Verwechslungen mit SH1106, SPI und E-Paper nicht durch Ausprobieren
+der Profile lösen.
+
+Die optionale Datei `station_oled.py` und den [SSD1306-Treiber aus MicroPython-lib](https://github.com/micropython/micropython-lib/blob/a08087249fda8a7994f7c54ccaad29fb9fcc448a/micropython/drivers/display/ssd1306/ssd1306.py)
+ausdrücklich auf dem Gerät bereitstellen. Die Standardinstallation bleibt
+unverändert und lädt keinen Treiber nach. Beispiel für das lokale `array_profile.py`:
+
+```python
+from station_oled import I2C_PINS, open_oled
+
+RESERVED = I2C_PINS  # oder zu den bereits reservierten GPIOs hinzufügen
+DISPLAY_FACTORY = lambda: open_oled(64, 0x3C)  # Höhe 32 oder 64, Adresse laut Modul
+DISPLAY_NAME = "Werkstatt"
+# DISPLAY_KEY optional auf die Position eines separaten Momenttasters setzen
+```
+
+Der Adapter zeichnet pro neuer Seite einmal; während einer aktiven Runde wird
+das Display nicht angesprochen. Fehlender Treiber, ungeeignete Firmware oder unvollständige I²C-Übertragung
+sperren nur das optionale Display. Der schmale 32-Pixel-Bildschirm benötigt mehrere Seiten,
+daher ist eine separate Blättertaste dort sinnvoll. Der größere Bildschirm
+zeigt den Überblick im Regelfall auf einer Seite. Keine Live-Zeitmessung
+oder Hardware-Kompatibilität aus den Tests ableiten. MicroPython v1.29.0 (Unix)
+und der oben verlinkte Treiber haben beide Auflösungen mit virtueller I²C-
+Schnittstelle durchlaufen; ein echtes Panel wurde nicht angeschlossen.
+
 
 ### Station benennen und einfache Shortcuts testen
 

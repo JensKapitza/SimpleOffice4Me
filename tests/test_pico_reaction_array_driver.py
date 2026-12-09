@@ -1,3 +1,4 @@
+import ast
 import importlib
 import sys
 import unittest
@@ -17,6 +18,28 @@ class EndLoop(Exception):
 
 
 class DriverTests(unittest.TestCase):
+    def test_array_driver_avoids_unsupported_sequence_unpacking(self):
+        path = Path(__file__).resolve().parents[1] / "hardware" / "kids-reaction-pico" / "array_driver.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        unsupported = [
+            node.lineno for node in ast.walk(tree)
+            if isinstance(node, (ast.List, ast.Tuple, ast.Set))
+            and any(isinstance(item, ast.Starred) for item in node.elts)
+        ]
+        self.assertEqual([], unsupported)
+
+    def test_oled_reserved_pins_remain_excluded(self):
+        validate_profile((15, 10, 11, 12, 13, 16, 17), 2, "LED", (6, 7))
+
+        def forbidden(*args, **kwargs):
+            self.fail("hardware must not be opened for overlapping OLED pins")
+
+        for buttons, dip, led in (((6, 15), None, None), ((15, 16), 7, None), ((15, 16), None, 6)):
+            with self.subTest(buttons=buttons, dip=dip, led=led), self.assertRaisesRegex(ValueError, "overlaps"):
+                run(forbidden, forbidden, lambda: 0, lambda a, b: a - b, forbidden,
+                    "0123456789abcdef", buttons=buttons, dip=dip, find_led=led,
+                    reserved=(6, 7), display_factory=forbidden)
+
     def test_pin_conflicts_reject_before_output_activation(self):
         for bits in [((15, 4), None, None, ()), ((15, 16), 16, None, ()),
                      ((15, 16), 12, 14, ()), ((15, 16), 12, "LED", (16,)),

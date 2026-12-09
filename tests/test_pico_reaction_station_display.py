@@ -1,16 +1,30 @@
+import ast
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hardware" / "kids-reaction-pico"))
 try:
     from display_refresh import RefreshGate
     from station_display import StationDisplay, status_pages
+    from station_oled import OledSnapshot, open_oled
 finally:
     sys.path.pop(0)
 
 
 class DisplayTests(unittest.TestCase):
+    def test_pico_snapshot_avoids_sequence_unpacking_not_supported_by_micropython(self):
+        path = Path(__file__).resolve().parents[1] / "hardware" / "kids-reaction-pico" / "station_display.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        unsupported = [
+            node.lineno for node in ast.walk(tree)
+            if isinstance(node, (ast.List, ast.Tuple, ast.Set))
+            and any(isinstance(item, ast.Starred) for item in node.elts)
+        ]
+        self.assertEqual([], unsupported)
+
     def test_small_profile_is_paginated_without_losing_identity(self):
         pages = status_pages(14, 2, station_id="A7EF", mode="shortcut", connected=True, master="Werkstatt")
         self.assertGreater(len(pages), 1)
@@ -112,3 +126,71 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(("timeout",), refresh.step(110, busy=True))
         self.assertIsNone(refresh.step(111, busy=False))
         self.assertEqual(offline, refresh.confirmed)
+
+class OledSnapshotTests(unittest.TestCase):
+    def test_explicit_bus_and_panel_are_selected_without_scanning(self):
+        panel = Mock(spec=["fill", "text", "show"])
+        driver = Mock(return_value=panel)
+        bus = Mock()
+        machine = SimpleNamespace(Pin=lambda pin: pin, I2C=bus)
+        with patch.dict(sys.modules, {"machine": machine, "ssd1306": SimpleNamespace(SSD1306_I2C=driver)}):
+            with self.assertRaises(ValueError):
+                open_oled(48)
+            with self.assertRaises(ValueError):
+                open_oled(64, 0x44)
+            bus.assert_not_called()
+            oled = open_oled(32, 0x3D)
+        bus.assert_called_once_with(1, sda=6, scl=7, freq=400_000, timeout=50_000)
+        driver.assert_called_once()
+        width, height, checked_bus = driver.call_args.args
+        self.assertEqual((128, 32), (width, height))
+        self.assertEqual({"addr": 0x3D}, driver.call_args.kwargs)
+        bus.return_value.writeto.return_value = 2
+        bus.return_value.writevto.return_value = 3
+        self.assertEqual(2, checked_bus.writeto(0x3D, b"ab"))
+        self.assertEqual(3, checked_bus.writevto(0x3D, (b"a", b"bc")))
+        bus.return_value.writeto.return_value = 1
+        bus.return_value.writevto.return_value = 2
+        with self.assertRaisesRegex(OSError, "incomplete OLED command"):
+            checked_bus.writeto(0x3D, b"ab")
+        with self.assertRaisesRegex(OSError, "incomplete OLED frame"):
+            checked_bus.writevto(0x3D, (b"a", b"bc"))
+        self.assertEqual((16, 4), (oled.columns, oled.rows))
+        self.assertFalse(oled.busy())
+
+    def test_show_only_when_idle_with_snapshot_layout(self):
+        panel = Mock(spec=["fill", "text", "show"])
+        oled = OledSnapshot(panel, 64)
+        self.assertEqual((16, 8), (oled.columns, oled.rows))
+        with patch.dict(sys.modules, {"display_refresh": SimpleNamespace(RefreshGate=RefreshGate)}):
+            display = StationDisplay(oled, lambda a, b: a - b, name="Küche")
+        display.update(0, "A7EF", "locked", False)
+        display.update(1, "A7EF", "locked", False)
+        panel.text.assert_any_call("Snapshot", 0, 0, 1)
+        panel.text.assert_any_call("ID: A7EF", 0, 8, 1)
+        panel.text.assert_any_call("Name: Kuche", 0, 16, 1)
+        panel.text.assert_any_call("Link: Getrennt", 0, 32, 1)
+        panel.show.assert_called_once()
+        count = len(panel.mock_calls)
+        display.update(2, "A7EF", "game", True, round_active=True)
+        self.assertEqual(count, len(panel.mock_calls))
+
+    def test_invalid_frame_and_missing_dependency_do_not_touch_hardware(self):
+        panel = Mock(spec=["fill", "text", "show"])
+        display = OledSnapshot(panel, 32)
+        with self.assertRaises(ValueError):
+            display.start(("X" * 17,))
+        with self.assertRaises(ValueError):
+            display.start(("X",) * 5)
+        self.assertEqual([], panel.mock_calls)
+        with patch.dict(sys.modules, {"ssd1306": None}):
+            with self.assertRaisesRegex(OSError, "optional SSD1306"):
+                open_oled(64)
+
+    def test_disables_display_on_firmware_without_bounded_bus(self):
+        driver = Mock()
+        machine = SimpleNamespace(Pin=lambda pin: pin, I2C=Mock(side_effect=TypeError))
+        with patch.dict(sys.modules, {"machine": machine, "ssd1306": SimpleNamespace(SSD1306_I2C=driver)}):
+            with self.assertRaisesRegex(OSError, "hardware I2C with timeout"):
+                open_oled(64)
+        driver.assert_not_called()

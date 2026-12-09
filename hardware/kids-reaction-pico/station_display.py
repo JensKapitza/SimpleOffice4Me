@@ -53,7 +53,7 @@ class StationDisplay:
                 self.columns, self.rows, station_id=station_id, name=self.name, mode=mode, connected=connected
             ) for line in page)
             body = self.rows - 1
-            self.pages = tuple(("Snapshot", *lines[i:i + body]) for i in range(0, len(lines), body))
+            self.pages = tuple(("Snapshot",) + lines[i:i + body] for i in range(0, len(lines), body))
             self.page = min(self.page, len(self.pages) - 1)
             self.status = status
         frame = self.pages[self.page]

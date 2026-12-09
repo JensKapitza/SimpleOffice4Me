@@ -13,7 +13,9 @@ GRANT_MS = 40
 def validate_profile(buttons, dip, find_led, reserved):
     if not 2 <= len(buttons) <= 7:
         raise ValueError("array requires two to seven momentary pins")
-    used = [UART_TX, UART_RX, CUE, *buttons, *reserved]
+    used = [UART_TX, UART_RX, CUE]
+    used.extend(buttons)
+    used.extend(reserved)
     if dip is not None:
         used.append(dip)
     if find_led is not None and find_led != "LED":
