@@ -316,6 +316,78 @@ class FolderImportBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_reloaded_folder_reuses_metadata_from_the_first_server_batch(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.document_store import DocumentStore
+
+        with sync_playwright() as playwright:
+            browser = self._launch_chromium(playwright)
+            context = browser.new_context(viewport={"width": 390, "height": 844})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(101)])
+                page.locator("#preview-folder-import").click()
+                expect(page.locator("#folder-import-preview")).to_be_visible()
+                page.locator("#preview-tags").fill("chosen")
+                page.locator("#preview-state").fill("reviewed")
+                page.evaluate("""() => {
+                  window.batchMetadata = [];
+                  const serverFetch = window.fetch.bind(window);
+                  window.fetch = async (url, options) => {
+                    if (!String(url).endsWith('/documents/upload')) return serverFetch(url, options);
+                    const data = options.body;
+                    window.batchMetadata.push([
+                      data.get('preview_tags'), data.get('preview_state'), data.get('import_id'),
+                    ]);
+                    if (window.batchMetadata.length === 2) {
+                      return new Response(JSON.stringify({ok: false, error: 'temporary upload failure'}), {
+                        status: 503, headers: {'Content-Type': 'application/json'},
+                      });
+                    }
+                    return serverFetch(url, options);
+                  };
+                }""")
+                page.locator("#document-upload-form button[type=submit]").click()
+                status = page.locator("#document-selection")
+                expect(status).to_contain_text("temporary upload failure", timeout=90000)
+                store = DocumentStore(app.config["DOCUMENT_ROOT"])
+                self.assertEqual(100, len(store.list_documents()))
+                original_import = page.evaluate("window.batchMetadata[0][2]")
+                page.reload(wait_until="domcontentloaded")
+                self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(101)])
+                page.locator("#preview-folder-import").click()
+                expect(page.locator("#folder-import-preview")).to_be_visible()
+                page.locator("#preview-tags").fill("changed")
+                page.locator("#preview-state").fill("new")
+                page.evaluate("""() => {
+                  const send = window.fetch.bind(window);
+                  window.importIdsAfterReload = [];
+                  window.fetch = (url, options) => {
+                    if (String(url).endsWith('/documents/upload')) {
+                      window.importIdsAfterReload.push(options.body.get('import_id'));
+                    }
+                    return send(url, options);
+                  };
+                }""")
+                page.locator("#document-upload-form button[type=submit]").click()
+                expect(status).to_contain_text(_FOLDER_COMPLETED_RE, timeout=90000)
+                expect(status).to_contain_text("Original tags and status were kept for this import.")
+                self.assertEqual([original_import] * 2, page.evaluate("window.importIdsAfterReload"))
+                documents = store.list_documents()
+                self.assertEqual(101, len(documents))
+                self.assertEqual(101, len({doc["document_id"] for doc in documents}))
+                wrong = [(doc["last_path"], doc["state"], doc["tags"]) for doc in documents
+                         if doc["state"] != "reviewed" or "chosen" not in doc["tags"] or "changed" in doc["tags"]]
+                self.assertEqual([], wrong)
+            finally:
+                context.close()
+                browser.close()
+
     def test_flat_import_source_is_visible_in_document_detail(self):
         from playwright.sync_api import expect, sync_playwright
         from app.document_store import DocumentStore

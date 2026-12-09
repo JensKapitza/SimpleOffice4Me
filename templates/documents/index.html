@@ -83,6 +83,7 @@
     progressSuffix: '{{ ' MiB done).' if g.language == 'en' else ' MiB abgeschlossen).' }}',
     completedMid: '{{ ' completed: ' if g.language == 'en' else ' abgeschlossen: ' }}',
     completedSuffix: '{{ ' MiB imported.' if g.language == 'en' else ' MiB importiert.' }}',
+    retainedMetadata: '{{ ' Original tags and status were kept for this import.' if g.language == 'en' else ' Ursprüngliche Tags und der ursprüngliche Status wurden beibehalten.' }}',
     pausedMid1: '{{ 'Import paused after ' if g.language == 'en' else 'Import nach ' }}',
     pausedSuffix: '{{ ' files. You can resume with the same selected files.' if g.language == 'en' else ' Dateien angehalten. Mit denselben ausgewählten Dateien können Sie fortsetzen.' }}',
     failedMid1: '{{ ' failed after ' if g.language == 'en' else ' nach ' }}',
@@ -466,6 +467,7 @@
     // Show the actual retained values when continuing the same import.
     previewTags.value = previewOverrides.tags;
     previewState.value = previewOverrides.state;
+    let retainedMetadata = false;
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
     try {
       while (checkpoint.nextIndex < totalFiles) {
@@ -552,6 +554,7 @@
           throw new Error(payload && (payload.error || payload.message) || errorDetails ||
             STR.batchRejectedMid + response.status + STR.batchRejectedSuffix);
         }
+        retainedMetadata ||= payload.retained_metadata === true;
         checkpoint.nextIndex = end;
         checkpoint.completedBytes += batch.reduce((sum, file) => sum + file.size, 0);
         status.textContent = importLabel + STR.preparedMid1 + checkpoint.nextIndex + STR.preparedMid2 + totalFiles +
@@ -562,7 +565,8 @@
         browserFolderImportCheckpoint = null;
         if (isFolder) sessionStorage.removeItem('simpleoffice.folder-import-resume.v1');
         status.textContent = importLabel + STR.completedMid + totalFiles + ' ' + STR.filesUnit + ', ' +
-          (totalBytes / 1048576).toFixed(1) + STR.completedSuffix;
+          (totalBytes / 1048576).toFixed(1) + STR.completedSuffix +
+          (retainedMetadata ? STR.retainedMetadata : '');
       } else if (browserFolderImportCancelRequested) {
         status.textContent = STR.pausedMid1 + checkpoint.nextIndex + STR.preparedMid2 + totalFiles +
           STR.pausedSuffix;
