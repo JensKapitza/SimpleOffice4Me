@@ -169,7 +169,8 @@
       try {
         const uid = await scan({signal: controller.signal});
         nfc.removeEventListener('input', onManualInput);
-        if (!controller.signal.aborted) applyNfc(uid);
+        if (controller.signal.aborted) throw Object.assign(new Error('abort'), {code: 'abort'});
+        applyNfc(uid);
       } catch (error) {
         if (!session.quiet) {
           setStatus(scanFailureText(error?.code, EN, timedOut), 'warning');

@@ -29,6 +29,10 @@ def _decode_folder_manifests(file_count):
         validate_source_identity_groups,
     )
 
+    for field in ("relative_paths", "source_ids", "source_modified_ms"):
+        if len(request.form.getlist(field)) > 1:
+            return None, "Ordnerimport unvollständig: Mehrfach übermittelte Manifestfelder."
+
     relative_paths, error = decode_relative_path_manifest(
         request.form.get("relative_paths", ""), file_count
     )
