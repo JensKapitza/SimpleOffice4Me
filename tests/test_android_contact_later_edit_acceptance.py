@@ -7,7 +7,8 @@ from unittest.mock import Mock, patch
 
 from tools.android_contact_later_edit_acceptance import (
     APP, CONTACTS_PAGE, DEVICE_BIRTHDAY, NAME, OFFICE_BIRTHDAY, PAGE, SOURCE_GRANTS,
-    incoming_birthday_review, resume_contact_roundtrip, verify_later_contact_edit, verify_revoked_contacts,
+    CONFLICT_OFFICE_BIRTHDAY, birthday_conflict_review, incoming_birthday_review, resume_contact_roundtrip,
+    verify_birthday_conflict_cancellation, verify_later_contact_edit, verify_revoked_contacts,
 )
 from tools.android_device_source_dialog_acceptance import IMPORT_CONSENT
 
@@ -54,6 +55,12 @@ class LaterContactAcceptanceTests(unittest.TestCase):
             self.assertEqual(candidate_identity, identity)
             timeline.append("verify readback")
 
+        def conflict(page, candidate_device, candidate_identity):
+            self.assertEqual(page, "fresh test page")
+            self.assertIs(candidate_device, device)
+            self.assertEqual(candidate_identity, identity)
+            timeline.append("verify conflict")
+
         def revoke(serial, candidate_identity, candidate_open, candidate_device):
             self.assertEqual(serial, "emulator-5554")
             self.assertEqual(candidate_identity, identity)
@@ -66,7 +73,10 @@ class LaterContactAcceptanceTests(unittest.TestCase):
                 timeline.clear()
                 with patch("tools.android_contact_later_edit_acceptance.subprocess.run", side_effect=fixture), patch(
                     "tools.android_contact_later_edit_acceptance.verify_later_contact_edit", side_effect=verify,
-                ), patch("tools.android_contact_later_edit_acceptance.verify_revoked_contacts", side_effect=revoke):
+                ), patch("tools.android_contact_later_edit_acceptance.verify_revoked_contacts", side_effect=revoke), patch(
+                    "tools.android_contact_later_edit_acceptance.verify_birthday_conflict_cancellation",
+                    side_effect=conflict,
+                ), patch("builtins.print") as markers:
                     if fail:
                         with self.assertRaises(subprocess.CalledProcessError):
                             resume_contact_roundtrip("emulator-5554", identity, webview, device)
@@ -74,11 +84,82 @@ class LaterContactAcceptanceTests(unittest.TestCase):
                         resume_contact_roundtrip("emulator-5554", identity, webview, device)
                 expected = ["verify-exported", "mutate-android"]
                 if not fail:
-                    expected += ["open", "verify readback", "close", "verify-android-edited", "verify revocation"]
+                    expected += ["open", "verify conflict", "verify readback", "close", "verify-android-edited", "verify revocation"]
                 self.assertEqual(expected, timeline)
+                if fail:
+                    markers.assert_not_called()
+                else:
+                    markers.assert_called_once_with(
+                        "simpleoffice_contact_birthday_conflict_cancellation=pass", flush=True,
+                    )
         runner = Path("tools/android_nfc_fallback_acceptance.py").read_text(encoding="utf-8")
         self.assertIn("contact_identity = verify_contact_import(", runner)
         self.assertIn("resume_contact_roundtrip(serial, contact_identity, apk_webview", runner)
+
+    def test_conflict_requires_both_exact_labelled_dates_and_the_original_contact(self):
+        for android, office in (
+            ("Birthday on Android:", "Birthday in SimpleOffice:"),
+            ("Geburtstag auf Android:", "Geburtstag in SimpleOffice:"),
+        ):
+            with self.subTest(android=android):
+                message = (f"{NAME} · #35\n\n{android} {DEVICE_BIRTHDAY}\n"
+                           f"{office} {CONFLICT_OFFICE_BIRTHDAY}")
+                node = control("message", message)
+                self.assertTrue(birthday_conflict_review(node, "35"))
+                self.assertFalse(birthday_conflict_review(node, "42"))
+                self.assertFalse(birthday_conflict_review({**node, "package": "another.app"}, "35"))
+                self.assertFalse(birthday_conflict_review({**node, "text": message.splitlines()[0]}, "35"))
+                swapped = message.replace(DEVICE_BIRTHDAY, "temporary").replace(
+                    CONFLICT_OFFICE_BIRTHDAY, DEVICE_BIRTHDAY).replace("temporary", CONFLICT_OFFICE_BIRTHDAY)
+                self.assertFalse(birthday_conflict_review({**node, "text": swapped}, "35"))
+
+    def test_conflict_reopens_and_cancels_twice_without_choosing_either_date(self):
+        page, device = Mock(), Mock()
+        office_url = CONTACTS_PAGE + "/synthetic-existing-id"
+        device.adb.return_value = "ranchu"
+        expected_name = f"{NAME} · #35"
+        review = control(
+            "message",
+            f"New: 0 · Already linked: 1\n{expected_name}",
+        )
+        conflict = control(
+            "message",
+            f"{expected_name}\nBirthday on Android: {DEVICE_BIRTHDAY}\n"
+            f"Birthday in SimpleOffice: {CONFLICT_OFFICE_BIRTHDAY}",
+        )
+        states = [
+            review,
+            control("button3", "Review updates"),
+            control("alertTitle", "Choose one linked contact"),
+            control("text1", expected_name),
+            control("alertTitle", "Resolve birthday conflict"),
+            conflict,
+            control("button1", "Use Android date"),
+            control("button3", "Use SimpleOffice date"),
+            control("button2", "Close"),
+        ]
+        nodes = iter(states * 2)
+
+        def wait(predicate, label):
+            node = next(nodes)
+            self.assertTrue(predicate(node), label)
+            return node
+
+        device.wait_node.side_effect = wait
+        module = "tools.android_contact_later_edit_acceptance."
+        with patch(module + "_open_fixture_review") as reopen, patch(
+            module + "_check_office_contact",
+        ) as check, patch(module + "_change_fixture_birthday") as edit:
+            verify_birthday_conflict_cancellation(page, device, ("35", office_url))
+        self.assertEqual(reopen.call_count, 2)
+        check.assert_called_once_with(page, office_url, CONFLICT_OFFICE_BIRTHDAY)
+        self.assertEqual([call.args for call in edit.call_args_list], [
+            (page, office_url, OFFICE_BIRTHDAY, CONFLICT_OFFICE_BIRTHDAY),
+            (page, office_url, CONFLICT_OFFICE_BIRTHDAY, OFFICE_BIRTHDAY),
+        ])
+        self.assertEqual([call.args[0]["text"] for call in device.click.call_args_list],
+                         ["Review updates", expected_name, "Close"] * 2)
+        self.assertIsNone(next(nodes, None))
 
     def test_revocation_rejects_a_physical_device_before_any_mutation(self):
         for serial, hardware, expected in (
