@@ -2,11 +2,12 @@
 import errno
 import os
 import socket
+import sys
 import tempfile
 import threading
 import time
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -392,6 +393,39 @@ def apk_sftp_fixture_status(action):
     return "ok"
 
 
+@contextmanager
+def _isolate_apk_http(http_server, capacity, timeout=15):
+    """Drain admitted requests before exposing disposable global app settings."""
+    original = http_server.get_app()
+    slots = http_server._request_slots
+    acquired = 0
+    deadline = time.monotonic() + timeout
+
+    def unavailable(environ, start_response):
+        # MainActivity will not publish foreground readiness on HTTP 5xx.
+        # Answer its exact local GET / probe without calling Flask at all.
+        if (environ.get("REQUEST_METHOD") == "GET" and environ.get("PATH_INFO") == "/"
+                and not environ.get("QUERY_STRING")):
+            start_response("204 No Content", [])
+            return [b""]
+        start_response("503 Service Unavailable", [("Content-Type", "text/plain"), ("Content-Length", "0")])
+        return [b""]
+
+    try:
+        for _ in range(capacity):
+            if not slots.acquire(timeout=max(0, deadline - time.monotonic())):
+                raise RuntimeError("Live HTTP requests did not drain")
+            acquired += 1
+        http_server.set_app(unavailable)
+    finally:
+        for _ in range(acquired):
+            slots.release()
+    try:
+        yield
+    finally:
+        http_server.set_app(original)
+
+
 class ApkSftpLifecycle:
     """Disposable APK fixture; Java drives the real Activity into the background."""
 
@@ -404,11 +438,18 @@ class ApkSftpLifecycle:
         self.previous = {key: app.config.get(key) for key in ("DATABASE", "DOCUMENT_ROOT")}
         self.app = app
         self.listeners = []
+        self.http_gate = ExitStack()
         self.configuration = patch.dict(os.environ, {
             "SIMPLEOFFICE_MINI_SERVICES_CONFIG": str(Path(self.temp.name) / "mini-services.json"),
         })
         stage = "configure"
         try:
+            if sys.platform == "android":
+                # The actual WebView runs concurrently against the same global
+                # Flask app. Its requests must not touch the disposable paths.
+                from android_runtime import MAX_PENDING_REQUESTS, _SERVER
+
+                self.http_gate.enter_context(_isolate_apk_http(_SERVER, MAX_PENDING_REQUESTS))
             self.configuration.start()
             app.config.update(DATABASE=str(Path(self.temp.name) / "auth.sqlite"),
                               DOCUMENT_ROOT=str(Path(self.temp.name) / "archive"))
@@ -509,6 +550,7 @@ class ApkSftpLifecycle:
             ("app-config", self.app.config.update, (self.previous,)),
             ("environment", self.configuration.stop, ()),
             ("temp-dir", self.temp.cleanup, ()),
+            ("http-gate", self.http_gate.close, ()),
         )
         def report(name, cleanup, args):
             try:
@@ -547,6 +589,7 @@ class ApkSftpFixtureCleanupTest(unittest.TestCase):
 
     def test_cleanup_waits_for_replaced_listener_before_restoring_config(self):
         fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
+        fixture.http_gate = ExitStack()
         old = SimpleNamespace(lock=threading.Lock(), clients={object()})
         current = SimpleNamespace(lock=threading.Lock(), clients=set())
         fixture.listeners = [old, current]
@@ -569,6 +612,7 @@ class ApkSftpFixtureCleanupTest(unittest.TestCase):
 
     def test_stuck_worker_remains_a_bounded_failure(self):
         fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
+        fixture.http_gate = ExitStack()
         fixture.listeners = [SimpleNamespace(lock=threading.Lock(), clients={object()})]
         with patch.object(server, "stop"), patch.object(time, "sleep") as sleep:
             with self.assertRaises(RuntimeError):
@@ -577,6 +621,7 @@ class ApkSftpFixtureCleanupTest(unittest.TestCase):
 
     def test_listener_failure_does_not_skip_fixture_restoration(self):
         fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
+        fixture.http_gate = ExitStack()
         fixture.listeners = []
         fixture.previous = {"DATABASE": "original-db", "DOCUMENT_ROOT": "original-root"}
         fixture.app = SimpleNamespace(config={"DATABASE": "temporary"})
@@ -588,7 +633,7 @@ class ApkSftpFixtureCleanupTest(unittest.TestCase):
         self.assertEqual(fixture.previous, fixture.app.config)
         self.assertEqual(["environment", "files"], steps)
 
-    def test_cleanup_keeps_each_failure_and_attempts_all_four_steps(self):
+    def test_cleanup_keeps_each_failure_and_attempts_all_five_steps(self):
         calls = []
 
         def error(name, exc):
@@ -598,16 +643,18 @@ class ApkSftpFixtureCleanupTest(unittest.TestCase):
             return action
 
         fixture = ApkSftpLifecycle.__new__(ApkSftpLifecycle)
+        fixture.http_gate = ExitStack()
         fixture.listeners = []
         fixture.previous = {}
         fixture.app = SimpleNamespace(config=SimpleNamespace(update=error("config", RuntimeError("db.example"))))
         fixture.configuration = SimpleNamespace(stop=error("env", AssertionError("SECRET")))
         fixture.temp = SimpleNamespace(cleanup=error("files", OSError(errno.ENOTEMPTY, "detail", "/private/temp")))
+        fixture.http_gate.callback(error("http", RuntimeError("private")))
         with patch.object(server, "stop", side_effect=error("listener", OSError(errno.EBUSY, "private"))):
             status = apk_sftp_fixture_status(fixture.close)
-        self.assertEqual("cleanup/listener=filesystem-ebusy,app-config=runtime,environment=assertion,temp-dir=filesystem-enotempty",
+        self.assertEqual("cleanup/listener=filesystem-ebusy,app-config=runtime,environment=assertion,temp-dir=filesystem-enotempty,http-gate=runtime",
                          status)
-        self.assertEqual(["listener", "config", "env", "files"], calls)
+        self.assertEqual(["listener", "config", "env", "files", "http"], calls)
         self.assertNotIn("private", status)
 
     def test_restart_and_cleanup_reports_exclude_exception_text(self):
