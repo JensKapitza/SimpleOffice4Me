@@ -115,12 +115,12 @@ function audioStream() {
   };
   return {calls, track, getTracks: () => [track], getAudioTracks: () => [track], getVideoTracks: () => []};
 }
-function samplerFixture(opts = {}) {
+function samplerFixture(opts = {}, fillSamples = samples => samples.fill(.1)) {
   let scheduled, clock = 0;
   const events = [];
   const source = {connect: (node) => { assert.equal(node, analyser); events.push('connect'); },
     disconnect: () => events.push('source.off')};
-  const analyser = {fftSize: 0, getFloatTimeDomainData: samples => samples.fill(.1),
+  const analyser = {fftSize: 0, getFloatTimeDomainData: fillSamples,
     disconnect: () => events.push('analyser.off')};
   const context = {state: 'running', sampleRate: 48000, createAnalyser: () => analyser,
     createMediaStreamSource: () => source, resume: async () => {}};
@@ -227,4 +227,36 @@ test('weak random noise, signal below the noise floor, and quiet voice in clap m
     assert.equal(renderQuietVoice('clap', rate, .014, 'voice'), 0);
     assert.equal(renderQuietVoice('voice', rate, .22, 'voice'), 2);
   }
+});
+
+
+test('level reports weak input without a hit, decays, ignores DC and resets on stop', async () => {
+  const levels = [];
+  let amplitude = 0, offset = .4;
+  const f = samplerFixture({
+    measure: frameFeatures, onLevel: level => levels.push(level),
+    detector: () => ({process: () => ({state: 'listening', hit: false})}),
+  }, samples => {
+    for (let i = 0; i < samples.length; i++) samples[i] = offset + amplitude * Math.sin(i / 8);
+  });
+  await f.sampler.start('voice');
+  f.drive(16);
+  assert.deepEqual(levels, []);
+  offset = 0; amplitude = .014;
+  f.drive(32);
+  assert.ok(levels.at(-1) > 0 && levels.at(-1) < 100);
+  assert.ok(!f.events.includes('hit'));
+  amplitude = .2; f.drive(48);
+  assert.ok(levels.at(-1) > 50);
+  amplitude = 0; f.drive(64);
+  assert.ok(levels.at(-1) > 0);
+  for (let now = 80; now < 600; now += 16) f.drive(now);
+  assert.equal(levels.at(-1), 0);
+  amplitude = .05; f.drive(608);
+  assert.ok(levels.at(-1) > 0);
+  f.sampler.stop();
+  assert.equal(levels.at(-1), 0);
+  const count = levels.length;
+  f.drive(700);
+  assert.equal(levels.length, count);
 });
