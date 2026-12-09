@@ -172,7 +172,17 @@ def _new_join_code() -> str:
 
 
 def _snapshot(session_id: str, value: dict[str, Any]) -> dict[str, Any]:
-    return {"session_id": session_id, "join_code": value["join_code"], "created_at": value["created_at"], "updated_at": value["updated_at"], "connected": bool(value.get("connected")), "closed": bool(value.get("closed"))}
+    snapshot = {"session_id": session_id, "join_code": value["join_code"], "created_at": value["created_at"],
+                "updated_at": value["updated_at"], "connected": bool(value.get("connected")),
+                "closed": bool(value.get("closed"))}
+    if "headless_viewer" in value:
+        snapshot["view_only"] = True
+    return snapshot
+
+
+def _receiver_allowed(value: dict[str, Any]) -> bool:
+    return "headless_viewer" not in value or value["headless_viewer"] == _actor_id()
+
 
 
 def _screen_proxy_origin() -> str:
@@ -199,12 +209,14 @@ def viewer(code: str):
     normalized = code.strip().upper()
     with _sessions_lock:
         _purge_sessions()
-        if not any(value["join_code"] == normalized and not value.get("closed")
-                   for value in _sessions.values()):
+        live = next((value for value in _sessions.values()
+                     if value["join_code"] == normalized and _receiver_allowed(value)), None)
+        if live is None:
             abort(404)
+        view_only = "headless_viewer" in live
     response = Response(render_template(
         "screen/index.html", screen_status=platform_status(),
-        viewer_mode=True, viewer_code=normalized,
+        viewer_mode=True, viewer_code=normalized, view_only=view_only,
         proxy_origin=_screen_proxy_origin()
     ))
     response.headers["Cache-Control"] = "no-store"
@@ -234,19 +246,63 @@ def action(action: str):
     return redirect(url_for("screen.index"))
 
 
-@bp.post("/api/sessions")
-@login_required
-def create_session():
+def _new_session(owner: str, *, headless_viewer: str | None = None, offer: str = ""):
     now = time.time()
     with _sessions_lock:
         _purge_sessions()
-        owner = _actor_id()
-        if len(_sessions) >= _MAX_SESSIONS or sum(value["owner"] == owner for value in _sessions.values()) >= _MAX_SESSIONS_PER_USER:
-            return jsonify(error="Zu viele Bildschirm-Sessions. Nicht benötigte Freigaben beenden.", code="session_limit"), 429
+        if len(_sessions) >= _MAX_SESSIONS or sum(
+            value["owner"] == owner for value in _sessions.values()
+        ) >= _MAX_SESSIONS_PER_USER:
+            return None
         session_id = secrets.token_urlsafe(18)
-        _sessions[session_id] = {"owner": owner, "join_code": _new_join_code(), "created_at": now, "updated_at": now, "connected": False, "closed": False, "sequence": 0, "messages": [], "signal_bytes": 0}
-        snapshot = _snapshot(session_id, _sessions[session_id])
-    audit("screen_session_created", "screen_session", session_id)
+        value = {"owner": owner, "join_code": _new_join_code(), "created_at": now, "updated_at": now,
+                 "connected": False, "closed": False, "sequence": 0, "messages": [], "signal_bytes": 0}
+        if headless_viewer is not None:
+            value.update(headless_viewer=headless_viewer, sequence=1, signal_bytes=len(offer.encode("utf-8")))
+            value["messages"].append({
+                "seq": 1, "from": "sender", "type": "offer", "payload": {"type": "offer", "sdp": offer},
+            })
+        _sessions[session_id] = value
+        return _snapshot(session_id, value)
+
+
+def register_headless_view(owner: str, viewer: str, offer: str):
+    """Internal handoff for an already authorized server worker, not a public launch endpoint."""
+    if not owner or not viewer:
+        raise ValueError("A headless view must have an explicit owner and viewer")
+    if len(offer.encode("utf-8")) > _MAX_SIGNAL_BYTES:
+        raise ValueError("Screen offer too large")
+    lines = offer.splitlines()
+    media = [line for line in lines if line.startswith("m=")]
+    if len(media) != 1 or not media[0].startswith("m=video ") or "a=sendonly" not in lines:
+        raise ValueError("Headless screen permits only a single send-only video track")
+    return _new_session(owner, headless_viewer=viewer, offer=offer)
+
+
+def headless_receiver_signals(session_id: str, after: int):
+    """The trusted internal worker may only drain its managed session's inbox."""
+    with _sessions_lock:
+        value = _sessions.get(session_id)
+        if value is None or value.get("closed") or "headless_viewer" not in value:
+            return None
+        return [item for item in value["messages"] if item["from"] == "receiver" and item["seq"] > after]
+
+
+def unregister_headless_view(session_id: str) -> None:
+    """A managed worker leaving also ends its private viewer session."""
+    with _sessions_lock:
+        value = _sessions.get(session_id)
+        if value is not None and "headless_viewer" in value:
+            _sessions.pop(session_id)
+
+
+@bp.post("/api/sessions")
+@login_required
+def create_session():
+    snapshot = _new_session(_actor_id())
+    if snapshot is None:
+        return jsonify(error="Zu viele Bildschirm-Sessions. Nicht benötigte Freigaben beenden.", code="session_limit"), 429
+    audit("screen_session_created", "screen_session", snapshot["session_id"])
     return jsonify({"schema": 1, "session": snapshot}), 201
 
 
@@ -279,13 +335,15 @@ def resolve_session():
     with _sessions_lock:
         _purge_sessions()
         for session_id, value in _sessions.items():
-            if value["join_code"] == normalized and not value.get("closed"):
+            if value["join_code"] == normalized and _receiver_allowed(value):
                 return jsonify({"schema": 1, "session": _snapshot(session_id, value)})
     abort(404)
 
 
 def _authorized(value: dict[str, Any], role: str, code: str) -> bool:
-    return (role == "sender" and value["owner"] == _actor_id()) or (role == "receiver" and code == value["join_code"])
+    if role == "sender":
+        return "headless_viewer" not in value and value["owner"] == _actor_id()
+    return role == "receiver" and code == value["join_code"] and _receiver_allowed(value)
 
 
 @bp.get("/api/sessions/<session_id>/signals")
