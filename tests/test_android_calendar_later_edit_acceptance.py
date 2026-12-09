@@ -1,5 +1,6 @@
 from contextlib import contextmanager, redirect_stdout
 from datetime import date
+from pathlib import Path
 import io
 import subprocess
 import sys
@@ -30,6 +31,17 @@ result = unittest.TextTestRunner().run(suite)
 assert result.wasSuccessful() and not result.skipped and result.testsRun == expected
 """
         subprocess.run([sys.executable, "-c", probe], check=True, timeout=10)
+
+    def test_later_calendar_fixture_selects_one_exact_row_on_the_collection_uri(self):
+        fixture = Path("android/apk/app/src/androidTest/java/de/simpleoffice4me/android/AndroidCalendarRoundtripFixture.java")
+        mutation = fixture.read_text(encoding="utf-8").split("int changed = resolver.update", 1)[1]
+        update = mutation.split(";", 1)[0]
+        self.assertIn("(Events.CONTENT_URI, edit,", update)
+        self.assertNotIn("withAppendedId", update)
+        for column in ("Events._ID", "Events.CALENDAR_ID", "Events.TITLE"):
+            self.assertIn(column, update)
+        self.assertIn("Long.toString(picked.event()), Long.toString(picked.calendar()), CHANGED", update)
+        self.assertIn("require(changed == 1", mutation)
 
     def test_instrumentation_runs_outside_webview_and_relaunches_with_the_same_identity(self):
         order = []

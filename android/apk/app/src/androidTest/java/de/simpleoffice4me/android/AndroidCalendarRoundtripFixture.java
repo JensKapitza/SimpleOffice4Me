@@ -83,9 +83,11 @@ final class AndroidCalendarRoundtripFixture {
                     "The app did not already have its separately approved write permission");
             ContentValues edit = new ContentValues();
             edit.put(Events.TITLE, ANDROID_EDITED);
-            int changed = resolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, picked.event()), edit,
-                    Events.CALENDAR_ID + " = ? AND " + Events.TITLE + " = ?",
-                    new String[]{Long.toString(picked.calendar()), CHANGED});
+            // CalendarProvider does not allow caller selection on the event-item URI.
+            // Keep the conditional write, using the collection plus exact row ID.
+            int changed = resolver.update(Events.CONTENT_URI, edit,
+                    Events._ID + " = ? AND " + Events.CALENDAR_ID + " = ? AND " + Events.TITLE + " = ?",
+                    new String[]{Long.toString(picked.event()), Long.toString(picked.calendar()), CHANGED});
             require(changed == 1, "The synthetic edit must update exactly the recorded Android event");
             verify(resolver, picked, PICKED, ANDROID_EDITED, start, end);
             verify(resolver, unrelated, UNRELATED, TITLE, start, end);
