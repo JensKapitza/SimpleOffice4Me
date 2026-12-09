@@ -1,0 +1,54 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container py-4">
+  {% set en = g.language == 'en' %}
+  <h1 class="h3">{{ 'Review journal documents' if en else 'Journalbelege prüfen' }} · {{ period.label }}</h1>
+  <p>{{ 'This internal package uses bank booking dates and includes only your confirmed allocations. Documents added from the journal are the versions currently stored, not guaranteed versions from the date they were posted.' if en else 'Dieses interne Paket richtet sich nach dem Bankbuchungsdatum und enthält nur deine bestätigten Zuordnungen. Aus dem Journal kommen die aktuell gespeicherten Dateiversionen, nicht zwingend die ursprünglichen Stände zum Buchungszeitpunkt.' }}</p>
+  <p>{{ 'Collected receipts in the regular ZIP:' if en else 'Gesammelte Belege im normalen ZIP:' }} {{ receipt_count }}.</p>
+  {% set reasons = {
+    'regular_conflict': ('Conflicting versions or repeated file in the regular section', 'Abweichende Versionen oder doppelte Datei im normalen Abschnitt'),
+    'not_posted': ('Booking missing or reversed', 'Buchung fehlt oder wurde storniert'),
+    'no_document': ('No attached document', 'Keine Datei verknüpft'),
+    'ambiguous': ('Several bookings refer to the document', 'Mehrere Buchungen verweisen auf die Datei'),
+    'allocation_conflict': ('Allocation differs in direction, currency or amount', 'Richtung, Währung oder Betrag der Zuordnung weichen ab'),
+    'unavailable': ('File unavailable or version cannot be checked', 'Datei nicht verfügbar oder Version nicht prüfbar')
+  } %}
+  {% if review.excluded %}
+  <section class="alert alert-warning">
+    <h2 class="h6">{{ 'Not added to the journal section' if en else 'Nicht im Journalabschnitt enthalten' }}</h2>
+    <ul class="mb-0">
+      {% for reason, count in review.excluded.items() %}<li>{{ reasons[reason][0 if en else 1] }}: {{ count }}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% if review['items'] %}
+    <div class="table-responsive">
+      <table class="table align-middle">
+        <thead><tr><th scope="col">{{ 'File' if en else 'Datei' }}</th><th scope="col">{{ 'Journal booking' if en else 'Journalbuchung' }}</th><th scope="col">{{ 'Confirmed bank allocations' if en else 'Bestätigte Bankzuordnungen' }}</th></tr></thead>
+        <tbody>
+        {% for item in review['items'] %}
+          <tr>
+            <td>
+              <a href="{{ url_for('documents.detail', document_id=item.document_id) }}">{{ item.document_name }}</a>
+              <small class="d-block">SHA-256: <code title="{{ item.document_sha256 }}">{{ item.document_sha256[:12] }}</code></small>
+              {% if item.reuse_regular %}<small class="d-block">{{ 'File already in the regular section' if en else 'Datei liegt bereits im normalen Abschnitt' }}</small>{% endif %}
+            </td>
+            <td>{{ item.description }} <small class="d-block">{{ item.booking_id }}</small></td>
+            <td><ul class="mb-0">{% for match in item.matches %}<li>{{ match.booking_date }} · {{ '%.2f'|format(match.allocated_cents / 100) }} EUR</li>{% endfor %}</ul></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <form method="post" action="{{ url_for('eur.export_journal_review', **period_query) }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="review_token" value="{{ review_token }}">
+      <button class="btn btn-primary" type="submit">{{ 'Download ZIP with journal documents' if en else 'ZIP mit Journalbelegen herunterladen' }}</button>
+    </form>
+  {% else %}
+    <p>{{ 'No journal documents can be added for this period.' if en else 'Für diesen Zeitraum können keine Journalbelege ergänzt werden.' }}</p>
+  {% endif %}
+  <p class="mt-3"><a href="{{ url_for('eur.receipts', **period_query) }}">{{ 'Back to receipt overview' if en else 'Zurück zur Belegübersicht' }}</a></p>
+</main>
+{% endblock %}

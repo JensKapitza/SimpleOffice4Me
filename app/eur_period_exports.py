@@ -163,8 +163,8 @@ def _archive_selection_note(period: ReceiptPeriod | None) -> str:
 
 
 def write_archive(root: Path, actor: str, rows: list[dict], matches: list[dict],
-                  period: ReceiptPeriod | None, target: BinaryIO) -> None:
-    if len(rows) > MAX_RECEIPTS or (period is None and len(rows) != 1):
+                  period: ReceiptPeriod | None, target: BinaryIO, *, journal_rows: tuple = ()) -> None:
+    if len(rows) + len(journal_rows) > MAX_RECEIPTS or (period is None and (len(rows) != 1 or journal_rows)):
         raise ReceiptExportLimit("invalid number of receipts")
     if period is None:
         row = rows[0]
@@ -184,6 +184,7 @@ def write_archive(root: Path, actor: str, rows: list[dict], matches: list[dict],
         index_csv = io.StringIO(newline="")
         files = csv.writer(index_csv, delimiter=";")
         files.writerow(["Beleg-ID", "Dateirolle", "Datei im ZIP", "SHA-256"])
+        regular_files = {}
         for index, row in enumerate(rows, start=1):
             originals = [("Belege", "Primär", row)]
             if row.get("alternate_document"):
@@ -194,9 +195,14 @@ def write_archive(root: Path, actor: str, rows: list[dict], matches: list[dict],
                 name = f"{folder}/{row['receipt_date']}_{index:04d}_{filename}"
                 with archive.open(name, "w") as member:
                     remaining -= write_receipt_original(storage, original, member, remaining)
+                regular_files[original["document_id"]] = (name, original["document_sha256"])
                 files.writerow([EurReceiptStore._csv_safe_text(row["receipt_id"]), role,
                                 EurReceiptStore._csv_safe_text(name), original["document_sha256"]])
         archive.writestr("Belegdateien.csv", ("\ufeff" + index_csv.getvalue()).encode("utf-8"))
+        if journal_rows:
+            from .eur_journal_export import append_journal
+
+            append_journal(archive, storage, journal_rows, remaining, regular_files)
 
 
 def _run_print_tool(argv: list[str], deadline: float) -> None:
