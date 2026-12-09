@@ -51,8 +51,9 @@ class CalendarAcceptanceTests(unittest.TestCase):
         self.assertLess(seed, launch)
         script = Path("tools/android_nfc_fallback_acceptance.py").read_text()
         steps = ('identity = CalendarRoundtrip', 'fixture("verify-exported")', 'fixture("mutate-android")',
-                 'with apk_webview(serial) as page:', 'verify_later_android_edit(CalendarRoundtrip',
-                 'fixture("verify-android-edited")')
+                 'with apk_webview(serial) as page:', 'office_id = verify_later_android_edit(',
+                 'fixture("verify-android-edited")', 'verify_revoked_calendar(serial,',
+                 'simpleoffice_calendar_permission_revocation=pass')
         cursor = script.index("def main():")
         for step in steps:
             cursor = script.index(step, cursor) + len(step)
