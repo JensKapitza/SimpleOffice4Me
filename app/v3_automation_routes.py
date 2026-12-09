@@ -26,7 +26,7 @@ from . import workflow_local_lamp as local_lamp
 from . import workflow_peer_notice_jobs as peer_jobs
 from .v3_copy_notices import (
     ACTION, COPY_EVENT, JOB_EVENT_NAME, JOB_NOTICE, NOTICE_EVENTS, PRESET, TIMER_PRESETS, enable_copy_notice_preset,
-    is_local_copy_notice_rule, recent_copy_notices,
+    edit_copy_notice_preset_timing, is_local_copy_notice_rule, recent_copy_notices,
 )
 
 
@@ -162,10 +162,9 @@ def _render_index(actor: str, *, preview=None, peer_preview=None, lamp_discovery
         {rule.rule_id for rule in rules if _task_check_rule(rule)}
         if has_feature(g.user, "projects") else set()
     )
-    copy_notice_delays = {
+    copy_notice_presets = {
         source: next((
-            int(rule.actions[0].get("timing", {}).get("delay_seconds", 0))
-            for rule in rules if rule.enabled and rule.scope == PRESET and is_local_copy_notice_rule(rule, event)
+            rule for rule in rules if rule.enabled and rule.scope == PRESET and is_local_copy_notice_rule(rule, event)
         ), None)
         for source, event in (("browser", COPY_EVENT), ("job", JOB_EVENT_NAME))
     }
@@ -198,7 +197,7 @@ def _render_index(actor: str, *, preview=None, peer_preview=None, lamp_discovery
         copy_notices_enabled=enabled("v3.activity"),
         copy_notice_tasks_enabled=has_feature(g.user, "projects"),
         copy_notice_timer_enabled=enabled("v3.jobs"),
-        copy_notice_delays=copy_notice_delays,
+        copy_notice_presets=copy_notice_presets,
         copy_job_notice_type=JOB_NOTICE,
         peer_notice_type=PEER_NOTICE,
         peer_notice_options=peer_options,
@@ -569,6 +568,35 @@ def create_copy_notice():
         current_app.logger.warning("Could not save copy notification preset: %s", type(exc).__name__)
         flash("Could not save notifications." if language == "en" else "Kopiermeldungen konnten nicht gespeichert werden.")
     return redirect(url_for("v3_automation.index"))
+
+
+@bp.post("/copy-notice/<rule_id>/timing")
+@login_required
+def edit_local_copy_notice_timing(rule_id):
+    if not enabled("v3.automation") or not enabled("v3.activity"):
+        abort(404)
+    form = request.form
+    if (set(form) - {"_csrf_token"} != {"delay", "version"}
+            or any(len(form.getlist(key)) != 1 for key in form)
+            or not re.fullmatch(r"[1-9][0-9]{0,17}", form["version"])
+            or form["delay"] not in {str(value) for value in TIMER_PRESETS}):
+        abort(400)
+    delay = int(form["delay"])
+    if delay and not enabled("v3.jobs"):
+        abort(409)
+    en = g.language == "en"
+    try:
+        edit_copy_notice_preset_timing(
+            _store(), str(g.user["username"]), rule_id, version=int(form["version"]), delay=delay,
+        )
+    except LookupError:
+        abort(404)
+    except ValueError:
+        abort(409, description="Reload the rule and try again." if en else "Regel neu laden und erneut versuchen.")
+    except (OSError, sqlite3.Error):
+        abort(503)
+    flash("Notification timing saved." if en else "Zeitpunkt der Kopiermeldung gespeichert.")
+    return redirect(url_for("v3_automation.index", _anchor="copy-notices-heading"), code=303)
 
 
 @bp.post("/pico-task")
