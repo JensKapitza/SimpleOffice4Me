@@ -699,6 +699,23 @@ class FinanceStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def journal_receipt_matches(self, actor: str, start: str, end: str) -> list[dict[str, Any]]:
+        """Read confirmed allocations to journal booking IDs for one bank-date period."""
+        actor = self._actor(actor)
+        with self._db() as db:
+            rows = db.execute(
+                """SELECT m.match_id,m.source_id,m.transaction_id,m.allocated_cents,
+                          t.booking_date,t.amount_cents,t.currency
+                   FROM finance_transaction_match m
+                   JOIN finance_bank_transaction t ON t.transaction_id=m.transaction_id
+                   JOIN finance_account a ON a.account_id=t.account_id
+                   WHERE m.owner=? AND a.owner=? AND m.source_type='receipt' AND m.state='confirmed'
+                     AND t.booking_date BETWEEN ? AND ?
+                   ORDER BY t.booking_date,m.transaction_id,m.match_id""",
+                (actor, actor, start, end),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def transaction_match_allocation(self, transaction_id: str, actor: str) -> dict[str, int]:
         transaction = self.bank_transaction(transaction_id, actor)
         matches = self.transaction_matches(transaction_id, actor)
