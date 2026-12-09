@@ -46,10 +46,15 @@ class CalendarAcceptanceTests(unittest.TestCase):
         runner = Path("tools/run_android_nfc_fallback_acceptance.sh").read_text()
         self.assertIn('[[ -z "$contact_preview_apk" && -z "$serial"', runner)
         seed = runner.index('run_android_calendar_roundtrip_fixture.sh "$serial" seed')
-        launch = runner.index("timeout 400 python -m tools.android_nfc_fallback_acceptance")
-        readback = runner.index('run_android_calendar_roundtrip_fixture.sh "$serial" verify-exported')
+        launch = runner.index('timeout "$acceptance_timeout" python -m tools.android_nfc_fallback_acceptance')
         self.assertLess(seed, launch)
-        self.assertLess(launch, readback)
+        script = Path("tools/android_nfc_fallback_acceptance.py").read_text()
+        steps = ('identity = CalendarRoundtrip', 'fixture("verify-exported")', 'fixture("mutate-android")',
+                 'with apk_webview(serial) as page:', 'verify_later_android_edit(CalendarRoundtrip',
+                 'fixture("verify-android-edited")')
+        cursor = script.index("def main():")
+        for step in steps:
+            cursor = script.index(step, cursor) + len(step)
 
     def test_fixture_uses_target_private_storage_and_resolves_persisted_calendar(self):
         src = Path("android/apk/app/src/androidTest/java/de/simpleoffice4me/android")
