@@ -137,6 +137,25 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
         with page.expect_response(lambda response: response.url.endswith("/automation-v3/copy-notices"), timeout=10_000):
             pass
         self.assertEqual([660], page.evaluate("() => window.copyTones"))
+        # Simulate the top-ten feed temporarily omitting a still-fresh receipt.
+        # The real browser must render it again without starting another oscillator.
+        feed_url = origin + "/automation-v3/copy-notices"
+
+        def temporarily_omit_fresh(route):
+            response = route.fetch()
+            payload = response.json()
+            payload["notices"] = [row for row in payload["notices"] if row["id"] != fresh.event_id]
+            route.fulfill(response=response, json=payload)
+
+        notice = page.locator(f'[data-notice-id="{fresh.event_id}"]')
+        refresh = page.get_by_role("button", name="Check for updates")
+        page.route(feed_url, temporarily_omit_fresh)
+        refresh.click()
+        notice.wait_for(state="detached")
+        page.unroute(feed_url, temporarily_omit_fresh)
+        refresh.click()
+        notice.wait_for()
+        self.assertEqual([660], page.evaluate("() => window.copyTones"))
         page.evaluate("() => window.copyAudioContext.suspend()")
         page.wait_for_selector('[data-copy-notice-sound][aria-pressed="false"]')
         self.assertIn("Sound interrupted.", page.locator("[data-copy-notice-sound-status]").inner_text())

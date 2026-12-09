@@ -285,6 +285,21 @@ test('fresh paired notice sounds once after explicit opt-in and not for old or l
   assert.equal(c.soundStatus.textContent, 'Off');
 });
 
+test('a fresh notice remains visible without a second tone after disappearing from the feed', async () => {
+  const c = setup([], true);
+  c.soundButton.dispatchEvent(new Event('click'));
+  await new Promise(setImmediate);
+  const recent = peer('c');
+  await c.answer(good(recent), c.start(5000));
+  assert.deepEqual(c.sounds, [660]);
+  await c.answer(good(), c.start(5000));
+  await c.answer(good(recent), c.start(5000));
+  assert.equal(c.list.rows[0].dataset.noticeId, recent.id);
+  assert.deepEqual(c.sounds, [660]);
+  await c.answer(good(peer('d'), recent), c.start(5000));
+  assert.deepEqual(c.sounds, [660, 660]);
+});
+
 test('switching tabs or revoking access closes audio and never plays catch-up automatically', async () => {
   const c = setup([], true);
   c.soundButton.dispatchEvent(new Event('click'));
