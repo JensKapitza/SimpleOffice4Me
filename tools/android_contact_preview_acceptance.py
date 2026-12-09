@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from xml.etree.ElementTree import Element
 
 from tools.android_device_source_dialog_acceptance import (
     APP, IMPORT_CONSENT, PERMISSION_CONTROLLERS, SOURCE_GRANTS, PAGE,
@@ -26,7 +27,7 @@ def system_allow(node: Mapping[str, str]) -> bool:
             and node.get("enabled") == "true" and node.get("resource-id") in ALLOW_RESOURCES)
 
 
-def fixture_review(node: Mapping[str, str], linked: bool) -> bool:
+def fixture_review(node: Mapping[str, str] | Element, linked: bool) -> bool:
     if node.get("package") != APP or node.get("resource-id") != "android:id/message":
         return False
     lines = (node.get("text") or "").splitlines()
@@ -185,7 +186,8 @@ def _verify_birthday_write(device, node, select_fixture_source, contact_permissi
     return contact_preview_identity(synced)
 
 
-def contact_preview_identity(node: Mapping[str, str]) -> str:
+def contact_preview_identity(node: Mapping[str, str] | Element) -> str:
     if not fixture_review(node, True):
         raise AssertionError("Expected exactly one previously linked synthetic contact")
-    return next(line.rsplit("#", 1)[1] for line in node["text"].splitlines() if CONTACT_ROW.fullmatch(line))
+    text = node.get("text") or ""
+    return next(line.rsplit("#", 1)[1] for line in text.splitlines() if CONTACT_ROW.fullmatch(line))
