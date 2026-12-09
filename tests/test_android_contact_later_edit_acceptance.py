@@ -151,3 +151,15 @@ class LaterContactAcceptanceTests(unittest.TestCase):
                                           (office_url, DEVICE_BIRTHDAY)], observed)
                         self.assertLess(timeline.index("Close"), timeline.index("Apply to SimpleOffice"))
                 self.assertFalse(nodes)
+
+    def test_linked_identity_accepts_native_xml_nodes_without_mapping_access(self):
+        from xml.etree.ElementTree import Element
+
+        from tools.android_contact_preview_acceptance import contact_preview_identity
+
+        node = Element("node", {
+            "package": APP,
+            "resource-id": "android:id/message",
+            "text": f"New: 0 · Already linked: 1\n{NAME} · #35",
+        })
+        self.assertEqual("35", contact_preview_identity(node))
