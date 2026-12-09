@@ -11,6 +11,8 @@ from pathlib import Path
 
 from flask import Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request, send_file, url_for
 
+from itsdangerous import BadSignature, URLSafeTimedSerializer
+
 from .access_control import has_feature
 from .auth import login_required
 from .document_store import CONTROL_DIR
@@ -22,6 +24,7 @@ from .eur_period_exports import (
     write_print_pdf,
     write_receipt_original,
 )
+from .eur_journal_export import journal_review, preview_digest
 from .eur_store import EurReceiptStore, ReceiptOriginalError
 from .euer_store import EuerStore
 from .finance_store import FinanceStore
@@ -146,6 +149,7 @@ def receipts():
     return _private(make_response(render_template(
         "documents/eur_receipts.html", rows=rows, summary=store.summary(rows), year=period.year,
         today=date.today().isoformat(), period=period, period_query=period.query(),
+        journal_period_query={**period.query(), "basis": "booking"},
         bank_matches=matches, bank_match_summary=(
             {} if period.basis == "booking" else _bank_match_summary(rows, matches, _actor())
         ),
@@ -265,15 +269,16 @@ def _send_export(target, name, mimetype, *, attachment=True):
     return _private(response)
 
 
-def _archive_response(store, rows, matches, period, *, record_id: str, filename: str):
+def _archive_response(store, rows, matches, period, *, record_id: str, filename: str, journal_rows: tuple = ()):
     actor = _actor()
     target = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b")
     sent = False
     try:
-        write_archive(store.root, actor, rows, matches, period, target)
+        write_archive(store.root, actor, rows, matches, period, target, journal_rows=journal_rows)
         scope = period.query() if period is not None else {"scope": "single"}
         store.documents.history.record("eur_export_created", actor, "eur-export", record_id, {
             **scope, "receipt_count": len(rows), "format": "zip",
+            **({"journal_count": len(journal_rows)} if journal_rows else {}),
         })
         response = _send_export(target, filename, "application/zip")
         sent = True
@@ -295,6 +300,40 @@ def export_zip():
     rows, matches = _period_selection(store, period)
     return _archive_response(store, rows, matches, period, record_id=period.label,
                              filename=f"EÜR-Steuerberater-{period.label}.zip")
+
+
+@bp.get("/receipts/journal-export")
+@bp.post("/receipts/journal-export")
+@login_required
+def export_journal_review():
+    root, period, actor = _root(), _period(), _actor()
+    if period.basis != "booking":
+        abort(400, description="Journalbelege bitte nach Bankbuchungsdatum auswählen.")
+    store = EurReceiptStore(root)
+    rows, matches = _period_selection(store, period)
+    try:
+        review = journal_review(root, actor, period, rows)
+    except (OSError, ValueError, RuntimeError):
+        abort(409, description="Die Journalbelege konnten nicht vollständig geprüft werden.")
+    scope = {"actor": actor, "period": period.query(), "digest": preview_digest(rows, matches, review)}
+    signer = URLSafeTimedSerializer(current_app.secret_key, salt="eur-journal-package-preview")
+    if request.method == "POST":
+        token = request.form.get("review_token", "")
+        if not review["items"] or len(token) > 1024:
+            abort(409, description="Bitte zuerst die aktuelle Vorschau der Journalbelege öffnen.")
+        try:
+            expected = signer.loads(token, max_age=600)
+        except BadSignature:
+            abort(409, description="Die Vorschau ist nicht mehr gültig. Bitte neu öffnen.")
+        if expected != scope:
+            abort(409, description="Belege oder Zuordnungen haben sich geändert. Bitte Vorschau neu öffnen.")
+        return _archive_response(store, rows, matches, period, record_id=period.label,
+                                 filename=f"EÜR-Steuerberater-{period.label}-mit-Journal.zip",
+                                 journal_rows=tuple(review["items"]))
+    return _private(make_response(render_template(
+        "documents/eur_journal_export_review.html", period=period, period_query=period.query(),
+        review=review, receipt_count=len(rows), review_token=signer.dumps(scope),
+    )))
 
 
 @bp.get("/receipts/<receipt_id>/export.zip")
