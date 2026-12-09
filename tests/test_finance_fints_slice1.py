@@ -158,12 +158,12 @@ class FinTSSlice1AdapterTests(unittest.TestCase):
             "app.finance_fints_balances._find_remote_account",
         ) as find_account, patch(
             "app.finance_fints_retry.is_retryable_transport_error", return_value=True,
-        ), patch("app.finance_fints_retry.time.sleep") as sleep:
+        ), patch("app.finance_fints_retry.time") as retry_clock:
             with self.assertRaises(TimeoutError) as raised:
                 fetch_balance({"provider": "fints"}, MOCK_REMOTE_ID, "request-pin")
         self.assertEqual(3, make_client.call_count)
         find_account.assert_not_called()
-        self.assertEqual(2, sleep.call_count)
+        self.assertEqual(2, retry_clock.sleep.call_count)
         self.assertNotIn("request-pin", str(raised.exception))
 
 

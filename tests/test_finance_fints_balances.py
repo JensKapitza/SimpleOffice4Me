@@ -91,7 +91,7 @@ class FinTSBalanceTests(TestCase):
             "app.finance_fints_balances._find_remote_account", return_value=account,
         ), patch(
             "app.finance_fints_retry.is_retryable_transport_error", return_value=True,
-        ) as is_retryable, patch("app.finance_fints_retry.time.sleep") as sleep:
+        ) as is_retryable, patch("app.finance_fints_retry.time") as retry_clock:
             result = fetch_balance(
                 {"provider": "fints"}, "iban:DE123", "temporary-pin",
             )
@@ -100,7 +100,7 @@ class FinTSBalanceTests(TestCase):
         self.assertEqual(2, make_client.call_count)
         self.assertEqual(1, is_retryable.call_count)
         failed_client.get_balance.assert_called_once()
-        sleep.assert_called_once()
+        retry_clock.sleep.assert_called_once()
 
     def test_fetch_balance_requires_interactive_authentication(self):
         class NeedTANResponse:
