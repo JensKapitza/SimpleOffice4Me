@@ -102,7 +102,7 @@ assert result.wasSuccessful() and not result.skipped and result.testsRun == expe
         device, page = Mock(), Mock()
         all_denied = "\n".join(f"android.permission.{k}: granted=false" for k in SOURCE_GRANTS)
         calendar_granted = all_denied.replace("_CALENDAR: granted=false", "_CALENDAR: granted=true")
-        device.adb.side_effect = ("ranchu", calendar_granted, "", "", "", all_denied, "", all_denied)
+        device.adb.side_effect = ("ranchu", calendar_granted, "", "", "", all_denied, "", all_denied, all_denied)
 
         @contextmanager
         def webview(serial):
@@ -127,6 +127,32 @@ assert result.wasSuccessful() and not result.skipped and result.testsRun == expe
         )
         flow.return_value.click.assert_not_called()
         event.assert_called_once_with(page, day=day, title=ANDROID_EDITED_TITLE)
+
+    def test_calendar_revocation_rejects_regrant_during_final_read_and_replaced_identity(self):
+        day, identity = date(2026, 12, 12), str(uuid4())
+        all_denied = "\n".join(f"android.permission.{k}: granted=false" for k in SOURCE_GRANTS)
+        calendar_granted = all_denied.replace("_CALENDAR: granted=false", "_CALENDAR: granted=true")
+        for regrant, replacement, message in (
+            (True, False, "remain ungranted"),
+            (False, True, "appointment changed"),
+        ):
+            with self.subTest(regrant=regrant, replacement=replacement):
+                device, page = Mock(), Mock()
+                final_grants = all_denied.replace("READ_CALENDAR: granted=false", "READ_CALENDAR: granted=true")
+                device.adb.side_effect = (
+                    "ranchu", calendar_granted, "", "", "", all_denied, "", all_denied,
+                    final_grants if regrant else all_denied,
+                )
+
+                @contextmanager
+                def webview(serial):
+                    yield page
+
+                with (patch("tools.android_calendar_later_edit_acceptance.CalendarRoundtrip"),
+                      patch("tools.android_calendar_later_edit_acceptance.current_office_appointment",
+                            return_value=str(uuid4()) if replacement else identity)):
+                    with self.assertRaisesRegex(AssertionError, message):
+                        verify_revoked_calendar("emulator-5554", day, identity, webview, device)
 
     def test_calendar_revocation_never_touches_a_physical_device_or_unexpected_grants(self):
         day, identity = date(2026, 12, 12), str(uuid4())

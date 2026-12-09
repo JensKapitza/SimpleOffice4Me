@@ -129,3 +129,4 @@ def verify_revoked_calendar(serial: str, day: date, office_id: str, open_webview
         assert_no_source_grants(device)
         if current_office_appointment(page, day=day, title=ANDROID_EDITED_TITLE) != office_id:
             raise AssertionError("The previously confirmed SimpleOffice appointment changed after revocation")
+    assert_no_source_grants(device)
