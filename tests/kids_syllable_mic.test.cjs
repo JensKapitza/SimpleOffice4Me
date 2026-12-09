@@ -197,3 +197,34 @@ test('denial, inactive old panel, track disconnect and idle all release resource
   assert.equal(idleTrack.track.readyState, 'ended');
   assert.equal(idle.events.at(-1), 'idle');
 });
+
+function renderQuietVoice(mode, rate, amplitude, kind, background = .001) {
+  const detector = createDetector(mode, rate);
+  let seed = 822478;
+  const noise = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x80000000 - 1;
+  const sound = Float32Array.from({length: rate * 2}, (_, i) => {
+    const t = i * 1000 / rate;
+    const active = (t >= 450 && t < 700) || (t >= 1050 && t < 1300);
+    return noise() * background + (active ? amplitude * (kind === 'voice' ? Math.sin(i * 2 * Math.PI * 230 / rate) : noise()) : 0);
+  });
+  const frameSize = 2 ** Math.round(Math.log2(rate * .032));
+  let hits = 0;
+  for (let now = 16; now < 2000; now += 16) {
+    const end = Math.floor(now * rate / 1000);
+    if (detector.process(sound.subarray(Math.max(0, end - frameSize), end), now).hit) hits++;
+  }
+  return hits;
+}
+
+test('quiet periodic syllables count twice at common sample rates', () => {
+  for (const rate of [16000, 44100, 48000]) assert.equal(renderQuietVoice('voice', rate, .014, 'voice'), 2, `rate ${rate}`);
+});
+
+test('weak random noise, signal below the noise floor, and quiet voice in clap mode are not hits', () => {
+  for (const rate of [16000, 44100, 48000]) {
+    assert.equal(renderQuietVoice('voice', rate, .014, 'noise'), 0);
+    assert.equal(renderQuietVoice('voice', rate, .014, 'voice', .018), 0);
+    assert.equal(renderQuietVoice('clap', rate, .014, 'voice'), 0);
+    assert.equal(renderQuietVoice('voice', rate, .22, 'voice'), 2);
+  }
+});
