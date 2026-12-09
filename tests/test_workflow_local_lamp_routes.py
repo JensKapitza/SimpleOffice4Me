@@ -147,6 +147,71 @@ class LocalLampRouteTests(PublicHttpTestCase):
         self.assertEqual(303, self._post(**clear).status_code)
         self.assertEqual("", self._profile().trust_pem)
 
+    def test_scheduled_replication_switches_only_for_fresh_changed_runs_with_recipient(self):
+        from app import workflow_local_lamp as lamp
+        from app.replication_store import ReplicationStore
+        from app.v3_jobs import JobWorker
+
+        uid = "Z0017880108AFB58C0B"
+        self.assertEqual(303, self._post(**{**PROFILE, "source": "job", "unit_uid": uid}).status_code)
+        self.assertEqual(303, self._post(operation="arm", revision=self._profile().revision).status_code)
+        profile = self._profile()
+        self.assertTrue(profile.enabled)
+        replication = ReplicationStore(self.root)
+        replication.control.mkdir(parents=True, exist_ok=True)
+        source = replication.control / "notes.json"
+        destination = self.root.parent / "scheduled-copy-output"
+        destination.mkdir()
+        target = replication.add_target({"label": "Synthetic target", "path": str(destination)}, "owner")
+        replication.add_rule({"label": "Synthetic replication", "target_id": target["target_id"],
+                              "categories": ["notes"]}, "owner")
+        output = destination / "SimpleOffice-Spiegelung/control/notes.json"
+
+        gateway = Mock()
+        gateway.open_session.return_value = "abcd000000000001"
+        # Each independent run starts from a simulated off state; no real switch or timer.
+        gateway.read_unit.return_value = {
+            "UID": uid, "unitType": "avmPlugSocket", "isConnected": True, "isGroupUnit": False,
+            "interfaces": {"onOffInterface": {"active": False, "state": "valid", "isLockedDeviceApi": False}},
+        }
+        queue = JobStore(self.root)
+        worker = JobWorker(queue, {lamp.KIND: lamp.job_handler(self.root)}, "scheduled-fritz-fixture")
+        outcomes = (
+            ("First changed contents", "scheduled-one", ["--notify-account", "owner"], 1),
+            ("Changed even on retry", "scheduled-one", ["--notify-account", "owner"], 1),
+            ("Second independent changed run", "scheduled-two", ["--notify-account", "owner"], 2),
+            ("Second independent changed run", "scheduled-unchanged", ["--notify-account", "owner"], 2),
+            ("Changed but no recipient", "scheduled-no-recipient", ["--actor", "owner"], 2),
+            ("First generated ID", None, ["--notify-account", "owner"], 3),
+            ("Second generated ID", None, ["--notify-account", "owner"], 4),
+        )
+        with (patch.object(lamp, "LampGateway", return_value=gateway),
+              patch.object(lamp, "_SESSION", ("", "", 0.0))):
+            emitted = []
+            for content, occurrence, args, expected_total in outcomes:
+                with self.subTest(occurrence=occurrence, content=content):
+                    source.write_text(content, encoding="utf-8")
+                    run_id = ["--run-id", occurrence] if occurrence else []
+                    result = app.test_cli_runner().invoke(args=["run-replications", *run_id, *args])
+                    self.assertEqual(0, result.exit_code, result.output or str(result.exception))
+                    self.assertEqual(content, output.read_text(encoding="utf-8"))
+                    self.assertEqual(len(emitted), gateway.write_state.call_count, "Only the worker may switch")
+                    job = worker.run_once()
+                    if expected_total > len(emitted):
+                        self.assertIsNotNone(job, "A fresh changed copy with an explicitly named recipient must enqueue")
+                        self.assertEqual("succeeded", job.state, job.last_error)
+                        self.assertEqual("system", job.payload["actor"])
+                        self.assertEqual("owner", job.principal)
+                        self.assertNotIn(job.payload["event_id"], emitted)
+                        emitted.append(job.payload["event_id"])
+                    else:
+                        self.assertIsNone(job, "No actuator job may be queued for this copy")
+                    self.assertEqual(expected_total, gateway.write_state.call_count)
+                    self.assertIsNone(worker.run_once())
+            self.assertEqual(4, len(emitted))
+            for command in gateway.write_state.call_args_list:
+                self.assertEqual(("/api/v0/smarthome/overview/units/" + uid, True), command.args)
+
     def test_receipt_shows_both_offsets_across_the_repeated_hour_without_sending(self):
         from bs4 import BeautifulSoup
         from app import workflow_local_lamp as lamp
