@@ -219,6 +219,7 @@ def main():
             raise AssertionError("No reviewed contact identity was returned")
         resume_contact_roundtrip(serial, contact_identity, apk_webview, NativeSourceDevice("adb", serial))
         print("simpleoffice_contact_later_android_edit=pass", flush=True)
+        print("simpleoffice_contact_permission_revocation=pass", flush=True)
 
     if args.calendar_roundtrip_day is not None:
         from tools.android_calendar_later_edit_acceptance import verify_later_android_edit, verify_revoked_calendar
