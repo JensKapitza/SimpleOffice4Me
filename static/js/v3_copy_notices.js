@@ -46,6 +46,10 @@
   let armedSource;
   let armedAt;
   let tone;
+  // Keep the most recent receipt identities independently of the visible top ten.
+  // An unread notice can temporarily disappear during feed refreshes.
+  const soundedIds = new Set();
+  const SOUNDED_LIMIT = 200;
 
   const showSoundState = message => {
     if (!soundButton || !soundStatus) return;
@@ -101,9 +105,9 @@
     });
   }
   const playTone = () => {
-    if (!armedSource || !audio || !maySound()) return;
-    if (audio.state !== 'running') { resetInterruptedSound(); return; }
-    if (tone) return;
+    if (!armedSource || !audio || !maySound()) return false;
+    if (audio.state !== 'running') { resetInterruptedSound(); return false; }
+    if (tone) return false;
     try {
       const own = audio;
       const now = own.currentTime;
@@ -123,9 +127,11 @@
       };
       oscillator.start(now);
       oscillator.stop(now + 0.15);
+      return true;
     } catch (_error) {
       disarm();
       showSoundState(pane.dataset.soundUnavailableLabel);
+      return false;
     }
   };
   testSound?.addEventListener('click', playTone);
@@ -244,7 +250,16 @@
     seenIds = read;
     updateReadButton();
     announcement.textContent = announce && newRows.length ? pane.dataset.newLabel : '';
-    if (announce && newRows.some(item => audible(item, performance.now() - requestStarted))) playTone();
+    if (announce) {
+      const elapsed = performance.now() - requestStarted;
+      const eligible = newRows.filter(item => !soundedIds.has(item.id) && audible(item, elapsed));
+      if (eligible.length && playTone()) {
+        for (const item of eligible) {
+          soundedIds.add(item.id);
+          if (soundedIds.size > SOUNDED_LIMIT) soundedIds.delete(soundedIds.values().next().value);
+        }
+      }
+    }
   };
   const stopFeed = () => {
     stopped = true;
