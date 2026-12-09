@@ -58,6 +58,24 @@ class InstallableArtifactWorkflowTests(unittest.TestCase):
         self.assertIn("sha256sum", text)
         self.assertIn("npm run sync:version", text)
 
+    def test_intel_dmg_override_verifies_the_vendor_bundle_before_packaging(self):
+        workflow = (ROOT / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")
+        provision, remainder = workflow.split("      - name: Provision pinned Intel dmgbuild", 1)[1].split(
+            "      - name: Package Electron app", 1,
+        )
+        self.assertIn("if: matrix.artifact == 'macos-x64'", provision)
+        self.assertIn('test "$(uname -sm)" = "Darwin x86_64"', provision)
+        self.assertIn("dmg-builder%401.2.7", provision)
+        self.assertIn("fa3d91c8f9c4ac44c32cd223349a4154bdd94b09ec072c7a3cb62b11fe83f023", provision)
+        unpack = provision.index("tar -xzf")
+        self.assertLess(provision.index("shasum -a 256 -c -"), unpack)
+        self.assertLess(unpack, provision.index('>> "$GITHUB_OUTPUT"'))
+        package, next_step = remainder.split("      - name:", 1)
+        self.assertIn("CUSTOM_DMGBUILD_PATH: ${{ steps.intel-dmgbuild.outputs.path }}", package)
+        self.assertIn("run: npm run package:desktop", package)
+        self.assertIn("lipo", next_step)
+        self.assertIn('node desktop/ci/smoke-macos.cjs "$bundle"', next_step)
+
     def test_server_ci_publishes_verified_deb(self):
         text = (ROOT / ".github" / "workflows" / "server-deb-build.yml").read_text(
             encoding="utf-8"
