@@ -1,8 +1,4 @@
-"""File type detection and safe rasterization for OCR preprocessing.
-
-This module deliberately does not perform recognition or persist tags. Existing
-OCR and document services remain responsible for those operations.
-"""
+"""Validate and prepare OCR inputs, then select an existing local recognizer."""
 from __future__ import annotations
 
 import io
@@ -52,3 +48,27 @@ def optimize_upload(data: bytes, *, brighten: bool = True, straighten: bool = Tr
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise ValueError("Dateiformat wird nicht unterstützt") from exc
     return optimize_page(data, brighten=brighten, straighten=straighten), "image"
+
+
+def recognize_library_page(data: bytes, prepared: bytes, *, source_format: str,
+                           mode: str) -> dict:
+    """Reuse the original-photo path; prepared mode and PDFs keep their page OCR."""
+    if source_format == "image" and mode == "original":
+        from ..inventory_capture_vision import capture_ocr
+
+        return capture_ocr(data, optimized=prepared, timeout=15)
+
+    import tempfile
+    from pathlib import Path
+    from ..object_vision import _run_tesseract
+
+    with tempfile.TemporaryDirectory(prefix="library-ocr-") as directory:
+        path = Path(directory) / "page.png"
+        path.write_bytes(prepared)
+        return {**_run_tesseract(path, timeout=15), "engine": "tesseract"}
+
+
+def original_photo_ocr_available() -> bool:
+    from ..optional_ocr_runtime import host_available, managed_python
+
+    return managed_python() is not None or host_available()

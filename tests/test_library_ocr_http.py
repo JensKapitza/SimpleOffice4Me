@@ -3,6 +3,7 @@ import io
 import concurrent.futures
 import os
 import re
+import shutil
 import struct
 import tempfile
 import unittest
@@ -43,8 +44,10 @@ class LibraryOcrHttpContracts(unittest.TestCase):
         Image.new('RGB', (16, 8), 'white').save(output, format='PNG')
         self.image = output.getvalue()
 
-    def post(self, path, data, *, token=True, page='1'):
+    def post(self, path, data, *, token=True, page='1', mode=None):
         form = {'image': (io.BytesIO(data), '../../book.png'), 'straighten': '0', 'brighten': '0', 'page': page}
+        if mode is not None:
+            form['mode'] = mode
         if token:
             form['_csrf_token'] = self.token
         return self.client.post(path, data=form)
@@ -79,6 +82,62 @@ class LibraryOcrHttpContracts(unittest.TestCase):
                     result = self.post(path, payload, page=page)
                     self.assertEqual(400, result.status_code)
                     self.assertNotIn(b'Traceback', result.data)
+
+    def test_photo_ocr_matches_capture_and_prepared_mode_uses_png(self):
+        from app.inventory_capture_vision import capture_ocr
+
+        stream = io.BytesIO()
+        Image.new("RGB", (271, 420), "white").save(stream, format="JPEG")
+        jpeg = stream.getvalue()
+        seen = []
+
+        def recognize(path, **kwargs):
+            seen.append((path.read_bytes(), kwargs.get("collect_all")))
+            return {"status": "completed", "engine": "rapidocr", "text": "Buchtitel Wasserkunst",
+                    "engines": [{"engine": "rapidocr", "status": "completed"},
+                                {"engine": "tesseract", "status": "completed"}]}
+
+        with patch("app.object_vision.analyze_ocr", side_effect=recognize):
+            capture = capture_ocr(jpeg)
+            result = self.post("/library/ocr/analyze", jpeg)
+        self.assertEqual(200, result.status_code, result.get_data(as_text=True))
+        self.assertEqual(capture["text"], result.json["text"])
+        self.assertEqual(capture["engine"], result.json["engine"])
+        self.assertEqual(capture["engines"], result.json["engines"])
+        self.assertEqual([(jpeg, True), (jpeg, True)], seen)
+        self.assertFalse(result.json["persisted"])
+
+        def prepared(path, *, timeout):
+            self.assertEqual(15, timeout)
+            self.assertTrue(path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+            return {"status": "completed", "text": "Vorbereitet"}
+
+        with patch("app.object_vision._run_tesseract", side_effect=prepared):
+            result = self.post("/library/ocr/analyze", jpeg, mode="prepared")
+        self.assertEqual(200, result.status_code)
+        self.assertEqual("Vorbereitet", result.json["text"])
+        self.assertEqual("tesseract", result.json["engine"])
+        self.assertEqual(400, self.post("/library/ocr/analyze", jpeg, mode="other").status_code)
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler required")
+    def test_default_mode_still_uses_selected_pdf_page(self):
+        pdf = io.BytesIO()
+        Image.new("RGB", (160, 90), "black").save(
+            pdf, format="PDF", save_all=True, append_images=[Image.new("RGB", (160, 90), "white")]
+        )
+
+        def recognize(path, *, timeout):
+            self.assertEqual(15, timeout)
+            with Image.open(path) as raster:
+                self.assertGreater(min(raster.convert("RGB").getpixel((80, 45))), 240)
+            return {"status": "completed", "text": "Zweite Seite"}
+
+        with patch("app.object_vision.analyze_ocr", side_effect=AssertionError("not a photo")), \
+                patch("app.object_vision._run_tesseract", side_effect=recognize):
+            result = self.post("/library/ocr/analyze", pdf.getvalue(), page="2")
+        self.assertEqual(200, result.status_code, result.get_data(as_text=True))
+        self.assertEqual(("pdf", 2, "Zweite Seite"),
+                         (result.json["source_format"], result.json["page"], result.json["text"]))
 
     def test_large_valid_image_has_bounded_preview_dimensions(self):
         """A 3200x800 photo becomes a 2000x500 preview, preserving its documented aspect ratio."""

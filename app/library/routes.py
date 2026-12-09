@@ -35,6 +35,7 @@ from .imports import bibtex_import_rows, calibre_import_rows, calibre_isbn, ris_
 from .label_pdf import book_labels_pdf
 from .location_codes import LocationLabelReason, LocationLabelUnavailable, location_label_conflict_message
 from .location_templates import template_catalog
+from .ocr_input import original_photo_ocr_available
 from .store import LibraryStore
 
 bp = Blueprint("library", __name__, url_prefix="/library")
@@ -295,7 +296,8 @@ def index():
         books=books,
         duplicate_suggestions=suggest_library_duplicates(books),
         events=_store().recent_events(25),
-        ocr_available=bool(shutil.which("tesseract")),
+        ocr_available=bool(shutil.which("tesseract")) or original_photo_ocr_available(),
+        prepared_ocr_available=bool(shutil.which("tesseract")),
         pdf_available=bool(shutil.which("pdftoppm")),
         location_templates=template_catalog(),
         holds=_store().temporary_holds(),
@@ -952,16 +954,17 @@ def optimize_ocr_image():
 @login_required
 @_ocr_action
 def analyze_ocr_upload():
-    """Recognize text in a photo or selected PDF page using local Tesseract."""
-    import tempfile
+    """Recognize a local original image, prepared image, or selected PDF page."""
     from .image_preprocessing import MAX_UPLOAD
-    from .ocr_input import optimize_upload
-    from ..object_vision import _run_tesseract
+    from .ocr_input import optimize_upload, recognize_library_page
 
     upload = request.files.get("image")
     if upload is None:
         return jsonify({"error": "Datei fehlt"}), 400
     data = upload.read(MAX_UPLOAD + 1)
+    mode = request.form.get("mode", "original")
+    if mode not in {"original", "prepared"}:
+        return jsonify({"error": "Ungültiger OCR-Modus"}), 400
     try:
         page = int(request.form.get("page", "1")) - 1
         if page < 0:
@@ -974,10 +977,7 @@ def analyze_ocr_upload():
     except (ValueError, TypeError) as exc:
         logger.info("OCR image optimization rejected: %s", type(exc).__name__)
         return jsonify({"error": "Ungültiges Bild, Dateiformat oder PDF-Seite"}), 400
-    with tempfile.TemporaryDirectory(prefix="library-ocr-") as directory:
-        image_path = Path(directory) / "page.png"
-        image_path.write_bytes(optimized)
-        result = _run_tesseract(image_path, timeout=15)
+    result = recognize_library_page(data, optimized, source_format=source_format, mode=mode)
     if result.get("status") != "completed":
         logger.warning("OCR failed with status %s", result.get("status"))
         return jsonify({"error": "OCR-Verarbeitung derzeit nicht verfügbar", "status": "failed"}), 503
@@ -986,5 +986,6 @@ def analyze_ocr_upload():
     keywords = list(dict.fromkeys(word.casefold()[:48] for word in words if not word.isdigit()))[:20]
     return jsonify({"status": "completed", "source_format": source_format,
                     "page": page + 1, "text": result.get("text", ""),
-                    "suggested_tags": keywords, "engine": "tesseract",
+                    "suggested_tags": keywords, "engine": result.get("engine", ""),
+                    "engines": result.get("engines") or [],
                     "persisted": False})
