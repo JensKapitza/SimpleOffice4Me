@@ -3,7 +3,8 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 <main id="main-content" class="container py-3" aria-labelledby="reader-isbn-title">
-  <a href="{{ url_for('reader.open_book', document_id=document_id) }}">Zurück zum Reader</a>
+  <a id="reader-isbn-back" class="btn btn-sm btn-outline-secondary mb-2"
+     href="{{ url_for('reader.open_book', document_id=document_id) }}">Zurück zum Reader</a>
   <h1 id="reader-isbn-title" class="h3 mt-2">ISBN im PDF suchen</h1>
   {% if result is not none %}
   <p>Geprüft wurde nur die Textebene der ersten und letzten Seite. Es wurde nichts gespeichert.</p>

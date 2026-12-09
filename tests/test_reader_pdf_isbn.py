@@ -204,6 +204,8 @@ class ReaderIsbnRouteTests(unittest.TestCase):
         self.assertEqual("private, no-store", result.headers.get("Cache-Control"))
         self.assertEqual("no-referrer", result.headers.get("Referrer-Policy"))
         html = result.get_data(as_text=True)
+        self.assertIn('id="reader-isbn-back"', html)
+        self.assertIn(f'href="/documents/reader/{doc["document_id"]}">Zurück zum Reader</a>', html)
         self.assertIn("9780306406157", html)
         self.assertIn("Seite 3", html)
         self.assertNotIn("9780131103627", html)
@@ -290,7 +292,12 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                     self.assertLessEqual(result.evaluate("el => el.scrollWidth"), width)
                 if screenshot_dir:
                     page.screenshot(path=str(Path(screenshot_dir) / "02-isbn-result.png"))
-                result.get_by_role("link", name="Zurück zum Reader").press("Enter")
+                back = result.locator("a#reader-isbn-back")
+                expect(back).to_be_visible()
+                expect(back).to_have_attribute("href", prefix)
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    back.click()
+                expect(page).to_have_url(origin + prefix)
                 expect(page.get_by_role("button", name="ISBN im PDF suchen", exact=True)).to_be_visible()
             finally:
                 browser.close()

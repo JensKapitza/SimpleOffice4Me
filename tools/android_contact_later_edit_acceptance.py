@@ -13,6 +13,7 @@ from tools.android_device_source_dialog_acceptance import (
 )
 
 DEVICE_BIRTHDAY = "--03-10"
+CONFLICT_OFFICE_BIRTHDAY = "--11-12"
 REVOKED_CONSENT = {
     "Android access was revoked.",
     "Der Android-Zugriff wurde widerrufen.",
@@ -42,6 +43,74 @@ def _check_office_contact(page, office_url: str, expected: str) -> None:
     if response is None or response.status != 200 or page.url != office_url:
         raise AssertionError("The exact SimpleOffice contact did not remain available")
     expect(page.locator("#contact-birthday")).to_have_value(expected)
+
+
+def birthday_conflict_review(node: Mapping[str, str], raw_id: str) -> bool:
+    if node.get("package") != APP or node.get("resource-id") != "android:id/message":
+        return False
+    lines = [line.strip() for line in (node.get("text") or "").splitlines() if line.strip()]
+    return lines in [
+        [f"{NAME} · #{raw_id}", f"Birthday on Android: {DEVICE_BIRTHDAY}",
+         f"Birthday in SimpleOffice: {CONFLICT_OFFICE_BIRTHDAY}"],
+        [f"{NAME} · #{raw_id}", f"Geburtstag auf Android: {DEVICE_BIRTHDAY}",
+         f"Geburtstag in SimpleOffice: {CONFLICT_OFFICE_BIRTHDAY}"],
+    ]
+
+
+def _change_fixture_birthday(page, office_url: str, previous: str, new: str) -> None:
+    _check_office_contact(page, office_url, previous)
+    birthday = page.locator("#contact-birthday")
+    birthday.fill(new)
+    with page.expect_navigation(url=office_url, wait_until="domcontentloaded") as navigation:
+        page.locator("form").filter(has=birthday).locator("button[type=submit]").click()
+    if navigation.value is None or navigation.value.status != 200:
+        raise AssertionError("The synthetic contact could not be updated through the birthday form")
+    _check_office_contact(page, office_url, new)
+
+
+def _open_fixture_review(page, device, native) -> None:
+    response = page.goto(PAGE, wait_until="domcontentloaded")
+    if response is None or response.status != 200 or page.url != PAGE:
+        raise AssertionError("The restarted WebView must open the device source page")
+    page.locator('[data-device-source="contacts-import"]').click()
+    native("alertTitle", PICKER)
+    device.click(device.wait_node(
+        lambda node: node.get("package") == APP and node.get("resource-id") == "android:id/text1"
+        and node.get("enabled") == "true" and SOURCE.fullmatch(node.get("text") or "") is not None,
+        "account-free emulator source",
+    ))
+    native("alertTitle", PREVIEW)
+
+
+def verify_birthday_conflict_cancellation(page, device, identity: tuple[str, str]) -> None:
+    raw_id, office_url = identity
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", raw_id):
+        raise AssertionError("Expected a previously reviewed Android contact ID")
+    if device.adb("shell", "getprop", "ro.hardware") not in {"ranchu", "goldfish"}:
+        raise AssertionError("This acceptance requires a disposable emulator")
+
+    def native(resource, phrases):
+        return device.wait_node(lambda node: app_control(node, resource, phrases), "/".join(sorted(phrases)))
+
+    def review_and_close() -> None:
+        _open_fixture_review(page, device, native)
+        preview = device.wait_node(lambda node: fixture_review(node, True), "exact linked contact preview")
+        if contact_preview_identity(preview) != raw_id:
+            raise AssertionError("Unexpected identity in the birthday conflict preview")
+        device.click(native("button3", {"Review updates", "Änderungen prüfen"}))
+        native("alertTitle", {"Choose one linked contact", "Einen verknüpften Kontakt auswählen"})
+        device.click(native("text1", {f"{NAME} · #{raw_id}"}))
+        native("alertTitle", {"Resolve birthday conflict", "Geburtstagskonflikt lösen"})
+        device.wait_node(lambda node: birthday_conflict_review(node, raw_id), "both labelled yearless birthdays")
+        native("button1", {"Use Android date", "Android-Datum übernehmen"})
+        native("button3", {"Use SimpleOffice date", "SimpleOffice-Datum übernehmen"})
+        device.click(native("button2", {"Close", "Schließen"}))
+
+    _change_fixture_birthday(page, office_url, OFFICE_BIRTHDAY, CONFLICT_OFFICE_BIRTHDAY)
+    review_and_close()
+    _check_office_contact(page, office_url, CONFLICT_OFFICE_BIRTHDAY)
+    review_and_close()  # The same two dates must still be a conflict after cancellation.
+    _change_fixture_birthday(page, office_url, CONFLICT_OFFICE_BIRTHDAY, OFFICE_BIRTHDAY)
 
 
 def verify_later_contact_edit(page, device, identity: tuple[str, str]) -> None:
@@ -74,17 +143,7 @@ def verify_later_contact_edit(page, device, identity: tuple[str, str]) -> None:
             raise AssertionError("The source picker substituted a different Android contact")
 
     def review() -> None:
-        response = page.goto(PAGE, wait_until="domcontentloaded")
-        if response is None or response.status != 200 or page.url != PAGE:
-            raise AssertionError("The restarted WebView must open the device source page")
-        page.locator('[data-device-source="contacts-import"]').click()
-        native("alertTitle", PICKER)
-        device.click(device.wait_node(
-            lambda node: node.get("package") == APP and node.get("resource-id") == "android:id/text1"
-            and node.get("enabled") == "true" and SOURCE.fullmatch(node.get("text") or "") is not None,
-            "account-free emulator source",
-        ))
-        native("alertTitle", PREVIEW)
+        _open_fixture_review(page, device, native)
         verify_same_link()
         device.click(native("button3", {"Review updates", "Änderungen prüfen"}))
         native("alertTitle", {"Choose one linked contact", "Einen verknüpften Kontakt auswählen"})
@@ -150,6 +209,8 @@ def resume_contact_roundtrip(serial: str, identity: tuple[str, str], open_webvie
     instrument("verify-exported")
     instrument("mutate-android")
     with open_webview(serial) as page:
+        verify_birthday_conflict_cancellation(page, device, identity)
         verify_later_contact_edit(page, device, identity)
     instrument("verify-android-edited")
+    print("simpleoffice_contact_birthday_conflict_cancellation=pass", flush=True)
     verify_revoked_contacts(serial, identity, open_webview, device)
