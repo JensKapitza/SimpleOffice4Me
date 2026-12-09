@@ -82,6 +82,11 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
                     context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                     self._verify(context.new_page(), origin, root)
                     self._verify_delivery_preview(context.new_page(), origin, root)
+                    timing_page = context.new_page()
+                    try:
+                        self._verify_edit_local_timing(timing_page, origin)
+                    finally:
+                        timing_page.close()
                     status_page = context.new_page()
                     try:
                         self._verify_feed_status(status_page, origin)
@@ -94,6 +99,20 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
                     server.shutdown()
                     thread.join(5)
                 app.config.update(saved)
+
+    def _verify_edit_local_timing(self, page, origin):
+        from playwright.sync_api import expect
+
+        page.goto(origin + "/automation-v3")
+        form = page.locator('form[action*="/copy-notice/"][action$="/timing"]').filter(
+            has=page.locator("#notice-delay-browser"),
+        )
+        select = form.locator("#notice-delay-browser")
+        expect(select).to_have_value("0")
+        select.select_option("30")
+        form.get_by_role("button", name="Save timing").click()
+        expect(page.locator("#notice-delay-browser")).to_have_value("30")
+        expect(page.get_by_text("Notification timing saved.", exact=True)).to_be_visible()
 
     def _verify(self, page, origin, root):
         page.add_init_script("""

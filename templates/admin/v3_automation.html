@@ -62,26 +62,36 @@
         {% if source == 'job' %}
           <p class="small mb-1">{{ 'The operator must select this account in the job setup.' if g.language == 'en' else 'Beim Einrichten des Jobs muss der Betreiber dieses Konto als Empfänger angeben.' }}</p>
         {% endif %}
-        {% if copy_notice_delays[source] is not none %}
+        {% set preset = copy_notice_presets[source] %}
+        {% set delay = preset.actions[0].get('timing', {}).get('delay_seconds', 0) if preset else 0 %}
+        {% if preset %}
           <p class="small">
             {{ 'Active' if g.language == 'en' else 'Aktiv' }}
-            {% if copy_notice_delays[source] %} · {{ 'Delay:' if g.language == 'en' else 'Verzögerung:' }} {{ copy_notice_delays[source] }} s{% endif %}.
+            {% if delay %} · {{ 'Delay:' if g.language == 'en' else 'Verzögerung:' }} {{ delay }} s{% endif %}.
             {{ 'You can deactivate this rule below.' if g.language == 'en' else 'Die Regel lässt sich unten deaktivieren.' }}
           </p>
-        {% else %}
-          <form method="post" action="{{ url_for('v3_automation.create_copy_notice') }}">
+        {% endif %}
+        {% if not preset or copy_notice_timer_enabled or delay %}
+          <form method="post" action="{{ url_for('v3_automation.edit_local_copy_notice_timing', rule_id=preset.rule_id) if preset else url_for('v3_automation.create_copy_notice') }}">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" name="source" value="{{ source }}">
-            {% if copy_notice_timer_enabled %}
+            {% if preset %}<input type="hidden" name="version" value="{{ preset.version }}">
+            {% else %}<input type="hidden" name="source" value="{{ source }}">{% endif %}
+            {% if copy_notice_timer_enabled or preset %}
             <label class="form-label d-block" for="notice-delay-{{ source }}">{{ 'Show notification' if g.language == 'en' else 'Meldung anzeigen' }}</label>
             <select class="form-select form-select-sm w-auto mb-2" id="notice-delay-{{ source }}" name="delay">
-              <option value="0">{{ 'Immediately' if g.language == 'en' else 'Sofort' }}</option>
-              <option value="30">{{ 'After 30 seconds' if g.language == 'en' else 'Nach 30 Sekunden' }}</option>
-              <option value="300">{{ 'After 5 minutes' if g.language == 'en' else 'Nach 5 Minuten' }}</option>
+              <option value="0"{% if not delay or not copy_notice_timer_enabled %} selected{% endif %}>{{ 'Immediately' if g.language == 'en' else 'Sofort' }}</option>
+              {% if copy_notice_timer_enabled %}
+              <option value="30"{% if delay == 30 %} selected{% endif %}>{{ 'After 30 seconds' if g.language == 'en' else 'Nach 30 Sekunden' }}</option>
+              <option value="300"{% if delay == 300 %} selected{% endif %}>{{ 'After 5 minutes' if g.language == 'en' else 'Nach 5 Minuten' }}</option>
+              {% endif %}
             </select>
+            {% if preset %}
+            <p class="small">{{ 'Changing the delay applies to future copies. Pending notices for this rule will not be shown.' if g.language == 'en' else 'Eine neue Verzögerung gilt für künftige Kopien. Bereits wartende Meldungen dieser Regel werden nicht ausgegeben.' }}</p>
+            {% else %}
             <p class="small">{{ 'Delayed notices require the background worker and expire five minutes after they are due.' if g.language == 'en' else 'Verzögerte Meldungen brauchen den Hintergrunddienst und verfallen fünf Minuten nach ihrer Fälligkeit.' }}</p>
             {% endif %}
-            <button class="btn btn-outline-primary" type="submit">{{ ('Enable ' ~ name_en) if g.language == 'en' else (name_de ~ ' aktivieren') }}</button>
+            {% endif %}
+            <button class="btn btn-outline-primary" type="submit">{% if preset %}{{ 'Save timing' if g.language == 'en' else 'Zeitpunkt speichern' }}{% else %}{{ ('Enable ' ~ name_en) if g.language == 'en' else (name_de ~ ' aktivieren') }}{% endif %}</button>
           </form>
         {% endif %}
       </div>
