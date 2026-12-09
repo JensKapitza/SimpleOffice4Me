@@ -46,10 +46,16 @@
   let armedSource;
   let armedAt;
   let tone;
-  // Keep the most recent receipt identities independently of the visible top ten.
-  // An unread notice can temporarily disappear during feed refreshes.
+  // The top-ten feed can temporarily omit a notice. Keep separate histories
+  // for notices already displayed and for notifications that actually sounded.
+  const displayedIds = new Set(visibleIds);
   const soundedIds = new Set();
-  const SOUNDED_LIMIT = 200;
+  const HISTORY_LIMIT = 200;
+  const remember = (history, id) => {
+    history.delete(id);
+    history.add(id);
+    if (history.size > HISTORY_LIMIT) history.delete(history.values().next().value);
+  };
 
   const showSoundState = message => {
     if (!soundButton || !soundStatus) return;
@@ -249,15 +255,16 @@
     visibleIds = ids;
     seenIds = read;
     updateReadButton();
-    announcement.textContent = announce && newRows.length ? pane.dataset.newLabel : '';
+    const hasNewAnnouncement = announce && newRows.some(item => !displayedIds.has(item.id));
+    if (hasNewAnnouncement || announcement.textContent) {
+      announcement.textContent = hasNewAnnouncement ? pane.dataset.newLabel : '';
+    }
+    for (const id of ids) remember(displayedIds, id);
     if (announce) {
       const elapsed = performance.now() - requestStarted;
       const eligible = newRows.filter(item => !soundedIds.has(item.id) && audible(item, elapsed));
       if (eligible.length && playTone()) {
-        for (const item of eligible) {
-          soundedIds.add(item.id);
-          if (soundedIds.size > SOUNDED_LIMIT) soundedIds.delete(soundedIds.values().next().value);
-        }
+        for (const item of eligible) remember(soundedIds, item.id);
       }
     }
   };
