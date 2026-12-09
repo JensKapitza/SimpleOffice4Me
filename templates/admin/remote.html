@@ -20,8 +20,12 @@
     </div>
   </div>
 
+  {% if linux_profiles %}
+    {% include 'admin/_linux_remote_presets.html' %}
+  {% endif %}
+
   <section class="card shadow-sm mb-4" aria-labelledby="remote-publish-heading">
-    <div class="card-header"><h2 class="h5 mb-0" id="remote-publish-heading">{{ 'Publish an application' if g.language == 'en' else 'Anwendung freigeben' }}</h2></div>
+    <div class="card-header"><h2 class="h5 mb-0" id="remote-publish-heading">{{ 'Publish a Windows application' if g.language == 'en' else 'Windows-Anwendung freigeben' }}</h2></div>
     <div class="card-body">
       <p class="text-secondary">{{ 'Add a Windows application by its full path on the SimpleOffice host. Only existing .exe files can be published; shell and script interpreters are blocked.' if g.language == 'en' else 'Füge eine Windows-Anwendung über ihren vollständigen Pfad auf dem SimpleOffice-Host hinzu. Nur vorhandene .exe-Dateien können freigegeben werden; Shell- und Skript-Interpreter sind gesperrt.' }}</p>
       {% if agent.platform != 'windows' %}
