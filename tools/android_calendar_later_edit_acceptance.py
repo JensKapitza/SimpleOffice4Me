@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from tools.android_calendar_roundtrip_acceptance import CALENDAR_PAGE, DESTINATION, EXPORTED, CalendarRoundtrip
-from tools.android_device_source_dialog_acceptance import APP, source_grants
+from tools.android_device_source_dialog_acceptance import APP, assert_no_source_grants, source_grants
 
 if TYPE_CHECKING:
     from datetime import date
@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 ANDROID_EDITED_TITLE = "SimpleOffice Android Edited Appointment 724"
 FIXTURE_ROOM = "Synthetic room 724"
+REVOKED_CALENDAR_CONSENT = ("Android access was revoked.", "Der Android-Zugriff wurde widerrufen.")
 
 
 def review_matches(node: Mapping[str, str], android_id: str) -> bool:
@@ -101,3 +102,31 @@ def verify_later_android_edit(flow: CalendarRoundtrip, expected_android_id: str)
     if current_office_appointment(flow.page, day=flow.day, title=ANDROID_EDITED_TITLE) != office_id:
         raise AssertionError("The update should not create another SimpleOffice appointment")
     return office_id
+
+
+def verify_revoked_calendar(serial: str, day: date, office_id: str, open_webview, device) -> None:
+    """Verify revocation in the ordinary APK without granting access again."""
+    if (not re.fullmatch(r"emulator-[0-9]+", serial)
+            or device.adb("shell", "getprop", "ro.hardware") not in {"ranchu", "goldfish"}):
+        raise AssertionError("Only a disposable Android emulator is accepted")
+    if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", office_id):
+        raise AssertionError("Expected the previously verified SimpleOffice appointment identity")
+    grants = source_grants(device.adb("shell", "dumpsys", "package", APP))
+    if {key for key, granted in grants.items() if granted} != {"READ_CALENDAR", "WRITE_CALENDAR"}:
+        raise AssertionError("Expected only the two consented calendar permissions before revocation")
+    for permission in ("WRITE_CALENDAR", "READ_CALENDAR"):
+        device.adb("shell", "pm", "revoke", "--user", "0", APP, "android.permission." + permission)
+    # Revocation can kill the app. Do not retain the old process or WebView.
+    device.adb("shell", "am", "force-stop", APP)
+    assert_no_source_grants(device)
+
+    with open_webview(serial) as page:
+        flow = CalendarRoundtrip(page, device, day)
+        flow.go_to_sources()
+        flow.start_import()
+        flow.node("message", "revoked calendar access instead of a native preview", *REVOKED_CALENDAR_CONSENT)
+        device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        assert_no_source_grants(device)
+        if current_office_appointment(page, day=day, title=ANDROID_EDITED_TITLE) != office_id:
+            raise AssertionError("The previously confirmed SimpleOffice appointment changed after revocation")
+    assert_no_source_grants(device)
