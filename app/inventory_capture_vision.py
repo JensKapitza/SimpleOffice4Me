@@ -52,10 +52,11 @@ def upscale_small_capture(png: bytes) -> bytes:
         return png
 
 
-def _recognize_capture(raw: bytes, optimized: bytes | None, directory: Path) -> dict[str, Any]:
+def _recognize_capture(raw: bytes, optimized: bytes | None, directory: Path, *, timeout: int) -> dict[str, Any]:
     from .inventory import _image_extension
     from .object_vision import analyze_ocr
 
+    options = {} if timeout == 90 else {"tesseract_timeout": timeout}
     try:
         suffix = _image_extension(raw)
     except ValueError:
@@ -64,10 +65,10 @@ def _recognize_capture(raw: bytes, optimized: bytes | None, directory: Path) -> 
             raise
         path = directory / "prepared.png"
         path.write_bytes(upscale_small_capture(optimized))
-        return analyze_ocr(path)
+        return analyze_ocr(path, **options)
     path = directory / f"original{suffix}"
     path.write_bytes(raw)
-    result = analyze_ocr(path, collect_all=True)
+    result = analyze_ocr(path, collect_all=True, **options)
     # Keep the original result whenever it contains text. Preprocessing is
     # only a fallback, not a way to replace a useful result or compare engines.
     if not str(result.get("text") or "").strip() and result.get("status") in {"completed", "failed"}:
@@ -75,17 +76,17 @@ def _recognize_capture(raw: bytes, optimized: bytes | None, directory: Path) -> 
         if prepared != raw and prepared.startswith(b"\x89PNG\r\n\x1a\n"):
             path = directory / "prepared.png"
             path.write_bytes(prepared)
-            retry = analyze_ocr(path)
+            retry = analyze_ocr(path, **options)
             if str(retry.get("text") or "").strip():
                 return retry
     return result
 
 
-def capture_ocr(raw: bytes, *, optimized: bytes | None = None) -> dict[str, Any]:
+def capture_ocr(raw: bytes, *, optimized: bytes | None = None, timeout: int = 90) -> dict[str, Any]:
     """Use the original photo like the saved object, then sanitize local OCR."""
     try:
         with tempfile.TemporaryDirectory(prefix="capture-ocr-") as directory:
-            result = _recognize_capture(raw, optimized, Path(directory))
+            result = _recognize_capture(raw, optimized, Path(directory), timeout=timeout)
     except (OSError, ValueError) as exc:
         if has_app_context():
             current_app.logger.info(
