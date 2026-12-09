@@ -12,7 +12,10 @@ Ziel und gemessene Zahl sind sichtbar. Mit **−/+** lässt sich die Zahl änder
 - **Mit Pausen sprechen:** z. B. „Ba … na … ne“, jeweils klar und mit kurzen
   stillen Pausen. Das Spiel zählt geeignete periodische Klangabschnitte, nicht
   Wörter, „richtige“ Aussprache, Sprache, Stimme oder Person. Ein Ton kann
-  wie Stimme wirken. Sehr kurze oder leise Laute können fehlen. Das ist keine
+  wie Stimme wirken. Der Sprachmodus nutzt niedrigere Mindestpegel als der
+Klatschmodus und verlangt weiterhin ausreichenden Abstand zum kalibrierten
+Grundpegel sowie Periodizität und eine stille Pause. Sehr kurze oder sehr leise
+Laute können fehlen. Das ist keine
   Sprachdiagnostik und ersetzt keine Logopädie.
 
 **Trennung von Ton und Aufnahme:** Ein Vorlesen oder Vormachen stoppt die
@@ -36,7 +39,8 @@ dieser ersten Ausführung nicht geprüft.
 
 **English:** Open Kids → Syllable clapping → Clap along → Try the microphone.
 The two voluntary modes count brief impacts or voiced blocks separated by
-silence. No word/speech/speaker recognition; always review or correct the
+silence. Voice uses lower minimum levels than clap mode, while retaining the
+calibrated noise margin, periodicity and silent-gap requirements. No word/speech/speaker recognition; always review or correct the
 count. Audio input remains in memory and is shut down before prompts and
 demonstrations. There is no recording, capture upload or monitoring playback.
 
