@@ -71,6 +71,14 @@ def edit_all_day_title(
     expect(form.locator('[name="end"]')).to_have_value(end.isoformat())
 
 
+DUPLICATE_IMPORT_HINTS = (
+    "If you already import this calendar through another route (for example Google), use just one route. "
+    "Otherwise the same event may appear twice.",
+    "Wenn du diesen Kalender bereits auf einem anderen Weg importierst (z. B. direkt aus Google), "
+    "nutze nur einen Importweg. Sonst können Termine doppelt erscheinen.",
+)
+
+
 def _calendar_preview_id(
     node: Mapping[str, str], day: date, title: str, *, linked: bool, synced: bool = False,
 ) -> str | None:
@@ -80,6 +88,8 @@ def _calendar_preview_id(
     counts = ({"New: 0 · Already linked: 1", "Neu: 0 · Bereits verknüpft: 1"} if linked
               else {"New: 1 · Already linked: 0", "Neu: 1 · Bereits verknüpft: 0"})
     if not {PICKED, f"→ {DESTINATION}"}.issubset(lines) or sum(line in counts for line in lines) != 1:
+        return None
+    if sum(line in DUPLICATE_IMPORT_HINTS for line in lines) != 1:
         return None
     if synced and not any(line.strip() in IN_SYNC for line in lines):
         return None

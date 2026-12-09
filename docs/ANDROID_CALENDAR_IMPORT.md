@@ -7,6 +7,12 @@ In der installierten Android-APK unter **Gerätequellen → Aus Android-Kalender
 3. Prüfe die Vorschau. Sie zeigt bis zu 25 übernehmbare Einträge pro Seite, wie viele bereits verknüpft sind und wie viele übersprungen wurden.
 4. Wähle **Neue Termine übernehmen**. Wenn weitere Einträge vorliegen, gehe danach zur nächsten Seite. Unveränderte Seiten ohne neue Termine lassen sich ebenfalls weiterblättern.
 
+Wenn du denselben Kalender bereits [direkt aus Google in SimpleOffice importierst](GOOGLE_KALENDER_SYNC.md),
+verwende nur einen der beiden Wege. Android und der direkte Google-Import erkennen ihre jeweils eigenen
+Einträge; derselbe Termin kann bei doppeltem Import zweimal erscheinen. Der direkte Google-Import
+schreibt keine Änderungen zu Google zurück. Der bestätigte Rückweg unten gilt für unterstützte
+Einzeltermine in einem eigenen lokalen Android-Kalender.
+
 Importiert werden private Einzeltermine mit Titel, Start, Ende, Zeitzone und optionalem Ort. Abgesagte, nicht unterstützte oder nicht eindeutig darstellbare Einträge werden übersprungen. Notizen, Erinnerungen und Einladungen werden nicht übertragen. Der Zeitraum grenzt nach Terminbeginn ein; ein früher begonnener Termin fällt daher nicht allein wegen seines Enddatums hinein.
 
 ### Einfache Serien aus dem lokalen Android-Kalender
