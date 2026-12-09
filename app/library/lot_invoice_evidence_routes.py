@@ -119,8 +119,14 @@ def lot_receipt_financial_evidence(lot_id):
         return _receipt_response(origin=_lot(str(lot_id)), too_large=True, status=422)
     except ValueError:
         abort(404)
+    # The verified rows already use the same contact-management gate as invoice detail.
+    invoiced_positions = [
+        {"lot": report["lot"], "line": line}
+        for report in reports for line in report["evidence"] if line["status"] == "verified"
+    ]
     return _receipt_response(
         origin=reports[0]["lot"], members=[report["lot"] for report in reports], totals=totals, gaps=gaps,
+        invoiced_positions=invoiced_positions,
     )
 
 
