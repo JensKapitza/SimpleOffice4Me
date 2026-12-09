@@ -115,12 +115,12 @@ function audioStream() {
   };
   return {calls, track, getTracks: () => [track], getAudioTracks: () => [track], getVideoTracks: () => []};
 }
-function samplerFixture(opts = {}) {
+function samplerFixture(opts = {}, fillSamples = samples => samples.fill(.1)) {
   let scheduled, clock = 0;
   const events = [];
   const source = {connect: (node) => { assert.equal(node, analyser); events.push('connect'); },
     disconnect: () => events.push('source.off')};
-  const analyser = {fftSize: 0, getFloatTimeDomainData: samples => samples.fill(.1),
+  const analyser = {fftSize: 0, getFloatTimeDomainData: fillSamples,
     disconnect: () => events.push('analyser.off')};
   const context = {state: 'running', sampleRate: 48000, createAnalyser: () => analyser,
     createMediaStreamSource: () => source, resume: async () => {}};
@@ -196,4 +196,67 @@ test('denial, inactive old panel, track disconnect and idle all release resource
   idle.drive(30000);
   assert.equal(idleTrack.track.readyState, 'ended');
   assert.equal(idle.events.at(-1), 'idle');
+});
+
+function renderQuietVoice(mode, rate, amplitude, kind, background = .001) {
+  const detector = createDetector(mode, rate);
+  let seed = 822478;
+  const noise = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x80000000 - 1;
+  const sound = Float32Array.from({length: rate * 2}, (_, i) => {
+    const t = i * 1000 / rate;
+    const active = (t >= 450 && t < 700) || (t >= 1050 && t < 1300);
+    return noise() * background + (active ? amplitude * (kind === 'voice' ? Math.sin(i * 2 * Math.PI * 230 / rate) : noise()) : 0);
+  });
+  const frameSize = 2 ** Math.round(Math.log2(rate * .032));
+  let hits = 0;
+  for (let now = 16; now < 2000; now += 16) {
+    const end = Math.floor(now * rate / 1000);
+    if (detector.process(sound.subarray(Math.max(0, end - frameSize), end), now).hit) hits++;
+  }
+  return hits;
+}
+
+test('quiet periodic syllables count twice at common sample rates', () => {
+  for (const rate of [16000, 44100, 48000]) assert.equal(renderQuietVoice('voice', rate, .014, 'voice'), 2, `rate ${rate}`);
+});
+
+test('weak random noise, signal below the noise floor, and quiet voice in clap mode are not hits', () => {
+  for (const rate of [16000, 44100, 48000]) {
+    assert.equal(renderQuietVoice('voice', rate, .014, 'noise'), 0);
+    assert.equal(renderQuietVoice('voice', rate, .014, 'voice', .018), 0);
+    assert.equal(renderQuietVoice('clap', rate, .014, 'voice'), 0);
+    assert.equal(renderQuietVoice('voice', rate, .22, 'voice'), 2);
+  }
+});
+
+
+test('level reports weak input without a hit, decays, ignores DC and resets on stop', async () => {
+  const levels = [];
+  let amplitude = 0, offset = .4;
+  const f = samplerFixture({
+    measure: frameFeatures, onLevel: level => levels.push(level),
+    detector: () => ({process: () => ({state: 'listening', hit: false})}),
+  }, samples => {
+    for (let i = 0; i < samples.length; i++) samples[i] = offset + amplitude * Math.sin(i / 8);
+  });
+  await f.sampler.start('voice');
+  f.drive(16);
+  assert.deepEqual(levels, []);
+  offset = 0; amplitude = .014;
+  f.drive(32);
+  assert.ok(levels.at(-1) > 0 && levels.at(-1) < 100);
+  assert.ok(!f.events.includes('hit'));
+  amplitude = .2; f.drive(48);
+  assert.ok(levels.at(-1) > 50);
+  amplitude = 0; f.drive(64);
+  assert.ok(levels.at(-1) > 0);
+  for (let now = 80; now < 600; now += 16) f.drive(now);
+  assert.equal(levels.at(-1), 0);
+  amplitude = .05; f.drive(608);
+  assert.ok(levels.at(-1) > 0);
+  f.sampler.stop();
+  assert.equal(levels.at(-1), 0);
+  const count = levels.length;
+  f.drive(700);
+  assert.equal(levels.length, count);
 });

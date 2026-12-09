@@ -65,8 +65,8 @@
         return {state, hit: false};
       }
       if (state !== 'listening' || total >= LIMIT) return {state, hit: false};
-      const enter = Math.max(.017, floor * 3.4);
-      const exit = Math.max(.010, floor * 2.15);
+      const enter = Math.max(mode === 'voice' ? .006 : .017, floor * 3.4);
+      const exit = Math.max(mode === 'voice' ? .0035 : .010, floor * 2.15);
       const quiet = rms < exit;
       if (quiet && !segment) floor = Math.max(FLOOR, Math.min(.012, floor * .992 + rms * .008));
 
