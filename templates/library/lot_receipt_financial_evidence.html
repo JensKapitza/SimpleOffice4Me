@@ -24,6 +24,28 @@
     {% if 'time' in gaps %}<li>Offene oder geänderte Zeitnachweise sind nicht enthalten.</li>{% endif %}
   </ul>
   {% endif %}
+  <details id="receipt-invoiced-positions" class="border rounded p-3 mb-3">
+    <summary class="fw-semibold">
+      {{ 'Invoice lines for this receipt' if g.language == 'en' else 'Berechnete Positionen dieser Lieferung' }} ({{ invoiced_positions|length }})
+    </summary>
+    <p class="small text-body-secondary mt-2 mb-2">
+      {{ 'These lines show what was invoiced, not what was dispatched, delivered or paid.' if g.language == 'en' else 'Die Positionen zeigen, was berechnet wurde. Sie belegen weder Versand noch Zustellung oder Zahlung.' }}
+    </p>
+    {% if invoiced_positions %}
+    <ul class="list-group list-group-flush">
+    {% for item in invoiced_positions %}
+      {% set line = item.line %}
+      <li class="list-group-item px-0 text-break">
+        <a data-receipt-invoice-position="{{ line.line }}" href="{{ url_for('contact_audit.business_documents.invoice_detail', invoice_id=line.invoice_id, _anchor='invoice-position-' ~ line.line) }}">{{ line.number }} · {{ 'Line' if g.language == 'en' else 'Position' }} {{ line.line }}</a>
+        <div>{{ item.lot.name }} · {{ item.lot.display_id }}{% if line.buyer_name %} · {{ line.buyer_name }}{% endif %}</div>
+        <div class="small text-body-secondary">{% if line.date %}<time datetime="{{ line.date }}">{{ line.date }}</time> · {% endif %}{{ line.net.cents // 100 }},{{ '%02d'|format(line.net.cents % 100) }} € {{ 'net' if g.language == 'en' else 'netto' }}</div>
+      </li>
+    {% endfor %}
+    </ul>
+    {% else %}
+    <p class="mb-0">{{ 'No verified invoice lines are available to you for this receipt.' if g.language == 'en' else 'Für diese Lieferung sind keine geprüften Rechnungspositionen für dich sichtbar.' }}</p>
+    {% endif %}
+  </details>
   <h2 class="h4">Wareneingang und Teillose</h2>
   <ul id="receipt-members">{% for member in members %}
     <li><a href="{{ url_for('library.lot_financial_evidence', lot_id=member.object_id) }}">{{ member.name }} · {{ member.display_id }}</a></li>

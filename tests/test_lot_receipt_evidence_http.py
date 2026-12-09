@@ -32,16 +32,26 @@ def exercise(self, *, check_browser=None):
         self.assertEqual(self.confirm(preview).status_code, 303)
     self.assertEqual(LotMovementLog(inventory).describe(sold)["mass"]["provenance"], "calculated")
     contacts = ContactStore(root)
-    customer = contacts.upsert({"display_name": "Testkunde"}, "owner")["contact_id"]
-    uid = uuid4().hex
-    invoice = {"invoice_id":uid,"invoice_number":"TEST-RAM-120","contact_id":customer,
-               "status":"open","currency":"EUR","document_id":"test-invoice-document",
-               "issue_date":"2026-11-30","due_date":"2026-12-14","buyer":{"name":"Testkunde"},
-               "totals":{"gross":"142.80"}, "credit_notes":[{"gross":"10.00"}],
-               "lines":[{"line_id":1,"object_id":sold,"description":"RAM","net_total":"120.00"}]}
-    invoice["einvoice_snapshot"] = write_snapshot(root,uid,build_snapshot(invoice))
-    invoice_path = _invoice_store_path(root,uid)
-    atomic_json_write(invoice_path,invoice)
+    def record(number, lot, line, net, *, owner="owner", label="Testkunde", credit=False):
+        customer = contacts.upsert({"display_name": label}, owner)["contact_id"]
+        uid = uuid4().hex
+        invoice = {"invoice_id": uid, "invoice_number": number, "contact_id": customer,
+                   "status": "open", "currency": "EUR", "document_id": "test-invoice-" + uid,
+                   "issue_date": "2026-11-30", "due_date": "2026-12-14", "buyer": {"name": label},
+                   "totals": {"gross": net}, "credit_notes": [{"gross": "10.00"}] if credit else [],
+                   "lines": [{"line_id": line, "object_id": lot, "description": "RAM 8 GB", "net_total": net}]}
+        invoice["einvoice_snapshot"] = write_snapshot(root, uid, build_snapshot(invoice))
+        atomic_json_write(_invoice_store_path(root, uid), invoice)
+        return uid, customer
+
+    uid, first_customer = record("TEST-RAM-080", sold, 1, "80.00", credit=True)
+    second, second_customer = record("TEST-RAM-040", recovered, 2, "40.00")
+    self.assertNotEqual(first_customer, second_customer)
+    unrelated, _ = record("OUTSIDE-PALLET", other, 3, "15.00")
+    private, _ = record("PRIVATE-RAM", sold, 4, "55.00", owner="external-owner", label="Fremdkunde")
+    invoice_paths = [_invoice_store_path(root, item) for item in (uid, second, unrelated, private)]
+    first_invoice = "/documents/business/invoices/" + uid
+    second_position = "/documents/business/invoices/" + second + "#invoice-position-2"
     prefix = "/library/lots/evidence/"
     for lot,category,value in ((origin,"procurement","70,00"),(recovered,"recycler_proceeds","30,00")):
         document = docs.create_document_at(f"test-{category}.txt",b"Synthetic fixture","owner")["document_id"]
@@ -53,8 +63,8 @@ def exercise(self, *, check_browser=None):
         token = BeautifulSoup(review.data,"html.parser").select_one('input[name="confirmation"]')["value"]
         self.assertEqual(self.client.post(prefix+lot+"/cost/confirm",headers=headers,
             data={"confirmation":token}).status_code,303)
-    before = invoice_path.read_bytes(), inventory._read()
-    invoice_page = self.client.get("/documents/business/invoices/"+uid)
+    before = [p.read_bytes() for p in invoice_paths], inventory._read()
+    invoice_page = self.client.get(first_invoice)
     self.assertEqual(invoice_page.status_code,200)
     anchor = BeautifulSoup(invoice_page.data,"html.parser").select_one('[data-invoice-lot-position="1"]')
     self.assertEqual(anchor["href"],f"/library/lots?lot={sold}&timeline=1#lot-chain-timeline")
@@ -67,14 +77,14 @@ def exercise(self, *, check_browser=None):
         self.assertEqual(r.status_code,200)
         self.assertIn("no-store",r.headers["Cache-Control"])
         return BeautifulSoup(r.data,"html.parser")
-    self.assertIn("120,00",page(sold).select_one("#lot-invoiced").text)
+    self.assertIn("80,00",page(sold).select_one("#lot-invoiced").text)
     self.assertIn("30,00",page(recovered).select_one("#lot-recycler-proceeds").text)
     origin_page=page(origin)
     self.assertIn("70,00",origin_page.select_one("#lot-procurement").text)
     self.assertIn("Offen",origin_page.select_one("#lot-margin").text)
-    self.assertNotIn("TEST-RAM-120",origin_page.text)
+    self.assertNotIn("TEST-RAM-080",origin_page.text)
     self.assertIsNone(origin_page.select_one("#lot-recycler-proceeds"))
-    self.assertNotIn("TEST-RAM-120",page(other).text)
+    self.assertNotIn("TEST-RAM-080",page(other).text)
     link = BeautifulSoup(timeline.data, "html.parser").select_one("#open-receipt-financial-evidence")
     self.assertEqual(f"{prefix}{origin}/receipt", link["href"])
     response = self.client.get(link["href"])
@@ -87,6 +97,19 @@ def exercise(self, *, check_browser=None):
     self.assertIn("Gutschriften", summary.select_one("#receipt-open-evidence").get_text())
     self.assertEqual({prefix + member for member in (origin, sold, recovered)},
                      {anchor["href"] for anchor in summary.select("#receipt-members a")})
+    positions = summary.select_one("#receipt-invoiced-positions")
+    self.assertIsNotNone(positions)
+    self.assertFalse(positions.has_attr("open"))
+    by_link = {link["href"]: link for link in positions.select("a[data-receipt-invoice-position]")}
+    self.assertEqual({first_invoice + "#invoice-position-1", second_position}, set(by_link))
+    self.assertIn("Testkunde", by_link[second_position].find_parent("li").get_text())
+    self.assertIn("Verwerterkiste", by_link[second_position].find_parent("li").get_text())
+    for excluded in ("OUTSIDE-PALLET", "PRIVATE-RAM", "Fremdkunde", private, unrelated):
+        self.assertNotIn(excluded, positions.decode())
+    second_detail = self.client.get(second_position.split("#")[0])
+    self.assertEqual(200, second_detail.status_code)
+    self.assertIn("RAM 8 GB", BeautifulSoup(second_detail.data, "html.parser")
+                  .select_one("#invoice-position-2").get_text())
     self.assertEqual(404, self.client.get(f"{prefix}{sold}/receipt").status_code)
     with patch.object(LotMovementLog, "receipt_family", side_effect=ReceiptFamilyLimit):
         oversized = self.client.get(link["href"])
@@ -102,8 +125,8 @@ def exercise(self, *, check_browser=None):
     self.assertNotIn(b"120,00", denied.data)
     self.assertEqual(405, self.client.post(link["href"], headers=self._csrf_headers(self.client, prefix + origin)).status_code)
     if check_browser is not None:
-        check_browser(anchor["href"].split("#")[0], link["href"])
-    self.assertEqual(before, (invoice_path.read_bytes(), inventory._read()))
+        check_browser(first_invoice, anchor["href"].split("#")[0], link["href"], second_position)
+    self.assertEqual(before, ([p.read_bytes() for p in invoice_paths], inventory._read()))
 
 class LotReceiptEvidenceHttpTests(movements.LotMovementsHttpTests):
     test_receipt_aggregates_visible_child_evidence_without_claiming_margin = exercise
@@ -135,7 +158,7 @@ class ReceiptEvidenceBrowserTests(movements.PublicHttpTestCase):
     def test_mobile_navigation_from_the_inventory_timeline(self):
         exercise(self, check_browser=self._check_navigation)
 
-    def _check_navigation(self, timeline, report):
+    def _check_navigation(self, first_invoice, timeline, report, second_position):
         from playwright.sync_api import expect, sync_playwright
         from tests.test_inventory_work_hub_browser import app_origin
 
@@ -150,7 +173,9 @@ class ReceiptEvidenceBrowserTests(movements.PublicHttpTestCase):
                 page.locator('input[name="password"]').fill("test-only-api-password")
                 with page.expect_navigation(wait_until="domcontentloaded"):
                     page.locator("form").filter(has=user).locator('button[type="submit"]').click()
-                page.goto(origin + timeline)
+                page.goto(origin + first_invoice)
+                page.locator('[data-invoice-lot-position="1"]').press("Enter")
+                expect(page).to_have_url(origin + timeline + "#lot-chain-timeline")
                 page.locator("#open-receipt-financial-evidence").press("Enter")
                 expect(page).to_have_url(origin + report)
                 expect(page.locator("#receipt-sales")).to_have_text("120,00 €")
@@ -158,9 +183,16 @@ class ReceiptEvidenceBrowserTests(movements.PublicHttpTestCase):
                 expect(page.locator("#receipt-procurement")).to_have_text("70,00 €")
                 expect(page.locator("#receipt-margin")).to_contain_text("Offen")
                 expect(page.locator("#receipt-members li")).to_have_count(3)
+                positions = page.locator("#receipt-invoiced-positions")
+                positions.locator("summary").press("Enter")
+                expect(positions.locator("li")).to_have_count(2)
                 for width in (320, 390):
                     page.set_viewport_size({"width": width, "height": 900})
                     self.assertLessEqual(page.locator("#main-content").evaluate("el => el.scrollWidth"), width)
+                positions.locator('[data-receipt-invoice-position="2"]').press("Enter")
+                expect(page).to_have_url(origin + second_position)
+                expect(page.locator("#invoice-position-2")).to_contain_text("RAM 8 GB")
+                page.go_back()
                 page.get_by_role("link", name="Zur Ereigniskette").press("Enter")
                 expect(page.locator("#lot-chain-timeline")).to_be_visible()
             finally:
