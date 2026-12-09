@@ -47,6 +47,55 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
             data["source_modified_ms"] = json.dumps(source_modified_ms)
         return self.client.post("/documents/upload", data=data)
 
+    def test_missing_batch_settings_write_leaves_the_storage_untouched(self):
+        token = "7" * 32
+        filename = "settings-retry-fixture.txt"
+        with patch("app.documents_routes_upload.bind_folder_batch_settings", side_effect=OSError("test failure")):
+            failed = self.upload(token, [filename])
+        self.assertEqual(503, failed.status_code)
+        self.assertTrue(failed.get_json()["retryable"])
+        self.assertEqual(0, failed.get_json()["stored"])
+        self.assertFalse(list(self.root.rglob(filename)))
+
+        resumed = self.upload(token, [filename])
+        self.assertEqual(200, resumed.status_code)
+        self.assertEqual(1, len(list(self.root.rglob(filename))))
+
+    def test_import_metadata_is_separate_for_accounts_using_same_client_id(self):
+        token = "9" * 32
+
+        def send(client, filename, tag, status):
+            return client.post("/documents/upload", data={
+                "folder_import": "1", "import_id": token, "relative_paths": json.dumps([filename]),
+                "preview_tags": tag, "preview_state": status,
+                "files": [(io.BytesIO(filename.encode()), filename)],
+            })
+
+        first = send(self.client, "first.txt", "first-tag", "reviewed")
+        self.assertEqual(200, first.status_code)
+        other = app.test_client()
+        credentials = {"username": "different-uploader", "password": "test-password-long"}
+        with app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO user(username,password,is_admin) VALUES (?,?,0)",
+                       (credentials["username"], hash_password(credentials["password"])))
+            db.commit()
+        self.assertIn(other.post("/auth/login", data=credentials).status_code, {302, 303})
+        second = send(other, "second.txt", "second-tag", "new")
+        self.assertEqual(200, second.status_code, second.get_data(as_text=True))
+        self.assertNotIn("retained_metadata", second.get_json())
+        received = send(self.client, "continued.txt", "changed-tag", "new")
+        self.assertTrue(received.get_json()["retained_metadata"])
+        store = DocumentStore(self.root)
+        results = {Path(item["last_path"]).name: item for item in store.list_documents()}
+        self.assertIn("first-tag", results["first.txt"]["tags"])
+        self.assertIn("first-tag", results["continued.txt"]["tags"])
+        self.assertNotIn("changed-tag", results["continued.txt"]["tags"])
+        self.assertEqual("reviewed", results["continued.txt"]["state"])
+        self.assertIn("second-tag", results["second.txt"]["tags"])
+        self.assertNotIn("first-tag", results["second.txt"]["tags"])
+        self.assertEqual("new", results["second.txt"]["state"])
+
     def test_multiple_batches_share_one_import_directory(self):
         token = "a" * 32
         first = self.upload(token, ["root/first.txt"])
