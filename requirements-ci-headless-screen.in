@@ -1,0 +1,4 @@
+# Optional CI-only WebRTC worker for the private Linux Screen integration smoke.
+# Compile for Linux x86-64, Python 3.12. Keep pyee aligned with the browser lock.
+aiortc==1.14.0
+pyee==13.0.1

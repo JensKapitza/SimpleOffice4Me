@@ -38,6 +38,38 @@ class ScreenSignalingTests(unittest.TestCase):
     def signal(self, kind="offer", payload=None, role="sender", code=""):
         return self.client.post(self.url, json={"role": role, "code": code, "type": kind, "payload": payload}, headers=self.headers)
 
+    def test_internal_headless_offer_only_reaches_named_account_without_input_or_sender_role(self):
+        offer = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n"
+        with self.app.app_context():
+            managed = screen_share.register_headless_view("owner", "viewer", offer)
+            with self.assertRaises(ValueError):
+                screen_share.register_headless_view("owner", "viewer", offer + "m=audio 9 RTP/AVP 0\r\n")
+            with self.assertRaises(ValueError):
+                screen_share.register_headless_view("owner", "", offer)
+        code = managed["join_code"]
+        base = f"/screen/api/sessions/{managed['session_id']}"
+        headers = {**self.headers, "X-Screen-Code": code}
+        self.assertTrue(managed["view_only"])
+        for actor in ("owner", "uninvited"):
+            self.user["id"] = actor
+            self.assertEqual(404, self.client.get(f"/screen/view/{code}").status_code)
+            self.assertEqual(404, self.client.post("/screen/api/join", json={"code": code}, headers=headers).status_code)
+            self.assertEqual(403, self.client.get(base + "/signals?role=receiver", headers=headers).status_code)
+            self.assertEqual(403, self.client.get(base + "/signals?role=sender", headers=headers).status_code)
+        self.user["id"] = "viewer"
+        join = self.client.post("/screen/api/join", json={"code": code}, headers=headers)
+        self.assertEqual((200, True), (join.status_code, join.json["session"]["view_only"]))
+        response = self.client.get(base + "/signals?role=receiver", headers=headers)
+        self.assertEqual((200, [offer]), (response.status_code, [m["payload"]["sdp"] for m in response.json["messages"]]))
+        self.assertEqual(403, self.client.get(base + "/support?role=receiver", headers=headers).status_code)
+        self.assertEqual(403, self.client.post(base + "/support", json={"role": "receiver", "type": "request"},
+                                               headers=headers).status_code)
+        self.assertEqual(403, self.client.delete(base, headers=headers).status_code)
+        self.user["id"] = "owner"
+        self.assertEqual(200, self.client.delete(base, headers=headers).status_code)
+        self.user["id"] = "viewer"
+        self.assertEqual(404, self.client.get(base + "/signals?role=receiver", headers=headers).status_code)
+
     def test_invalid_json_payload_role_and_size_are_rejected_without_mutation(self):
         for body in ([1], "text", None, 5):
             response = self.client.post(self.url, json=body, headers=self.headers)
