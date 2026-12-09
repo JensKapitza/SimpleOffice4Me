@@ -139,9 +139,16 @@
           <input id="library-ocr-page" name="image" type="file" accept="{{ 'image/*,application/pdf' if pdf_available else 'image/*' }}" class="form-control mb-2" required>
           <label class="form-label" for="library-ocr-page-number">PDF-Seite (ab 1)</label><input class="form-control mb-2" type="number" name="page" id="library-ocr-page-number" min="1" max="2000" value="1"><div class="form-check"><input class="form-check-input" type="checkbox" name="straighten" value="1" id="ocr-straighten" checked><label class="form-check-label" for="ocr-straighten">Orientierung und Schräglage korrigieren</label></div>
           <div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="brighten" value="1" id="ocr-brighten" checked><label class="form-check-label" for="ocr-brighten">Bild aufhellen und optimieren</label></div>
+          <label for="library-ocr-mode" class="form-label">Vorlage für die Texterkennung</label>
+          <select id="library-ocr-mode" name="mode" class="form-select mb-2" aria-describedby="library-ocr-mode-help">
+            <option value="original">Originalfoto bevorzugen</option>
+            <option value="prepared" {% if not prepared_ocr_available %}disabled{% endif %}>Bearbeitete Vorschau erkennen</option>
+          </select>
+          <p id="library-ocr-mode-help" class="small text-secondary">Beim Originalfoto werden Korrekturen nur versucht, wenn kein Text erkannt wird. Bei PDF zählt immer die ausgewählte Seite mit den eingestellten Korrekturen.</p>
           <button class="btn btn-outline-primary" type="submit">Bild optimieren</button> <button class="btn btn-primary" type="button" id="library-ocr-analyze" {% if not ocr_available %}disabled{% endif %}>Text erkennen</button>
           {% if not ocr_available %}<p class="small text-secondary mt-2">Texterkennung ist auf diesem Server nicht verfügbar. Die Bildvorschau kann weiterhin genutzt werden.</p>{% endif %}
           {% if not pdf_available %}<p class="small text-secondary">PDF-Vorschau ist hier nicht verfügbar. Bitte eine Bilddatei auswählen.</p>{% endif %}
+          {% if pdf_available and ocr_available and not prepared_ocr_available %}<p class="small text-secondary">PDF und bearbeitete Vorschau benötigen Tesseract. Die Originalfoto-Erkennung bleibt verfügbar.</p>{% endif %}
         </form>
         <div id="library-ocr-result" class="mt-2" role="status" aria-live="polite"></div><label class="form-label mt-2" for="library-ocr-text">Erkannter Text (zum Kopieren oder als Notiz)</label><textarea id="library-ocr-text" class="form-control" rows="5" readonly></textarea><label class="form-label mt-2" for="library-ocr-tags">Tag-Vorschläge (prüfen und übernehmen)</label><textarea id="library-ocr-tags" class="form-control" rows="2"></textarea>
         <img id="library-ocr-preview" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" class="img-fluid mt-2" alt="Optimierte Buchseite" loading="lazy" decoding="async" hidden>
@@ -662,17 +669,21 @@
   window.addEventListener('pagehide', stopCamera);
 
   let ocrRevision = 0;
-  const clearOcrResult = () => {
+  const clearOcrText = () => {
     ocrRevision += 1;
+    document.getElementById('library-ocr-text').value = '';
+    document.getElementById('library-ocr-tags').value = '';
+    document.getElementById('library-ocr-result').textContent = '';
+  };
+  const clearOcrResult = () => {
+    clearOcrText();
     const preview = document.getElementById('library-ocr-preview');
     if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
     delete preview.dataset.objectUrl;
     preview.removeAttribute('src'); preview.hidden = true;
     document.getElementById('library-ocr-download').hidden = true;
-    document.getElementById('library-ocr-text').value = '';
-    document.getElementById('library-ocr-tags').value = '';
-    document.getElementById('library-ocr-result').textContent = '';
   };
+  document.getElementById('library-ocr-mode')?.addEventListener('change', clearOcrText);
   for (const id of ['library-ocr-page', 'library-ocr-page-number', 'ocr-straighten', 'ocr-brighten']) {
     document.getElementById(id)?.addEventListener('change', clearOcrResult);
   }
@@ -692,7 +703,13 @@
       if (!response.ok) throw new Error(payload.error || 'OCR fehlgeschlagen');
       document.getElementById('library-ocr-text').value = payload.text || '';
       document.getElementById('library-ocr-tags').value = (payload.suggested_tags || []).join(', ');
-      result.textContent = 'OCR abgeschlossen. Text und Tags können geprüft und kopiert werden; sie sind noch nicht gespeichert.';
+      const names = {rapidocr: 'RapidOCR', tesseract: 'Tesseract'};
+      const statuses = {completed: 'abgeschlossen', unavailable: 'nicht verfügbar', failed: 'fehlgeschlagen'};
+      const engines = (payload.engines || []).filter(item => names[item.engine])
+        .map(item => names[item.engine] + (statuses[item.status] ? ': ' + statuses[item.status] : ''));
+      if (!engines.length && names[payload.engine]) engines.push(names[payload.engine]);
+      result.textContent = 'OCR abgeschlossen' + (engines.length ? ' (' + engines.join(', ') + ')' : '')
+        + '. Text und Tags können geprüft und kopiert werden; sie sind noch nicht gespeichert.';
     } catch (error) { if (revision === ocrRevision) result.textContent = error.message; }
   });
   document.getElementById('library-ocr-optimize-form')?.addEventListener('submit', async event => {
