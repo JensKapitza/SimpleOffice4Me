@@ -100,7 +100,10 @@ Zeitplan eine Änderung an einer Testdatei kopieren lassen und prüfen,
 ob genau der freigegebene Aktor einschaltet. Einen späteren Lauf mit
 anderer Änderung und neuer Kennung getrennt prüfen. Einen unveränderten
 Lauf und einen Wiederholungsversuch mit derselben Kennung nicht als
-neues Signal werten. Falls ein Abschalt-Countdown vorausgesetzt wird,
+neues Signal werten. Einen Teillauf mit einem nicht verfügbaren zweiten
+Ziel ebenfalls ohne Schaltsignal prüfen. Erst ein vollständig erfolgreicher
+Wiederholungsversuch mit tatsächlich kopierten Dateien darf signalisieren.
+Falls ein Abschalt-Countdown vorausgesetzt wird,
 an der Testlampe auch das Abschalten bei getrenntem SimpleOffice
 beobachten. Die automatische Ausführung und der beobachtete Schaltzustand
 sind zwei getrennte Abnahmepunkte.

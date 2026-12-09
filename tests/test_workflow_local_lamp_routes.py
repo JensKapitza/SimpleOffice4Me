@@ -209,6 +209,37 @@ class LocalLampRouteTests(PublicHttpTestCase):
                     self.assertEqual(expected_total, gateway.write_state.call_count)
                     self.assertIsNone(worker.run_once())
             self.assertEqual(4, len(emitted))
+
+            # A partially successful batch must not switch, even when one target was updated.
+            missing = self.root.parent / "scheduled-copy-secondary"
+            missing.mkdir()
+            second = replication.add_target({"label": "Temporary target", "path": str(missing)}, "owner")
+            replication.add_rule({"label": "Second replication", "target_id": second["target_id"],
+                                  "categories": ["notes"]}, "owner")
+            missing.rmdir()
+            source.write_text("Partial batch contents", encoding="utf-8")
+            retry_args = ["run-replications", "--run-id", "scheduled-partial", "--notify-account", "owner"]
+            result = app.test_cli_runner().invoke(args=retry_args)
+            self.assertNotEqual(0, result.exit_code, result.output)
+            self.assertIn("one or more replications failed", result.output)
+            self.assertEqual("Partial batch contents", output.read_text(encoding="utf-8"))
+            self.assertIsNone(worker.run_once())
+            self.assertEqual(4, gateway.write_state.call_count)
+
+            # Reconnect the missing target and retry the same incomplete run.
+            missing.mkdir()
+            result = app.test_cli_runner().invoke(args=retry_args)
+            self.assertEqual(0, result.exit_code, result.output or str(result.exception))
+            self.assertEqual("Partial batch contents",
+                             (missing / "SimpleOffice-Spiegelung/control/notes.json").read_text(encoding="utf-8"))
+            self.assertEqual(4, gateway.write_state.call_count)
+            job = worker.run_once()
+            self.assertIsNotNone(job)
+            self.assertEqual("succeeded", job.state, job.last_error)
+            self.assertEqual("owner", job.principal)
+            self.assertNotIn(job.payload["event_id"], emitted)
+            self.assertEqual(5, gateway.write_state.call_count)
+            self.assertIsNone(worker.run_once())
             for command in gateway.write_state.call_args_list:
                 self.assertEqual(("/api/v0/smarthome/overview/units/" + uid, True), command.args)
 
