@@ -355,6 +355,7 @@
     return id;
   };
   const update = (source) => {
+    resetFolderPreview();
     const selected = Array.from(source.files || []);
     const isFolder = source === folder;
     document.getElementById('document-folder-import').value = isFolder && selected.length ? '1' : '0';
@@ -459,6 +460,8 @@
     const totalBytes = selected.reduce((sum, file) => sum + file.size, 0);
     const totalFiles = selected.length;
     const importLabel = isFolder ? STR.folderImport : STR.fileImport;
+    // Keep the metadata chosen at submission stable across all batches.
+    const previewOverrides = {tags: previewTags.value, state: previewState.value};
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
     try {
       while (checkpoint.nextIndex < totalFiles) {
@@ -499,6 +502,8 @@
           if ((field.type === 'checkbox' || field.type === 'radio') && !field.checked) continue;
           data.append(field.name, field.value);
         }
+        data.set('preview_tags', previewOverrides.tags);
+        data.set('preview_state', previewOverrides.state);
         data.set('batch_upload', '1');
         data.set('folder_import', isFolder ? '1' : '0');
         if (isFolder) {
@@ -579,8 +584,20 @@
   const previewRows = previewBox.querySelector('tbody');
   const previewTags = document.getElementById('preview-tags');
   const previewState = document.getElementById('preview-state');
+  let previewGeneration = 0;
+  const resetFolderPreview = () => {
+    ++previewGeneration;
+    previewBox.hidden = true;
+    previewRows.replaceChildren();
+    previewSummary.textContent = '';
+    for (const field of [previewTags, previewState]) {
+      field.value = '';
+      field.placeholder = '';
+    }
+  };
   previewButton.addEventListener('click', async () => {
-    if (androidWebView || window.SimpleOfficeFolderImport || nativeFolderImport) return;
+    if (androidWebView || window.SimpleOfficeFolderImport || nativeFolderImport || browserFolderImportRunning) return;
+    const generation = ++previewGeneration;
     const isFolder = document.getElementById('document-folder-import').value === '1';
     const selected = Array.from((isFolder ? folder : files).files || []);
     previewBox.hidden = true;
@@ -637,6 +654,7 @@
         body: data,
       });
       const payload = await response.json();
+      if (generation !== previewGeneration) return;
       if (!response.ok || !payload || payload.ok !== true) {
         throw new Error(payload && payload.error || STR.batchRejectedMid + response.status + STR.batchRejectedSuffix);
       }
@@ -675,12 +693,15 @@
       previewBox.hidden = false;
       status.textContent = '';
     } catch (error) {
+      if (generation !== previewGeneration) return;
       status.textContent = STR.previewFailed + String(error && error.message || error);
       status.setAttribute('role', 'alert');
     }
   });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (browserFolderImportRunning) return;
+    ++previewGeneration;
     const isFolder = document.getElementById('document-folder-import').value === '1';
     const selected = Array.from((isFolder ? folder : files).files || []);
     const label = isFolder ? sourceProfile.value.trim().normalize('NFC') : '';
