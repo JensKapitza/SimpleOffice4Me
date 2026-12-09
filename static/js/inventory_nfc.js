@@ -164,14 +164,19 @@
       const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 15000);
       nfcButton.setAttribute('aria-busy', 'true');
       setStatus(STR.nfcHold, 'primary');
+      const onManualInput = () => cancelNfc();
+      nfc.addEventListener('input', onManualInput, {once: true});
       try {
-        applyNfc(await scan({signal: controller.signal}));
+        const uid = await scan({signal: controller.signal});
+        nfc.removeEventListener('input', onManualInput);
+        if (!controller.signal.aborted) applyNfc(uid);
       } catch (error) {
         if (!session.quiet) {
           setStatus(scanFailureText(error?.code, EN, timedOut), 'warning');
           if (error?.code === 'unavailable') nfc.focus();
         }
       } finally {
+        nfc.removeEventListener('input', onManualInput);
         clearTimeout(timer);
         activeNfcScan = null;
         nfcButton.removeAttribute('aria-busy');
