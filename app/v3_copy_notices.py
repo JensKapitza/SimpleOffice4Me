@@ -198,17 +198,35 @@ def is_local_copy_notice_rule(rule, event_type: str = COPY_EVENT) -> bool:
     )
 
 
+def _preset_action(delay: int) -> dict:
+    if delay not in TIMER_PRESETS or type(delay) is not int:
+        raise ValueError("unsupported notice delay")
+    action = {"type": ACTION, "payload": {}}
+    if delay:
+        action["timing"] = {"delay_seconds": delay, "within_seconds": delay + 300}
+    return action
+
+
+def edit_copy_notice_preset_timing(store, principal, rule_id, *, version, delay):
+    """Edit an active, caller-owned preset without toggling or retiming queued jobs."""
+    rule = store.get(rule_id, principal)
+    if rule.scope != PRESET or not is_local_copy_notice_rule(rule, rule.trigger.get("name")):
+        raise LookupError("copy notice preset not found")
+    if not rule.enabled or rule.version != version:
+        raise ValueError("copy notice preset changed")
+    action = _preset_action(delay)
+    if rule.actions == [action]:
+        return
+    store.update(rule_id, principal, {"actions": [action]}, expected_version=version)
+
+
 def enable_copy_notice_preset(
     store: AutomationStore, principal: str, name: str, event_type: str = COPY_EVENT, *, delay: int = 0,
 ) -> None:
     """A repeated enable activates the existing preset, rather than adding a rule."""
     if event_type not in NOTICE_EVENTS:
         raise ValueError("unsupported copy notice trigger")
-    if delay not in TIMER_PRESETS or type(delay) is not int:
-        raise ValueError("unsupported notice delay")
-    action = {"type": ACTION, "payload": {}}
-    if delay:
-        action["timing"] = {"delay_seconds": delay, "within_seconds": delay + 300}
+    action = _preset_action(delay)
     lock_id = hashlib.sha256(principal.encode()).hexdigest()
     with exclusive_file_lock(store.path.parent / f".copy-notice-preset-{lock_id}.lock"):
         for rule in store.list(principal):
