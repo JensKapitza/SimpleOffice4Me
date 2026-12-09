@@ -8,9 +8,15 @@ from collections.abc import Mapping
 from tools.android_contact_preview_acceptance import (
     CONTACTS_PAGE, NAME, OFFICE_BIRTHDAY, PICKER, PREVIEW, SOURCE, contact_preview_identity, fixture_review,
 )
-from tools.android_device_source_dialog_acceptance import APP, PAGE, SOURCE_GRANTS, app_control, source_grants
+from tools.android_device_source_dialog_acceptance import (
+    APP, PAGE, SOURCE_GRANTS, app_control, assert_no_source_grants, source_grants,
+)
 
 DEVICE_BIRTHDAY = "--03-10"
+REVOKED_CONSENT = {
+    "Android access was revoked.",
+    "Der Android-Zugriff wurde widerrufen.",
+}
 
 
 def incoming_birthday_review(node: Mapping[str, str], raw_id: str) -> bool:
@@ -102,6 +108,36 @@ def verify_later_contact_edit(page, device, identity: tuple[str, str]) -> None:
     _check_office_contact(page, office_url, DEVICE_BIRTHDAY)
 
 
+def verify_revoked_contacts(serial: str, identity: tuple[str, str], open_webview, device) -> None:
+    """Prove that a revoked Android source is locked again after process restart."""
+    if (not re.fullmatch(r"emulator-[0-9]+", serial)
+            or device.adb("shell", "getprop", "ro.hardware") not in {"ranchu", "goldfish"}):
+        raise AssertionError("Only a disposable Android emulator is accepted")
+    grants = source_grants(device.adb("shell", "dumpsys", "package", APP))
+    if {key for key, granted in grants.items() if granted} != {"READ_CONTACTS", "WRITE_CONTACTS"}:
+        raise AssertionError("Expected the two consented contact permissions before revocation")
+    for permission in ("WRITE_CONTACTS", "READ_CONTACTS"):
+        device.adb("shell", "pm", "revoke", "--user", "0", APP, "android.permission." + permission)
+    # Revocation can kill the Android process; ensure there is no stale WebView or bridge.
+    device.adb("shell", "am", "force-stop", APP)
+    assert_no_source_grants(device)
+
+    _, office_url = identity
+    with open_webview(serial) as page:
+        _check_office_contact(page, office_url, DEVICE_BIRTHDAY)
+        response = page.goto(PAGE, wait_until="domcontentloaded")
+        if response is None or response.status != 200 or page.url != PAGE:
+            raise AssertionError("Could not reopen Android device sources after revocation")
+        page.locator('[data-device-source="contacts-import"]').click()
+        device.wait_node(
+            lambda node: app_control(node, "message", REVOKED_CONSENT),
+            "revoked contact consent instead of the previous native contact preview",
+        )
+        device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        assert_no_source_grants(device)
+        _check_office_contact(page, office_url, DEVICE_BIRTHDAY)
+
+
 def resume_contact_roundtrip(serial: str, identity: tuple[str, str], open_webview, device) -> None:
     """Instrumentation closes the app; close the old CDP connection first."""
     if not re.fullmatch(r"emulator-[0-9]+", serial):
@@ -116,3 +152,4 @@ def resume_contact_roundtrip(serial: str, identity: tuple[str, str], open_webvie
     with open_webview(serial) as page:
         verify_later_contact_edit(page, device, identity)
     instrument("verify-android-edited")
+    verify_revoked_contacts(serial, identity, open_webview, device)
