@@ -212,6 +212,17 @@ class ReaderIsbnRouteTests(unittest.TestCase):
         self.assertEqual(before, self.store.get_document(doc["document_id"]))
         inspect.assert_called_once()
 
+    def test_pdf_isbn_labels_follow_the_session_language(self):
+        doc = self.document("localized.pdf", self.pdf_bytes("ISBN 9780306406157"))
+        with self.client.session_transaction() as session:
+            session["simpleoffice_language"] = "en"
+        prefix = f"/documents/reader/{doc['document_id']}"
+        self.assertIn("Find ISBN in PDF", self.client.get(prefix).get_data(as_text=True))
+        html = self._post_isbn(doc).get_data(as_text=True)
+        for label in ("Back to Reader", "Find ISBN in PDF", "Page 1", "Show recognized text"):
+            self.assertIn(label, html)
+        self.assertNotIn("Zurück zum Reader", html)
+
     def test_pdf_isbn_rejects_stale_extra_fields_and_private_sources_before_parsing(self):
         doc = self.document("book.pdf", self.pdf_bytes("first document"))
         private = self.document("private.pdf", self.pdf_bytes("second document"))
@@ -272,7 +283,9 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                 with page.expect_navigation(wait_until="domcontentloaded"):
                     page.locator("form").filter(has=user).locator('button[type="submit"]').click()
                 page.goto(origin + prefix, wait_until="domcontentloaded")
-                search = page.get_by_role("button", name="ISBN im PDF suchen", exact=True)
+                english = page.locator("html").get_attribute("lang") == "en"
+                search_label = "Find ISBN in PDF" if english else "ISBN im PDF suchen"
+                search = page.get_by_role("button", name=search_label, exact=True)
                 expect(search).to_be_visible()
                 if screenshot_dir:
                     Path(screenshot_dir).mkdir(parents=True, exist_ok=True)
@@ -283,9 +296,9 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                 self.assertEqual(response.value.status, 200)
                 expect(page).to_have_url(origin + prefix + "/pdf/isbn")
                 result = page.locator("#main-content")
-                expect(result.get_by_role("heading", name="ISBN im PDF suchen")).to_be_visible()
+                expect(result.get_by_role("heading", name=search_label)).to_be_visible()
                 expect(result.get_by_text("9780306406157", exact=True)).to_have_count(1)
-                expect(result.get_by_text("Seite 3", exact=False)).to_be_visible()
+                expect(result.get_by_text("Page 3" if english else "Seite 3", exact=False)).to_be_visible()
                 expect(result.get_by_text("9780131103627", exact=True)).to_have_count(0)
                 for width in (320, 390):
                     page.set_viewport_size({"width": width, "height": 900})
@@ -295,10 +308,11 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                 back = result.locator("a#reader-isbn-back")
                 expect(back).to_be_visible()
                 expect(back).to_have_attribute("href", prefix)
+                expect(back).to_have_accessible_name("Back to Reader" if english else "Zurück zum Reader")
                 with page.expect_navigation(wait_until="domcontentloaded"):
                     back.click()
                 expect(page).to_have_url(origin + prefix)
-                expect(page.get_by_role("button", name="ISBN im PDF suchen", exact=True)).to_be_visible()
+                expect(page.get_by_role("button", name=search_label, exact=True)).to_be_visible()
             finally:
                 browser.close()
 

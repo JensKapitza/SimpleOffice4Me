@@ -57,8 +57,8 @@
           <form method="post" class="mb-2" action="{{ url_for('reader.pdf_isbn', document_id=document.document_id) }}">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="document_version" value="{{ book.version }}">
-            <button type="submit" class="btn btn-sm btn-outline-secondary">ISBN im PDF suchen</button>
-            <span class="small text-secondary">Erste und letzte Seite, bis {{ speech_pdf_limit_mib }} MiB</span>
+            <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Find ISBN in PDF' if g.language == 'en' else 'ISBN im PDF suchen' }}</button>
+            <span class="small text-secondary">{{ 'First and last page, up to' if g.language == 'en' else 'Erste und letzte Seite, bis' }} {{ speech_pdf_limit_mib }} MiB</span>
           </form>
           {% endif %}
           <div data-reader-native-pdf class="text-center d-none"><img data-reader-pdf-image class="img-fluid" alt="PDF-Seite" loading="lazy" decoding="async"></div>
