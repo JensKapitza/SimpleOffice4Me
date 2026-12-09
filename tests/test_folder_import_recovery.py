@@ -8,7 +8,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from app.folder_import_recovery import existing_matching_folder_import, folder_import_origin
+from app.folder_import_recovery import (
+    FolderImportProvenanceError, existing_matching_folder_import, folder_import_origin,
+    persist_folder_import_origin,
+)
 
 
 class FolderImportRecoveryTests(unittest.TestCase):
@@ -117,6 +120,28 @@ class FolderImportRecoveryTests(unittest.TestCase):
         }
         with self.assertRaises(OSError):
             self.replay()
+
+    def test_invalid_attribute_container_aborts_replay_without_writing(self):
+        for value in (None, False, [], "invalid", 0):
+            with self.subTest(value=value):
+                self.metadata["attributes"] = copy.deepcopy(value)
+                before = copy.deepcopy(self.metadata)
+                with self.assertRaises(FolderImportProvenanceError):
+                    self.replay()
+                self.assertEqual(before, self.metadata)
+                self.store.update_metadata.assert_not_called()
+
+    def test_invalid_attribute_container_aborts_new_provenance_without_writing(self):
+        for value in (None, False, [], "invalid", 0):
+            with self.subTest(value=value):
+                self.metadata["attributes"] = copy.deepcopy(value)
+                before = copy.deepcopy(self.metadata)
+                with self.assertRaises(FolderImportProvenanceError):
+                    persist_folder_import_origin(
+                        self.store, self.metadata, self.expected, "owner", self.logger,
+                    )
+                self.assertEqual(before, self.metadata)
+                self.store.update_metadata.assert_not_called()
 
     def test_incompatible_origin_is_not_replaced(self):
         self.metadata["attributes"]["folder_import_origin"] = {
