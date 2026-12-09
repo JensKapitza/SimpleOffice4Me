@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools.android_calendar_roundtrip_acceptance import (
-    DESTINATION, EDITED, EXPORTED, INITIAL, OTHER, PICKED, CalendarRoundtrip,
+    DESTINATION, DUPLICATE_IMPORT_HINTS, EDITED, EXPORTED, INITIAL, OTHER, PICKED, CalendarRoundtrip,
     _calendar_export_review, _calendar_preview_id,
 )
 from tools.android_device_source_dialog_acceptance import APP, IMPORT_CONSENT, PAGE, SOURCE_GRANTS
@@ -23,7 +23,8 @@ def node(resource, text):
 def review_row(title=INITIAL, linked=False, synced=False):
     count = "New: 0 · Already linked: 1" if linked else "New: 1 · Already linked: 0"
     stamp = "\n  Same on both sides" if synced else ""
-    return node("message", f"{PICKED}\n→ {DESTINATION}\n{count}\n{DAY} · {title} · #13{stamp}")
+    return node("message", f"{PICKED}\n→ {DESTINATION}\n{DUPLICATE_IMPORT_HINTS[0]}\n"
+                f"{count}\n{DAY} · {title} · #13{stamp}")
 
 
 def approval():
@@ -119,6 +120,19 @@ class CalendarAcceptanceTests(unittest.TestCase):
         extra = approval()
         extra["text"] += "\nSimpleOffice: unexpected extra field"
         self.assertFalse(_calendar_export_review(extra, "13"))
+
+    def test_duplicate_import_note_is_in_the_native_preview_before_confirmation(self):
+        path = Path("android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidDeviceImportFlow.java")
+        preview = path.read_text(encoding="utf-8").split("private void showPreview(", 1)[1]
+        before_confirm = preview.split(".setPositiveButton(", 1)[0]
+        for hint in DUPLICATE_IMPORT_HINTS:
+            self.assertIn(hint, before_confirm)
+            shown = review_row()
+            shown["text"] = shown["text"].replace(DUPLICATE_IMPORT_HINTS[0], hint)
+            self.assertEqual("13", _calendar_preview_id(shown, DAY, INITIAL, linked=False))
+        absent = review_row()
+        absent["text"] = absent["text"].replace(DUPLICATE_IMPORT_HINTS[0] + "\n", "")
+        self.assertIsNone(_calendar_preview_id(absent, DAY, INITIAL, linked=False))
 
     def test_native_sequence_requires_separate_permission_and_fresh_title_review(self):
         scope = [

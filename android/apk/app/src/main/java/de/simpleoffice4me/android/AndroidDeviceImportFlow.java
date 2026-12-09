@@ -608,6 +608,10 @@ final class AndroidDeviceImportFlow {
                 .append(msg(journey, "Only new events are copied. Linked events and Android data stay unchanged.",
                         "Nur neue Termine werden kopiert. Bereits verknüpfte Termine und Android-Daten bleiben unverändert."))
                 .append("\n")
+                .append(msg(journey,
+                        "If you already import this calendar through another route (for example Google), use just one route. Otherwise the same event may appear twice.",
+                        "Wenn du diesen Kalender bereits auf einem anderen Weg importierst (z. B. direkt aus Google), nutze nur einen Importweg. Sonst können Termine doppelt erscheinen."))
+                .append("\n")
                 .append(msg(journey, "You can review changes to linked single appointments separately.",
                         "Änderungen an verknüpften Einzelterminen kannst du separat prüfen."))
                 .append("\n")
