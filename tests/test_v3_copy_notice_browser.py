@@ -155,6 +155,7 @@ class CopyNoticeSoundBrowserTest(unittest.TestCase):
         page.unroute(feed_url, temporarily_omit_fresh)
         refresh.click()
         notice.wait_for()
+        self.assertEqual("", page.locator("[data-copy-notice-announcement]").text_content())
         self.assertEqual([660], page.evaluate("() => window.copyTones"))
         page.evaluate("() => window.copyAudioContext.suspend()")
         page.wait_for_selector('[data-copy-notice-sound][aria-pressed="false"]')
