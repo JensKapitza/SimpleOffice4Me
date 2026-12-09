@@ -1,0 +1,90 @@
+/* Browser document-import progress; no changes to the server import contract. */
+((scope) => {
+  'use strict';
+
+  function send(url, options, report = () => {}) {
+    return new Promise((resolve, reject) => {
+      const target = new URL(url, scope.location.href);
+      if (target.origin !== scope.location.origin) {
+        reject(new Error(options.errorMessage));
+        return;
+      }
+      const request = new scope.XMLHttpRequest();
+      const failed = () => reject(new Error(options.errorMessage));
+      request.open(options.method, target.href);
+      for (const [name, value] of Object.entries(options.headers || {})) {
+        request.setRequestHeader(name, value);
+      }
+      request.upload.addEventListener('progress', event => report({
+        phase: 'uploading', loaded: event.loaded, total: event.lengthComputable ? event.total : null,
+      }));
+      request.upload.addEventListener('load', () => report({phase: 'saving'}));
+      request.addEventListener('load', () => {
+        if (!request.status) { failed(); return; }
+        resolve({
+          ok: request.status >= 200 && request.status < 300,
+          status: request.status,
+          url: request.responseURL,
+          redirected: Boolean(request.responseURL && request.responseURL !== target.href),
+          headers: {get: name => request.getResponseHeader(name)},
+          json: async () => JSON.parse(request.responseText),
+          text: async () => request.responseText,
+        });
+      });
+      for (const event of ['error', 'abort', 'timeout']) request.addEventListener(event, failed);
+      report({phase: 'uploading'});
+      request.send(options.body);
+    });
+  }
+
+  function createProgress(root, labels) {
+    const overall = root.querySelector('[data-import-total]');
+    const confirmed = root.querySelector('[data-import-confirmed]');
+    const active = root.querySelector('[data-import-active]');
+    const current = root.querySelector('[data-import-current]');
+    const phaseLabel = root.querySelector('[data-import-phase]');
+    const transferred = root.querySelector('[data-import-transferred]');
+    let totalFiles = 0, totalBytes = 0;
+
+    function update(files, bytes) {
+      overall.max = totalBytes || totalFiles || 1;
+      overall.value = totalBytes ? bytes : files;
+      confirmed.textContent = `${files} / ${totalFiles} ${labels.files} · ${bytes} / ${totalBytes} ${labels.bytes}`;
+    }
+    function report({phase, loaded, total}) {
+      active.hidden = false;
+      phaseLabel.textContent = labels[phase];
+      const known = phase === 'uploading' && Number.isFinite(total) && total > 0 &&
+        Number.isFinite(loaded) && loaded >= 0 && loaded <= total;
+      if (known) {
+        current.max = total;
+        current.value = loaded;
+        transferred.textContent = `${loaded} / ${total} ${labels.bytes}`;
+      } else {
+        current.removeAttribute('value');
+        transferred.textContent = '';
+      }
+    }
+    function start(files, bytes, completedFiles, completedBytes) {
+      totalFiles = files;
+      totalBytes = bytes;
+      root.hidden = false;
+      update(completedFiles, completedBytes);
+      report({phase: 'preparing'});
+    }
+    function finish() {
+      active.hidden = true;
+      current.removeAttribute('value');
+      transferred.textContent = '';
+    }
+    function reset() {
+      finish();
+      root.hidden = true;
+    }
+    return {start, update, report, finish, reset};
+  }
+
+  const api = {send, createProgress};
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else scope.SimpleOfficeDocumentUpload = api;
+})(typeof window === 'undefined' ? globalThis : window);

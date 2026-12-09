@@ -1,0 +1,114 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {send, createProgress} = require('../static/js/documents_import_progress.js');
+
+class FakeRequest extends EventTarget {
+  static current;
+  upload = new EventTarget();
+  headers = {};
+  constructor() { super(); FakeRequest.current = this; }
+  open(method, url) { this.method = method; this.url = url; }
+  setRequestHeader(name, value) { this.headers[name] = value; }
+  send(body) { this.body = body; }
+  getResponseHeader(name) { return name.toLowerCase() === 'content-type' ? 'application/json' : null; }
+  progress(loaded, total, lengthComputable = true) {
+    this.upload.dispatchEvent(Object.assign(new Event('progress'), {loaded, total, lengthComputable}));
+  }
+  respond(status, body, url = this.url) {
+    this.status = status; this.responseText = body; this.responseURL = url;
+    this.dispatchEvent(new Event('load'));
+  }
+}
+
+globalThis.location = {href: 'http://localhost/documents/', origin: 'http://localhost'};
+globalThis.XMLHttpRequest = FakeRequest;
+const options = {method: 'POST', headers: {'X-CSRF-Token': 'synthetic'}, body: {}, errorMessage: 'Upload failed'};
+
+test('measured request progress and response remain distinct', async () => {
+  const events = [];
+  const pending = send('/documents/upload', options, event => events.push(event));
+  const request = FakeRequest.current;
+  assert.equal(request.url, 'http://localhost/documents/upload');
+  assert.equal(request.method, 'POST');
+  assert.equal(request.headers['X-CSRF-Token'], 'synthetic');
+  assert.equal(request.body, options.body);
+  request.progress(30, 120);
+  request.progress(45, 0, false);
+  request.progress(120, 120);
+  request.upload.dispatchEvent(new Event('load'));
+  assert.deepEqual(events, [
+    {phase: 'uploading'}, {phase: 'uploading', loaded: 30, total: 120},
+    {phase: 'uploading', loaded: 45, total: null}, {phase: 'uploading', loaded: 120, total: 120},
+    {phase: 'saving'},
+  ]);
+  request.respond(200, '{"ok":true,"stored":1}');
+  const response = await pending;
+  assert.equal(response.ok, true);
+  assert.equal(response.headers.get('content-type'), 'application/json');
+  assert.deepEqual(await response.json(), {ok: true, stored: 1});
+});
+
+test('HTTP errors, login redirects, network errors and cross-origin targets', async () => {
+  let pending = send('/documents/upload', options);
+  FakeRequest.current.respond(409, '{"retryable":false}');
+  let response = await pending;
+  assert.equal(response.ok, false);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), {retryable: false});
+  pending = send('/documents/upload', options);
+  FakeRequest.current.respond(200, '<html>login</html>', 'http://localhost/auth/login');
+  response = await pending;
+  assert.equal(response.redirected, true);
+  assert.equal(await response.text(), '<html>login</html>');
+  for (const event of ['error', 'abort', 'timeout']) {
+    pending = send('/documents/upload', options);
+    FakeRequest.current.dispatchEvent(new Event(event));
+    await assert.rejects(pending, /Upload failed/);
+  }
+  const previous = FakeRequest.current;
+  await assert.rejects(send('https://example.invalid/upload', options), /Upload failed/);
+  assert.equal(FakeRequest.current, previous);
+});
+
+function progressFixture() {
+  const elements = Object.fromEntries(['total', 'confirmed', 'active', 'current', 'phase', 'transferred'].map(name => [name, {
+    hidden: true, textContent: '', removeAttribute(key) { delete this[key]; },
+  }]));
+  const root = {hidden: true, querySelector: selector => elements[selector.slice(13, -1)]};
+  const progress = createProgress(root, {files: 'files', bytes: 'bytes', preparing: 'Preparing', uploading: 'Uploading', saving: 'Saving'});
+  return {root, elements, progress};
+}
+
+test('overall progress advances only after acknowledgement, resumes, and resets', () => {
+  const {root, elements: e, progress: p} = progressFixture();
+  p.start(2, 100, 1, 25);
+  assert.equal(root.hidden, false);
+  assert.equal(e.total.value, 25);
+  assert.equal(e.total.max, 100);
+  assert.equal(e.current.value, undefined);
+  assert.equal(e.phase.textContent, 'Preparing');
+  p.report({phase: 'uploading', loaded: 60, total: 120});
+  assert.equal(e.current.value, 60);
+  assert.equal(e.current.max, 120);
+  assert.equal(e.transferred.textContent, '60 / 120 bytes');
+  assert.equal(e.total.value, 25);
+  p.report({phase: 'saving'});
+  assert.equal(e.current.value, undefined);
+  assert.equal(e.phase.textContent, 'Saving');
+  assert.equal(e.total.value, 25);
+  p.finish();
+  assert.equal(e.active.hidden, true);
+  assert.equal(e.total.value, 25);
+  p.start(2, 100, 1, 25);
+  p.report({phase: 'uploading', loaded: 3, total: null});
+  assert.equal(e.current.value, undefined);
+  p.update(2, 100);
+  p.finish();
+  assert.equal(e.total.value, 100);
+  assert.equal(e.confirmed.textContent, '2 / 2 files · 100 / 100 bytes');
+  p.reset();
+  assert.equal(root.hidden, true);
+  p.start(3, 0, 1, 0);
+  assert.equal(e.total.value, 1);
+  assert.equal(e.total.max, 3);
+});
