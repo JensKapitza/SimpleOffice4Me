@@ -177,6 +177,19 @@ test('refresh renders a new job locally and announces it once without overlappin
   assert.equal(c.list.rows, previous);
 });
 
+test('a returning copy notice does not announce again, while a new one does', async () => {
+  const c = setup();
+  await c.answer(good(row), c.start(5000));
+  assert.equal(c.status.textContent, 'New notification');
+  await c.answer(good(), c.start(5000));
+  assert.equal(c.status.textContent, '');
+  await c.answer(good(row), c.start(5000));
+  assert.equal(c.list.rows[0].dataset.noticeId, eventId);
+  assert.equal(c.status.textContent, '');
+  await c.answer(good({...row, id: 'b'.repeat(64)}, row), c.start(5000));
+  assert.equal(c.status.textContent, 'New notification');
+});
+
 test('hidden tabs cancel, ignore late responses, and resume when visible', async () => {
   const c = setup();
   const first = c.start(5000);
