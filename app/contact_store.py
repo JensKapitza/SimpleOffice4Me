@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .contact_company_data import append_company_data_addresses, append_company_data_source, company_name as _company_name, company_people_for_store
-from .contact_date_values import normal_birthday
+from .contact_date_values import normal_birthday, vcard4_birthday
 from .contact_recovery import ContactConflict, ContactRecovery
 from .document_store import CONTROL_DIR, atomic_json_write, utc_now
 from .revision_history import RevisionHistory
@@ -559,13 +559,14 @@ class ContactStore(ContactRecovery):
             org += ";" + value("department")
 
         external_uid = str(fields.get("vcard_uid") or contact["contact_id"]).replace("\r", "").replace("\n", "")
+        birthday = vcard4_birthday(fields.get("birthday")) or value("birthday")
         raw_lines = [
             "BEGIN:VCARD", "VERSION:4.0", f"UID:{external_uid}", f"FN:{value('display_name')}",
             f"N:{value('last_name')};{value('first_name')};;;",
             *([f"NICKNAME:{value('nickname')}"] if fields.get("nickname") else []),
             *([f"EMAIL:{value('email')}"] if fields.get("email") else []),
             *([f"TEL:{value('phone')}"] if fields.get("phone") else []),
-            *([f"BDAY:{value('birthday')}"] if fields.get("birthday") else []),
+            *([f"BDAY:{birthday}"] if birthday else []),
             *([f"ORG:{org}"] if org else []),
             *([f"TITLE:{value('title')}"] if fields.get("title") else []),
             *([f"ROLE:{value('role')}"] if fields.get("role") else []),
