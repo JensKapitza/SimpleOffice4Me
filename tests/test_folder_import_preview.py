@@ -108,6 +108,36 @@ class FolderImportPreviewTests(PublicHttpTestCase):
         self.assertEqual(expected, upload.get_json()["error"])
         self.assertEqual(0, self.stored_count())
 
+    def test_repeated_manifest_fields_reject_preview_and_upload_before_writes(self):
+        values = {
+            "relative_paths": ["root/a.txt"],
+            "source_ids": ["a" * 64],
+            "source_modified_ms": [123],
+        }
+        alternatives = {
+            "relative_paths": ["other/a.txt"],
+            "source_ids": ["b" * 64],
+            "source_modified_ms": [456],
+        }
+        before = self.stored_count()
+        for endpoint in ("/documents/upload/preview", "/documents/upload"):
+            for field in values:
+                for repeated in (values[field], alternatives[field]):
+                    with self.subTest(endpoint=endpoint, field=field, repeated=repeated):
+                        data = folder_batch(
+                            ["root/a.txt"], [b"alpha"],
+                            extra={**{key: json.dumps(value) for key, value in values.items()},
+                                   "batch_upload": "1"},
+                        )
+                        data.add(field, json.dumps(repeated))
+                        response = self.client.post(endpoint, data=data, headers=self.headers)
+                        self.assertEqual(400, response.status_code)
+                        payload = response.get_json()
+                        self.assertFalse(payload["ok"])
+                        self.assertIn("Mehrfach", payload["error"])
+                        self.assertNotIn("files", payload)
+                        self.assertEqual(before, self.stored_count())
+
     def test_duplicate_detected_across_shared_library(self):
         content = b"shared bytes"
         upload = folder_batch(["root/mine.txt"], [content], extra={"batch_upload": "1"})
