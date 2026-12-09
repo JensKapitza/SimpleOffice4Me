@@ -10,6 +10,11 @@
     </div>
     <p class="small mb-2">{{ 'Say “ba … na … na” with short, quiet gaps. The game only counts voiced blocks, not words or who was speaking. A steady sound may be mistaken for a voice.' if en else 'Sag zum Beispiel „Ba … na … ne“ mit kurzen stillen Pausen. Das Spiel zählt nur stimmhafte Abschnitte, keine Wörter und keine Personen. Ein gleichmäßiger Ton kann wie Stimme wirken.' }}</p>
     <p class="mb-2" role="status" aria-live="polite" data-syll-mic-status></p>
+    <div class="mb-2" data-syll-mic-level-box hidden>
+      <label class="small fw-semibold d-block" for="syll-mic-level">{{ 'Microphone level' if en else 'Mikrofonpegel' }}</label>
+      <meter id="syll-mic-level" class="w-100" min="0" max="100" value="0" data-syll-mic-level aria-describedby="syll-mic-level-help"></meter>
+      <p id="syll-mic-level-help" class="small mb-0">{{ 'The bar moves when sound arrives, even if it is not counted. If it stays empty while you speak, check your microphone input and volume.' if en else 'Der Balken bewegt sich bei Geräuschen, auch ohne Treffer. Bleibt er beim Sprechen leer, prüfe Mikrofoneingang und Lautstärke.' }}</p>
+    </div>
     <div data-syll-mic-review hidden>
       <p class="mb-2">
         {{ 'Count' if en else 'Gezählt' }}: <output class="fw-bold" aria-live="polite" data-syll-mic-count>0</output>

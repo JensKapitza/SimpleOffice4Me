@@ -4,7 +4,13 @@
   const IDLE_MS = 30000;
   const WINDOW_MS = 32;
 
-  function createSampler({openStream, makeContext, schedule, cancel, clock, active, onState, onHit, detector}) {
+  // A relative display scale, not a calibrated sound pressure measurement.
+  function levelPercent(rms) {
+    if (!Number.isFinite(rms) || rms <= .001) return 0;
+    return Math.max(0, Math.min(100, Math.round((20 * Math.log10(rms) + 60) * 100 / 60)));
+  }
+
+  function createSampler({openStream, makeContext, schedule, cancel, clock, active, onState, onHit, detector, measure, onLevel = () => {}}) {
     let generation = 0, owned = null;
     const stopTracks = (stream) => stream?.getTracks().forEach(track => track.stop());
     function stop(reason = 'paused') {
@@ -18,6 +24,7 @@
       try { session.analyser?.disconnect(); } catch { /* closed */ }
       try { Promise.resolve(session.context?.close()).catch(() => {}); } catch { /* closed */ }
       session.samples?.fill(0);
+      onLevel(0);
       onState(reason);
       return true;
     }
@@ -57,7 +64,7 @@
         // Deliberately no connection to context.destination or an audio element.
         source.connect(analyser);
         const filter = detector(mode, context.sampleRate);
-        let lastHit = clock(), lastRead = null;
+        let lastHit = clock(), lastRead = null, level = 0;
         session.state = 'calibrating';
         onState(session.state);
 
@@ -73,6 +80,10 @@
               const outcome = filter.process(samples, now);
               if (outcome.state === 'noisy') { stop('noisy'); return; }
               if (outcome.state !== session.state) { session.state = outcome.state; onState(outcome.state); }
+              if (measure && fresh()) {
+                const next = Math.max(levelPercent(measure(samples).rms), level - 4);
+                if (next !== level) { level = next; onLevel(level); }
+              }
               if (outcome.hit && fresh()) { lastHit = now; onHit(); }
             } catch {
               stop('unavailable');
@@ -95,6 +106,7 @@
     const find = (name) => panel.querySelector(`[data-syll-mic-${name}]`);
     const controls = [...panel.querySelectorAll('[data-syll-mic-mode]')];
     const status = find('status'), review = find('review'), countLabel = find('count'), targetLabel = find('target');
+    const levelBox = find('level-box'), meter = find('level');
     const add = find('add'), subtract = find('subtract'), use = find('use'), pause = find('pause');
     const reasons = {
       permission: text('Bitte erlaube nur das Mikrofon.', 'Please allow the microphone only.'),
@@ -125,6 +137,7 @@
     }
     function message(reason) {
       status.textContent = reasons[reason] || '';
+      levelBox.hidden = !['calibrating', 'listening'].includes(reason);
       render();
     }
     function change(by) {
@@ -141,6 +154,8 @@
       onState: message,
       onHit: () => change(1),
       detector: scope.KidsSyllableSignal.createDetector,
+      measure: scope.KidsSyllableSignal.frameFeatures,
+      onLevel: (level) => { meter.value = level; },
     });
 
     function setTask(replacement) {
