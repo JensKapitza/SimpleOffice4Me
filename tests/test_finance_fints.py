@@ -1,7 +1,9 @@
 import base64
 import os
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -140,13 +142,21 @@ class FinanceFinTSTests(unittest.TestCase):
         self.assertTrue(all(tx["state"] == "already_imported" for tx in second["accounts"][0]["transactions"]))
         self.assertEqual(2, len(self.store.bank_transactions(self.account["account_id"], "jens")))
 
-    @patch("app.finance_fints_retry.time.sleep")
+    @patch("app.finance_fints_retry.time")
     @patch("app.finance_fints_retry.is_retryable_transport_error", return_value=True)
     @patch("app.finance_fints_sync.fetch_transactions")
     def test_fresh_read_retries_transient_transport_error_before_import(
-        self, fetch, is_retryable, sleep,
+        self, fetch, is_retryable, retry_clock,
     ):
-        fetch.side_effect = [ConnectionResetError("temporary disconnect"), []]
+        def fetch_result(*_args, **_kwargs):
+            if fetch.call_count > 1:
+                return []
+            # A different background worker can use stdlib time.sleep while FinTS retries.
+            with ThreadPoolExecutor(1) as unrelated:
+                unrelated.submit(time.sleep, 0).result(timeout=2)
+            raise ConnectionResetError("temporary disconnect")
+
+        fetch.side_effect = fetch_result
 
         result = FinTSSyncService(self.store).sync_connection(
             self.connection["connection_id"], "temporary-pin", "jens",
@@ -155,7 +165,7 @@ class FinanceFinTSTests(unittest.TestCase):
 
         self.assertEqual(2, fetch.call_count)
         self.assertEqual(1, is_retryable.call_count)
-        sleep.assert_called_once()
+        retry_clock.sleep.assert_called_once()
         self.assertEqual(0, result["fetched"])
         self.assertEqual("connected", self.store.bank_connection(
             self.connection["connection_id"], "jens",
