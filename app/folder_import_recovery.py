@@ -18,7 +18,9 @@ class FolderImportProvenanceError(OSError):
 
 def _origin(metadata: dict):
     attributes = metadata.get("attributes", {})
-    return attributes.get("folder_import_origin") if isinstance(attributes, dict) else attributes
+    if not isinstance(attributes, dict):
+        raise FolderImportProvenanceError("invalid folder import attributes")
+    return attributes.get("folder_import_origin")
 
 
 def _compatible_origin(origin, expected: dict) -> bool:
