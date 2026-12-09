@@ -221,7 +221,7 @@ def main():
         print("simpleoffice_contact_later_android_edit=pass", flush=True)
 
     if args.calendar_roundtrip_day is not None:
-        from tools.android_calendar_later_edit_acceptance import verify_later_android_edit
+        from tools.android_calendar_later_edit_acceptance import verify_later_android_edit, verify_revoked_calendar
 
         def fixture(stage):
             subprocess.run(
@@ -232,11 +232,15 @@ def main():
         fixture("verify-exported")
         fixture("mutate-android")
         # Instrumentation stops the target process; launch a fresh WebView without clearing data.
+        calendar_device = NativeSourceDevice("adb", serial)
         with apk_webview(serial) as page:
-            verify_later_android_edit(CalendarRoundtrip(page, NativeSourceDevice("adb", serial),
-                                                       args.calendar_roundtrip_day), identity)
+            office_id = verify_later_android_edit(
+                CalendarRoundtrip(page, calendar_device, args.calendar_roundtrip_day), identity,
+            )
         fixture("verify-android-edited")
         print("simpleoffice_calendar_later_android_edit=pass", flush=True)
+        verify_revoked_calendar(serial, args.calendar_roundtrip_day, office_id, apk_webview, calendar_device)
+        print("simpleoffice_calendar_permission_revocation=pass", flush=True)
 
 
 if __name__ == "__main__":
