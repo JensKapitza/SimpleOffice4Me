@@ -7,8 +7,9 @@ from unittest.mock import Mock, patch
 
 from tools.android_contact_later_edit_acceptance import (
     APP, CONTACTS_PAGE, DEVICE_BIRTHDAY, NAME, OFFICE_BIRTHDAY, PAGE, SOURCE_GRANTS,
-    IMPORT_CONSENT, incoming_birthday_review, resume_contact_roundtrip, verify_later_contact_edit, verify_revoked_contacts,
+    incoming_birthday_review, resume_contact_roundtrip, verify_later_contact_edit, verify_revoked_contacts,
 )
+from tools.android_device_source_dialog_acceptance import IMPORT_CONSENT
 
 
 def control(resource, text):
@@ -115,9 +116,14 @@ class LaterContactAcceptanceTests(unittest.TestCase):
         device.adb.side_effect = adb
 
         def consent(predicate, label):
-            self.assertIn("fresh consent", label)
+            self.assertIn("revoked contact consent", label)
             self.assertFalse(predicate(control("message", "Contact names from a stale preview")))
-            self.assertTrue(predicate(control("message", sorted(IMPORT_CONSENT)[0])))
+            for phrase in IMPORT_CONSENT:
+                self.assertFalse(predicate(control("message", phrase)))
+            for phrase in ("Android access was revoked.", "Der Android-Zugriff wurde widerrufen."):
+                self.assertTrue(predicate(control("message", phrase)))
+                self.assertFalse(predicate(dict(control("message", phrase), package="other")))
+                self.assertFalse(predicate(dict(control("message", phrase), enabled="false")))
 
         device.wait_node.side_effect = consent
 

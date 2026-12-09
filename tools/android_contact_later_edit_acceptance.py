@@ -9,10 +9,14 @@ from tools.android_contact_preview_acceptance import (
     CONTACTS_PAGE, NAME, OFFICE_BIRTHDAY, PICKER, PREVIEW, SOURCE, contact_preview_identity, fixture_review,
 )
 from tools.android_device_source_dialog_acceptance import (
-    APP, IMPORT_CONSENT, PAGE, SOURCE_GRANTS, app_control, assert_no_source_grants, source_grants,
+    APP, PAGE, SOURCE_GRANTS, app_control, assert_no_source_grants, source_grants,
 )
 
 DEVICE_BIRTHDAY = "--03-10"
+REVOKED_CONSENT = {
+    "Android access was revoked.",
+    "Der Android-Zugriff wurde widerrufen.",
+}
 
 
 def incoming_birthday_review(node: Mapping[str, str], raw_id: str) -> bool:
@@ -126,8 +130,8 @@ def verify_revoked_contacts(serial: str, identity: tuple[str, str], open_webview
             raise AssertionError("Could not reopen Android device sources after revocation")
         page.locator('[data-device-source="contacts-import"]').click()
         device.wait_node(
-            lambda node: app_control(node, "message", IMPORT_CONSENT),
-            "fresh consent instead of the previous native contact preview",
+            lambda node: app_control(node, "message", REVOKED_CONSENT),
+            "revoked contact consent instead of the previous native contact preview",
         )
         device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
         assert_no_source_grants(device)
