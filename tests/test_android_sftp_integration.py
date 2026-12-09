@@ -401,7 +401,13 @@ def _isolate_apk_http(http_server, capacity, timeout=15):
     acquired = 0
     deadline = time.monotonic() + timeout
 
-    def unavailable(_environ, start_response):
+    def unavailable(environ, start_response):
+        # MainActivity will not publish foreground readiness on HTTP 5xx.
+        # Answer its exact local GET / probe without calling Flask at all.
+        if (environ.get("REQUEST_METHOD") == "GET" and environ.get("PATH_INFO") == "/"
+                and not environ.get("QUERY_STRING")):
+            start_response("204 No Content", [])
+            return [b""]
         start_response("503 Service Unavailable", [("Content-Type", "text/plain"), ("Content-Length", "0")])
         return [b""]
 

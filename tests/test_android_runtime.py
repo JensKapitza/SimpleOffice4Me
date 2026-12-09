@@ -236,7 +236,7 @@ class AndroidFixtureHttpIsolationTests(unittest.TestCase):
         import threading
         from concurrent.futures import ThreadPoolExecutor
         from urllib.error import HTTPError
-        from urllib.request import urlopen
+        from urllib.request import Request, urlopen
         from wsgiref.simple_server import make_server
 
         from tests.test_android_sftp_integration import _isolate_apk_http
@@ -268,9 +268,19 @@ class AndroidFixtureHttpIsolationTests(unittest.TestCase):
                     state["root"] = "fixture"
                     isolated.set()
                     try:
-                        with self.assertRaises(HTTPError) as err:
-                            fetch("/new")
-                        self.assertEqual(503, err.exception.code)
+                        # Relaunch readiness is a plain GET / in MainActivity.
+                        # It must resolve without allowing any request into Flask.
+                        with urlopen(base + "/", timeout=5) as ready:
+                            self.assertEqual(204, ready.status)
+                            self.assertEqual(b"", ready.read())
+                        for request in (
+                            Request(base + "/new"),
+                            Request(base + "/?details=1"),
+                            Request(base + "/", data=b"ignored"),
+                        ):
+                            with self.assertRaises(HTTPError) as err:
+                                urlopen(request, timeout=5)
+                            self.assertEqual(503, err.exception.code)
                     finally:
                         state["root"] = "original"
 
