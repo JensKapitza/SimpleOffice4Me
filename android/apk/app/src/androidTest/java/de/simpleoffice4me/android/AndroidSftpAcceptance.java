@@ -127,6 +127,8 @@ final class AndroidSftpAcceptance {
         if (!safeSetupStatus("login-submit/http-403")
                 || !safeSetupStatus("start/OSError;cleanup/listener=filesystem-ebusy,temp-dir=filesystem-enotempty")
                 || !safeSetupStatus("start/OSError;cleanup/temp-dir=filesystem-enotempty-database")
+                || !safeSetupStatus("configure/RuntimeError;cleanup/http-gate=runtime")
+                || safeSetupStatus("start/OSError;cleanup/http-gate=filesystem-enotempty-database")
                 || safeSetupStatus("start/OSError;cleanup/listener=filesystem-enotempty-database")
                 || safeSetupStatus("start/OSError;cleanup/temp-dir=filesystem-enotempty-private")
                 || safeSetupStatus("start/OSError;cleanup/temp-dir=filesystem-/private/path")
@@ -140,9 +142,9 @@ final class AndroidSftpAcceptance {
         String kind = "(?:assertion|runtime|unexpected|filesystem-(?:"
                 + "eacces|ebusy|eexist|eio|einval|emfile|enoent|enospc|enotempty|eperm|erofs|estale|other))";
         String classified = "filesystem-enotempty-(?:archive|database|configuration|other|mixed|empty|limited|unavailable)";
-        String pair = "(?:(?:listener|app-config|environment)=" + kind + "|temp-dir=(?:" + kind
+        String pair = "(?:(?:listener|app-config|environment|http-gate)=" + kind + "|temp-dir=(?:" + kind
                 + "|" + classified + "))";
-        return status.length() <= 160 && status.matches("cleanup/" + pair + "(?:," + pair + "){0,3}");
+        return status.length() <= 200 && status.matches("cleanup/" + pair + "(?:," + pair + "){0,4}");
     }
 
     private static Activity startFromLauncher(Instrumentation test) {

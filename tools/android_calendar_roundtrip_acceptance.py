@@ -162,7 +162,7 @@ class CalendarRoundtrip:
         self.node("alertTitle", "local calendar write review", "Update local Android appointment", "Lokalen Android-Termin ändern")
         self.device.wait_node(lambda n: _calendar_export_review(n, expected), "only the expected title may change")
 
-    def verify(self) -> None:
+    def verify(self) -> str:
         if self.device.adb("shell", "getprop", "ro.hardware") not in {"ranchu", "goldfish"}:
             raise AssertionError("This acceptance requires a disposable emulator")
         assert_no_source_grants(self.device)
@@ -212,3 +212,4 @@ class CalendarRoundtrip:
             raise AssertionError("The Android calendar write replaced the old provider identity")
         self.permissions(write=True)
         self.close()
+        return identity

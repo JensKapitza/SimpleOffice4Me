@@ -2,13 +2,13 @@
 # Independent test data writer/readback for a fresh disposable emulator.
 set -euo pipefail
 
-[[ $# == 3 ]] || { echo "Usage: $0 emulator-PORT seed|verify-initial|verify-exported YYYY-MM-DD" >&2; exit 2; }
+[[ $# == 3 ]] || { echo "Usage: $0 emulator-PORT seed|verify-initial|verify-exported|mutate-android|verify-android-edited YYYY-MM-DD" >&2; exit 2; }
 serial=$1
 stage=$2
 day=$3
 [[ "$serial" =~ ^emulator-[0-9]+$ ]] || { echo "A disposable Android emulator is required" >&2; exit 2; }
 case "$stage" in
-  seed|verify-initial|verify-exported) ;;
+  seed|verify-initial|verify-exported|mutate-android|verify-android-edited) ;;
   *) echo "Invalid fixture stage" >&2; exit 2 ;;
 esac
 [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "Invalid fixture date" >&2; exit 2; }
