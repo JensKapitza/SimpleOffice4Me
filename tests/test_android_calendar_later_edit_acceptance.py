@@ -3,11 +3,15 @@ from datetime import date
 from pathlib import Path
 import io
 import subprocess
+from uuid import uuid4
 import sys
 import unittest
 from unittest.mock import Mock, patch
 
-from tools.android_calendar_later_edit_acceptance import ANDROID_EDITED_TITLE, EXPORTED, review_matches, verify_later_android_edit
+from tools.android_calendar_later_edit_acceptance import (
+    ANDROID_EDITED_TITLE, EXPORTED, REVOKED_CALENDAR_CONSENT, review_matches,
+    verify_later_android_edit, verify_revoked_calendar,
+)
 from tools.android_device_source_dialog_acceptance import APP, SOURCE_GRANTS
 from tools import android_nfc_fallback_acceptance as runner
 
@@ -72,7 +76,10 @@ assert result.wasSuccessful() and not result.skipped and result.testsRun == expe
                       patch("tools.android_calendar_roundtrip_acceptance.CalendarRoundtrip") as flow,
                       patch.object(runner.subprocess, "run", side_effect=invoke_fixture),
                       patch("tools.android_calendar_later_edit_acceptance.verify_later_android_edit",
-                            side_effect=lambda _, identity: order.append(f"same event {identity}")),
+                            side_effect=lambda _, identity: order.append(f"same event {identity}") or "office-id"),
+                      patch("tools.android_calendar_later_edit_acceptance.verify_revoked_calendar",
+                            side_effect=lambda serial, day, office_id, *_: order.append(
+                                (serial, day.isoformat(), office_id))),
                       redirect_stdout(output)):
                     flow.return_value.verify.return_value = "13"
                     if reject_mutation:
@@ -82,10 +89,88 @@ assert result.wasSuccessful() and not result.skipped and result.testsRun == expe
                         runner.main()
                 expected = ["open", "close", "verify-exported", "mutate-android"]
                 if not reject_mutation:
-                    expected += ["open", "same event 13", "close", "verify-android-edited"]
+                    expected += ["open", "same event 13", "close", "verify-android-edited",
+                                 ("emulator-5554", "2026-12-12", "office-id")]
                 self.assertEqual(order, expected)
                 self.assertEqual("simpleoffice_calendar_later_android_edit=pass" in output.getvalue(),
                                  not reject_mutation)
+                self.assertEqual("simpleoffice_calendar_permission_revocation=pass" in output.getvalue(),
+                                 not reject_mutation)
+
+    def test_calendar_revocation_leaves_confirmed_event_and_source_permissions_unchanged(self):
+        day, identity = date(2026, 12, 12), str(uuid4())
+        device, page = Mock(), Mock()
+        all_denied = "\n".join(f"android.permission.{k}: granted=false" for k in SOURCE_GRANTS)
+        calendar_granted = all_denied.replace("_CALENDAR: granted=false", "_CALENDAR: granted=true")
+        device.adb.side_effect = ("ranchu", calendar_granted, "", "", "", all_denied, "", all_denied, all_denied)
+
+        @contextmanager
+        def webview(serial):
+            self.assertEqual("emulator-5554", serial)
+            self.assertIn(("shell", "am", "force-stop", APP), [call.args for call in device.adb.call_args_list])
+            yield page
+
+        with (patch("tools.android_calendar_later_edit_acceptance.CalendarRoundtrip") as flow,
+              patch("tools.android_calendar_later_edit_acceptance.current_office_appointment",
+                    return_value=identity) as event):
+            verify_revoked_calendar("emulator-5554", day, identity, webview, device)
+        self.assertEqual(
+            [("shell", "pm", "revoke", "--user", "0", APP, "android.permission." + permission)
+             for permission in ("WRITE_CALENDAR", "READ_CALENDAR")],
+            [entry.args for entry in device.adb.call_args_list if entry.args[:2] == ("shell", "pm")],
+        )
+        flow.assert_called_once_with(page, device, day)
+        flow.return_value.go_to_sources.assert_called_once()
+        flow.return_value.start_import.assert_called_once()
+        flow.return_value.node.assert_called_once_with(
+            "message", "revoked calendar access instead of a native preview", *REVOKED_CALENDAR_CONSENT,
+        )
+        flow.return_value.click.assert_not_called()
+        event.assert_called_once_with(page, day=day, title=ANDROID_EDITED_TITLE)
+
+    def test_calendar_revocation_rejects_regrant_during_final_read_and_replaced_identity(self):
+        day, identity = date(2026, 12, 12), str(uuid4())
+        all_denied = "\n".join(f"android.permission.{k}: granted=false" for k in SOURCE_GRANTS)
+        calendar_granted = all_denied.replace("_CALENDAR: granted=false", "_CALENDAR: granted=true")
+        for regrant, replacement, message in (
+            (True, False, "remain ungranted"),
+            (False, True, "appointment changed"),
+        ):
+            with self.subTest(regrant=regrant, replacement=replacement):
+                device, page = Mock(), Mock()
+                final_grants = all_denied.replace("READ_CALENDAR: granted=false", "READ_CALENDAR: granted=true")
+                device.adb.side_effect = (
+                    "ranchu", calendar_granted, "", "", "", all_denied, "", all_denied,
+                    final_grants if regrant else all_denied,
+                )
+
+                @contextmanager
+                def webview(serial):
+                    yield page
+
+                with (patch("tools.android_calendar_later_edit_acceptance.CalendarRoundtrip"),
+                      patch("tools.android_calendar_later_edit_acceptance.current_office_appointment",
+                            return_value=str(uuid4()) if replacement else identity)):
+                    with self.assertRaisesRegex(AssertionError, message):
+                        verify_revoked_calendar("emulator-5554", day, identity, webview, device)
+
+    def test_calendar_revocation_never_touches_a_physical_device_or_unexpected_grants(self):
+        day, identity = date(2026, 12, 12), str(uuid4())
+        for serial, hw, granted in [
+            ("phone", "ranchu", {"READ_CALENDAR", "WRITE_CALENDAR"}),
+            ("emulator-5554", "hardware", {"READ_CALENDAR", "WRITE_CALENDAR"}),
+            ("emulator-5554", "ranchu", {"READ_CALENDAR"}),
+            ("emulator-5554", "ranchu", {"READ_CALENDAR", "WRITE_CALENDAR", "READ_CONTACTS"}),
+        ]:
+            with self.subTest(serial=serial, hw=hw, granted=granted):
+                device, webview = Mock(), Mock()
+                flags = "\n".join(f"android.permission.{k}: granted={str(k in granted).lower()}"
+                                  for k in SOURCE_GRANTS)
+                device.adb.side_effect = (hw, flags)
+                with self.assertRaises(AssertionError):
+                    verify_revoked_calendar(serial, day, identity, webview, device)
+                self.assertFalse(any(entry.args[:2] == ("shell", "pm") for entry in device.adb.call_args_list))
+                webview.assert_not_called()
 
     def test_title_only_preview_rejects_foreign_row_and_unreviewed_fields(self):
         node = {
