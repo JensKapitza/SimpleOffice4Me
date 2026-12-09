@@ -37,7 +37,7 @@ def fixture_review(node: Mapping[str, str], linked: bool) -> bool:
                     for line in lines) == 1)
 
 
-def verify_contact_import(page, device, *, verify_write=False) -> None:
+def verify_contact_import(page, device, *, verify_write=False) -> tuple[str, str] | None:
     if device.adb("shell", "getprop", "ro.hardware") not in {"ranchu", "goldfish"}:
         raise AssertionError("This acceptance runs on a disposable Android emulator only")
     assert_no_source_grants(device)
@@ -95,15 +95,17 @@ def verify_contact_import(page, device, *, verify_write=False) -> None:
     close()
 
     if verify_write:
-        _edit_office_birthday(page)
+        office_url = _edit_office_birthday(page)
         if page.goto(PAGE, wait_until="domcontentloaded").status != 200 or page.url != PAGE:
             raise AssertionError("Could not reopen the Android source after saving the contact")
         start_contact_picker()
         select_fixture_source()
-        _verify_birthday_write(device, node, select_fixture_source, contact_permissions, close)
+        raw_id = _verify_birthday_write(device, node, select_fixture_source, contact_permissions, close)
+        return (raw_id, office_url)
+    return None
 
 
-def _edit_office_birthday(page) -> None:
+def _edit_office_birthday(page) -> str:
     from playwright.sync_api import expect
 
     result = page.goto(CONTACTS_PAGE, wait_until="domcontentloaded")
@@ -123,6 +125,7 @@ def _edit_office_birthday(page) -> None:
     if navigation.value is None or navigation.value.status != 200:
         raise AssertionError("The birthday form did not return to the same contact")
     expect(birthday).to_have_value(OFFICE_BIRTHDAY)
+    return detail_url
 
 
 def _review_birthday(device, node) -> None:
@@ -149,7 +152,7 @@ def birthday_review(node: Mapping[str, str]) -> bool:
                                               f"Geburtstag in SimpleOffice: {OFFICE_BIRTHDAY}")))
 
 
-def _verify_birthday_write(device, node, select_fixture_source, contact_permissions, close) -> None:
+def _verify_birthday_write(device, node, select_fixture_source, contact_permissions, close) -> str:
     _review_birthday(device, node)
     contact_permissions()
     device.click(node("button1", {"Allow write access", "Schreibzugriff erlauben"},
@@ -171,7 +174,7 @@ def _verify_birthday_write(device, node, select_fixture_source, contact_permissi
     node("alertTitle", {"Birthday updated", "Geburtstag aktualisiert"}, "confirmed Android write and readback")
     device.click(node("button1", {"Show contacts again", "Kontakte erneut anzeigen"}, "compare app and provider again"))
     node("alertTitle", PREVIEW, "contact preview after readback")
-    device.wait_node(
+    synced = device.wait_node(
         lambda n: fixture_review(n, True) and any(
             line.strip() in {"Same on both sides", "Auf beiden Seiten gleich"}
             for line in (n.get("text") or "").splitlines()),
@@ -179,3 +182,10 @@ def _verify_birthday_write(device, node, select_fixture_source, contact_permissi
     )
     contact_permissions(write=True)
     close()
+    return contact_preview_identity(synced)
+
+
+def contact_preview_identity(node: Mapping[str, str]) -> str:
+    if not fixture_review(node, True):
+        raise AssertionError("Expected exactly one previously linked synthetic contact")
+    return next(line.rsplit("#", 1)[1] for line in node["text"].splitlines() if CONTACT_ROW.fullmatch(line))

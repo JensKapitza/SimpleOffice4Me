@@ -38,6 +38,9 @@ on:
       - 'tests/test_android_device_source_dialog_acceptance.py'
       - 'tools/android_contact_preview_acceptance.py'
       - 'tests/test_android_contact_preview_acceptance.py'
+      - 'tools/android_contact_later_edit_acceptance.py'
+      - 'tools/run_android_contact_roundtrip_fixture.sh'
+      - 'tests/test_android_contact_later_edit_acceptance.py'
       - 'tools/*android_calendar_roundtrip*'
       - 'tests/test_android_calendar_roundtrip_acceptance.py'
       - 'tools/android_photo_ocr_acceptance.py'
@@ -556,6 +559,8 @@ jobs:
           contact_preview="$(git diff --name-only HEAD^1 HEAD -- \
             'app/android_device_sources.py' 'app/android_sync_contact*.py' 'templates/android/device_sources.html' \
             'tools/android_contact_preview_acceptance.py' 'tests/test_android_contact_preview_acceptance.py' \
+            'tools/android_contact_later_edit_acceptance.py' 'tests/test_android_contact_later_edit_acceptance.py' \
+            'tools/run_android_contact_roundtrip_fixture.sh' 'android/apk/app/src/androidTest/**/AndroidContactRoundtripEdit.java' \
             'android/apk/app/src/androidTest/**/ManagedContactsProviderAcceptance.java' \
             'android/apk/app/src/main/**/AndroidContactImport*.java' 'android/apk/app/src/main/**/AndroidDeviceImportFlow.java')"
           calendar_roundtrip="$(git diff --name-only HEAD^1 HEAD -- \
@@ -612,6 +617,7 @@ jobs:
             export SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           fi
           if [[ "$CONTACT_PREVIEW_ACCEPTANCE" == true ]]; then
+            python -m unittest -v tests.test_android_contact_preview_acceptance tests.test_android_contact_later_edit_acceptance
             export SIMPLEOFFICE_ANDROID_CONTACT_PREVIEW_TEST_APK="$RUNNER_TEMP/simpleoffice-contact-preview-test.apk"
           fi
           args=()
