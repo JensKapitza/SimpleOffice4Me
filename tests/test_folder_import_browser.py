@@ -140,6 +140,182 @@ class FolderImportBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_preview_selection_and_delayed_responses_do_not_leak_metadata(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.document_store import DocumentStore
+
+        with sync_playwright() as playwright:
+            browser = self._launch_chromium(playwright)
+            context = browser.new_context(viewport={"width": 390, "height": 844})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                button = page.locator("#preview-folder-import")
+                preview = page.locator("#folder-import-preview")
+                status = page.locator("#document-selection")
+                tags = page.locator("#preview-tags")
+                state = page.locator("#preview-state")
+                self._select_folder_files(page, ["old/a.txt"])
+                button.click()
+                expect(preview.locator("tbody")).to_contain_text("old/a.txt")
+                tags.fill("old-tag")
+                state.fill("reviewed")
+
+                self._select_folder_files(page, ["new/b.txt"])
+                expect(preview).to_be_hidden()
+                self.assertEqual(0, preview.locator("tbody tr").count())
+                self.assertEqual("", tags.input_value())
+                self.assertEqual("", state.input_value())
+
+                # Delay only the preview responses; the underlying HTTP request
+                # and the subsequent upload still use the real authenticated app.
+                page.evaluate("""() => {
+                  const original = window.fetch.bind(window);
+                  window.pendingPreviews = [];
+                  window.fetch = (url, options) => {
+                    if (!String(url).endsWith('/documents/upload/preview')) {
+                      return original(url, options);
+                    }
+                    return new Promise((resolve, reject) => {
+                      window.pendingPreviews.push({
+                        release: async () => {
+                          const response = await original(url, options);
+                          const payload = await response.json();
+                          resolve({ok: response.ok, status: response.status,
+                                   json: async () => payload});
+                        },
+                        fail: () => reject(new Error('obsolete preview')),
+                      });
+                    });
+                  };
+                }""")
+                button.click()
+                self._select_folder_files(page, ["third/c.txt"])
+                selection_status = status.inner_text()
+                page.evaluate("async () => { await window.pendingPreviews[0].release(); }")
+                expect(preview).to_be_hidden()
+                self.assertEqual(selection_status, status.inner_text())
+
+                button.click()
+                button.click()
+                page.evaluate("async () => { await window.pendingPreviews[2].release(); }")
+                expect(preview.locator("tbody")).to_contain_text("third/c.txt")
+                page.evaluate("async () => { window.pendingPreviews[1].fail(); await Promise.resolve(); }")
+                expect(status).to_have_text("")
+                self.assertEqual(1, preview.locator("tbody tr").count())
+
+                button.click()
+                page.locator("#document-upload-form button[type=submit]").click()
+                expect(status).to_contain_text(_FOLDER_COMPLETED_RE)
+                page.evaluate("async () => { await window.pendingPreviews[3].release(); }")
+                expect(status).to_contain_text(_FOLDER_COMPLETED_RE)
+                expect(preview).to_be_hidden()
+                documents = DocumentStore(app.config["DOCUMENT_ROOT"]).list_documents()
+                self.assertEqual(1, len(documents))
+                self.assertTrue(documents[0]["last_path"].endswith("/third/c.txt"))
+                self.assertNotIn("old-tag", documents[0]["tags"])
+                self.assertEqual("new", documents[0]["state"])
+            finally:
+                context.close()
+                browser.close()
+
+    def test_preview_metadata_is_stable_across_browser_upload_batches(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = self._launch_chromium(playwright)
+            context = browser.new_context(viewport={"width": 390, "height": 844})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(101)])
+                page.locator("#preview-folder-import").click()
+                expect(page.locator("#folder-import-preview")).to_be_visible()
+                page.locator("#preview-tags").fill("chosen")
+                page.locator("#preview-state").fill("reviewed")
+                page.evaluate("""() => {
+                  window.batchMetadata = [];
+                  window.fetch = async (_url, options) => {
+                    const data = options.body;
+                    window.batchMetadata.push([
+                      data.get('preview_tags'), data.get('preview_state'),
+                    ]);
+                    // A UI edit between batches must not alter this submission.
+                    document.getElementById('preview-tags').value = 'changed';
+                    document.getElementById('preview-state').value = 'new';
+                    return new Response(JSON.stringify({
+                      ok: true, stored: data.getAll('files').length,
+                    }), {status: 200, headers: {'Content-Type': 'application/json'}});
+                  };
+                }""")
+                page.locator("#document-upload-form button[type=submit]").click()
+                expect(page.locator("#document-selection")).to_contain_text(_FOLDER_COMPLETED_RE)
+                self.assertEqual([["chosen", "reviewed"]] * 2, page.evaluate("window.batchMetadata"))
+            finally:
+                context.close()
+                browser.close()
+
+    def test_retrying_same_folder_keeps_metadata_for_the_same_import(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = self._launch_chromium(playwright)
+            context = browser.new_context(viewport={"width": 390, "height": 844})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(101)])
+                page.locator("#preview-folder-import").click()
+                expect(page.locator("#folder-import-preview")).to_be_visible()
+                page.locator("#preview-tags").fill("chosen")
+                page.locator("#preview-state").fill("reviewed")
+                page.evaluate("""() => {
+                  window.batchMetadata = [];
+                  window.fetch = async (_url, options) => {
+                    const data = options.body;
+                    window.batchMetadata.push([
+                      data.get('preview_tags'), data.get('preview_state'), data.get('import_id'),
+                    ]);
+                    if (window.batchMetadata.length === 2) {
+                      return new Response(JSON.stringify({ok: false, error: 'temporary upload failure'}), {
+                        status: 503, headers: {'Content-Type': 'application/json'},
+                      });
+                    }
+                    return new Response(JSON.stringify({
+                      ok: true, stored: data.getAll('files').length,
+                    }), {status: 200, headers: {'Content-Type': 'application/json'}});
+                  };
+                }""")
+                page.locator("#document-upload-form button[type=submit]").click()
+                status = page.locator("#document-selection")
+                expect(status).to_contain_text("temporary upload failure")
+                page.locator("#preview-tags").fill("changed")
+                page.locator("#preview-state").fill("new")
+                page.locator("#document-upload-form button[type=submit]").click()
+                expect(status).to_contain_text(_FOLDER_COMPLETED_RE)
+                attempts = page.evaluate("window.batchMetadata")
+                self.assertEqual(3, len(attempts))
+                self.assertRegex(attempts[0][2], r"^[0-9a-f]{32}$")
+                self.assertEqual([attempts[0][2]] * 3, [row[2] for row in attempts])
+                self.assertEqual([["chosen", "reviewed"]] * 3, [row[:2] for row in attempts])
+                expect(page.locator("#preview-tags")).to_have_value("chosen")
+                expect(page.locator("#preview-state")).to_have_value("reviewed")
+            finally:
+                context.close()
+                browser.close()
+
     def test_flat_import_source_is_visible_in_document_detail(self):
         from playwright.sync_api import expect, sync_playwright
         from app.document_store import DocumentStore
