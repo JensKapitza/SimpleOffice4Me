@@ -263,6 +263,59 @@ class FolderImportBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_retrying_same_folder_keeps_metadata_for_the_same_import(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = self._launch_chromium(playwright)
+            context = browser.new_context(viewport={"width": 390, "height": 844})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(101)])
+                page.locator("#preview-folder-import").click()
+                expect(page.locator("#folder-import-preview")).to_be_visible()
+                page.locator("#preview-tags").fill("chosen")
+                page.locator("#preview-state").fill("reviewed")
+                page.evaluate("""() => {
+                  window.batchMetadata = [];
+                  window.fetch = async (_url, options) => {
+                    const data = options.body;
+                    window.batchMetadata.push([
+                      data.get('preview_tags'), data.get('preview_state'), data.get('import_id'),
+                    ]);
+                    if (window.batchMetadata.length === 2) {
+                      return new Response(JSON.stringify({ok: false, error: 'temporary upload failure'}), {
+                        status: 503, headers: {'Content-Type': 'application/json'},
+                      });
+                    }
+                    return new Response(JSON.stringify({
+                      ok: true, stored: data.getAll('files').length,
+                    }), {status: 200, headers: {'Content-Type': 'application/json'}});
+                  };
+                }""")
+                page.locator("#document-upload-form button[type=submit]").click()
+                status = page.locator("#document-selection")
+                expect(status).to_contain_text("temporary upload failure")
+                page.locator("#preview-tags").fill("changed")
+                page.locator("#preview-state").fill("new")
+                page.locator("#document-upload-form button[type=submit]").click()
+                expect(status).to_contain_text(_FOLDER_COMPLETED_RE)
+                attempts = page.evaluate("window.batchMetadata")
+                self.assertEqual(3, len(attempts))
+                self.assertRegex(attempts[0][2], r"^[0-9a-f]{32}$")
+                self.assertEqual([attempts[0][2]] * 3, [row[2] for row in attempts])
+                self.assertEqual([["chosen", "reviewed"]] * 3, [row[:2] for row in attempts])
+                expect(page.locator("#preview-tags")).to_have_value("chosen")
+                expect(page.locator("#preview-state")).to_have_value("reviewed")
+            finally:
+                context.close()
+                browser.close()
+
     def test_flat_import_source_is_visible_in_document_detail(self):
         from playwright.sync_api import expect, sync_playwright
         from app.document_store import DocumentStore

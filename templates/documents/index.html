@@ -440,6 +440,8 @@
           isFolder,
           files: selected.slice(),
           sourceIdentity,
+          // A retry may resume after bytes were already accepted by the server.
+          previewOverrides: {tags: previewTags.value, state: previewState.value},
           nextIndex: 0,
           completedBytes: 0,
         };
@@ -460,8 +462,10 @@
     const totalBytes = selected.reduce((sum, file) => sum + file.size, 0);
     const totalFiles = selected.length;
     const importLabel = isFolder ? STR.folderImport : STR.fileImport;
-    // Keep the metadata chosen at submission stable across all batches.
-    const previewOverrides = {tags: previewTags.value, state: previewState.value};
+    const {previewOverrides} = checkpoint;
+    // Show the actual retained values when continuing the same import.
+    previewTags.value = previewOverrides.tags;
+    previewState.value = previewOverrides.state;
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
     try {
       while (checkpoint.nextIndex < totalFiles) {
