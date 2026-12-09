@@ -507,7 +507,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     }
 
     private void verifyContactRoundtripFixture(Context context, String stage) {
-        require("seed".equals(stage) || "verify-exported".equals(stage),
+        require("seed".equals(stage) || "verify-exported".equals(stage)
+                || "mutate-android".equals(stage) || "verify-android-edited".equals(stage),
                 "Unknown disposable contact fixture stage");
         if ("seed".equals(stage)) grantContacts(context);
         else require(context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
@@ -533,9 +534,29 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         require(page.rows().size() == 1 && page.skipped() == 0 && !page.more(),
                 "Disposable contact fixture is not the only readable row");
         var row = page.rows().get(0);
-        String expectedBirthday = "seed".equals(stage) ? ROUNDTRIP_INITIAL_BIRTHDAY : ROUNDTRIP_EXPORTED_BIRTHDAY;
+        String expectedBirthday = switch (stage) {
+            case "seed" -> ROUNDTRIP_INITIAL_BIRTHDAY;
+            case "verify-android-edited" -> AndroidContactRoundtripEdit.DEVICE_BIRTHDAY;
+            default -> ROUNDTRIP_EXPORTED_BIRTHDAY;
+        };
         require(ROUNDTRIP_CONTACT.equals(row.name()) && expectedBirthday.equals(row.birthday()),
                 "Disposable contact fixture changed unexpectedly");
+        if ("seed".equals(stage)) {
+            AndroidContactRoundtripEdit.remember(context, row.id());
+        } else {
+            AndroidContactRoundtripEdit.check(context, row.id());
+        }
+        if ("mutate-android".equals(stage)) {
+            AndroidContactRoundtripEdit.changeBirthday(context, row.id(), ROUNDTRIP_EXPORTED_BIRTHDAY);
+            var after = provider.read(sources.get(0), 0, signal);
+            require(after.rows().size() == 1 && after.skipped() == 0 && !after.more(),
+                    "The synthetic change altered a different Android contact");
+            var changed = after.rows().get(0);
+            require(row.id().equals(changed.id()) && row.name().equals(changed.name())
+                            && row.phones().equals(changed.phones()) && row.emails().equals(changed.emails())
+                            && AndroidContactRoundtripEdit.DEVICE_BIRTHDAY.equals(changed.birthday()),
+                    "Only the birthday of the already-linked synthetic contact should change");
+        }
     }
 
     private static long localContact(ContentResolver resolver) {
