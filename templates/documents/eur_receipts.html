@@ -17,6 +17,7 @@
     <div class="d-flex flex-wrap gap-2">
       <a class="btn btn-outline-secondary" href="{{ url_for('eur.export_csv', **period_query) }}">{{ ('Bank matches CSV' if g.language == 'en' else 'Kontoabgleich CSV') if period.basis == 'booking' else 'CSV' }}</a>
       <a class="btn btn-primary" href="{{ url_for('eur.export_zip', **period_query) }}">{{ 'Tax-advisor ZIP' if g.language == 'en' else 'Steuerberater-ZIP' }}</a>
+      <a class="btn btn-outline-primary" href="{{ url_for('eur.export_journal_review', **journal_period_query) }}">{{ 'Review journal documents by bank date' if g.language == 'en' else 'Journalbelege nach Bankdatum prüfen' }}</a>
       <a class="btn btn-outline-primary" href="{{ url_for('eur.print_pdf', **period_query) }}">{{ 'Batch print PDF' if g.language == 'en' else 'Stapel-PDF zum Drucken' }}</a>
       <a class="btn btn-outline-secondary" href="{{ url_for('contact_audit.euer.finance.index') }}">{{ 'Match bank transactions' if g.language == 'en' else 'Bankumsätze abgleichen' }}</a>
     </div>
