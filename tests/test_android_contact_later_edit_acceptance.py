@@ -3,11 +3,11 @@ from pathlib import Path
 from types import SimpleNamespace
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools.android_contact_later_edit_acceptance import (
     APP, CONTACTS_PAGE, DEVICE_BIRTHDAY, NAME, OFFICE_BIRTHDAY, PAGE, SOURCE_GRANTS,
-    incoming_birthday_review, resume_contact_roundtrip, verify_later_contact_edit,
+    IMPORT_CONSENT, incoming_birthday_review, resume_contact_roundtrip, verify_later_contact_edit, verify_revoked_contacts,
 )
 
 
@@ -53,12 +53,19 @@ class LaterContactAcceptanceTests(unittest.TestCase):
             self.assertEqual(candidate_identity, identity)
             timeline.append("verify readback")
 
+        def revoke(serial, candidate_identity, candidate_open, candidate_device):
+            self.assertEqual(serial, "emulator-5554")
+            self.assertEqual(candidate_identity, identity)
+            self.assertIs(candidate_open, webview)
+            self.assertIs(candidate_device, device)
+            timeline.append("verify revocation")
+
         for fail in (True, False):
             with self.subTest(fail=fail):
                 timeline.clear()
                 with patch("tools.android_contact_later_edit_acceptance.subprocess.run", side_effect=fixture), patch(
                     "tools.android_contact_later_edit_acceptance.verify_later_contact_edit", side_effect=verify,
-                ):
+                ), patch("tools.android_contact_later_edit_acceptance.verify_revoked_contacts", side_effect=revoke):
                     if fail:
                         with self.assertRaises(subprocess.CalledProcessError):
                             resume_contact_roundtrip("emulator-5554", identity, webview, device)
@@ -66,11 +73,75 @@ class LaterContactAcceptanceTests(unittest.TestCase):
                         resume_contact_roundtrip("emulator-5554", identity, webview, device)
                 expected = ["verify-exported", "mutate-android"]
                 if not fail:
-                    expected += ["open", "verify readback", "close", "verify-android-edited"]
+                    expected += ["open", "verify readback", "close", "verify-android-edited", "verify revocation"]
                 self.assertEqual(expected, timeline)
         runner = Path("tools/android_nfc_fallback_acceptance.py").read_text(encoding="utf-8")
         self.assertIn("contact_identity = verify_contact_import(", runner)
         self.assertIn("resume_contact_roundtrip(serial, contact_identity, apk_webview", runner)
+
+    def test_revocation_rejects_a_physical_device_before_any_mutation(self):
+        for serial, hardware, expected in (
+            ("usb-fixture", "ranchu", []),
+            ("emulator-5554", "physical-fixture", [("shell", "getprop", "ro.hardware")]),
+        ):
+            with self.subTest(serial=serial, hardware=hardware):
+                device = Mock()
+                device.adb.return_value = hardware
+                opener = Mock()
+                with self.assertRaisesRegex(AssertionError, "disposable"):
+                    verify_revoked_contacts(serial, ("35", CONTACTS_PAGE + "/synthetic-existing-id"), opener, device)
+                self.assertEqual(expected, [call.args for call in device.adb.call_args_list])
+                opener.assert_not_called()
+
+    def test_revocation_reopens_but_does_not_regrant_or_change_office_contact(self):
+        timeline = []
+        identity = ("35", CONTACTS_PAGE + "/synthetic-existing-id")
+        grants = {"READ_CONTACTS", "WRITE_CONTACTS"}
+        device = Mock()
+        page = Mock(url=PAGE)
+        page.goto.return_value = SimpleNamespace(status=200)
+
+        def adb(*args):
+            if args == ("shell", "getprop", "ro.hardware"):
+                return "ranchu"
+            if args == ("shell", "dumpsys", "package", APP):
+                return "\n".join(f"android.permission.{k}: granted={str(k in grants).lower()}" for k in SOURCE_GRANTS)
+            if args[:5] == ("shell", "pm", "revoke", "--user", "0"):
+                self.assertEqual(APP, args[5])
+                grants.remove(args[6].split(".")[-1])
+            timeline.append(args)
+            return ""
+
+        device.adb.side_effect = adb
+
+        def consent(predicate, label):
+            self.assertIn("fresh consent", label)
+            self.assertFalse(predicate(control("message", "Contact names from a stale preview")))
+            self.assertTrue(predicate(control("message", sorted(IMPORT_CONSENT)[0])))
+
+        device.wait_node.side_effect = consent
+
+        @contextmanager
+        def webview(serial):
+            self.assertEqual("emulator-5554", serial)
+            self.assertFalse(grants)
+            timeline.append("open")
+            yield page
+
+        with patch("tools.android_contact_later_edit_acceptance._check_office_contact",
+                   side_effect=lambda _, url, birthday: timeline.append((url, birthday))):
+            verify_revoked_contacts("emulator-5554", identity, webview, device)
+
+        self.assertEqual([
+            ("shell", "pm", "revoke", "--user", "0", APP, "android.permission.WRITE_CONTACTS"),
+            ("shell", "pm", "revoke", "--user", "0", APP, "android.permission.READ_CONTACTS"),
+            ("shell", "am", "force-stop", APP),
+            "open", (identity[1], DEVICE_BIRTHDAY),
+            ("shell", "input", "keyevent", "KEYCODE_BACK"), (identity[1], DEVICE_BIRTHDAY),
+        ], timeline)
+        page.locator.assert_called_once_with('[data-device-source="contacts-import"]')
+        page.locator.return_value.click.assert_called_once_with()
+        device.click.assert_not_called()
 
     def test_birthday_only_review_rejects_another_contact_or_field(self):
         message = review_message()
