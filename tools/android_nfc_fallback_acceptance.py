@@ -182,6 +182,7 @@ def main():
         _adb("shell", "svc", "data", "disable", serial=serial, timeout=15)
         if _adb("shell", "settings", "get", "global", "airplane_mode_on", serial=serial, timeout=15).strip() != "1":
             raise AssertionError("Android must be in airplane mode before first app launch")
+    contact_identity = None
     with apk_webview(serial) as page:
         if args.photo_ocr:
             from tools.android_photo_ocr_acceptance import verify as verify_photo_ocr
@@ -202,7 +203,7 @@ def main():
         if args.contact_preview:
             from tools.android_contact_preview_acceptance import verify_contact_import
 
-            verify_contact_import(page, NativeSourceDevice("adb", serial), verify_write=True)
+            contact_identity = verify_contact_import(page, NativeSourceDevice("adb", serial), verify_write=True)
             print("simpleoffice_contact_preview_import=pass", flush=True)
             print("simpleoffice_contact_birthday_webview_write=pass", flush=True)
         if args.calendar_roundtrip_day is not None:
@@ -210,6 +211,14 @@ def main():
 
             identity = CalendarRoundtrip(page, NativeSourceDevice("adb", serial), args.calendar_roundtrip_day).verify()
             print("simpleoffice_calendar_webview_write=pass", flush=True)
+
+    if args.contact_preview:
+        from tools.android_contact_later_edit_acceptance import resume_contact_roundtrip
+
+        if contact_identity is None:
+            raise AssertionError("No reviewed contact identity was returned")
+        resume_contact_roundtrip(serial, contact_identity, apk_webview, NativeSourceDevice("adb", serial))
+        print("simpleoffice_contact_later_android_edit=pass", flush=True)
 
     if args.calendar_roundtrip_day is not None:
         from tools.android_calendar_later_edit_acceptance import verify_later_android_edit
