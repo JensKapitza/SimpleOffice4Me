@@ -122,6 +122,8 @@
     if (stopping) return;
     stopping = true;
     window.SimpleOfficeScreenSupport?.stop();
+    const supportPanel = byId('screen-support-panel');
+    if (supportPanel) supportPanel.hidden = false;
     window.SimpleOfficeScreenWorkspace?.stop();
     if (pollTimer) window.clearTimeout(pollTimer); pollTimer = null;
     // Start notification while identifiers still exist, but release capture immediately.
@@ -217,7 +219,9 @@
       if (!code) throw new Error('Verbindungscode fehlt.');
       const resolved = await api('/screen/api/join', {method: 'POST', body: JSON.stringify({code})});
       session = resolved.session; role = 'receiver';
-      window.SimpleOfficeScreenSupport?.start(session, role, code);
+      const supportPanel = byId('screen-support-panel');
+      if (supportPanel) supportPanel.hidden = session.view_only === true;
+      if (session.view_only !== true) window.SimpleOfficeScreenSupport?.start(session, role, code);
       roleLabel.textContent = 'Empfänger'; setState('verbindet');
       pc = await createPeer();
       pc.ontrack = (event) => {

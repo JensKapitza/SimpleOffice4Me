@@ -254,6 +254,8 @@ def _support_request(session_id):
     with screen._sessions_lock:
         screen._purge_sessions()
         live = screen._sessions.get(session_id)
+        if live is not None and "headless_viewer" in live:
+            abort(403)
         if live is not None and live.get("closed"):
             live = None
         record = _record(session_id, live)
