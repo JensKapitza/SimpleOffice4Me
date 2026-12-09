@@ -201,7 +201,7 @@ class AndroidImportReviewHttpTests(AndroidImportReviewHttpFixture):
         self.assertFalse(ContactStore._can_read(imported, "foreign"))
         card = store.vcard(imported["contact_id"], "owner")
         for entry in ("TEL:555-1234", "TEL:555-2345", "EMAIL:one@example.test",
-                      "EMAIL:two@example.test", "BDAY:--02-29"):
+                      "EMAIL:two@example.test", "BDAY:--0229"):
             self.assertIn(entry, card)
         self.assertEqual([original["contact_id"]], [record["id"] for record in
                          contact_rows(app.config["DOCUMENT_ROOT"], "owner")])
@@ -297,7 +297,7 @@ class AndroidImportReviewHttpTests(AndroidImportReviewHttpFixture):
                          | {"display_name": "New synthetic name"}, item["fields"])
         self.assertEqual(prior["source"]["source_id"], item["source"]["source_id"])
         self.assertNotEqual(prior["source"]["baseline_v1"]["birthday"], item["source"]["baseline_v1"]["birthday"])
-        self.assertIn("BDAY:--02-29", vcard_prior)
+        self.assertIn("BDAY:--0229", vcard_prior)
         self.assertNotIn("BDAY:", store.vcard(key, "owner"))
         self.assertIn("TEL:555-2345", store.vcard(key, "owner"))
         self.assertEqual("in-sync", self._compare("contacts", changed).json["rows"][0]["state"])
@@ -410,7 +410,7 @@ class AndroidImportReviewHttpTests(AndroidImportReviewHttpFixture):
         landed = store.get(key, "owner")
         self.assertEqual(current["source"]["source_id"], landed["source"]["source_id"])
         self.assertEqual({**current["fields"], "birthday": "--02-29"}, landed["fields"])
-        self.assertIn("BDAY:--02-29", store.vcard(key, "owner"))
+        self.assertIn("BDAY:--0229", store.vcard(key, "owner"))
         self.assertEqual(other, store.get(other["contact_id"], "owner"))
         self.assertEqual(2, len(store.contacts("owner")))
         self.assertEqual("in-sync", self._compare("contacts", next_device).json["rows"][0]["state"])
