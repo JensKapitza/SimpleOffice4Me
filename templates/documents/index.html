@@ -83,10 +83,12 @@
     progressSuffix: '{{ ' MiB done).' if g.language == 'en' else ' MiB abgeschlossen).' }}',
     completedMid: '{{ ' completed: ' if g.language == 'en' else ' abgeschlossen: ' }}',
     completedSuffix: '{{ ' MiB imported.' if g.language == 'en' else ' MiB importiert.' }}',
+    retainedMetadata: '{{ ' Original tags and status were kept for this import.' if g.language == 'en' else ' Ursprüngliche Tags und der ursprüngliche Status wurden beibehalten.' }}',
     pausedMid1: '{{ 'Import paused after ' if g.language == 'en' else 'Import nach ' }}',
     pausedSuffix: '{{ ' files. You can resume with the same selected files.' if g.language == 'en' else ' Dateien angehalten. Mit denselben ausgewählten Dateien können Sie fortsetzen.' }}',
     failedMid1: '{{ ' failed after ' if g.language == 'en' else ' nach ' }}',
     failedMid3: '{{ ' files: ' if g.language == 'en' else ' Dateien fehlgeschlagen: ' }}',
+    restartImport: '{{ ' Check already imported files and select the remaining files again.' if g.language == 'en' else ' Bereits importierte Dateien prüfen und die verbleibenden Dateien neu auswählen.' }}',
     cancelFolder: '{{ 'Cancel folder import' if g.language == 'en' else 'Ordnerimport abbrechen' }}',
     cancelFile: '{{ 'Cancel file import' if g.language == 'en' else 'Dateiimport abbrechen' }}',
     folderImport: '{{ 'Folder import' if g.language == 'en' else 'Ordnerimport' }}',
@@ -466,6 +468,8 @@
     // Show the actual retained values when continuing the same import.
     previewTags.value = previewOverrides.tags;
     previewState.value = previewOverrides.state;
+    let retainedMetadata = false;
+    let restartRequired = false;
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
     try {
       while (checkpoint.nextIndex < totalFiles) {
@@ -543,6 +547,7 @@
         }
         if (!response.ok || !payload || payload.ok !== true || payload.stored !== batch.length) {
           if (payload && payload.retryable === false) {
+            restartRequired = true;
             browserFolderImportCheckpoint = null;
             if (isFolder) sessionStorage.removeItem('simpleoffice.folder-import-resume.v1');
           }
@@ -552,6 +557,7 @@
           throw new Error(payload && (payload.error || payload.message) || errorDetails ||
             STR.batchRejectedMid + response.status + STR.batchRejectedSuffix);
         }
+        retainedMetadata ||= payload.retained_metadata === true;
         checkpoint.nextIndex = end;
         checkpoint.completedBytes += batch.reduce((sum, file) => sum + file.size, 0);
         status.textContent = importLabel + STR.preparedMid1 + checkpoint.nextIndex + STR.preparedMid2 + totalFiles +
@@ -562,16 +568,25 @@
         browserFolderImportCheckpoint = null;
         if (isFolder) sessionStorage.removeItem('simpleoffice.folder-import-resume.v1');
         status.textContent = importLabel + STR.completedMid + totalFiles + ' ' + STR.filesUnit + ', ' +
-          (totalBytes / 1048576).toFixed(1) + STR.completedSuffix;
+          (totalBytes / 1048576).toFixed(1) + STR.completedSuffix +
+          (retainedMetadata ? STR.retainedMetadata : '');
       } else if (browserFolderImportCancelRequested) {
         status.textContent = STR.pausedMid1 + checkpoint.nextIndex + STR.preparedMid2 + totalFiles +
           STR.pausedSuffix;
       }
       status.setAttribute('role', 'status');
     } catch (error) {
-      browserFolderImportCheckpoint = checkpoint;
+      if (restartRequired) {
+        browserFolderImportCheckpoint = null;
+        const source = isFolder ? folder : files;
+        source.value = '';
+        update(source);
+      } else {
+        browserFolderImportCheckpoint = checkpoint;
+      }
       status.textContent = importLabel + STR.failedMid1 + checkpoint.nextIndex + STR.preparedMid2 + totalFiles +
-        STR.failedMid3 + String(error && error.message || error);
+        STR.failedMid3 + String(error && error.message || error) +
+        (restartRequired ? STR.restartImport : '');
       status.setAttribute('role', 'alert');
     } finally {
       browserFolderImportRunning = false;
@@ -580,7 +595,7 @@
       cancelFolderImport.textContent = STR.cancelFolder;
       cancelFolderImport.disabled = false;
       folderButton.disabled = false;
-      submit.disabled = false;
+      submit.disabled = restartRequired;
     }
   };
   const previewBox = document.getElementById('folder-import-preview');

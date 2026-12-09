@@ -6,6 +6,7 @@ from uuid import UUID, uuid4, uuid5
 from .documents_core import *  # noqa: F401,F403
 from .v3_inbox_web import begin_web_inbox_upload, complete_web_inbox_upload, fail_web_inbox_upload
 from .v2.contracts import ErrorCode, StorageLocation
+from .folder_import_batch_settings import FolderBatchSettings, bind_folder_batch_settings
 from .folder_import_recovery import (
     FolderImportProvenanceError,
     existing_matching_folder_import,
@@ -202,6 +203,19 @@ def upload():
     archive = request.form.get("archive") == "1"
     if folder_import and archive:
         return failure("Ordnerimport und Archivablage können nicht kombiniert werden.")
+    batch = FolderBatchSettings(
+        tuple(overrides["tags"] or defaults["default_tags"]), overrides["state"] or defaults["default_state"],
+    )
+    retained_metadata = False
+    if resumable_import:
+        try:
+            saved = bind_folder_batch_settings(current_app.config["DOCUMENT_ROOT"], import_id, batch)
+        except (OSError, ValueError) as exc:
+            current_app.logger.warning("Folder batch settings unavailable (%s)", type(exc).__name__)
+            return jsonify({"ok": False, "stored": 0, "expected": len(files), "retryable": True,
+                            "error": "Importeinstellungen konnten nicht gesichert werden. Bitte erneut versuchen."}), 503
+        retained_metadata = saved != batch
+        batch = saved
     max_bytes = int(current_app.config["MAX_CONTENT_LENGTH"])
     document_store = _store()
     for item_index, item in enumerate(files):
@@ -293,18 +307,16 @@ def upload():
                 errors.append(message)
                 flash(message)
                 continue
-            batch_tags = overrides["tags"] or defaults["default_tags"]
-            batch_state = overrides["state"] or defaults["default_state"]
-            if batch_tags or batch_state != "new":
+            if batch.tags or batch.state != "new":
                 metadata = document_store.get_document(result.value.object_id.value)
-                if batch_tags:
+                if batch.tags:
                     document_store.set_tags(
                         metadata["document_id"],
-                        [*metadata.get("tags", []), *batch_tags],
+                        [*metadata.get("tags", []), *batch.tags],
                         actor,
                     )
-                if batch_state != "new":
-                    document_store.set_state(metadata["document_id"], batch_state, actor)
+                if batch.state != "new":
+                    document_store.set_state(metadata["document_id"], batch.state, actor)
             document_id = result.value.object_id.value
             imported_metadata = document_store.get_document(document_id)
             if folder_import:
@@ -358,5 +370,8 @@ def upload():
         if stored != len(files):
             return jsonify({"ok": False, "stored": stored, "expected": len(files),
                             "retryable": retryable, "errors": errors}), 409
-        return jsonify({"ok": True, "stored": stored}), 200
+        result = {"ok": True, "stored": stored}
+        if retained_metadata:
+            result["retained_metadata"] = True
+        return jsonify(result), 200
     return redirect(url_for("documents.index"))
