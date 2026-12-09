@@ -12,6 +12,16 @@ from .mail_document_access import private_mail_document
 from .safe_paths import SAFE_DOCUMENT_ID, open_file_under
 
 
+def _unique_metadata_keys(pairs):
+    """Reject ambiguous JSON before interpreting document visibility."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate document metadata key")
+        result[key] = value
+    return result
+
+
 def preview_content_hashes(store, limit: int) -> tuple[set[tuple[str, int]], bool]:
     """Return shared hash/size pairs or unknown without initializing or repairing storage."""
     known: set[tuple[str, int]] = set()
@@ -37,7 +47,7 @@ def preview_content_hashes(store, limit: int) -> tuple[set[tuple[str, int]], boo
                     raise ValueError("invalid document index entry")
                 path = store.documents / f"{document_id}.json"
                 with open_file_under(store.root, path.relative_to(store.root)) as source:
-                    metadata = json.load(source)
+                    metadata = json.load(source, object_pairs_hook=_unique_metadata_keys)
                 if not isinstance(metadata, dict) or metadata.get("document_id") != document_id:
                     raise ValueError("invalid document metadata")
                 # A shared-library preview must not reveal private mail or chat

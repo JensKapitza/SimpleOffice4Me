@@ -140,3 +140,27 @@ class FolderImportPreviewIndexTests(unittest.TestCase):
         )
         self.assertEqual(({("ab" * 32, 5), ("cd" * 32, 5)}, False),
                          preview_content_hashes(self.store, 10))
+
+    def test_duplicate_json_keys_cannot_expose_private_hashes(self):
+        self.create_index(
+            {"document_id": "ordinary", "sha256": "ab" * 32},
+            {"document_id": "suspect", "sha256": "cd" * 32},
+        )
+        path = self.store.documents / "suspect.json"
+        prefix = path.read_text(encoding="utf-8").rstrip()[:-1]
+        for suffix in (
+            ',"attributes":{"chat_attachment":{"visibility":"chat"}},"attributes":{}',
+            ',"attributes":{"mail_case_attachment":{"case_id":"private"}},"attributes":{}',
+            ',"attributes":{"chat_attachment":{"visibility":"chat","visibility":"documents"}}',
+        ):
+            with self.subTest(suffix=suffix):
+                path.write_text(prefix + suffix + "}", encoding="utf-8")
+                before = {p: p.read_bytes() for p in self.store.root.rglob("*") if p.is_file()}
+                self.assertEqual((set(), True), preview_content_hashes(self.store, 10))
+                self.assertEqual(before, {p: p.read_bytes() for p in self.store.root.rglob("*") if p.is_file()})
+        path.write_text(
+            prefix + ',"attributes":{"chat_attachment":{"visibility":"documents"}}}',
+            encoding="utf-8",
+        )
+        self.assertEqual(({("ab" * 32, 5), ("cd" * 32, 5)}, False),
+                         preview_content_hashes(self.store, 10))
