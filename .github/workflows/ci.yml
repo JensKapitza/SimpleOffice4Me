@@ -54,6 +54,8 @@ jobs:
         run: python -m unittest -v tests.test_ci_pr_runtime_matrix
       - name: Verify reviewed invoice draft exchange and embedded invoice XML
         run: python -m unittest -v tests.test_invoice_draft_exchange
+      - name: Verify native Android owner auth and folder reauthentication
+        run: python -m unittest -v tests.test_android_broadcast_owner
       - name: Run data logger regressions
         run: python -m unittest -v tests.test_datalogger tests.test_android_motion_fixture_http tests.test_android_sensor_contract
       - name: Verify Pico gateway startup and the two-node sensor flow

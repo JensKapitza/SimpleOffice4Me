@@ -1,6 +1,7 @@
 """Drive the real Android Files folder picker in a disposable regular-APK test."""
 from __future__ import annotations
 
+import hashlib
 import re
 import tempfile
 from collections.abc import Mapping
@@ -169,6 +170,24 @@ def same_origin_document_url(origin, raw_href):
     return urljoin(origin, raw_href)
 
 
+def verify_original_bytes(page, origin: str, href: str, expected: bytes) -> None:
+    # BrowserContext cookie management is unsupported by Android WebView CDP,
+    # and runner loopback is not emulator loopback. Fetch inside the real page.
+    url = same_origin_document_url(origin, href)
+    actual = page.evaluate("""async ({url, expectedSize}) => {
+      const response = await fetch(url, {
+        credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store"
+      });
+      if (!response.ok) return null;
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength !== expectedSize) return null;
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    }""", {"url": url, "expectedSize": len(expected)})
+    if actual != hashlib.sha256(expected).hexdigest():
+        raise AssertionError("Persisted document bytes did not match the synthetic fixture")
+
+
 def verify_restored_import(page, origin: str) -> None:
     from playwright.sync_api import expect
 
@@ -191,7 +210,5 @@ def verify_restored_import(page, origin: str) -> None:
     if len(rows) != len(FIXTURE_PATHS) or {row[0] for row in rows} != set(FIXTURE_PATHS):
         raise AssertionError("Expected three separate original records in their fixture subfolders")
     for path, href in rows:
-        result = page.request.get(same_origin_document_url(origin, href), max_redirects=0)
-        if not result.ok or result.body() != FIXTURE_PATHS[path]:
-            raise AssertionError("Persisted document bytes did not match the synthetic fixture")
+        verify_original_bytes(page, origin, href, FIXTURE_PATHS[path])
     print("simpleoffice_android_folder_picker_reopen_import=pass", flush=True)

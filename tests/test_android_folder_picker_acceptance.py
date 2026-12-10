@@ -85,3 +85,21 @@ class FolderPickerPayloadLinkTests(unittest.TestCase):
                      "/communication/sms", "data:text/html,hi"):
             with self.subTest(href=href), self.assertRaises(AssertionError):
                 same_origin_document_url(origin, href)
+
+
+    def test_hashes_fixture_in_authenticated_webview_and_rejects_mismatch(self):
+        from hashlib import sha256
+        from tools.android_folder_picker_acceptance import verify_original_bytes
+
+        page = Mock()
+        origin = "http://127.0.0.1:8765"
+        payload = FIXTURE_PATHS["eins/same.txt"]
+        page.evaluate.return_value = sha256(payload).hexdigest()
+        verify_original_bytes(page, origin, "/documents/id/preview", payload)
+        js, request = page.evaluate.call_args.args
+        self.assertIn('mode: "same-origin"', js)
+        self.assertIn('redirect: "error"', js)
+        self.assertEqual({"url": origin + "/documents/id/preview", "expectedSize": len(payload)}, request)
+        with self.assertRaisesRegex(AssertionError, "Persisted document bytes"):
+            verify_original_bytes(page, origin, "/documents/id/preview", FIXTURE_PATHS["zwei/same.txt"])
+        page.request.get.assert_not_called()
