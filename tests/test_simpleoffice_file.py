@@ -277,15 +277,19 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
 
         wav, _ = _audio()
         pdf = (Path(__file__).resolve().parents[1] / "libs/jbig2enc/fcd14492.pdf").read_bytes()
-        cases = (("adaptive.bin", adaptive, (4, 5)), ("generator.bin", layered, (6, 7)),
-                 ("pdf-layout.pdf", pdf, (8, 9)), ("structure.wav", wav, (10,)),
-                 ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10,)),
-                 ("pcm-predictor.wav", pcm_fixture(), (10,)))
-        for name, data, modes in cases:
+        cases = (
+            ("adaptive.bin", adaptive, (4, 5), "simpleoffice_phasepack_offline_sha256=pass"),
+            ("generator.bin", layered, (6, 7), "simpleoffice_phasepack_generator_offline_sha256=pass"),
+            ("pdf-layout.pdf", pdf, (8, 9), "simpleoffice_phasepack_pdf_layout_offline_sha256=pass"),
+            ("structure.wav", wav, (10,), "simpleoffice_phasepack_structures_offline_sha256=pass"),
+            ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10,), "simpleoffice_phasepack_csv_offline_sha256=pass"),
+            ("pcm-predictor.wav", pcm_fixture(), (10,), "simpleoffice_phasepack_pcm_offline_sha256=pass"),
+        )
+        for name, data, modes, marker in cases:
             with self.subTest(mode=name):
-                self._verify_offline_download(name, data, modes, decoder.data, expect, sync_playwright)
+                self._verify_offline_download(name, data, modes, marker, decoder.data, expect, sync_playwright)
 
-    def _verify_offline_download(self, name, raw, modes, decoder, expect, sync_playwright):
+    def _verify_offline_download(self, name, raw, modes, marker, decoder, expect, sync_playwright):
         address = self.address(name, raw)
         bundle = self.client.get(address + "/download")
         self.assertEqual(200, bundle.status_code)
@@ -327,11 +331,6 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 self.assertEqual(name, original.suggested_filename)
                 self.assertEqual(hashlib.sha256(raw).digest(), hashlib.sha256(original.path().read_bytes()).digest())
                 self.assertEqual([], web_requests)
-                markers = {"adaptive.bin": "simpleoffice_phasepack_offline_sha256=pass",
-                           "generator.bin": "simpleoffice_phasepack_generator_offline_sha256=pass",
-                           "pdf-layout.pdf": "simpleoffice_phasepack_pdf_layout_offline_sha256=pass",
-                           "structure.wav": "simpleoffice_phasepack_structures_offline_sha256=pass",
-                           "datalogger.csv": "simpleoffice_phasepack_csv_offline_sha256=pass"}
-                print(markers[name], flush=True)
+                print(marker, flush=True)
             finally:
                 browser.close()
