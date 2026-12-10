@@ -1,10 +1,11 @@
-"""Chromium integration with a real Web Audio graph and purely generated PCM.
+"""Browser integration with a real Web Audio graph and purely generated PCM.
 
 The fixture supplies its own generated MediaStream, never a physical microphone,
 child voice, or saved recording. The production analyser consumes the stream.
 """
 from __future__ import annotations
 
+import os
 import threading
 import unittest
 
@@ -91,7 +92,7 @@ SYNTHETIC_INPUT = r"""(() => {
 })();"""
 
 
-@unittest.skipIf(sync_playwright is None, "Playwright extra and Chromium required")
+@unittest.skipIf(sync_playwright is None, "Playwright extra and browser required")
 class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
     def setUp(self):
         super().setUp()
@@ -109,6 +110,15 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
         self.server.shutdown()
         self.thread.join(timeout=5)
         self.server.server_close()
+
+    @staticmethod
+    def _launch(playwright):
+        engine = os.getenv("SIMPLEOFFICE_SYLLABLE_BROWSER", "chromium")
+        if engine == "firefox":
+            return playwright.firefox.launch()
+        if engine == "chromium":
+            return playwright.chromium.launch(args=["--use-fake-device-for-media-stream"])
+        raise ValueError(f"Unknown test browser: {engine}")
 
     def _game(self, browser):
         context = browser.new_context(service_workers="block")
@@ -141,7 +151,7 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
         return context, page, outside
 
     def test_voiced_blocks_review_and_example_input_are_separate(self):
-        with sync_playwright() as pw, pw.chromium.launch(args=["--use-fake-device-for-media-stream"]) as browser:
+        with sync_playwright() as pw, self._launch(pw) as browser:
             context, page, outside = self._game(browser)
             try:
                 voice = page.locator('[data-syll-mic-mode="voice"]')
@@ -181,7 +191,7 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
                 context.close()
 
     def test_clap_impulses_noise_denial_and_late_grant_from_old_task(self):
-        with sync_playwright() as pw, pw.chromium.launch(args=["--use-fake-device-for-media-stream"]) as browser:
+        with sync_playwright() as pw, self._launch(pw) as browser:
             context, page, outside = self._game(browser)
             try:
                 clap = page.locator('[data-syll-mic-mode="clap"]')
