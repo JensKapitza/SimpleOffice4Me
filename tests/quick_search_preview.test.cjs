@@ -32,7 +32,7 @@ class Element {
   select() { this.selected = true; }
 }
 
-function page({clipboard, lang = 'de'} = {}) {
+function page({clipboard, desktop, lang = 'de'} = {}) {
   const root = new Element();
   const input = new Element();
   const list = new Element();
@@ -59,7 +59,7 @@ function page({clipboard, lang = 'de'} = {}) {
   };
   vm.runInNewContext(script, {
     AbortController, URL, URLSearchParams, fetch,
-    navigator: {clipboard}, window: {location: {origin: 'https://office.example'},
+    navigator: {clipboard}, window: {simpleOfficeDesktop: desktop, location: {origin: 'https://office.example'},
       setTimeout: fn => { searchTimer = fn; return 1; }, clearTimeout() {}},
     document: {createElement: () => new Element(), querySelector: () => root,
       getElementById: id => id === 'quick-search-query' ? input : null},
@@ -184,4 +184,67 @@ test('document preview links only to its current same-origin Reader without expo
   p.open(2);
   await p.finish('second', [], true, {reader_url: '/documents/reader/second'});
   assert.equal(p.action('Open in Reader'), undefined);
+});
+
+const revealLabel = 'Show in file manager';
+const localDocument = {kind: 'document', ref: 'aabbccdd-1111-2222-3333-abcdefabcdef',
+  label: 'Stored PDF', url: '/documents/local'};
+const secondDocument = {...localDocument, ref: 'bbbbbbbb-1111-2222-3333-abcdefabcdef', label: 'Second PDF'};
+
+test('reveal is desktop-only and passes just the selected document ID', async () => {
+  const calls = [];
+  for (const desktop of [undefined, {desktop: false, revealDocument() {}},
+    {desktop: true, revealDocument: async id => { calls.push(id); }}]) {
+    const p = page({desktop, lang: 'en'});
+    await p.search([localDocument, examples[0], {...localDocument, ref: '/etc/passwd'}]);
+    p.open(0);
+    await p.finish(localDocument.ref, [], true, {path: '/private/location'});
+    assert.equal(Boolean(p.action(revealLabel)), desktop?.desktop === true);
+    await p.action(revealLabel)?.fire('click');
+    assert.ok(p.action('Open'));
+    p.open(1);
+    await p.finish('first', rows);
+    assert.equal(p.action(revealLabel), undefined);
+    p.open(2);
+    await p.finish('/etc/passwd', []);
+    assert.equal(p.action(revealLabel), undefined);
+  }
+  assert.deepEqual(calls, [localDocument.ref]);
+});
+
+test('missing local document gives feedback and retains normal Open', async () => {
+  const desktop = {desktop: true, revealDocument: async () => { throw Error('/do/not/show'); }};
+  const p = page({desktop, lang: 'en'});
+  await p.search([localDocument]);
+  p.open(0);
+  await p.finish(localDocument.ref, []);
+  const button = p.action(revealLabel);
+  await button.fire('click');
+  assert.equal(p.part('feedback').textContent, 'File is not available locally here.');
+  assert.equal(button.disabled, false);
+  assert.ok(p.action('Open'));
+});
+
+test('a replaced reveal button cannot act on an old selection or write late feedback', async () => {
+  const calls = [];
+  let reject;
+  const desktop = {desktop: true, revealDocument: id => {
+    calls.push(id);
+    return id === localDocument.ref ? new Promise((_, no) => { reject = no; }) : Promise.resolve();
+  }};
+  const p = page({desktop, lang: 'en'});
+  await p.search([localDocument, secondDocument]);
+  p.open(0);
+  await p.finish(localDocument.ref, []);
+  const old = p.action(revealLabel);
+  const pending = old.fire('click');
+  await old.fire('click');
+  p.open(1);
+  await p.finish(secondDocument.ref, []);
+  await old.fire('click');
+  reject(Error('old document is not local'));
+  await pending;
+  assert.equal(p.part('feedback').textContent, '');
+  await p.action(revealLabel).fire('click');
+  assert.deepEqual(calls, [localDocument.ref, secondDocument.ref]);
 });

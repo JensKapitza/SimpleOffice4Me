@@ -163,6 +163,20 @@ jobs:
               raise SystemExit(f'Missing bundled backend {binary} in {root}')
           print('Packaged backends:', *candidates, sep='\n')
           PY
+      - name: Verify packaged Linux Quick Search reveals an actual stored file
+        if: matrix.artifact == 'linux'
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-x11 xvfb xauth xdotool thunar
+          # Use the same pinned client as the browser tests; Electron supplies the browser.
+          python -m pip install "playwright==1.65.3"
+          mapfile -t binaries < <(find desktop/electron/dist/linux-unpacked -maxdepth 1 -type f -executable \
+            \( -iname simpleoffice4me -o -iname simpleoffice4me-desktop \) -print)
+          test "${#binaries[@]}" -eq 1
+          dbus-run-session -- xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py "${binaries[0]}"
       - name: Smoke-test packaged Windows Electron runtime
         if: matrix.artifact == 'windows'
         timeout-minutes: 5
