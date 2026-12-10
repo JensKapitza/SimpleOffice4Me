@@ -863,8 +863,24 @@ class FolderImportBrowserTests(unittest.TestCase):
                     });
                   };
                 }""")
+                submit = page.locator("#document-upload-form button[type=submit]")
+                selection = page.locator("#document-selection")
+                # The conflicting path is in the second HTTP batch, not the first.
+                self._select_folder_files(page, [
+                    "root/Reports/a.txt",
+                    *[f"root/filler-{index}.txt" for index in range(99)],
+                    "root/reports/b.txt",
+                ])
+                expect(submit).to_be_disabled()
+                expect(selection).to_have_attribute("role", "alert")
+                expect(selection).to_contain_text(re.compile(r"paths conflict|Ordnerpfade stehen im Konflikt"))
+                # Even a submit event dispatched directly must not start a batch.
+                page.locator("#document-upload-form").evaluate(
+                    "form => form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))"
+                )
+                self.assertEqual([], page.evaluate("window.uploadBatches"))
                 self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(1001)])
-                self.assertTrue(page.locator("#document-upload-form button[type=submit]").is_enabled())
+                self.assertTrue(submit.is_enabled())
                 page.locator("#document-upload-form button[type=submit]").click()
                 expect(page.locator("#document-selection")).to_contain_text(_PAUSED_STATUS_RE)
                 self.assertEqual(1, len(page.evaluate("window.uploadBatches")))
