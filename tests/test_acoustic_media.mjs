@@ -99,3 +99,13 @@ test('near-ultrasound survives sample-rate conversion and small simulated clock 
     }
   }
 });
+
+test('photo duration presets respect packet boundaries and repetition', () => {
+  for (const [seconds, repeat, max] of [[30, 1, 1502], [60, 1, 3038], [30, 2, 734], [60, 2, 1502]]) {
+    assert.equal(codec.sizeForSeconds(seconds, repeat), max);
+    assert.ok(codec.duration(max, repeat) <= seconds);
+    assert.ok(codec.duration(max + 1, repeat) > seconds);
+  }
+  assert.equal(codec.sizeForSeconds(0), 0);
+  assert.equal(codec.sizeForSeconds(99999), codec.LIMIT);
+});

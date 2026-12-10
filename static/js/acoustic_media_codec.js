@@ -4,6 +4,7 @@
   const LIMIT = 16 * 1024, CHUNK = 48, HEADER = 15, WIDTH = 16;
   const FRAME = HEADER + CHUNK + 4, MOD = Math.ceil(FRAME * 8 / WIDTH);
   const META = 34, MAX_PACKETS = Math.ceil((LIMIT + META) / CHUNK);
+  const PACKET_SECONDS = 0.11 + (MOD + 1) * (.02 + 1 / 300);
   const START = [0x53, 0x4d, 0x02];
   const crcTable = Uint32Array.from({length: 256}, (_, n) => {
     for (let b = 0; b < 8; b++) n = n & 1 ? (n >>> 1) ^ 0xedb88320 : n >>> 1;
@@ -49,7 +50,12 @@
 
   function duration(size, repeat = 1) {
     if (!Number.isInteger(size) || size < 1 || size > LIMIT || (repeat !== 1 && repeat !== 2)) throw Error('size');
-    return Math.ceil((size + META) / CHUNK) * repeat * (0.11 + (MOD + 1) * (.02 + 1 / 300));
+    return Math.ceil((size + META) / CHUNK) * repeat * PACKET_SECONDS;
+  }
+
+  function sizeForSeconds(seconds, repeat = 1) {
+    if (!Number.isFinite(seconds) || seconds < 0 || (repeat !== 1 && repeat !== 2)) throw Error('duration');
+    return Math.max(0, Math.min(LIMIT, Math.floor(seconds / (repeat * PACKET_SECONDS)) * CHUNK - META));
   }
 
   async function frames(bytes) {
@@ -209,7 +215,7 @@
       return {bytes, mime: type[0], name: type[1]};
     }
   }
-  const api = Object.freeze({LIMIT, profile, duration, mediaType, frames, wave, Decoder, Assembly});
+  const api = Object.freeze({LIMIT, profile, duration, sizeForSeconds, mediaType, frames, wave, Decoder, Assembly});
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AcousticMediaCodec = api;
 })(globalThis);

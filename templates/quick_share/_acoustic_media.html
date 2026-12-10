@@ -4,9 +4,19 @@
       <p>{{ 'Send the actual image or audio bytes, not a link. Open this mode on both devices, select the same band, and start receiving first.' if en else 'Sendet die Bild- oder Audiodatei selbst, keinen Link. Öffne diesen Modus auf beiden Geräten, wähle dasselbe Frequenzband und starte zuerst den Empfang.' }}</p>
       <label class="form-label" for="acoustic-media-file">{{ 'Image or short audio clip' if en else 'Bild oder kurzer Audioclip' }}</label>
       <input class="form-control" id="acoustic-media-file" type="file" data-media-file accept="image/jpeg,image/png,image/webp,audio/mpeg,audio/ogg,.opus" aria-describedby="acoustic-media-budget">
-      <div class="d-flex flex-wrap gap-2 mt-2">
-        <button type="button" class="btn btn-outline-secondary" data-media-prepare>{{ 'Reduce image for sharing' if en else 'Bild zum Teilen verkleinern' }}</button>
+      <div class="row g-2 align-items-end mt-1">
+        <div class="col-sm-6">
+          <label class="form-label" for="acoustic-media-target">{{ 'Prepare preview for' if en else 'Vorschau vorbereiten für' }}</label>
+          <select class="form-select" id="acoustic-media-target" data-media-target>
+            <option value="30">{{ 'About 30 seconds of sound' if en else 'Ca. 30 Sekunden Ton' }}</option>
+            <option value="60">{{ 'About 60 seconds of sound' if en else 'Ca. 60 Sekunden Ton' }}</option>
+            <option value="quality">{{ 'More detail (up to 16 KiB)' if en else 'Mehr Details (bis 16 KiB)' }}</option>
+          </select>
+        </div>
+        <div class="col-sm-auto"><button type="button" class="btn btn-outline-secondary" data-media-prepare>{{ 'Prepare picture preview' if en else 'Bildvorschau vorbereiten' }}</button></div>
       </div>
+      <img class="img-fluid rounded mt-2" data-media-outgoing hidden loading="lazy" decoding="async" alt="{{ 'Prepared image as it will be sent' if en else 'Vorbereitetes Bild, wie es gesendet wird' }}">
+      <p class="form-text">{{ 'Small previews may not show readable text. Your original stays unchanged. For a retry keep the same prepared copy.' if en else 'Text kann in einer kleinen Vorschau unleserlich sein. Das Original bleibt unverändert. Für einen erneuten Sendeversuch dieselbe vorbereitete Kopie behalten.' }}</p>
       <p id="acoustic-media-budget" class="form-text" data-media-budget aria-live="polite"></p>
       <div class="row g-3 mb-3">
         <div class="col-sm-6">

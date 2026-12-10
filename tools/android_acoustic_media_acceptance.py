@@ -61,16 +61,21 @@ def verify_media(page, device, origin, serial):
     original = install_media_fixture(page)
     panel.locator("[data-media-receive]").click()
     pump_media_pcm(page, "first")
-    page.wait_for_function("document.querySelector(\'[data-media-progress]\').value === 1")
+    wait_for(lambda: page.evaluate("() => document.querySelector(\'[data-media-progress]\').value === 1"),
+             "first verified audio block", 15)
     panel.locator("[data-media-stop]").click()
     expect(panel.locator("[data-media-resume]")).to_be_visible()
     expect(panel.locator("[data-media-save]")).to_be_hidden()
     panel.locator("[data-media-resume]").click()
     pump_media_pcm(page, "remaining")
     expect(panel.locator("[data-media-status]")).to_contain_text(re.compile("Datei geprüft|File verified", re.I))
-    page.wait_for_function("document.querySelector('[data-media-preview]').naturalWidth === 2")
+    preview = panel.locator("[data-media-preview]")
+    expect(preview).to_be_visible()
+    preview.scroll_into_view_if_needed()
+    wait_for(lambda: page.evaluate("() => document.querySelector('[data-media-preview]').naturalWidth === 2"),
+             "decoded synthetic PNG preview", 15)
     expect(panel.locator("[data-media-stop]")).to_be_disabled()
-    if not page.evaluate("__simpleofficeMediaFixture.session.stream.getTracks().every(t => t.readyState === 'ended')"):
+    if not page.evaluate("() => __simpleofficeMediaFixture.session.stream.getTracks().every(t => t.readyState === 'ended')"):
         raise AssertionError("Receiver's microphone stream was not stopped")
     save = panel.locator("[data-media-save]")
     save.click()

@@ -82,6 +82,39 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 panel = page.locator("[data-acoustic-media]")
                 panel.locator("summary").tap()
                 panel.locator("[data-media-band]").select_option("audible")
+                panel.locator("[data-media-target]").select_option("30")
+                fixture = page.evaluate("""() => {
+                  const canvas = document.createElement('canvas');
+                  canvas.width = canvas.height = 256;
+                  const paint = canvas.getContext('2d');
+                  const input = paint.createImageData(256, 256);
+                  let noise = 209;
+                  for (let i = 0; i < input.data.length; i += 4) {
+                    for (let c = 0; c < 3; c++) {
+                      noise = (Math.imul(noise, 1664525) + 1013904223) >>> 0;
+                      input.data[i + c] = noise >>> 24;
+                    }
+                    input.data[i + 3] = 255;
+                  }
+                  paint.putImageData(input, 0, 0);
+                  return Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
+                }""")
+                self.assertGreater(len(fixture), 16384)
+                panel.locator("[data-media-file]").set_input_files({
+                    "name": "quick-share-source.png", "mimeType": "image/png", "buffer": bytes(fixture),
+                })
+                panel.locator("[data-media-prepare]").tap()
+                outgoing = panel.locator("[data-media-outgoing]")
+                expect(outgoing).to_be_visible(timeout=12000)
+                page.wait_for_function(
+                    "document.querySelector('[data-media-outgoing]').naturalWidth > 0", timeout=8000,
+                )
+                prepared_uri = outgoing.get_attribute("src")
+                length = outgoing.evaluate("async image => (await (await fetch(image.src)).blob()).size")
+                self.assertLessEqual(length, 1502)
+                self.assertEqual(len(fixture), panel.locator("[data-media-file]").evaluate("el => el.files[0].size"))
+                panel.locator("[data-media-repeat]").select_option("2")
+                self.assertEqual(prepared_uri, outgoing.get_attribute("src"))
                 request_methods = []
                 page.on("request", lambda request: request_methods.append(request.method))
                 from tools.acoustic_media_pcm_fixture import install_media_fixture, pump_media_pcm

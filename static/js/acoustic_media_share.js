@@ -7,14 +7,14 @@
   const get = name => panel.querySelector('[data-media-' + name + ']');
   const file = get('file'), band = get('band'), repeat = get('repeat');
   const send = get('send'), receive = get('receive'), stop = get('stop');
-  const prepare = get('prepare');
+  const prepare = get('prepare'), budgetTarget = get('target'), outgoing = get('outgoing');
   const resume = get('resume'), discard = get('discard'), retained = get('retained');
   const budget = get('budget'), status = get('status'), progress = get('progress');
   const save = get('save'), image = get('preview'), audio = get('audio');
   const german = document.documentElement.lang !== 'en';
   const msg = (de, en) => german ? de : en;
   let active = null, objectUrl = null, previewFile = null, preparing = false, verified = null;
-  let partial = null, partialExpiry = null;
+  let partial = null, partialExpiry = null, previewUrl = null, previewDimensions = '';
   const contextType = window.AudioContext || window.webkitAudioContext;
 
   function update() {
@@ -28,13 +28,13 @@
     retained.textContent = partial ? msg(
       `${partial.parts.size} / ${partial.first.count} Blöcke im Speicher. Zum Fortsetzen dieselbe Datei erneut senden.`,
       `${partial.parts.size} / ${partial.first.count} blocks in memory. Resend the same file to resume.`) : '';
-    file.disabled = band.disabled = repeat.disabled = Boolean(active) || preparing;
+    file.disabled = band.disabled = repeat.disabled = budgetTarget.disabled = Boolean(active) || preparing;
     const source = file.files[0];
     prepare.disabled = Boolean(active) || preparing || !source || source.size > 24 * 1024 * 1024
       || !['image/jpeg', 'image/png', 'image/webp'].includes(source.type);
     const seconds = valid ? Math.ceil(codec.duration(size, Number(repeat.value))) : 0;
     budget.textContent = !chosen ? '' : valid
-      ? msg(`${size} Byte · ca. ${seconds} Sekunden Signal`, `${size} bytes · about ${seconds} seconds of sound`)
+      ? (previewFile ? previewDimensions + ' · ' : '') + msg(`${size} Byte · ca. ${seconds} Sekunden Signal`, `${size} bytes · about ${seconds} seconds of sound`)
       : msg('Datei zu groß oder leer. Wähle eine Vorschau bis 16 KiB.', 'File empty or too large. Choose a preview up to 16 KiB.');
   }
 
@@ -271,11 +271,11 @@
   });
 
   stop.addEventListener('click', () => { if (active) finish(active, msg('Gestoppt.', 'Stopped.'), true); });
-  async function reduceImage(source) {
+  async function reduceImage(source, limit) {
     const bitmap = await createImageBitmap(source);
     try {
       const canvas = document.createElement('canvas'), context = canvas.getContext('2d');
-      for (const edge of [480, 360, 240, 160, 112]) {
+      for (const edge of [480, 360, 240, 160, 112, 80, 56, 32]) {
         const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
         canvas.width = Math.max(1, Math.round(bitmap.width * scale));
         canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -283,12 +283,25 @@
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
         for (const quality of [.78, .56, .38]) {
-          const candidate = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
-          if (candidate?.size > 0 && candidate.size <= codec.LIMIT) return candidate;
+          for (const mime of ['image/webp', 'image/jpeg']) {
+            const candidate = await new Promise(resolve => canvas.toBlob(resolve, mime, quality));
+            if (!candidate || candidate.type !== mime || candidate.size < 1 || candidate.size > limit) continue;
+            const actual = codec.mediaType(new Uint8Array(await candidate.arrayBuffer()));
+            if (actual?.[0] === mime) return {file: candidate, dimensions: canvas.width + ' × ' + canvas.height};
+          }
         }
       }
       throw Error('size');
     } finally { bitmap.close(); }
+  }
+
+  function clearOutgoing() {
+    outgoing.hidden = true;
+    outgoing.removeAttribute('src');
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+    previewFile = null;
+    previewDimensions = '';
   }
 
   prepare.addEventListener('click', async () => {
@@ -297,19 +310,32 @@
     preparing = true;
     update();
     try {
-      previewFile = await reduceImage(source);
+      const selected = budgetTarget.value;
+      const limit = selected === 'quality' ? codec.LIMIT : codec.sizeForSeconds(Number(selected), Number(repeat.value));
+      const prepared = await reduceImage(source, limit);
+      clearOutgoing();
+      previewFile = prepared.file;
+      previewDimensions = prepared.dimensions;
+      previewUrl = URL.createObjectURL(previewFile);
+      outgoing.src = previewUrl;
+      outgoing.hidden = false;
       status.textContent = msg('Verkleinerte Kopie bereit. Das Original bleibt unverändert.',
         'Reduced copy ready. The original is unchanged.');
     } catch {
-      status.textContent = msg('Bild konnte nicht verkleinert werden.', 'Could not reduce this image.');
+      status.textContent = previewFile
+        ? msg('Keine neue Vorschau passt in das Zeitlimit. Die bisherige Kopie bleibt ausgewählt.',
+            'No new preview fits the time budget. The previous copy stays selected.')
+        : msg('Keine Vorschau passt in das gewählte Zeitlimit. Längeres Ziel wählen.',
+            'No preview fits the selected time budget. Choose a longer target.');
     } finally { preparing = false; update(); }
   });
-  file.addEventListener('change', () => { previewFile = null; update(); });
+  file.addEventListener('change', () => { clearOutgoing(); update(); });
   repeat.addEventListener('change', update);
   window.addEventListener('pagehide', () => {
     if (active) finish(active, '');
     forgetPartial();
     clearResult();
+    clearOutgoing();
   });
   update();
 })();
