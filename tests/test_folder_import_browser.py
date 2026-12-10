@@ -278,6 +278,49 @@ class FolderImportBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_mixed_empty_file_progress_waits_for_last_batch(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = self._launch_chromium(playwright)
+            context = browser.new_context(viewport={"width": 320, "height": 800})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                page.locator("#document-files").set_input_files([
+                    {"name": "data.txt", "mimeType": "text/plain", "buffer": b"x" * 512},
+                    {"name": "empty.txt", "mimeType": "text/plain", "buffer": b""},
+                ])
+                page.evaluate("""() => {
+                  document.getElementById('document-upload-form').dataset.maxUploadBytes = '7000';
+                  window.batchSizes = [];
+                  window.SimpleOfficeDocumentUpload.send = (_url, options, report) => {
+                    const files = options.body.getAll('files');
+                    window.batchSizes.push(files.map(file => file.size));
+                    report({phase: 'saving'});
+                    const result = () => new Response(JSON.stringify({ok: true, stored: files.length}),
+                      {status: 200, headers: {'Content-Type': 'application/json'}});
+                    if (window.batchSizes.length === 1) return Promise.resolve(result());
+                    return new Promise(resolve => { window.finishEmpty = () => resolve(result()); });
+                  };
+                }""")
+                page.locator("#document-upload-form button[type=submit]").click()
+                page.wait_for_function("typeof window.finishEmpty === 'function'")
+                self.assertEqual([[512], [0]], page.evaluate("window.batchSizes"))
+                total = page.locator("#document-import-total")
+                expect(total).to_have_attribute("max", "2")
+                expect(total).to_have_attribute("value", "1")
+                page.evaluate("finishEmpty()")
+                expect(page.locator("#document-selection")).to_contain_text(_FILE_COMPLETED_RE)
+                expect(total).to_have_attribute("value", "2")
+            finally:
+                context.close()
+                browser.close()
+
     def test_preview_metadata_is_stable_across_browser_upload_batches(self):
         from playwright.sync_api import expect, sync_playwright
 

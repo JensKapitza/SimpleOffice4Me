@@ -27,6 +27,17 @@ SYNTHETIC_INPUT = r"""(() => {
   // disallows the nested eval used by Playwright's wait_for_function.
   const mark = (event) => document.documentElement.setAttribute('data-mic-fixture-' + event, '');
   const clear = (event) => document.documentElement.removeAttribute('data-mic-fixture-' + event);
+  // Start the generated signal source on the preceding trusted level click,
+  // not in parallel with the production context on the microphone click.
+  // This graph is confined to the synthetic fixture and never uses speakers.
+  document.addEventListener('click', event => {
+    if (!event.isTrusted || !event.target.closest?.('[data-syll-level="clap"]') || state.producer) return;
+    state.producer = new AudioContext();
+    state.producerReady = state.producer.resume().then(() => mark('producer-ready'), error => {
+      mark('producer-failed');
+      throw error;
+    });
+  }, {capture: true});
   const rawPlay = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function (...args) {
     if (state.current) {
@@ -38,14 +49,12 @@ SYNTHETIC_INPUT = r"""(() => {
   navigator.mediaDevices.getUserMedia = async (constraints) => {
     state.requests.push(constraints);
     if (state.deny) throw new DOMException('test denial', 'NotAllowedError');
-    const previous = state.current;
-    if (previous) void previous.context.close().catch(() => {});
-    const context = new AudioContext();
+    await state.producerReady;
+    const context = state.producer;
     const destination = context.createMediaStreamDestination();
     const track = destination.stream.getAudioTracks()[0];
     state.current = {context, destination, track};
     state.streams.push(track);
-    await context.resume();
     if (state.deferred) await new Promise(resolve => {
       state.release = () => {
         const check = () => {
@@ -146,6 +155,7 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
           Math.random = () => .99;
         }""")
         page.locator('[data-syll-level="clap"]').click()
+        expect(page.locator("html[data-mic-fixture-producer-ready]")).to_be_attached()
         page.locator('[data-syll-mic] summary').click()
         self.assertEqual(page.evaluate("micFixture.requests.length"), 0)
         return context, page, outside
