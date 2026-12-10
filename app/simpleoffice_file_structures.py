@@ -7,6 +7,7 @@ import re
 import struct
 
 from .simpleoffice_file_pcm import variants as _pcm_variants
+from .simpleoffice_file_sqlite import MAGIC as _SQLITE_MAGIC, variants as _sqlite_variants
 
 _MODEL = struct.Struct(">4sBBHIIII")
 _SPACE = b" \t\r\n\v\f"
@@ -225,6 +226,8 @@ def identify(data: bytes) -> tuple[str | None, Grid | None]:
         at = _u32(data, 60)
         if data[at:at + 4] == b"PE\0\0":
             return "PE", None
+    if data.startswith(_SQLITE_MAGIC):
+        return "SQLite", None
     for signature, label in _KNOWN:
         if data.startswith(signature):
             return label, None
@@ -307,6 +310,8 @@ def _delimited_layout(data: bytes, kind: str) -> bytes | None:
 
 
 def variants(data: bytes, label: str | None, grid: Grid | None):
+    if label == "SQLite":
+        yield from _sqlite_variants(data)
     if label == "WAV" and grid is not None and grid.valid(len(data)):
         yield from _pcm_variants(data, _chunks(data, "little"))
     if grid is not None and grid.valid(len(data)):
