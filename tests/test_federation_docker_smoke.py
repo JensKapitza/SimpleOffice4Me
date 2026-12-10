@@ -110,6 +110,20 @@ class FederationDockerFixtureTests(unittest.TestCase):
                                    "network_blocks": 3, "network_bytes": SIZE})
         validate_download_counts(snapshot, job)
 
+    def test_engine_selection_uses_real_podman_and_never_switches_to_docker(self):
+        with patch("tools.smoke_federation_docker.subprocess.run", return_value=SimpleNamespace(
+            returncode=0,
+        )) as runner:
+            Deployment("image", None, None, None, engine="podman").command("info")
+            self.assertEqual(["podman", "info"], runner.call_args.args[0])
+        deployment = Deployment("image", None, None, None, engine="podman")
+        with patch.object(deployment, "command", return_value=SimpleNamespace(stdout="5.4.0 false\n")) as info:
+            with self.assertRaisesRegex(AssertionError, "Rootless Podman"):
+                deployment.prepare()
+            info.assert_called_once()
+        with self.assertRaisesRegex(AssertionError, "Unsupported container engine"):
+            Deployment("image", None, None, None, engine="not-podman")
+
     def test_missing_docker_is_failure_never_a_simulated_pass(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)

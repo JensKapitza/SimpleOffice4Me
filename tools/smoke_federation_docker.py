@@ -110,7 +110,9 @@ def _scratch_args(size_mib):
 
 
 class Deployment:
-    def __init__(self, image, deps, output, tls):
+    def __init__(self, image, deps, output, tls, *, engine="docker"):
+        require(engine in ("docker", "podman"), "Unsupported container engine")
+        self.engine = engine
         self.image, self.deps, self.output, self.tls = image, deps, output, tls
         self.prefix = "so-fed-deployment-" + secrets.token_hex(6)
         self.network = self.prefix
@@ -126,7 +128,7 @@ class Deployment:
 
     def command(self, *args, fixture=None, timeout=120, check=True):
         proposed = subprocess.run(
-            ["docker", *args], input=json.dumps(fixture) if fixture is not None else None,
+            [self.engine, *args], input=json.dumps(fixture) if fixture is not None else None,
             capture_output=True, text=True, timeout=timeout, check=False,
         )
         if check and proposed.returncode:
@@ -156,7 +158,7 @@ class Deployment:
                 return
             if "overlap" not in result.stderr.lower():
                 break
-        raise RuntimeError("Could not provision an isolated internal Docker bridge")
+        raise RuntimeError("Could not provision an isolated internal container bridge")
 
     def _owner_env(self):
         plain = {
@@ -189,10 +191,19 @@ class Deployment:
                 *self._deps(), *self._owner_env())
 
     def prepare(self):
-        docker = self.command("info", "--format", "{{.ServerVersion}}", timeout=20).stdout.strip()
+        if self.engine == "podman":
+            info = self.command("info", "--format", "{{.Version.Version}} {{.Host.Security.Rootless}}",
+                                timeout=20).stdout.strip().split()
+            require(len(info) == 2 and info[1] == "true", "Rootless Podman is required")
+            version = info[0]
+        else:
+            version = self.command("info", "--format", "{{.ServerVersion}}", timeout=20).stdout.strip()
         image = self.command("image", "inspect", "--format", "{{.Id}}", self.image, timeout=20).stdout.strip()
+        if self.engine == "podman" and re.fullmatch(r"[0-9a-f]{64}", image):
+            image = "sha256:" + image
         require(re.fullmatch(r"sha256:[0-9a-f]{64}", image) is not None, "Invalid image identifier")
-        self.note("engine", "ready", image_id=image, engine=docker if re.fullmatch(r"[a-zA-Z0-9._-]{1,50}", docker) else None)
+        self.note("engine", "ready", image_id=image, engine_kind=self.engine,
+                  engine=version if re.fullmatch(r"[a-zA-Z0-9._-]{1,50}", version) else None)
         self.provision_network()
         create_tls(self.tls, self.fixture["addresses"])
         self.fixture["ca"] = (self.tls / "ca.crt").read_text()
@@ -285,7 +296,8 @@ class Deployment:
             (self.output / f"{peer}.json").write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
 
     def cleanup(self):
-        tracked = [("rm", "-f", name) for name in self.transient | self.containers]
+        rm = ("rm", "-f", "--ignore") if self.engine == "podman" else ("rm", "-f")
+        tracked = [(*rm, name) for name in self.transient | self.containers]
         tracked += [("volume", "rm", volume) for volume in self.volumes]
         if self.has_network:
             tracked.append(("network", "rm", self.network))
@@ -355,6 +367,7 @@ def run(deployment):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=("docker", "podman"), default="docker")
     parser.add_argument("--image", required=True, help="Already built normal application image")
     parser.add_argument("--html-deps", type=Path, required=True, help="Disposable pure-Python bs4 dependency directory")
     parser.add_argument("--artifacts", type=Path, required=True, help="Directory for redacted evidence")
@@ -362,20 +375,21 @@ def main():
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,190}", options.image), "Invalid local image reference")
     output = options.artifacts.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    if sys.platform != "linux" or any(not shutil.which(name) for name in ("docker", "openssl")):
-        (output / "unavailable.txt").write_text("Real Linux Docker Engine and OpenSSL are required. No fallback run.\n")
+    if sys.platform != "linux" or any(not shutil.which(name) for name in (options.engine, "openssl")):
+        (output / "unavailable.txt").write_text(
+            f"Real Linux {options.engine} and OpenSSL are required. No fallback run.\n")
         return 1
     deps = options.html_deps.resolve()
     require((deps / "bs4/__init__.py").is_file() and (deps / "soupsieve/__init__.py").is_file(),
             "Isolated HTML test dependencies missing")
     require("," not in str(deps), "Fixture bind directory cannot contain a comma")
     with tempfile.TemporaryDirectory(prefix="so-deployment-tls-") as directory:
-        deployment = Deployment(options.image, deps, output, Path(directory))
+        deployment = Deployment(options.image, deps, output, Path(directory), engine=options.engine)
         try:
             run(deployment)
         except (OSError, RuntimeError, ValueError, AssertionError, KeyError, StopIteration, subprocess.SubprocessError) as exc:
             deployment.note("acceptance", "failed", error=type(exc).__name__)
-            print(f"Federation Docker acceptance failed ({type(exc).__name__}): {exc}", file=sys.stderr)
+            print(f"Federation {options.engine} acceptance failed ({type(exc).__name__}): {exc}", file=sys.stderr)
             return 1
         finally:
             try:
