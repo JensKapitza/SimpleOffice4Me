@@ -217,6 +217,10 @@ jobs:
           path: ${{ runner.temp }}/reader-isbn-previews/*.png
           if-no-files-found: error
           retention-days: 7
+      - name: Verify the mobile owned-book catalog download
+        env:
+          SIMPLEOFFICE_LIBRARY_CATALOG_BROWSER: '1'
+        run: python -m unittest -v tests.test_library_catalog_export_browser
       - name: Run Android contact acceptance harness regression tests
         run: |
           python -c "import playwright"
