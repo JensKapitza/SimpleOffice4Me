@@ -99,7 +99,15 @@ storage can split the tree while case-insensitive storage merges it,
 and source-folder IDs can disagree. The existing Unicode casefold identity
 is reused; the batch is rejected before storage rather than silently
 renaming source directories. Distinct parent paths and consistently spelled
-shared directories remain valid. Cross-batch reconciliation is still open.
+shared directories remain valid. The browser now checks the entire selected
+folder before preview or upload, including paths in separate HTTP batches:
+duplicate destinations, differently spelled case-equivalent directories
+and file/directory ancestor collisions block the selection before any upload.
+The user must correct the source paths and reselect; no automatic renaming
+or source modification occurs. The client uses JavaScript lowercase
+comparison, not the server's full Unicode casefold. Server validation
+remains authoritative per batch; server-side cross-batch reconciliation
+and full Unicode casefold parity remain open.
 
 The first successful storage operation is also checked against the exact
 requested destination and the catalog document ID, content SHA-256 and
