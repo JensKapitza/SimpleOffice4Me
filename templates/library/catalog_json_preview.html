@@ -1,0 +1,79 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block title %}{{ 'Review book JSON' if english else 'Bücher-JSON prüfen' }}{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <a href="{{ url_for('library.index') }}">{{ 'Back to library' if english else 'Zur Bibliothek' }}</a>
+  <h1 class="h3 mt-2">{{ 'Review book JSON' if english else 'Bücher-JSON prüfen' }}</h1>
+  <p>{{ 'Checking the file does not change your catalog. Only a separate confirmation adds new books. No shelves are assigned.' if english else 'Die Prüfung verändert den Bestand nicht. Erst eine separate Bestätigung legt neue Bücher an. Regale werden nicht zugeordnet.' }}</p>
+  <form method="post" enctype="multipart/form-data" class="mb-4">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <label for="book-json-upload" class="form-label">{{ 'Own book catalog export (.json, up to 8 MiB)' if english else 'Export eigener Bücher (.json, bis 8 MiB)' }}</label>
+    <input id="book-json-upload" name="file" type="file" accept=".json,application/json" class="form-control mb-2" required>
+    <label for="book-json-source" class="form-label">{{ 'Name for this source' if english else 'Name für diese Quelle' }}</label>
+    <input id="book-json-source" name="source" value="buecher-json" type="text" maxlength="64" required
+           aria-describedby="book-json-source-help" class="form-control mb-2">
+    <p id="book-json-source-help" class="form-text">{{ 'Use the same name when checking this source again. Use letters, numbers, dots, hyphens or underscores.' if english else 'Verwende bei erneuter Prüfung derselben Quelle denselben Namen. Erlaubt sind Buchstaben A–Z, Zahlen, Punkte, Binde- und Unterstriche.' }}</p>
+    <button class="btn btn-primary" type="submit">{{ 'Check file' if english else 'Datei prüfen' }}</button>
+  </form>
+  {% if result.error %}
+    {% set upload_errors = {
+      'invalid_file_size': ('Select one JSON file no larger than 8 MiB.' if english else 'Wähle genau eine JSON-Datei mit höchstens 8 MiB.'),
+      'invalid_source': ('Enter a source name with 1–64 letters, numbers, dots, hyphens or underscores; start with a letter or number.' if english else 'Gib der Quelle einen Namen mit 1–64 Zeichen aus A–Z, Zahlen, Punkten, Binde- oder Unterstrichen. Beginne mit einem Buchstaben oder einer Zahl.'),
+      'unsupported_catalog_format': ('Use the file downloaded via Own books (JSON), version 1.' if english else 'Verwende eine Datei aus „Eigene Bücher (JSON)“, Version 1.'),
+      'invalid_catalog_json': ('The file is not valid UTF-8 JSON. Download the export again.' if english else 'Die Datei ist kein gültiges UTF-8-JSON. Lade den Export erneut herunter.'),
+      'duplicate_json_key': ('The file contains repeated field names. Check the original export.' if english else 'Die Datei enthält doppelte Feldnamen. Prüfe den ursprünglichen Export.'),
+      'too_many_rows': ('The file exceeds the preview limit of 10,000 rows.' if english else 'Die Datei überschreitet die Vorschaugrenze von 10.000 Einträgen.'),
+      'preview_required': ('Check the exact same file again before importing.' if english else 'Prüfe dieselbe Datei erneut, bevor du den Import bestätigst.'),
+      'confirmation_required': ('Confirm explicitly to add the new copies.' if english else 'Bestätige die Übernahme der neuen Exemplare ausdrücklich.'),
+      'storage_retry': ('The catalog could not be read. Try again later.' if english else 'Der Bestand konnte nicht gelesen werden. Versuche es später erneut.')
+    } %}
+    <p class="alert alert-warning" role="alert">{{ upload_errors.get(result.error, 'The file could not be checked. Verify the book fields in the original export.' if english else 'Die Datei konnte nicht geprüft werden. Prüfe die Buchfelder im ursprünglichen Export.') }}</p>
+  {% elif result.imported %}
+    <section aria-labelledby="book-json-imported" class="alert alert-success">
+      <h2 id="book-json-imported" class="h5">{{ 'Import complete' if english else 'Import abgeschlossen' }}</h2>
+      <p>{{ 'Copies added:' if english else 'Exemplare übernommen:' }} {{ result.summary.get('created', 0) }}</p>
+      {% set skipped = result.summary.get('already_imported', 0) + result.summary.get('already_in_own_catalog', 0) %}
+      {% if skipped %}<p>{{ 'Already present:' if english else 'Bereits vorhanden:' }} {{ skipped }}</p>{% endif %}
+      <a href="{{ url_for('library.index') }}">{{ 'Back to library' if english else 'Zur Bibliothek' }}</a>
+    </section>
+  {% elif result.preview_only %}
+    {% set labels = {
+        'new': ('New copies' if english else 'Neue Exemplare'),
+        'duplicate_source_key': ('Repeated in file' if english else 'In der Datei doppelt'),
+        'conflicting_source_key': ('Conflicting records' if english else 'Widersprüchliche Einträge'),
+        'already_in_own_catalog': ('Already in your catalog' if english else 'Bereits im eigenen Bestand'),
+        'already_imported': ('Previously imported' if english else 'Bereits importiert'),
+        'changed_source_record': ('Changed record' if english else 'Geänderter Eintrag'),
+        'invalid': ('Invalid records' if english else 'Ungültige Einträge')
+    } %}
+    <section aria-labelledby="book-json-results">
+      <h2 id="book-json-results" class="h5">{{ 'Result' if english else 'Ergebnis' }}</h2>
+      {% if not result.summary %}<p>{{ 'The file contains no books.' if english else 'Die Datei enthält keine Bücher.' }}</p>{% endif %}
+      <ul>{% for state, count in result.summary.items() %}<li>{{ labels[state] }}: {{ count }}</li>{% endfor %}</ul>
+      {% if result.samples %}
+        <h3 class="h6">{{ 'Examples' if english else 'Beispiele' }}</h3>
+        <ul class="text-break">
+          {% for item in result.samples %}
+            <li>{{ labels[item.state] }}{% if item['values'].title %}: {{ item['values'].title }}{% endif %}
+              {% if item['values'].isbn %} (ISBN {{ item['values'].isbn }}){% endif %}
+              {% if item['values'].location %}<br>{{ 'Shelf label from file:' if english else 'Regalname aus der Datei:' }} {{ item['values'].location }}{% endif %}
+              {% if item.problem %}<small>({{ item.problem }})</small>{% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </section>
+    {% if result.confirmation %}
+      <form method="post" enctype="multipart/form-data" id="book-json-confirm-form" class="mt-4">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="source" value="{{ result.source }}">
+        <input type="hidden" name="confirmation" value="{{ result.confirmation }}">
+        <label for="book-json-confirm-file" class="form-label">{{ 'Select the same JSON file again for confirmation' if english else 'Zur Bestätigung dieselbe JSON-Datei erneut auswählen' }}</label>
+        <input id="book-json-confirm-file" type="file" name="file" accept=".json,application/json" class="form-control mb-2" required>
+        <button type="submit" class="btn btn-primary" name="approve" value="1">{{ 'Add new copies' if english else 'Neue Exemplare übernehmen' }} ({{ result.summary['new'] }})</button>
+      </form>
+    {% endif %}
+  {% endif %}
+</main>
+{% endblock %}
