@@ -223,6 +223,61 @@ class FolderImportBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_import_progress_distinguishes_transfer_from_confirmed_storage(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = self._launch_chromium(playwright)
+            context = browser.new_context(viewport={"width": 320, "height": 800})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                progress = page.locator("#document-import-progress")
+                total = page.locator("#document-import-total")
+                current = page.locator("#document-import-current")
+                active = progress.locator("[data-import-active]")
+                expect(progress).to_be_hidden()
+                page.locator("#document-files").set_input_files({
+                    "name": "progress.pdf", "mimeType": "application/pdf", "buffer": b"x" * 4096,
+                })
+                page.evaluate("""() => {
+                  window.SimpleOfficeDocumentUpload.send = (_url, options, report) => {
+                    window.progressReport = report;
+                    report({phase: 'uploading', loaded: 2048, total: 8192});
+                    return new Promise(resolve => {
+                      window.finishBatch = () => resolve(new Response(JSON.stringify({
+                        ok: true, stored: options.body.getAll('files').length,
+                      }), {status: 200, headers: {'Content-Type': 'application/json'}}));
+                    });
+                  };
+                }""")
+                page.locator("#document-upload-form button[type=submit]").click()
+                expect(progress).to_be_visible()
+                expect(active).to_be_visible()
+                expect(current).to_have_attribute("value", "2048")
+                expect(current).to_have_attribute("max", "8192")
+                expect(total).to_have_attribute("value", "0")
+                expect(total).to_have_attribute("max", "4096")
+                expect(page.locator("#pick-document-files")).to_be_disabled()
+                page.evaluate("progressReport({phase: 'saving'})")
+                self.assertIsNone(current.get_attribute("value"))
+                expect(total).to_have_attribute("value", "0")
+                page.evaluate("finishBatch()")
+                expect(page.locator("#document-selection")).to_contain_text(_FILE_COMPLETED_RE)
+                expect(active).to_be_hidden()
+                expect(total).to_have_attribute("value", "4096")
+                page.locator("#document-files").set_input_files({
+                    "name": "next.txt", "mimeType": "text/plain", "buffer": b"next",
+                })
+                expect(progress).to_be_hidden()
+            finally:
+                context.close()
+                browser.close()
+
     def test_preview_metadata_is_stable_across_browser_upload_batches(self):
         from playwright.sync_api import expect, sync_playwright
 
@@ -243,7 +298,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                 page.locator("#preview-state").fill("reviewed")
                 page.evaluate("""() => {
                   window.batchMetadata = [];
-                  window.fetch = async (_url, options) => {
+                  window.SimpleOfficeDocumentUpload.send = async (_url, options) => {
                     const data = options.body;
                     window.batchMetadata.push([
                       data.get('preview_tags'), data.get('preview_state'),
@@ -283,7 +338,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                 page.locator("#preview-state").fill("reviewed")
                 page.evaluate("""() => {
                   window.batchMetadata = [];
-                  window.fetch = async (_url, options) => {
+                  window.SimpleOfficeDocumentUpload.send = async (_url, options) => {
                     const data = options.body;
                     window.batchMetadata.push([
                       data.get('preview_tags'), data.get('preview_state'), data.get('import_id'),
@@ -337,9 +392,9 @@ class FolderImportBrowserTests(unittest.TestCase):
                 page.locator("#preview-state").fill("reviewed")
                 page.evaluate("""() => {
                   window.batchMetadata = [];
-                  const serverFetch = window.fetch.bind(window);
-                  window.fetch = async (url, options) => {
-                    if (!String(url).endsWith('/documents/upload')) return serverFetch(url, options);
+                  const serverFetch = window.SimpleOfficeDocumentUpload.send;
+                  window.SimpleOfficeDocumentUpload.send = async (url, options, report) => {
+                    if (!String(url).endsWith('/documents/upload')) return serverFetch(url, options, report);
                     const data = options.body;
                     window.batchMetadata.push([
                       data.get('preview_tags'), data.get('preview_state'), data.get('import_id'),
@@ -349,7 +404,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                         status: 503, headers: {'Content-Type': 'application/json'},
                       });
                     }
-                    return serverFetch(url, options);
+                    return serverFetch(url, options, report);
                   };
                 }""")
                 page.locator("#document-upload-form button[type=submit]").click()
@@ -365,13 +420,13 @@ class FolderImportBrowserTests(unittest.TestCase):
                 page.locator("#preview-tags").fill("changed")
                 page.locator("#preview-state").fill("new")
                 page.evaluate("""() => {
-                  const send = window.fetch.bind(window);
+                  const send = window.SimpleOfficeDocumentUpload.send;
                   window.importIdsAfterReload = [];
-                  window.fetch = (url, options) => {
+                  window.SimpleOfficeDocumentUpload.send = (url, options, report) => {
                     if (String(url).endsWith('/documents/upload')) {
                       window.importIdsAfterReload.push(options.body.get('import_id'));
                     }
-                    return send(url, options);
+                    return send(url, options, report);
                   };
                 }""")
                 page.locator("#document-upload-form button[type=submit]").click()
@@ -408,16 +463,16 @@ class FolderImportBrowserTests(unittest.TestCase):
                 page.locator("#preview-tags").fill("original")
                 page.evaluate("""() => {
                   window.importIds = [];
-                  const send = window.fetch.bind(window);
-                  window.fetch = async (url, options) => {
-                    if (!String(url).endsWith('/documents/upload')) return send(url, options);
+                  const send = window.SimpleOfficeDocumentUpload.send;
+                  window.SimpleOfficeDocumentUpload.send = async (url, options, report) => {
+                    if (!String(url).endsWith('/documents/upload')) return send(url, options, report);
                     window.importIds.push(options.body.get('import_id'));
                     if (window.importIds.length === 2) {
                       return new Response(JSON.stringify({
                         ok: false, stored: 0, retryable: false, error: 'terminal conflict',
                       }), {status: 409, headers: {'Content-Type': 'application/json'}});
                     }
-                    return send(url, options);
+                    return send(url, options, report);
                   };
                 }""")
                 submit = page.locator("#document-upload-form button[type=submit]")
@@ -590,7 +645,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                 if not page.locator("#document-folder").evaluate("input => 'webkitdirectory' in input"):
                     self.skipTest("Chromium on this host does not expose webkitdirectory")
                 page.evaluate("""() => {
-                  window.fetch = async () => new Response(JSON.stringify({
+                  window.SimpleOfficeDocumentUpload.send = async () => new Response(JSON.stringify({
                     ok: false,
                     stored: 0,
                     expected: 1,
@@ -627,7 +682,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                     page.evaluate("""() => {
                       delete window.capturedSourceIds;
                       delete window.capturedFormKeys;
-                      window.fetch = async (_url, options) => {
+                      window.SimpleOfficeDocumentUpload.send = async (_url, options) => {
                         window.capturedSourceIds = JSON.parse(options.body.get('source_ids'));
                         window.capturedFormKeys = Array.from(options.body.keys());
                         return new Response(JSON.stringify({
@@ -730,7 +785,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                 page.evaluate("""() => {
                   window.uploadBatches = [];
                   window.cancelAfterFirstBatch = true;
-                  window.fetch = async (_url, options) => {
+                  window.SimpleOfficeDocumentUpload.send = async (_url, options) => {
                     const form = options.body;
                     const files = form.getAll('files');
                     const pathManifest = form.get('relative_paths') || '';
@@ -763,7 +818,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                 page.reload()
                 page.evaluate("""() => {
                   window.uploadBatches = [];
-                  window.fetch = async (_url, options) => {
+                  window.SimpleOfficeDocumentUpload.send = async (_url, options) => {
                     const form = options.body;
                     const files = form.getAll('files');
                     const pathManifest = form.get('relative_paths') || '';
