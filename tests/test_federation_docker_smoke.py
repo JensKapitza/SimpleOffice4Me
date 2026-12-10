@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from tools.federation_docker_peer import FIXTURE_ENV, PEERS, QUEUE_HTTP_TIMEOUT, SIZE, _guard_local_fixture, payload, run_queue
 from tools.smoke_federation_docker import (
-    Deployment, _events, _failure, create_tls, main, validate_download_counts,
+    Deployment, _engine_failure, _events, _failure, create_tls, main, validate_download_counts,
 )
 
 
@@ -81,6 +81,7 @@ class FederationDockerFixtureTests(unittest.TestCase):
             for args, limit in ((peer, 256), (client, 32)):
                 with self.subTest(limit=limit):
                     self.assertEqual("10001:10001", args[args.index("--user") + 1])
+                    self.assertIn("no-new-privileges=true", args)
                     mount = args[args.index("--tmpfs") + 1]
                     path, options = mount.split(":", 1)
                     self.assertEqual("/run/simpleoffice-federation-scratch", path)
@@ -97,6 +98,16 @@ class FederationDockerFixtureTests(unittest.TestCase):
                                                   "TimeoutError: private diagnostic\n")
         self.assertEqual(_failure(result), {"exit": 1, "class": "TimeoutError",
                                            "peer": "deployment-a", "last_progress": "queued"})
+
+    def test_engine_errors_show_a_fixed_operation_and_reason_without_raw_stderr(self):
+        failed = SimpleNamespace(returncode=125, stderr="Error: catatonit missing at /tmp/never-export-me")
+        self.assertEqual(_engine_failure(("run", "--private-synthetic", "never-export-me"), failed), {
+            "exit": 125, "class": "command", "operation": "run", "reason": "init-helper",
+        })
+        failed.stderr = "Error: unknown runner problem private=https://localhost/?token=never-export-me"
+        self.assertEqual(_engine_failure(("start", "never-export-me"), failed), {
+            "exit": 125, "class": "command", "operation": "start",
+        })
 
     def test_scope_requires_actual_multiblock_diagnostic_evidence(self):
         job = {"job": "fixture-only"}

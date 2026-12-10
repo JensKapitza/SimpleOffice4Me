@@ -104,6 +104,27 @@ def _failure(result):
     return out
 
 
+def _engine_failure(args, result):
+    # Engine stderr can contain host paths, labels or environment values.
+    # Emit only predeclared classifications and a fixed operation name.
+    detail = _failure(result)
+    if args and args[0] in {"info", "image", "network", "volume", "run", "create", "start", "restart"}:
+        detail["operation"] = args[0]
+    patterns = (
+        ("security-option", r"security[-_ ]opt|invalid.*no-new-privileges"),
+        ("init-helper", r"catatonit|container-init|init binary"),
+        ("scratch-mount", r"tmpfs|mount option"),
+        ("user-mapping", r"new(?:uid|gid)map|sub(?:uid|gid)|not enough ids"),
+        ("private-network", r"netavark|aardvark|network namespace"),
+        ("runtime-permission", r"permission denied|operation not permitted"),
+    )
+    for reason, pattern in patterns:
+        if re.search(pattern, result.stderr, re.IGNORECASE):
+            detail["reason"] = reason
+            break
+    return detail
+
+
 def _scratch_args(size_mib):
     mount = f"{SCRATCH}:rw,nosuid,nodev,noexec,size={size_mib}m,mode=0700,uid={APP_UID},gid={APP_GID}"
     return ("--tmpfs", mount, "-e", f"TMPDIR={SCRATCH}")
@@ -132,7 +153,7 @@ class Deployment:
             capture_output=True, text=True, timeout=timeout, check=False,
         )
         if check and proposed.returncode:
-            raise RuntimeError(json.dumps(_failure(proposed)))
+            raise RuntimeError(json.dumps(_engine_failure(args, proposed)))
         return proposed
 
     def note(self, phase, status, **fields):
@@ -186,7 +207,7 @@ class Deployment:
 
     def _app_args(self, peer):
         return ("--user", APP_USER, "--init", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges:true", *_scratch_args(PEER_SCRATCH_MIB),
+                "--security-opt", "no-new-privileges=true", *_scratch_args(PEER_SCRATCH_MIB),
                 "--mount", f"type=volume,src={self.name(peer)},dst={STATE}",
                 *self._deps(), *self._owner_env())
 
@@ -205,12 +226,14 @@ class Deployment:
         self.note("engine", "ready", image_id=image, engine_kind=self.engine,
                   engine=version if re.fullmatch(r"[a-zA-Z0-9._-]{1,50}", version) else None)
         self.provision_network()
+        self.note("private-network", "ready")
         create_tls(self.tls, self.fixture["addresses"])
         self.fixture["ca"] = (self.tls / "ca.crt").read_text()
         for peer in PEERS:
             name = self.name(peer)
             self.command("volume", "create", name)
             self.volumes.add(name)
+            self.note("peer-volume", "ready", peer=peer)
             scoped = {**self.fixture, "tls": {
                 "lan-proxy.crt": (self.tls / f"{peer}.crt").read_text(),
                 "lan-proxy.key": (self.tls / f"{peer}.key").read_text(),
@@ -244,7 +267,7 @@ class Deployment:
             transient = self.prefix + "-" + phase
             self.transient.add(transient)
             args = ("run", "--rm", "-i", "--name", transient, "--pull=never", "--network", self.network, "--read-only",
-                    "--user", APP_USER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                    "--user", APP_USER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
                     *_scratch_args(CLIENT_SCRATCH_MIB), *self._deps(),
                     *_docker_env({"PYTHONPATH": "/run/test-python", **self._private_env()}),
                     "--entrypoint", PYTHON, self.image, "-m", "tools.federation_docker_peer", phase)
