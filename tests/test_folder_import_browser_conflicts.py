@@ -43,6 +43,13 @@ class FolderImportBrowserConflictTests(unittest.TestCase):
                     self.skipTest("Chromium on this host does not expose webkitdirectory")
                 page.evaluate("""() => {
                   window.uploadBatches = [];
+                  window.previewRequests = 0;
+                  const originalFetch = window.fetch.bind(window);
+                  const previewUrl = document.getElementById('document-upload-form').dataset.previewUrl;
+                  window.fetch = (url, options) => {
+                    if (url === previewUrl) window.previewRequests++;
+                    return originalFetch(url, options);
+                  };
                   window.cancelAfterFirstBatch = true;
                   window.SimpleOfficeDocumentUpload.send = async (_url, options) => {
                     const form = options.body;
@@ -84,6 +91,16 @@ class FolderImportBrowserConflictTests(unittest.TestCase):
                     "form => form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))"
                 )
                 self.assertEqual([], page.evaluate("window.uploadBatches"))
+                preview_button = page.locator("#preview-folder-import")
+                preview_button.click()
+                expect(selection).to_contain_text(re.compile(r"paths conflict|Ordnerpfade stehen im Konflikt"))
+                expect(page.locator("#folder-import-preview")).to_be_hidden()
+                self.assertEqual(0, page.evaluate("window.previewRequests"))
+                # A non-conflicting selection must still reach the real preview endpoint.
+                self._select_folder_files(page, ["root/Reports/a.txt", "root/Reports/b.txt"])
+                preview_button.click()
+                expect(page.locator("#folder-import-preview tbody")).to_contain_text("root/Reports/b.txt")
+                self.assertEqual(1, page.evaluate("window.previewRequests"))
                 self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(1001)])
                 self.assertTrue(submit.is_enabled())
                 page.locator("#document-upload-form button[type=submit]").click()
