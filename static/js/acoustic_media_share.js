@@ -142,7 +142,11 @@
         nextAt += seconds;
       }
     }
-    op.clock = setInterval(schedule, 150);
+    // Later timer callbacks run outside the send handler's try/catch.
+    op.clock = setInterval(() => {
+      try { schedule(); }
+      catch (error) { failure(op, error); }
+    }, 150);
     op.deadline = setTimeout(() => failure(op), Math.ceil(total * seconds * 1000) + 6000);
     schedule();
   }

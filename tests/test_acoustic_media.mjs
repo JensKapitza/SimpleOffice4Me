@@ -109,3 +109,73 @@ test('photo duration presets respect packet boundaries and repetition', () => {
   assert.equal(codec.sizeForSeconds(0), 0);
   assert.equal(codec.sizeForSeconds(99999), codec.LIMIT);
 });
+
+// Inject a late Web Audio failure after two packets have already been scheduled.
+for (const fault of ['create', 'start']) {
+  test(`cleans up after a later audio scheduling ${fault} failure`, async () => {
+    const source = readFileSync(new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+    const controls = new Map(), intervals = new Map(), timeouts = new Map();
+    let context, id = 0, calls = 0;
+    const sources = [];
+    function control(name) {
+      if (!controls.has(name)) controls.set(name, {
+        addEventListener(event, callback) { this[event] = callback; },
+        removeAttribute() {},
+      });
+      return controls.get(name);
+    }
+    control('file').files = [{size: 3, type: 'image/png', arrayBuffer: async () => new ArrayBuffer(3)}];
+    control('band').value = 'audible';
+    control('repeat').value = '1';
+    const panel = {querySelector: selector => control(selector.slice(12, -1))};
+    const document = {
+      querySelector: selector => selector === '[data-acoustic-media]' ? panel : null,
+      documentElement: {lang: 'en'},
+    };
+    class AudioContext {
+      constructor() { context = this; this.currentTime = 0; this.sampleRate = 48000; this.state = 'running'; }
+      async resume() {}
+      async close() { this.state = 'closed'; }
+      createBuffer() { return {getChannelData: () => new Float32Array(1)}; }
+      createBufferSource() {
+        const index = ++calls;
+        if (index === 3 && fault === 'create') throw Error('audio device lost');
+        const source = {
+          connect() {},
+          start() { if (index === 3 && fault === 'start') throw Error('audio device lost'); },
+          stop() { this.stopped = true; },
+          disconnect() { this.disconnected = true; },
+        };
+        sources.push(source);
+        return source;
+      }
+    }
+    const window = {
+      AudioContext, crypto: {subtle: {}}, addEventListener() {},
+      AcousticMediaCodec: {
+        LIMIT: 16384, duration: () => 4,
+        profile: () => ({packetSamples: 48000, rate: 48000}),
+        frames: async () => [1, 2, 3, 4], wave: () => new Float32Array(1),
+      },
+    };
+    function register(timers, callback) { timers.set(++id, callback); return id; }
+    new Function('document', 'window', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', source)(
+      document, window, callback => register(intervals, callback), key => intervals.delete(key),
+      callback => register(timeouts, callback), key => timeouts.delete(key),
+    );
+    await control('send').click();
+    assert.equal(sources.length, 2);
+    assert.equal(intervals.size, 1);
+    assert.equal(timeouts.size, 1);
+    context.currentTime = 1;
+    assert.doesNotThrow(() => [...intervals.values()][0]());
+    assert.equal(calls, 3);
+    assert.match(control('status').textContent, /Transfer failed/);
+    assert.equal(context.state, 'closed');
+    assert.equal(intervals.size, 0);
+    assert.equal(timeouts.size, 0);
+    assert.ok(sources.every(item => item.stopped && item.disconnected));
+    assert.equal(control('send').disabled, false);
+    assert.equal(control('stop').disabled, true);
+  });
+}
