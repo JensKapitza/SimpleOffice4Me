@@ -66,16 +66,16 @@ def simpleoffice_file_decoder():
         abort(500)
     digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
     html = (
-        '<!doctype html><html lang="de"><meta charset="utf-8">'
+        '<!doctype html><html lang="de"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \x27none\x27; script-src \x27sha256-'
         + digest + '\x27; base-uri \x27none\x27; form-action \x27none\x27">'
-        '<title>SimpleOffice PhasePack offline öffnen</title><h1>SimpleOffice PhasePack offline öffnen</h1>'
+        '<title>SimpleOffice PhasePack offline öffnen</title></head><body><main><h1>SimpleOffice PhasePack offline öffnen</h1>'
         '<p>Archiv auswählen. Es wird auf diesem Gerät geprüft und entpackt, ohne Upload.</p>'
         '<label for="sof-archive">SimpleOffice-Datei</label> '
         '<input type="file" id="sof-archive" accept=".simpleoffice-phasepack,application/vnd.simpleoffice.phasepack">'
         '<p role="status" id="sof-status"></p><a id="sof-result" hidden download>Original speichern</a>'
-        '<script>' + script + '</script></html>'
+        '</main><script>' + script + '</script></body></html>'
     )
     return _private(send_file(io.BytesIO(html.encode("utf-8")), mimetype="text/html; charset=utf-8",
                               as_attachment=True, download_name="simpleoffice-phasepack-offline.html"))
