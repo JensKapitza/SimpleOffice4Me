@@ -34,7 +34,62 @@
           </select>
         </div>
       </div>
-      <p class="small">{{ 'Up to 16 KiB, without upload or network transfer. Near-ultrasound can be audible or filtered out; use moderate volume. Nearby devices can receive the file. The checksum verifies contents, not sender identity.' if en else 'Bis 16 KiB, ohne Upload oder Netzwerkübertragung. Nahultraschall kann hörbar sein oder vom Gerät gefiltert werden. Nur mit mäßiger Lautstärke verwenden. Geräte in Reichweite können mithören. Die Prüfsumme bestätigt den Inhalt, nicht den Absender.' }}</p>
+      <div class="row g-3 mb-3">
+        <div class="col-sm-6">
+          <label class="form-label" for="acoustic-media-profile">{{ 'Profile' if en else 'Profil' }}</label>
+          <select class="form-select" id="acoustic-media-profile" data-media-profile>
+            <option value="reliable">{{ 'Reliable (up to 16 KiB)' if en else 'Zuverlässig (bis 16 KiB)' }}</option>
+            <option value="fast">{{ 'Fast (up to 100 MB, 1 m, quiet)' if en else 'Schnell (bis 100 MB, 1 m, ruhig)' }}</option>
+          </select>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="acoustic-media-mode">{{ 'Fast mode' if en else 'Schnell-Modus' }}</label>
+          <select class="form-select" id="acoustic-media-mode" data-media-mode>
+            <option value="qpsk">{{ 'QPSK (robust)' if en else 'QPSK (robust)' }}</option>
+            <option value="qam16">{{ 'QAM-16 (faster, needs quiet)' if en else 'QAM-16 (schneller, braucht Ruhe)' }}</option>
+          </select>
+        </div>
+      </div>
+      <fieldset class="mb-3" data-media-env-fieldset>
+        <legend class="form-label">{{ 'Fast profile: room checklist (all required)' if en else 'Schnell-Profil: Umgebungs-Checkliste (alle nötig)' }}</legend>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="acoustic-media-env-distance" data-media-env>
+          <label class="form-check-label" for="acoustic-media-env-distance">{{ 'About 1 m between the devices' if en else 'Ca. 1 m Abstand zwischen den Geräten' }}</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="acoustic-media-env-quiet" data-media-env>
+          <label class="form-check-label" for="acoustic-media-env-quiet">{{ 'Quiet room, no talking or music' if en else 'Ruhiger Raum, kein Sprechen oder Musik' }}</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="acoustic-media-env-still" data-media-env>
+          <label class="form-check-label" for="acoustic-media-env-still">{{ 'Both devices lying still' if en else 'Beide Geräte liegen ruhig' }}</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="acoustic-media-env-volume" data-media-env>
+          <label class="form-check-label" for="acoustic-media-env-volume">{{ 'Full volume on the sender' if en else 'Volle Lautstärke am Sender' }}</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="acoustic-media-env-band" data-media-env>
+          <label class="form-check-label" for="acoustic-media-env-band">{{ 'Fast profile and same mode on both devices' if en else 'Schnell-Profil und derselbe Modus auf beiden Geräten' }}</label>
+        </div>
+      </fieldset>
+      <div class="row g-3 mb-3">
+        <div class="col-sm-6">
+          <label class="form-label" for="acoustic-media-resume-block">{{ 'Resume from block' if en else 'Ab Block fortsetzen' }}</label>
+          <input class="form-control" id="acoustic-media-resume-block" type="number" min="0" step="1" value="0" data-media-resume-block>
+          <div class="form-text">{{ '0 = from the start. After an interruption, enter the missing block shown by the receiver.' if en else '0 = von vorne. Nach einer Unterbrechung den fehlenden Block eingeben, den der Empfänger anzeigt.' }}</div>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label">{{ 'Signal check' if en else 'Signalprüfung' }}</label>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-outline-secondary" data-media-probe-send>{{ 'Send probe signal' if en else 'Prüfsignal senden' }}</button>
+            <button type="button" class="btn btn-outline-secondary" data-media-probe>{{ 'Check signal' if en else 'Signal prüfen' }}</button>
+          </div>
+          <div class="form-text">{{ 'Sender plays the probe, receiver listens and recommends a mode.' if en else 'Sender spielt das Prüfsignal, Empfänger hört zu und empfiehlt einen Modus.' }}</div>
+        </div>
+      </div>
+      <p class="small" data-media-hint-slow>{{ 'Up to 16 KiB, without upload or network transfer. Near-ultrasound can be audible or filtered out; use moderate volume. Nearby devices can receive the file. The checksum verifies contents, not sender identity.' if en else 'Bis 16 KiB, ohne Upload oder Netzwerkübertragung. Nahultraschall kann hörbar sein oder vom Gerät gefiltert werden. Nur mit mäßiger Lautstärke verwenden. Geräte in Reichweite können mithören. Die Prüfsumme bestätigt den Inhalt, nicht den Absender.' }}</p>
+      <p class="small" data-media-hint-fast hidden>{{ 'Fast profile: clearly audible broadband sound, up to 100 MB. About 4 hours (QAM-16) or 8 hours (QPSK) for 100 MB in a quiet room at 1 m — the time shown is measured, never seconds. Only in a private room: nearby devices can listen. The checksum verifies contents, not sender identity. Multipath beyond a few centimetres loses blocks, which are reported and can be resumed.' if en else 'Schnell-Profil: deutlich hörbares Breitbandgeräusch, bis 100 MB. Ca. 4 Stunden (QAM-16) oder 8 Stunden (QPSK) für 100 MB im ruhigen Raum bei 1 m — die angezeigte Zeit ist gemessen, niemals Sekunden. Nur in einem privaten Raum: Geräte in Reichweite können mithören. Die Prüfsumme bestätigt den Inhalt, nicht den Absender. Mehrwegeausbreitung über wenige Zentimeter hinaus verliert Blöcke, die gemeldet werden und fortgesetzt werden können.' }}</p>
       <div class="d-flex flex-wrap gap-2">
         <button type="button" class="btn btn-primary" data-media-send disabled>{{ 'Send file' if en else 'Datei senden' }}</button>
         <button type="button" class="btn btn-outline-primary" data-media-receive>{{ 'Receive file' if en else 'Datei empfangen' }}</button>
