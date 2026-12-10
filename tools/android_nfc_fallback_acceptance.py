@@ -167,6 +167,7 @@ def main():
     cli.add_argument("--photo-capture", action="store_true", help="Also verify native camera and gallery launches")
     cli.add_argument("--device-source-dialogs", action="store_true")
     cli.add_argument("--folder-picker", action="store_true")
+    cli.add_argument("--acoustic-media", action="store_true")
     cli.add_argument("--contact-preview", action="store_true")
     cli.add_argument("--calendar-roundtrip-day", type=date.fromisoformat)
     args = cli.parse_args()
@@ -254,6 +255,12 @@ def main():
         print("simpleoffice_calendar_later_android_edit=pass", flush=True)
         verify_revoked_calendar(serial, args.calendar_roundtrip_day, office_id, apk_webview, calendar_device)
         print("simpleoffice_calendar_permission_revocation=pass", flush=True)
+
+    if args.acoustic_media:
+        from tools.android_acoustic_media_acceptance import verify_media
+
+        with apk_webview(serial) as page:
+            verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
 
 
 if __name__ == "__main__":

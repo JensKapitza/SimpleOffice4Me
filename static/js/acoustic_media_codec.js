@@ -172,9 +172,10 @@
 
   class Assembly {
     constructor() { this.parts = new Map(); this.first = null; }
+    matches(frame) { return !this.first || (same(frame.key, this.first.key) && frame.count === this.first.count); }
     add(frame) {
+      if (!this.matches(frame) || this.parts.has(frame.index)) return false;
       if (!this.first) this.first = frame;
-      if (!same(frame.key, this.first.key) || frame.count !== this.first.count || this.parts.has(frame.index)) return false;
       this.parts.set(frame.index, frame.payload);
       return true;
     }

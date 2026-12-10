@@ -65,3 +65,14 @@ test('media panel sends no uploads or network requests and APK save remains expl
   assert.match(source, /save.addEventListener\('click'/);
   assert.match(source, /getUserMedia\(/);
 });
+
+test('retains the first transfer when receiving resumes with duplicates and unrelated blocks', async () => {
+  const bytes = image(355), frames = await codec.frames(bytes);
+  const unrelated = await codec.frames(image(450));
+  const p = codec.profile(48000, 'audible'), saved = new codec.Assembly();
+  simulate(p, frames.slice(0, 3), saved);
+  assert.equal(saved.parts.size, 3);
+  assert.equal(saved.matches({key: unrelated[2].slice(3, 11), count: unrelated.length}), false);
+  simulate(p, [unrelated[2], frames[1], ...frames.slice(3)], saved);
+  assert.deepEqual((await saved.finish()).bytes, bytes);
+});

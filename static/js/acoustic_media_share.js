@@ -8,11 +8,13 @@
   const file = get('file'), band = get('band'), repeat = get('repeat');
   const send = get('send'), receive = get('receive'), stop = get('stop');
   const prepare = get('prepare');
+  const resume = get('resume'), discard = get('discard'), retained = get('retained');
   const budget = get('budget'), status = get('status'), progress = get('progress');
   const save = get('save'), image = get('preview'), audio = get('audio');
   const german = document.documentElement.lang !== 'en';
   const msg = (de, en) => german ? de : en;
   let active = null, objectUrl = null, previewFile = null, preparing = false, verified = null;
+  let partial = null, partialExpiry = null;
   const contextType = window.AudioContext || window.webkitAudioContext;
 
   function update() {
@@ -21,6 +23,11 @@
     send.disabled = Boolean(active) || preparing || !valid;
     receive.disabled = Boolean(active) || preparing;
     stop.disabled = !active;
+    resume.hidden = discard.hidden = retained.hidden = !partial || Boolean(active);
+    resume.disabled = discard.disabled = preparing || Boolean(active);
+    retained.textContent = partial ? msg(
+      `${partial.parts.size} / ${partial.first.count} Blöcke im Speicher. Zum Fortsetzen dieselbe Datei erneut senden.`,
+      `${partial.parts.size} / ${partial.first.count} blocks in memory. Resend the same file to resume.`) : '';
     file.disabled = band.disabled = repeat.disabled = Boolean(active) || preparing;
     const source = file.files[0];
     prepare.disabled = Boolean(active) || preparing || !source || source.size > 24 * 1024 * 1024
@@ -40,7 +47,19 @@
     verified = null;
   }
 
-  function finish(op, result) {
+  function forgetPartial() {
+    clearTimeout(partialExpiry);
+    partial = null;
+  }
+
+  function storePartial(assembly) {
+    if (!assembly?.first || !assembly.parts.size || assembly.parts.size >= assembly.first.count) return;
+    forgetPartial();
+    partial = assembly;
+    partialExpiry = setTimeout(() => { forgetPartial(); update(); }, 15 * 60 * 1000);
+  }
+
+  function finish(op, result, keepPartial = false) {
     if (active !== op) return;
     active = null;
     clearTimeout(op.deadline); clearInterval(op.clock);
@@ -55,6 +74,7 @@
     op.stream?.getTracks().forEach(track => track.stop());
     if (op.ctx && op.ctx.state !== 'closed') op.ctx.close().catch(() => {});
     status.textContent = result;
+    if (keepPartial) storePartial(op.assembly);
     update();
   }
 
@@ -156,14 +176,21 @@
   }
 
   function listen(op, profile) {
-    const decoder = new codec.Decoder(profile), assembly = new codec.Assembly();
+    const decoder = new codec.Decoder(profile), assembly = op.assembly;
+    if (assembly.first) {
+      progress.hidden = false;
+      progress.max = assembly.first.count;
+      progress.value = assembly.parts.size;
+    }
     function onPacket(frame) {
-      if (active !== op || op.finishing || !assembly.add(frame)) return;
-      if (assembly.parts.size === 1) {
+      if (active !== op || op.finishing || !assembly.matches(frame)) return;
+      assembly.add(frame);
+      if (!op.synced) {
+        op.synced = true;
         clearTimeout(op.deadline);
         const maxSeconds = frame.count * 2 * profile.packetSamples / profile.rate + 15;
         op.deadline = setTimeout(() => finish(op,
-          msg('Datei unvollständig. Bitte erneut senden.', 'File incomplete. Please send again.')), maxSeconds * 1000);
+          msg('Datei unvollständig. Du kannst denselben Empfang fortsetzen.', 'File incomplete. You can resume the same transfer.'), true), maxSeconds * 1000);
         progress.hidden = false;
         progress.max = frame.count;
         status.textContent = msg('Dateiblöcke werden empfangen …', 'Receiving file blocks …');
@@ -191,20 +218,24 @@
     op.processor.connect(op.silent);
     op.silent.connect(op.ctx.destination);
     op.deadline = setTimeout(() => finish(op,
-      msg('Kein Signal erkannt. Auf beiden Geräten dasselbe Band wählen.',
-        'No signal detected. Choose the same band on both devices.')), 45_000);
+      msg('Kein passendes Signal erkannt. Dasselbe Band und dieselbe Datei wählen.',
+        'No matching signal. Choose the same band and the same file.'), true), 45_000);
     status.textContent = msg('Mikrofon bereit. Jetzt am anderen Gerät senden.', 'Microphone ready. Send from the other device now.');
   }
 
-  receive.addEventListener('click', async () => {
+  async function startReceiving(continueTransfer) {
     if (active || preparing || !supported()) return;
     if (!navigator.mediaDevices?.getUserMedia) {
       status.textContent = msg('Mikrofon nicht verfügbar.', 'Microphone unavailable.');
       return;
     }
     const selectedBand = band.value;
+    if (continueTransfer && !partial) return;
+    const assembly = continueTransfer ? partial : new codec.Assembly();
+    forgetPartial();
     clearResult();
     const op = begin();
+    op.assembly = assembly;
     status.textContent = msg('Mikrofonzugriff wird angefordert …', 'Requesting microphone access …');
     try {
       op.ctx = new contextType();
@@ -216,7 +247,16 @@
       if (active !== op) { op.stream.getTracks().forEach(track => track.stop()); return; }
       await resumed;
       if (active === op) listen(op, codec.profile(op.ctx.sampleRate, selectedBand));
-    } catch (error) { failure(op, error); }
+    } catch (error) {
+      if (active === op) { storePartial(op.assembly); failure(op, error); }
+    }
+  }
+  receive.addEventListener('click', () => startReceiving(false));
+  resume.addEventListener('click', () => startReceiving(true));
+  discard.addEventListener('click', () => {
+    forgetPartial();
+    status.textContent = msg('Teilblöcke verworfen.', 'Partial blocks discarded.');
+    update();
   });
 
   save.addEventListener('click', event => {
@@ -230,7 +270,7 @@
     }
   });
 
-  stop.addEventListener('click', () => { if (active) finish(active, msg('Gestoppt.', 'Stopped.')); });
+  stop.addEventListener('click', () => { if (active) finish(active, msg('Gestoppt.', 'Stopped.'), true); });
   async function reduceImage(source) {
     const bitmap = await createImageBitmap(source);
     try {
@@ -268,6 +308,7 @@
   repeat.addEventListener('change', update);
   window.addEventListener('pagehide', () => {
     if (active) finish(active, '');
+    forgetPartial();
     clearResult();
   });
   update();
