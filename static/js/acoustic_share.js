@@ -115,6 +115,7 @@
       if (!text.trim()) { setStatus(words.empty); input.focus(); return; }
       const AudioContextClass = contextConstructor();
       if (!AudioContextClass || !window.AcousticCodec) { setStatus(words.unavailable); return; }
+      document.querySelector?.('[data-media-stop]')?.click();
       const operation = { kind: 'send', closed: false, context: null, source: null, timer: null };
       active = operation;
       setBusy(true);
@@ -156,6 +157,7 @@
       if (active) return;
       const AudioContextClass = contextConstructor();
       if (!AudioContextClass || !window.AcousticCodec || !navigator.mediaDevices?.getUserMedia) { setStatus(words.unavailable); return; }
+      document.querySelector?.('[data-media-stop]')?.click();
       const operation = { kind: 'receive', closed: false, context: null, stream: null, inputNode: null, processor: null, timer: null };
       active = operation;
       setBusy(true);
