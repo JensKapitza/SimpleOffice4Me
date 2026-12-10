@@ -5,20 +5,22 @@ import importlib.util
 import re
 import unittest
 
+from tests import test_folder_import_browser as browser_base
 from tests.test_folder_import_browser import (
     _FILE_COMPLETED_RE,
     _FOLDER_COMPLETED_RE,
     _PAUSED_STATUS_RE,
-    FolderImportBrowserTests,
 )
 
 
 @unittest.skipUnless(importlib.util.find_spec("playwright"), "install the web-export extra")
 class FolderImportBrowserConflictTests(unittest.TestCase):
-    setUp = FolderImportBrowserTests.setUp
-    tearDown = FolderImportBrowserTests.tearDown
-    _select_folder_files = FolderImportBrowserTests._select_folder_files
-    _launch_chromium = FolderImportBrowserTests._launch_chromium
+    # Reuse the shared browser fixture without inheriting (which would
+    # run the whole base suite a second time under this module).
+    setUp = browser_base.FolderImportBrowserTests.setUp
+    tearDown = browser_base.FolderImportBrowserTests.tearDown
+    _select_folder_files = browser_base.FolderImportBrowserTests._select_folder_files
+    _launch_chromium = browser_base.FolderImportBrowserTests._launch_chromium
 
     def test_browser_import_batches_large_file_counts_and_path_manifests(self):
         from playwright.sync_api import expect, sync_playwright
