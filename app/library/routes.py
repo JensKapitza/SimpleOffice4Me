@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 @bp.after_request
 def protect_export_and_ocr_responses(response):
     if request.endpoint in {
+        "library.export_owned_books_json",
         "library.export_books_csv", "library.export_books_ris", "library.export_books_bibtex",
         "library.export_books_calibre",
         "library.optimize_ocr_image", "library.analyze_ocr_upload", "library.print_book_labels",
@@ -710,6 +711,19 @@ def _export_bibliography(export_format: str):
         "Content-Disposition": f'attachment; filename="{filename}"',
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
     })
+
+
+@bp.get("/export/own-books.json")
+@login_required
+def export_owned_books_json():
+    """Download only the current administrator's own book records."""
+    if not is_admin():
+        abort(403)
+    from .catalog_export import owned_book_catalog
+
+    response = jsonify(owned_book_catalog(_root(), _actor()))
+    response.headers["Content-Disposition"] = 'attachment; filename="simpleoffice-own-books.json"'
+    return response
 
 
 @bp.get("/export/books.csv")
