@@ -82,6 +82,15 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 panel = page.locator("[data-acoustic-media]")
                 panel.locator("summary").tap()
                 panel.locator("[data-media-band]").select_option("audible")
+                page.evaluate("""() => {
+                  const expose = URL.createObjectURL.bind(URL);
+                  window.__acousticPreviewSizes = new Map();
+                  URL.createObjectURL = blob => {
+                    const uri = expose(blob);
+                    window.__acousticPreviewSizes.set(uri, blob.size);
+                    return uri;
+                  };
+                }""")
                 panel.locator("[data-media-target]").select_option("30")
                 fixture = page.evaluate("""() => {
                   const canvas = document.createElement('canvas');
@@ -110,7 +119,7 @@ class AcousticShareBrowserTests(unittest.TestCase):
                     "document.querySelector('[data-media-outgoing]').naturalWidth > 0", timeout=8000,
                 )
                 prepared_uri = outgoing.get_attribute("src")
-                length = outgoing.evaluate("async image => (await (await fetch(image.src)).blob()).size")
+                length = outgoing.evaluate("image => window.__acousticPreviewSizes.get(image.src)")
                 self.assertLessEqual(length, 1502)
                 self.assertEqual(len(fixture), panel.locator("[data-media-file]").evaluate("el => el.files[0].size"))
                 panel.locator("[data-media-repeat]").select_option("2")

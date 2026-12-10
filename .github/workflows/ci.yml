@@ -217,6 +217,12 @@ jobs:
           tests.test_pwa_navigation_browser
           tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
+      - name: Verify Quick Search desktop reveal and ordinary web fallback
+        env:
+          SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'
+        run: >-
+          python -m unittest -v
+          tests.test_quick_search_browser.QuickSearchBrowserTests.test_saved_quick_search_document_reveals_id_only_in_desktop
       - name: Verify acoustic media protocol and mobile PNG round trip without uploads
         run: >-
           python -m unittest -v

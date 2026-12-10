@@ -9,7 +9,7 @@ from pathlib import Path
 
 from tools.acoustic_media_pcm_fixture import install_media_fixture, pump_media_pcm
 from tools.android_folder_picker_acceptance import drawer_trigger, exact_text, safe_emulator
-from tools.android_sms_download_acceptance import APP, system_save, wait_for
+from tools.android_sms_download_acceptance import system_save, wait_for
 
 TARGET = "/sdcard/Download/bild.png"
 DOWNLOAD_LABELS = {"downloads", "download"}
@@ -25,6 +25,28 @@ def choose_downloads(device):
             device.click(device.wait_node(lambda node: exact_text(node, DOWNLOAD_LABELS), "Android Downloads"))
             save = device.wait_node(system_save, "Save in Android Downloads")
     return save
+
+
+def cancel_system_save(device):
+    baseline = device.download_phases().count("picker-canceled")
+
+    def canceled():
+        return device.download_phases().count("picker-canceled") > baseline
+
+    # An earlier folder-import test can leave DocumentsUI in a nested directory.
+    # Back can go up a directory before it exits. Press it only while the real
+    # save control is still visible; never press Back into the app.
+    for _ in range(6):
+        if canceled():
+            return
+        if not any(system_save(node) for node in device.nodes()):
+            break
+        device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    try:
+        wait_for(canceled, "Android activity delivered RESULT_CANCELED", 15)
+    except AssertionError:
+        device.foreground("acoustic-media-cancel")
+        raise
 
 
 def saved_digest(device, expected_size):
@@ -79,10 +101,9 @@ def verify_media(page, device, origin, serial):
         raise AssertionError("Receiver's microphone stream was not stopped")
     save = panel.locator("[data-media-save]")
     save.click()
-    device.wait_node(system_save, "Android Files opened for a verified media file")
-    device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    device.wait_node(lambda node: node.get("package") == APP, "return from canceled media picker")
-    wait_for(lambda: "picker-canceled" in device.download_phases(), "Android save canceled", 15)
+    choose_downloads(device)
+    print("simpleoffice_android_acoustic_media_real_picker=pass", flush=True)
+    cancel_system_save(device)
     device.adb("shell", "test", "!", "-e", TARGET)
     print("simpleoffice_android_acoustic_media_cancel=pass", flush=True)
     save.click()
