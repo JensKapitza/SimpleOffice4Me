@@ -22,7 +22,8 @@ LIMITS = {
     "genre": 140, "series": 240, "series_number": 50, "description": 4000,
     "location": 240, "shelf_code": 100,
 }
-_KEYSPACE = uuid.UUID("5a0b72aa-e76d-496b-a557-ed0cf684af8a")
+CSV_KEYSPACE = uuid.UUID("5a0b72aa-e76d-496b-a557-ed0cf684af8a")
+OWNED_JSON_KEYSPACE = uuid.UUID("8bd230da-4761-4a91-92c1-2630e21c634c")
 _SOURCE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}")
 _ISBN13 = re.compile(r"(?:978|979)[0-9]{10}")
 _ISBN10 = re.compile(r"[0-9]{9}[0-9X]")
@@ -155,13 +156,14 @@ def book_rows(content: bytes, mapping: Mapping[str, str], delimiter: str = ",") 
         raise CsvMigrationError("malformed_csv") from None
 
 
-def copy_identity(principal: str, source: str, row: BookRow, *, occurrence: int = 1) -> str:
+def copy_identity(principal: str, source: str, row: BookRow, *, occurrence: int = 1,
+                  keyspace: uuid.UUID = CSV_KEYSPACE) -> str:
     """Stable source key or exact mapped-row fingerprint with occurrence counter."""
     if not principal or not isinstance(source, str) or not _SOURCE.fullmatch(source) or row.problem or occurrence < 1:
         raise CsvMigrationError("invalid_copy_identity")
     source_key = row.fields.get("copy_key")
     key = ["source-key", source_key] if source_key else ["row", row.fingerprint(), occurrence]
-    return str(uuid.uuid5(_KEYSPACE, _digest([principal, source, key])))
+    return str(uuid.uuid5(keyspace, _digest([principal, source, key])))
 
 
 @dataclass(frozen=True)
@@ -179,6 +181,7 @@ def import_plan(
     existing: Callable[[str], str | None],
     *,
     delimiter: str = ",",
+    keyspace: uuid.UUID = CSV_KEYSPACE,
 ) -> Iterator[PlannedBook]:
     """Classify the whole input before yielding its first possible write.
 
@@ -209,7 +212,8 @@ def import_plan(
         fingerprint = row.fingerprint()
         if not key:
             anonymous_counts[fingerprint] += 1
-        identity = copy_identity(principal, source, row, occurrence=anonymous_counts[fingerprint] if not key else 1)
+        identity = copy_identity(principal, source, row, occurrence=anonymous_counts[fingerprint] if not key else 1,
+                                 keyspace=keyspace)
         if key and key in listed_keys:
             yield PlannedBook(row, identity, "duplicate_source_key")
             continue
@@ -220,9 +224,10 @@ def import_plan(
         yield PlannedBook(row, identity, state)
 
 
-def edition_identity(principal: str, source: str, entry: PlannedBook) -> tuple[str, str]:
+def edition_identity(principal: str, source: str, entry: PlannedBook, *,
+                     keyspace: uuid.UUID = CSV_KEYSPACE) -> tuple[str, str]:
     """Group copies of an ISBN in this source, without linking invisible inventory."""
     grouping = entry.row.fields.get("isbn", entry.identity)
-    work = str(uuid.uuid5(_KEYSPACE, _digest(["work", principal, source, grouping])))
-    edition = str(uuid.uuid5(_KEYSPACE, _digest(["edition", principal, source, grouping])))
+    work = str(uuid.uuid5(keyspace, _digest(["work", principal, source, grouping])))
+    edition = str(uuid.uuid5(keyspace, _digest(["edition", principal, source, grouping])))
     return work, edition
