@@ -166,9 +166,10 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         address = self.address("retry.bin", b"sample")
         for path, endpoint in (("pack", "download"), ("compare", "compare"), ("_read_original", "download")):
             with self.subTest(path=path):
-                with patch("app.documents_routes_simpleoffice_file." + path, side_effect=RuntimeError("test")):
-                    with self.assertRaises(RuntimeError):
-                        self.client.get(address + "/" + endpoint)
+                with patch.dict(app.config, {"PROPAGATE_EXCEPTIONS": True}):
+                    with patch("app.documents_routes_simpleoffice_file." + path, side_effect=RuntimeError("test")):
+                        with self.assertRaises(RuntimeError):
+                            self.client.get(address + "/" + endpoint)
                 self.assertEqual(200, self.client.get(address + "/download").status_code)
 
 
