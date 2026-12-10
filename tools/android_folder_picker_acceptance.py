@@ -188,6 +188,23 @@ def verify_original_bytes(page, origin: str, href: str, expected: bytes) -> None
         raise AssertionError("Persisted document bytes did not match the synthetic fixture")
 
 
+def confirm_and_wait_for_document_refresh(page, origin: str, start, status) -> None:
+    from playwright.sync_api import expect
+
+    documents_url = f"{origin}/documents"
+
+    def documents_navigation(frame):
+        return frame == page.main_frame and frame.url in {documents_url, documents_url + "/"}
+
+    # The APK navigates once shortly after the final status. A separate reload
+    # beforehand races that navigation and can destroy the DOM or fetch context.
+    with page.expect_event("framenavigated", predicate=documents_navigation, timeout=60000):
+        start.click()
+        expect(status).to_contain_text(re.compile("Ordnerimport abgeschlossen|Folder import complete", re.I),
+                                       timeout=60000)
+    page.wait_for_load_state("domcontentloaded")
+
+
 def verify_restored_import(page, origin: str) -> None:
     from playwright.sync_api import expect
 
@@ -201,10 +218,7 @@ def verify_restored_import(page, origin: str) -> None:
     expect(status).to_contain_text(f"3 Datei(en), {mib:.1f} MiB")
     expect(start).to_have_text(re.compile("Import bestätigen|Confirm import", re.I))
     expect(page.locator(".document-tree-document")).to_have_count(0)
-    start.click()
-    expect(status).to_contain_text(re.compile("Ordnerimport abgeschlossen|Folder import complete", re.I),
-                                   timeout=60000)
-    page.reload(wait_until="domcontentloaded")
+    confirm_and_wait_for_document_refresh(page, origin, start, status)
     expect(page.locator(".document-tree-document")).to_have_count(len(FIXTURE_PATHS), timeout=60000)
     rows = imported_documents(page)
     if len(rows) != len(FIXTURE_PATHS) or {row[0] for row in rows} != set(FIXTURE_PATHS):
