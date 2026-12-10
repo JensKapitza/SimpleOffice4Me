@@ -7,44 +7,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from tools.acoustic_media_pcm_fixture import install_media_fixture, pump_media_pcm
 from tools.android_folder_picker_acceptance import drawer_trigger, exact_text, safe_emulator
 from tools.android_sms_download_acceptance import APP, system_save, wait_for
 
 TARGET = "/sdcard/Download/bild.png"
 DOWNLOAD_LABELS = {"downloads", "download"}
-
-
-def feed_png(page, part):
-    # Replace only the microphone source in the disposable WebView. Use the actual
-    # renderer, codec, source verification, download click, native bridge and SAF.
-    return bytes(page.evaluate("""async part => {
-      const sender = new AudioContext({sampleRate: 48000});
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 2;
-      const paint = canvas.getContext('2d');
-      paint.fillStyle = '#d20';
-      paint.fillRect(0, 0, 2, 2);
-      const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
-      const codec = window.AcousticMediaCodec;
-      const profile = codec.profile(sender.sampleRate, 'audible');
-      const all = await codec.frames(bytes);
-      if (all.length < 2) throw Error('fixture must contain multiple frames');
-      const frames = part === 'first' ? all.slice(0, 1) : all.slice(1);
-      const wave = sender.createBuffer(1, 24000 + frames.length * profile.packetSamples + 4096, sender.sampleRate);
-      frames.forEach((frame, i) => wave.getChannelData(0).set(codec.wave(frame, profile),
-        24000 + i * profile.packetSamples));
-      const audioIn = sender.createMediaStreamDestination();
-      const source = sender.createBufferSource();
-      source.buffer = wave; source.connect(audioIn);
-      source.onended = () => { sender.close().catch(() => {}); };
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-        configurable: true, value: async () => {
-          await sender.resume(); source.start(); return audioIn.stream;
-        }
-      });
-      window.__simpleofficeMediaFixture = audioIn.stream;
-      return Array.from(bytes);
-    }""", part))
 
 
 def choose_downloads(device):
@@ -90,19 +58,19 @@ def verify_media(page, device, origin, serial):
     panel = page.locator("[data-acoustic-media]")
     panel.locator("summary").click()
     panel.locator("[data-media-band]").select_option("audible")
-    original = feed_png(page, "first")
+    original = install_media_fixture(page)
     panel.locator("[data-media-receive]").click()
+    pump_media_pcm(page, "first")
     page.wait_for_function("document.querySelector(\'[data-media-progress]\').value === 1")
     panel.locator("[data-media-stop]").click()
     expect(panel.locator("[data-media-resume]")).to_be_visible()
     expect(panel.locator("[data-media-save]")).to_be_hidden()
-    if feed_png(page, "remaining") != original:
-        raise AssertionError("Synthetic PNG changed between receive sessions")
     panel.locator("[data-media-resume]").click()
+    pump_media_pcm(page, "remaining")
     expect(panel.locator("[data-media-status]")).to_contain_text(re.compile("Datei geprüft|File verified", re.I))
     page.wait_for_function("document.querySelector('[data-media-preview]').naturalWidth === 2")
     expect(panel.locator("[data-media-stop]")).to_be_disabled()
-    if not page.evaluate("__simpleofficeMediaFixture.getTracks().every(t => t.readyState === 'ended')"):
+    if not page.evaluate("__simpleofficeMediaFixture.session.stream.getTracks().every(t => t.readyState === 'ended')"):
         raise AssertionError("Receiver's microphone stream was not stopped")
     save = panel.locator("[data-media-save]")
     save.click()

@@ -36,6 +36,7 @@ on:
       - 'tools/*android_nfc_fallback_acceptance*'
       - 'tools/android_folder_picker_acceptance.py'
       - 'tools/android_acoustic_media_acceptance.py'
+      - 'tools/acoustic_media_pcm_fixture.py'
       - 'static/js/acoustic_media*.js'
       - 'templates/quick_share/_acoustic_media.html'
       - 'tests/test_android_folder_picker_acceptance.py'
@@ -565,7 +566,7 @@ jobs:
           acoustic_media="$(git diff --name-only HEAD^1 HEAD -- \
             'static/js/acoustic_media*.js' 'templates/quick_share/_acoustic_media.html' \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidDownloadHandler.java' \
-            'tools/android_acoustic_media_acceptance.py')"
+            'tools/android_acoustic_media_acceptance.py' 'tools/acoustic_media_pcm_fixture.py')"
           device_dialogs="$(git diff --name-only HEAD^1 HEAD -- \
             'app/android_device_sources.py' 'templates/android/device_sources.html' \
             'app/android_sync_*.py' 'app/android_managed_snapshot.py' \

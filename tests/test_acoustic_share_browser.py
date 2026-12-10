@@ -84,35 +84,11 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 panel.locator("[data-media-band]").select_option("audible")
                 request_methods = []
                 page.on("request", lambda request: request_methods.append(request.method))
-                original = page.evaluate("""async () => {
-                  const context = new AudioContext({sampleRate: 48000});
-                  const canvas = document.createElement('canvas');
-                  canvas.width = canvas.height = 2;
-                  const paint = canvas.getContext('2d');
-                  paint.fillStyle = '#d20';
-                  paint.fillRect(0, 0, 2, 2);
-                  const binary = atob(canvas.toDataURL('image/png').split(',')[1]);
-                  const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
-                  const codec = window.AcousticMediaCodec;
-                  const profile = codec.profile(context.sampleRate, 'audible');
-                  const frames = await codec.frames(bytes);
-                  const buffer = context.createBuffer(1,
-                    24000 + frames.length * profile.packetSamples + 4096, context.sampleRate);
-                  frames.forEach((frame, i) => buffer.getChannelData(0).set(
-                    codec.wave(frame, profile), 24000 + i * profile.packetSamples));
-                  const input = context.createMediaStreamDestination();
-                  const source = context.createBufferSource();
-                  source.buffer = buffer;
-                  source.connect(input);
-                  Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-                    configurable: true, value: async () => {
-                      await context.resume(); source.start(); return input.stream;
-                    }
-                  });
-                  window.__mediaFixtureInput = input.stream;
-                  return Array.from(bytes);
-                }""")
+                from tools.acoustic_media_pcm_fixture import install_media_fixture, pump_media_pcm
+
+                original = install_media_fixture(page)
                 panel.locator("[data-media-receive]").tap()
+                pump_media_pcm(page)
                 expect(panel.locator("[data-media-status]")).to_contain_text(
                     re.compile(r"Datei geprüft|File verified", re.I), timeout=20000,
                 )
@@ -122,7 +98,7 @@ class AcousticShareBrowserTests(unittest.TestCase):
                     "document.querySelector('[data-media-preview]').naturalWidth === 2", timeout=8000,
                 )
                 expect(panel.locator("[data-media-stop]")).to_be_disabled()
-                self.assertTrue(page.evaluate("window.__mediaFixtureInput.getTracks().every(t => t.readyState === 'ended')"))
+                self.assertTrue(page.evaluate("window.__simpleofficeMediaFixture.session.stream.getTracks().every(t => t.readyState === 'ended')"))
                 with page.expect_download() as downloaded:
                     panel.locator("[data-media-save]").tap()
                 result = downloaded.value
