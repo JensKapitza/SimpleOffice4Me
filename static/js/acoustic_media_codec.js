@@ -4,7 +4,7 @@
   const LIMIT = 16 * 1024, CHUNK = 48, HEADER = 15, WIDTH = 16;
   const FRAME = HEADER + CHUNK + 4, MOD = Math.ceil(FRAME * 8 / WIDTH);
   const META = 34, MAX_PACKETS = Math.ceil((LIMIT + META) / CHUNK);
-  const START = [0x53, 0x4d, 0x01];
+  const START = [0x53, 0x4d, 0x02];
   const crcTable = Uint32Array.from({length: 256}, (_, n) => {
     for (let b = 0; b < 8; b++) n = n & 1 ? (n >>> 1) ^ 0xedb88320 : n >>> 1;
     return n >>> 0;
@@ -32,7 +32,7 @@
   function profile(rate, band) {
     if (!Number.isInteger(rate) || rate < 32000 || rate > 96000 || rate % 50 !== 0 ||
         (band === 'high' && rate < 44100)) throw Error('rate');
-    const n = rate / 50, guard = Math.round(rate * .004), hop = n + guard;
+    const n = rate / 50, guard = Math.round(rate / 300), hop = n + guard;
     const window = n / 4 | 0, leader = window * 16, gap = window * 2;
     const body = (MOD + 1) * hop, tail = window * 4;
     const low = band === 'high' ? 18500 : 4000, syncHz = band === 'high' ? 17800 : 3000;
@@ -49,7 +49,7 @@
 
   function duration(size, repeat = 1) {
     if (!Number.isInteger(size) || size < 1 || size > LIMIT || (repeat !== 1 && repeat !== 2)) throw Error('size');
-    return Math.ceil((size + META) / CHUNK) * repeat * (0.11 + (MOD + 1) * .024);
+    return Math.ceil((size + META) / CHUNK) * repeat * (0.11 + (MOD + 1) * (.02 + 1 / 300));
   }
 
   async function frames(bytes) {
@@ -108,8 +108,10 @@
 
   function demod(input, start, p) {
     const bytes = new Uint8Array(FRAME), a = new Float32Array(WIDTH), b = new Float32Array(WIDTH);
+    const diffRe = new Float64Array(WIDTH), diffIm = new Float64Array(WIDTH);
     for (let s = -1; s < MOD; s++) {
       const offset = start + (s + 1) * p.hop + p.guard;
+      let real = 0, imag = 0;
       for (let k = 0; k < WIDTH; k++) {
         const [c, q] = p.carriers[k];
         let re = 0, im = 0;
@@ -117,9 +119,25 @@
           const v = input[offset + j];
           re += v * c[j]; im += v * q[j];
         }
-        const bit = s * WIDTH + k;
-        if (s >= 0 && bit < FRAME * 8 && a[k] * re + b[k] * im < 0) bytes[bit >> 3] |= 128 >>> (bit & 7);
+        const dr = a[k] * re + b[k] * im;
+        const di = a[k] * im - b[k] * re;
+        diffRe[k] = dr; diffIm[k] = di;
+        const magnitude = dr * dr + di * di;
+        if (magnitude > 1e-12 && s >= 0) {
+          real += (dr * dr - di * di) / magnitude;
+          imag += (2 * dr * di) / magnitude;
+        }
         a[k] = re; b[k] = im;
+      }
+      if (s >= 0) {
+        // Squaring differential BPSK removes data polarity. Estimate and
+        // remove common phase drift without changing the over-the-air framing.
+        const correction = Math.hypot(real, imag) >= WIDTH / 3 ? Math.atan2(imag, real) / 2 : 0;
+        const cos = Math.cos(correction), sin = Math.sin(correction);
+        for (let k = 0; k < WIDTH; k++) {
+          const bit = s * WIDTH + k;
+          if (bit < FRAME * 8 && diffRe[k] * cos + diffIm[k] * sin < 0) bytes[bit >> 3] |= 128 >>> (bit & 7);
+        }
       }
       // Cheap header discrimination before processing another 30 symbols.
       if (s === 1 && !magic(bytes, START)) return null;

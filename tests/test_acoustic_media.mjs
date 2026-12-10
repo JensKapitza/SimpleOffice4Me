@@ -76,3 +76,26 @@ test('retains the first transfer when receiving resumes with duplicates and unre
   simulate(p, [unrelated[2], frames[1], ...frames.slice(3)], saved);
   assert.deepEqual((await saved.finish()).bytes, bytes);
 });
+
+test('near-ultrasound survives sample-rate conversion and small simulated clock differences', async () => {
+  const bytes = image(511), frames = await codec.frames(bytes);
+  for (const [tx, rx] of [[44100, 48000], [48000, 44100], [48000, 48000]]) {
+    for (const ppm of [-200, 200]) {
+      const sender = codec.profile(tx, 'high'), receiver = codec.profile(rx, 'high');
+      const decoder = new codec.Decoder(receiver), assembly = new codec.Assembly();
+      const pcm = new Float32Array(712 + frames.length * sender.packetSamples);
+      frames.forEach((f, i) => pcm.set(codec.wave(f, sender), 350 + i * sender.packetSamples));
+      const ratio = (tx / rx) * (1 + ppm / 1e6);
+      const converted = new Float32Array(Math.floor((pcm.length - 2) / ratio));
+      for (let i = 0; i < converted.length; i++) {
+        const at = i * ratio, j = Math.floor(at), fraction = at - j;
+        converted[i] = (pcm[j] * (1 - fraction) + pcm[j + 1] * fraction) * .4;
+      }
+      for (let i = 0; i < converted.length; i += 2048) {
+        decoder.push(converted.subarray(i, i + 2048), frame => assembly.add(frame));
+      }
+      assert.equal(assembly.parts.size, frames.length, `${tx} -> ${rx}, ${ppm} ppm`);
+      assert.deepEqual((await assembly.finish()).bytes, bytes);
+    }
+  }
+});

@@ -185,6 +185,8 @@ def main():
         if _adb("shell", "settings", "get", "global", "airplane_mode_on", serial=serial, timeout=15).strip() != "1":
             raise AssertionError("Android must be in airplane mode before first app launch")
     contact_identity = None
+    if args.acoustic_media:
+        from tools.android_acoustic_media_acceptance import verify_media
     with apk_webview(serial) as page:
         if args.photo_ocr:
             from tools.android_photo_ocr_acceptance import verify as verify_photo_ocr
@@ -218,12 +220,17 @@ def main():
             identity = CalendarRoundtrip(page, NativeSourceDevice("adb", serial), args.calendar_roundtrip_day).verify()
             print("simpleoffice_calendar_webview_write=pass", flush=True)
 
+        if args.acoustic_media and not args.folder_picker:
+            verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
+
     if args.folder_picker:
         from tools.android_folder_picker_acceptance import verify_restored_import
 
         _adb("shell", "am", "force-stop", APP, serial=serial, timeout=15)
         with apk_webview(serial) as page:
             verify_restored_import(page, ORIGIN)
+            if args.acoustic_media:
+                verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
 
     if args.contact_preview:
         from tools.android_contact_later_edit_acceptance import resume_contact_roundtrip
@@ -256,11 +263,6 @@ def main():
         verify_revoked_calendar(serial, args.calendar_roundtrip_day, office_id, apk_webview, calendar_device)
         print("simpleoffice_calendar_permission_revocation=pass", flush=True)
 
-    if args.acoustic_media:
-        from tools.android_acoustic_media_acceptance import verify_media
-
-        with apk_webview(serial) as page:
-            verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
 
 
 if __name__ == "__main__":
