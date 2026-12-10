@@ -53,6 +53,14 @@
           {% with speech_url=url_for('reader.read_aloud', document_id=document.document_id), speech_ocr_url=url_for('reader.read_aloud_ocr', document_id=document.document_id), speech_ocr_text_url=url_for('reader.pdf_ocr_text', document_id=document.document_id), speech_kind='pdf' %}
             {% include 'reader/_read_aloud.html' %}
           {% endwith %}
+          {% if pdf_isbn_available %}
+          <form method="post" class="mb-2" action="{{ url_for('reader.pdf_isbn', document_id=document.document_id) }}">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="document_version" value="{{ book.version }}">
+            <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Find ISBN in PDF' if g.language == 'en' else 'ISBN im PDF suchen' }}</button>
+            <span class="small text-secondary">{{ 'First and last page, up to' if g.language == 'en' else 'Erste und letzte Seite, bis' }} {{ speech_pdf_limit_mib }} MiB</span>
+          </form>
+          {% endif %}
           <div data-reader-native-pdf class="text-center d-none"><img data-reader-pdf-image class="img-fluid" alt="PDF-Seite" loading="lazy" decoding="async"></div>
           <iframe data-reader-pdf-frame title="PDF Reader" src="{{ url_for('documents.image_preview', document_id=document.document_id) }}" style="width:100%;height:75vh;border:0"></iframe>
           {% else %}

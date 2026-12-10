@@ -205,6 +205,18 @@ jobs:
           tests.test_pwa_navigation_browser
           tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
+      - name: Verify the mobile Reader ISBN flow
+        env:
+          SIMPLEOFFICE_READER_ISBN_BROWSER: '1'
+          SIMPLEOFFICE_READER_ISBN_SCREENSHOTS: ${{ runner.temp }}/reader-isbn-previews
+        run: python -m unittest -v tests.test_reader_pdf_isbn.ReaderIsbnBrowserTests
+      - name: Upload Reader ISBN preview from synthetic PDF
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reader-isbn-mobile-preview
+          path: ${{ runner.temp }}/reader-isbn-previews/*.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Run Android contact acceptance harness regression tests
         run: |
           python -c "import playwright"

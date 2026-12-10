@@ -22,6 +22,7 @@ from .private_read_aloud import (
     read_aloud_ocr_request, read_speech_locator,
 )
 from .reader_page_ocr import pdf_page_has_images, recognize_pdf_page, supplement_native_text
+from .reader_pdf_isbn import inspect_reader_pdf_isbn
 from .reader_speech_text import (
     MAX_READ_ALOUD_PDF_BYTES, MAX_READ_ALOUD_PDF_MIB, MAX_READ_ALOUD_TEXT_BYTES, copy_verified_reader_source, pdf_page_text,
     plain_text_sections, staged_speech_pdf, verified_speech_source,
@@ -40,8 +41,10 @@ MAX_READ_ALOUD_EPUB_BYTES = MAX_READ_ALOUD_EPUB_MIB * 1024 * 1024
 @bp.after_request
 def _keep_reader_html_private(response):
     """Exclude personalized book and shelf HTML from HTTP caches."""
-    if request.endpoint in {"reader.shelf", "reader.open_book"} and response.mimetype == "text/html":
+    if request.endpoint in {"reader.shelf", "reader.open_book", "reader.pdf_isbn"} and response.mimetype == "text/html":
         response.headers["Cache-Control"] = "private, no-store"
+        if request.endpoint == "reader.pdf_isbn":
+            response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
@@ -307,6 +310,7 @@ def open_book(document_id: str):
         "reader/book.html", document=document, book=payload, reader_state=state,
         annotations=annotations, speech_pdf_limit_mib=MAX_READ_ALOUD_PDF_MIB,
         speech_epub_limit_mib=MAX_READ_ALOUD_EPUB_MIB, speech_native_pdf_ocr=android_pdf_ocr.configured(),
+        pdf_isbn_available=not hasattr(sys, "getandroidapilevel"),
     )
 
 
@@ -381,6 +385,44 @@ def read_aloud_ocr(document_id: str):
 def pdf_ocr_text(document_id: str):
     """Show OCR for the selected page without audio or a saved derivative."""
     return _read_aloud(document_id, allow_ocr=True, text_only=True)
+
+
+@bp.post("/<document_id>/pdf/isbn")
+@login_required
+def pdf_isbn(document_id: str):
+    """Inspect an authorized PDF's first and last text layers, without writing."""
+    _require_documents()
+    result = None
+    status, error = 200, ""
+    try:
+        if (request.mimetype != "application/x-www-form-urlencoded"
+                or request.content_length is None or request.content_length > 4096
+                or set(request.form) - {"_csrf_token", "document_version"}
+                or len(request.form.getlist("document_version")) != 1):
+            raise ReadAloudError("invalid_request", 400)
+        document, suffix = _speech_document(document_id)
+        if suffix != ".pdf":
+            raise ReadAloudError("document_unavailable", 404)
+        logical_id = LogicalObjectId(document_id)
+        storage = storage_for(current_app.config["DOCUMENT_ROOT"], _actor())
+        if not storage.stat(logical_id).ok:
+            raise ReadAloudError("document_unavailable", 404)
+        version = request.form["document_version"]
+        if version != reader_version(document):
+            raise ReadAloudError("document_changed", 409)
+        found = inspect_reader_pdf_isbn(storage, document, embedded_android=hasattr(sys, "getandroidapilevel"))
+        current, current_suffix = _speech_document(document_id)
+        if not storage_for(current_app.config["DOCUMENT_ROOT"], _actor()).stat(logical_id).ok:
+            raise ReadAloudError("document_unavailable", 404)
+        if current_suffix != ".pdf" or version != reader_version(current):
+            raise ReadAloudError("document_changed", 409)
+        result = found
+    except ReadAloudError as exc:
+        status, error = exc.status, exc.code
+    return render_template(
+        "reader/pdf_isbn.html", document_id=document_id, result=result, error=error,
+        pdf_limit_mib=MAX_READ_ALOUD_PDF_MIB,
+    ), status
 
 
 def _read_aloud(document_id: str, *, allow_ocr: bool, text_only: bool = False):
