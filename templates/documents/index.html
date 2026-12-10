@@ -482,7 +482,8 @@
     pickFileButton.disabled = true;
     const totalBytes = selected.reduce((sum, file) => sum + file.size, 0);
     const totalFiles = selected.length;
-    progress.start(totalFiles, totalBytes, checkpoint.nextIndex, checkpoint.completedBytes);
+    progress.start(totalFiles, totalBytes, checkpoint.nextIndex, checkpoint.completedBytes,
+      selected.some(file => file.size === 0));
     const importLabel = isFolder ? STR.folderImport : STR.fileImport;
     const {previewOverrides} = checkpoint;
     // Show the actual retained values when continuing the same import.
