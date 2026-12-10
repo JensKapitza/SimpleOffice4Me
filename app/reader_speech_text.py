@@ -25,6 +25,7 @@ MAX_READ_ALOUD_TEXT_BYTES = 256 * 1024
 # well below the general 5,000-character ceiling to avoid oversized WAV responses.
 MAX_READ_ALOUD_TEXT_SECTION_CHARS = 1200
 MAX_PDF_STDOUT_BYTES = 256 * 1024
+MAX_PDF_INSPECT_PAGES = 10_000
 _PDF_TIMEOUT_SECONDS = 6
 _PDF_STAGE_SECONDS = 10
 _PDF_PARSER_ENV_KEYS = (
@@ -54,6 +55,9 @@ from pypdf import PdfReader
 limit = int(sys.argv[1])
 page_number = int(sys.argv[2])
 reader = PdfReader(sys.stdin.buffer, strict=True)
+if not reader.is_encrypted and page_number == 0:
+    sys.stdout.buffer.write(str(len(reader.pages)).encode("ascii"))
+    raise SystemExit(0)
 if reader.is_encrypted or not 1 <= page_number <= min(10_000, len(reader.pages)):
     sys.stdout.buffer.write(b"\x00")
     raise SystemExit(0)
@@ -250,24 +254,42 @@ def bounded_tool_output(
     return bytes(output)
 
 
+def _python_pdf_tool(source: Path, page: int, output_limit: int) -> bytes:
+    """Parse a verified staged PDF in a separate process with bounded work."""
+    with source.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size > MAX_READ_ALOUD_PDF_BYTES:
+            raise ReadAloudError("document_too_large", 413)
+        if stream.read(5) != b"%PDF-":
+            raise ReadAloudError("pdf_text_unavailable", 422)
+    return bounded_tool_output(
+        [sys.executable, "-c", _PYTHON_PDF_PAGE_SCRIPT, str(MAX_PDF_STDOUT_BYTES), str(page)],
+        input_path=source, max_output=output_limit, timeout=_PDF_TIMEOUT_SECONDS,
+        unavailable_code="pdf_extractor_unavailable", failure_code="pdf_text_unavailable",
+        timeout_code="read_aloud_timeout",
+        env={**{key: os.environ[key] for key in _PDF_PARSER_ENV_KEYS if key in os.environ},
+             "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+
+
+def pdf_page_count(source: Path, *, embedded_android: bool = False) -> int:
+    """Count pages in the bounded worker; never trust a page count from the requester."""
+    if embedded_android or not sys.executable:
+        raise ReadAloudError("pdf_extractor_unavailable", 503)
+    try:
+        count = _python_pdf_tool(source, 0, 12)
+    except OSError as exc:
+        raise ReadAloudError("pdf_text_unavailable", 422) from exc
+    if not count.isdigit() or not 1 <= (pages := int(count)) <= MAX_PDF_INSPECT_PAGES:
+        raise ReadAloudError("pdf_text_unavailable", 422)
+    return pages
+
+
 def _python_pdf_page_text(source: Path, page: int) -> str:
     """Extract PDF text in a disposable time-bounded process with POSIX resource limits."""
-    if type(page) is not int or not 1 <= page <= 10_000:
+    if type(page) is not int or not 1 <= page <= MAX_PDF_INSPECT_PAGES:
         raise ReadAloudError("invalid_page", 404)
     try:
-        with source.open("rb") as stream:
-            if os.fstat(stream.fileno()).st_size > MAX_READ_ALOUD_PDF_BYTES:
-                raise ReadAloudError("document_too_large", 413)
-            if stream.read(5) != b"%PDF-":
-                raise ReadAloudError("pdf_text_unavailable", 422)
-        response = bounded_tool_output(
-            [sys.executable, "-c", _PYTHON_PDF_PAGE_SCRIPT, str(MAX_PDF_STDOUT_BYTES), str(page)],
-            input_path=source, max_output=MAX_PDF_STDOUT_BYTES + 1, timeout=_PDF_TIMEOUT_SECONDS,
-            unavailable_code="pdf_extractor_unavailable", failure_code="pdf_text_unavailable",
-            timeout_code="read_aloud_timeout",
-            env={**{key: os.environ[key] for key in _PDF_PARSER_ENV_KEYS if key in os.environ},
-                 "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"},
-        )
+        response = _python_pdf_tool(source, page, MAX_PDF_STDOUT_BYTES + 1)
         if response == b"\x00":
             raise ReadAloudError("invalid_page", 404)
         if not response.startswith(b"\x01"):
