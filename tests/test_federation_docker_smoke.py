@@ -91,6 +91,28 @@ class FederationDockerFixtureTests(unittest.TestCase):
             self.assertIn("--read-only", client)
             self.assertIn('"scratch_limit_mib": 32', (Path(directory) / "timeline.jsonl").read_text())
 
+    def test_rootless_podman_uses_owned_memory_mount_without_docker_uid_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            deployment = Deployment("image", directory, Path(directory), Path(directory), engine="podman")
+            deployment.fixture["addresses"] = dict(zip(PEERS, ("10.213.5.2", "10.213.5.3")))
+            peer = deployment._app_args(PEERS[0])
+            with patch.object(deployment, "command", return_value=SimpleNamespace(
+                returncode=0, stdout='{}',
+            )) as launch:
+                deployment.invoke("pair")
+            for args, limit in ((peer, 256), (launch.call_args.args, 32)):
+                with self.subTest(limit=limit):
+                    self.assertEqual("10001:10001", args[args.index("--user") + 1])
+                    self.assertNotIn("--tmpfs", args)
+                    mount = [value for value in args if value.startswith("type=tmpfs,")]
+                    self.assertEqual(len(mount), 1)
+                    self.assertEqual(set(mount[0].split(",")), {
+                        "type=tmpfs", "dst=/run/simpleoffice-federation-scratch", "rw", "nosuid",
+                        "nodev", "noexec", f"tmpfs-size={limit * 1024 * 1024}", "tmpfs-mode=0700",
+                        "U=true", "notmpcopyup",
+                    })
+            self.assertIn("--read-only", launch.call_args.args)
+
     def test_only_allowlisted_stage_names_and_peers_appear_in_failure_diagnostics(self):
         result = SimpleNamespace(returncode=1, stderr="fixture-progress uploaded deployment-b\n"
                                                   "fixture-progress queued deployment-a\n"

@@ -125,7 +125,13 @@ def _engine_failure(args, result):
     return detail
 
 
-def _scratch_args(size_mib):
+def _scratch_args(size_mib, engine="docker"):
+    if engine == "podman":
+        # Podman 4.x rejects uid/gid in Docker-style --tmpfs options.
+        # Its memory-mount form gives ownership to the container user.
+        mount = (f"type=tmpfs,dst={SCRATCH},rw,nosuid,nodev,noexec,"
+                 f"tmpfs-size={size_mib * 1024 * 1024},tmpfs-mode=0700,U=true,notmpcopyup")
+        return ("--mount", mount, "-e", f"TMPDIR={SCRATCH}")
     mount = f"{SCRATCH}:rw,nosuid,nodev,noexec,size={size_mib}m,mode=0700,uid={APP_UID},gid={APP_GID}"
     return ("--tmpfs", mount, "-e", f"TMPDIR={SCRATCH}")
 
@@ -207,7 +213,7 @@ class Deployment:
 
     def _app_args(self, peer):
         return ("--user", APP_USER, "--init", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges=true", *_scratch_args(PEER_SCRATCH_MIB),
+                "--security-opt", "no-new-privileges=true", *_scratch_args(PEER_SCRATCH_MIB, self.engine),
                 "--mount", f"type=volume,src={self.name(peer)},dst={STATE}",
                 *self._deps(), *self._owner_env())
 
@@ -268,7 +274,7 @@ class Deployment:
             self.transient.add(transient)
             args = ("run", "--rm", "-i", "--name", transient, "--pull=never", "--network", self.network, "--read-only",
                     "--user", APP_USER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
-                    *_scratch_args(CLIENT_SCRATCH_MIB), *self._deps(),
+                    *_scratch_args(CLIENT_SCRATCH_MIB, self.engine), *self._deps(),
                     *_docker_env({"PYTHONPATH": "/run/test-python", **self._private_env()}),
                     "--entrypoint", PYTHON, self.image, "-m", "tools.federation_docker_peer", phase)
         result = self.command(*args, fixture=self.fixture, timeout=235, check=False)
