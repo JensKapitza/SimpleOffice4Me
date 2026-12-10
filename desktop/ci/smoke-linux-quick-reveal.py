@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -17,7 +18,6 @@ from playwright.sync_api import expect, sync_playwright
 
 MARKER = "QuickRevealNativeSynthetic.txt"
 PAYLOAD = "QuickRevealNativeSynthetic plain text"
-PASSWORD = "Synthetic-Desktop-Smoke-274!"
 FILE_MANAGER = "org.freedesktop.FileManager1"
 
 
@@ -45,14 +45,15 @@ def setup_environment(root):
 
 
 def establish_login(page, origin):
+    password = secrets.token_urlsafe(24) + "9a!"
     page.goto(origin + "/auth/register", wait_until="domcontentloaded")
     page.locator("#username").fill("quick-reveal-smoke")
-    page.locator("#password").fill(PASSWORD)
+    page.locator("#password").fill(password)
     page.locator("form").filter(has=page.locator("#password")).locator("[type=submit]").click()
     page.goto(origin + "/documents/", wait_until="domcontentloaded")
     if urlsplit(page.url).path == "/auth/login":
         page.locator("#username").fill("quick-reveal-smoke")
-        page.locator("#password").fill(PASSWORD)
+        page.locator("#password").fill(password)
         page.locator("form").filter(has=page.locator("#password")).locator("[type=submit]").click()
     page.goto(origin + "/documents/", wait_until="domcontentloaded")
     expect(page).to_have_url(re.compile(r"/documents/?$"))
@@ -99,7 +100,7 @@ def verify_reveal(browser, origin, document_home, bus_log):
 def open_renderer(playwright, profile, process):
     def port():
         if process.poll() is not None:
-            raise RuntimeError("Packaged Electron quit too early")
+            raise RuntimeError(f"Packaged Electron quit too early (exit {process.returncode})")
         port_file = profile / "DevToolsActivePort"
         return port_file.read_text().splitlines()[0] if port_file.exists() and port_file.stat().st_size else None
     renderer_port = wait_until(port, "No loopback renderer inspector")
@@ -129,6 +130,28 @@ def stop_process(process):
             process.wait(5)
 
 
+def launch_desktop(binary, profile, root, env, output, isolated_fallback=False):
+    flags = ["--disable-dev-shm-usage", "--remote-debugging-address=127.0.0.1",
+             "--remote-debugging-port=0", "--user-data-dir=" + str(profile)]
+    if isolated_fallback:
+        # Only the disposable hosted VM, never the packaged app or a user's machine.
+        flags.append("--no-sandbox")
+    return subprocess.Popen([str(binary), *flags], cwd=root, env=env,
+                            stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def startup_failure_kind(path):
+    log = path.read_text(errors="replace")[-16384:]
+    if re.search(r"No usable sandbox|Failed to move to new namespace|SUID sandbox helper binary", log, re.I):
+        return "runner-sandbox"
+    if re.search(r"error while loading shared libraries", log, re.I):
+        library = re.search(r"loading shared libraries: (lib[\w.+-]+\.so[\w.+-]*)", log)
+        return "shared-library:" + (library.group(1) if library else "unknown")
+    if re.search(r"Missing X server|failed to initialize.*platform", log, re.I):
+        return "runner-display"
+    return "unclassified"
+
+
 def main(binary):
     if sys.platform != "linux" or os.getenv("GITHUB_ACTIONS") != "true" or not os.getenv("DISPLAY"):
         raise RuntimeError("Only for an isolated Linux GitHub Actions display")
@@ -148,12 +171,21 @@ def main(binary):
                 monitor = subprocess.Popen(["stdbuf", "-oL", "dbus-monitor", "--session",
                     f"type='method_call',interface='{FILE_MANAGER}',member='ShowItems'"],
                     stdout=bus_output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
-                app = subprocess.Popen([str(binary), "--disable-dev-shm-usage",
-                    "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
-                    "--user-data-dir=" + str(root / "profile")], cwd=root, env=env,
-                    stdout=electron_output, stderr=subprocess.STDOUT, start_new_session=True)
+                app = launch_desktop(binary, root / "profile", root, env, electron_output)
                 with sync_playwright() as playwright:
-                    browser = open_renderer(playwright, root / "profile", app)
+                    try:
+                        browser = open_renderer(playwright, root / "profile", app)
+                    except RuntimeError:
+                        kind = startup_failure_kind(root / "electron.log")
+                        print("packaged_electron_startup_kind=" + kind, flush=True)
+                        if (app.poll() is None or kind != "runner-sandbox"
+                                or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
+                            raise
+                        fallback = root / "profile-fallback"
+                        fallback.mkdir()
+                        print("Retrying once in the disposable VM after a platform sandbox error.", flush=True)
+                        app = launch_desktop(binary, fallback, root, env, electron_output, isolated_fallback=True)
+                        browser = open_renderer(playwright, fallback, app)
                     origin = backend_origin(browser)
                     verify_reveal(browser, origin, root / "home/Documents", bus_log)
             except Exception:
