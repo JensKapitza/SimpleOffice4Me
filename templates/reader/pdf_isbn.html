@@ -1,0 +1,43 @@
+{% extends "layout.html" %}
+{% block title %}{{ 'Find ISBN in PDF' if g.language == 'en' else 'ISBN im PDF suchen' }}{% endblock %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container py-3" aria-labelledby="reader-isbn-title">
+  <a id="reader-isbn-back" class="btn btn-sm btn-outline-secondary mb-2"
+     href="{{ url_for('reader.open_book', document_id=document_id) }}">{{ 'Back to Reader' if g.language == 'en' else 'Zurück zum Reader' }}</a>
+  <h1 id="reader-isbn-title" class="h3 mt-2">{{ 'Find ISBN in PDF' if g.language == 'en' else 'ISBN im PDF suchen' }}</h1>
+  {% if result is not none %}
+  <p>{{ 'Only the text layer of the first and last pages was checked. Nothing was saved.' if g.language == 'en' else 'Geprüft wurde nur die Textebene der ersten und letzten Seite. Es wurde nichts gespeichert.' }}</p>
+  {% for page in result.pages %}
+    {% if page.state == 'unavailable' %}
+    <p class="text-warning-emphasis">{{ 'Page' if g.language == 'en' else 'Seite' }} {{ page.page }} {{ 'could not be checked.' if g.language == 'en' else 'konnte nicht geprüft werden.' }}</p>
+    {% elif page.state == 'limited' %}
+    <p class="text-warning-emphasis">{{ 'Page' if g.language == 'en' else 'Seite' }} {{ page.page }} {{ 'was only partially checked.' if g.language == 'en' else 'konnte nur teilweise geprüft werden.' }}</p>
+    {% endif %}
+  {% endfor %}
+  {% if result.candidates %}
+  <ul class="list-group mb-3">
+    {% for candidate in result.candidates %}
+    <li class="list-group-item"><code>{{ candidate.isbn }}</code>
+      <span class="text-secondary">· {{ ('Page' if g.language == 'en' else 'Seite') if candidate.pages|length == 1 else ('Pages' if g.language == 'en' else 'Seiten') }} {{ candidate.pages|join(', ') }}</span></li>
+    {% endfor %}
+  </ul>
+  {% elif result.pages|selectattr('state', 'ne', 'inspected')|list %}
+  <p>{{ 'No match in the text checked. The search was incomplete.' if g.language == 'en' else 'Kein Ergebnis aus dem geprüften Text. Die Suche war unvollständig.' }}</p>
+  {% else %}
+  <p>{{ 'No valid ISBN was found in the text layer checked.' if g.language == 'en' else 'In der geprüften Textebene wurde keine gültige ISBN gefunden.' }}</p>
+  {% endif %}
+  <p>{{ 'If the ISBN only appears in an image, open that page and choose “Show recognized text”, or enter the ISBN manually.' if g.language == 'en' else 'Ist die ISBN nur im Bild sichtbar, öffne die betreffende Seite im Reader und wähle „Erkannten Text anzeigen“ oder gib die ISBN von Hand ein.' }}</p>
+  {% elif error == 'document_changed' %}
+  <p class="alert alert-warning">{{ 'The document changed. Open it again and repeat the search.' if g.language == 'en' else 'Das Dokument wurde geändert. Öffne es erneut und starte die Suche noch einmal.' }}</p>
+  {% elif error == 'document_too_large' %}
+  <p class="alert alert-warning">{{ 'ISBN search supports PDFs up to' if g.language == 'en' else 'Die ISBN-Suche verarbeitet PDFs bis' }} {{ pdf_limit_mib }} MiB.</p>
+  {% elif error == 'read_aloud_busy' %}
+  <p class="alert alert-warning">{{ 'PDF search is busy. Try again shortly.' if g.language == 'en' else 'Die PDF-Suche ist gerade ausgelastet. Versuch es gleich noch einmal.' }}</p>
+  {% elif error == 'document_unavailable' %}
+  <p class="alert alert-warning">{{ 'The PDF is not available.' if g.language == 'en' else 'Das PDF ist nicht verfügbar.' }}</p>
+  {% else %}
+  <p class="alert alert-warning">{{ 'This PDF could not be fully checked for an ISBN.' if g.language == 'en' else 'Das PDF konnte für die ISBN-Suche nicht vollständig geprüft werden.' }}</p>
+  {% endif %}
+</main>
+{% endblock %}

@@ -173,11 +173,45 @@ class ReceiptEvidenceBrowserTests(movements.PublicHttpTestCase):
                 page.locator('input[name="password"]').fill("test-only-api-password")
                 with page.expect_navigation(wait_until="domcontentloaded"):
                     page.locator("form").filter(has=user).locator('button[type="submit"]').click()
+                # Bounded, synthetic-only event data helps diagnose intermittent navigation.
+                page.add_init_script(r"""
+(() => {
+    const trace = [];
+    const role = element => {
+        if (element?.id === "open-receipt-financial-evidence") return "receipt-link";
+        if (element?.id === "lot-chain-timeline") return "timeline";
+        if (element === document.body) return "body";
+        return element ? "other" : "none";
+    };
+    const record = (event, target, prevented = false) => {
+        if (!document.getElementById("lot-chain-timeline")) return;
+        if (trace.length >= 24) trace.shift();
+        trace.push([event, role(target), role(document.activeElement), prevented,
+                    document.readyState]);
+    };
+    window.__receiptKeyboardTrace = () => ({
+        ready: document.readyState, focused: role(document.activeElement), trace: trace.slice()
+    });
+    for (const kind of ["focusin", "keydown", "keyup", "click", "DOMContentLoaded", "hashchange"]) {
+        window.addEventListener(kind, event => {
+            if ((kind === "keydown" || kind === "keyup") && event.key !== "Enter") return;
+            record(kind, event.target);
+            if (kind === "keydown" || kind === "click")
+                queueMicrotask(() => record(kind + ":after", event.target, event.defaultPrevented));
+        }, {capture: true});
+    }
+})();
+""")
                 page.goto(origin + first_invoice)
                 page.locator('[data-invoice-lot-position="1"]').press("Enter")
                 expect(page).to_have_url(origin + timeline + "#lot-chain-timeline")
-                page.locator("#open-receipt-financial-evidence").press("Enter")
-                expect(page).to_have_url(origin + report)
+                try:
+                    page.locator("#open-receipt-financial-evidence").press("Enter")
+                    expect(page).to_have_url(origin + report)
+                except AssertionError as error:
+                    trace = page.evaluate("window.__receiptKeyboardTrace?.() || null")
+                    error.add_note(f"Receipt keyboard trace: {trace!r}")
+                    raise
                 expect(page.locator("#receipt-sales")).to_have_text("120,00 €")
                 expect(page.locator("#receipt-recovery")).to_have_text("30,00 €")
                 expect(page.locator("#receipt-procurement")).to_have_text("70,00 €")
