@@ -86,7 +86,33 @@
     return {start, update, report, finish, reset};
   }
 
-  const api = {send, createProgress};
+  // Check the entire browser selection before splitting it into HTTP batches.
+  // The server remains authoritative (including full Unicode case folding).
+  function folderSelectionProblem(selected) {
+    const encoder = new TextEncoder();
+    const files = new Set();
+    const directories = new Map();
+    for (const file of selected) {
+      const path = (file.webkitRelativePath || file.name).replace(/\\/g, '/');
+      if (encoder.encode(path).length > 4096) return 'pathTooLong';
+      const key = path.toLowerCase();
+      if (files.has(key) || directories.has(key)) return 'pathConflict';
+      files.add(key);
+      let parent = path;
+      while (parent.includes('/')) {
+        parent = parent.slice(0, parent.lastIndexOf('/'));
+        const parentKey = parent.toLowerCase();
+        if (files.has(parentKey) ||
+            (directories.has(parentKey) && directories.get(parentKey) !== parent)) {
+          return 'pathConflict';
+        }
+        directories.set(parentKey, parent);
+      }
+    }
+    return '';
+  }
+
+  const api = {send, createProgress, folderSelectionProblem};
   if (typeof module === 'object' && module.exports) module.exports = api;
   else scope.SimpleOfficeDocumentUpload = api;
 })(typeof window === 'undefined' ? globalThis : window);
