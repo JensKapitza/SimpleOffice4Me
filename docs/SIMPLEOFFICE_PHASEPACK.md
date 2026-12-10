@@ -2,6 +2,8 @@
 
 **Dokumente → Dokument öffnen → Downloadformat → SimpleOffice PhasePack**. Das reguläre Original bleibt eine eigene Option. **Kompression vergleichen** misst die gerade geöffnete Datei. Maximal 4 MiB pro Original in v1. Der Export benutzt dieselbe Lese-, VFS- und Transferfreigabe wie der vorhandene Dokument-Download. Die Ausgabe ist keine ZIP-Datei, kein Link, kein Ton und keine Verschlüsselung.
 
+Download und Kompressionsvergleich teilen sich pro Serverprozess einen Verarbeitungsplatz. Ist dieser belegt, wird nach der Rechte- und Größenprüfung ohne erneutes Lesen oder Komprimieren HTTP 503 zurückgegeben; anschließend kann der Benutzer erneut versuchen. Mehrere Serverprozesse haben jeweils einen eigenen Platz. Der Offline-Entpacker ist davon unabhängig.
+
 Auf dem Zielgerät die vorher einmal heruntergeladene `simpleoffice-phasepack-offline.html` in einem aktuellen Browser öffnen. Diese eine HTML-Datei nutzt ausschließlich eingebetteten Code. Das Archiv auswählen: Es wird automatisch geprüft und im Arbeitsspeicher entpackt. Erst **Original speichern** schreibt die Datei. Kein Upload, kein Login auf dem Zielgerät, keine automatische Ausführung, kein stilles Überschreiben. Eine Betriebssystem-Dateizuordnung und das getrennte Versandmenü mit Original/Spezialformat/authentifiziertem Link sind nicht Teil dieses PR.
 
 ## Format und Auswahl
