@@ -1,0 +1,135 @@
+import unittest
+from unittest.mock import Mock
+
+from tools.android_folder_picker_acceptance import (
+    FIXTURE_PATHS, confirm_folder, drawer_trigger, pick_fixture_folder, safe_emulator, use_folder,
+)
+
+
+class FolderPickerFixtureTests(unittest.TestCase):
+    @staticmethod
+    def device_node(**values):
+        return {"package": "com.google.android.documentsui", "enabled": "true", **values}
+
+    def test_only_real_enabled_files_buttons_are_accepted(self):
+        node = self.device_node(text="Use this folder")
+        self.assertTrue(use_folder(node))
+        self.assertFalse(use_folder({**node, "package": "de.simpleoffice4me.android"}))
+        self.assertFalse(use_folder({**node, "enabled": "false"}))
+        allow = self.device_node(text="Zulassen", **{"resource-id": "android:id/button1"})
+        self.assertTrue(confirm_folder(allow))
+        self.assertFalse(confirm_folder({**allow, "resource-id": "android:id/button2"}))
+        self.assertTrue(drawer_trigger(self.device_node(**{"content-desc": "Show roots"})))
+
+    def test_selection_runs_through_the_named_subfolder_and_confirmation(self):
+        full_path = [
+            self.device_node(**{"content-desc": "Show roots"}),
+            self.device_node(text="sdk_gphone64_x86_64"),
+            self.device_node(text="Documents"),
+            self.device_node(text="SimpleOffice-Test"),
+            self.device_node(text="Use this folder"),
+            self.device_node(text="Allow", **{"resource-id": "android:id/button1"}),
+        ]
+        for start in range(4):
+            with self.subTest(already_visible=start):
+                nodes = full_path[start:]
+                device = Mock()
+                device.nodes.return_value = []
+
+                def wait(predicate, _label):
+                    node = nodes[device.click.call_count]
+                    self.assertTrue(predicate(node))
+                    return node
+
+                device.wait_node.side_effect = wait
+                pick_fixture_folder(device, "sdk_gphone64_x86_64")
+                self.assertEqual(nodes, [call.args[0] for call in device.click.call_args_list])
+                device.adb.assert_not_called()
+
+    def test_picker_diagnostics_do_not_log_document_names_or_uris(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        device = Mock()
+        device.wait_node.side_effect = AssertionError("picker fixture not visible")
+        device.nodes.return_value = [self.device_node(
+            text="inaccessible-private-name.doc",
+            **{"resource-id": "com.google.android.documentsui:id/toolbar",
+               "content-desc": "content://example/private"},
+        )]
+        log = StringIO()
+        with redirect_stdout(log), self.assertRaisesRegex(AssertionError, "fixture not visible"):
+            pick_fixture_folder(device, "sdk_gphone64_x86_64")
+        self.assertIn("resources:toolbar", log.getvalue())
+        self.assertNotIn("private", log.getvalue())
+        device.click.assert_not_called()
+
+    def test_same_name_fixtures_have_distinct_bytes_and_paths(self):
+        names = [name for name in FIXTURE_PATHS if name.endswith("/same.txt")]
+        self.assertEqual(len(names), 2)
+        self.assertNotEqual(FIXTURE_PATHS[names[0]], FIXTURE_PATHS[names[1]])
+
+    def test_rejects_physical_serial_or_non_emulated_hardware(self):
+        self.assertTrue(safe_emulator("emulator-5564", "ranchu"))
+        self.assertFalse(safe_emulator("device-42", "ranchu"))
+        self.assertFalse(safe_emulator("emulator-5564", "qcom"))
+
+
+class FolderPickerPayloadLinkTests(unittest.TestCase):
+    def test_reads_only_local_original_link_without_following_external_origin(self):
+        from tools.android_folder_picker_acceptance import same_origin_document_url
+        origin = "http://127.0.0.1:8765"
+        self.assertEqual(origin + "/documents/id/preview",
+                         same_origin_document_url(origin, "/documents/id/preview"))
+        for href in ("https://example.net/documents/id/preview", "//example.net/documents/id/preview",
+                     "/communication/sms", "data:text/html,hi"):
+            with self.subTest(href=href), self.assertRaises(AssertionError):
+                same_origin_document_url(origin, href)
+
+
+    def test_hashes_fixture_in_authenticated_webview_and_rejects_mismatch(self):
+        from hashlib import sha256
+        from tools.android_folder_picker_acceptance import verify_original_bytes
+
+        page = Mock()
+        origin = "http://127.0.0.1:8765"
+        payload = FIXTURE_PATHS["eins/same.txt"]
+        page.evaluate.return_value = sha256(payload).hexdigest()
+        verify_original_bytes(page, origin, "/documents/id/preview", payload)
+        js, request = page.evaluate.call_args.args
+        self.assertIn('mode: "same-origin"', js)
+        self.assertIn('redirect: "error"', js)
+        self.assertEqual({"url": origin + "/documents/id/preview", "expectedSize": len(payload)}, request)
+        with self.assertRaisesRegex(AssertionError, "Persisted document bytes"):
+            verify_original_bytes(page, origin, "/documents/id/preview", FIXTURE_PATHS["zwei/same.txt"])
+        page.request.get.assert_not_called()
+
+
+class FolderPickerNativeRefreshTests(unittest.TestCase):
+    def test_waits_for_the_apps_own_main_frame_refresh_without_reloading(self):
+        from unittest.mock import MagicMock
+        from tools.android_folder_picker_acceptance import confirm_and_wait_for_document_refresh
+
+        origin = "http://127.0.0.1:8765"
+        page, start, status = MagicMock(), MagicMock(), MagicMock()
+        order = []
+        context = page.expect_event.return_value
+        context.__enter__.side_effect = lambda: order.append("subscribe")
+        start.click.side_effect = lambda: order.append("confirm")
+        context.__exit__.side_effect = lambda *_: order.append("navigation")
+        page.wait_for_load_state.side_effect = lambda _: order.append("loaded")
+        expect = Mock()
+        expect.return_value.to_contain_text.side_effect = lambda *_, **__: order.append("terminal")
+        confirm_and_wait_for_document_refresh(page, origin, start, status, expect)
+        self.assertEqual(order, ["subscribe", "confirm", "terminal", "navigation", "loaded"])
+        page.wait_for_load_state.assert_called_once_with("domcontentloaded")
+        page.reload.assert_not_called()
+        args, kwargs = page.expect_event.call_args
+        self.assertEqual(args, ("framenavigated",))
+        self.assertEqual(kwargs["timeout"], 60000)
+        predicate = kwargs["predicate"]
+        page.main_frame.url = origin + "/documents/"
+        self.assertTrue(predicate(page.main_frame))
+        self.assertFalse(predicate(Mock(url=origin + "/documents/")))
+        page.main_frame.url = origin + "/auth/login"
+        self.assertFalse(predicate(page.main_frame))

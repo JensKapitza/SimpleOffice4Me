@@ -143,7 +143,11 @@ public class MainActivity extends Activity {
     private volatile Uri pendingLocalFolderImportUri;
     private volatile boolean folderImportSelectionPending;
     private volatile String pendingFolderImportCsrf = "";
+    private volatile String pendingFolderImportOwner = "";
+    private volatile long pendingFolderImportEpoch = -1;
     private volatile String queuedFolderImportCsrf = "";
+    private volatile String queuedFolderImportOwner = "";
+    private volatile long folderImportVerifiedEpoch = -1;
     private volatile String queuedFolderImportId = "";
     private volatile boolean queuedFolderImportResumePending;
     private volatile AndroidFolderImportTask folderImportTask;
@@ -200,6 +204,7 @@ public class MainActivity extends Activity {
                 queuedFolderImportUris.addAll(resume.trees);
                 queuedFolderImportOwnedGrants.addAll(resume.owned);
                 queuedFolderImportId = resume.importId;
+                queuedFolderImportOwner = resume.ownerId;
                 queuedFolderImportResumePending = true;
             }
             retainedGrants.addAll(resume.owned);
@@ -658,6 +663,8 @@ public class MainActivity extends Activity {
                   + "preview:()=>String(window.SimpleOfficeAndroid.folderImportPreview(bridgeToken)),"
                   + "start:(csrf,maxBytes)=>String(window.SimpleOfficeAndroid.startFolderImport(bridgeToken,String(csrf||''),String(maxBytes||''))),"
                  + "cancel:()=>String(window.SimpleOfficeAndroid.cancelFolderImport(bridgeToken))};"
+                + "window.SimpleOfficeAndroid.checkFolderImportPageOwner(bridgeToken,"
+                + "String(document.querySelector('meta[name=csrf-token]')?.content||''));"
                 + "window.dispatchEvent(new Event('simpleoffice:native-ready'));"
                 + "const offlineOwner=String(document.documentElement.dataset.v3AndroidOfflineOwner||'').trim();"
                 + "const offlineEnabled=document.documentElement.dataset.v3AndroidOffline==='1'&&offlineOwner!=='';"
@@ -924,6 +931,11 @@ public class MainActivity extends Activity {
                         queuedCount > 0 ? queuedFolderMessage(queuedCount) : "Ordnerauswahl abgebrochen.");
                 return;
             }
+            if (pendingFolderImportEpoch != broadcastAudioPageEpoch || pendingFolderImportOwner.isEmpty()) {
+                clearPendingFolderImportSelection();
+                dispatchFolderQueueError("Ordnerauswahl ist nicht mehr mit der aktuellen Ansicht verbunden.");
+                return;
+            }
             Uri treeUri = data.getData();
             int grantFlags = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
             if (!"content".equalsIgnoreCase(treeUri.getScheme()) || grantFlags == 0) {
@@ -944,7 +956,8 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (!queuedFolderImportUris.isEmpty()
-                        && !sameCsrfToken(queuedFolderImportCsrf, pendingFolderImportCsrf)) {
+                        && (!sameCsrfToken(queuedFolderImportOwner, pendingFolderImportOwner)
+                                || !sameCsrfToken(queuedFolderImportCsrf, pendingFolderImportCsrf))) {
                     clearPendingFolderImportSelection();
                     List<Uri> staleGrants = clearQueuedFolderImports();
                     releaseFolderImportGrants(staleGrants);
@@ -979,6 +992,8 @@ public class MainActivity extends Activity {
             synchronized (queuedFolderImportUris) {
                 if (queuedFolderImportUris.isEmpty()) {
                     queuedFolderImportCsrf = pendingFolderImportCsrf;
+                    queuedFolderImportOwner = pendingFolderImportOwner;
+                    folderImportVerifiedEpoch = pendingFolderImportEpoch;
                     queuedFolderImportId = UUID.randomUUID().toString().replace("-", "");
                     queuedFolderImportResumePending = false;
                 }
@@ -987,26 +1002,26 @@ public class MainActivity extends Activity {
                 try {
                     AndroidFolderImportGrantStore.saveResume(
                             this, queuedFolderImportUris, queuedFolderImportOwnedGrants,
-                            queuedFolderImportId, queuedFolderImportCsrf);
+                            queuedFolderImportId, queuedFolderImportOwner);
                 } catch (IllegalArgumentException | IllegalStateException error) {
                     queuedFolderImportUris.remove(treeUri);
                     queuedFolderImportOwnedGrants.remove(treeUri);
                     if (queuedFolderImportUris.isEmpty()) {
                         queuedFolderImportCsrf = "";
                         queuedFolderImportId = "";
+                        queuedFolderImportOwner = "";
+                        folderImportVerifiedEpoch = -1;
                         queuedFolderImportResumePending = false;
                         AndroidFolderImportGrantStore.clearResume(this);
                     }
                     if (!alreadyPersisted) {
                         releaseFolderImportGrants(java.util.Collections.singletonList(treeUri));
                     }
-                    pendingFolderImportCsrf = "";
-                    folderImportSelectionPending = false;
+                    clearPendingFolderImportSelection();
                     dispatchFolderQueueError("Ordnerimport kann nicht für eine sichere Wiederaufnahme gespeichert werden.");
                     return;
                 }
-                pendingFolderImportCsrf = "";
-                folderImportSelectionPending = false;
+                clearPendingFolderImportSelection();
             }
             int queuedCount = queuedFolderImportCount();
             dispatchFolderImportUpdate("queued", queuedCount, AndroidFolderImportTask.MAX_TREES,
@@ -1077,6 +1092,8 @@ public class MainActivity extends Activity {
                 folderImportTask = null;
                 folderImportSelectionPending = false;
                 queuedFolderImportId = "";
+                queuedFolderImportOwner = "";
+                folderImportVerifiedEpoch = -1;
                 queuedFolderImportResumePending = false;
                 AndroidFolderImportGrantStore.clearResume(this);
             }
@@ -1121,6 +1138,8 @@ public class MainActivity extends Activity {
             queuedFolderImportOwnedGrants.clear();
             queuedFolderImportCsrf = "";
             queuedFolderImportId = "";
+            queuedFolderImportOwner = "";
+            folderImportVerifiedEpoch = -1;
             queuedFolderImportResumePending = false;
             AndroidFolderImportGrantStore.clearResume(this);
             return owned;
@@ -1138,7 +1157,24 @@ public class MainActivity extends Activity {
         synchronized (queuedFolderImportUris) {
             folderImportSelectionPending = false;
             pendingFolderImportCsrf = "";
+            pendingFolderImportOwner = "";
+            pendingFolderImportEpoch = -1;
         }
+    }
+
+    private AndroidBroadcastOwnerClient.FolderImportOwner verifyFolderImportOwner(String token, String csrf, long epoch) {
+        try {
+            return AndroidBroadcastOwnerGate.PROCESS.confirm(
+                    () -> folderImportBridgeAllowed(token) && broadcastAudioPageEpoch == epoch,
+                    () -> CookieManager.getInstance().getCookie(LOCAL_URL), csrf,
+                    AndroidBroadcastOwnerClient::lookupFolderImport);
+        } catch (IOException error) {
+            return null;
+        }
+    }
+
+    private boolean folderImportOwnerVisible() {
+        return queuedFolderImportOwner.isEmpty() || folderImportVerifiedEpoch == broadcastAudioPageEpoch;
     }
 
     private void dispatchFolderQueueError(String message) {
@@ -1455,6 +1491,20 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void checkFolderImportPageOwner(String token, String csrf) {
+            if (!folderImportBridgeAllowed(token) || queuedFolderImportOwner.isEmpty()
+                    || !AndroidDeviceSourcePreview.isCsrf(csrf) || folderImportOwnerVisible()) return;
+            long epoch = broadcastAudioPageEpoch;
+            var owner = verifyFolderImportOwner(token, csrf, epoch);
+            if (owner == null) return;
+            synchronized (queuedFolderImportUris) {
+                if (epoch == broadcastAudioPageEpoch && owner.matches(queuedFolderImportOwner)) {
+                    folderImportVerifiedEpoch = epoch;
+                }
+            }
+        }
+
+        @JavascriptInterface
         public String addFolderToImportQueue(String token, String csrfToken) {
             if (!folderImportBridgeAllowed(token)) return "blocked";
             String csrf = csrfToken == null ? "" : csrfToken.trim();
@@ -1464,19 +1514,26 @@ public class MainActivity extends Activity {
                 if (activeTask.matchesCsrf(csrf)) return "busy";
                 return activeTask.cancel() ? "session-changed" : "finishing";
             }
+            long epoch = broadcastAudioPageEpoch;
+            var owner = verifyFolderImportOwner(token, csrf, epoch);
+            if (owner == null) return "blocked";
             List<Uri> staleGrants = null;
             synchronized (queuedFolderImportUris) {
+                if (epoch != broadcastAudioPageEpoch || !folderImportBridgeAllowed(token)) return "blocked";
                 if (folderImportSelectionPending || folderImportTask != null) return "busy";
-                if (!queuedFolderImportUris.isEmpty() && queuedFolderImportCsrf.isEmpty()
-                        && AndroidFolderImportGrantStore.resumeMatchesCsrf(MainActivity.this, csrf)) {
+                boolean sameOwner = owner.matches(queuedFolderImportOwner);
+                if (sameOwner && queuedFolderImportResumePending) {
                     queuedFolderImportCsrf = csrf;
+                    folderImportVerifiedEpoch = epoch;
                 }
                 if (!queuedFolderImportUris.isEmpty()
-                        && !sameCsrfToken(queuedFolderImportCsrf, csrf)) {
+                        && (!sameOwner || !sameCsrfToken(queuedFolderImportCsrf, csrf))) {
                     staleGrants = clearQueuedFolderImports();
                 } else {
                     if (MainActivity.this.queuedFolderImportCount() >= AndroidFolderImportTask.MAX_TREES) return "limit";
                     pendingFolderImportCsrf = csrf;
+                    pendingFolderImportOwner = owner.id();
+                    pendingFolderImportEpoch = epoch;
                     folderImportSelectionPending = true;
                 }
             }
@@ -1487,6 +1544,10 @@ public class MainActivity extends Activity {
                 return "session-changed";
             }
             mainHandler.post(() -> {
+                if (epoch != broadcastAudioPageEpoch || !folderImportBridgeAllowed(token)) {
+                    clearPendingFolderImportSelection();
+                    return;
+                }
                 Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
@@ -1503,12 +1564,13 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public int queuedFolderImportCount(String token) {
-            return folderImportBridgeAllowed(token) ? MainActivity.this.queuedFolderImportCount() : 0;
+            return folderImportBridgeAllowed(token) && folderImportOwnerVisible()
+                    ? MainActivity.this.queuedFolderImportCount() : 0;
         }
 
         @JavascriptInterface
         public String folderImportQueueMessage(String token) {
-            if (!folderImportBridgeAllowed(token)) return "";
+            if (!folderImportBridgeAllowed(token) || !folderImportOwnerVisible()) return "";
             int count = MainActivity.this.queuedFolderImportCount();
             AndroidFolderImportTask task = folderImportTask;
             if (task != null && task.isRetryPending()) {
@@ -1521,19 +1583,19 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean folderImportPrepared(String token) {
             AndroidFolderImportTask task = folderImportTask;
-            return folderImportBridgeAllowed(token) && task != null && task.isPrepared();
+            return folderImportBridgeAllowed(token) && folderImportOwnerVisible() && task != null && task.isPrepared();
         }
 
         @JavascriptInterface
         public boolean folderImportRunning(String token) {
             AndroidFolderImportTask task = folderImportTask;
-            return folderImportBridgeAllowed(token) && task != null && task.isRunning();
+            return folderImportBridgeAllowed(token) && folderImportOwnerVisible() && task != null && task.isRunning();
         }
 
         @JavascriptInterface
         public String folderImportPreview(String token) {
             AndroidFolderImportTask task = folderImportTask;
-            return folderImportBridgeAllowed(token) && task != null ? task.getPreviewMessage() : "";
+            return folderImportBridgeAllowed(token) && folderImportOwnerVisible() && task != null ? task.getPreviewMessage() : "";
         }
 
         @JavascriptInterface
@@ -1548,9 +1610,12 @@ public class MainActivity extends Activity {
                 return "invalid";
             }
             if (maxBytes <= 0 || maxBytes > 4L * 1024 * 1024 * 1024) return "invalid";
+            long epoch = broadcastAudioPageEpoch;
+            var owner = verifyFolderImportOwner(token, csrf, epoch);
+            if (owner == null || epoch != broadcastAudioPageEpoch) return "blocked";
             AndroidFolderImportTask preparedTask = folderImportTask;
             if (preparedTask != null) {
-                if (!preparedTask.matchesCsrf(csrf)) {
+                if (!owner.matches(queuedFolderImportOwner) || !preparedTask.matchesCsrf(csrf)) {
                     return preparedTask.cancel() ? "session-changed" : "finishing";
                 }
                 if (!preparedTask.confirm()) return "busy";
@@ -1565,13 +1630,15 @@ public class MainActivity extends Activity {
             List<Uri> staleGrants = null;
             AndroidFolderImportTask task = null;
             synchronized (queuedFolderImportUris) {
+                if (epoch != broadcastAudioPageEpoch || !folderImportBridgeAllowed(token)) return "blocked";
                 if (folderImportSelectionPending || folderImportTask != null) return "busy";
                 if (queuedFolderImportUris.isEmpty()) return "empty";
-                if (queuedFolderImportCsrf.isEmpty()
-                        && AndroidFolderImportGrantStore.resumeMatchesCsrf(MainActivity.this, csrf)) {
+                boolean sameOwner = owner.matches(queuedFolderImportOwner);
+                if (sameOwner && queuedFolderImportResumePending) {
                     queuedFolderImportCsrf = csrf;
+                    folderImportVerifiedEpoch = epoch;
                 }
-                if (!sameCsrfToken(queuedFolderImportCsrf, csrf)) {
+                if (!sameOwner || !sameCsrfToken(queuedFolderImportCsrf, csrf)) {
                     staleGrants = clearQueuedFolderImports();
                 } else {
                     List<Uri> trees = new ArrayList<>(queuedFolderImportUris);
@@ -1609,7 +1676,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String cancelFolderImport(String token) {
-            if (!folderImportBridgeAllowed(token)) return "blocked";
+            if (!folderImportBridgeAllowed(token) || !folderImportOwnerVisible()) return "blocked";
             AndroidFolderImportTask task = folderImportTask;
             if (task != null) {
                 return task.cancel() ? "ok" : "finishing";
@@ -1623,6 +1690,8 @@ public class MainActivity extends Activity {
                 queuedFolderImportOwnedGrants.clear();
                 queuedFolderImportCsrf = "";
                 queuedFolderImportId = "";
+                queuedFolderImportOwner = "";
+                folderImportVerifiedEpoch = -1;
                 queuedFolderImportResumePending = false;
                 AndroidFolderImportGrantStore.clearResume(MainActivity.this);
             }
@@ -2352,9 +2421,10 @@ public class MainActivity extends Activity {
             queuedFolderImportOwnedGrants.clear();
             queuedFolderImportCsrf = "";
             queuedFolderImportId = "";
+            queuedFolderImportOwner = "";
+            folderImportVerifiedEpoch = -1;
             queuedFolderImportResumePending = false;
-            pendingFolderImportCsrf = "";
-            folderImportSelectionPending = false;
+            clearPendingFolderImportSelection();
         }
         ScreenCaptureService.setListener(null);
         localPageVisible = false;

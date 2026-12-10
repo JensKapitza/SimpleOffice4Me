@@ -59,6 +59,19 @@ class JsonConfirmServiceTests(unittest.TestCase):
         self.assertEqual(self.add(), {"already_imported": 2})
         self.assertEqual(before, list(self.objects.iter_owned_inventory("target")))
 
+    def test_description_added_to_v1_source_requires_review_without_overwrite(self):
+        self.catalog["version"] = 1
+        self.assertEqual(self.add(), {"created": 2})
+        before = list(self.objects.iter_owned_inventory("target"))
+        self.catalog["version"] = 2
+        self.catalog["books"][0]["description"] = "Nachträglich ergänzt"
+        counts, _ = preview_catalog_json(
+            self.root, json.dumps(self.catalog).encode(), "target", "target", "umzug")
+        self.assertEqual(counts, {"changed_source_record": 1, "already_imported": 1})
+        with self.assertRaisesRegex(CsvMigrationError, "confirm_valid_only"):
+            self.add()
+        self.assertEqual(before, list(self.objects.iter_owned_inventory("target")))
+
     def test_csv_source_label_cannot_alias_json_source(self):
         source = "own-json.v1." + hashlib.sha256(b"umzug").hexdigest()[:48]
         key = self.catalog["books"][0]["source_id"]

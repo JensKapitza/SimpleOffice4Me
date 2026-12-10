@@ -202,7 +202,7 @@
     }
   };
   refreshFolderPicker();
-  document.addEventListener('simpleoffice:native-ready', refreshFolderPicker);
+  window.addEventListener('simpleoffice:native-ready', refreshFolderPicker);
   pickFileButton.addEventListener('click', () => { if (!browserFolderImportRunning) files.click(); });
   folderButton.addEventListener('click', () => {
     // The Android bridge is injected after WebView onPageFinished. Resolve it

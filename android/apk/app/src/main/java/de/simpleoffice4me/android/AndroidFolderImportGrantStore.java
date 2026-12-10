@@ -9,9 +9,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -27,6 +24,7 @@ final class AndroidFolderImportGrantStore {
     private static final String SOURCE_ID_SALT_KEY = "source-identity-salt-v1";
     private static final String RESUME_KEY = "pending-folder-import";
     private static final Pattern IMPORT_ID = Pattern.compile("[0-9a-f]{32}");
+    private static final Pattern OWNER_ID = Pattern.compile("[0-9a-f]{64}");
 
     private AndroidFolderImportGrantStore() {}
 
@@ -101,13 +99,13 @@ final class AndroidFolderImportGrantStore {
             List<Uri> trees = readUris(value.getJSONArray("trees"));
             List<Uri> owned = readUris(value.getJSONArray("owned"));
             String importId = value.getString("import_id");
-            String csrfHash = value.getString("csrf_hash");
+            String ownerId = value.getString("owner_id");
             if (trees.isEmpty() || trees.size() > AndroidFolderImportTask.MAX_TREES
-                    || !IMPORT_ID.matcher(importId).matches() || csrfHash.length() != 64
+                    || !IMPORT_ID.matcher(importId).matches() || !OWNER_ID.matcher(ownerId).matches()
                     || !trees.containsAll(owned)) {
                 throw new JSONException("invalid saved folder-import state");
             }
-            return new ResumeState(trees, owned, importId, csrfHash);
+            return new ResumeState(trees, owned, importId, ownerId);
         } catch (JSONException | IllegalArgumentException error) {
             clearResume(context);
             android.util.Log.w("AndroidFolderImport", "Discarded invalid saved folder-import state.");
@@ -116,9 +114,10 @@ final class AndroidFolderImportGrantStore {
     }
 
     static synchronized void saveResume(
-            Context context, List<Uri> trees, List<Uri> owned, String importId, String csrfToken) {
+            Context context, List<Uri> trees, List<Uri> owned, String importId, String ownerId) {
         if (trees.isEmpty() || trees.size() > AndroidFolderImportTask.MAX_TREES
-                || !IMPORT_ID.matcher(importId).matches() || !trees.containsAll(owned)) {
+                || !IMPORT_ID.matcher(importId).matches() || !trees.containsAll(owned)
+                || ownerId == null || !OWNER_ID.matcher(ownerId).matches()) {
             throw new IllegalArgumentException("invalid folder-import resume state");
         }
         JSONArray treeValues = new JSONArray();
@@ -130,21 +129,13 @@ final class AndroidFolderImportGrantStore {
             value.put("trees", treeValues);
             value.put("owned", ownedValues);
             value.put("import_id", importId);
-            value.put("csrf_hash", sha256(csrfToken));
+            value.put("owner_id", ownerId);
             if (!preferences(context).edit().putString(RESUME_KEY, value.toString()).commit()) {
                 throw new IllegalStateException("Android konnte den Wiederaufnahmestatus nicht speichern.");
             }
         } catch (JSONException error) {
             throw new IllegalStateException("Android konnte den Wiederaufnahmestatus nicht speichern.", error);
         }
-    }
-
-    static synchronized boolean resumeMatchesCsrf(Context context, String csrfToken) {
-        ResumeState state = restoreResume(context);
-        if (state == null) return false;
-        return MessageDigest.isEqual(
-                state.csrfHash.getBytes(StandardCharsets.US_ASCII),
-                sha256(csrfToken).getBytes(StandardCharsets.US_ASCII));
     }
 
     static synchronized void clearResume(Context context) {
@@ -189,29 +180,17 @@ final class AndroidFolderImportGrantStore {
         return result;
     }
 
-    private static String sha256(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(StandardCharsets.UTF_8));
-            StringBuilder result = new StringBuilder(digest.length * 2);
-            for (byte item : digest) result.append(String.format(java.util.Locale.ROOT, "%02x", item & 0xff));
-            return result.toString();
-        } catch (NoSuchAlgorithmException error) {
-            throw new IllegalStateException("SHA-256 is unavailable.", error);
-        }
-    }
-
     static final class ResumeState {
         final List<Uri> trees;
         final List<Uri> owned;
         final String importId;
-        final String csrfHash;
+        final String ownerId;
 
-        ResumeState(List<Uri> trees, List<Uri> owned, String importId, String csrfHash) {
+        ResumeState(List<Uri> trees, List<Uri> owned, String importId, String ownerId) {
             this.trees = trees;
             this.owned = owned;
             this.importId = importId;
-            this.csrfHash = csrfHash;
+            this.ownerId = ownerId;
         }
     }
 
