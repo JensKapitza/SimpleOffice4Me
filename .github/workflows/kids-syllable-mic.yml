@@ -45,6 +45,14 @@ jobs:
         run: |
           node --test tests/kids_syllable_mic.test.cjs
           python -m unittest -v tests.test_kids_syllable_mic tests.test_kids_syllable_mic_browser
+      - name: Provision a silent audio sink for headless Firefox
+        run: |
+          sudo apt-get install -y --no-install-recommends pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
+          pactl load-module module-null-sink sink_name=simpleoffice_test_sink
+          pactl list short sinks | grep -w simpleoffice_test_sink
+          echo "PULSE_SINK=simpleoffice_test_sink" >> "$GITHUB_ENV"
       - name: Verify the same synthetic Kids audio flows in Firefox
         env:
           PYTHONPATH: .:tests
