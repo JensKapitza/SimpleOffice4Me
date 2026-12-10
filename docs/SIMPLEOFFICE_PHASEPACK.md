@@ -174,3 +174,31 @@ python -m tools.pack_phasepack daten.bin daten.simpleoffice-phasepack \
 Alternativ in Python: `pack(data, "daten.bin", generator_hint=GeneratorHint(1, 0x9fe5a025))`; `GeneratorHint` wird aus `app.simpleoffice_file_generators` importiert. Für LCG32 ist die ID 2 bzw. `--generator lcg32`. Der Startwert bezeichnet das erste vollständig ausgegebene 32-Bit-Wort an Byteposition null, nicht den Zustand vor einem eventuell separat ausgeführten PRNG-Schritt. Diese Version unterstützt Quellen, die ab Byte null durchgehend diesem Generator folgen; keine frei definierbaren Offsets, keine Formel und keine beliebige Generatordatei. Den Hinweis gibt es in API und Kommandozeile, nicht als neues Feld im Dokumentbereich.
 
 PhasePack versucht den Hinweis neben den normalen Kandidaten und korrigiert jede Abweichung. Ein falscher Startwert verändert deshalb nicht die Originaldaten. Wenn er nichts spart, wird er nicht verwendet. Der Offline-Entpacker benötigt keinen zusätzlichen Startwert; die benötigten Blockzustände stehen ohnehin im bisherigen Archivformat. Generatoren und der übergebene Startwert sind kein Schutz für Geheimnisse.
+
+## PDF: LZW-Bitstruktur je Datei kombinieren
+
+Bei einem PDF mit direkt gespeicherten LZW-Streams probiert der Encoder pro Datei drei verlustfreie Anordnungen der LZW-Codewörter: obere Bits als Bytes, als Halbbytes oder jeweils als eigene Bitebene. Für **jede** Anordnung wird separat gemessen: starkes Deflate allein sowie, wenn ein Modell passt, 64-KiB-Phase, adaptive 4/64-KiB-Phase und Generator mit exaktem Rest vor starkem Deflate. Stärkeres, normales Deflate ohne Vorstufe und sämtliche bisherigen Datei-Optionen bleiben im Rennen. Der Gewinner ist das kleinste **vollständige** getestete Archiv einschließlich aller Kopfdaten, nicht ein theoretisches Optimum. Ein explizit gegebener Startwert ist nur in der ursprünglichen Reihenfolge gültig und wird nach einer Umsortierung nicht übernommen.
+
+Die Analyse ist Bestandteil des Packens; sie ist nicht die Benchmark-Methode und hängt nicht von Dateiendung, Vorwissen zum Dokument oder externen Programmen ab. In **Kompression vergleichen** sieht man Kandidatengrößen und **Vorteil der PDF-Vorstufe** gegenüber dem besten Profil ohne Vorstufe. Ist die Zahl negativ oder null, wird die Vorstufe nicht ausgewählt. PDFs ohne unterstütztes LZW, etwa JBIG2- oder Flate-PDFs, bleiben beim normalen Ablauf. Bereits gepackte Objektdaten werden nicht als Bilder oder Text analysiert; die Vorstufe sortiert nur bereits kodierte LZW-Wörter um.
+
+Neue Archivmodi 8 (Deflate über PDF-Layout) und 9 (Deflate über Phase/Generator über PDF-Layout). Modus 9 speichert zunächst die Layoutgröße als u32 und einen Typ 1/4/6 für den jeweiligen PhasePack-Strom. Layoutkopf `LZWP`: Anordnung u8 (0 Byte, 1 Halbbyte, 2 vier Bitebenen), drei reservierte Nullbytes, fünf u32 (Streamzahl, Literalbytes, Anzahl Codewörter, Länge oberer Ebene(n), Länge Restbytes); dann pro erfasstem Stream drei u32 für Literalstrecke, Codewortanzahl und Restlänge. Darauf folgen verbliebene Originalbytes, niederwertige Codebytes, obere Ebenen sowie Füllbits und zusätzliche Restbytes. Alle Kopfzahlen sind Big Endian. Beim Wiederaufbau bleiben alle Originalbytes einschließlich Metadaten, Streamenden und möglicher Signaturen unverändert. Modi 0–7 sind mit der neuen Offline-HTML weiter lesbar; alte HTML-Entpacker lehnen die neuen Modi ab.
+
+Nur einfache, direkt begrenzte LZW-Streams mit Standard-EarlyChange werden erkannt. Keine LZW-Dekompression zu unbeschränkten Pixeldaten, keine PDF-Umsetzung, kein Netzwerk. Bereits vorhandene Archivgrenze 4 MiB für das Original, höchstens 4.096 Streams und maximal doppelte Originalgröße plus 4.096 Byte für die reversible Zwischenbeschreibung. Der Decoder prüft alle Teilgrößen, Codes, Endmarkierungen und die CRC des gesamten Originals, bevor er eine Datei anbietet. Ein Paket, das mehr Rechenzeit kostet und keine Bytes spart, erhält keinen Vorrang.
+
+### Reale Vergleichsdatei `fcd14492.pdf`
+
+1.178.352 Originalbytes, 189 Seiten, 344 LZW-Streams, kein JBIG2-Stream. Trotz Ablage im JBIG2-Ordner ist diese Datei ein LZW-Beispiel. Dieselbe Datei lässt sich mit `python -m tools.benchmark_simpleoffice_file --generators-only libs/jbig2enc/fcd14492.pdf` nachmessen.
+
+| PhasePack-Kandidat | Archivgröße in Byte |
+| --- | ---: |
+| Bisheriges Deflate ohne Vorstufe | 1.067.876 |
+| Starkes Deflate ohne Vorstufe | 1.065.553 |
+| LZW-Bytes + starkes Deflate | 1.092.083 |
+| LZW-Bytes + adaptive Phase + starkes Deflate | 1.092.913 |
+| LZW-Halbbytes + starkes Deflate | 1.070.799 |
+| LZW-Halbbytes + adaptive Phase + starkes Deflate | 1.071.139 |
+| LZW-Bitebenen + starkes Deflate | **1.044.946** |
+| LZW-Bitebenen + 64-KiB-Phase + starkes Deflate | 1.054.141 |
+| LZW-Bitebenen + adaptive Phase + starkes Deflate | 1.056.025 |
+
+Die Zusatzphasen und der fehlende Generator-Kandidat werden beim Packen nicht erzwungen. Der Sieger spart 20.607 B gegenüber dem stärksten untransformierten PhasePack-Profil und 22.930 B gegenüber dem bisherigen PhasePack. Das unveränderte Dokument wurde aus jedem angebotenen Archivmodus und jeder gemessenen Anordnung im Offline-JavaScript wiederhergestellt. Lokal dauerte die vollständige Suche im Median dreier Packläufe rund 5,37 s, vorher rund 0,68 s. Der vorhandene 7-Zip-23.01-CI-Messwert für dieselbe Datei war 1.055.369 B; das ist ein Größenvergleich, kein Laufzeitvergleich zwischen verschiedenen Rechnern.

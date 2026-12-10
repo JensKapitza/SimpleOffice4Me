@@ -140,6 +140,9 @@ def main():
                             if generator_gain is not None else "kein Generatormodell")
         print(f"| {label}: PhasePack-Modus | {profile['mode']} | – | {phase_result}; {generator_result} | – |")
 
+        if profile["pdf_gain"] is not None:
+            for name, size in profile["sizes"].items():
+                print(f"| {label}: PDF-Profil | {name} | {size} | {len(blob) - size} | – |")
     benchmark_continuous_hint()
 
 

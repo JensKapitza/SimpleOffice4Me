@@ -111,18 +111,100 @@
     if (at !== payload.length) fail();
     return out;
   }
+  function pdfFromLayout(bytes, size) {
+    if (bytes.length < 28 || bytes[0] !== 76 || bytes[1] !== 90 || bytes[2] !== 87 || bytes[3] !== 80 ||
+        bytes[4] > 2 || bytes[5] || bytes[6] || bytes[7]) fail();
+    const kind = bytes[4], view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const entries = view.getUint32(8), literals = view.getUint32(12), codes = view.getUint32(16);
+    const highLength = view.getUint32(20), tails = view.getUint32(24), stride = Math.ceil(codes / 8);
+    const expectedHigh = kind === 0 ? codes : kind === 1 ? Math.ceil(codes / 2) : 4 * stride;
+    const metadataEnd = 28 + 12 * entries, literalEnd = metadataEnd + literals;
+    const codeEnd = literalEnd + codes, highEnd = codeEnd + highLength;
+    if (!entries || entries > 4096 || literals > size || codes > size || tails > size ||
+        highLength !== expectedHigh || highEnd + tails !== bytes.length) fail();
+
+    const out = new Uint8Array(size);
+    let at = 0, plain = metadataEnd, index = 0, tail = highEnd;
+    function put(value) {
+      if (at >= size) fail();
+      out[at++] = value;
+    }
+    function append(start, length) {
+      if (length > size - at) fail();
+      out.set(bytes.subarray(start, start + length), at);
+      at += length;
+    }
+    function high(i) {
+      if (kind === 0) return bytes[codeEnd + i];
+      if (kind === 1) return (bytes[codeEnd + Math.floor(i / 2)] >>> (i % 2 ? 0 : 4)) & 15;
+      let v = 0;
+      for (let bit = 0; bit < 4; bit++)
+        v |= ((bytes[codeEnd + bit * stride + Math.floor(i / 8)] >>> (7 - i % 8)) & 1) << bit;
+      return v;
+    }
+
+    for (let offset = 28; offset < metadataEnd; offset += 12) {
+      const skip = view.getUint32(offset), count = view.getUint32(offset + 4), rest = view.getUint32(offset + 8);
+      if (skip > literalEnd - plain || count < 2 || count > codes - index || rest > bytes.length - tail) fail();
+      append(plain, skip);
+      plain += skip;
+      let width = 9, next = 258, first = true, acc = 0, bits = 0;
+      for (let i = 0; i < count; i++, index++) {
+        const code = bytes[literalEnd + index] | (high(index) << 8);
+        if ((i === 0 && code !== 256) || (code === 257) !== (i === count - 1) ||
+            code >= (1 << width) || code > next || (first && code > 257)) fail();
+        acc = (acc << width) | code;
+        bits += width;
+        while (bits >= 8) {
+          bits -= 8;
+          put(acc >>> bits);
+          acc &= (1 << bits) - 1;
+        }
+        if (code === 256) {
+          width = 9; next = 258; first = true;
+        } else if (first) first = false;
+        else if (code !== 257 && next < 4096) {
+          next++;
+          if (width < 12 && next === (1 << width) - 1) width++;
+        }
+      }
+      const padded = bits ? 1 : 0;
+      if (bits) {
+        if (!rest || bytes[tail] >= (1 << (8 - bits))) fail();
+        put((acc << (8 - bits)) | bytes[tail]);
+      }
+      append(tail + padded, rest - padded);
+      tail += rest;
+    }
+    append(plain, literalEnd - plain);
+    if (at !== size || index !== codes || tail !== bytes.length) fail();
+    return out;
+  }
+
+  async function pdfArchive(body, size, mode) {
+    const max = 2 * size + 4096;
+    if (mode === 8) return pdfFromLayout(await inflate(body, max), size);
+    if (body.length < 6) fail();
+    const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+    const layoutSize = view.getUint32(0), submode = body[4];
+    if (layoutSize < 28 || layoutSize > max || ![1, 4, 6].includes(submode)) fail();
+    const stream = await inflate(body.subarray(5), layoutSize + 5 * Math.ceil(layoutSize / BLOCK));
+    return pdfFromLayout(phaseDecode(stream, layoutSize, submode >= 4, submode === 6), size);
+  }
+
   async function unpack(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length < 17 || bytes.length > MAX_ARCHIVE ||
         bytes[0] !== 83 || bytes[1] !== 80 || bytes[2] !== 80 || bytes[3] !== 49 || bytes[5] !== 0) fail();
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const mode = bytes[4], nameSize = view.getUint16(6), size = view.getUint32(8), checksum = view.getUint32(12);
-    if (mode > 7 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
+    if (mode > 9 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
     let name = new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(16, 16 + nameSize));
     if (!name || /^ |[ .]$|[\/\\:<>"|?*\p{Cc}\p{Cf}]/u.test(name) ||
         /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(name)) name = 'original.bin';
     let body = bytes.subarray(16 + nameSize);
     if (mode === 2 || mode === 3 || mode === 5 || mode === 7) body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
-    const data = [1, 3, 4, 5, 6, 7].includes(mode) ? phaseDecode(body, size, mode >= 4, mode >= 6) : body;
+    const data = mode >= 8 ? await pdfArchive(body, size, mode)
+      : [1, 3, 4, 5, 6, 7].includes(mode) ? phaseDecode(body, size, mode >= 4, mode >= 6) : body;
     if (data.length !== size || crc32(data) !== checksum) fail();
     return {name, data};
   }

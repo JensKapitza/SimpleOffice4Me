@@ -18,6 +18,10 @@
 <p>{{ 'Generator advantage over the best mode without a generator (bytes)' if g.language == 'en' else 'Generatorvorteil gegenüber dem besten Modus ohne Generator (Byte)' }}:
   <strong>{{ phase_profile.generator_gain }}</strong> · {{ 'Generator blocks selected' if g.language == 'en' else 'Gewählte Generatorblöcke' }}: {{ phase_profile.generator_blocks }}.</p>
 {% endif %}
+{% if phase_profile.pdf_gain is not none %}
+<p>{{ 'PDF transform advantage (bytes; negative means larger)' if g.language == 'en' else 'Vorteil der PDF-Vorstufe (Byte; negativ heißt größer)' }}:
+  <strong>{{ phase_profile.pdf_gain }}</strong>.</p>
+{% endif %}
 <details class="mb-3"><summary>{{ 'Show all PhasePack modes' if g.language == 'en' else 'Alle PhasePack-Modi anzeigen' }}</summary><ul>{% for mode, size in phase_profile.sizes.items() %}<li>{{ mode }}: {{ size }} Byte</li>{% endfor %}</ul></details>
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id) }}">SimpleOffice PhasePack</a>

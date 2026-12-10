@@ -7,6 +7,7 @@ import unicodedata
 import zlib
 
 from .simpleoffice_file_generators import GeneratorHint, candidates as _generator_candidates, predict as _predict
+from .simpleoffice_file_pdf import variants as _pdf_variants
 
 LIMIT = 4 * 1024 * 1024
 MAX_ARCHIVE = LIMIT + 1024
@@ -182,8 +183,37 @@ def _phase_streams(data: bytes, *, use_generators: bool, generator_hint: Generat
     return bytes(classic), bytes(mixed), bytes(generated), classic_models, mixed_models, groups, generator_models
 
 
+def _strong_deflate(data: bytes) -> bytes:
+    codec = zlib.compressobj(9, zlib.DEFLATED, 15, 9)
+    return codec.compress(data) + codec.flush()
+
+
+def _pdf_candidates(content: bytes, *, use_generators: bool):
+    labels = ("LZW-Bytes", "LZW-Halbbytes", "LZW-Bitebenen")
+    candidates = []
+    for kind, layout in _pdf_variants(content):
+        if len(layout) > 2 * len(content) + 4096:
+            continue
+        direct = _strong_deflate(layout)
+        candidates.append((8, direct, f"PDF {labels[kind]} + Deflate"))
+        # Treat each layout independently. An original producer hint has its
+        # offsets in the original bytes and must not be used after reordering.
+        phase, mixed, gen, model_count, _, groups, generators = _phase_streams(
+            layout, use_generators=use_generators, generator_hint=None
+        )
+        for mode, value, enabled, title in (
+            (1, phase, model_count, "Phase 64 KiB"),
+            (4, mixed, groups, "Phase adaptiv 4/64 KiB"),
+            (6, gen, generators, "Generator + exakter Rest"),
+        ):
+            if enabled:
+                payload = struct.pack(">IB", len(layout), mode) + _strong_deflate(value)
+                candidates.append((9, payload, f"PDF {labels[kind]} + {title} + Deflate"))
+    return candidates
+
+
 def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = True,
-                       generator_hint: GeneratorHint | None = None):
+                       generator_hint: GeneratorHint | None = None, use_pdf: bool = True):
     """Return one archive and the sizes before selecting a payload."""
     if len(content) > LIMIT:
         raise ValueError("archive size limit")
@@ -197,8 +227,6 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
         candidates += [(4, mixed), (5, zlib.compress(mixed, 6))]
     if generators:
         candidates += [(6, generated), (7, zlib.compress(generated, 6))]
-    mode, payload = min(candidates, key=lambda item: len(item[1]))
-    archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
     names = ("Originalbytes", "Phase 64 KiB", "Deflate ohne Phase", "Phase 64 KiB + Deflate",
              "Phase adaptiv 4/64 KiB", "Phase adaptiv 4/64 KiB + Deflate",
              "Generator + exakter Rest", "Generator + exakter Rest + Deflate")
@@ -206,7 +234,18 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
     sizes = {names[key]: overhead + len(value) for key, value in candidates}
     phase_sizes = [size for label, size in sizes.items() if label.startswith("Phase ")]
     baseline = min(size for label, size in sizes.items() if not label.startswith("Generator "))
-    return archive, {"mode": names[mode], "sizes": sizes,
+    options = [(key, value, names[key]) for key, value in candidates]
+    pdf_options = _pdf_candidates(content, use_generators=use_generators) if use_pdf else []
+    pdf_gain = None
+    if pdf_options:
+        plain_strong = _strong_deflate(content)
+        options.append((2, plain_strong, "Deflate ohne PDF-Vorstufe · stark"))
+        pdf_gain = min(len(value) for _, value, _ in options) - min(len(value) for _, value, _ in pdf_options)
+        options.extend(pdf_options)
+        sizes.update({label: overhead + len(value) for _, value, label in options})
+    mode, payload, label = min(options, key=lambda item: len(item[1]))
+    archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
+    return archive, {"mode": label, "sizes": sizes, "pdf_gain": pdf_gain,
                      "generator_blocks": generators if mode in (6, 7) else 0,
                      "generator_gain": baseline - min(sizes[names[6]], sizes[names[7]]) if generators else None,
                      "modeled_blocks": mixed_models if mode in (4, 5) else modeled_blocks if mode in (1, 3) else 0,
