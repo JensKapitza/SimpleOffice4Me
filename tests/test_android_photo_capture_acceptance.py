@@ -15,7 +15,7 @@ class GalleryDismissalTests(unittest.TestCase):
         pressed = []
 
         def adb(*args, **kwargs):
-            if args == ("shell", "dumpsys", "window", "windows"):
+            if args == ("shell", "dumpsys", "window", "displays"):
                 return next(windows)
             self.assertEqual(args, ("shell", "input", "keyevent", "KEYCODE_BACK"))
             pressed.append(args)
@@ -36,6 +36,11 @@ class GalleryDismissalTests(unittest.TestCase):
         snapshot = "mFocusedApp=ActivityRecord{f02 " + photo.APP + "/.Activity}\n"
         snapshot += focus("com.google.android.photopicker")
         self.assertEqual(photo.focused_package(snapshot), "com.google.android.photopicker")
+
+    def test_waits_for_confirmed_picker_focus_in_display_dump(self):
+        stale = "WINDOW MANAGER DISPLAY CONTENTS\nmFocusedApp=ActivityRecord{f02 " + photo.APP + "/.Activity}"
+        picker = "WINDOW MANAGER DISPLAY CONTENTS\n" + focus("com.google.android.documentsui")
+        self.assertEqual(self.run_cancel([stale, focus("com.android.systemui"), picker, focus(photo.APP)]), 1)
 
     def test_stuck_picker_is_bounded(self):
         ticks = iter([0, 0, 1, 2, 3, 4, 5, 6, 31])

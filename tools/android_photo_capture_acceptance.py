@@ -36,7 +36,7 @@ def wait_for_foreground(serial, expected, description):
 def focused_package(snapshot):
     """Read the actual focused window, not a stale task in the back stack."""
     for line in snapshot.splitlines():
-        if "mCurrentFocus=" in line:
+        if line.strip().startswith("mCurrentFocus="):
             component = COMPONENT.search(line)
             return component[1] if component else None
     return None
@@ -45,8 +45,10 @@ def focused_package(snapshot):
 def cancel_gallery(serial):
     deadline = time.monotonic() + 30
     backs = 0
+    package = None
     while time.monotonic() < deadline:
-        status = _adb("shell", "dumpsys", "window", "windows", serial=serial, timeout=5)
+        # DisplayContent exposes mCurrentFocus; the windows dump lists WindowState objects.
+        status = _adb("shell", "dumpsys", "window", "displays", serial=serial, timeout=5)
         package = focused_package(status)
         if package == APP:
             return
@@ -58,7 +60,7 @@ def cancel_gallery(serial):
             time.sleep(0.75)
         else:
             time.sleep(0.25)
-    raise AssertionError(f"Android gallery did not return to SimpleOffice (Back presses: {backs})")
+    raise AssertionError(f"Android gallery did not return to SimpleOffice (Back presses: {backs}; focused package: {package})")
 
 
 def verify(page, serial):
