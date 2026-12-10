@@ -70,6 +70,16 @@ jobs:
           tests.test_osm_redirect_vendor
           tests.test_osm_resume_range
           tests.test_osm_resume_identity
+      - name: Verify library catalog import identity and confirmation
+        run: >-
+          python -m unittest -v
+          tests.test_library_catalog_json_preview
+          tests.test_library_catalog_json_preview_http
+          tests.test_library_catalog_json_preview_page
+          tests.test_library_catalog_json_confirm_service
+          tests.test_library_catalog_json_confirm_http
+          tests.test_library_import_identity_domains
+          tests.test_library_migration_csv
       - name: Test receipt matching, original export and real PDF printing
         run: |
           if ! command -v pdftoppm >/dev/null; then
