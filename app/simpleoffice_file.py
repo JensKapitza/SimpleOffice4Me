@@ -6,6 +6,8 @@ import struct
 import unicodedata
 import zlib
 
+from .simpleoffice_file_generators import candidates as _generator_candidates, predict as _predict
+
 LIMIT = 4 * 1024 * 1024
 MAX_ARCHIVE = LIMIT + 1024
 EXTENSION = ".simpleoffice-phasepack"
@@ -80,18 +82,45 @@ def _phase_block(block: bytes, compete: int) -> bytes | None:
         table = bytes(max(counts, key=lambda value: (counts[value], -value)) for counts in phases)
         out = bytearray(struct.pack(">H", period))
         out.extend(table)
-        # Exact remainder in source order. The first delta is from index -1.
-        previous = -1
-        for index, value in enumerate(block):
-            if value != table[index % period]:
-                out.extend(_varint(index - previous - 1))
-                out.append(value)
-                previous = index
-                if len(out) >= compete:
-                    break
-        if len(out) < compete:
-            best, compete = bytes(out), len(out)
+        prediction = (table * ((len(block) + period - 1) // period))[:len(block)]
+        patched = _add_corrections(out, block, prediction, compete)
+        if patched is not None:
+            best, compete = patched, len(patched)
     return best
+
+
+def _add_corrections(prefix: bytearray, block: bytes, prediction: bytes, compete: int) -> bytes | None:
+    # Exact remainder in source order. The first delta is from index -1.
+    previous = -1
+    for index, (value, predicted) in enumerate(zip(block, prediction)):
+        if value != predicted:
+            prefix.extend(_varint(index - previous - 1))
+            prefix.append(value)
+            previous = index
+            if len(prefix) >= compete:
+                return None
+    return bytes(prefix) if len(prefix) < compete else None
+
+
+def _generator_record(block: bytes, fallback: bytes) -> tuple[bytes, int]:
+    best, models = fallback, 0
+    if len(fallback) <= 10:
+        return best, models
+    for family, state in _generator_candidates(block):
+        prefix = struct.pack(">BI", family, state)
+        prediction = _predict(family, state, len(block))
+        plain = _add_corrections(bytearray(prefix), block, prediction, len(best) - 5)
+        if plain is not None:
+            best, models = struct.pack(">BI", 3, len(plain)) + plain, 1
+        # A generator can model one component and a periodic table the other.
+        # Corrections apply to their exact difference, not approximate output.
+        if len(best) > 13 and prediction != block:
+            residual = bytes((value - predicted) & 255 for value, predicted in zip(block, prediction))
+            wave = _phase_block(residual, len(best) - 10)
+            if wave is not None:
+                payload = prefix + wave
+                best, models = struct.pack(">BI", 4, len(payload)) + payload, 1
+    return best, models
 
 
 def _block_record(block: bytes) -> tuple[bytes, int]:
@@ -100,56 +129,75 @@ def _block_record(block: bytes) -> tuple[bytes, int]:
     return struct.pack(">BI", model is not None, len(payload)) + payload, int(model is not None)
 
 
-def _phase_streams(data: bytes):
-    """Build classic and mixed streams over the same original, without recursion."""
-    classic = bytearray()
-    mixed = bytearray()
-    classic_models = mixed_models = groups = 0
+def _phase_streams(data: bytes, *, use_generators: bool):
+    """Build classic, adaptive and generator streams over the same original."""
+    classic, mixed, generated = bytearray(), bytearray(), bytearray()
+    classic_models = mixed_models = groups = generator_models = 0
     for start in range(0, len(data), BLOCK):
         raw = data[start:start + BLOCK]
         record, modeled = _block_record(raw)
         classic.extend(record)
         classic_models += modeled
+        adapted, adapted_models = record, modeled
+        gen_record, gen_count = _generator_record(raw, record) if use_generators else (record, 0)
         if len(raw) >= 2 * SMALL_BLOCK:
             small = [raw[pos:pos + SMALL_BLOCK] for pos in range(0, len(raw), SMALL_BLOCK)]
             # Every literal in a distinct value needs at least one payload byte
             # (either in the phase table or in the exact residual).
             lower_bound = 5 + sum(5 + min(len(piece), 2 + len(set(piece))) for piece in small)
-            if lower_bound >= len(record):
-                mixed.extend(record)
-                mixed_models += modeled
-                continue
-            pieces, models = zip(*(_block_record(piece) for piece in small))
-            payload = b"".join(pieces)
-            if len(payload) + 5 < len(record):
-                mixed.extend(struct.pack(">BI", 2, len(payload)))
-                mixed.extend(payload)
-                mixed_models += sum(models)
-                groups += 1
-                continue
-        mixed.extend(record)
-        mixed_models += modeled
-    return bytes(classic), bytes(mixed), classic_models, mixed_models, groups
+            if lower_bound < len(record):
+                pieces, models = zip(*(_block_record(piece) for piece in small))
+                payload = b"".join(pieces)
+                if len(payload) + 5 < len(record):
+                    adapted = struct.pack(">BI", 2, len(payload)) + payload
+                    adapted_models = sum(models)
+                    groups += 1
+            else:
+                pieces = None
+            if use_generators and 5 + 6 * len(small) < min(len(gen_record), len(adapted)):
+                # Probe split pieces with their existing phase/literal fallback.
+                # If the phase lower bound pruned it, avoid another phase search;
+                # use literals for pieces that do not match a generator.
+                fallbacks = pieces or tuple(struct.pack(">BI", 0, len(piece)) + piece for piece in small)
+                gen_pieces, counts = zip(*(_generator_record(piece, fallback)
+                                          for piece, fallback in zip(small, fallbacks)))
+                body = b"".join(gen_pieces)
+                if any(counts) and len(body) + 5 < min(len(gen_record), len(adapted)):
+                    gen_record, gen_count = struct.pack(">BI", 2, len(body)) + body, sum(counts)
+        mixed.extend(adapted)
+        mixed_models += adapted_models
+        if gen_count and len(gen_record) < len(adapted):
+            generated.extend(gen_record)
+            generator_models += gen_count
+        else:
+            generated.extend(adapted)
+    return bytes(classic), bytes(mixed), bytes(generated), classic_models, mixed_models, groups, generator_models
 
 
-def _pack_with_profile(content: bytes, filename: str):
+def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = True):
     """Return one archive and the sizes before selecting a payload."""
     if len(content) > LIMIT:
         raise ValueError("archive size limit")
     name = safe_filename(filename).encode("utf-8")
-    phase, mixed, modeled_blocks, mixed_models, groups = _phase_streams(content)
+    phase, mixed, generated, modeled_blocks, mixed_models, groups, generators = _phase_streams(content, use_generators=use_generators)
     candidates = [(0, content), (1, phase), (2, zlib.compress(content, 6)),
                   (3, zlib.compress(phase, 6))]
     if groups:
         candidates += [(4, mixed), (5, zlib.compress(mixed, 6))]
+    if generators:
+        candidates += [(6, generated), (7, zlib.compress(generated, 6))]
     mode, payload = min(candidates, key=lambda item: len(item[1]))
     archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
     names = ("Originalbytes", "Phase 64 KiB", "Deflate ohne Phase", "Phase 64 KiB + Deflate",
-             "Phase adaptiv 4/64 KiB", "Phase adaptiv 4/64 KiB + Deflate")
+             "Phase adaptiv 4/64 KiB", "Phase adaptiv 4/64 KiB + Deflate",
+             "Generator + exakter Rest", "Generator + exakter Rest + Deflate")
     overhead = HEADER.size + len(name)
     sizes = {names[key]: overhead + len(value) for key, value in candidates}
     phase_sizes = [size for label, size in sizes.items() if label.startswith("Phase ")]
+    baseline = min(size for label, size in sizes.items() if not label.startswith("Generator "))
     return archive, {"mode": names[mode], "sizes": sizes,
+                     "generator_blocks": generators if mode in (6, 7) else 0,
+                     "generator_gain": baseline - min(sizes[names[6]], sizes[names[7]]) if generators else None,
                      "modeled_blocks": mixed_models if mode in (4, 5) else modeled_blocks if mode in (1, 3) else 0,
                      "phase_gain": (sizes[names[2]] - min(phase_sizes))
                      if modeled_blocks or mixed_models else None}

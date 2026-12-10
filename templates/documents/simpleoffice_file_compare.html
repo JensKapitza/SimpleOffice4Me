@@ -14,6 +14,10 @@
 {% else %}<td>{{ size }}</td><td>{{ original_size - size }}</td><td>{{ '%.2f'|format(milliseconds) }}</td>{% endif %}</tr>
 {% endfor %}</tbody></table></div>
 <p>{{ 'PhasePack mode' if g.language == 'en' else 'Gewählter PhasePack-Modus' }}: <strong>{{ phase_profile.mode }}</strong> · {{ 'Phase advantage over Deflate alone (bytes, negative = larger)' if g.language == 'en' else 'Phasenvorteil gegenüber reinem Deflate (Byte, negativ = größer)' }}: {% if phase_profile.phase_gain is none %}{{ 'No phase model found' if g.language == 'en' else 'Kein Phasenmodell gefunden' }}{% else %}{{ phase_profile.phase_gain }}{% endif %}</p>
+{% if phase_profile.generator_gain is not none %}
+<p>{{ 'Generator advantage over the best mode without a generator (bytes)' if g.language == 'en' else 'Generatorvorteil gegenüber dem besten Modus ohne Generator (Byte)' }}:
+  <strong>{{ phase_profile.generator_gain }}</strong> · {{ 'Generator blocks selected' if g.language == 'en' else 'Gewählte Generatorblöcke' }}: {{ phase_profile.generator_blocks }}.</p>
+{% endif %}
 <details class="mb-3"><summary>{{ 'Show all PhasePack modes' if g.language == 'en' else 'Alle PhasePack-Modi anzeigen' }}</summary><ul>{% for mode, size in phase_profile.sizes.items() %}<li>{{ mode }}: {{ size }} Byte</li>{% endfor %}</ul></details>
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id) }}">SimpleOffice PhasePack</a>
