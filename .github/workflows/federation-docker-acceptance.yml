@@ -43,8 +43,18 @@ env:
 
 jobs:
   integration:
-    name: Two normal peers over HTTPS
+    name: ${{ matrix.label }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: docker
+            label: Two normal peers over HTTPS
+          - engine: podman
+            label: Two normal peers over HTTPS (rootless Podman)
+    env:
+      CONTAINER_ENGINE: ${{ matrix.engine }}
     timeout-minutes: 35
     steps:
       - name: Initialize redacted evidence
@@ -65,23 +75,40 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/federation-deployment" "$RUNNER_TEMP/federation-html-deps"
           python -m pip install --target "$RUNNER_TEMP/federation-html-deps" 'beautifulsoup4==4.15.0'
+      - name: Check rootless Podman
+        if: matrix.engine == 'podman'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v podman >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends podman uidmap slirp4netns
+          fi
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
       - name: Build the normal app image (no publishing)
         shell: bash
         run: |
           set -euo pipefail
-          docker info --format '{{.ServerVersion}}'
-          docker build --progress=plain --tag "$TEST_IMAGE" . \
-            |& tee "$RUNNER_TEMP/federation-deployment/build.log"
-      - name: Verify paired Docker peers, both directions, restart and recovery
+          if [[ "$CONTAINER_ENGINE" == podman ]]; then
+            podman build --format docker --tag "$TEST_IMAGE" . \
+              |& tee "$RUNNER_TEMP/federation-deployment/build.log"
+          else
+            docker info --format '{{.ServerVersion}}'
+            docker build --progress=plain --tag "$TEST_IMAGE" . \
+              |& tee "$RUNNER_TEMP/federation-deployment/build.log"
+          fi
+      - name: Verify paired peers, both directions, restart and recovery
         timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
           python -m tools.smoke_federation_docker \
+            --engine "$CONTAINER_ENGINE" \
             --image "$TEST_IMAGE" \
             --html-deps "$RUNNER_TEMP/federation-html-deps" \
             --artifacts "$RUNNER_TEMP/federation-deployment"
       - name: Verify automatic copy notices across isolated HTTPS instances
+        if: matrix.engine == 'docker'
         timeout-minutes: 6
         shell: bash
         run: |
@@ -92,7 +119,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: federation-deployment-${{ github.run_id }}-${{ github.run_attempt }}
+          name: federation-deployment-${{ matrix.engine }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/federation-deployment/
           if-no-files-found: warn
           retention-days: 14
