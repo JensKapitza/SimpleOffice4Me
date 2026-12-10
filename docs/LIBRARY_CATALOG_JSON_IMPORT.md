@@ -29,3 +29,7 @@ werden. Zur Bestätigung wählt man dieselbe Datei erneut aus. Die
 Bestätigung ist an Datei, Quelle, Sitzung und die konkret vorgemerkten Exemplare gebunden. Ändert sich die Auswahl, wird eine neue Vorschau verlangt. Vorhandene Exemplare bleiben
 unverändert, auch bei erneutem Bestätigen. Der Import macht keine Regalfreigaben.
 This is an additive catalog import, not a backup restore.
+
+CSV and owned-catalog JSON use independent UUID namespaces for copy, work and
+edition identifiers, even if a CSV source name exactly matches the internal JSON
+source label. Existing CSV IDs and replay semantics are unchanged.

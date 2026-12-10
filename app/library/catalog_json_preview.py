@@ -12,7 +12,8 @@ from uuid import UUID
 from ..object_store import ObjectStore
 from .catalog import _is_book
 from .catalog_export import _IDENTITIES, _METADATA
-from .migration_csv import CsvMigrationError, LIMITS, MAX_CSV_BYTES, MAX_DATA_ROWS, preview_identity
+from .migration_csv import (OWNED_JSON_KEYSPACE, CsvMigrationError, LIMITS, MAX_CSV_BYTES, MAX_DATA_ROWS,
+                            preview_identity)
 from .migration_service import commit_import, preview_import
 
 FORMAT = "simpleoffice.library.owned-catalog"
@@ -93,8 +94,8 @@ def _catalog_csv(content: bytes) -> bytes:
 
 
 def _source_scope(source: str) -> str:
-    # Validate exactly like the existing migration flow; the format prefix
-    # keeps an ordinary CSV collection name from overlapping its JSON namesake.
+    # Validate exactly like the existing migration flow. The source label is
+    # not a trust boundary: the distinct UUID keyspace separates formats.
     preview_identity(b"", ",", {}, source)
     return "own-json.v1." + hashlib.sha256(source.encode()).hexdigest()[:48]
 
@@ -124,7 +125,8 @@ def plan_fingerprint(identities):
 def preview_catalog_json(root, content: bytes, actor: str, principal: str, source: str, *, pending=None):
     """Reuse the scoped migration planner, without binding shelf or foreign IDs."""
     return preview_import(root, _catalog_csv(content), _MAPPING, actor, principal,
-                          _source_scope(source), classify=_in_existing_catalog(root, actor, pending))
+                          _source_scope(source), keyspace=OWNED_JSON_KEYSPACE,
+                          classify=_in_existing_catalog(root, actor, pending))
 
 
 def add_catalog_json_copies(root, content: bytes, actor: str, principal: str, source: str, *, approved_plan=None):
@@ -134,5 +136,6 @@ def add_catalog_json_copies(root, content: bytes, actor: str, principal: str, so
         return not pending or hmac.compare_digest(approved_plan, plan_fingerprint(pending))
 
     return commit_import(root, _catalog_csv(content), _MAPPING, actor, principal,
-                         _source_scope(source), classify=_in_existing_catalog(root, actor),
+                         _source_scope(source), keyspace=OWNED_JSON_KEYSPACE,
+                         classify=_in_existing_catalog(root, actor),
                          approve_plan=approve_plan if approved_plan is not None else None)

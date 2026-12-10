@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,6 +7,7 @@ import unittest
 from app.library.catalog_export import owned_book_catalog
 from app.library.catalog_json_preview import add_catalog_json_copies, preview_catalog_json
 from app.library.migration_csv import CsvMigrationError
+from app.library.migration_service import commit_import
 from app.object_store import ObjectStore
 
 
@@ -33,6 +35,25 @@ class JsonConfirmServiceTests(unittest.TestCase):
         self.assertEqual(new, list(self.objects.iter_owned_inventory("target")))
         counts, _ = preview_catalog_json(self.root, json.dumps(self.catalog).encode(), "target", "target", "umzug")
         self.assertEqual(counts, {"already_imported": 2})
+
+    def test_csv_source_label_cannot_alias_json_source(self):
+        source = "own-json.v1." + hashlib.sha256(b"umzug").hexdigest()[:48]
+        key = self.catalog["books"][0]["source_id"]
+        csv = f"ID,Title,ISBN\n{key},CSV Atlas,9783161484100\n".encode()
+        mapping = {"copy_key": "ID", "title": "Title", "isbn": "ISBN"}
+        self.assertEqual(commit_import(self.root, csv, mapping, "target", "target", source), {"created": 1})
+        original, = self.objects.iter_owned_inventory("target")
+        self.assertEqual(self.add(), {"created": 2})
+        copies = list(self.objects.iter_owned_inventory("target"))
+        self.assertEqual(len(copies), 3)
+        self.assertIn(original, copies)
+        for book in copies:
+            if book != original:
+                for field in ("library_work_id", "library_edition_id", "library_copy_id"):
+                    self.assertNotEqual(book["fields"][field], original["fields"][field])
+        self.assertEqual(self.add(), {"already_imported": 2})
+        self.assertEqual(commit_import(self.root, csv, mapping, "target", "target", source),
+                         {"already_imported": 1})
 
     def test_same_catalog_does_not_duplicate_existing_own_copies(self):
         self.assertEqual(self.add("source-owner"), {"already_in_own_catalog": 2})
