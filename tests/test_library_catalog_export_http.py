@@ -24,7 +24,7 @@ class CatalogExportHttpTests(test_library_migration_http.LibraryMigrationHttpTes
         self.assertEqual(page.headers["X-Content-Type-Options"], "nosniff")
         self.assertIn("attachment", page.headers["Content-Disposition"])
         body = page.get_json()
-        self.assertEqual(body["version"], 1)
+        self.assertEqual(body["version"], 2)
         self.assertEqual(len(body["books"]), 3)
         rows = {b["source_id"]: b for b in body["books"]}
         copies = [b for b in rows.values() if b["metadata"].get("isbn") == "9783161484100"]
@@ -52,7 +52,7 @@ class CatalogExportLibraryPageTests(PublicHttpTestCase):
         self.assertRegex(entry.get_text(" ", strip=True), r"^(Eigene Bücher|Own books) \(JSON\)$")
         self.assertIsNotNone(links.select_one('a[href="/library/export/books.csv"]'))
         download = self.client.get(entry["href"])
-        self.assertEqual(download.get_json(), {"version": 1, "format": "simpleoffice.library.owned-catalog",
+        self.assertEqual(download.get_json(), {"version": 2, "format": "simpleoffice.library.owned-catalog",
                                                  "books": []})
         member = self.client.application.test_client()
         self._register(self.client, "member")

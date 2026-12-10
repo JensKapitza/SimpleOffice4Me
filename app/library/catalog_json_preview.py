@@ -11,13 +11,13 @@ from uuid import UUID
 
 from ..object_store import ObjectStore
 from .catalog import _is_book
-from .catalog_export import _IDENTITIES, _METADATA
+from .catalog_export import CATALOG_VERSION, _IDENTITIES, _METADATA
 from .migration_csv import (OWNED_JSON_KEYSPACE, CsvMigrationError, LIMITS, MAX_CSV_BYTES, MAX_DATA_ROWS,
                             preview_identity)
 from .migration_service import commit_import, preview_import
 
 FORMAT = "simpleoffice.library.owned-catalog"
-_MAPPING = {field: field for field in ("copy_key", "title", *_METADATA, "location")}
+_MAPPING = {field: field for field in ("copy_key", "title", *_METADATA, "location", "description")}
 
 
 def _object(pairs):
@@ -50,9 +50,10 @@ def _canonical_uuid(value):
         return False
 
 
-def _row(book):
+def _row(book, version):
     required = {"source_id", "title", "metadata", "identities"}
-    if not isinstance(book, dict) or not required <= book.keys() <= required | {"location"}:
+    optional = {"location", "description"} if version == 2 else {"location"}
+    if not isinstance(book, dict) or not required <= book.keys() <= required | optional:
         raise CsvMigrationError("invalid_catalog_record")
     metadata, identities = book["metadata"], book["identities"]
     if not isinstance(metadata, dict) or metadata.keys() - set(_METADATA):
@@ -67,6 +68,8 @@ def _row(book):
     row.update({field: _check_text(value, field) for field, value in metadata.items()})
     if "location" in book:
         row["location"] = _check_text(book["location"], "location")
+    if "description" in book:
+        row["description"] = _check_text(book["description"], "description")
     return row
 
 
@@ -80,7 +83,7 @@ def _catalog_csv(content: bytes) -> bytes:
     except (ValueError, RecursionError):
         raise CsvMigrationError("invalid_catalog_json") from None
     if (not isinstance(catalog, dict) or catalog.keys() != {"format", "version", "books"}
-            or catalog["format"] != FORMAT or type(catalog["version"]) is not int or catalog["version"] != 1
+            or catalog["format"] != FORMAT or type(catalog["version"]) is not int or catalog["version"] not in (1, CATALOG_VERSION)
             or not isinstance(catalog["books"], list)):
         raise CsvMigrationError("unsupported_catalog_format")
     if len(catalog["books"]) > MAX_DATA_ROWS:
@@ -89,7 +92,7 @@ def _catalog_csv(content: bytes) -> bytes:
     writer = csv.DictWriter(stream, fieldnames=_MAPPING)
     writer.writeheader()
     for book in catalog["books"]:
-        writer.writerow(_row(book))
+        writer.writerow(_row(book, catalog["version"]))
     return stream.getvalue().encode("utf-8")
 
 

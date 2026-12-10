@@ -20,7 +20,7 @@
     {% set upload_errors = {
       'invalid_file_size': ('Select one JSON file no larger than 8 MiB.' if english else 'Wähle genau eine JSON-Datei mit höchstens 8 MiB.'),
       'invalid_source': ('Enter a source name with 1–64 letters, numbers, dots, hyphens or underscores; start with a letter or number.' if english else 'Gib der Quelle einen Namen mit 1–64 Zeichen aus A–Z, Zahlen, Punkten, Binde- oder Unterstrichen. Beginne mit einem Buchstaben oder einer Zahl.'),
-      'unsupported_catalog_format': ('Use the file downloaded via Own books (JSON), version 1.' if english else 'Verwende eine Datei aus „Eigene Bücher (JSON)“, Version 1.'),
+      'unsupported_catalog_format': ('Use the file downloaded via Own books (JSON), version 1 or 2.' if english else 'Verwende eine Datei aus „Eigene Bücher (JSON)“, Version 1 oder 2.'),
       'invalid_catalog_json': ('The file is not valid UTF-8 JSON. Download the export again.' if english else 'Die Datei ist kein gültiges UTF-8-JSON. Lade den Export erneut herunter.'),
       'duplicate_json_key': ('The file contains repeated field names. Check the original export.' if english else 'Die Datei enthält doppelte Feldnamen. Prüfe den ursprünglichen Export.'),
       'too_many_rows': ('The file exceeds the preview limit of 10,000 rows.' if english else 'Die Datei überschreitet die Vorschaugrenze von 10.000 Einträgen.'),
