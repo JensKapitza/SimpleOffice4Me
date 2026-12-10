@@ -4,7 +4,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+from contextlib import contextmanager
 from pathlib import Path
+from threading import BoundedSemaphore
 
 from flask import abort, g, make_response, render_template, send_file
 
@@ -14,10 +16,25 @@ from .documents_routes_transfer import _transfer_document
 from .simpleoffice_file import EXTENSION, LIMIT, MIME, compare, pack, safe_filename
 
 
-def _read_original(document_id):
+# Compression and its comparison both consume CPU and temporary memory.
+_PHASEPACK_SLOT = BoundedSemaphore(1)
+
+
+@contextmanager
+def _phasepack_input(document_id):
     document, stored = _transfer_document(document_id)
     if stored.size < 0 or stored.size > LIMIT:
         abort(413)
+    if not _PHASEPACK_SLOT.acquire(blocking=False):
+        abort(503, description=("PhasePack is busy. Please try again later." if g.language == "en"
+                                else "PhasePack ist ausgelastet. Bitte später erneut versuchen."))
+    try:
+        yield _read_original(document, stored)
+    finally:
+        _PHASEPACK_SLOT.release()
+
+
+def _read_original(document, stored):
     out = io.BytesIO()
     storage = _storage(str(g.user["username"]))
     if stored.size:
@@ -39,21 +56,21 @@ def _private(response):
 @bp.get("/<document_id>/simpleoffice-file/download")
 @login_required
 def simpleoffice_file_download(document_id):
-    filename, content = _read_original(document_id)
-    return _private(send_file(io.BytesIO(pack(content, filename)), mimetype=MIME,
-                              as_attachment=True, download_name=filename + EXTENSION))
+    with _phasepack_input(document_id) as (filename, content):
+        return _private(send_file(io.BytesIO(pack(content, filename)), mimetype=MIME,
+                                  as_attachment=True, download_name=filename + EXTENSION))
 
 
 @bp.get("/<document_id>/simpleoffice-file/compare")
 @login_required
 def simpleoffice_file_compare(document_id):
-    filename, content = _read_original(document_id)
-    phase_profile = {}
-    results = compare(content, filename, phase_profile=phase_profile)
-    return _private(make_response(render_template(
-        "documents/simpleoffice_file_compare.html", document_id=document_id,
-        filename=filename, original_size=len(content), results=results, phase_profile=phase_profile,
-    )))
+    with _phasepack_input(document_id) as (filename, content):
+        phase_profile = {}
+        results = compare(content, filename, phase_profile=phase_profile)
+        return _private(make_response(render_template(
+            "documents/simpleoffice_file_compare.html", document_id=document_id,
+            filename=filename, original_size=len(content), results=results, phase_profile=phase_profile,
+        )))
 
 
 @bp.get("/simpleoffice-file/download/offline-decoder.html")
