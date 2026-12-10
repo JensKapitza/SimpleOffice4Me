@@ -213,12 +213,21 @@ Das bestehende `COLS`-Layout speichert rohe Felder. PhasePack nutzt es auch für
 
 Reproduzieren: `python -m tools.benchmark_simpleoffice_datalogger_archives` verwendet `csv_content()` mit 10.000 synthetischen Messungen pro Variante. Keine echten Nutzerdaten. Der CI-Lauf verlangt echte 7-Zip-Schnell-/Kleinprofile inklusive bytegleicher Extraktion; lokale Messungen ohne 7-Zip sind als solche markiert.
 
-Lokaler Median aus drei Durchläufen je Profil, Python 3.12.16 auf Linux/x86-64:
 
-| Datenlogger-CSV | Original | PhasePack Spalten / Zeit | Starkes PhasePack-Deflate ohne Struktur | ZIP-LZMA / Zeit |
-| --- | ---: | ---: | ---: | ---: |
-| Einfach | 1.123.406 B | 60.065 B / 3.017,11 ms | 62.525 B | 45.551 B / 127,46 ms |
-| Komma und doppelte Anführungszeichen | 1.193.406 B | 60.436 B / 3.201,41 ms | 62.423 B | 46.184 B / 104,46 ms |
-| Zusätzlich eingebettetes CRLF | 1.263.406 B | 60.900 B / 3.365,89 ms | 63.930 B | 46.715 B / 100,49 ms |
+### WAV: reversible sample prediction / PCM1
 
-Für diese Eingaben gewinnt das Spaltenmodell innerhalb von PhasePack, aber nicht gegen ZIP-LZMA. Die Packzeiten zählen die automatische Suche; 7-Zip war lokal nicht installiert. Der Python-Encoder und unveränderte Offline-JavaScript-Entpacker haben alle drei Archive bytegleich geprüft.
+Zusätzlich zu Byte-Spuren versucht PhasePack für RIFF PCM mit 16 Bit und ein oder zwei Kanälen Vorhersagen aus einem oder zwei vorherigen **ganzen Samples**. Bei Stereo kann die zweite Spur zuerst als Differenz zum linken Kanal dargestellt werden. Maximal drei kleine Ausschnitte bestimmen die zwei zu messenden Kandidaten. Nur der kleinste vollständige Archivkandidat gewinnt. Andere WAV-Typen und AIFF behalten ihre bisherigen Pfade.
+
+Modus 10 unterstützt zusätzlich das Layout `PCM1`: Magic (4 B), Startoffset (u32 LE), Abschnittslänge (u32 LE), Kanäle (u8), Prädiktorordnung (u8: 1 oder 2), Stereo-Differenz (u8: 0 oder 1). Darauf folgen der unveränderte Präfix, der Abschnitt in Kanalreihenfolge (pro Kanal erst alle niedrigen, dann alle hohen Bytes des Zigzag-kodierten modularen 16-Bit-Rests), und der unveränderte Suffix. Decoder prüft die exakte Länge und CRC des Originals. Ältere Offline-Helfer lesen die zusätzlichen `PCM1`-Archive nicht; nutze den aktualisierten Helfer. Alle alten Layouts bleiben lesbar.
+
+EN: Mono/stereo 16-bit RIFF PCM now competes with bounded whole-sample prediction and optional stereo decorrelation. Only the smallest complete archive wins. The WAV envelope is kept byte-exact. Existing archives remain decodable; new PCM1 archives require the updated offline helper.
+
+Lokale Messung (Linux, Python 3.12.16; Packen, Median aus drei Durchläufen). Quellen und Referenzeinstellungen: [WAV-Benchmark in #1545](https://github.com/JensKapitza/SimpleOffice4Me/pull/1545#issuecomment-7602204934).
+
+| Eingabe | PhasePack vorher (B / ms) | Mit PCM1 (B / ms) | FLAC 12 (B / ms) |
+| --- | ---: | ---: | ---: |
+| Alarm, 1.176.556 B | 539.877 / 2.725,09 | 300.089 / 3.024,44 | **174.042 / 190,83** |
+| Kurze Kanalansagen, 561.530 B | 269.479 / 1.222,37 | 235.260 / 1.425,12 | **187.916 / 166,38** |
+| Künstliche Welle, 1.048.634 B | 260.866 / 949,48 | **105.705 / 1.670,63** | 164.061 / 261,45* |
+
+Alle drei vollständigen Originale aus PhasePack bytegleich rekonstruiert. FLAC 12 bleibt bei den zwei realen Quellen kleiner. *Bei der künstlichen WAV stellte FFmpeg/FLAC die Samples, aber nicht die komplette WAV-Datei wieder her. Laufzeiten aus den Läufen vor und nach der Änderung, keine CI-Grenzwerte.

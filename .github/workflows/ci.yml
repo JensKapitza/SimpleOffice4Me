@@ -95,7 +95,7 @@ jobs:
           "$seven_zip" i
           node --version
           python -m unittest -v tests.test_simpleoffice_file tests.test_simpleoffice_file_pdf \
-            tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv
+            tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv tests.test_simpleoffice_file_pcm
           python -m tools.benchmark_simpleoffice_datalogger_archives
           python -m tools.benchmark_simpleoffice_file_structures \
             static/fontawesome-free-5.15.3-web/metadata/icons.json
