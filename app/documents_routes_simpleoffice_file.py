@@ -54,7 +54,7 @@ def simpleoffice_file_compare(document_id):
     )))
 
 
-@bp.get("/simpleoffice-file/offline-decoder.html")
+@bp.get("/simpleoffice-file/download/offline-decoder.html")
 @login_required
 def simpleoffice_file_decoder():
     # A standalone, inert tool served as an attachment. The bytes embedded

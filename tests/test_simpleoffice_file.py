@@ -111,7 +111,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         self.assertEqual(200, page.status_code)
         self.assertIn("ZIP Deflate", page.get_data(as_text=True))
         self.assertIn("TAR.XZ", page.get_data(as_text=True))
-        with self.client.get("/documents/simpleoffice-file/offline-decoder.html") as decoder:
+        with self.client.get("/documents/simpleoffice-file/download/offline-decoder.html") as decoder:
             self.assertIn("attachment;", decoder.headers["Content-Disposition"])
             self.assertIn(b"sha256-", decoder.data)
             self.assertNotIn(source, decoder.data)
