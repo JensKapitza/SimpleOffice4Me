@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import re
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
-from collections.abc import Mapping
 
 FILES_PACKAGES = {"com.android.documentsui", "com.google.android.documentsui"}
 TEST_DIRECTORY = "SimpleOffice-Test"
@@ -42,15 +42,62 @@ def safe_emulator(serial: str, hardware: str) -> bool:
     return re.fullmatch(r"emulator-[0-9]+", serial) is not None and hardware in {"ranchu", "goldfish"}
 
 
+def picker_step(device, predicate, label):
+    try:
+        return device.wait_node(predicate, label)
+    except AssertionError:
+        # Only report generic UI resource IDs and constant state markers on the disposable AVD.
+        try:
+            device.foreground("folder-picker")
+            nodes = device.nodes()
+            resources = sorted({
+                node.get("resource-id", "").split(":id/", 1)[-1]
+                for node in nodes if node.get("package") in FILES_PACKAGES
+                and re.fullmatch(r"(?:com\.(?:google\.)?android\.documentsui|android):id/[a-zA-Z0-9_]+",
+                                 node.get("resource-id", ""))
+            })
+            print("simpleoffice_android_files_ui="
+                  f"visible:{any(is_files_node(node) for node in nodes)};"
+                  f"use_folder:{any(use_folder(node) for node in nodes)};"
+                  f"resources:{','.join(resources[:35])}", flush=True)
+        except Exception as diagnostic_error:
+            print(f"simpleoffice_android_files_ui=diagnostic_{type(diagnostic_error).__name__}", flush=True)
+        raise
+
+
 def pick_fixture_folder(device, storage_label: str) -> None:
     """Tap visible Files controls only; never supply an injected URI or result."""
-    device.click(device.wait_node(drawer_trigger, "Files storage navigation"))
     labels = {"internal storage", "interner speicher", storage_label.strip().casefold()} - {""}
-    device.click(device.wait_node(lambda node: exact_text(node, labels), "emulator internal storage"))
-    device.click(device.wait_node(lambda node: exact_text(node, {"documents", "dokumente"}), "Documents folder"))
-    device.click(device.wait_node(lambda node: exact_text(node, {TEST_DIRECTORY.casefold()}), "synthetic fixture folder"))
-    device.click(device.wait_node(use_folder, "Use this folder"))
-    device.click(device.wait_node(confirm_folder, "Android folder permission confirmation"))
+
+    def folder(node):
+        return exact_text(node, {TEST_DIRECTORY.casefold()})
+
+    def documents(node):
+        return exact_text(node, {"documents", "dokumente"})
+
+    def storage(node):
+        return exact_text(node, labels)
+
+    # A picker can open with its root drawer expanded or in the last visited directory.
+    choices = (folder, documents, storage, drawer_trigger)
+    node = picker_step(device, lambda item: any(test(item) for test in choices),
+                       "Files fixture, Documents, storage root or navigation")
+    visible = [node, *device.nodes()]
+    node = next(candidate for test in choices for candidate in visible if test(candidate))
+    if drawer_trigger(node):
+        device.click(node)
+        node = picker_step(device, storage, "emulator internal storage")
+    if storage(node):
+        device.click(node)
+        node = picker_step(device, documents, "Documents folder")
+    if documents(node):
+        device.click(node)
+        node = picker_step(device, folder, "synthetic fixture folder")
+    if not folder(node):
+        raise AssertionError("Expected the named synthetic fixture folder")
+    device.click(node)
+    device.click(picker_step(device, use_folder, "Use this folder"))
+    device.click(picker_step(device, confirm_folder, "Android folder permission confirmation"))
 
 
 def seed_documents(device, serial: str) -> None:

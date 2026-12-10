@@ -22,8 +22,7 @@ class FolderPickerFixtureTests(unittest.TestCase):
         self.assertTrue(drawer_trigger(self.device_node(**{"content-desc": "Show roots"})))
 
     def test_selection_runs_through_the_named_subfolder_and_confirmation(self):
-        device = Mock()
-        nodes = [
+        full_path = [
             self.device_node(**{"content-desc": "Show roots"}),
             self.device_node(text="sdk_gphone64_x86_64"),
             self.device_node(text="Documents"),
@@ -31,14 +30,39 @@ class FolderPickerFixtureTests(unittest.TestCase):
             self.device_node(text="Use this folder"),
             self.device_node(text="Allow", **{"resource-id": "android:id/button1"}),
         ]
-        def wait(predicate, _label):
-            node = nodes[device.click.call_count]
-            self.assertTrue(predicate(node))
-            return node
-        device.wait_node.side_effect = wait
-        pick_fixture_folder(device, "sdk_gphone64_x86_64")
-        self.assertEqual(nodes, [call.args[0] for call in device.click.call_args_list])
-        device.adb.assert_not_called()
+        for start in range(4):
+            with self.subTest(already_visible=start):
+                nodes = full_path[start:]
+                device = Mock()
+                device.nodes.return_value = []
+
+                def wait(predicate, _label):
+                    node = nodes[device.click.call_count]
+                    self.assertTrue(predicate(node))
+                    return node
+
+                device.wait_node.side_effect = wait
+                pick_fixture_folder(device, "sdk_gphone64_x86_64")
+                self.assertEqual(nodes, [call.args[0] for call in device.click.call_args_list])
+                device.adb.assert_not_called()
+
+    def test_picker_diagnostics_do_not_log_document_names_or_uris(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        device = Mock()
+        device.wait_node.side_effect = AssertionError("picker fixture not visible")
+        device.nodes.return_value = [self.device_node(
+            text="inaccessible-private-name.doc",
+            **{"resource-id": "com.google.android.documentsui:id/toolbar",
+               "content-desc": "content://example/private"},
+        )]
+        log = StringIO()
+        with redirect_stdout(log), self.assertRaisesRegex(AssertionError, "fixture not visible"):
+            pick_fixture_folder(device, "sdk_gphone64_x86_64")
+        self.assertIn("resources:toolbar", log.getvalue())
+        self.assertNotIn("private", log.getvalue())
+        device.click.assert_not_called()
 
     def test_same_name_fixtures_have_distinct_bytes_and_paths(self):
         names = [name for name in FIXTURE_PATHS if name.endswith("/same.txt")]
