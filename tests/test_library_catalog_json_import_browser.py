@@ -87,7 +87,7 @@ class CatalogJsonPreviewBrowserTests(PublicHttpTestCase):
                 confirm = page.locator("#book-json-confirm-form")
                 confirm.locator('input[type="file"]').set_input_files(payload)
                 with page.expect_navigation(wait_until="domcontentloaded"):
-                    confirm.get_by_role("button").click()
+                    confirm.get_by_role("button", name=re.compile(r"^(Neue Exemplare übernehmen|Add new copies) \(2\)$")).click()
                 expect(page.locator('section[aria-labelledby="book-json-imported"]')).to_contain_text(
                     re.compile(r"(Exemplare übernommen|Copies added): 2"))
             finally:
