@@ -23,14 +23,12 @@ import java.net.URL;
 import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Pattern;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Streams a user-selected SAF tree through the authenticated document upload route. */
@@ -48,8 +46,6 @@ final class AndroidFolderImportTask implements Runnable {
     private static final int MAX_SOURCE_IDS_BYTES = 100000;
     private static final int MAX_MODIFIED_MANIFEST_BYTES = 32000;
     private static final int BUFFER_SIZE = 64 * 1024;
-    private static final Pattern RESERVED_NAME = Pattern.compile(
-            "^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$", Pattern.CASE_INSENSITIVE);
 
     private final Context context;
     private final List<Uri> treeUris;
@@ -562,19 +558,9 @@ final class AndroidFolderImportTask implements Runnable {
     }
 
     private static String validateSegment(String source) throws ImportFailure {
-        if (source == null) throw new ImportFailure("Android hat einen leeren Dateinamen geliefert.");
-        String value = Normalizer.normalize(source, Normalizer.Form.NFC);
-        if (value.isEmpty() || value.equals(".") || value.equals("..")
-                || value.indexOf('/') >= 0 || value.indexOf('\\') >= 0 || value.indexOf(':') >= 0
-                || value.endsWith(" ") || value.endsWith(".")
-                || value.getBytes(StandardCharsets.UTF_8).length > 255 || value.length() > 255
-                || RESERVED_NAME.matcher(value).matches()) {
+        String value = FolderImportPortableName.normalize(source);
+        if (value == null) {
             throw new ImportFailure("Ein Datei- oder Ordnername ist ungültig oder nicht portabel.");
-        }
-        for (int index = 0; index < value.length(); index++) {
-            if (value.charAt(index) < 32) {
-                throw new ImportFailure("Ein Datei- oder Ordnername enthält Steuerzeichen.");
-            }
         }
         return value;
     }
