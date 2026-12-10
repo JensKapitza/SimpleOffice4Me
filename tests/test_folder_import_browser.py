@@ -93,6 +93,14 @@ class FolderImportBrowserTests(unittest.TestCase):
         snapshot.parent.mkdir(parents=True, exist_ok=True)
         snapshot.write_text(page.content(), encoding="utf-8")
 
+    def _launch_progress_browser(self, playwright):
+        engine = os.environ.get("SIMPLEOFFICE_IMPORT_PROGRESS_BROWSER", "chromium")
+        if engine == "firefox":
+            return playwright.firefox.launch()
+        if engine == "chromium":
+            return self._launch_chromium(playwright)
+        raise ValueError(f"Unknown import progress test browser: {engine}")
+
     def _launch_chromium(self, playwright):
         executable = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH", "").strip() or None
         return playwright.chromium.launch(executable_path=executable)
@@ -227,7 +235,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         from playwright.sync_api import expect, sync_playwright
 
         with sync_playwright() as playwright:
-            browser = self._launch_chromium(playwright)
+            browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 320, "height": 800})
             context.add_cookies([{
                 "name": app.config.get("SESSION_COOKIE_NAME", "session"),
@@ -282,7 +290,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         from playwright.sync_api import expect, sync_playwright
 
         with sync_playwright() as playwright:
-            browser = self._launch_chromium(playwright)
+            browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 320, "height": 800})
             context.add_cookies([{
                 "name": app.config.get("SESSION_COOKIE_NAME", "session"),
@@ -305,11 +313,14 @@ class FolderImportBrowserTests(unittest.TestCase):
                     const result = () => new Response(JSON.stringify({ok: true, stored: files.length}),
                       {status: 200, headers: {'Content-Type': 'application/json'}});
                     if (window.batchSizes.length === 1) return Promise.resolve(result());
-                    return new Promise(resolve => { window.finishEmpty = () => resolve(result()); });
+                    return new Promise(resolve => {
+                      window.finishEmpty = () => resolve(result());
+                      document.getElementById('document-import-progress').setAttribute('data-test-empty-pending', '');
+                    });
                   };
                 }""")
                 page.locator("#document-upload-form button[type=submit]").click()
-                page.wait_for_function("typeof window.finishEmpty === 'function'")
+                expect(page.locator("#document-import-progress[data-test-empty-pending]")).to_be_visible()
                 self.assertEqual([[512], [0]], page.evaluate("window.batchSizes"))
                 total = page.locator("#document-import-total")
                 expect(total).to_have_attribute("max", "2")
@@ -419,7 +430,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         from app.document_store import DocumentStore
 
         with sync_playwright() as playwright:
-            browser = self._launch_chromium(playwright)
+            browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
             context.add_cookies([{
                 "name": app.config.get("SESSION_COOKIE_NAME", "session"),
