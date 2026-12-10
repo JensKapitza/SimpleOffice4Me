@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ..file_lock import exclusive_file_lock
@@ -20,12 +20,16 @@ def _entries(store: ObjectStore, content: bytes, mapping: Mapping[str, str], act
 
 
 def preview_import(root: Path, content: bytes, mapping: Mapping[str, str], actor: str, principal: str,
-                   source: str, *, delimiter: str = ",") -> tuple[Counter[str], list[PlannedBook]]:
+                   source: str, *, delimiter: str = ",",
+                   classify: Callable[[PlannedBook], PlannedBook] | None = None
+                   ) -> tuple[Counter[str], list[PlannedBook]]:
     """Only inspect; never initialize storage or keep a copy of the upload."""
     summary: Counter[str] = Counter()
     example = []
     additional_problems = []
     for entry in _entries(ObjectStore(root), content, mapping, actor, principal, source, delimiter):
+        if classify is not None:
+            entry = classify(entry)
         summary[entry.state] += 1
         if len(example) < SAMPLE_ROWS:
             example.append(entry)
@@ -50,15 +54,27 @@ def _candidate(entry: PlannedBook, principal: str, source: str) -> tuple[str, st
 
 
 def commit_import(root: Path, content: bytes, mapping: Mapping[str, str], actor: str, principal: str,
-                  source: str, *, delimiter: str = ",", valid_only: bool = False) -> Counter[str]:
+                  source: str, *, delimiter: str = ",", valid_only: bool = False,
+                  classify: Callable[[PlannedBook], PlannedBook] | None = None,
+                  maximum_new: int | None = None) -> Counter[str]:
     """Recompute on confirmation. Never change, move or share an existing book."""
     store = ObjectStore(root)
     with exclusive_file_lock(store.directory / ".library-csv-write.lock"):
-        summary, _ = preview_import(root, content, mapping, actor, principal, source, delimiter=delimiter)
+        if classify is not None:
+            # One classified snapshot keeps the preflight counts and actual
+            # candidates identical; rechecks during creation still guard IDs.
+            planned = [classify(entry) for entry in _entries(store, content, mapping, actor, principal,
+                                                             source, delimiter)]
+            summary = Counter(entry.state for entry in planned)
+        else:
+            planned = None
+            summary, _ = preview_import(root, content, mapping, actor, principal, source, delimiter=delimiter)
         if not valid_only and any(summary[state] for state in BLOCKED_STATES):
             raise CsvMigrationError("confirm_valid_only")
+        if maximum_new is not None and summary["new"] > maximum_new:
+            raise CsvMigrationError("preview_changed")
         if count := summary.pop("new", 0):
-            entries = _entries(store, content, mapping, actor, principal, source, delimiter)
+            entries = planned if planned is not None else _entries(store, content, mapping, actor, principal, source, delimiter)
             candidates = (_candidate(entry, principal, source) for entry in entries if entry.state == "new")
             summary.update(store.create_library_imports(candidates, actor, count=count))
     return summary

@@ -221,6 +221,10 @@ jobs:
         env:
           SIMPLEOFFICE_LIBRARY_CATALOG_BROWSER: '1'
         run: python -m unittest -v tests.test_library_catalog_export_browser
+      - name: Verify the mobile JSON book import and confirmation
+        env:
+          SIMPLEOFFICE_LIBRARY_CATALOG_BROWSER: '1'
+        run: python -m unittest -v tests.test_library_catalog_json_import_browser
       - name: Run Android contact acceptance harness regression tests
         run: |
           python -c "import playwright"
