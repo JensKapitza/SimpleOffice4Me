@@ -34,6 +34,11 @@
       <strong>{{ 'Counting fun' if g.language == 'en' else 'Zählspaß' }}</strong>
       <small>{{ 'Quantities and first numbers for ages 4-5' if g.language == 'en' else 'Mengen und erste Zahlen für 4- bis 5-Jährige' }}</small>
     </a>
+    <a class="kids-symbol-card" href="{{ url_for('kids_kitchen.index') }}">
+      <span aria-hidden="true">🍳</span>
+      <strong>{{ 'Safe in the kitchen' if g.language == 'en' else 'Sicher in der Küche' }}</strong>
+      <small>{{ 'Switch the stove off, step by step, for ages 2-10' if g.language == 'en' else 'Herd ausschalten, Schritt für Schritt, für 2- bis 10-Jährige' }}</small>
+    </a>
     <a class="kids-symbol-card" href="{{ url_for('kids_learning.syllables') }}">
       <span aria-hidden="true">👏</span>
       <strong>{{ 'Syllable clapping' if g.language == 'en' else 'Silben klatschen' }}</strong>

@@ -1,0 +1,92 @@
+{% extends "layout.html" %}
+{% block header %}{% include "kids/_header.html" %}{% endblock %}
+{% block title %}{{ 'Safe in the kitchen' if g.language == 'en' else 'Sicher in der Küche' }} · SimpleOffice{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/kids_shared.css', v=app_build.version) }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/kids_kitchen.css', v=app_build.version) }}">{% endblock %}
+{% block body %}
+<main id="main-content" class="kids-kitchen-page container py-3 py-lg-4" data-kids-kitchen data-language="{{ g.language }}">
+  <script type="application/json" id="kids-kitchen-config">{{ kitchen_config|tojson }}</script>
+  <header class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+    <div><h1 class="h2 mb-1">{{ 'Safe in the kitchen' if g.language == 'en' else 'Sicher in der Küche' }}</h1><p class="text-secondary mb-0">{{ 'Switch the stove off, step by step. No time limit, everything is read aloud.' if g.language == 'en' else 'Schalte den Herd aus, Schritt für Schritt. Ohne Zeitdruck, alles wird vorgelesen.' }}</p></div>
+  </header>
+  {% include "kids/_speech_status.html" %}
+
+  <section class="kids-kitchen-setup" data-setup aria-labelledby="kids-kitchen-setup-title">
+    <h2 class="h4 mb-3" id="kids-kitchen-setup-title">{{ 'How old are you?' if g.language == 'en' else 'Wie alt bist du?' }}</h2>
+    <div class="kids-kitchen-levels" role="group" aria-label="{{ 'Age' if g.language == 'en' else 'Alter' }}">
+      <button type="button" class="kids-kitchen-level" data-level="2-3"><strong>{{ '2 to 3 years' if g.language == 'en' else '2 bis 3 Jahre' }}</strong><small>{{ 'One step: turn the knob to 0' if g.language == 'en' else 'Ein Schritt: Knopf auf 0 drehen' }}</small></button>
+      <button type="button" class="kids-kitchen-level" data-level="4-5"><strong>{{ '4 to 5 years' if g.language == 'en' else '4 bis 5 Jahre' }}</strong><small>{{ 'Find the hot plate, then switch off' if g.language == 'en' else 'Heiße Platte finden, dann ausschalten' }}</small></button>
+      <button type="button" class="kids-kitchen-level" data-level="6-7"><strong>{{ '6 to 7 years' if g.language == 'en' else '6 bis 7 Jahre' }}</strong><small>{{ 'Pot away, knob to 0, then check' if g.language == 'en' else 'Topf weg, Knopf auf 0, dann prüfen' }}</small></button>
+      <button type="button" class="kids-kitchen-level" data-level="8-10"><strong>{{ '8 to 10 years' if g.language == 'en' else '8 bis 10 Jahre' }}</strong><small>{{ 'The whole kitchen check, step by step' if g.language == 'en' else 'Die ganze Küchenprüfung, Schritt für Schritt' }}</small></button>
+    </div>
+  </section>
+
+  <section class="kids-kitchen-play card shadow-sm mt-4" data-play hidden aria-labelledby="kids-kitchen-title">
+    <div class="card-body p-3 p-md-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div><p class="small text-secondary mb-1" data-progress></p><h2 class="h3 mb-0" data-title id="kids-kitchen-title" tabindex="-1"></h2></div>
+        <button class="btn btn-outline-primary btn-lg" type="button" data-repeat>{{ 'Hear again' if g.language == 'en' else 'Nochmal hören' }}</button>
+      </div>
+      <p class="kids-kitchen-prompt" data-prompt aria-live="polite"></p>
+      <p class="kids-kitchen-praise" data-praise role="status" aria-live="polite"></p>
+
+      <svg class="kids-kitchen-stove" data-stove viewBox="0 0 640 430" role="img" aria-label="{{ 'A real electric stove with four plates, four knobs, an oven and a pot on the hot plate' if g.language == 'en' else 'Ein echter Elektroherd mit vier Platten, vier Knöpfen, einem Backofen und einem Topf auf der heißen Platte' }}">
+        <rect class="stove-body" x="20" y="30" width="600" height="380" rx="14" />
+        <rect class="cooktop" x="40" y="50" width="560" height="160" rx="8" />
+        <circle class="burner" cx="170" cy="105" r="46" /><circle class="burner-ring" cx="170" cy="105" r="34" />
+        <circle class="burner" cx="470" cy="105" r="46" /><circle class="burner-ring" cx="470" cy="105" r="34" />
+        <circle class="burner" cx="170" cy="175" r="46" /><circle class="burner-ring" cx="170" cy="175" r="34" />
+        <circle class="burner burner-hot" data-hot-plate cx="470" cy="175" r="46" /><circle class="burner-ring" cx="470" cy="175" r="34" />
+        <g data-pot>
+          <path class="steam" d="M445 95 q6 -12 0 -22 q-6 -10 0 -20" />
+          <path class="steam" d="M475 95 q-6 -12 0 -22 q6 -10 0 -20" />
+          <line class="pot-handle" x1="408" y1="140" x2="392" y2="140" />
+          <line class="pot-handle" x1="532" y1="140" x2="548" y2="140" />
+          <rect class="pot-body" x="410" y="130" width="120" height="52" rx="8" />
+          <rect class="pot-lid" x="404" y="122" width="132" height="10" rx="5" />
+        </g>
+        <rect class="oven-door" x="60" y="280" width="520" height="110" rx="8" />
+        <rect class="oven-window" x="180" y="300" width="280" height="70" rx="6" />
+        <line class="oven-handle" x1="80" y1="262" x2="560" y2="262" />
+        <g>
+          <circle class="knob-dial" cx="140" cy="240" r="20" /><line class="knob-mark" x1="140" y1="240" x2="140" y2="224" />
+          <circle class="knob-dial" cx="260" cy="240" r="20" /><line class="knob-mark" x1="260" y1="240" x2="274" y2="230" />
+          <circle class="knob-dial" cx="380" cy="240" r="20" /><line class="knob-mark" x1="380" y1="240" x2="380" y2="224" />
+          <circle class="knob-dial" cx="500" cy="240" r="20" /><line class="knob-mark" x1="500" y1="240" x2="514" y2="250" />
+          <circle class="lamp" cx="580" cy="240" r="8" />
+        </g>
+        <text x="140" y="272" text-anchor="middle" font-size="14">0</text>
+        <text x="260" y="272" text-anchor="middle" font-size="14">9</text>
+        <text x="380" y="272" text-anchor="middle" font-size="14">0</text>
+        <text x="500" y="272" text-anchor="middle" font-size="14">0</text>
+      </svg>
+
+      <div class="d-flex flex-wrap gap-2 mt-3" role="group" aria-label="{{ 'Stove controls' if g.language == 'en' else 'Herd-Bedienung' }}">
+        <button type="button" class="kids-kitchen-step" data-step="hot-plate" aria-label="{{ 'Show the hot plate' if g.language == 'en' else 'Heiße Platte zeigen' }}">{{ 'Hot plate' if g.language == 'en' else 'Heiße Platte' }}</button>
+        <button type="button" class="kids-kitchen-step" data-step="knob-off" aria-label="{{ 'Turn the knob for the hot plate to 0' if g.language == 'en' else 'Knopf für die heiße Platte auf 0 drehen' }}">{{ 'Knob to 0' if g.language == 'en' else 'Knopf auf 0' }}</button>
+        <button type="button" class="kids-kitchen-step" data-step="pot-away" aria-label="{{ 'Move the pot to a safe place' if g.language == 'en' else 'Topf an einen sicheren Platz stellen' }}">{{ 'Pot away' if g.language == 'en' else 'Topf wegstellen' }}</button>
+        <button type="button" class="kids-kitchen-step" data-step="check-off" aria-label="{{ 'Check: is everything at 0?' if g.language == 'en' else 'Prüfen: Ist alles auf 0?' }}">{{ 'Check: all at 0?' if g.language == 'en' else 'Prüfen: Alles auf 0?' }}</button>
+        <button type="button" class="kids-kitchen-step" data-step="cool-down" aria-label="{{ 'Let the plate cool down' if g.language == 'en' else 'Platte abkühlen lassen' }}">{{ 'Let it cool down' if g.language == 'en' else 'Abkühlen lassen' }}</button>
+        <button type="button" class="kids-kitchen-step" data-step="handles-in" aria-label="{{ 'Turn the pot handles inward' if g.language == 'en' else 'Topfgriffe nach innen drehen' }}">{{ 'Handles inward' if g.language == 'en' else 'Griffe nach innen' }}</button>
+        <button type="button" class="kids-kitchen-step" data-step="fetch-adult" aria-label="{{ 'Fetch a grown-up' if g.language == 'en' else 'Erwachsenen holen' }}">{{ 'Fetch a grown-up' if g.language == 'en' else 'Erwachsenen holen' }}</button>
+      </div>
+      <div class="d-flex flex-wrap gap-2 mt-3">
+        <button class="btn btn-outline-secondary btn-lg" type="button" data-back>{{ 'Choose age' if g.language == 'en' else 'Alter wählen' }}</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="kids-kitchen-result card shadow-sm mt-4" data-result hidden aria-live="polite">
+    <div class="card-body text-center p-4">
+      <div aria-hidden="true" style="font-size: 3rem;">🌼✨</div>
+      <h2 class="h3" data-result-title tabindex="-1"></h2>
+      <p class="lead" data-result-copy></p>
+      <button class="btn btn-primary btn-lg" type="button" data-play-again>{{ 'Play again' if g.language == 'en' else 'Nochmal spielen' }}</button>
+      <button class="btn btn-outline-secondary btn-lg ms-sm-2 mt-2 mt-sm-0" type="button" data-result-back>{{ 'Choose age' if g.language == 'en' else 'Alter wählen' }}</button>
+    </div>
+  </section>
+</main>
+<script src="{{ url_for('static', filename='js/kids_piper_voice.js', v=app_build.version) }}" defer></script>
+<script src="{{ url_for('static', filename='js/kids_shared.js', v=app_build.version) }}" defer></script>
+<script src="{{ url_for('static', filename='js/kids_kitchen_logic.js', v=app_build.version) }}" defer></script>
+<script src="{{ url_for('static', filename='js/kids_kitchen.js', v=app_build.version) }}" defer></script>
+{% endblock %}

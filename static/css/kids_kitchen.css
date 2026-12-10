@@ -1,0 +1,109 @@
+/* Kitchen safety: a realistic-looking stove, large touch targets.
+   The stove itself is an inline SVG in the template; this file only
+   styles the page, the step buttons and the friendly target glow.
+   No judgement styles exist here on purpose: there is no class that
+   marks a choice as a mistake. */
+.kids-kitchen-page { max-width: 980px; }
+
+.kids-kitchen-levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 1rem;
+}
+
+.kids-kitchen-level {
+  min-height: 120px;
+  padding: 1.25rem 1rem;
+  border: 3px solid #d7e4f2;
+  border-radius: 1.25rem;
+  background: #fff;
+  color: #142e49;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  text-align: center;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.kids-kitchen-level strong { font-size: 1.35rem; }
+.kids-kitchen-level small { color: #4f6274; font-size: 1.05rem; }
+.kids-kitchen-level:hover, .kids-kitchen-level:focus-visible {
+  border-color: #4386c4;
+  box-shadow: 0 .5rem 1.4rem #183b5c20;
+}
+
+.kids-kitchen-stove { width: 100%; height: auto; display: block; }
+.kids-kitchen-stove .stove-body { fill: #e8e6e1; stroke: #9a958c; stroke-width: 2; }
+.kids-kitchen-stove .cooktop { fill: #2b2f36; }
+.kids-kitchen-stove .burner { fill: #3d434d; stroke: #6b7280; stroke-width: 2; }
+.kids-kitchen-stove .burner-ring { fill: none; stroke: #565d68; stroke-width: 2; }
+.kids-kitchen-stove .burner-hot { fill: #b3261e; stroke: #ff7a45; stroke-width: 3; }
+.kids-kitchen-stove .burner-hot.is-cool { fill: #3d434d; stroke: #6b7280; }
+.kids-kitchen-stove .oven-door { fill: #c9c6bf; stroke: #9a958c; stroke-width: 2; }
+.kids-kitchen-stove .oven-window { fill: #3a3f47; stroke: #9a958c; stroke-width: 2; }
+.kids-kitchen-stove .oven-handle { stroke: #6f6a61; stroke-width: 8; stroke-linecap: round; }
+.kids-kitchen-stove .knob-dial { fill: #f5f3ee; stroke: #6f6a61; stroke-width: 2; }
+.kids-kitchen-stove .knob-mark { stroke: #b3261e; stroke-width: 3; stroke-linecap: round; }
+.kids-kitchen-stove .lamp { fill: #b3261e; }
+.kids-kitchen-stove.is-off .lamp { fill: #6b7280; }
+.kids-kitchen-stove .pot-body { fill: #7d8aa0; stroke: #4c5a6e; stroke-width: 2; }
+.kids-kitchen-stove .pot-lid { fill: #9aa8bd; stroke: #4c5a6e; stroke-width: 2; }
+.kids-kitchen-stove .pot-handle { stroke: #4c5a6e; stroke-width: 5; stroke-linecap: round; }
+.kids-kitchen-stove .steam { fill: none; stroke: #9aa8bd; stroke-width: 4; stroke-linecap: round; opacity: .7; animation: kids-kitchen-steam 2.4s ease-in-out infinite; }
+.kids-kitchen-stove .is-away { transform: translate(150px, 90px); opacity: .55; }
+
+@keyframes kids-kitchen-steam {
+  0% { opacity: .15; transform: translateY(2px); }
+  50% { opacity: .7; transform: translateY(-4px); }
+  100% { opacity: .15; transform: translateY(2px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kids-kitchen-stove .steam { animation: none; opacity: .35; }
+  .kids-kitchen-page .is-next { animation: none; }
+}
+
+/* Step targets: every stove control is a real button, at least 64px. */
+.kids-kitchen-step {
+  min-height: 64px;
+  min-width: 64px;
+  padding: .9rem 1.1rem;
+  border: 3px solid #d7e4f2;
+  border-radius: 1rem;
+  background: #fff;
+  color: #142e49;
+  font: inherit;
+  font-size: 1.15rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.kids-kitchen-step:hover, .kids-kitchen-step:focus-visible {
+  border-color: #4386c4;
+}
+
+/* The expected step glows gently so a child is guided to it. This is the
+   only highlight in the game: it points forward, never backwards. */
+.kids-kitchen-page .is-next {
+  border-color: #2e7d32;
+  box-shadow: 0 0 0 4px #2e7d3255, 0 .25rem 1rem #2e7d3222;
+  animation: kids-kitchen-glow 1.8s ease-in-out infinite;
+}
+
+@keyframes kids-kitchen-glow {
+  0%, 100% { box-shadow: 0 0 0 4px #2e7d3244, 0 .25rem 1rem #2e7d3222; }
+  50% { box-shadow: 0 0 0 8px #2e7d3222, 0 .25rem 1rem #2e7d3233; }
+}
+
+.kids-kitchen-praise {
+  min-height: 2.5rem;
+  font-size: 1.3rem;
+  font-weight: 600;
+  color: #2e7d32;
+}
+
+.kids-kitchen-prompt { font-size: 1.25rem; }
