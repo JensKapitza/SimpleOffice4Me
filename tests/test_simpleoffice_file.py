@@ -25,7 +25,7 @@ class SimpleOfficeFileCodecTests(unittest.TestCase):
         self.assertIn(profile["mode"], profile["sizes"])
         self.assertEqual(len(pack(source, "source.bin")), profile["sizes"][profile["mode"]])
         self.assertEqual(profile["sizes"]["Deflate ohne Phase"] -
-                         min(profile["sizes"]["Phase"], profile["sizes"]["Phase + Deflate"]),
+                         min(size for label, size in profile["sizes"].items() if label.startswith("Phase ")),
                          profile["phase_gain"])
         if os.environ.get("SIMPLEOFFICE_REQUIRE_7Z") == "1":
             size_by_label = {label: size for label, size, _ in rows}
@@ -47,6 +47,11 @@ class SimpleOfficeFileCodecTests(unittest.TestCase):
         periodic = bytearray((motif * 150)[:70000])
         for i in range(31, len(periodic), 223):
             periodic[i] ^= 251
+        local_phases = b"".join(
+            (hashlib.shake_256(f"phase-{index}".encode()).digest(137) * 30)[:4096]
+            for index in range(16)
+        )
+        self.assertIn(pack(local_phases, "Prüfdatei.bin")[4], (4, 5))
         decoder = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
         js = r"""
 const fs = require('node:fs');
@@ -65,7 +70,7 @@ require(process.argv[1]);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         with tempfile.TemporaryDirectory() as work:
-            for data in (b"", b"hello", b"letter " * 2048, bytes(periodic), rng.digest(1048576)):
+            for data in (b"", b"hello", b"letter " * 2048, bytes(periodic), local_phases, rng.digest(1048576)):
                 with self.subTest(length=len(data)):
                     original, archive = Path(work) / "in.bin", Path(work) / "out.sof"
                     original.write_bytes(data)
@@ -142,11 +147,13 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
     def test_downloaded_tool_reconstructs_original_offline(self):
         from playwright.sync_api import expect, sync_playwright
 
-        raw = (hashlib.shake_256(b"phase browser").digest(509) * 2061)[:1048576]
+        raw = b"".join((hashlib.shake_256(f"phase-{index}".encode()).digest(137) * 30)[:4096]
+                       for index in range(256))
         address = self.address("document.bin", raw)
         bundle = self.client.get(address + "/download")
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, bundle.status_code)
+        self.assertIn(bundle.data[4], (4, 5))
         self.assertEqual(200, decoder.status_code)
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)

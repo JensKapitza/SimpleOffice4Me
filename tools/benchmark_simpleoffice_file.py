@@ -26,6 +26,10 @@ def fixtures():
         if len(sensor) >= size:
             break
     yield "1 MiB Sensor-CSV", bytes(sensor[:size])
+    yield "1 MiB neue Phase je 4 KiB", b"".join(
+        (hashlib.shake_256(f"phase-{index}".encode()).digest(137) * 30)[:4096]
+        for index in range(256)
+    )
     for size in (1048576, 4194304):
         exact = (motif * (size // len(motif) + 1))[:size]
         changed = bytearray(exact)

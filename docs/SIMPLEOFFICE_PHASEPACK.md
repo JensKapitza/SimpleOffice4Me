@@ -135,3 +135,9 @@ Python 3.12.16, x86_64, Linux; Median aus 3 Packläufen.
 | 4 MiB Pseudozufall (4194304) | 7z LZMA2 · schnell | nicht gemessen | – | – |
 | 4 MiB Pseudozufall (4194304) | 7z LZMA2 · klein | nicht gemessen | – | – |
 | 4 MiB Pseudozufall: PhasePack-Modus | Originalbytes | – | kein Phasenmodell | – |
+
+## Adaptives Raster: 4 KiB neben 64 KiB
+
+Modus 4 ergänzt den Phase-Strom um adaptive Gruppen, Modus 5 ist derselbe Strom mit Deflate. Die bisherigen Formate 0–3 unverändert lesbar. Ein Typ-2-Rahmen steht für einen 64-KiB-Bereich, dessen Inhalt aus bis zu 16 Teilrahmen à 4 KiB besteht (letzter ggf. kürzer). Teilrahmen dürfen nicht nochmals geschachtelt sein. Der Encoder versucht die Unterteilung nur, wenn der Datenbereich wenigstens 8 KiB groß ist und eine sichere Byte-Untergrenze sie nicht schon ausschließt. Dann erhält jede 4-KiB-Region bei Bedarf eine eigene Phase. Die Unterteilung muss inklusive Daten und Rahmen gegen den 64-KiB-Rahmen gewinnen. Die endgültige Archivwahl vergleicht weiterhin die vollständigen Kandidaten, auch mit Deflate und Original. Das garantiert den kleinsten **versuchten** Kandidaten, nicht ein globales Optimum über alle denkbaren Modelle. Überlagerte Träger für dieselben Positionen bleiben davon getrennt.
+
+Zusatzprüfung auf 1 MiB mit neuer 137-Byte-Periode alle 4 KiB: 35.826 Byte adaptiv statt 41.616 Byte bester bisheriger Kandidat (5.790 Byte weniger, rund 14 %). Mit gleichbleibender Periode blieb 64 KiB gewählt; bei Pseudozufall blieben die Daten unverändert. Byteidentischer unabhängiger Decoder-Rundlauf lokal grün. Einzelmessung des adaptiven Beispiels ca. 1.262 ms, keine Laufzeitgarantie. Die Tabelle oben bleibt Referenz des vorherigen Vergleichslaufs; die durchgehende CI ermittelt sie für jeden neuen Stand neu.

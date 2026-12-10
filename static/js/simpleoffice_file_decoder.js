@@ -26,22 +26,28 @@
       }
     } finally { await reader.cancel().catch(() => {}); }
   }
-  function phaseDecode(payload, size) {
+  function phaseDecode(payload, size, adaptive) {
     const out = new Uint8Array(size);
     const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
     let at = 0;
-    for (let to = 0; to < size; to += BLOCK) {
-      const expected = Math.min(BLOCK, size - to);
-      if (at + 5 > payload.length) fail();
+    function frame(to, expected, limit, split) {
+      if (at + 5 > limit) fail();
       const mode = payload[at++], span = view.getUint32(at);
       at += 4;
       const end = at + span;
-      if (end > payload.length) fail();
+      if (end > limit) fail();
       if (mode === 0) {
         if (span !== expected) fail();
         out.set(payload.subarray(at, end), to);
         at = end;
-        continue;
+        return;
+      }
+      if (mode === 2) {
+        if (!split || expected < 8192) fail();
+        for (let offset = 0; offset < expected; offset += 4096)
+          frame(to + offset, Math.min(4096, expected - offset), end, false);
+        if (at !== end) fail();
+        return;
       }
       if (mode !== 1 || span < 3) fail();
       const period = view.getUint16(at);
@@ -64,6 +70,8 @@
         out[to + prior] = payload[at++];
       }
     }
+    for (let to = 0; to < size; to += BLOCK)
+      frame(to, Math.min(BLOCK, size - to), payload.length, adaptive);
     if (at !== payload.length) fail();
     return out;
   }
@@ -72,13 +80,13 @@
         bytes[0] !== 83 || bytes[1] !== 80 || bytes[2] !== 80 || bytes[3] !== 49 || bytes[5] !== 0) fail();
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const mode = bytes[4], nameSize = view.getUint16(6), size = view.getUint32(8), checksum = view.getUint32(12);
-    if (mode > 3 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
+    if (mode > 5 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
     let name = new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(16, 16 + nameSize));
     if (!name || /^ |[ .]$|[\/\\:<>"|?*\p{Cc}\p{Cf}]/u.test(name) ||
         /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(name)) name = 'original.bin';
     let body = bytes.subarray(16 + nameSize);
-    if (mode === 2 || mode === 3) body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
-    const data = mode === 1 || mode === 3 ? phaseDecode(body, size) : body;
+    if (mode === 2 || mode === 3 || mode === 5) body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
+    const data = [1, 3, 4, 5].includes(mode) ? phaseDecode(body, size, mode >= 4) : body;
     if (data.length !== size || crc32(data) !== checksum) fail();
     return {name, data};
   }

@@ -13,6 +13,7 @@ MIME = "application/vnd.simpleoffice.phasepack"
 HEADER = struct.Struct(">4sBBHII")
 MAGIC = b"SPP1"
 BLOCK = 65536
+SMALL_BLOCK = 4096
 MAX_PERIOD = 512
 _DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.I)
 
@@ -93,17 +94,42 @@ def _phase_block(block: bytes, compete: int) -> bytes | None:
     return best
 
 
-def _phase(data: bytes) -> tuple[bytes, int]:
-    """Independent blocks avoid extrapolating one pattern over a whole file."""
-    result = bytearray()
-    modeled_blocks = 0
+def _block_record(block: bytes) -> tuple[bytes, int]:
+    model = _phase_block(block, len(block))
+    payload = model if model is not None else block
+    return struct.pack(">BI", model is not None, len(payload)) + payload, int(model is not None)
+
+
+def _phase_streams(data: bytes):
+    """Build classic and mixed streams over the same original, without recursion."""
+    classic = bytearray()
+    mixed = bytearray()
+    classic_models = mixed_models = groups = 0
     for start in range(0, len(data), BLOCK):
         raw = data[start:start + BLOCK]
-        modeled = _phase_block(raw, len(raw))
-        modeled_blocks += modeled is not None
-        result.extend(struct.pack(">BI", modeled is not None, len(modeled if modeled is not None else raw)))
-        result.extend(modeled if modeled is not None else raw)
-    return bytes(result), modeled_blocks
+        record, modeled = _block_record(raw)
+        classic.extend(record)
+        classic_models += modeled
+        if len(raw) >= 2 * SMALL_BLOCK:
+            small = [raw[pos:pos + SMALL_BLOCK] for pos in range(0, len(raw), SMALL_BLOCK)]
+            # Every literal in a distinct value needs at least one payload byte
+            # (either in the phase table or in the exact residual).
+            lower_bound = 5 + sum(5 + min(len(piece), 2 + len(set(piece))) for piece in small)
+            if lower_bound >= len(record):
+                mixed.extend(record)
+                mixed_models += modeled
+                continue
+            pieces, models = zip(*(_block_record(piece) for piece in small))
+            payload = b"".join(pieces)
+            if len(payload) + 5 < len(record):
+                mixed.extend(struct.pack(">BI", 2, len(payload)))
+                mixed.extend(payload)
+                mixed_models += sum(models)
+                groups += 1
+                continue
+        mixed.extend(record)
+        mixed_models += modeled
+    return bytes(classic), bytes(mixed), classic_models, mixed_models, groups
 
 
 def _pack_with_profile(content: bytes, filename: str):
@@ -111,18 +137,22 @@ def _pack_with_profile(content: bytes, filename: str):
     if len(content) > LIMIT:
         raise ValueError("archive size limit")
     name = safe_filename(filename).encode("utf-8")
-    phase, modeled_blocks = _phase(content)
+    phase, mixed, modeled_blocks, mixed_models, groups = _phase_streams(content)
     candidates = [(0, content), (1, phase), (2, zlib.compress(content, 6)),
                   (3, zlib.compress(phase, 6))]
+    if groups:
+        candidates += [(4, mixed), (5, zlib.compress(mixed, 6))]
     mode, payload = min(candidates, key=lambda item: len(item[1]))
     archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
-    names = ("Originalbytes", "Phase", "Deflate ohne Phase", "Phase + Deflate")
+    names = ("Originalbytes", "Phase 64 KiB", "Deflate ohne Phase", "Phase 64 KiB + Deflate",
+             "Phase adaptiv 4/64 KiB", "Phase adaptiv 4/64 KiB + Deflate")
     overhead = HEADER.size + len(name)
     sizes = {names[key]: overhead + len(value) for key, value in candidates}
+    phase_sizes = [size for label, size in sizes.items() if label.startswith("Phase ")]
     return archive, {"mode": names[mode], "sizes": sizes,
-                     "modeled_blocks": modeled_blocks,
-                     "phase_gain": (sizes[names[2]] - min(sizes[names[1]], sizes[names[3]]))
-                     if modeled_blocks else None}
+                     "modeled_blocks": mixed_models if mode in (4, 5) else modeled_blocks if mode in (1, 3) else 0,
+                     "phase_gain": (sizes[names[2]] - min(phase_sizes))
+                     if modeled_blocks or mixed_models else None}
 
 
 def pack(content: bytes, filename: str) -> bytes:
