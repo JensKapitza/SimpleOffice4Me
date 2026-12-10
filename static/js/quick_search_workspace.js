@@ -226,6 +226,32 @@
     }
   }
 
+  function appendDesktopReveal(match, request) {
+    const bridge = window.simpleOfficeDesktop;
+    const id = match.ref;
+    if (match.kind !== 'document' || typeof id !== 'string'
+        || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+        || bridge?.desktop !== true || typeof bridge.revealDocument !== 'function') return;
+    const button = el('button', {type: 'button', class: 'btn btn-outline-secondary'},
+      text('Im Dateimanager anzeigen', 'Show in file manager'));
+    button.addEventListener('click', async () => {
+      if (request !== previewRequest || button.disabled) return;
+      button.disabled = true;
+      previewFeedback.textContent = '';
+      try {
+        await bridge.revealDocument(id);
+      } catch {
+        if (request === previewRequest) {
+          previewFeedback.textContent = text(
+            'Datei ist hier nicht lokal verfügbar.', 'File is not available locally here.');
+        }
+      } finally {
+        if (request === previewRequest) button.disabled = false;
+      }
+    });
+    previewActions.append(button);
+  }
+
   async function openPreview(match) {
     if (!preview) return;
     if (previewRequest) previewRequest.abort();
@@ -262,6 +288,7 @@
         reader.addEventListener('click', () => recordRecent(match));
         previewActions.append(reader);
       }
+      appendDesktopReveal(match, request);
       previewActions.append(copyLink);
       if (fields.length) {
         const copy = el('button', {type: 'button', class: 'btn btn-outline-secondary'},
