@@ -32,7 +32,7 @@
       </div>
       <progress class="w-100 mt-2" data-media-progress hidden aria-label="{{ 'File transfer progress' if en else 'Fortschritt der Dateiübertragung' }}"></progress>
       <p class="small mt-2" role="status" aria-live="polite" data-media-status></p>
-      <img class="img-fluid rounded" data-media-preview hidden alt="{{ 'Received image' if en else 'Empfangenes Bild' }}">
+      <img class="img-fluid rounded" data-media-preview hidden loading="lazy" decoding="async" alt="{{ 'Received image' if en else 'Empfangenes Bild' }}">
       <audio data-media-audio controls preload="none" hidden></audio>
       <a class="btn btn-outline-secondary mt-2" data-media-save hidden download>{{ 'Save verified file' if en else 'Geprüfte Datei speichern' }}</a>
     </div>

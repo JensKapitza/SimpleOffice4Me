@@ -66,6 +66,73 @@ class AcousticShareBrowserTests(unittest.TestCase):
     def test_mobile_send_and_receive_with_legacy_tempo(self):
         self._round_trip('legacy', 12)
 
+    def test_mobile_media_receives_and_downloads_a_real_png_without_upload(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--no-sandbox"])
+            try:
+                context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+                context.add_cookies([{
+                    "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                    "value": self.cookie, "url": self.base_url,
+                }])
+                page = context.new_page()
+                page.goto(self.base_url + "/quick-share", wait_until="networkidle")
+                panel = page.locator("[data-acoustic-media]")
+                panel.locator("summary").tap()
+                panel.locator("[data-media-band]").select_option("audible")
+                request_methods = []
+                page.on("request", lambda request: request_methods.append(request.method))
+                original = page.evaluate("""async () => {
+                  const context = new AudioContext({sampleRate: 48000});
+                  const canvas = document.createElement('canvas');
+                  canvas.width = canvas.height = 2;
+                  const paint = canvas.getContext('2d');
+                  paint.fillStyle = '#d20';
+                  paint.fillRect(0, 0, 2, 2);
+                  const binary = atob(canvas.toDataURL('image/png').split(',')[1]);
+                  const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+                  const codec = window.AcousticMediaCodec;
+                  const profile = codec.profile(context.sampleRate, 'audible');
+                  const frames = await codec.frames(bytes);
+                  const buffer = context.createBuffer(1,
+                    24000 + frames.length * profile.packetSamples + 4096, context.sampleRate);
+                  frames.forEach((frame, i) => buffer.getChannelData(0).set(
+                    codec.wave(frame, profile), 24000 + i * profile.packetSamples));
+                  const input = context.createMediaStreamDestination();
+                  const source = context.createBufferSource();
+                  source.buffer = buffer;
+                  source.connect(input);
+                  Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+                    configurable: true, value: async () => {
+                      await context.resume(); source.start(); return input.stream;
+                    }
+                  });
+                  window.__mediaFixtureInput = input.stream;
+                  return Array.from(bytes);
+                }""")
+                panel.locator("[data-media-receive]").tap()
+                expect(panel.locator("[data-media-status]")).to_contain_text(
+                    re.compile(r"Datei geprüft|File verified", re.I), timeout=20000,
+                )
+                preview = panel.locator("[data-media-preview]")
+                expect(preview).to_be_visible()
+                page.wait_for_function(
+                    "document.querySelector('[data-media-preview]').naturalWidth === 2", timeout=8000,
+                )
+                expect(panel.locator("[data-media-stop]")).to_be_disabled()
+                self.assertTrue(page.evaluate("window.__mediaFixtureInput.getTracks().every(t => t.readyState === 'ended')"))
+                with page.expect_download() as downloaded:
+                    panel.locator("[data-media-save]").tap()
+                result = downloaded.value
+                self.assertEqual("bild.png", result.suggested_filename)
+                self.assertEqual(bytes(original), Path(result.path()).read_bytes())
+                self.assertNotIn("POST", request_methods)
+                context.close()
+            finally:
+                browser.close()
+
     def _round_trip(self, selected_speed, symbol_ms):
         from playwright.sync_api import sync_playwright
         from playwright.sync_api import expect
