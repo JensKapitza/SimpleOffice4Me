@@ -188,9 +188,7 @@ def verify_original_bytes(page, origin: str, href: str, expected: bytes) -> None
         raise AssertionError("Persisted document bytes did not match the synthetic fixture")
 
 
-def confirm_and_wait_for_document_refresh(page, origin: str, start, status) -> None:
-    from playwright.sync_api import expect
-
+def confirm_and_wait_for_document_refresh(page, origin: str, start, status, expect) -> None:
     documents_url = f"{origin}/documents"
 
     def documents_navigation(frame):
@@ -218,7 +216,7 @@ def verify_restored_import(page, origin: str) -> None:
     expect(status).to_contain_text(f"3 Datei(en), {mib:.1f} MiB")
     expect(start).to_have_text(re.compile("Import bestätigen|Confirm import", re.I))
     expect(page.locator(".document-tree-document")).to_have_count(0)
-    confirm_and_wait_for_document_refresh(page, origin, start, status)
+    confirm_and_wait_for_document_refresh(page, origin, start, status, expect)
     expect(page.locator(".document-tree-document")).to_have_count(len(FIXTURE_PATHS), timeout=60000)
     rows = imported_documents(page)
     if len(rows) != len(FIXTURE_PATHS) or {row[0] for row in rows} != set(FIXTURE_PATHS):

@@ -107,7 +107,7 @@ class FolderPickerPayloadLinkTests(unittest.TestCase):
 
 class FolderPickerNativeRefreshTests(unittest.TestCase):
     def test_waits_for_the_apps_own_main_frame_refresh_without_reloading(self):
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import MagicMock
         from tools.android_folder_picker_acceptance import confirm_and_wait_for_document_refresh
 
         origin = "http://127.0.0.1:8765"
@@ -118,9 +118,9 @@ class FolderPickerNativeRefreshTests(unittest.TestCase):
         start.click.side_effect = lambda: order.append("confirm")
         context.__exit__.side_effect = lambda *_: order.append("navigation")
         page.wait_for_load_state.side_effect = lambda _: order.append("loaded")
-        with patch("playwright.sync_api.expect") as expect:
-            expect.return_value.to_contain_text.side_effect = lambda *_, **__: order.append("terminal")
-            confirm_and_wait_for_document_refresh(page, origin, start, status)
+        expect = Mock()
+        expect.return_value.to_contain_text.side_effect = lambda *_, **__: order.append("terminal")
+        confirm_and_wait_for_document_refresh(page, origin, start, status, expect)
         self.assertEqual(order, ["subscribe", "confirm", "terminal", "navigation", "loaded"])
         page.wait_for_load_state.assert_called_once_with("domcontentloaded")
         page.reload.assert_not_called()
