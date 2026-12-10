@@ -33,6 +33,34 @@ def wait_for_foreground(serial, expected, description):
     raise AssertionError(f"Android did not bring {description} to the foreground")
 
 
+def focused_package(snapshot):
+    """Read the actual focused window, not a stale task in the back stack."""
+    for line in snapshot.splitlines():
+        if "mCurrentFocus=" in line:
+            component = COMPONENT.search(line)
+            return component[1] if component else None
+    return None
+
+
+def cancel_gallery(serial):
+    deadline = time.monotonic() + 30
+    backs = 0
+    while time.monotonic() < deadline:
+        status = _adb("shell", "dumpsys", "window", "windows", serial=serial, timeout=5)
+        package = focused_package(status)
+        if package == APP:
+            return
+        if package in GALLERY_PACKAGES and backs < 6:
+            # Back in a nested Files folder may navigate up rather than close.
+            # Do not send a key to an unknown surface or the resumed app.
+            _adb("shell", "input", "keyevent", "KEYCODE_BACK", serial=serial, timeout=5)
+            backs += 1
+            time.sleep(0.75)
+        else:
+            time.sleep(0.25)
+    raise AssertionError(f"Android gallery did not return to SimpleOffice (Back presses: {backs})")
+
+
 def verify(page, serial):
     handlers = _adb("shell", "cmd", "package", "query-activities", "--brief", "-a",
                     "android.media.action.IMAGE_CAPTURE", serial=serial, timeout=5)
@@ -59,10 +87,10 @@ def verify(page, serial):
             wait_for_foreground(serial, cameras, "its camera app")
             _adb("shell", "input", "keyevent", "KEYCODE_BACK", serial=serial, timeout=5)
             wait_for_foreground(serial, {APP}, "SimpleOffice after cancelling the camera")
-        page.locator("#capture-choose").click(timeout=15000)
-        wait_for_foreground(serial, GALLERY_PACKAGES, "a system file or photo picker")
-        _adb("shell", "input", "keyevent", "KEYCODE_BACK", serial=serial, timeout=5)
-        wait_for_foreground(serial, {APP}, "SimpleOffice after cancelling the picker")
+        for _ in range(2):
+            page.locator("#capture-choose").click(timeout=15000)
+            wait_for_foreground(serial, GALLERY_PACKAGES, "a system file or photo picker")
+            cancel_gallery(serial)
         assert page.url == CAPTURE and not requests, "Cancel uploaded a photo or changed the inventory page"
     finally:
         page.remove_listener("request", record)
