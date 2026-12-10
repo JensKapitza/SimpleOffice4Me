@@ -7,7 +7,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from ..access_control import audit, is_admin
 from ..auth import login_required
 from ..security_controls import csrf_token
-from .catalog_json_preview import add_catalog_json_copies, preview_catalog_json
+from .catalog_json_preview import add_catalog_json_copies, plan_fingerprint, preview_catalog_json
 from .migration_csv import CsvMigrationError, MAX_CSV_BYTES, preview_identity
 from .migration_routes import PREVIEW_SECONDS, _sample
 from .migration_service import BLOCKED_STATES
@@ -51,7 +51,8 @@ def _file_from_request(extra_fields=()):
 def _inspection():
     try:
         payload, source, digest = _file_from_request()
-        summary, rows = preview_catalog_json(_root(), payload, _actor(), str(g.user["id"]), source)
+        pending = []
+        summary, rows = preview_catalog_json(_root(), payload, _actor(), str(g.user["id"]), source, pending=pending)
     except CsvMigrationError as exc:
         code = "invalid_source" if str(exc) == "invalid_copy_identity" else str(exc)
         return ({"error": code if code in _PUBLIC_ERRORS else "preview_failed"}, 400)
@@ -62,7 +63,7 @@ def _inspection():
         {key: value for key, value in _sample(row).items() if key != "line"} for row in rows
     ], preview_only=True)
     if can_import:
-        result["confirmation"] = _signer().dumps([str(g.user["id"]), digest, summary["new"]])
+        result["confirmation"] = _signer().dumps([str(g.user["id"]), digest, plan_fingerprint(pending)])
     return result, 200
 
 
@@ -104,11 +105,11 @@ def _confirmation():
         data = _signer().loads(tokens[0], max_age=PREVIEW_SECONDS)
         if (not isinstance(data, list) or len(data) != 3 or data[0] != principal
                 or not isinstance(data[1], str) or not hmac.compare_digest(data[1], digest)
-                or type(data[2]) is not int or data[2] <= 0):
+                or not isinstance(data[2], str) or len(data[2]) != 64):
             return {"error": "preview_required"}, 409
         if request.form.getlist("approve") != ["1"]:
             return {"error": "confirmation_required"}, 400
-        outcome = add_catalog_json_copies(_root(), payload, _actor(), principal, source, maximum_new=data[2])
+        outcome = add_catalog_json_copies(_root(), payload, _actor(), principal, source, approved_plan=data[2])
     except BadData:
         return {"error": "preview_required"}, 409
     except CsvMigrationError as exc:

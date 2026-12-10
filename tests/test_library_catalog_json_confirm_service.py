@@ -51,3 +51,22 @@ class JsonConfirmServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(CsvMigrationError, "confirm_valid_only"):
             self.add()
         self.assertEqual(before, list(self.objects.iter_owned_inventory("target")))
+
+    def test_equal_count_but_different_copy_needs_fresh_preview(self):
+        from app.library.catalog_json_preview import plan_fingerprint
+
+        content = json.dumps(self.catalog).encode()
+        owner = "source-owner"
+        paths = {book["location"]: self.objects.directory / f'{book["source_id"]}.json'
+                 for book in self.catalog["books"]}
+        first = paths["Regal A"]
+        saved = first.read_bytes()
+        first.unlink()
+        pending = []
+        counts, _ = preview_catalog_json(self.root, content, owner, owner, "umzug", pending=pending)
+        self.assertEqual(counts, {"new": 1, "already_in_own_catalog": 1})
+        first.write_bytes(saved)
+        paths["Regal B"].unlink()
+        with self.assertRaisesRegex(CsvMigrationError, "preview_changed"):
+            add_catalog_json_copies(self.root, content, owner, owner, "umzug", approved_plan=plan_fingerprint(pending))
+        self.assertEqual({row["location"] for row in self.objects.iter_owned_inventory(owner)}, {"Regal A"})

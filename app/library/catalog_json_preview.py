@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 import csv
 import hashlib
+import hmac
 import io
 import json
 from uuid import UUID
@@ -98,7 +99,7 @@ def _source_scope(source: str) -> str:
     return "own-json.v1." + hashlib.sha256(source.encode()).hexdigest()[:48]
 
 
-def _in_existing_catalog(root, actor):
+def _in_existing_catalog(root, actor, pending=None):
     store = ObjectStore(root)
 
     def classify(entry):
@@ -109,19 +110,29 @@ def _in_existing_catalog(root, actor):
             _is_book(item) for item in store.iter_owned_inventory(actor, object_id=copy_key)
         ):
             return replace(entry, state="already_in_own_catalog")
+        if pending is not None:
+            pending.append(entry.identity)
         return entry
 
     return classify
 
 
-def preview_catalog_json(root, content: bytes, actor: str, principal: str, source: str):
+def plan_fingerprint(identities):
+    return hashlib.sha256("\n".join(sorted(identities)).encode("ascii")).hexdigest()
+
+
+def preview_catalog_json(root, content: bytes, actor: str, principal: str, source: str, *, pending=None):
     """Reuse the scoped migration planner, without binding shelf or foreign IDs."""
     return preview_import(root, _catalog_csv(content), _MAPPING, actor, principal,
-                          _source_scope(source), classify=_in_existing_catalog(root, actor))
+                          _source_scope(source), classify=_in_existing_catalog(root, actor, pending))
 
 
-def add_catalog_json_copies(root, content: bytes, actor: str, principal: str, source: str, *, maximum_new=None):
+def add_catalog_json_copies(root, content: bytes, actor: str, principal: str, source: str, *, approved_plan=None):
     """Only add new private copies; this service does not authorize an HTTP write."""
+    def approve_plan(entries):
+        pending = [row.identity for row in entries if row.state == "new"]
+        return not pending or hmac.compare_digest(approved_plan, plan_fingerprint(pending))
+
     return commit_import(root, _catalog_csv(content), _MAPPING, actor, principal,
                          _source_scope(source), classify=_in_existing_catalog(root, actor),
-                         maximum_new=maximum_new)
+                         approve_plan=approve_plan if approved_plan is not None else None)

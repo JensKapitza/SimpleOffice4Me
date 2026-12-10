@@ -56,7 +56,7 @@ def _candidate(entry: PlannedBook, principal: str, source: str) -> tuple[str, st
 def commit_import(root: Path, content: bytes, mapping: Mapping[str, str], actor: str, principal: str,
                   source: str, *, delimiter: str = ",", valid_only: bool = False,
                   classify: Callable[[PlannedBook], PlannedBook] | None = None,
-                  maximum_new: int | None = None) -> Counter[str]:
+                  approve_plan: Callable[[list[PlannedBook]], bool] | None = None) -> Counter[str]:
     """Recompute on confirmation. Never change, move or share an existing book."""
     store = ObjectStore(root)
     with exclusive_file_lock(store.directory / ".library-csv-write.lock"):
@@ -71,7 +71,7 @@ def commit_import(root: Path, content: bytes, mapping: Mapping[str, str], actor:
             summary, _ = preview_import(root, content, mapping, actor, principal, source, delimiter=delimiter)
         if not valid_only and any(summary[state] for state in BLOCKED_STATES):
             raise CsvMigrationError("confirm_valid_only")
-        if maximum_new is not None and summary["new"] > maximum_new:
+        if approve_plan is not None and planned is not None and not approve_plan(planned):
             raise CsvMigrationError("preview_changed")
         if count := summary.pop("new", 0):
             entries = planned if planned is not None else _entries(store, content, mapping, actor, principal, source, delimiter)

@@ -26,6 +26,6 @@ After:  [CSV importieren] [Bücher-JSON prüfen]    [Eigene Bücher (JSON) ↓]
 
 Nach erfolgreicher Vorschau können neue, konfliktfreie Exemplare separat bestätigt
 werden. Zur Bestätigung wählt man dieselbe Datei erneut aus. Die
-Bestätigung ist an Datei, Quelle und Sitzung gebunden. Vorhandene Exemplare bleiben
+Bestätigung ist an Datei, Quelle, Sitzung und die konkret vorgemerkten Exemplare gebunden. Ändert sich die Auswahl, wird eine neue Vorschau verlangt. Vorhandene Exemplare bleiben
 unverändert, auch bei erneutem Bestätigen. Der Import macht keine Regalfreigaben.
 This is an additive catalog import, not a backup restore.
