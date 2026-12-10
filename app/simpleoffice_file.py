@@ -8,6 +8,7 @@ import zlib
 
 from .simpleoffice_file_generators import GeneratorHint, candidates as _generator_candidates, predict as _predict
 from .simpleoffice_file_pdf import variants as _pdf_variants
+from .simpleoffice_file_structures import identify, variants as _structure_variants
 
 LIMIT = 4 * 1024 * 1024
 MAX_ARCHIVE = LIMIT + 1024
@@ -213,7 +214,7 @@ def _pdf_candidates(content: bytes, *, use_generators: bool):
 
 
 def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = True,
-                       generator_hint: GeneratorHint | None = None, use_pdf: bool = True):
+                       generator_hint: GeneratorHint | None = None, use_pdf: bool = True, use_structure: bool = True):
     """Return one archive and the sizes before selecting a payload."""
     if len(content) > LIMIT:
         raise ValueError("archive size limit")
@@ -243,9 +244,21 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
         pdf_gain = min(len(value) for _, value, _ in options) - min(len(value) for _, value, _ in pdf_options)
         options.extend(pdf_options)
         sizes.update({label: overhead + len(value) for _, value, label in options})
+    source_type, grid = identify(content)
+    structure_gain = None
+    if use_structure:
+        models = [(10, _strong_deflate(body), f"{source_type} · {kind} + Deflate")
+                  for kind, body in _structure_variants(content, source_type, grid)]
+        if models:
+            if not pdf_options:
+                options.append((2, _strong_deflate(content), "Deflate ohne Strukturmodell · stark"))
+            structure_gain = min(len(value) for _, value, _ in options) - min(len(value) for _, value, _ in models)
+            options.extend(models)
+            sizes.update({label: overhead + len(value) for _, value, label in options})
     mode, payload, label = min(options, key=lambda item: len(item[1]))
     archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
     return archive, {"mode": label, "sizes": sizes, "pdf_gain": pdf_gain,
+                     "source_type": source_type, "structure_gain": structure_gain,
                      "generator_blocks": generators if mode in (6, 7) else 0,
                      "generator_gain": baseline - min(sizes[names[6]], sizes[names[7]]) if generators else None,
                      "modeled_blocks": mixed_models if mode in (4, 5) else modeled_blocks if mode in (1, 3) else 0,

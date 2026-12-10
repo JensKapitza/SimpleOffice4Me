@@ -187,20 +187,23 @@ Neue Archivmodi 8 (Deflate über PDF-Layout) und 9 (Deflate über Phase/Generato
 
 Nur einfache, direkt begrenzte LZW-Streams mit Standard-EarlyChange werden erkannt. Keine LZW-Dekompression zu unbeschränkten Pixeldaten, keine PDF-Umsetzung, kein Netzwerk. Bereits vorhandene Archivgrenze 4 MiB für das Original, höchstens 4.096 Streams und maximal doppelte Originalgröße plus 4.096 Byte für die reversible Zwischenbeschreibung. Der Decoder prüft alle Teilgrößen, Codes, Endmarkierungen und die CRC des gesamten Originals, bevor er eine Datei anbietet. Ein Paket, das mehr Rechenzeit kostet und keine Bytes spart, erhält keinen Vorrang.
 
-### Reale Vergleichsdatei `fcd14492.pdf`
+## Strukturmodelle über mehrere Dateiformate
 
-1.178.352 Originalbytes, 189 Seiten, 344 LZW-Streams, kein JBIG2-Stream. Trotz Ablage im JBIG2-Ordner ist diese Datei ein LZW-Beispiel. Dieselbe Datei lässt sich mit `python -m tools.benchmark_simpleoffice_file --generators-only libs/jbig2enc/fcd14492.pdf` nachmessen.
+PhasePack erkennt Formate anhand von Signaturen oder begrenzten Proben im Inhalt. Eine Dateiendung allein reicht nicht. **Kompression vergleichen** zeigt den erkannten Typ, die Größe aller getesteten Kandidaten und den Vorteil des besten Strukturmodells gegenüber dem besten Kandidaten ohne diese zusätzliche Vorstufe. Ist der Vorteil nicht positiv, bleibt es beim üblichen Archiv. Die Suche findet das kleinste vollständige Archiv unter den versuchten Modellen, nicht ein theoretisches Optimum.
 
-| PhasePack-Kandidat | Archivgröße in Byte |
-| --- | ---: |
-| Bisheriges Deflate ohne Vorstufe | 1.067.876 |
-| Starkes Deflate ohne Vorstufe | 1.065.553 |
-| LZW-Bytes + starkes Deflate | 1.092.083 |
-| LZW-Bytes + adaptive Phase + starkes Deflate | 1.092.913 |
-| LZW-Halbbytes + starkes Deflate | 1.070.799 |
-| LZW-Halbbytes + adaptive Phase + starkes Deflate | 1.071.139 |
-| LZW-Bitebenen + starkes Deflate | **1.044.946** |
-| LZW-Bitebenen + 64-KiB-Phase + starkes Deflate | 1.054.141 |
-| LZW-Bitebenen + adaptive Phase + starkes Deflate | 1.056.025 |
+| Eingabe | Reversible Modelle |
+| --- | --- |
+| WAV PCM und IEEE-Float mit unterstützt aufgebautem RIFF; AIFF PCM | Bytepositionen pro Sample und Kanal getrennt; Differenz zur vorherigen Probe pro Spur |
+| BMP (unkomprimierte 8-, 24- und 32-Bit-Raster), binäres PGM/PPM | Pixel-/Byte-Spuren, horizontale oder vertikale Nachbardifferenz; ungenutzte Zeilenbytes bleiben erhalten |
+| UTF-16/32 mit BOM | Kodierungseinheiten zu Byte-Spuren umordnen; BOM und Restbytes erhalten |
+| UTF-8-Text, JSON/JSONL, XML/HTML/SVG, CSV/TSV | Umkehrbare Spuren für Buchstaben, Ziffern, Leerraum, Mehrbyte- und Sonderzeichen; bei gleichförmigen CSV/TSV ohne Anführungszeichen zusätzlich Spalten trennen |
+| PDF mit direkt begrenzten LZW-Streams | Die getrennt beschriebenen PDF-LZW-Kandidaten |
+| PNG, JPEG, GIF, WebP, TIFF, PSD, ZIP/Office, GZIP, 7z, XZ, Zstandard, FLAC, Ogg, MP4/ISO-BMFF, ELF, PE oder nicht unterstützte Varianten | Signatur erkannt, keine neue Umkodierung; bisherige allgemeine Verfahren bleiben verfügbar |
 
-Die Zusatzphasen und der fehlende Generator-Kandidat werden beim Packen nicht erzwungen. Der Sieger spart 20.607 B gegenüber dem stärksten untransformierten PhasePack-Profil und 22.930 B gegenüber dem bisherigen PhasePack. Das unveränderte Dokument wurde aus jedem angebotenen Archivmodus und jeder gemessenen Anordnung im Offline-JavaScript wiederhergestellt. Lokal dauerte die vollständige Suche im Median dreier Packläufe rund 5,37 s, vorher rund 0,68 s. Der vorhandene 7-Zip-23.01-CI-Messwert für dieselbe Datei war 1.055.369 B; das ist ein Größenvergleich, kein Laufzeitvergleich zwischen verschiedenen Rechnern.
+Text und Tabellen werden **nicht** semantisch neu gespeichert. Escape-Sequenzen, Zeilenenden, Trennzeichen, Metadaten und Originalbytes bleiben unverändert. Erkennung von Textfamilien ist eine Heuristik und keine Dokumentvalidierung. Es wird kein eingebetteter Code gestartet und kein Fremdparser zur Rekonstruktion benutzt.
+
+Modus 10 ist starkes Deflate über eines der Layouts `GRID`, `TEXT` oder `COLS`. Alle Kopffelder sind Big Endian. `GRID` speichert Prädiktortyp, Gruppengröße, reservierte Null, Start, Anzahl Zeilen/Spalten und Zeilenlänge; danach Prefix/Suffix, Byte-Spuren und Zeilenfüllbytes. Prädiktoren sind unverändert, Vorgänger in derselben Zeile oder darüber, jeweils Differenz modulo 256. `TEXT` speichert die Anzahl Steuerbytes und pro Steuerbyte Spur in den oberen drei Bits, Länge minus eins in den übrigen fünf Bits, gefolgt von den Zeichenspuren. `COLS` speichert Separator, Spaltenzahl, abschließenden Zeilenumbruch und Zeilenzahl, danach spaltenweise u16-Feldlängen und die Feldbytes. Ausgabe bleibt auf 4 MiB begrenzt; das Layout darf maximal doppelte Originalgröße plus 24 Bytes belegen. Abgeschnittene oder widersprüchliche Layoutdaten werden vor einem Download abgelehnt. Ältere Offline-Entpacker lehnen Modus 10 ab; die aktualisierte HTML-Datei liest weiterhin alle älteren Modi.
+
+Reproduzieren: `python -m tools.benchmark_simpleoffice_file_structures DATEI [WEITERE_DATEIEN ...]` zeigt Typ, Kandidaten, Zeit und die Abweichung gegenüber abgeschalteter Struktursuche. Bei schon komprimierten Formaten ist ein Nullgewinn ein normales Ergebnis.
+
+[Vollständige Vergleichstabelle mit realen und synthetischen Dateien](SIMPLEOFFICE_PHASEPACK_STRUCTURES_BENCHMARK.md).
