@@ -121,13 +121,13 @@ class FolderImportBrowserTests(unittest.TestCase):
                             "value": self.cookie, "url": self.base_url,
                         }])
                         page = context.new_page()
+                        page.goto(f"{self.base_url}/documents/")
                         if native:
-                            page.add_init_script("""window.SimpleOfficeFolderImport = {
+                            page.evaluate("""() => { window.SimpleOfficeFolderImport = {
                                 count: () => 1, running: () => false, prepared: () => false,
                                 start: () => { window.nativeCheckCalls = (window.nativeCheckCalls || 0) + 1;
                                                return 'pending'; }
-                            };""")
-                        page.goto(f"{self.base_url}/documents/")
+                            }; window.dispatchEvent(new Event('simpleoffice:native-ready')); }""")
                         button = page.locator("#preview-folder-import")
                         if native:
                             expect(button).to_be_hidden()

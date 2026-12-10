@@ -166,6 +166,7 @@ def main():
     cli.add_argument("--photo-ocr", action="store_true", help="Also verify bundled photo OCR offline")
     cli.add_argument("--photo-capture", action="store_true", help="Also verify native camera and gallery launches")
     cli.add_argument("--device-source-dialogs", action="store_true")
+    cli.add_argument("--folder-picker", action="store_true")
     cli.add_argument("--contact-preview", action="store_true")
     cli.add_argument("--calendar-roundtrip-day", type=date.fromisoformat)
     args = cli.parse_args()
@@ -195,6 +196,10 @@ def main():
 
             verify_photo_capture(page, serial)
             print("simpleoffice_android_native_capture_intents=pass", flush=True)
+        if args.folder_picker:
+            from tools.android_folder_picker_acceptance import verify_selection
+
+            verify_selection(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
         if args.device_source_dialogs:
             from tools.android_device_source_dialog_acceptance import verify_dialogs
 
@@ -211,6 +216,13 @@ def main():
 
             identity = CalendarRoundtrip(page, NativeSourceDevice("adb", serial), args.calendar_roundtrip_day).verify()
             print("simpleoffice_calendar_webview_write=pass", flush=True)
+
+    if args.folder_picker:
+        from tools.android_folder_picker_acceptance import verify_restored_import
+
+        _adb("shell", "am", "force-stop", APP, serial=serial, timeout=15)
+        with apk_webview(serial) as page:
+            verify_restored_import(page, ORIGIN)
 
     if args.contact_preview:
         from tools.android_contact_later_edit_acceptance import resume_contact_roundtrip
