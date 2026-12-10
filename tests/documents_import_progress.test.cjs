@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {send, createProgress} = require('../static/js/documents_import_progress.js');
+const {send, createProgress, folderSelectionProblem} = require('../static/js/documents_import_progress.js');
 
 class FakeRequest extends EventTarget {
   static current;
@@ -131,4 +131,26 @@ test('mixed empty files never show completion before the final acknowledgement',
   p.start(2, 100, 1, 25);
   assert.equal(e.total.max, 100);
   assert.equal(e.total.value, 25);
+});
+
+function selection(paths) {
+  return paths.map(path => ({webkitRelativePath: path, name: path.split('/').pop()}));
+}
+
+test('complete selection rejects conflicts even across the 100-file batch boundary', () => {
+  const filler = Array.from({length: 99}, (_, i) => 'root/filler-' + i);
+  for (const [first, last] of [
+    ['root/a.txt', 'root/A.txt'],
+    ['root/Reports/a.txt', 'root/reports/b.txt'],
+    ['root/a', 'root/a/b.txt'],
+    ['root/a/b.txt', 'root/a'],
+    ['root/a.txt', 'root\\a.txt'],
+    ['root/a.txt', 'root/a.txt'],
+  ]) {
+    assert.equal(folderSelectionProblem(selection([first, ...filler, last])), 'pathConflict');
+  }
+  assert.equal(folderSelectionProblem(selection(['root/a', ...filler, 'root/ab/b.txt'])), '');
+  assert.equal(folderSelectionProblem(selection(['root/A/a.txt', 'root/A/b.txt', 'other/a.txt'])), '');
+  assert.equal(folderSelectionProblem(selection(['root/' + 'é'.repeat(2046)])), 'pathTooLong');
+  assert.equal(folderSelectionProblem([{name: 'single.txt'}]), '');
 });
