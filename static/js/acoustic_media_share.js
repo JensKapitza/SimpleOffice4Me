@@ -3,6 +3,7 @@
   'use strict';
   const panel = document.querySelector('[data-acoustic-media]');
   const codec = window.AcousticMediaCodec;
+  const fast = window.AcousticMediaFastCodec;
   if (!panel || !codec) return;
   const get = name => panel.querySelector('[data-media-' + name + ']');
   const file = get('file'), band = get('band'), repeat = get('repeat');
@@ -11,31 +12,70 @@
   const resume = get('resume'), discard = get('discard'), retained = get('retained');
   const budget = get('budget'), status = get('status'), progress = get('progress');
   const save = get('save'), image = get('preview'), audio = get('audio');
+  const profileSelect = get('profile'), modeSelect = get('mode');
+  const probeSend = get('probe-send'), probeListen = get('probe');
+  const resumeInput = get('resume-block');
+  const envChecks = [...panel.querySelectorAll('[data-media-env]')];
+  const hintFast = get('hint-fast'), hintSlow = get('hint-slow');
   const german = document.documentElement.lang !== 'en';
   const msg = (de, en) => german ? de : en;
   let active = null, objectUrl = null, previewFile = null, preparing = false, verified = null;
   let partial = null, partialExpiry = null, previewUrl = null, previewDimensions = '';
   const contextType = window.AudioContext || window.webkitAudioContext;
 
+  const isFast = () => Boolean(fast) && profileSelect?.value === 'fast';
+  const envComplete = () => envChecks.length > 0 && envChecks.every(box => box.checked);
+  const fastMode = () => modeSelect?.value === 'qam16' ? 'qam16' : 'qpsk';
+
+  function formatDuration(totalSeconds) {
+    const minutes = Math.max(1, Math.round(totalSeconds / 60));
+    if (minutes < 60) return msg(`ca. ${minutes} Minuten`, `about ${minutes} minutes`);
+    const hours = Math.floor(minutes / 60), rest = minutes % 60;
+    return msg(`ca. ${hours} Stunden ${rest} Minuten`, `about ${hours} hours ${rest} minutes`);
+  }
+
   function update() {
     const chosen = previewFile || file.files[0], size = chosen?.size ?? 0;
-    const valid = size > 0 && size <= codec.LIMIT;
-    send.disabled = Boolean(active) || preparing || !valid;
-    receive.disabled = Boolean(active) || preparing;
+    const limit = isFast() ? fast.LIMIT_FAST : codec.LIMIT;
+    if (hintFast) hintFast.hidden = !isFast();
+    if (hintSlow) hintSlow.hidden = isFast();
+    const valid = size > 0 && size <= limit;
+    const blocked = Boolean(active) || preparing || !valid || (isFast() && !envComplete());
+    send.disabled = blocked;
+    receive.disabled = Boolean(active) || preparing || (isFast() && !envComplete());
     stop.disabled = !active;
-    resume.hidden = discard.hidden = retained.hidden = !partial || Boolean(active);
+    resume.hidden = discard.hidden = retained.hidden = !partial || Boolean(active) || isFast();
     resume.disabled = discard.disabled = preparing || Boolean(active);
     retained.textContent = partial ? msg(
       `${partial.parts.size} / ${partial.first.count} Blöcke im Speicher. Zum Fortsetzen dieselbe Datei erneut senden.`,
       `${partial.parts.size} / ${partial.first.count} blocks in memory. Resend the same file to resume.`) : '';
-    file.disabled = band.disabled = repeat.disabled = budgetTarget.disabled = Boolean(active) || preparing;
+    file.disabled = budgetTarget.disabled = Boolean(active) || preparing;
+    band.disabled = repeat.disabled = Boolean(active) || preparing || isFast();
+    if (profileSelect) profileSelect.disabled = Boolean(active) || preparing;
+    if (modeSelect) modeSelect.disabled = Boolean(active) || preparing || !isFast();
+    if (probeSend) probeSend.disabled = Boolean(active) || preparing || !isFast();
+    if (probeListen) probeListen.disabled = Boolean(active) || preparing || !isFast();
+    if (resumeInput) resumeInput.disabled = Boolean(active) || preparing || !isFast();
     const source = file.files[0];
-    prepare.disabled = Boolean(active) || preparing || !source || source.size > 24 * 1024 * 1024
+    prepare.disabled = Boolean(active) || preparing || isFast() || !source || source.size > 24 * 1024 * 1024
       || !['image/jpeg', 'image/png', 'image/webp'].includes(source.type);
-    const seconds = valid ? Math.ceil(codec.duration(size, Number(repeat.value))) : 0;
-    budget.textContent = !chosen ? '' : valid
-      ? (previewFile ? previewDimensions + ' · ' : '') + msg(`${size} Byte · ca. ${seconds} Sekunden Signal`, `${size} bytes · about ${seconds} seconds of sound`)
-      : msg('Datei zu groß oder leer. Wähle eine Vorschau bis 16 KiB.', 'File empty or too large. Choose a preview up to 16 KiB.');
+    if (!chosen) { budget.textContent = ''; return; }
+    if (!valid) {
+      budget.textContent = isFast()
+        ? msg('Datei zu groß oder leer. Schnell-Profil bis 100 MB.', 'File empty or too large. Fast profile up to 100 MB.')
+        : msg('Datei zu groß oder leer. Wähle eine Vorschau bis 16 KiB.', 'File empty or too large. Choose a preview up to 16 KiB.');
+      return;
+    }
+    if (isFast()) {
+      const seconds = fast.duration(size, fastMode());
+      const kbits = Math.round(size * 8 / seconds / 100) / 10;
+      budget.textContent = msg(
+        `${size} Byte · ${formatDuration(seconds)} Signal (${kbits} kbit/s netto, ${fastMode() === 'qam16' ? 'QAM-16' : 'QPSK'})`,
+        `${size} bytes · ${formatDuration(seconds)} of sound (${kbits} kbit/s net, ${fastMode() === 'qam16' ? 'QAM-16' : 'QPSK'})`);
+      return;
+    }
+    const seconds = Math.ceil(codec.duration(size, Number(repeat.value)));
+    budget.textContent = (previewFile ? previewDimensions + ' · ' : '') + msg(`${size} Byte · ca. ${seconds} Sekunden Signal`, `${size} bytes · about ${seconds} seconds of sound`);
   }
 
   function clearResult() {
@@ -72,6 +112,7 @@
     }
     op.sources.clear();
     op.stream?.getTracks().forEach(track => track.stop());
+    if (op.sink) op.sink.close().catch(() => {});
     if (op.ctx && op.ctx.state !== 'closed') op.ctx.close().catch(() => {});
     status.textContent = result;
     if (keepPartial) storePartial(op.assembly);
@@ -147,8 +188,115 @@
     schedule();
   }
 
+  /* Fast profile: streaming send. The file is hashed once (1 MiB
+   * slices, never held in RAM), then sent chunk by chunk from
+   * File.slice; only a few encoded frames are buffered ahead. */
+  async function hashFile(chosen) {
+    const sha = new fast.Sha256();
+    const step = 1024 * 1024;
+    for (let at = 0; at < chosen.size; at += step) {
+      const bytes = new Uint8Array(await chosen.slice(at, Math.min(chosen.size, at + step)).arrayBuffer());
+      sha.update(bytes);
+    }
+    return sha.digest();
+  }
+
+  function chunkFileRange(session, index) {
+    const start = index === 0 ? 0 : index * fast.CHUNK - fast.META_FAST;
+    const len = index === 0 ? fast.CHUNK - fast.META_FAST : Math.min(fast.CHUNK, session.size - start);
+    return [start, len];
+  }
+
+  async function sendFast(op, chosen, mode, resumeChunk) {
+    status.textContent = msg('Datei wird geprüft (SHA-256) …', 'Checking the file (SHA-256) …');
+    const hash = await hashFile(chosen);
+    if (active !== op) return;
+    const session = fast.createSession(hash, chosen.size, mode);
+    const profile = fast.profile(op.ctx.sampleRate, mode);
+    const encoder = fast.createEncoder(session, profile);
+    const startChunk = Math.max(0, Math.min(resumeChunk || 0, session.count - 1));
+    const queue = [];
+    let nextChunk = startChunk, producing = true, sentBytes = 0, sentChunks = 0;
+    const startedAt = Date.now();
+    const baseBytes = startChunk === 0 ? 0 : startChunk * fast.CHUNK - fast.META_FAST;
+    const kickProduce = () => { produce().catch(error => { if (active === op) failure(op, error); }); };
+    async function produce() {
+      while (producing && active === op && nextChunk < session.count && queue.length < 8) {
+        const index = nextChunk++;
+        const [start, len] = chunkFileRange(session, index);
+        const bytes = new Uint8Array(await chosen.slice(start, start + len).arrayBuffer());
+        if (active !== op) return;
+        const payload = fast.chunkPayload(session, index, (at, want) => bytes.subarray(at - start, at - start + want));
+        queue.push(encoder.encode(payload));
+      }
+      if (nextChunk >= session.count) producing = false;
+    }
+    function report() {
+      const total = chosen.size - baseBytes, done = sentBytes;
+      const elapsed = Math.max(1, (Date.now() - startedAt) / 1000);
+      const rate = done / elapsed;
+      const remain = rate > 0 && done < total ? Math.round((total - done) / rate / 60) : null;
+      progress.value = baseBytes + done;
+      status.textContent = msg(
+        `${baseBytes + done} / ${chosen.size} Byte (${Math.round((baseBytes + done) / chosen.size * 100)} %) · ${Math.round(elapsed / 60)} Min. · Rest ${remain === null ? '–' : `ca. ${remain} Min.`}`,
+        `${baseBytes + done} / ${chosen.size} bytes (${Math.round((baseBytes + done) / chosen.size * 100)}%) · ${Math.round(elapsed / 60)} min elapsed · remaining ${remain === null ? '–' : `about ${remain} min`}`);
+    }
+    progress.hidden = false;
+    progress.max = chosen.size;
+    progress.value = baseBytes;
+    status.textContent = msg('Datei wird per Ton gesendet …', 'Sending the file by sound …');
+    kickProduce();
+    let nextAt = op.ctx.currentTime + .12, cursor = startChunk;
+    function schedule() {
+      if (active !== op) return;
+      if (queue.length === 0 && cursor < session.count) { kickProduce(); return; }
+      while (queue.length > 0 && nextAt < op.ctx.currentTime + 1.5) {
+        const samples = queue.shift();
+        const buffer = op.ctx.createBuffer(1, samples.length, profile.rate);
+        buffer.getChannelData(0).set(samples);
+        const source = op.ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(op.ctx.destination);
+        const last = ++cursor === session.count;
+        const frameBytes = chunkFileRange(session, cursor - 1)[1];
+        op.sources.add(source);
+        source.onended = () => {
+          source.disconnect(); op.sources.delete(source);
+          if (active !== op) return;
+          sentBytes += frameBytes; sentChunks++;
+          report();
+          if (last) {
+            const minutes = Math.round((Date.now() - startedAt) / 60000);
+            finish(op, msg(`Signal gesendet (${sentChunks} Blöcke, ${minutes} Min.). Beim Empfänger auf „Datei geprüft“ warten.`,
+              `Sound sent (${sentChunks} blocks, ${minutes} min). Wait for the receiver to confirm the file was verified.`));
+          }
+        };
+        source.start(nextAt);
+        nextAt += samples.length / profile.rate;
+      }
+      if (producing) kickProduce();
+    }
+    op.clock = setInterval(schedule, 150);
+    const totalSeconds = fast.duration(chosen.size, mode, profile.rate) + 600;
+    op.deadline = setTimeout(() => failure(op), Math.ceil(totalSeconds * 1000));
+    schedule();
+  }
+
   send.addEventListener('click', async () => {
     if (active || preparing || !supported()) return;
+    if (isFast()) {
+      const chosen = previewFile || file.files[0], mode = fastMode();
+      if (!chosen || chosen.size < 1 || chosen.size > fast.LIMIT_FAST || !envComplete()) return;
+      const op = begin();
+      try {
+        op.ctx = new contextType();
+        await op.ctx.resume();
+        if (active !== op) return;
+        const resumeChunk = Number.parseInt(resumeInput?.value || '0', 10) || 0;
+        await sendFast(op, chosen, mode, resumeChunk);
+      } catch (error) { failure(op, error); }
+      return;
+    }
     const chosen = previewFile || file.files[0], selectedBand = band.value, repetitions = Number(repeat.value);
     if (!chosen || chosen.size < 1 || chosen.size > codec.LIMIT) return;
     const op = begin();
@@ -163,6 +311,17 @@
       schedulePackets(op, frames, profile, repetitions);
     } catch (error) { failure(op, error); }
   });
+
+  function showFastResult(blob, mime, name) {
+    verified = {mime, name, blob};
+    objectUrl = URL.createObjectURL(blob);
+    const preview = mime.startsWith('image/') ? image : audio;
+    preview.src = objectUrl;
+    preview.hidden = false;
+    save.href = objectUrl;
+    save.download = name;
+    save.hidden = false;
+  }
 
   function showResult(result) {
     verified = result;
@@ -223,6 +382,152 @@
     status.textContent = msg('Mikrofon bereit. Jetzt am anderen Gerät senden.', 'Microphone ready. Send from the other device now.');
   }
 
+  /* Fast profile: persistent sink (OPFS, then IndexedDB, then memory)
+   * so a 100 MB file never sits in RAM. Only verified file bytes are
+   * stored; the session meta is kept for a later resume. */
+  const hexId = id => [...id].map(b => b.toString(16).padStart(2, '0')).join('');
+
+  async function openSink(meta) {
+    const name = 'acoustic-fast-' + hexId(meta.id);
+    try {
+      if (navigator.storage?.getDirectory) {
+        const dir = await navigator.storage.getDirectory();
+        const handle = await dir.getFileHandle(name + '.bin', {create: true});
+        const writable = await handle.createWritable();
+        return {
+          kind: 'opfs',
+          async write(_index, bytes, offset) { await writable.write({type: 'write', position: offset, data: bytes}); },
+          async verify(hash) {
+            await writable.close().catch(() => {});
+            const file = await handle.getFile(), sha = new fast.Sha256(), step = 1024 * 1024;
+            for (let at = 0; at < file.size; at += step) {
+              sha.update(new Uint8Array(await file.slice(at, Math.min(file.size, at + step)).arrayBuffer()));
+            }
+            return sha.digest().every((b, i) => b === hash[i]);
+          },
+          async toBlob(mime) { return new Blob([await handle.getFile()], {type: mime}); },
+          async close() { try { await writable.close(); } catch { /* Already closed. */ } },
+        };
+      }
+    } catch { /* Fall through to IndexedDB. */ }
+    try {
+      if (window.indexedDB) {
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open('acoustic-media-fast', 1);
+          req.onupgradeneeded = () => { req.result.createObjectStore('chunks'); };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        const store = mode => db.transaction('chunks', mode).objectStore('chunks');
+        const put = (key, value) => new Promise((resolve, reject) => {
+          const req = store('readwrite').put(value, key);
+          req.onsuccess = () => resolve(); req.onerror = () => reject(req.error);
+        });
+        const get = key => new Promise((resolve, reject) => {
+          const req = store('readonly').get(key);
+          req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+        });
+        return {
+          kind: 'idb',
+          async write(index, bytes) { await put(name + ':' + index, bytes.slice()); },
+          async verify(hash) {
+            const sha = new fast.Sha256();
+            for (let i = 0; i < meta.count; i++) sha.update(await get(name + ':' + i));
+            return sha.digest().every((b, i) => b === hash[i]);
+          },
+          async toBlob(mime) {
+            const parts = [];
+            for (let i = 0; i < meta.count; i++) parts.push(await get(name + ':' + i));
+            return new Blob(parts, {type: mime});
+          },
+          async close() { db.close(); },
+        };
+      }
+    } catch { /* Fall through to memory. */ }
+    const parts = new Map();
+    return {
+      kind: 'memory',
+      async write(index, bytes) { parts.set(index, bytes.slice()); },
+      async verify(hash) {
+        const sha = new fast.Sha256();
+        for (const index of [...parts.keys()].sort((a, b) => a - b)) sha.update(parts.get(index));
+        return sha.digest().every((b, i) => b === hash[i]);
+      },
+      async toBlob(mime) { return new Blob([...parts.keys()].sort((a, b) => a - b).map(i => parts.get(i)), {type: mime}); },
+      async close() {},
+    };
+  }
+
+  function listenFast(op, profile) {
+    let meta = null, sink = null, received = new Set(), writeChain = Promise.resolve();
+    let startedAt = Date.now(), receivedBytes = 0, firstBytes = null;
+    const decoder = new fast.Decoder(profile, frame => {
+      if (active !== op || op.finishing) return;
+      writeChain = writeChain.then(() => onFastFrame(frame)).catch(error => failure(op, error));
+    });
+    async function onFastFrame(frame) {
+      if (active !== op || op.finishing) return;
+      if (frame.seq === 0 && !meta) {
+        try { meta = fast.parseMeta(frame.payload); } catch { return; }
+        firstBytes = frame.payload.slice(fast.META_FAST, fast.META_FAST + 16);
+        sink = await openSink(meta);
+        op.sink = sink;
+        clearTimeout(op.deadline);
+        const seconds = fast.duration(meta.size, meta.mode, profile.rate) + 900;
+        op.deadline = setTimeout(() => finish(op,
+          msg('Datei unvollständig. Bitte ab dem fehlenden Block erneut senden.', 'File incomplete. Please send again from the missing block.')), seconds * 1000);
+        progress.hidden = false;
+        progress.max = meta.size;
+        status.textContent = msg('Datei wird empfangen …', 'Receiving the file …');
+      }
+      if (!meta || !sink || !frame.key.every((b, i) => b === meta.id[i]) || frame.count !== meta.count) return;
+      if (received.has(frame.seq)) return;
+      const fileOffset = frame.seq === 0 ? 0 : frame.seq * fast.CHUNK - fast.META_FAST;
+      const bytes = frame.seq === 0 ? frame.payload.subarray(fast.META_FAST) : frame.payload;
+      const len = Math.min(bytes.length, meta.size - fileOffset);
+      await sink.write(frame.seq, bytes.subarray(0, len), fileOffset);
+      received.add(frame.seq);
+      receivedBytes += len;
+      const elapsed = Math.max(1, (Date.now() - startedAt) / 1000);
+      const rate = receivedBytes / elapsed;
+      const remain = rate > 0 && receivedBytes < meta.size ? Math.round((meta.size - receivedBytes) / rate / 60) : null;
+      const missing = [];
+      for (let i = 0; i < meta.count && missing.length < 5; i++) if (!received.has(i)) missing.push(i);
+      progress.value = receivedBytes;
+      status.textContent = msg(
+        `${receivedBytes} / ${meta.size} Byte (${Math.round(receivedBytes / meta.size * 100)} %) · Rest ${remain === null ? '–' : `ca. ${remain} Min.`}${received.size < meta.count ? ` · fehlt u. a. Block ${missing.join(', ')}` : ''}`,
+        `${receivedBytes} / ${meta.size} bytes (${Math.round(receivedBytes / meta.size * 100)}%) · remaining ${remain === null ? '–' : `about ${remain} min`}${received.size < meta.count ? ` · missing e.g. block ${missing.join(', ')}` : ''}`);
+      if (received.size === meta.count) {
+        op.finishing = true;
+        const ok = await sink.verify(meta.hash);
+        if (!ok) { failure(op, Error('digest')); return; }
+        const type = fast.mediaType(firstBytes || new Uint8Array(0));
+        const mime = type?.[0] || 'application/octet-stream';
+        const name = type?.[1] || 'acoustic-file';
+        const blob = await sink.toBlob(mime);
+        if (active !== op) return;
+        showFastResult(blob, mime, name);
+        finish(op, msg('Datei geprüft. Du kannst sie speichern.', 'File verified. You can save it.'));
+      }
+    }
+    op.input = op.ctx.createMediaStreamSource(op.stream);
+    op.processor = op.ctx.createScriptProcessor(2048, 1, 1);
+    op.silent = op.ctx.createGain();
+    op.silent.gain.value = 0;
+    op.processor.onaudioprocess = event => {
+      if (active !== op || op.finishing) return;
+      try { decoder.push(event.inputBuffer.getChannelData(0)); }
+      catch (error) { failure(op, error); }
+    };
+    op.input.connect(op.processor);
+    op.processor.connect(op.silent);
+    op.silent.connect(op.ctx.destination);
+    op.deadline = setTimeout(() => finish(op,
+      msg('Kein Signal erkannt. Auf beiden Geräten Schnell-Profil und denselben Modus wählen.',
+        'No signal detected. Choose the fast profile and the same mode on both devices.')), 45_000);
+    status.textContent = msg('Mikrofon bereit. Jetzt am anderen Gerät senden.', 'Microphone ready. Send from the other device now.');
+  }
+
   async function startReceiving(continueTransfer) {
     if (active || preparing || !supported()) return;
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -251,7 +556,30 @@
       if (active === op) { storePartial(op.assembly); failure(op, error); }
     }
   }
-  receive.addEventListener('click', () => startReceiving(false));
+
+  receive.addEventListener('click', async () => {
+    if (active || preparing || !supported()) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      status.textContent = msg('Mikrofon nicht verfügbar.', 'Microphone unavailable.');
+      return;
+    }
+    if (!isFast()) { startReceiving(false); return; }
+    clearResult();
+    const op = begin();
+    status.textContent = msg('Mikrofonzugriff wird angefordert …', 'Requesting microphone access …');
+    try {
+      op.ctx = new contextType();
+      const resumed = op.ctx.resume();
+      resumed.catch(() => {});
+      op.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false}, video: false,
+      });
+      if (active !== op) { op.stream.getTracks().forEach(track => track.stop()); return; }
+      await resumed;
+      if (active === op) listenFast(op, fast.profile(op.ctx.sampleRate, fastMode()));
+    } catch (error) { failure(op, error); }
+  });
+
   resume.addEventListener('click', () => startReceiving(true));
   discard.addEventListener('click', () => {
     forgetPartial();
@@ -259,9 +587,107 @@
     update();
   });
 
+
+  async function playProbe() {
+    const ctx = new contextType();
+    await ctx.resume();
+    const profile = fast.profile(ctx.sampleRate, 'qpsk');
+    const samples = fast.probeSamples(profile, 2);
+    const buffer = ctx.createBuffer(1, samples.length, profile.rate);
+    buffer.getChannelData(0).set(samples);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.start();
+    source.onended = () => ctx.close().catch(() => {});
+  }
+
+  function findProbeLag(recording, template) {
+    let best = -1, bestScore = 0.5;
+    for (let lag = 0; lag + template.length <= recording.length; lag += 8) {
+      let num = 0, e1 = 0, e2 = 0;
+      for (let i = 0; i < template.length; i++) {
+        const x = recording[lag + i], y = template[i];
+        num += x * y; e1 += x * x; e2 += y * y;
+      }
+      const score = num / Math.sqrt(e1 * e2 + 1e-12);
+      if (score > bestScore) { bestScore = score; best = lag; }
+    }
+    return best;
+  }
+
+  if (probeSend) probeSend.addEventListener('click', async () => {
+    if (!fast || probeSend.disabled) return;
+    probeSend.disabled = true;
+    status.textContent = msg('Prüfsignal wird gesendet …', 'Sending the probe signal …');
+    try { await playProbe(); status.textContent = msg('Prüfsignal gesendet.', 'Probe signal sent.'); }
+    catch { status.textContent = msg('Prüfsignal konnte nicht gesendet werden.', 'Could not send the probe signal.'); }
+    finally { update(); }
+  });
+
+  if (probeListen) probeListen.addEventListener('click', async () => {
+    if (active || preparing || !supported() || !fast) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      status.textContent = msg('Mikrofon nicht verfügbar.', 'Microphone unavailable.');
+      return;
+    }
+    const op = begin();
+    status.textContent = msg('Mikrofonzugriff wird angefordert …', 'Requesting microphone access …');
+    try {
+      op.ctx = new contextType();
+      const resumed = op.ctx.resume();
+      resumed.catch(() => {});
+      op.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false}, video: false,
+      });
+      if (active !== op) { op.stream.getTracks().forEach(track => track.stop()); return; }
+      await resumed;
+      const profile = fast.profile(op.ctx.sampleRate, 'qpsk');
+      const template = fast.probeSamples(profile, 2).subarray(0, profile.symbol);
+      const chunks = [];
+      op.input = op.ctx.createMediaStreamSource(op.stream);
+      op.processor = op.ctx.createScriptProcessor(2048, 1, 1);
+      op.silent = op.ctx.createGain();
+      op.silent.gain.value = 0;
+      op.processor.onaudioprocess = event => {
+        if (active !== op) return;
+        chunks.push(event.inputBuffer.getChannelData(0).slice());
+      };
+      op.input.connect(op.processor);
+      op.processor.connect(op.silent);
+      op.silent.connect(op.ctx.destination);
+      status.textContent = msg('Hört auf das Prüfsignal (bis zu 6 Sekunden) …', 'Listening for the probe signal (up to 6 seconds) …');
+      op.deadline = setTimeout(() => {
+        if (active !== op) return;
+        const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+        const recording = new Float32Array(total);
+        let at = 0;
+        for (const chunk of chunks) { recording.set(chunk, at); at += chunk.length; }
+        const lag = findProbeLag(recording, template);
+        if (lag < 0) {
+          finish(op, msg('Kein Prüfsignal gehört. QPSK empfohlen (sicherer Modus).', 'No probe signal heard. QPSK recommended (safer mode).'));
+          if (modeSelect) modeSelect.value = 'qpsk';
+          update();
+          return;
+        }
+        try {
+          const aligned = recording.subarray(lag, Math.min(recording.length, lag + 16 * profile.symbol));
+          const measured = fast.measureSnr(aligned, profile);
+          if (modeSelect) modeSelect.value = measured.recommended;
+          finish(op, msg(`Gemessen: ${measured.snrDb.toFixed(1)} dB SNR · ${measured.recommended === 'qam16' ? 'QAM-16' : 'QPSK'} empfohlen.`,
+            `Measured: ${measured.snrDb.toFixed(1)} dB SNR · ${measured.recommended === 'qam16' ? 'QAM-16' : 'QPSK'} recommended.`));
+        } catch {
+          finish(op, msg('Prüfsignal zu kurz. QPSK empfohlen (sicherer Modus).', 'Probe signal too short. QPSK recommended (safer mode).'));
+          if (modeSelect) modeSelect.value = 'qpsk';
+        }
+        update();
+      }, 6000);
+    } catch (error) { failure(op, error); }
+  });
+
   save.addEventListener('click', event => {
     const native = window.SimpleOfficeAcousticMedia;
-    if (!verified || typeof native?.save !== 'function') return;
+    if (!verified?.bytes || typeof native?.save !== 'function') return;
     event.preventDefault();
     try { native.save(verified.mime, btoa(String.fromCharCode(...verified.bytes))); }
     catch {
@@ -331,6 +757,10 @@
   });
   file.addEventListener('change', () => { clearOutgoing(); update(); });
   repeat.addEventListener('change', update);
+  profileSelect?.addEventListener('change', () => { previewFile = null; update(); });
+  modeSelect?.addEventListener('change', update);
+  resumeInput?.addEventListener('change', update);
+  for (const box of envChecks) box.addEventListener('change', update);
   window.addEventListener('pagehide', () => {
     if (active) finish(active, '');
     forgetPartial();
