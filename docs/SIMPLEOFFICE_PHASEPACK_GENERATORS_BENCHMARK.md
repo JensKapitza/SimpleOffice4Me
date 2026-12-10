@@ -123,3 +123,16 @@ Die ersten zwei Fälle sind bewusst konstruiert (kein allgemeines Resultat für 
 | icons.json (3279270) | 7z LZMA2 · klein | nicht gemessen | – | – |
 | icons.json (3279270) | PhasePack ohne Generator-Suche | 538399 | 2740871 | 2191.29 |
 | icons.json: PhasePack-Modus | Deflate ohne Phase | – | kein Phasenmodell; kein Generatormodell | – |
+
+## Zusatzmessung: durchgehende Welle statt Wellenpuls
+
+Die 79 Byte lange quantisierte Sinusphase überlagert einen Xorshift32-Strom an nahezu jeder Position. Die automatische Suche hat keinen verwendbaren Anfangszustand gefunden. Ein korrekt deklarierter Startwert macht die kombinierte Struktur sichtbar; ein falscher Startwert sparte nichts. Diese synthetische Probe bewertete die Wirkung des Hinweises, nicht zusätzliche Fremdformate. Das vom CLI gepackte Archiv wurde mit dem unveränderten Offline-JavaScript-Decoder bytegenau entpackt.
+
+Reproduzieren: `python -m tools.benchmark_simpleoffice_file --hints-only`.
+
+| Datensatz | Format | Archiv (Byte) | Ersparnis (Byte) | Zeit (ms) |
+|---|---|---:|---:|---:|
+| 1 MiB durchgehende Welle + Generator | PhasePack ohne Generator-Suche | 1048606 | -30 | 420.28 |
+| 1 MiB durchgehende Welle + Generator | Automatische Generator-Suche | 1048606 | -30 | 442.03 |
+| 1 MiB durchgehende Welle + Generator | Falscher Startwert | 1048606 | -30 | 1367.62 |
+| 1 MiB durchgehende Welle + Generator | Passender Startwert | 328 | 1048248 | 1016.51 |

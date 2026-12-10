@@ -161,3 +161,16 @@ python -m tools.benchmark_simpleoffice_file --generators-only \
 Weitere reale Dateien von 1–4 MiB können als Argumente übergeben werden. Der Vergleich liest sie lokal, druckt Namen und SHA-256, veröffentlicht keine Eingabedateien, und misst auch PhasePack ohne Generator-Suche. Für private Daten ist der Vergleich in SimpleOffice vorgesehen.
 
 [Messwerte mit fünf echten Dateien und zwei synthetischen Generatorfällen](SIMPLEOFFICE_PHASEPACK_GENERATORS_BENCHMARK.md).
+
+### Startwert aus deinem eigenen Programm übergeben
+
+Eine durchgehende Welle kann alle vollständigen 32-Bit-Wörter verändern. Dann reicht die automatische Startwertsuche nicht. Für bekannte Quelldaten kann der Erzeuger seinen **nicht geheimen** Startzustand beim Packen direkt übergeben:
+
+```sh
+python -m tools.pack_phasepack daten.bin daten.simpleoffice-phasepack \
+  --generator xorshift32 --first-word 0x9fe5a025
+```
+
+Alternativ in Python: `pack(data, "daten.bin", generator_hint=GeneratorHint(1, 0x9fe5a025))`; `GeneratorHint` wird aus `app.simpleoffice_file_generators` importiert. Für LCG32 ist die ID 2 bzw. `--generator lcg32`. Der Startwert bezeichnet das erste vollständig ausgegebene 32-Bit-Wort an Byteposition null, nicht den Zustand vor einem eventuell separat ausgeführten PRNG-Schritt. Diese Version unterstützt Quellen, die ab Byte null durchgehend diesem Generator folgen; keine frei definierbaren Offsets, keine Formel und keine beliebige Generatordatei. Den Hinweis gibt es in API und Kommandozeile, nicht als neues Feld im Dokumentbereich.
+
+PhasePack versucht den Hinweis neben den normalen Kandidaten und korrigiert jede Abweichung. Ein falscher Startwert verändert deshalb nicht die Originaldaten. Wenn er nichts spart, wird er nicht verwendet. Der Offline-Entpacker benötigt keinen zusätzlichen Startwert; die benötigten Blockzustände stehen ohnehin im bisherigen Archivformat. Generatoren und der übergebene Startwert sind kein Schutz für Geheimnisse.

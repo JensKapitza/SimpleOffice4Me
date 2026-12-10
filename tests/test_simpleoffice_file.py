@@ -6,6 +6,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -16,7 +17,8 @@ from app import app
 from app.db import ensure_auth_database
 from app.document_store import DocumentStore
 from app.simpleoffice_file import LIMIT, _pack_with_profile, compare, pack, safe_filename
-from app.simpleoffice_file_generators import predict
+from app.simpleoffice_file_generators import GeneratorHint, predict
+from tools.benchmark_simpleoffice_file import continuous_fixture
 
 
 class SimpleOfficeFileCodecTests(unittest.TestCase):
@@ -146,6 +148,55 @@ require(process.argv[1]);
                         invalid.append(str(bad))
                     subprocess.run(["node", "-e", js, str(decoder), str(archive), str(original), *invalid],
                                    timeout=20, check=True)
+
+    def test_producer_hints_are_allowlisted_and_do_not_overwrite(self):
+        for family, state in ((3, 7), (1, 0), (1, -1), (2, 1 << 32), (True, 7), (2, False)):
+            with self.subTest(family=family, state=state), self.assertRaises(ValueError):
+                GeneratorHint(family, state)
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "sample"
+            archive = Path(work) / "existing.simpleoffice-phasepack"
+            source.write_bytes(b"input")
+            archive.write_bytes(b"do not replace")
+            cli = [sys.executable, "-m", "tools.pack_phasepack", str(source), str(archive)]
+            result = subprocess.run(cli, capture_output=True, timeout=10)
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual(b"do not replace", archive.read_bytes())
+            result = subprocess.run(cli[:3] + [str(source), str(Path(work) / "uncreated"), "--generator",
+                                              "xorshift32"], capture_output=True, timeout=10)
+            self.assertNotEqual(0, result.returncode)
+            self.assertFalse((Path(work) / "uncreated").exists())
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for JavaScript decoder regression")
+    def test_cli_seed_recreates_continuous_wave_offline_and_wrong_seed_falls_back(self):
+        source, hint = continuous_fixture()
+        baseline = pack(source, "source.bin")
+        self.assertEqual(0, baseline[4])
+        self.assertEqual(baseline, pack(source, "source.bin", generator_hint=GeneratorHint(1, 17)))
+        decoder = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
+        js = r"""
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+require(process.argv[1]);
+(async () => {
+  const packed = new Uint8Array(fs.readFileSync(process.argv[2]));
+  const {name, data} = await SimpleOfficeFile.unpack(packed);
+  assert.equal(name, 'source.bin');
+  assert.deepEqual(Buffer.from(data), fs.readFileSync(process.argv[3]));
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        with tempfile.TemporaryDirectory() as work:
+            original, archive = Path(work) / "source.bin", Path(work) / "output.simpleoffice-phasepack"
+            original.write_bytes(source)
+            subprocess.run([sys.executable, "-m", "tools.pack_phasepack", str(original), str(archive),
+                            "--generator", "xorshift32", "--first-word", hex(hint.state)],
+                           check=True, timeout=20)
+            packed = archive.read_bytes()
+            self.assertIn(packed[4], (6, 7))
+            self.assertLess(len(packed), 400)
+            self.assertEqual(packed, pack(source, "source.bin", generator_hint=hint))
+            subprocess.run(["node", "-e", js, str(decoder), str(archive), str(original)],
+                           check=True, timeout=20)
 
     def test_config_name_is_preserved_and_paths_are_not(self):
         self.assertEqual('.env', safe_filename('.env'))

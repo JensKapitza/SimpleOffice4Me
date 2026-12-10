@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from app.simpleoffice_file import LIMIT, _pack_with_profile, compare
-from app.simpleoffice_file_generators import predict
+from app.simpleoffice_file_generators import GeneratorHint, predict
 
 
 def fixtures():
@@ -56,11 +56,47 @@ def generator_fixtures():
     yield "1 MiB Startwert + Wellenpuls + Korrekturen", bytes(overlay)
 
 
+def continuous_fixture():
+    # A fixed quantized sine: 79 positions, nonzero at 78. Unlike a short pulse,
+    # this leaves no complete unchanged word in the phase used by the fixture.
+    wave = (
+        0, 2, 3, 5, 7, 8, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 20, 20, 21, 21,
+        21, 21, 21, 20, 20, 19, 18, 18, 17, 16, 14, 13, 12, 10, 9, 7, 6, 4, 2, 1,
+        -1, -2, -4, -6, -7, -9, -10, -12, -13, -14, -16, -17, -18, -18, -19, -20,
+        -20, -21, -21, -21, -21, -21, -20, -20, -20, -19, -18, -17, -16, -15,
+        -14, -12, -11, -10, -8, -7, -5, -3, -2,
+    )
+    hint = GeneratorHint(1, 0x9FE5A025)
+    data = bytes((value + wave[i % len(wave)]) & 255
+                 for i, value in enumerate(predict(hint.family, hint.state, 1 << 20)))
+    return data, hint
+
+
+def benchmark_continuous_hint():
+    data, hint = continuous_fixture()
+    profiles = (
+        ("PhasePack ohne Generator-Suche", False, None),
+        ("Automatische Generator-Suche", True, None),
+        ("Falscher Startwert", True, GeneratorHint(1, 17)),
+        ("Passender Startwert", True, hint),
+    )
+    for label, enable, profile in profiles:
+        times = []
+        for _ in range(3):
+            start = time.perf_counter()
+            packed, _ = _pack_with_profile(data, "dauerwelle.bin", use_generators=enable, generator_hint=profile)
+            times.append((time.perf_counter() - start) * 1000)
+        print(f"| 1 MiB durchgehende Welle + Generator | {label} | {len(packed)} | "
+              f"{len(data) - len(packed)} | {statistics.median(times):.2f} |", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hints-only", action="store_true", help="Only compare the reproducible continuous-wave fixture")
     parser.add_argument("--generators-only", action="store_true", help="Run the synthetic generator cases only")
     parser.add_argument("files", nargs="*", type=Path, help="Additional local files, 1–4 MiB")
     args = parser.parse_args()
+
     def real_files():
         for path in args.files:
             with path.open("rb") as source:
@@ -73,6 +109,9 @@ def main():
     print(f"Python {platform.python_version()}, {platform.machine()}, {platform.system()}; Median aus 3 Packläufen.")
     print("| Datensatz | Format | Archiv (Byte) | Ersparnis (Byte) | Zeit (ms) |")
     print("|---|---|---:|---:|---:|")
+    if args.hints_only:
+        benchmark_continuous_hint()
+        return
     synthetic = itertools.chain(() if args.generators_only else fixtures(), generator_fixtures())
     samples = ((label, blob, "beispiel.bin") for label, blob in synthetic)
     for label, blob, archive_name in itertools.chain(samples, real_files()):
@@ -100,6 +139,8 @@ def main():
         generator_result = (f"Generatorvorteil {generator_gain} B; {profile['generator_blocks']} gewählte Blöcke"
                             if generator_gain is not None else "kein Generatormodell")
         print(f"| {label}: PhasePack-Modus | {profile['mode']} | – | {phase_result}; {generator_result} | – |")
+
+    benchmark_continuous_hint()
 
 
 if __name__ == "__main__":

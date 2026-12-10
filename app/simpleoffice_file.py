@@ -6,7 +6,7 @@ import struct
 import unicodedata
 import zlib
 
-from .simpleoffice_file_generators import candidates as _generator_candidates, predict as _predict
+from .simpleoffice_file_generators import GeneratorHint, candidates as _generator_candidates, predict as _predict
 
 LIMIT = 4 * 1024 * 1024
 MAX_ARCHIVE = LIMIT + 1024
@@ -102,11 +102,14 @@ def _add_corrections(prefix: bytearray, block: bytes, prediction: bytes, compete
     return bytes(prefix) if len(prefix) < compete else None
 
 
-def _generator_record(block: bytes, fallback: bytes) -> tuple[bytes, int]:
+def _generator_record(block: bytes, fallback: bytes, hint: tuple[int, int] | None = None) -> tuple[bytes, int]:
     best, models = fallback, 0
-    if len(fallback) <= 10:
+    if len(fallback) <= 10 or len(block) < 64:
         return best, models
-    for family, state in _generator_candidates(block):
+    models_to_try = list(_generator_candidates(block))
+    if hint is not None and hint not in models_to_try:
+        models_to_try.append(hint)
+    for family, state in models_to_try:
         prefix = struct.pack(">BI", family, state)
         prediction = _predict(family, state, len(block))
         plain = _add_corrections(bytearray(prefix), block, prediction, len(best) - 5)
@@ -129,17 +132,20 @@ def _block_record(block: bytes) -> tuple[bytes, int]:
     return struct.pack(">BI", model is not None, len(payload)) + payload, int(model is not None)
 
 
-def _phase_streams(data: bytes, *, use_generators: bool):
+def _phase_streams(data: bytes, *, use_generators: bool, generator_hint: GeneratorHint | None):
     """Build classic, adaptive and generator streams over the same original."""
     classic, mixed, generated = bytearray(), bytearray(), bytearray()
     classic_models = mixed_models = groups = generator_models = 0
+    known_states = generator_hint.block_states(len(data), SMALL_BLOCK) if use_generators and generator_hint else {}
     for start in range(0, len(data), BLOCK):
         raw = data[start:start + BLOCK]
         record, modeled = _block_record(raw)
         classic.extend(record)
         classic_models += modeled
         adapted, adapted_models = record, modeled
-        gen_record, gen_count = _generator_record(raw, record) if use_generators else (record, 0)
+        gen_record, gen_count = (
+            _generator_record(raw, record, known_states.get(start)) if use_generators else (record, 0)
+        )
         if len(raw) >= 2 * SMALL_BLOCK:
             small = [raw[pos:pos + SMALL_BLOCK] for pos in range(0, len(raw), SMALL_BLOCK)]
             # Every literal in a distinct value needs at least one payload byte
@@ -159,8 +165,10 @@ def _phase_streams(data: bytes, *, use_generators: bool):
                 # If the phase lower bound pruned it, avoid another phase search;
                 # use literals for pieces that do not match a generator.
                 fallbacks = pieces or tuple(struct.pack(">BI", 0, len(piece)) + piece for piece in small)
-                gen_pieces, counts = zip(*(_generator_record(piece, fallback)
-                                          for piece, fallback in zip(small, fallbacks)))
+                gen_pieces, counts = zip(*(
+                    _generator_record(piece, fallback, known_states.get(start + index * SMALL_BLOCK))
+                    for index, (piece, fallback) in enumerate(zip(small, fallbacks))
+                ))
                 body = b"".join(gen_pieces)
                 if any(counts) and len(body) + 5 < min(len(gen_record), len(adapted)):
                     gen_record, gen_count = struct.pack(">BI", 2, len(body)) + body, sum(counts)
@@ -174,12 +182,15 @@ def _phase_streams(data: bytes, *, use_generators: bool):
     return bytes(classic), bytes(mixed), bytes(generated), classic_models, mixed_models, groups, generator_models
 
 
-def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = True):
+def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = True,
+                       generator_hint: GeneratorHint | None = None):
     """Return one archive and the sizes before selecting a payload."""
     if len(content) > LIMIT:
         raise ValueError("archive size limit")
     name = safe_filename(filename).encode("utf-8")
-    phase, mixed, generated, modeled_blocks, mixed_models, groups, generators = _phase_streams(content, use_generators=use_generators)
+    phase, mixed, generated, modeled_blocks, mixed_models, groups, generators = _phase_streams(
+        content, use_generators=use_generators, generator_hint=generator_hint
+    )
     candidates = [(0, content), (1, phase), (2, zlib.compress(content, 6)),
                   (3, zlib.compress(phase, 6))]
     if groups:
@@ -203,9 +214,9 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
                      if modeled_blocks or mixed_models else None}
 
 
-def pack(content: bytes, filename: str) -> bytes:
-    """Pick the smallest complete payload, without modifying original bytes."""
-    return _pack_with_profile(content, filename)[0]
+def pack(content: bytes, filename: str, *, generator_hint: GeneratorHint | None = None) -> bytes:
+    """Pick the smallest complete payload; a producer hint is only a prediction."""
+    return _pack_with_profile(content, filename, generator_hint=generator_hint)[0]
 
 
 def compare(content: bytes, filename: str, *, phase_profile: dict | None = None

@@ -1,5 +1,6 @@
 """Fixed, portable 32-bit generators for PhasePack predictions, not cryptography."""
 from collections import Counter
+from dataclasses import dataclass
 import struct
 
 MASK = 0xFFFFFFFF
@@ -33,6 +34,32 @@ def _undo_lcg32(state: int) -> int:
 
 
 GENERATORS = {1: (_xorshift32, _undo_xorshift32), 2: (_lcg32, _undo_lcg32)}
+
+
+@dataclass(frozen=True)
+class GeneratorHint:
+    """Producer-supplied state at byte zero, for non-secret generated data."""
+
+    family: int
+    state: int
+
+    def __post_init__(self):
+        if (type(self.family) is not int or self.family not in GENERATORS
+                or type(self.state) is not int or not 0 <= self.state <= MASK
+                or (self.family == 1 and self.state == 0)):
+            raise ValueError("invalid PhasePack generator hint")
+
+    def block_states(self, size: int, step: int):
+        """One checkpoint per aligned block, without allocating predicted bytes."""
+        advance, _ = GENERATORS[self.family]
+        state = self.state
+        checkpoints = {}
+        for offset in range(0, size, step):
+            checkpoints[offset] = self.family, state
+            if offset + step < size:
+                for _ in range(step // WORD.size):
+                    state = advance(state)
+        return checkpoints
 
 
 def candidates(block: bytes):
