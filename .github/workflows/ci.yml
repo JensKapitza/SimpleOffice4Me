@@ -205,6 +205,17 @@ jobs:
           tests.test_pwa_navigation_browser
           tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
+      - name: Install Firefox for document-import acceptance
+        timeout-minutes: 8
+        run: python -m playwright install --with-deps firefox
+      - name: Verify import progress and recovery in headless Firefox
+        env:
+          SIMPLEOFFICE_IMPORT_PROGRESS_BROWSER: firefox
+        run: >-
+          python -m unittest -v
+          tests.test_folder_import_browser.FolderImportBrowserTests.test_import_progress_distinguishes_transfer_from_confirmed_storage
+          tests.test_folder_import_browser.FolderImportBrowserTests.test_mixed_empty_file_progress_waits_for_last_batch
+          tests.test_folder_import_browser.FolderImportBrowserTests.test_reloaded_folder_reuses_metadata_from_the_first_server_batch
       - name: Verify the mobile Reader ISBN flow
         env:
           SIMPLEOFFICE_READER_ISBN_BROWSER: '1'
