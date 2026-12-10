@@ -55,6 +55,21 @@ class CatalogJsonPreviewTests(unittest.TestCase):
             self.preview([self.book, dict(self.book, owner="other-user")])
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_versioned_description_is_bounded_and_not_a_v1_field(self):
+        book = dict(self.book, description="Text\nmit Umbruch")
+        counts, rows = self.preview([book], version=2)
+        self.assertEqual(counts, {"new": 1})
+        self.assertEqual(rows[0].row.fields["description"], book["description"])
+        with self.assertRaisesRegex(CsvMigrationError, "invalid_catalog_record"):
+            self.preview([book], version=1)
+        for value in (None, "x" * 4001):
+            with self.subTest(value=type(value)), self.assertRaisesRegex(CsvMigrationError, "invalid_catalog_field"):
+                self.preview([dict(book, description=value)], version=2)
+        for value in ("\ud800", "A\x00B"):
+            with self.subTest(value=repr(value)), self.assertRaisesRegex(CsvMigrationError, "invalid_encoding"):
+                self.preview([dict(book, description=value)], version=2)
+        self.assertFalse(list(self.root.iterdir()))
+
     def test_repeated_key_and_invalid_text_are_rejected(self):
         with self.assertRaisesRegex(CsvMigrationError, "duplicate_json_key"):
             preview_catalog_json(self.root, b'{"books":[],"books":[]}', "reader", "reader", "catalog-export")

@@ -33,3 +33,10 @@ This is an additive catalog import, not a backup restore.
 CSV and owned-catalog JSON use independent UUID namespaces for copy, work and
 edition identifiers, even if a CSV source name exactly matches the internal JSON
 source label. Existing CSV IDs and replay semantics are unchanged.
+
+Version 2 preserves the optional inventory book description through the existing
+CSV validation and storage path (up to 4,000 characters, with line breaks).
+Version 1 remains importable. Source IDs and UUID namespaces are unchanged;
+reimporting an unchanged version 1 record without a description does not create
+a second copy. A newly supplied description on an already imported record is a
+changed-source conflict, never an automatic overwrite.
