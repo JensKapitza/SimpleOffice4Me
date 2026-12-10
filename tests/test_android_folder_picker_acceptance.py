@@ -1,0 +1,63 @@
+import unittest
+from unittest.mock import Mock
+
+from tools.android_folder_picker_acceptance import (
+    FIXTURE_PATHS, confirm_folder, drawer_trigger, pick_fixture_folder, safe_emulator, use_folder,
+)
+
+
+class FolderPickerFixtureTests(unittest.TestCase):
+    @staticmethod
+    def device_node(**values):
+        return {"package": "com.google.android.documentsui", "enabled": "true", **values}
+
+    def test_only_real_enabled_files_buttons_are_accepted(self):
+        node = self.device_node(text="Use this folder")
+        self.assertTrue(use_folder(node))
+        self.assertFalse(use_folder({**node, "package": "de.simpleoffice4me.android"}))
+        self.assertFalse(use_folder({**node, "enabled": "false"}))
+        allow = self.device_node(text="Zulassen", **{"resource-id": "android:id/button1"})
+        self.assertTrue(confirm_folder(allow))
+        self.assertFalse(confirm_folder({**allow, "resource-id": "android:id/button2"}))
+        self.assertTrue(drawer_trigger(self.device_node(**{"content-desc": "Show roots"})))
+
+    def test_selection_runs_through_the_named_subfolder_and_confirmation(self):
+        device = Mock()
+        nodes = [
+            self.device_node(**{"content-desc": "Show roots"}),
+            self.device_node(text="sdk_gphone64_x86_64"),
+            self.device_node(text="Documents"),
+            self.device_node(text="SimpleOffice-Test"),
+            self.device_node(text="Use this folder"),
+            self.device_node(text="Allow", **{"resource-id": "android:id/button1"}),
+        ]
+        def wait(predicate, _label):
+            node = nodes[device.click.call_count]
+            self.assertTrue(predicate(node))
+            return node
+        device.wait_node.side_effect = wait
+        pick_fixture_folder(device, "sdk_gphone64_x86_64")
+        self.assertEqual(nodes, [call.args[0] for call in device.click.call_args_list])
+        device.adb.assert_not_called()
+
+    def test_same_name_fixtures_have_distinct_bytes_and_paths(self):
+        names = [name for name in FIXTURE_PATHS if name.endswith("/same.txt")]
+        self.assertEqual(len(names), 2)
+        self.assertNotEqual(FIXTURE_PATHS[names[0]], FIXTURE_PATHS[names[1]])
+
+    def test_rejects_physical_serial_or_non_emulated_hardware(self):
+        self.assertTrue(safe_emulator("emulator-5564", "ranchu"))
+        self.assertFalse(safe_emulator("device-42", "ranchu"))
+        self.assertFalse(safe_emulator("emulator-5564", "qcom"))
+
+
+class FolderPickerPayloadLinkTests(unittest.TestCase):
+    def test_reads_only_local_original_link_without_following_external_origin(self):
+        from tools.android_folder_picker_acceptance import same_origin_document_url
+        origin = "http://127.0.0.1:8765"
+        self.assertEqual(origin + "/documents/id/preview",
+                         same_origin_document_url(origin, "/documents/id/preview"))
+        for href in ("https://example.net/documents/id/preview", "//example.net/documents/id/preview",
+                     "/communication/sms", "data:text/html,hi"):
+            with self.subTest(href=href), self.assertRaises(AssertionError):
+                same_origin_document_url(origin, href)

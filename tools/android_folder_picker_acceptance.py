@@ -1,0 +1,150 @@
+"""Drive the real Android Files folder picker in a disposable regular-APK test."""
+from __future__ import annotations
+
+import re
+import tempfile
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+from collections.abc import Mapping
+
+FILES_PACKAGES = {"com.android.documentsui", "com.google.android.documentsui"}
+TEST_DIRECTORY = "SimpleOffice-Test"
+FIXTURE_PATHS = {
+    "eins/same.txt": b"SimpleOffice synthetic folder fixture A\n" * 1700,
+    "zwei/same.txt": b"SimpleOffice synthetic folder fixture B distinct\n" * 1600,
+    "zwei/other.txt": b"SimpleOffice synthetic folder fixture C\n" * 1500,
+}
+
+
+def is_files_node(node: Mapping[str, str]) -> bool:
+    return node.get("package") in FILES_PACKAGES and node.get("enabled") == "true"
+
+
+def exact_text(node: Mapping[str, str], values: set[str]) -> bool:
+    return is_files_node(node) and (node.get("text") or "").strip().casefold() in values
+
+
+def drawer_trigger(node: Mapping[str, str]) -> bool:
+    return (is_files_node(node)
+            and (node.get("content-desc") or "").strip().casefold()
+            in {"show roots", "open navigation drawer", "speicherorte anzeigen", "navigation öffnen"})
+
+
+def use_folder(node: Mapping[str, str]) -> bool:
+    return exact_text(node, {"use this folder", "diesen ordner verwenden"})
+
+
+def confirm_folder(node: Mapping[str, str]) -> bool:
+    return exact_text(node, {"allow", "zulassen"}) and node.get("resource-id") == "android:id/button1"
+
+
+def safe_emulator(serial: str, hardware: str) -> bool:
+    return re.fullmatch(r"emulator-[0-9]+", serial) is not None and hardware in {"ranchu", "goldfish"}
+
+
+def pick_fixture_folder(device, storage_label: str) -> None:
+    """Tap visible Files controls only; never supply an injected URI or result."""
+    device.click(device.wait_node(drawer_trigger, "Files storage navigation"))
+    labels = {"internal storage", "interner speicher", storage_label.strip().casefold()} - {""}
+    device.click(device.wait_node(lambda node: exact_text(node, labels), "emulator internal storage"))
+    device.click(device.wait_node(lambda node: exact_text(node, {"documents", "dokumente"}), "Documents folder"))
+    device.click(device.wait_node(lambda node: exact_text(node, {TEST_DIRECTORY.casefold()}), "synthetic fixture folder"))
+    device.click(device.wait_node(use_folder, "Use this folder"))
+    device.click(device.wait_node(confirm_folder, "Android folder permission confirmation"))
+
+
+def seed_documents(device, serial: str) -> None:
+    if not safe_emulator(serial, device.adb("shell", "getprop", "ro.hardware").strip()):
+        raise AssertionError("This test can only seed a disposable Android emulator")
+    base = f"/sdcard/Documents/{TEST_DIRECTORY}"
+    device.adb("shell", "test", "!", "-e", base)
+    with tempfile.TemporaryDirectory(prefix="simpleoffice-folder-fixture-") as directory:
+        root = Path(directory)
+        for relative, content in FIXTURE_PATHS.items():
+            local = root / relative
+            local.parent.mkdir(exist_ok=True)
+            local.write_bytes(content)
+            parent = (Path(base) / relative).parent.as_posix()
+            device.adb("shell", "mkdir", "-p", parent)
+            device.adb("push", str(local), f"{base}/{relative}")
+
+
+def open_import(page, origin: str) -> None:
+    from playwright.sync_api import expect
+
+    page.goto(f"{origin}/documents/", wait_until="domcontentloaded")
+    expect(page).to_have_url(f"{origin}/documents/")
+    expect(page.locator("#pick-document-folder")).to_be_enabled()
+    expect(page.locator(".document-tree-document")).to_have_count(0)
+
+
+def verify_selection(page, device, origin: str, serial: str) -> None:
+    from playwright.sync_api import expect
+
+    seed_documents(device, serial)
+    model = device.adb("shell", "getprop", "ro.product.model").strip()
+    open_import(page, origin)
+    pick = page.locator("#pick-document-folder")
+    start = page.locator("#start-folder-import")
+    status = page.locator("#document-selection")
+    pick.click()
+    device.wait_node(is_files_node, "actual Android Files picker")
+    device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    expect(status).to_contain_text(re.compile("abgebrochen|cancelled|canceled", re.I))
+    expect(start).to_be_hidden()
+    open_import(page, origin)
+    print("simpleoffice_android_folder_picker_cancel=pass", flush=True)
+
+    pick.click()
+    pick_fixture_folder(device, model)
+    expect(start).to_be_visible()
+    expect(start).to_be_enabled()
+    expect(page.locator(".document-tree-document")).to_have_count(0)
+    print("simpleoffice_android_folder_picker_queue=pass", flush=True)
+
+
+def imported_documents(page):
+    return page.locator(".document-tree-document").evaluate_all("""rows => rows.map(row => {
+      const file = row.querySelector('summary .text-truncate').textContent.trim();
+      const names = [file];
+      for (let folder = row.parentElement.closest('.document-tree-folder'); folder;
+           folder = folder.parentElement.closest('.document-tree-folder')) {
+        names.unshift(folder.querySelector(':scope > summary').firstChild.textContent.trim());
+      }
+      return [names.slice(-2).join('/'), row.querySelector('a[target="_blank"]').getAttribute('href')];
+    })""")
+
+
+def same_origin_document_url(origin, raw_href):
+    path = urlsplit(raw_href)
+    if path.scheme or path.netloc or not path.path.startswith("/documents/"):
+        raise AssertionError("Expected an original-file link on the embedded app")
+    return urljoin(origin, raw_href)
+
+
+def verify_restored_import(page, origin: str) -> None:
+    from playwright.sync_api import expect
+
+    open_import(page, origin)
+    status = page.locator("#document-selection")
+    expect(status).to_contain_text(re.compile("wiederhergestellt|restored", re.I))
+    start = page.locator("#start-folder-import")
+    expect(start).to_be_enabled()
+    start.click()
+    mib = sum(map(len, FIXTURE_PATHS.values())) / 1048576
+    expect(status).to_contain_text(f"3 Datei(en), {mib:.1f} MiB")
+    expect(start).to_have_text(re.compile("Import bestätigen|Confirm import", re.I))
+    expect(page.locator(".document-tree-document")).to_have_count(0)
+    start.click()
+    expect(status).to_contain_text(re.compile("Ordnerimport abgeschlossen|Folder import complete", re.I),
+                                   timeout=60000)
+    page.reload(wait_until="domcontentloaded")
+    expect(page.locator(".document-tree-document")).to_have_count(len(FIXTURE_PATHS), timeout=60000)
+    rows = imported_documents(page)
+    if len(rows) != len(FIXTURE_PATHS) or {row[0] for row in rows} != set(FIXTURE_PATHS):
+        raise AssertionError("Expected three separate original records in their fixture subfolders")
+    for path, href in rows:
+        result = page.request.get(same_origin_document_url(origin, href), max_redirects=0)
+        if not result.ok or result.body() != FIXTURE_PATHS[path]:
+            raise AssertionError("Persisted document bytes did not match the synthetic fixture")
+    print("simpleoffice_android_folder_picker_reopen_import=pass", flush=True)
