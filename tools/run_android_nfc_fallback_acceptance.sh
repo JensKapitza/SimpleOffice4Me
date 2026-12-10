@@ -8,6 +8,11 @@ serial=${2:-}
 motion=${3:-}
 [[ -z "$motion" || "$motion" == "--motion" ]] || { echo 'Unknown emulator acceptance mode.' >&2; exit 2; }
 test -f "$apk"
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true ]]; then
+  [[ -z "$serial" && "${GITHUB_ACTIONS:-}" == true ]] || {
+    echo "Folder picker fixtures require a newly provisioned disposable CI emulator." >&2; exit 2;
+  }
+fi
 pdf_ocr_apk=${SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK:-}
 if [[ -n "$pdf_ocr_apk" ]]; then test -f "$pdf_ocr_apk"; fi
 contact_preview_apk=${SIMPLEOFFICE_ANDROID_CONTACT_PREVIEW_TEST_APK:-}
@@ -115,6 +120,7 @@ extra=()
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" == true ]]; then extra+=(--photo-ocr); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" == true ]]; then extra+=(--photo-capture); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then extra+=(--device-source-dialogs); fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true ]]; then extra+=(--folder-picker); fi
 if [[ -n "$contact_preview_apk" ]]; then extra+=(--contact-preview); fi
 if [[ -n "$calendar_roundtrip_apk" ]]; then extra+=(--calendar-roundtrip-day "$calendar_day"); fi
 acceptance_timeout=400

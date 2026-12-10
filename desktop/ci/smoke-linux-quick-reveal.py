@@ -1,0 +1,170 @@
+"""Packaged Linux Quick Search -> Electron IPC -> real Thunar smoke (disposable runner)."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+MARKER = "QuickRevealNativeSynthetic.txt"
+PAYLOAD = "QuickRevealNativeSynthetic plain text"
+PASSWORD = "Synthetic-Desktop-Smoke-274!"
+FILE_MANAGER = "org.freedesktop.FileManager1"
+
+
+def wait_until(check, message, seconds=30):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.2)
+    raise RuntimeError(message)
+
+
+def setup_environment(root):
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("SIMPLEOFFICE_", "ELECTRON_", "PYTHON"))}
+    for path in (root / "home", root / "config", root / "data", root / "cache",
+                 root / "profile", root / "home/Documents"):
+        path.mkdir()
+    (root / "config/user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="$HOME/Documents"\n', encoding="utf-8")
+    env.update(HOME=str(root / "home"), XDG_CONFIG_HOME=str(root / "config"),
+               XDG_DATA_HOME=str(root / "data"), XDG_CACHE_HOME=str(root / "cache"),
+               SIMPLEOFFICE_ERROR_REPORTING="0", SIMPLEOFFICE_LOG_STDERR_ONLY="1")
+    return env
+
+
+def establish_login(page, origin):
+    page.goto(origin + "/auth/register", wait_until="domcontentloaded")
+    page.locator("#username").fill("quick-reveal-smoke")
+    page.locator("#password").fill(PASSWORD)
+    page.locator("form").filter(has=page.locator("#password")).locator("[type=submit]").click()
+    page.goto(origin + "/documents/", wait_until="domcontentloaded")
+    if urlsplit(page.url).path == "/auth/login":
+        page.locator("#username").fill("quick-reveal-smoke")
+        page.locator("#password").fill(PASSWORD)
+        page.locator("form").filter(has=page.locator("#password")).locator("[type=submit]").click()
+    page.goto(origin + "/documents/", wait_until="domcontentloaded")
+    expect(page).to_have_url(re.compile(r"/documents/?$"))
+
+
+def create_original(page):
+    stored = page.evaluate("""async ({name, data}) => {
+      const field = document.querySelector('#document-upload-form [name="_csrf_token"]')
+        || document.querySelector('input[name="_csrf_token"]');
+      const body = new FormData();
+      body.set('files', new File([data], name, {type: 'text/plain'}));
+      body.set('batch_upload', '1');
+      body.set('relative_paths', JSON.stringify(['fixture/nested/' + name]));
+      if (field) body.set('_csrf_token', field.value);
+      const response = await fetch('/documents/upload', {method: 'POST', body});
+      return response.ok && (await response.json()).stored === 1;
+    }""", {"name": MARKER, "data": PAYLOAD})
+    if not stored:
+        raise RuntimeError("The packaged backend did not save the synthetic original")
+
+
+def verify_reveal(browser, origin, document_home, bus_log):
+    page = browser.contexts[0].pages[0]
+    establish_login(page, origin)
+    create_original(page)
+    candidates = [p for p in document_home.rglob(MARKER) if p.is_file()]
+    if len(candidates) != 1 or candidates[0].read_text() != PAYLOAD:
+        raise RuntimeError("Synthetic original not found in isolated document root")
+    expected = candidates[0].as_uri()
+    page.goto(origin + "/documents/quick-search", wait_until="domcontentloaded")
+    page.locator("#quick-search-query").fill("QuickRevealNativeSynthetic")
+    page.locator("[data-quick-preview-open]").first.click()
+    button = page.get_by_role("button", name=re.compile("Im Dateimanager anzeigen|Show in file manager"))
+    expect(button).to_be_visible(timeout=15_000)
+    button.click()
+    wait_until(lambda: expected in bus_log.read_text(errors="replace"),
+               "No exact original URI seen on real FileManager1 ShowItems")
+    wait_until(lambda: subprocess.run(["xdotool", "search", "--onlyvisible", "--class", "thunar"],
+                                      capture_output=True, check=False).returncode == 0,
+               "Thunar did not open a window")
+    print("simpleoffice_linux_quick_search_native_reveal=pass", flush=True)
+
+
+def open_renderer(playwright, profile, process):
+    def port():
+        if process.poll() is not None:
+            raise RuntimeError("Packaged Electron quit too early")
+        port_file = profile / "DevToolsActivePort"
+        return port_file.read_text().splitlines()[0] if port_file.exists() and port_file.stat().st_size else None
+    renderer_port = wait_until(port, "No loopback renderer inspector")
+    if not renderer_port.isdecimal():
+        raise RuntimeError("Invalid inspector port")
+    return playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{renderer_port}", timeout=15_000)
+
+
+def backend_origin(browser):
+    def origin():
+        for context in browser.contexts:
+            for page in context.pages:
+                url = urlsplit(page.url)
+                if url.scheme == "http" and url.hostname == "127.0.0.1" and url.port:
+                    return f"http://127.0.0.1:{url.port}"
+        return None
+    return wait_until(origin, "Packaged backend did not reach a loopback page", seconds=90)
+
+
+def stop_process(process):
+    if process.poll() is None:
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(10)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait(5)
+
+
+def main(binary):
+    if sys.platform != "linux" or os.getenv("GITHUB_ACTIONS") != "true" or not os.getenv("DISPLAY"):
+        raise RuntimeError("Only for an isolated Linux GitHub Actions display")
+    if not (binary.parent / "resources/app.asar").is_file():
+        raise RuntimeError("Expected the packaged Electron binary")
+    for command in ("thunar", "dbus-monitor", "xdotool"):
+        if not shutil.which(command):
+            raise RuntimeError(f"Missing runner dependency: {command}")
+    with tempfile.TemporaryDirectory(prefix="simpleoffice-native-reveal-") as directory:
+        root = Path(directory)
+        env = setup_environment(root)
+        bus_log = root / "file-manager.log"
+        with bus_log.open("w") as bus_output, (root / "electron.log").open("w") as electron_output:
+            manager = subprocess.Popen(["thunar", "--daemon"], env=env, start_new_session=True)
+            monitor = app = None
+            try:
+                monitor = subprocess.Popen(["stdbuf", "-oL", "dbus-monitor", "--session",
+                    f"type='method_call',interface='{FILE_MANAGER}',member='ShowItems'"],
+                    stdout=bus_output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+                app = subprocess.Popen([str(binary), "--disable-dev-shm-usage",
+                    "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
+                    "--user-data-dir=" + str(root / "profile")], cwd=root, env=env,
+                    stdout=electron_output, stderr=subprocess.STDOUT, start_new_session=True)
+                with sync_playwright() as playwright:
+                    browser = open_renderer(playwright, root / "profile", app)
+                    origin = backend_origin(browser)
+                    verify_reveal(browser, origin, root / "home/Documents", bus_log)
+            except Exception:
+                print("FileManager1 calls recorded:", bus_log.read_text(errors="replace").count("member=ShowItems"),
+                      flush=True)
+                raise
+            finally:
+                for process in (app, monitor, manager):
+                    if process is not None:
+                        stop_process(process)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve(strict=True))

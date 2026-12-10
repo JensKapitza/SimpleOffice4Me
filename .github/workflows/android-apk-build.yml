@@ -34,6 +34,10 @@ on:
       - 'static/js/inventory*.js'
       - 'templates/inventory/**'
       - 'tools/*android_nfc_fallback_acceptance*'
+      - 'tools/android_folder_picker_acceptance.py'
+      - 'tests/test_android_folder_picker_acceptance.py'
+      - 'templates/documents/index.html'
+      - 'app/documents_routes_upload.py'
       - 'tools/android_device_source_dialog_acceptance.py'
       - 'tests/test_android_device_source_dialog_acceptance.py'
       - 'tools/android_contact_preview_acceptance.py'
@@ -549,6 +553,12 @@ jobs:
             'android/apk/app/src/main/**/AndroidPdf*' 'android/apk/app/src/main/**/PdfOcrRaster.java' \
             'android/apk/app/src/androidTest/**/AndroidPdfOcrAcceptance.java' \
             'android/apk/app/build.gradle' 'tools/run_android_nfc_fallback_acceptance.sh')"
+          folder_picker="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidFolderImport*.java' \
+            'tools/android_folder_picker_acceptance.py' 'tests/test_android_folder_picker_acceptance.py' \
+            'tools/run_android_nfc_fallback_acceptance.sh' 'tools/android_nfc_fallback_acceptance.py' \
+            'templates/documents/index.html' 'app/documents_routes_upload.py')"
           device_dialogs="$(git diff --name-only HEAD^1 HEAD -- \
             'app/android_device_sources.py' 'templates/android/device_sources.html' \
             'app/android_sync_*.py' 'app/android_managed_snapshot.py' \
@@ -573,10 +583,11 @@ jobs:
           if [[ -n "$calendar_roundtrip" ]]; then echo 'calendar-roundtrip=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$contact_preview" ]]; then echo 'contact-preview=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$device_dialogs" ]]; then echo 'device-source-dialogs=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$folder_picker" ]]; then echo 'folder-picker=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_capture_changed" ]]; then echo 'photo-capture=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_ocr_changed" ]]; then echo 'photo-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$pdf_ocr_changed" ]]; then echo 'pdf-ocr=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$pdf_ocr_changed" || -n "$device_dialogs" || -n "$contact_preview" ]]; then
+          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$pdf_ocr_changed" || -n "$device_dialogs" || -n "$contact_preview" || -n "$folder_picker" ]]; then
             echo 'needed=true' >> "$GITHUB_OUTPUT"
           fi
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
@@ -610,6 +621,7 @@ jobs:
           PDF_OCR_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.pdf-ocr }}
           CONTACT_PREVIEW_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.contact-preview }}
           SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS: ${{ steps.nfc-fallback.outputs.device-source-dialogs }}
+          SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER: ${{ steps.nfc-fallback.outputs.folder-picker }}
         run: |
           set -euo pipefail
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
@@ -619,6 +631,9 @@ jobs:
           if [[ "$CONTACT_PREVIEW_ACCEPTANCE" == true ]]; then
             python -m unittest -v tests.test_android_contact_preview_acceptance tests.test_android_contact_later_edit_acceptance
             export SIMPLEOFFICE_ANDROID_CONTACT_PREVIEW_TEST_APK="$RUNNER_TEMP/simpleoffice-contact-preview-test.apk"
+          fi
+          if [[ "$SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER" == true ]]; then
+            python -m unittest -v tests.test_android_folder_picker_acceptance
           fi
           args=()
           if [[ "$MOTION_ACCEPTANCE" == true ]]; then args=("" --motion); fi
