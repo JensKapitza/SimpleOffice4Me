@@ -75,8 +75,7 @@ def create_original(page):
         raise RuntimeError("The packaged backend did not save the synthetic original")
 
 
-def verify_reveal(browser, origin, document_home, bus_log):
-    page = browser.contexts[0].pages[0]
+def verify_reveal(page, origin, document_home, bus_log):
     establish_login(page, origin)
     create_original(page)
     candidates = [p for p in document_home.rglob(MARKER) if p.is_file()]
@@ -109,15 +108,25 @@ def open_renderer(playwright, profile, process):
     return playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{renderer_port}", timeout=15_000)
 
 
-def backend_origin(browser):
-    def origin():
-        for context in browser.contexts:
-            for page in context.pages:
-                url = urlsplit(page.url)
-                if url.scheme == "http" and url.hostname == "127.0.0.1" and url.port:
-                    return f"http://127.0.0.1:{url.port}"
-        return None
-    return wait_until(origin, "Packaged backend did not reach a loopback page", seconds=90)
+def backend_page(browser, process):
+    session = browser.new_browser_cdp_session()
+    try:
+        def find():
+            if process.poll() is not None:
+                raise RuntimeError(f"Packaged Electron quit during backend startup (exit {process.returncode})")
+            # A real CDP call pumps target/navigation events in the synchronous
+            # client; time.sleep followed only by cached page.url does not.
+            listed = session.send("Target.getTargets")["targetInfos"]
+            candidates = {target["url"] for target in listed if target.get("type") == "page"}
+            for context in browser.contexts:
+                for page in context.pages:
+                    url = urlsplit(page.url)
+                    if page.url in candidates and url.scheme == "http" and url.hostname == "127.0.0.1" and url.port:
+                        return page, f"http://127.0.0.1:{url.port}"
+            return None
+        return wait_until(find, "Packaged backend did not reach a loopback page", seconds=90)
+    finally:
+        session.detach()
 
 
 def stop_process(process):
@@ -147,6 +156,10 @@ def startup_failure_kind(path):
     if re.search(r"error while loading shared libraries", log, re.I):
         library = re.search(r"loading shared libraries: (lib[\w.+-]+\.so[\w.+-]*)", log)
         return "shared-library:" + (library.group(1) if library else "unknown")
+    if re.search(r"Python backend start failed|Python-Backend antwortet nicht", log, re.I):
+        return "backend-start"
+    if "Traceback (most recent call last)" in log:
+        return "backend-traceback"
     if re.search(r"Missing X server|failed to initialize.*platform", log, re.I):
         return "runner-display"
     return "unclassified"
@@ -186,9 +199,10 @@ def main(binary):
                         print("Retrying once in the disposable VM after a platform sandbox error.", flush=True)
                         app = launch_desktop(binary, fallback, root, env, electron_output, isolated_fallback=True)
                         browser = open_renderer(playwright, fallback, app)
-                    origin = backend_origin(browser)
-                    verify_reveal(browser, origin, root / "home/Documents", bus_log)
+                    page, origin = backend_page(browser, app)
+                    verify_reveal(page, origin, root / "home/Documents", bus_log)
             except Exception:
+                print("packaged_electron_failure_kind=" + startup_failure_kind(root / "electron.log"), flush=True)
                 print("FileManager1 calls recorded:", bus_log.read_text(errors="replace").count("member=ShowItems"),
                       flush=True)
                 raise
