@@ -112,3 +112,23 @@ test('overall progress advances only after acknowledgement, resumes, and resets'
   assert.equal(e.total.value, 1);
   assert.equal(e.total.max, 3);
 });
+
+test('mixed empty files never show completion before the final acknowledgement', () => {
+  const {elements: e, progress: p} = progressFixture();
+  p.start(3, 100, 0, 0, true);
+  assert.equal(e.total.max, 3);
+  p.update(2, 100);
+  assert.equal(e.total.value, 2);
+  assert.equal(e.confirmed.textContent, '2 / 3 files · 100 / 100 bytes');
+  p.finish();
+  p.start(3, 100, 2, 100, true);
+  assert.equal(e.total.value, 2);
+  p.report({phase: 'saving'});
+  assert.equal(e.total.value, 2);
+  p.update(3, 100);
+  assert.equal(e.total.value, e.total.max);
+  p.reset();
+  p.start(2, 100, 1, 25);
+  assert.equal(e.total.max, 100);
+  assert.equal(e.total.value, 25);
+});

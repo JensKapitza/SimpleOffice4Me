@@ -44,11 +44,11 @@
     const current = root.querySelector('[data-import-current]');
     const phaseLabel = root.querySelector('[data-import-phase]');
     const transferred = root.querySelector('[data-import-transferred]');
-    let totalFiles = 0, totalBytes = 0;
+    let totalFiles = 0, totalBytes = 0, byBytes = false;
 
     function update(files, bytes) {
-      overall.max = totalBytes || totalFiles || 1;
-      overall.value = totalBytes ? bytes : files;
+      overall.max = byBytes ? totalBytes : (totalFiles || 1);
+      overall.value = byBytes ? bytes : files;
       confirmed.textContent = `${files} / ${totalFiles} ${labels.files} · ${bytes} / ${totalBytes} ${labels.bytes}`;
     }
     function report({phase, loaded, total}) {
@@ -65,9 +65,11 @@
         transferred.textContent = '';
       }
     }
-    function start(files, bytes, completedFiles, completedBytes) {
+    function start(files, bytes, completedFiles, completedBytes, hasEmptyFiles = false) {
       totalFiles = files;
       totalBytes = bytes;
+      // A byte-only bar could reach 100% before a trailing empty file is acknowledged.
+      byBytes = bytes > 0 && !hasEmptyFiles;
       root.hidden = false;
       update(completedFiles, completedBytes);
       report({phase: 'preparing'});
