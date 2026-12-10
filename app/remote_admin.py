@@ -1,12 +1,15 @@
 """Administrator UI for the optional SimpleOffice Remote companion features."""
 from __future__ import annotations
 
+import sys
+
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 
 from .access_control import audit, is_admin
 from .auth import login_required
 from .companion_agent import install, start, status, stop
 from .db import get_db
+from .linux_remote_presets import LINUX_REMOTE_PRESETS, LinuxRemotePresets, LinuxRemotePresetStateError
 from .remote_app_catalog import RemoteAppCatalog
 from .translations import translate
 
@@ -35,13 +38,52 @@ def _redirect():
     return redirect(url_for("remote_admin.index"))
 
 
+def _linux_preset_host() -> bool:
+    # Browser/PWA/APK clients may administer a Linux server, but an embedded
+    # Android Python server is not itself the Linux App Worker host.
+    return sys.platform.startswith("linux") and not hasattr(sys, "getandroidapilevel")
+
+
 @bp.get("")
 @admin_required
 def index():
     users = [dict(row) for row in get_db().execute(
         "SELECT id,username,display_name FROM user WHERE is_disabled=0 ORDER BY username COLLATE NOCASE"
     ).fetchall()]
-    return render_template("admin/remote.html", agent=status(_root()), apps=_catalog().all(), users=users)
+    linux_host = _linux_preset_host()
+    linux_presets, preset_error = set(), False
+    if linux_host:
+        try:
+            linux_presets = LinuxRemotePresets(_root()).enabled()
+        except LinuxRemotePresetStateError:
+            preset_error = True
+    return render_template(
+        "admin/remote.html", agent=status(_root()), apps=_catalog().all(), users=users,
+        linux_profiles=LINUX_REMOTE_PRESETS.values() if linux_host else (),
+        linux_enabled=linux_presets, linux_preset_error=preset_error,
+    )
+
+
+@bp.post("/linux-profiles/<profile_id>")
+@admin_required
+def configure_linux_profile(profile_id: str):
+    if not _linux_preset_host():
+        abort(404)
+    if (profile_id not in LINUX_REMOTE_PRESETS or set(request.form) != {"_csrf_token", "action"}
+            or any(len(request.form.getlist(key)) != 1 for key in request.form)
+            or request.form["action"] not in {"enable", "disable"}):
+        abort(400)
+    enable = request.form["action"] == "enable"
+    try:
+        changed = LinuxRemotePresets(_root()).change(profile_id, enabled=enable)
+    except LinuxRemotePresetStateError:
+        abort(409)
+    except OSError:
+        abort(503)
+    if changed:
+        audit("linux_remote_profile_enabled" if enable else "linux_remote_profile_disabled",
+              "linux_remote_profile", profile_id)
+    return redirect(url_for("remote_admin.index", _anchor="linux-profiles"), code=303)
 
 
 @bp.post("/agent/install")

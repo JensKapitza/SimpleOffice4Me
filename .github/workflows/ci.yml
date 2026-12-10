@@ -225,6 +225,20 @@ jobs:
         run: |
           python -c "import playwright"
           python -m unittest -v tests.test_android_contact_preview_acceptance
+      - name: Verify Linux app presets in the mobile admin interface
+        env:
+          SIMPLEOFFICE_LINUX_PRESETS_BROWSER: '1'
+          SIMPLEOFFICE_LINUX_PRESETS_SCREENSHOTS: ${{ runner.temp }}/linux-preset-previews
+        run: >-
+          python -m unittest -v
+          tests.test_remote_app_catalog_security.RemoteAppCatalogSecurityTests.test_linux_admin_activates_preset_in_mobile_browser
+      - name: Upload Linux app preset previews
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-remote-presets-mobile-preview
+          path: ${{ runner.temp }}/linux-preset-previews/*.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Validate rendered folder-picker HTML5
         shell: bash
         run: |
