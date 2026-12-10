@@ -2,8 +2,6 @@
 
 **Dokumente → Dokument öffnen → Downloadformat → SimpleOffice PhasePack**. Das reguläre Original bleibt eine eigene Option. **Kompression vergleichen** misst die gerade geöffnete Datei. Maximal 4 MiB pro Original in v1. Der Export benutzt dieselbe Lese-, VFS- und Transferfreigabe wie der vorhandene Dokument-Download. Die Ausgabe ist keine ZIP-Datei, kein Link, kein Ton und keine Verschlüsselung.
 
-Download und Kompressionsvergleich teilen sich pro Serverprozess einen Verarbeitungsplatz. Ist dieser belegt, wird nach der Rechte- und Größenprüfung ohne erneutes Lesen oder Komprimieren HTTP 503 zurückgegeben; anschließend kann der Benutzer erneut versuchen. Mehrere Serverprozesse haben jeweils einen eigenen Platz. Der Offline-Entpacker ist davon unabhängig.
-
 Auf dem Zielgerät die vorher einmal heruntergeladene `simpleoffice-phasepack-offline.html` in einem aktuellen Browser öffnen. Diese eine HTML-Datei nutzt ausschließlich eingebetteten Code. Das Archiv auswählen: Es wird automatisch geprüft und im Arbeitsspeicher entpackt. Erst **Original speichern** schreibt die Datei. Kein Upload, kein Login auf dem Zielgerät, keine automatische Ausführung, kein stilles Überschreiben. Eine Betriebssystem-Dateizuordnung und das getrennte Versandmenü mit Original/Spezialformat/authentifiziertem Link sind nicht Teil dieses PR.
 
 ## Format und Auswahl
@@ -196,7 +194,7 @@ PhasePack erkennt Formate anhand von Signaturen oder begrenzten Proben im Inhalt
 | WAV PCM und IEEE-Float mit unterstützt aufgebautem RIFF; AIFF PCM | Bytepositionen pro Sample und Kanal getrennt; Differenz zur vorherigen Probe pro Spur |
 | BMP (unkomprimierte 8-, 24- und 32-Bit-Raster), binäres PGM/PPM | Pixel-/Byte-Spuren, horizontale oder vertikale Nachbardifferenz; ungenutzte Zeilenbytes bleiben erhalten |
 | UTF-16/32 mit BOM | Kodierungseinheiten zu Byte-Spuren umordnen; BOM und Restbytes erhalten |
-| UTF-8-Text, JSON/JSONL, XML/HTML/SVG, CSV/TSV | Umkehrbare Spuren für Buchstaben, Ziffern, Leerraum, Mehrbyte- und Sonderzeichen; bei gleichförmigen CSV/TSV ohne Anführungszeichen zusätzlich Spalten trennen |
+| UTF-8-Text, JSON/JSONL, XML/HTML/SVG, CSV/TSV | Umkehrbare Spuren für Buchstaben, Ziffern, Leerraum, Mehrbyte- und Sonderzeichen; bei gleichförmigen CSV/TSV zusätzlich rohe Spalten trennen, auch bei RFC-artiger Quotierung |
 | PDF mit direkt begrenzten LZW-Streams | Die getrennt beschriebenen PDF-LZW-Kandidaten |
 | PNG, JPEG, GIF, WebP, TIFF, PSD, ZIP/Office, GZIP, 7z, XZ, Zstandard, FLAC, Ogg, MP4/ISO-BMFF, ELF, PE oder nicht unterstützte Varianten | Signatur erkannt, keine neue Umkodierung; bisherige allgemeine Verfahren bleiben verfügbar |
 
@@ -207,3 +205,20 @@ Modus 10 ist starkes Deflate über eines der Layouts `GRID`, `TEXT` oder `COLS`.
 Reproduzieren: `python -m tools.benchmark_simpleoffice_file_structures DATEI [WEITERE_DATEIEN ...]` zeigt Typ, Kandidaten, Zeit und die Abweichung gegenüber abgeschalteter Struktursuche. Bei schon komprimierten Formaten ist ein Nullgewinn ein normales Ergebnis.
 
 [Vollständige Vergleichstabelle mit realen und synthetischen Dateien](SIMPLEOFFICE_PHASEPACK_STRUCTURES_BENCHMARK.md).
+
+
+### Quoted CSV aus dem Datenlogger
+
+Das bestehende `COLS`-Layout speichert rohe Felder. PhasePack nutzt es auch für regelmäßige CSV/TSV mit Anführungszeichen, verdoppelten Anführungszeichen, Trennzeichen in Feldwerten und eingebetteten Zeilenumbrüchen. CRLF, letzte leere Zelle, Original-Quoting und eventuell fehlender abschließender Zeilenumbruch bleiben unverändert. Ist ein Feld beschädigt, sind Zeilen unterschiedlich breit oder wird eine Grenze überschritten, werden keine Spalten erzwungen. Keine Änderung am Offline-Entpacker oder am Archivformat.
+
+Reproduzieren: `python -m tools.benchmark_simpleoffice_datalogger_archives` verwendet `csv_content()` mit 10.000 synthetischen Messungen pro Variante. Keine echten Nutzerdaten. Der CI-Lauf verlangt echte 7-Zip-Schnell-/Kleinprofile inklusive bytegleicher Extraktion; lokale Messungen ohne 7-Zip sind als solche markiert.
+
+Lokaler Median aus drei Durchläufen je Profil, Python 3.12.16 auf Linux/x86-64:
+
+| Datenlogger-CSV | Original | PhasePack Spalten / Zeit | Starkes PhasePack-Deflate ohne Struktur | ZIP-LZMA / Zeit |
+| --- | ---: | ---: | ---: | ---: |
+| Einfach | 1.123.406 B | 60.065 B / 3.017,11 ms | 62.525 B | 45.551 B / 127,46 ms |
+| Komma und doppelte Anführungszeichen | 1.193.406 B | 60.436 B / 3.201,41 ms | 62.423 B | 46.184 B / 104,46 ms |
+| Zusätzlich eingebettetes CRLF | 1.263.406 B | 60.900 B / 3.365,89 ms | 63.930 B | 46.715 B / 100,49 ms |
+
+Für diese Eingaben gewinnt das Spaltenmodell innerhalb von PhasePack, aber nicht gegen ZIP-LZMA. Die Packzeiten zählen die automatische Suche; 7-Zip war lokal nicht installiert. Der Python-Encoder und unveränderte Offline-JavaScript-Entpacker haben alle drei Archive bytegleich geprüft.

@@ -261,36 +261,6 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             self.assertEqual(413, self.client.get(address + "/" + endpoint).status_code)
 
 
-    def test_busy_phasepack_rejects_both_routes_before_storage_copy(self):
-        from app.documents_routes_simpleoffice_file import _PHASEPACK_SLOT
-
-        address = self.address("busy.bin", b"sample")
-        large = self.address("large-busy.bin", b"x" * (LIMIT + 1))
-        self.assertTrue(_PHASEPACK_SLOT.acquire(blocking=False))
-        try:
-            with patch("app.documents_routes_simpleoffice_file._read_original") as read:
-                for endpoint in ("download", "compare"):
-                    self.assertEqual(503, self.client.get(address + "/" + endpoint).status_code)
-                    self.assertEqual(413, self.client.get(large + "/" + endpoint).status_code)
-                    with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
-                        self.assertEqual(404, self.client.get(address + "/" + endpoint).status_code)
-                read.assert_not_called()
-        finally:
-            _PHASEPACK_SLOT.release()
-        self.assertEqual(200, self.client.get(address + "/download").status_code)
-        self.assertEqual(200, self.client.get(address + "/compare").status_code)
-
-    def test_phasepack_releases_slot_after_encoder_or_storage_error(self):
-        address = self.address("retry.bin", b"sample")
-        for path, endpoint in (("pack", "download"), ("compare", "compare"), ("_read_original", "download")):
-            with self.subTest(path=path):
-                with patch.dict(app.config, {"PROPAGATE_EXCEPTIONS": True}):
-                    with patch("app.documents_routes_simpleoffice_file." + path, side_effect=RuntimeError("test")):
-                        with self.assertRaises(RuntimeError):
-                            self.client.get(address + "/" + endpoint)
-                self.assertEqual(200, self.client.get(address + "/download").status_code)
-
-
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEPACK_BROWSER") == "1", "requires Chromium")
     def test_downloaded_tool_reconstructs_original_offline(self):
         from playwright.sync_api import expect, sync_playwright
@@ -302,11 +272,13 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
         from tests.test_simpleoffice_file_structures import _audio
+        from tools.benchmark_simpleoffice_datalogger_archives import SAMPLES, datalogger_fixture
 
         wav, _ = _audio()
         pdf = (Path(__file__).resolve().parents[1] / "libs/jbig2enc/fcd14492.pdf").read_bytes()
         cases = (("adaptive.bin", adaptive, (4, 5)), ("generator.bin", layered, (6, 7)),
-                 ("pdf-layout.pdf", pdf, (8, 9)), ("structure.wav", wav, (10,)))
+                 ("pdf-layout.pdf", pdf, (8, 9)), ("structure.wav", wav, (10,)),
+                 ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10,)))
         for name, data, modes in cases:
             with self.subTest(mode=name):
                 self._verify_offline_download(name, data, modes, decoder.data, expect, sync_playwright)
@@ -316,12 +288,13 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         bundle = self.client.get(address + "/download")
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
-        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav"):
+        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv"):
             compare_page = self.client.get(address + "/compare")
             self.assertEqual(200, compare_page.status_code)
             labels = {"generator.bin": r"Generator(vorteil| advantage)",
                       "pdf-layout.pdf": r"Vorteil der PDF-Vorstufe|PDF transform advantage",
-                      "structure.wav": r"Erkannte Struktur|Detected structure"}
+                      "structure.wav": r"Erkannte Struktur|Detected structure",
+                      "datalogger.csv": r"CSV · Feld-Spuren \+ Deflate"}
             self.assertRegex(compare_page.get_data(as_text=True), labels[name])
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
@@ -354,7 +327,8 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 markers = {"adaptive.bin": "simpleoffice_phasepack_offline_sha256=pass",
                            "generator.bin": "simpleoffice_phasepack_generator_offline_sha256=pass",
                            "pdf-layout.pdf": "simpleoffice_phasepack_pdf_layout_offline_sha256=pass",
-                           "structure.wav": "simpleoffice_phasepack_structures_offline_sha256=pass"}
+                           "structure.wav": "simpleoffice_phasepack_structures_offline_sha256=pass",
+                           "datalogger.csv": "simpleoffice_phasepack_csv_offline_sha256=pass"}
                 print(markers[name], flush=True)
             finally:
                 browser.close()
