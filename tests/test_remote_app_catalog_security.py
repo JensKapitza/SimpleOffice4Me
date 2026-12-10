@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from app import app
 from app import db as database
 from app.companion_agent import install, status
+from app.linux_remote_presets import LinuxRemotePresets
 from app.password_security import hash_password
 from app.remote_app_catalog import RemoteAppCatalog
 
@@ -51,6 +53,121 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
     def tearDown(self) -> None:
         app.config.update(self.saved)
         self.temp.cleanup()
+
+    def _promote_test_admin(self) -> None:
+        with app.app_context():
+            db = database.get_db()
+            db.execute("UPDATE user SET is_admin=1 WHERE id=?", (self.user_id,))
+            db.commit()
+        self.csrf = "linux-preset-test-token-over-32-characters"
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = self.csrf
+            session["simpleoffice_language"] = "de"
+        app.config["TEST_CSRF_PROTECTION"] = True
+
+    def test_linux_admin_can_activate_and_disable_only_fixed_preset_ids(self) -> None:
+        self._promote_test_admin()
+        expected = "/admin/remote/linux-profiles/libreoffice"
+        with patch("app.remote_admin._linux_preset_host", return_value=True):
+            landing = self.client.get("/admin/remote")
+            self.assertEqual(200, landing.status_code)
+            markup = landing.get_data(as_text=True)
+            for name in ("LibreOffice", "Nautilus", "GIMP", "Gedit", "Evince", "Inkscape"):
+                self.assertIn(name, markup)
+            self.assertIn(expected, markup)
+            self.assertFalse((self.root / ".simpleoffice-meta/linux-remote-presets.json").exists())
+            self.assertEqual(403, self.client.post(expected, data={"action": "enable"}).status_code)
+            for url, data in (
+                ("/admin/remote/linux-profiles/bash", {"action": "enable"}),
+                (expected, {"action": "enable", "executable": "/usr/bin/sh"}),
+                (expected, {"action": "start"}),
+            ):
+                self.assertEqual(400, self.client.post(url, data={**data, "_csrf_token": self.csrf}).status_code)
+            self.assertEqual(303, self.client.post(expected, data={
+                "action": "enable", "_csrf_token": self.csrf,
+            }).status_code)
+            store = LinuxRemotePresets(self.root)
+            self.assertEqual(store.enabled(), {"libreoffice"})
+            self.assertEqual([], RemoteAppCatalog(self.root).all())
+            overview = self.client.get("/admin/remote").get_data(as_text=True)
+            self.assertIn("Startdienst noch nicht angebunden", overview)
+            self.assertEqual(303, self.client.post(expected, data={
+                "action": "disable", "_csrf_token": self.csrf,
+            }).status_code)
+            self.assertEqual(store.enabled(), set())
+
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_LINUX_PRESETS_BROWSER") == "1", "Linux preset Chromium gate")
+    def test_linux_admin_activates_preset_in_mobile_browser(self) -> None:
+        from playwright.sync_api import expect, sync_playwright
+        from tests.test_inventory_work_hub_browser import app_origin
+
+        self._promote_test_admin()
+        expected = "/admin/remote/linux-profiles/gimp"
+        with app_origin() as origin, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 900}, service_workers="block")
+                page.goto(origin + "/auth/login")
+                user = page.locator('input[name="username"]')
+                user.fill("ordinary-user")
+                page.locator('input[name="password"]').fill("Remote-App-Test-Passphrase-42")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator("form").filter(has=user).locator('button[type="submit"]').click()
+                page.goto(origin + "/admin/remote")
+                profiles = page.locator("#linux-profiles")
+                expect(profiles).to_be_visible()
+                gimp = profiles.locator(f'form[action="{expected}"]')
+                expect(gimp.locator('input[name="action"]')).to_have_value("enable")
+                for width in (320, 390):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    self.assertLessEqual(profiles.evaluate("el => el.scrollWidth"), width)
+                screenshot = os.getenv("SIMPLEOFFICE_LINUX_PRESETS_SCREENSHOTS")
+                if screenshot:
+                    Path(screenshot).mkdir(parents=True, exist_ok=True)
+                    gimp.scroll_into_view_if_needed()
+                    page.screenshot(path=str(Path(screenshot) / "01-preset-disabled.png"))
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    gimp.get_by_role("button").click()
+                expect(page).to_have_url(origin + "/admin/remote#linux-profiles")
+                expect(gimp.locator('input[name="action"]')).to_have_value("disable")
+                self.assertEqual(LinuxRemotePresets(self.root).enabled(), {"gimp"})
+                if screenshot:
+                    gimp.scroll_into_view_if_needed()
+                    page.screenshot(path=str(Path(screenshot) / "02-preset-enabled.png"))
+                page.reload(wait_until="domcontentloaded")
+                expect(gimp.locator('input[name="action"]')).to_have_value("disable")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    gimp.get_by_role("button").click()
+                expect(gimp.locator('input[name="action"]')).to_have_value("enable")
+            finally:
+                browser.close()
+
+    def test_linux_remote_preset_configuration_rejects_non_admin_and_non_linux(self) -> None:
+        url = "/admin/remote/linux-profiles/gimp"
+        path = self.root / ".simpleoffice-meta/linux-remote-presets.json"
+        with patch("app.remote_admin._linux_preset_host", return_value=True):
+            self.assertEqual(403, self.client.post(url, data={"action": "enable"}).status_code)
+        self._promote_test_admin()
+        with patch("app.remote_admin._linux_preset_host", return_value=False):
+            self.assertEqual(404, self.client.post(url, data={
+                "action": "enable", "_csrf_token": self.csrf,
+            }).status_code)
+        self.assertFalse(path.exists())
+
+    def test_linux_remote_preset_unknown_stored_data_is_not_overwritten(self) -> None:
+        self._promote_test_admin()
+        path = self.root / ".simpleoffice-meta/linux-remote-presets.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        invalid = b'{"version": 1, "enabled": ["bash"]}'
+        path.write_bytes(invalid)
+        with patch("app.remote_admin._linux_preset_host", return_value=True):
+            overview = self.client.get("/admin/remote").get_data(as_text=True)
+            self.assertIn("Profilkonfiguration ist nicht lesbar", overview)
+            response = self.client.post("/admin/remote/linux-profiles/nautilus", data={
+                "action": "enable", "_csrf_token": self.csrf,
+            })
+            self.assertEqual(409, response.status_code)
+        self.assertEqual(path.read_bytes(), invalid)
 
     def test_non_admin_cannot_publish_an_executable_path(self) -> None:
         response = self.client.post(

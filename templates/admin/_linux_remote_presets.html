@@ -1,0 +1,40 @@
+{% set english = g.language == 'en' %}
+<section class="card shadow-sm mb-4" id="linux-profiles" aria-labelledby="linux-profile-heading">
+  <div class="card-header">
+    <h2 class="h5 mb-0" id="linux-profile-heading">{{ 'Linux application profiles' if english else 'Linux-App-Profile' }}</h2>
+  </div>
+  <div class="card-body">
+    <p>{{ 'Enable approved presets for this SimpleOffice installation. This does not install, start or share an application.' if english else 'Aktiviere feste Profile für diese SimpleOffice-Installation. Dabei wird nichts installiert, gestartet oder für andere Konten freigegeben.' }}</p>
+    <p class="small text-secondary">{{ 'Start service not connected yet. Actual availability must be checked on the Linux app service, not in the web container.' if english else 'Startdienst noch nicht angebunden. Ob ein Programm installiert ist, wird später am Linux-App-Dienst geprüft, nicht im Web-Container.' }}</p>
+    {% if linux_preset_error %}
+    <p class="alert alert-warning" role="alert">{{ 'Profile configuration cannot be read. No settings have been changed.' if english else 'Profilkonfiguration ist nicht lesbar. Es wurde nichts geändert.' }}</p>
+    {% endif %}
+    <ul class="list-group">
+      {% for preset in linux_profiles %}
+      {% set enabled = preset.profile_id in linux_enabled %}
+      <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+          <strong>{{ preset.label }}</strong>
+          {% if not linux_preset_error %}
+          <span class="badge {{ 'text-bg-success' if enabled else 'text-bg-secondary' }}">
+            {{ ('Enabled' if enabled else 'Disabled') if english else ('Aktiviert' if enabled else 'Deaktiviert') }}
+          </span>
+          {% endif %}
+          <div class="small text-secondary">{{ preset.width }} × {{ preset.height }}</div>
+          {% if preset.workspace_only %}
+          <div class="small">{{ 'Separate app workspace only; no host files.' if english else 'Nur separater App-Arbeitsordner, keine Host-Dateien.' }}</div>
+          {% endif %}
+        </div>
+        <form method="post" action="{{ url_for('remote_admin.configure_linux_profile', profile_id=preset.profile_id) }}">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="{{ 'disable' if enabled else 'enable' }}">
+          <button type="submit" {% if linux_preset_error %}disabled{% endif %}
+                  class="btn btn-sm {{ 'btn-outline-secondary' if enabled else 'btn-outline-primary' }}">
+            {{ (('Disable ' if enabled else 'Enable ') ~ preset.label) if english else (preset.label ~ (' deaktivieren' if enabled else ' aktivieren')) }}
+          </button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
