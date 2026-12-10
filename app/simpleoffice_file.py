@@ -93,30 +93,45 @@ def _phase_block(block: bytes, compete: int) -> bytes | None:
     return best
 
 
-def _phase(data: bytes) -> bytes:
+def _phase(data: bytes) -> tuple[bytes, int]:
     """Independent blocks avoid extrapolating one pattern over a whole file."""
     result = bytearray()
+    modeled_blocks = 0
     for start in range(0, len(data), BLOCK):
         raw = data[start:start + BLOCK]
         modeled = _phase_block(raw, len(raw))
+        modeled_blocks += modeled is not None
         result.extend(struct.pack(">BI", modeled is not None, len(modeled if modeled is not None else raw)))
         result.extend(modeled if modeled is not None else raw)
-    return bytes(result)
+    return bytes(result), modeled_blocks
+
+
+def _pack_with_profile(content: bytes, filename: str):
+    """Return one archive and the sizes before selecting a payload."""
+    if len(content) > LIMIT:
+        raise ValueError("archive size limit")
+    name = safe_filename(filename).encode("utf-8")
+    phase, modeled_blocks = _phase(content)
+    candidates = [(0, content), (1, phase), (2, zlib.compress(content, 6)),
+                  (3, zlib.compress(phase, 6))]
+    mode, payload = min(candidates, key=lambda item: len(item[1]))
+    archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
+    names = ("Originalbytes", "Phase", "Deflate ohne Phase", "Phase + Deflate")
+    overhead = HEADER.size + len(name)
+    sizes = {names[key]: overhead + len(value) for key, value in candidates}
+    return archive, {"mode": names[mode], "sizes": sizes,
+                     "modeled_blocks": modeled_blocks,
+                     "phase_gain": (sizes[names[2]] - min(sizes[names[1]], sizes[names[3]]))
+                     if modeled_blocks else None}
 
 
 def pack(content: bytes, filename: str) -> bytes:
     """Pick the smallest complete payload, without modifying original bytes."""
-    if len(content) > LIMIT:
-        raise ValueError("archive size limit")
-    name = safe_filename(filename).encode("utf-8")
-    phase = _phase(content)
-    candidates = [(0, content), (1, phase), (2, zlib.compress(content, 6)),
-                  (3, zlib.compress(phase, 6))]
-    mode, payload = min(candidates, key=lambda item: len(item[1]))
-    return HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
+    return _pack_with_profile(content, filename)[0]
 
 
-def compare(content: bytes, filename: str) -> list[tuple[str, int | None, float | None]]:
+def compare(content: bytes, filename: str, *, phase_profile: dict | None = None
+            ) -> list[tuple[str, int | None, float | None]]:
     """Measure actual single-file archives at fixed, documented settings."""
     import gzip
     import io
@@ -153,7 +168,13 @@ def compare(content: bytes, filename: str) -> list[tuple[str, int | None, float 
             archive.addfile(item, io.BytesIO(content))
         return buffer.getvalue()
 
-    measured("SimpleOffice PhasePack", lambda: pack(content, filename))
+    def pack_measured():
+        archive, profile = _pack_with_profile(content, filename)
+        if phase_profile is not None:
+            phase_profile.update(profile)
+        return archive
+
+    measured("SimpleOffice PhasePack", pack_measured)
     measured("ZIP Store", lambda: zip_bytes(zipfile.ZIP_STORED))
     measured("ZIP Deflate · 1", lambda: zip_bytes(zipfile.ZIP_DEFLATED, 1))
     measured("ZIP Deflate · 9", lambda: zip_bytes(zipfile.ZIP_DEFLATED, 9))
@@ -178,7 +199,8 @@ def compare(content: bytes, filename: str) -> list[tuple[str, int | None, float 
 
     def seven_zip_size(flags):
         if not binary:
-            return None
+            return None, None
+        start = time.perf_counter()
         try:
             with tempfile.TemporaryDirectory(prefix="simpleoffice-format-") as directory:
                 work = Path(directory)
@@ -191,15 +213,22 @@ def compare(content: bytes, filename: str) -> list[tuple[str, int | None, float 
                     cwd=source, timeout=8, check=True, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-                return (work / "sample.7z").stat().st_size
+                size = (work / "sample.7z").stat().st_size
+                packed_ms = (time.perf_counter() - start) * 1000
+                # Check the real archive after timing the encoding; no file is extracted
+                # to disk by a benchmark, and no user-selected archive is passed here.
+                restored = subprocess.run(
+                    [binary, "x", "-so", str(work / "sample.7z")],
+                    timeout=8, check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                ).stdout
+                return (size, packed_ms) if restored == content else (None, None)
         except (OSError, subprocess.SubprocessError):
-            return None
+            return None, None
 
     for profile, flags in (
         ("7z LZMA2 · schnell", ("-mx=1", "-md=1m")),
         ("7z LZMA2 · klein", ("-mx=9", "-md=4m", "-mfb=273")),
     ):
-        start = time.perf_counter()
-        seven_size = seven_zip_size(flags)
-        rows.append((profile, seven_size, (time.perf_counter() - start) * 1000 if seven_size is not None else None))
+        seven_size, packed_ms = seven_zip_size(flags)
+        rows.append((profile, seven_size, packed_ms))
     return sorted(rows, key=lambda row: (row[1] is None, row[1] if row[1] is not None else 0))

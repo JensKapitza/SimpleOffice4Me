@@ -18,71 +18,120 @@ Profile: ZIP Store, Deflate 1/9, Bzip2 9, ZIP-LZMA (Python-Standard); TAR.GZ 1/9
 
 **Einordnung:** Bei 1 MiB mit Störungen ist PhasePack deutlich kleiner als ZIP Deflate 9 (1.783 statt 22.931 Byte), aber ZIP-LZMA ist 130 Byte kleiner und schneller; TAR.XZ auf Stufe 0 war hier fast gleich klein wie ZIP-LZMA und noch schneller. Bei 4 MiB bleiben ZIP-LZMA und TAR.XZ kleiner. Bei Zufallsdaten und der kleinen Konfiguration wächst selbst PhasePack; dann ist die Originaldatei die vernünftige Wahl. Der 1-MiB-Rundlauftest mit exakt wiederholtem Motiv zeigt, dass das Modell bei einer anderen Datenstruktur sinnvoll sein kann. Eine universelle Verbesserung ist damit nicht belegt.
 
+Die Vergleichsansicht zeigt jetzt auch den gewählten Modus sowie den Bytevorteil des besten Phasenmodus gegenüber reinem Deflate **im selben Container**. Negative Werte bedeuten, dass das Modell nicht hilft. Der separate CI-Schritt verlangt beide 7-Zip-Profile mit tatsächlicher, bytegleicher Extraktion; die Extraktion wird **nicht** der Packzeit zugerechnet. Ein eigener Chromium-Lauf öffnet den heruntergeladenen Entpacker offline und prüft das gespeicherte Original per SHA-256.
+
 Python 3.12.16, x86_64, Linux; Median aus 3 Packläufen.
 | Datensatz | Format | Archiv (Byte) | Ersparnis (Byte) | Zeit (ms) |
 |---|---|---:|---:|---:|
-| Mini-Konfiguration (63) | SimpleOffice PhasePack | 91 | -28 | 0.12 |
-| Mini-Konfiguration (63) | TAR.GZ · 9 | 161 | -98 | 0.19 |
-| Mini-Konfiguration (63) | ZIP Deflate · 1 | 184 | -121 | 0.04 |
+| Mini-Konfiguration (63) | SimpleOffice PhasePack | 91 | -28 | 0.23 |
+| Mini-Konfiguration (63) | TAR.GZ · 9 | 161 | -98 | 0.17 |
+| Mini-Konfiguration (63) | ZIP Deflate · 1 | 184 | -121 | 0.06 |
 | Mini-Konfiguration (63) | ZIP Deflate · 9 | 184 | -121 | 0.02 |
-| Mini-Konfiguration (63) | ZIP Store | 185 | -122 | 0.07 |
-| Mini-Konfiguration (63) | ZIP LZMA | 202 | -139 | 20.67 |
-| Mini-Konfiguration (63) | TAR.GZ · 1 | 204 | -141 | 0.17 |
-| Mini-Konfiguration (63) | TAR.XZ · 9e/4MiB | 216 | -153 | 1.24 |
-| Mini-Konfiguration (63) | TAR.XZ · 0 | 220 | -157 | 0.22 |
+| Mini-Konfiguration (63) | ZIP Store | 185 | -122 | 0.06 |
+| Mini-Konfiguration (63) | ZIP LZMA | 202 | -139 | 3.95 |
+| Mini-Konfiguration (63) | TAR.GZ · 1 | 204 | -141 | 0.14 |
+| Mini-Konfiguration (63) | TAR.XZ · 9e/4MiB | 216 | -153 | 1.05 |
+| Mini-Konfiguration (63) | TAR.XZ · 0 | 220 | -157 | 0.18 |
 | Mini-Konfiguration (63) | ZIP Bzip2 · 9 | 223 | -160 | 0.05 |
-| Mini-Konfiguration (63) | TAR | 10240 | -10177 | 0.13 |
+| Mini-Konfiguration (63) | TAR | 10240 | -10177 | 0.11 |
 | Mini-Konfiguration (63) | 7z LZMA2 · schnell | nicht gemessen | – | – |
 | Mini-Konfiguration (63) | 7z LZMA2 · klein | nicht gemessen | – | – |
-| 1 MiB periodisch + Abweichungen (1048576) | ZIP LZMA | 1653 | 1046923 | 43.01 |
-| 1 MiB periodisch + Abweichungen (1048576) | TAR.XZ · 0 | 1656 | 1046920 | 4.88 |
-| 1 MiB periodisch + Abweichungen (1048576) | SimpleOffice PhasePack | 1783 | 1046793 | 85.11 |
-| 1 MiB periodisch + Abweichungen (1048576) | TAR.XZ · 9e/4MiB | 1948 | 1046628 | 134.64 |
-| 1 MiB periodisch + Abweichungen (1048576) | ZIP Bzip2 · 9 | 9593 | 1038983 | 149.64 |
-| 1 MiB periodisch + Abweichungen (1048576) | ZIP Deflate · 9 | 22931 | 1025645 | 15.69 |
-| 1 MiB periodisch + Abweichungen (1048576) | TAR.GZ · 9 | 22944 | 1025632 | 15.19 |
-| 1 MiB periodisch + Abweichungen (1048576) | ZIP Deflate · 1 | 30770 | 1017806 | 1.23 |
-| 1 MiB periodisch + Abweichungen (1048576) | TAR.GZ · 1 | 30801 | 1017775 | 1.40 |
-| 1 MiB periodisch + Abweichungen (1048576) | ZIP Store | 1048698 | -122 | 0.49 |
-| 1 MiB periodisch + Abweichungen (1048576) | TAR | 1054720 | -6144 | 0.32 |
+| Mini-Konfiguration: PhasePack-Modus | Originalbytes | – | kein Phasenmodell | – |
+| 1 MiB Sinus (1048576) | SimpleOffice PhasePack | 1095 | 1047481 | 86.99 |
+| 1 MiB Sinus (1048576) | TAR.XZ · 9e/4MiB | 1276 | 1047300 | 38.08 |
+| 1 MiB Sinus (1048576) | ZIP LZMA | 1358 | 1047218 | 20.70 |
+| 1 MiB Sinus (1048576) | TAR.XZ · 0 | 1772 | 1046804 | 4.86 |
+| 1 MiB Sinus (1048576) | ZIP Bzip2 · 9 | 3251 | 1045325 | 152.46 |
+| 1 MiB Sinus (1048576) | TAR.GZ · 9 | 5707 | 1042869 | 3.15 |
+| 1 MiB Sinus (1048576) | ZIP Deflate · 9 | 5716 | 1042860 | 2.74 |
+| 1 MiB Sinus (1048576) | ZIP Deflate · 1 | 14669 | 1033907 | 1.09 |
+| 1 MiB Sinus (1048576) | TAR.GZ · 1 | 14701 | 1033875 | 1.27 |
+| 1 MiB Sinus (1048576) | ZIP Store | 1048698 | -122 | 0.45 |
+| 1 MiB Sinus (1048576) | TAR | 1054720 | -6144 | 0.36 |
+| 1 MiB Sinus (1048576) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| 1 MiB Sinus (1048576) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 1 MiB Sinus: PhasePack-Modus | Phase + Deflate | – | Phasenvorteil 5395 B | – |
+| 1 MiB Sinus mit Drift (1048576) | ZIP Bzip2 · 9 | 12322 | 1036254 | 194.93 |
+| 1 MiB Sinus mit Drift (1048576) | TAR.XZ · 9e/4MiB | 14888 | 1033688 | 338.94 |
+| 1 MiB Sinus mit Drift (1048576) | ZIP LZMA | 18483 | 1030093 | 69.02 |
+| 1 MiB Sinus mit Drift (1048576) | TAR.XZ · 0 | 21172 | 1027404 | 7.99 |
+| 1 MiB Sinus mit Drift (1048576) | TAR.GZ · 9 | 27229 | 1021347 | 8.87 |
+| 1 MiB Sinus mit Drift (1048576) | ZIP Deflate · 9 | 27230 | 1021346 | 8.50 |
+| 1 MiB Sinus mit Drift (1048576) | SimpleOffice PhasePack | 29869 | 1018707 | 289.73 |
+| 1 MiB Sinus mit Drift (1048576) | ZIP Deflate · 1 | 79771 | 968805 | 2.42 |
+| 1 MiB Sinus mit Drift (1048576) | TAR.GZ · 1 | 79799 | 968777 | 2.95 |
+| 1 MiB Sinus mit Drift (1048576) | ZIP Store | 1048698 | -122 | 0.44 |
+| 1 MiB Sinus mit Drift (1048576) | TAR | 1054720 | -6144 | 0.56 |
+| 1 MiB Sinus mit Drift (1048576) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| 1 MiB Sinus mit Drift (1048576) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 1 MiB Sinus mit Drift: PhasePack-Modus | Deflate ohne Phase | – | kein Phasenmodell | – |
+| 1 MiB Sensor-CSV (1048576) | TAR.XZ · 9e/4MiB | 78972 | 969604 | 380.22 |
+| 1 MiB Sensor-CSV (1048576) | ZIP LZMA | 117181 | 931395 | 307.71 |
+| 1 MiB Sensor-CSV (1048576) | TAR.XZ · 0 | 175204 | 873372 | 30.54 |
+| 1 MiB Sensor-CSV (1048576) | ZIP Bzip2 · 9 | 232892 | 815684 | 60.00 |
+| 1 MiB Sensor-CSV (1048576) | SimpleOffice PhasePack | 268865 | 779711 | 1200.02 |
+| 1 MiB Sensor-CSV (1048576) | ZIP Deflate · 9 | 335551 | 713025 | 168.00 |
+| 1 MiB Sensor-CSV (1048576) | TAR.GZ · 9 | 335582 | 712994 | 179.02 |
+| 1 MiB Sensor-CSV (1048576) | ZIP Deflate · 1 | 401344 | 647232 | 8.89 |
+| 1 MiB Sensor-CSV (1048576) | TAR.GZ · 1 | 401390 | 647186 | 9.30 |
+| 1 MiB Sensor-CSV (1048576) | ZIP Store | 1048698 | -122 | 0.46 |
+| 1 MiB Sensor-CSV (1048576) | TAR | 1054720 | -6144 | 0.34 |
+| 1 MiB Sensor-CSV (1048576) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| 1 MiB Sensor-CSV (1048576) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 1 MiB Sensor-CSV: PhasePack-Modus | Phase + Deflate | – | Phasenvorteil 66994 B | – |
+| 1 MiB periodisch + Abweichungen (1048576) | ZIP LZMA | 1653 | 1046923 | 36.70 |
+| 1 MiB periodisch + Abweichungen (1048576) | TAR.XZ · 0 | 1656 | 1046920 | 5.48 |
+| 1 MiB periodisch + Abweichungen (1048576) | SimpleOffice PhasePack | 1783 | 1046793 | 93.67 |
+| 1 MiB periodisch + Abweichungen (1048576) | TAR.XZ · 9e/4MiB | 1948 | 1046628 | 159.50 |
+| 1 MiB periodisch + Abweichungen (1048576) | ZIP Bzip2 · 9 | 9593 | 1038983 | 158.82 |
+| 1 MiB periodisch + Abweichungen (1048576) | ZIP Deflate · 9 | 22931 | 1025645 | 15.28 |
+| 1 MiB periodisch + Abweichungen (1048576) | TAR.GZ · 9 | 22944 | 1025632 | 16.94 |
+| 1 MiB periodisch + Abweichungen (1048576) | ZIP Deflate · 1 | 30770 | 1017806 | 1.17 |
+| 1 MiB periodisch + Abweichungen (1048576) | TAR.GZ · 1 | 30801 | 1017775 | 1.58 |
+| 1 MiB periodisch + Abweichungen (1048576) | ZIP Store | 1048698 | -122 | 0.50 |
+| 1 MiB periodisch + Abweichungen (1048576) | TAR | 1054720 | -6144 | 0.45 |
 | 1 MiB periodisch + Abweichungen (1048576) | 7z LZMA2 · schnell | nicht gemessen | – | – |
 | 1 MiB periodisch + Abweichungen (1048576) | 7z LZMA2 · klein | nicht gemessen | – | – |
-| 1 MiB Pseudozufall (1048576) | SimpleOffice PhasePack | 1048604 | -28 | 68.09 |
-| 1 MiB Pseudozufall (1048576) | ZIP Store | 1048698 | -122 | 0.48 |
-| 1 MiB Pseudozufall (1048576) | ZIP Deflate · 1 | 1049018 | -442 | 20.34 |
-| 1 MiB Pseudozufall (1048576) | ZIP Deflate · 9 | 1049018 | -442 | 21.26 |
-| 1 MiB Pseudozufall (1048576) | TAR.GZ · 9 | 1049085 | -509 | 22.80 |
-| 1 MiB Pseudozufall (1048576) | TAR.GZ · 1 | 1049124 | -548 | 21.35 |
-| 1 MiB Pseudozufall (1048576) | TAR.XZ · 9e/4MiB | 1049476 | -900 | 241.74 |
-| 1 MiB Pseudozufall (1048576) | TAR.XZ · 0 | 1049620 | -1044 | 122.86 |
-| 1 MiB Pseudozufall (1048576) | ZIP Bzip2 · 9 | 1053540 | -4964 | 89.59 |
-| 1 MiB Pseudozufall (1048576) | TAR | 1054720 | -6144 | 0.35 |
-| 1 MiB Pseudozufall (1048576) | ZIP LZMA | 1063039 | -14463 | 254.96 |
+| 1 MiB periodisch + Abweichungen: PhasePack-Modus | Phase + Deflate | – | Phasenvorteil 21662 B | – |
+| 1 MiB Pseudozufall (1048576) | SimpleOffice PhasePack | 1048604 | -28 | 67.38 |
+| 1 MiB Pseudozufall (1048576) | ZIP Store | 1048698 | -122 | 0.50 |
+| 1 MiB Pseudozufall (1048576) | ZIP Deflate · 1 | 1049018 | -442 | 21.08 |
+| 1 MiB Pseudozufall (1048576) | ZIP Deflate · 9 | 1049018 | -442 | 22.24 |
+| 1 MiB Pseudozufall (1048576) | TAR.GZ · 9 | 1049085 | -509 | 22.11 |
+| 1 MiB Pseudozufall (1048576) | TAR.GZ · 1 | 1049124 | -548 | 21.51 |
+| 1 MiB Pseudozufall (1048576) | TAR.XZ · 9e/4MiB | 1049476 | -900 | 202.17 |
+| 1 MiB Pseudozufall (1048576) | TAR.XZ · 0 | 1049620 | -1044 | 119.78 |
+| 1 MiB Pseudozufall (1048576) | ZIP Bzip2 · 9 | 1053540 | -4964 | 99.51 |
+| 1 MiB Pseudozufall (1048576) | TAR | 1054720 | -6144 | 0.38 |
+| 1 MiB Pseudozufall (1048576) | ZIP LZMA | 1063039 | -14463 | 240.28 |
 | 1 MiB Pseudozufall (1048576) | 7z LZMA2 · schnell | nicht gemessen | – | – |
 | 1 MiB Pseudozufall (1048576) | 7z LZMA2 · klein | nicht gemessen | – | – |
-| 4 MiB periodisch + Abweichungen (4194304) | ZIP LZMA | 2097 | 4192207 | 130.40 |
-| 4 MiB periodisch + Abweichungen (4194304) | TAR.XZ · 0 | 2120 | 4192184 | 18.11 |
-| 4 MiB periodisch + Abweichungen (4194304) | TAR.XZ · 9e/4MiB | 2432 | 4191872 | 431.79 |
-| 4 MiB periodisch + Abweichungen (4194304) | SimpleOffice PhasePack | 2691 | 4191613 | 331.83 |
-| 4 MiB periodisch + Abweichungen (4194304) | ZIP Bzip2 · 9 | 26226 | 4168078 | 607.86 |
-| 4 MiB periodisch + Abweichungen (4194304) | TAR.GZ · 9 | 89345 | 4104959 | 61.03 |
-| 4 MiB periodisch + Abweichungen (4194304) | ZIP Deflate · 9 | 89347 | 4104957 | 58.87 |
-| 4 MiB periodisch + Abweichungen (4194304) | ZIP Deflate · 1 | 118837 | 4075467 | 4.28 |
-| 4 MiB periodisch + Abweichungen (4194304) | TAR.GZ · 1 | 118853 | 4075451 | 5.33 |
-| 4 MiB periodisch + Abweichungen (4194304) | ZIP Store | 4194426 | -122 | 1.85 |
-| 4 MiB periodisch + Abweichungen (4194304) | TAR | 4198400 | -4096 | 1.13 |
+| 1 MiB Pseudozufall: PhasePack-Modus | Originalbytes | – | kein Phasenmodell | – |
+| 4 MiB periodisch + Abweichungen (4194304) | ZIP LZMA | 2097 | 4192207 | 134.96 |
+| 4 MiB periodisch + Abweichungen (4194304) | TAR.XZ · 0 | 2120 | 4192184 | 18.54 |
+| 4 MiB periodisch + Abweichungen (4194304) | TAR.XZ · 9e/4MiB | 2432 | 4191872 | 420.00 |
+| 4 MiB periodisch + Abweichungen (4194304) | SimpleOffice PhasePack | 2691 | 4191613 | 331.69 |
+| 4 MiB periodisch + Abweichungen (4194304) | ZIP Bzip2 · 9 | 26226 | 4168078 | 614.20 |
+| 4 MiB periodisch + Abweichungen (4194304) | TAR.GZ · 9 | 89345 | 4104959 | 60.10 |
+| 4 MiB periodisch + Abweichungen (4194304) | ZIP Deflate · 9 | 89347 | 4104957 | 58.71 |
+| 4 MiB periodisch + Abweichungen (4194304) | ZIP Deflate · 1 | 118837 | 4075467 | 4.06 |
+| 4 MiB periodisch + Abweichungen (4194304) | TAR.GZ · 1 | 118853 | 4075451 | 5.26 |
+| 4 MiB periodisch + Abweichungen (4194304) | ZIP Store | 4194426 | -122 | 1.50 |
+| 4 MiB periodisch + Abweichungen (4194304) | TAR | 4198400 | -4096 | 1.18 |
 | 4 MiB periodisch + Abweichungen (4194304) | 7z LZMA2 · schnell | nicht gemessen | – | – |
 | 4 MiB periodisch + Abweichungen (4194304) | 7z LZMA2 · klein | nicht gemessen | – | – |
-| 4 MiB Pseudozufall (4194304) | SimpleOffice PhasePack | 4194332 | -28 | 261.74 |
-| 4 MiB Pseudozufall (4194304) | ZIP Store | 4194426 | -122 | 1.67 |
-| 4 MiB Pseudozufall (4194304) | TAR.XZ · 9e/4MiB | 4195288 | -984 | 1372.52 |
-| 4 MiB Pseudozufall (4194304) | TAR.XZ · 0 | 4195540 | -1236 | 535.03 |
-| 4 MiB Pseudozufall (4194304) | ZIP Deflate · 1 | 4195706 | -1402 | 84.94 |
-| 4 MiB Pseudozufall (4194304) | ZIP Deflate · 9 | 4195706 | -1402 | 95.07 |
-| 4 MiB Pseudozufall (4194304) | TAR.GZ · 9 | 4195758 | -1454 | 93.64 |
-| 4 MiB Pseudozufall (4194304) | TAR.GZ · 1 | 4195764 | -1460 | 90.29 |
-| 4 MiB Pseudozufall (4194304) | TAR | 4198400 | -4096 | 1.78 |
-| 4 MiB Pseudozufall (4194304) | ZIP Bzip2 · 9 | 4212716 | -18412 | 360.42 |
-| 4 MiB Pseudozufall (4194304) | ZIP LZMA | 4251496 | -57192 | 1286.81 |
+| 4 MiB periodisch + Abweichungen: PhasePack-Modus | Phase + Deflate | – | Phasenvorteil 87728 B | – |
+| 4 MiB Pseudozufall (4194304) | SimpleOffice PhasePack | 4194332 | -28 | 259.04 |
+| 4 MiB Pseudozufall (4194304) | ZIP Store | 4194426 | -122 | 1.61 |
+| 4 MiB Pseudozufall (4194304) | TAR.XZ · 9e/4MiB | 4195288 | -984 | 1524.99 |
+| 4 MiB Pseudozufall (4194304) | TAR.XZ · 0 | 4195540 | -1236 | 529.92 |
+| 4 MiB Pseudozufall (4194304) | ZIP Deflate · 1 | 4195706 | -1402 | 82.75 |
+| 4 MiB Pseudozufall (4194304) | ZIP Deflate · 9 | 4195706 | -1402 | 90.99 |
+| 4 MiB Pseudozufall (4194304) | TAR.GZ · 9 | 4195758 | -1454 | 91.84 |
+| 4 MiB Pseudozufall (4194304) | TAR.GZ · 1 | 4195764 | -1460 | 89.89 |
+| 4 MiB Pseudozufall (4194304) | TAR | 4198400 | -4096 | 1.66 |
+| 4 MiB Pseudozufall (4194304) | ZIP Bzip2 · 9 | 4212716 | -18412 | 360.93 |
+| 4 MiB Pseudozufall (4194304) | ZIP LZMA | 4251496 | -57192 | 1366.95 |
 | 4 MiB Pseudozufall (4194304) | 7z LZMA2 · schnell | nicht gemessen | – | – |
 | 4 MiB Pseudozufall (4194304) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 4 MiB Pseudozufall: PhasePack-Modus | Originalbytes | – | kein Phasenmodell | – |

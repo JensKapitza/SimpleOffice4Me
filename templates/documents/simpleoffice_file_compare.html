@@ -13,6 +13,8 @@
 {% if size is none %}<td colspan="3">{{ 'Not measured (encoder unavailable or failed)' if g.language == 'en' else 'Nicht gemessen (Encoder nicht verfügbar oder fehlgeschlagen)' }}</td>
 {% else %}<td>{{ size }}</td><td>{{ original_size - size }}</td><td>{{ '%.2f'|format(milliseconds) }}</td>{% endif %}</tr>
 {% endfor %}</tbody></table></div>
+<p>{{ 'PhasePack mode' if g.language == 'en' else 'Gewählter PhasePack-Modus' }}: <strong>{{ phase_profile.mode }}</strong> · {{ 'Phase advantage over Deflate alone (bytes, negative = larger)' if g.language == 'en' else 'Phasenvorteil gegenüber reinem Deflate (Byte, negativ = größer)' }}: {% if phase_profile.phase_gain is none %}{{ 'No phase model found' if g.language == 'en' else 'Kein Phasenmodell gefunden' }}{% else %}{{ phase_profile.phase_gain }}{% endif %}</p>
+<details class="mb-3"><summary>{{ 'Show all PhasePack modes' if g.language == 'en' else 'Alle PhasePack-Modi anzeigen' }}</summary><ul>{% for mode, size in phase_profile.sizes.items() %}<li>{{ mode }}: {{ size }} Byte</li>{% endfor %}</ul></details>
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id) }}">SimpleOffice PhasePack</a>
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_decoder') }}">{{ 'Download offline decoder' if g.language == 'en' else 'Offline-Entpacker herunterladen' }}</a>

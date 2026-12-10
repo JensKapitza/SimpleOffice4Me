@@ -48,9 +48,11 @@ def simpleoffice_file_download(document_id):
 @login_required
 def simpleoffice_file_compare(document_id):
     filename, content = _read_original(document_id)
+    phase_profile = {}
+    results = compare(content, filename, phase_profile=phase_profile)
     return _private(make_response(render_template(
         "documents/simpleoffice_file_compare.html", document_id=document_id,
-        filename=filename, original_size=len(content), results=compare(content, filename),
+        filename=filename, original_size=len(content), results=results, phase_profile=phase_profile,
     )))
 
 

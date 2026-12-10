@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -19,7 +20,17 @@ class SimpleOfficeFileCodecTests(unittest.TestCase):
     def test_comparison_regression_prints_actual_sizes_at_1_mib(self):
         motif = hashlib.shake_256(b"phase test").digest(509)
         source = (motif * (1048576 // len(motif) + 1))[:1048576]
-        rows = compare(source, "source.bin")
+        profile = {}
+        rows = compare(source, "source.bin", phase_profile=profile)
+        self.assertIn(profile["mode"], profile["sizes"])
+        self.assertEqual(len(pack(source, "source.bin")), profile["sizes"][profile["mode"]])
+        self.assertEqual(profile["sizes"]["Deflate ohne Phase"] -
+                         min(profile["sizes"]["Phase"], profile["sizes"]["Phase + Deflate"]),
+                         profile["phase_gain"])
+        if os.environ.get("SIMPLEOFFICE_REQUIRE_7Z") == "1":
+            size_by_label = {label: size for label, size, _ in rows}
+            for label in ("7z LZMA2 · schnell", "7z LZMA2 · klein"):
+                self.assertIsNotNone(size_by_label[label], "7-Zip pack and byte-identical extraction required")
         measured = [(name, size, ms) for name, size, ms in rows if size is not None]
         self.assertEqual(sorted(size for _, size, _ in measured), [size for _, size, _ in measured])
         by_name = {name: size for name, size, _ in measured}
@@ -125,3 +136,46 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         address = self.address("large.bin", b"x" * (LIMIT + 1))
         for endpoint in ("download", "compare"):
             self.assertEqual(413, self.client.get(address + "/" + endpoint).status_code)
+
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEPACK_BROWSER") == "1", "requires Chromium")
+    def test_downloaded_tool_reconstructs_original_offline(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        raw = (hashlib.shake_256(b"phase browser").digest(509) * 2061)[:1048576]
+        address = self.address("document.bin", raw)
+        bundle = self.client.get(address + "/download")
+        decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
+        self.assertEqual(200, bundle.status_code)
+        self.assertEqual(200, decoder.status_code)
+        with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
+            root = Path(work)
+            helper = root / "offline.html"
+            helper.write_bytes(decoder.data)
+            archive = root / "source.simpleoffice-phasepack"
+            archive.write_bytes(bundle.data)
+            damaged = bytearray(bundle.data)
+            damaged[12] ^= 1  # CRC, not a document write.
+            bad = root / "broken.simpleoffice-phasepack"
+            bad.write_bytes(damaged)
+            browser = pw.chromium.launch()
+            context = browser.new_context(accept_downloads=True, offline=True)
+            page = context.new_page()
+            web_requests = []
+            page.on("request", lambda r: web_requests.append(r.url) if r.url.startswith(("http://", "https://")) else None)
+            try:
+                page.goto(helper.as_uri())
+                page.locator("#sof-archive").set_input_files(str(bad))
+                expect(page.locator("#sof-status")).to_contain_text("beschädigtes Archiv")
+                expect(page.locator("#sof-result")).to_be_hidden()
+                page.locator("#sof-archive").set_input_files(str(archive))
+                expect(page.locator("#sof-status")).to_contain_text("erfolgreich geprüft")
+                with page.expect_download() as downloading:
+                    page.locator("#sof-result").click()
+                original = downloading.value
+                self.assertEqual("document.bin", original.suggested_filename)
+                self.assertEqual(hashlib.sha256(raw).digest(), hashlib.sha256(original.path().read_bytes()).digest())
+                self.assertEqual([], web_requests)
+                print("simpleoffice_phasepack_offline_sha256=pass", flush=True)
+            finally:
+                browser.close()
