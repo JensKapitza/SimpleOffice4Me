@@ -17,11 +17,12 @@ def planes(raw, channels: int, order: int, coupled: int) -> bytes:
     output = bytearray(len(raw))
     for channel in range(channels):
         track = words[channel::channels]
-        if coupled and channel == 1:
-            track = [(r - l + 32768) % 65536 - 32768 for l, r in zip(words[::2], track)]
+        stereo_difference = coupled and channel == 1
         base = 2 * frames * channel
         prior = older = 0
         for i, current in enumerate(track):
+            if stereo_difference:
+                current = (current - words[i * channels] + 32768) % 65536 - 32768
             pred = 2 * prior - older if order == 2 and i >= 2 else prior
             diff = (current - pred + 32768) % 65536 - 32768
             value = (diff << 1) ^ (diff >> 15)
