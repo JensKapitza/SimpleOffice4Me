@@ -362,11 +362,14 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
         from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
+        from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
         from tests.test_simpleoffice_file_structures import _audio
         from tools.benchmark_simpleoffice_datalogger_archives import SAMPLES, datalogger_fixture
 
         wav, _ = _audio()
         pdf = (Path(__file__).resolve().parents[1] / "libs/jbig2enc/fcd14492.pdf").read_bytes()
+        with tempfile.TemporaryDirectory() as work:
+            sqlite_bytes = sqlite_fixture(Path(work) / "snapshot.db")
         cases = (
             ("adaptive.bin", adaptive, (4, 5), "simpleoffice_phasepack_offline_sha256=pass"),
             ("generator.bin", layered, (6, 7), "simpleoffice_phasepack_generator_offline_sha256=pass"),
@@ -374,6 +377,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             ("structure.wav", wav, (10,), "simpleoffice_phasepack_structures_offline_sha256=pass"),
             ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10,), "simpleoffice_phasepack_csv_offline_sha256=pass"),
             ("pcm-predictor.wav", pcm_fixture(), (10,), "simpleoffice_phasepack_pcm_offline_sha256=pass"),
+            ("snapshot.db", sqlite_bytes, (10,), "simpleoffice_phasepack_sqlite_offline_sha256=pass"),
         )
         for name, data, modes, marker in cases:
             with self.subTest(mode=name):
@@ -384,14 +388,15 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         bundle = self.client.get(address + "/download")
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
-        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv", "pcm-predictor.wav"):
+        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv", "pcm-predictor.wav", "snapshot.db"):
             compare_page = self.client.get(address + "/compare")
             self.assertEqual(200, compare_page.status_code)
             labels = {"generator.bin": r"Generator(vorteil| advantage)",
                       "pdf-layout.pdf": r"Vorteil der PDF-Vorstufe|PDF transform advantage",
                       "structure.wav": r"Erkannte Struktur|Detected structure",
                       "datalogger.csv": r"CSV · Feld-Spuren \+ Deflate",
-                      "pcm-predictor.wav": r"WAV · PCM-Vorhersage"}
+                      "pcm-predictor.wav": r"WAV · PCM-Vorhersage",
+                      "snapshot.db": r"SQLite · Seitengruppen"}
             self.assertRegex(compare_page.get_data(as_text=True), labels[name])
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
