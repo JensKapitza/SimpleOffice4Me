@@ -4,12 +4,13 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import tracemalloc
 import unittest
 import zlib
 from pathlib import Path
 
 from app.simpleoffice_file import _pack_with_profile
-from app.simpleoffice_file_pcm import variants
+from app.simpleoffice_file_pcm import planes, variants
 from app.simpleoffice_file_structures import _chunks
 
 
@@ -32,6 +33,19 @@ def fixture(stereo=True, kind=1):
 
 
 class PCMPredictorTests(unittest.TestCase):
+    def test_stereo_difference_keeps_compact_working_memory(self):
+        frames = 65536
+        raw = struct.pack("<hh", -32768, 12345) * frames
+        tracemalloc.start()
+        try:
+            encoded = planes(raw, 2, 2, 1)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        zeros = bytes(frames - 1)
+        self.assertEqual(encoded, b"\xff" + zeros + b"\xff" + zeros + b"\x8d" + zeros + b"\x9f" + zeros)
+        self.assertLess(peak, 5 * len(raw))
+
     def test_declines_non_pcm(self):
         raw = fixture(kind=3)
         self.assertEqual(list(variants(raw, _chunks(raw, "little"))), [])

@@ -215,6 +215,15 @@ Das bestehende `COLS`-Layout speichert rohe Felder. PhasePack nutzt es auch für
 
 Reproduzieren: `python -m tools.benchmark_simpleoffice_datalogger_archives` verwendet `csv_content()` mit 10.000 synthetischen Messungen pro Variante. Keine echten Nutzerdaten. Der CI-Lauf verlangt echte 7-Zip-Schnell-/Kleinprofile inklusive bytegleicher Extraktion; lokale Messungen ohne 7-Zip sind als solche markiert.
 
+Lokaler Median aus drei Durchläufen je Profil, Python 3.12.16 auf Linux/x86-64:
+
+| Datenlogger-CSV | Original | PhasePack Spalten / Zeit | Starkes PhasePack-Deflate ohne Struktur | ZIP-LZMA / Zeit |
+| --- | ---: | ---: | ---: | ---: |
+| Einfach | 1.123.406 B | 60.065 B / 3.017,11 ms | 62.525 B | 45.551 B / 127,46 ms |
+| Komma und doppelte Anführungszeichen | 1.193.406 B | 60.436 B / 3.201,41 ms | 62.423 B | 46.184 B / 104,46 ms |
+| Zusätzlich eingebettetes CRLF | 1.263.406 B | 60.900 B / 3.365,89 ms | 63.930 B | 46.715 B / 100,49 ms |
+
+Für diese Eingaben gewinnt das Spaltenmodell innerhalb von PhasePack, aber nicht gegen ZIP-LZMA. Die Packzeiten zählen die automatische Suche; 7-Zip war lokal nicht installiert. Der Python-Encoder und unveränderte Offline-JavaScript-Entpacker haben alle drei Archive bytegleich geprüft.
 
 ### WAV: reversible sample prediction / PCM1
 
