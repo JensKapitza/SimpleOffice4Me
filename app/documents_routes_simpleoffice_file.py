@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import BoundedSemaphore
 
-from flask import abort, g, make_response, render_template, send_file
+from flask import abort, g, make_response, render_template, request, send_file
 
 from .auth import login_required
 from .documents_core import _storage, bp
@@ -57,8 +57,17 @@ def _private(response):
 @login_required
 def simpleoffice_file_download(document_id):
     with _phasepack_input(document_id) as (filename, content):
-        return _private(send_file(io.BytesIO(pack(content, filename)), mimetype=MIME,
-                                  as_attachment=True, download_name=filename + EXTENSION))
+        archive = pack(content, filename, use_passes=request.args.get("passes") == "1",
+                       use_zstd=request.args.get("codec") == "zstd")
+        return _private(send_file(io.BytesIO(archive), mimetype=MIME, as_attachment=True,
+                                  download_name=filename + EXTENSION))
+
+
+def _measured_rivals(results):
+    uncompressed = {"SimpleOffice PhasePack", "TAR", "ZIP Store"}
+    return sorted(((label, size, ms) for label, size, ms in results
+                   if label not in uncompressed and size is not None and ms is not None),
+                  key=lambda row: (row[1], row[0]))
 
 
 @bp.get("/<document_id>/simpleoffice-file/compare")
@@ -66,10 +75,16 @@ def simpleoffice_file_download(document_id):
 def simpleoffice_file_compare(document_id):
     with _phasepack_input(document_id) as (filename, content):
         phase_profile = {}
-        results = compare(content, filename, phase_profile=phase_profile)
+        use_passes = request.args.get("passes") == "1"
+        use_zstd = request.args.get("codec") == "zstd"
+        results = compare(content, filename, phase_profile=phase_profile, use_passes=use_passes, use_zstd=use_zstd)
+        rivals = _measured_rivals(results)
+        final_result = next(row for row in results if row[0] == "SimpleOffice PhasePack")
         return _private(make_response(render_template(
             "documents/simpleoffice_file_compare.html", document_id=document_id,
             filename=filename, original_size=len(content), results=results, phase_profile=phase_profile,
+            use_passes=use_passes, use_zstd=use_zstd, final_result=final_result, best_rival=rivals[0] if rivals else None,
+            worst_rival=rivals[-1] if rivals else None,
         )))
 
 
@@ -78,9 +93,12 @@ def simpleoffice_file_compare(document_id):
 def simpleoffice_file_decoder():
     # A standalone, inert tool served as an attachment. The bytes embedded
     # here are app code only; no document, user, session or server metadata.
-    script = (Path(__file__).resolve().parents[1] / "static" / "js" / "simpleoffice_file_decoder.js").read_text(
-        encoding="utf-8",
-    )
+    js = Path(__file__).resolve().parents[1] / "static" / "js"
+    vendor = js / "vendor"
+    license_text = (vendor / "fzstd-0.1.1.LICENSE").read_text(encoding="utf-8")
+    script = ("/*\n" + license_text + "\n*/\n"
+              + (vendor / "fzstd-0.1.1.js").read_text(encoding="utf-8") + ";\n"
+              + (js / "simpleoffice_file_decoder.js").read_text(encoding="utf-8"))
     if "</script" in script.lower():
         abort(500)
     script_hash = hashlib.sha256(script.encode("utf-8"))

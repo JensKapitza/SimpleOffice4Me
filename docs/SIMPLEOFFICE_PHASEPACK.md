@@ -276,6 +276,7 @@ EN: TIFF 6.0 single-image, uncompressed contiguous 8-bit strips are optional can
 Für geeignete Dateien probiert der Encoder ein grobes Modell: von jedem Byte bleiben im Modell nur die oberen Bits. Die übrigen 1, 2, 3 oder 4 Bits werden als kompakter, unabhängiger Korrekturstrom gespeichert. Kleine Stichproben am Anfang, in der Mitte und am Ende wählen, ob eine Kandidatin vollständig berechnet wird. Das ist eine begrenzte Suche, keine Garantie auf ein globales Optimum. Gewählt wird das kleinste vollständige Archiv aus den tatsächlich getesteten Kandidaten, inklusive Header und Korrekturen. Zufallsdaten und kleine Dateien können beim bisherigen Verfahren bleiben.
 
 Der vorhandene Strukturmodus 10 erhält das Layout `QNT1`: Kennung, Breite (ein Byte), ein Modellbyte pro Originalbyte, danach die gepackten Korrekturbits (niedrigste Bits zuerst, letzte ungenutzte Bits null). Ein passender Offline-Entpacker rekonstruiert jedes Originalbyte und prüft wie bisher Länge und CRC. Fehlt der Rest oder ist er beschädigt, wird keine Datei ausgegeben. Kein Ersatz für Übertragungs-Fehlerkorrektur: Die nötigen Korrekturinformationen müssen im Archiv vorhanden sein.
+
 ### Packzeit: exakt gleiche Kandidaten mit weniger Python-Arbeit
 
 Der Encoder zählt ungleiche Bytepositionen exakt in einer Ganzzahloperation. Jede Korrektur kostet mindestens zwei Bytes; Kandidaten, die damit schon nicht mehr gewinnen können, werden gar nicht erst als Bytefolge aufgebaut. Es gibt keine Stichprobenabkürzung, keine abweichende Gewinnersuche und kein neues Archivformat. Die CI vergleicht Archive und Kandidatengrößen gegen die bisherige skalare Verarbeitung, inklusive Grenzen der variablen Ganzzahlkodierung.
@@ -292,6 +293,14 @@ Lokaler Vergleich: Median aus drei Packläufen je Encoder, gleiche Eingaben, Pyt
 | SQLite-Messdaten | 334.810 | 4,316 | 2,080 |
 
 EN: exact mismatch counting and provable lower bounds skip building losing payloads; the wire format, selected archive and all scored sizes stay unchanged.
+
+### Bis zu vier Kompressionsdurchläufe
+
+Der Dokumentvergleich zeigt die gewählte Dateiphase, den Packer der ersten Stufe und die weiteren Schritte getrennt. Die Übersicht enthält Original- und Endgröße samt Packzeit sowie kleinsten und größten gemessenen komprimierenden Konkurrenten. Unkomprimiertes TAR und ZIP Store bleiben Referenzwerte; Runde 0 heißt gespeicherte Originalbytes.
+
+Unter **Kompression vergleichen → Bis zu vier Kompressionsdurchläufe testen** untersucht PhasePack das beste normale komprimierte Ergebnis weiter. Pro Runde konkurrieren Deflate, reversible Byte-Differenzen und bei geeigneter Stichprobe grobe Bytes mit separat erhaltenen Rundungsresten. Die ungerundete Kette bleibt immer im Vergleich. Gewinnen bei CSV die Feldspuren, prüft PhasePack zusätzlich einen Deflate-Filter für den ersten Durchlauf. Die Übersicht zeigt vollständige Archivgrößen für Runde 2, 3 und 4. Falls nichts kleiner wird, bleibt das normale Ergebnis erhalten. Die gewöhnliche Downloadoption bleibt unverändert. Das ist eine begrenzte Suche, keine Garantie auf ein globales Optimum.
+
+Modus 12: vorhandener innerer Kompressionsmodus (u8), Anzahl zusätzlicher Durchläufe (u8, 1 bis 3), pro Runde Transformation (u8) und ursprüngliche Rundengröße (u32, Big Endian), danach der letzte komprimierte Datenstrom. Transformation 0 speichert die Bytes direkt, 1 speichert Byte-Differenzen, 2 und 3 trennen jeweils 2 oder 4 niedrige Bits. Die groben Bytes stehen vorne, die niedrigen Bits folgen dicht gepackt vom jeweils niedrigsten Bit aus; nicht belegte Restbits sind null. Der aktuelle Offline-Entpacker dreht die Schritte in umgekehrter Reihenfolge um. Jeder Schritt hat ein festes Größenlimit, verschachtelter Modus 12 ist ausgeschlossen; abschließend werden Originalgröße und CRC geprüft. Erst danach kann gespeichert werden.
 
 ### Binäre STL: Eckpunkttabelle und Byte-Spuren
 
@@ -314,3 +323,9 @@ Bei erkannten CSV/TSV ab 64 KiB prüft der Encoder zusätzlich, ob auf die exakt
 Modus 11: 4 B unkomprimierte COLS-Zwischenlänge (u32 BE), 1 B Blockmodus (1 oder 4), dann zlib über dem exakten Phasenstrom. Das Zwischenlayout ist auf zweimal Originalgröße plus 24 Bytes begrenzt; der Decoder akzeptiert dafür ausschließlich COLS und prüft am Ende Originalgröße und CRC. Für ein Archiv im neuen Modus muss der Offline-Helfer dieser Version mitgegeben werden. Der neue Helfer liest auch alle bisherigen Modi. Der Dateiname und die PhasePack-Endung ändern sich nicht.
 
 Reproduzieren: `SIMPLEOFFICE_REQUIRE_7Z=1 python -m unittest -v tests.test_simpleoffice_file_hybrid`. Die neue Option wird nur verwendet, wenn das komplette Archiv kleiner ausfällt; ein echter 7-Zip- und ein weiterer ZIP/TAR-Vergleich bleiben im Prüfprotokoll sichtbar.
+
+### Optionaler Zstd-Packer für vorhandene Dateiphasen
+
+Im Dokumentvergleich kann Zstd ausdrücklich als Alternative getestet werden. Ausgewählt werden höchstens zwei bestehende Strukturphasen nach Deflate-Größe; nur ein insgesamt kleineres Archiv gewinnt. Standarddownload, Vergleich ohne Zstd und bestehende Archivmodi bleiben unverändert. Fehlt auf dem Server das `zstd`-Programm, wird es nicht nachinstalliert und der reguläre Packer bleibt nutzbar. Es startet höchstens ein Vergleich gleichzeitig; Eingabemenge, Encoderläufe und Zeit sind begrenzt.
+
+SPP1-Modus 13 enthält eine einzige Zstd-Frame ohne Wörterbuch, mit bekannter und begrenzter Ausgabegröße. Nach dem Entpacken folgt dieselbe exakte Strukturrekonstruktion wie bei Modus 10; Originalgröße und CRC bleiben verbindlich. Der aktuelle Offline-Entpacker enthält **fzstd 0.1.1** unter MIT-Lizenz ([Upstream](https://github.com/101arrowz/fzstd/tree/0.1.1), [gepackte Quelle](https://registry.npmjs.org/fzstd/-/fzstd-0.1.1.tgz), SHA-256 `5ed2ee2d3439067be211d0093292c708a831045372342c897437e5a4997c45c5`). Die Bibliothek wird beim Öffnen nicht nachgeladen. Bzip2, reservierte Modi und experimentelle gemeinsame Wörterbücher sind davon getrennt.
