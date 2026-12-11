@@ -4,16 +4,21 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import struct
 import subprocess
+import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
 from app import app
 from app.db import ensure_auth_database
 from app.document_store import DocumentStore
-from app.simpleoffice_file import LIMIT, compare, pack, safe_filename
+from app.simpleoffice_file import LIMIT, _pack_with_profile, compare, pack, safe_filename
+from app.simpleoffice_file_generators import GeneratorHint, predict
+from tools.benchmark_simpleoffice_file import continuous_fixture
 
 
 class SimpleOfficeFileCodecTests(unittest.TestCase):
@@ -79,6 +84,179 @@ require(process.argv[1]);
                         ["node", "-e", js, str(decoder), str(archive), str(original)],
                         timeout=20, check=True,
                     )
+
+    def test_generator_known_vectors_and_falls_back_to_original(self):
+        self.assertEqual(predict(1, 1, 12).hex(), "010000002120040001060804")
+        self.assertEqual(predict(2, 0, 12).hex(), "000000005ff36e3c32295047")
+        unknown = hashlib.shake_256(b"unrecognized generator").digest(65536)
+        archive, profile = _pack_with_profile(unknown, "unknown.bin")
+        self.assertEqual((archive[4], profile["generator_blocks"], profile["generator_gain"]), (0, 0, None))
+        self.assertEqual(archive, _pack_with_profile(unknown, "unknown.bin", use_generators=False)[0])
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for JavaScript decoder regression")
+    def test_generator_and_wave_round_trip_in_offline_js(self):
+        decoder = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
+        js = r"""
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+require(process.argv[1]);
+(async () => {
+  const packed = new Uint8Array(fs.readFileSync(process.argv[2]));
+  const {data} = await SimpleOfficeFile.unpack(packed);
+  assert.deepEqual(Buffer.from(data), fs.readFileSync(process.argv[3]));
+  for (const bad of [process.argv[4], process.argv[5], process.argv[6], process.argv[7]]) {
+    await assert.rejects(() => SimpleOfficeFile.unpack(new Uint8Array(fs.readFileSync(bad))));
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        basis = bytearray(predict(1, 0x9FE5A025, 65539))
+        layered = bytearray((v + (30 if i % 47 == 0 else 0)) & 255 for i, v in enumerate(basis))
+        for index in (0, 2, 11419, 65538):
+            layered[index] ^= 7
+        alternating = b"".join(predict(2, 1000 + i * 70123, 4096) for i in range(16))
+        with tempfile.TemporaryDirectory() as work:
+            for data, frame in ((predict(2, 0, 4097), 3), (bytes(basis), 3),
+                                (bytes(layered), 4), (alternating, 2)):
+                with self.subTest(length=len(data), frame=frame):
+                    original, archive = Path(work) / "in.bin", Path(work) / "out.spp"
+                    original.write_bytes(data)
+                    packed, stats = _pack_with_profile(data, "x.bin")
+                    self.assertIn(packed[4], (6, 7))
+                    self.assertLess(len(packed), len(data) // 20)
+                    self.assertGreater(stats["generator_gain"], 0)
+                    self.assertGreater(stats["generator_blocks"], 0)
+                    archive.write_bytes(packed)
+                    head, body = bytearray(packed[:21]), packed[21:]
+                    if packed[4] == 7:
+                        body = zlib.decompress(body)
+                    self.assertEqual(body[0], frame)
+                    generator_pos = 10 if frame == 2 else 5
+                    invalid = []
+                    for bad_type in ("family", "length", "short_seed", "legacy_mode"):
+                        bad_head, bad_body = head.copy(), bytearray(body)
+                        bad_head[4] = 6
+                        if bad_type == "family":
+                            bad_body[generator_pos] = 255
+                        elif bad_type == "length":
+                            bad_body[1:5] = struct.pack(">I", len(bad_body))
+                        elif bad_type == "short_seed":
+                            del bad_body[generator_pos + 3:]
+                        else:
+                            bad_head[4] = 4
+                        bad = Path(work) / bad_type
+                        bad.write_bytes(bad_head + bad_body)
+                        invalid.append(str(bad))
+                    subprocess.run(["node", "-e", js, str(decoder), str(archive), str(original), *invalid],
+                                   timeout=20, check=True)
+
+    def test_producer_hints_are_allowlisted_and_do_not_overwrite(self):
+        for family, state in ((3, 7), (1, 0), (1, -1), (2, 1 << 32), (True, 7), (2, False)):
+            with self.subTest(family=family, state=state), self.assertRaises(ValueError):
+                GeneratorHint(family, state)
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "sample"
+            archive = Path(work) / "existing.simpleoffice-phasepack"
+            source.write_bytes(b"input")
+            archive.write_bytes(b"do not replace")
+            cli = [sys.executable, "-m", "tools.pack_phasepack", str(source), str(archive)]
+            result = subprocess.run(cli, capture_output=True, timeout=10)
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual(b"do not replace", archive.read_bytes())
+            result = subprocess.run(cli[:3] + [str(source), str(Path(work) / "uncreated"), "--generator",
+                                              "xorshift32"], capture_output=True, timeout=10)
+            self.assertNotEqual(0, result.returncode)
+            self.assertFalse((Path(work) / "uncreated").exists())
+
+
+    def test_cli_write_failures_remove_only_new_archive(self):
+        from contextlib import contextmanager
+        from tools.pack_phasepack import _write_new_archive
+
+        with tempfile.TemporaryDirectory() as work:
+            real_open = Path.open
+            for failure in ("write", "short", "close"):
+                with self.subTest(failure=failure):
+                    archive = Path(work) / (failure + ".simpleoffice-phasepack")
+
+                    def faulty_open(path, *args, **kwargs):
+                        target = real_open(path, *args, **kwargs)
+
+                        @contextmanager
+                        def opened():
+                            with target:
+                                write = target.write
+
+                                def faulty_write(data):
+                                    count = write(data[:2])
+                                    if failure == "write":
+                                        raise OSError("simulated write failure")
+                                    return count
+
+                                if failure == "close":
+                                    yield target
+                                else:
+                                    with patch.object(target, "write", faulty_write):
+                                        yield target
+                            if failure == "close":
+                                raise OSError("simulated close failure")
+
+                        class Output:
+                            def __enter__(self):
+                                self.context = opened()
+                                self.context.__enter__()
+                                return target
+
+                            def __exit__(self, *exc):
+                                return self.context.__exit__(*exc)
+
+                            def write(self, data):
+                                return target.write(data)
+
+                        return Output()
+
+                    with patch.object(Path, "open", faulty_open), self.assertRaises(OSError):
+                        _write_new_archive(archive, b"complete archive")
+                    self.assertFalse(archive.exists())
+
+            archive = Path(work) / "existing.simpleoffice-phasepack"
+            archive.write_bytes(b"preserve")
+            with self.assertRaises(FileExistsError):
+                _write_new_archive(archive, b"replacement")
+            self.assertEqual(b"preserve", archive.read_bytes())
+            created = Path(work) / "success.simpleoffice-phasepack"
+            _write_new_archive(created, b"complete archive")
+            self.assertEqual(b"complete archive", created.read_bytes())
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for JavaScript decoder regression")
+    def test_cli_seed_recreates_continuous_wave_offline_and_wrong_seed_falls_back(self):
+        source, hint = continuous_fixture()
+        baseline = pack(source, "source.bin")
+        self.assertEqual(0, baseline[4])
+        self.assertEqual(baseline, pack(source, "source.bin", generator_hint=GeneratorHint(1, 17)))
+        decoder = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
+        js = r"""
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+require(process.argv[1]);
+(async () => {
+  const packed = new Uint8Array(fs.readFileSync(process.argv[2]));
+  const {name, data} = await SimpleOfficeFile.unpack(packed);
+  assert.equal(name, 'source.bin');
+  assert.deepEqual(Buffer.from(data), fs.readFileSync(process.argv[3]));
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        with tempfile.TemporaryDirectory() as work:
+            original, archive = Path(work) / "source.bin", Path(work) / "output.simpleoffice-phasepack"
+            original.write_bytes(source)
+            subprocess.run([sys.executable, "-m", "tools.pack_phasepack", str(original), str(archive),
+                            "--generator", "xorshift32", "--first-word", hex(hint.state)],
+                           check=True, timeout=20)
+            packed = archive.read_bytes()
+            self.assertIn(packed[4], (6, 7))
+            self.assertLess(len(packed), 400)
+            self.assertEqual(packed, pack(source, "source.bin", generator_hint=hint))
+            subprocess.run(["node", "-e", js, str(decoder), str(archive), str(original)],
+                           check=True, timeout=20)
 
     def test_config_name_is_preserved_and_paths_are_not(self):
         self.assertEqual('.env', safe_filename('.env'))
@@ -177,18 +355,30 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
     def test_downloaded_tool_reconstructs_original_offline(self):
         from playwright.sync_api import expect, sync_playwright
 
-        raw = b"".join((hashlib.shake_256(f"phase-{index}".encode()).digest(137) * 30)[:4096]
-                       for index in range(256))
-        address = self.address("document.bin", raw)
-        bundle = self.client.get(address + "/download")
+        adaptive = b"".join((hashlib.shake_256(f"phase-{index}".encode()).digest(137) * 30)[:4096]
+                            for index in range(256))
+        rng = predict(1, 0x9FE5A025, 65536)
+        layered = bytes((value + (30 if i % 47 == 0 else 0)) & 255 for i, value in enumerate(rng))
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
-        self.assertEqual(200, bundle.status_code)
-        self.assertIn(bundle.data[4], (4, 5))
         self.assertEqual(200, decoder.status_code)
+        for name, data, modes in (("adaptive", adaptive, (4, 5)), ("generator", layered, (6, 7))):
+            with self.subTest(mode=name):
+                self._verify_offline_download(name, data, modes, decoder.data, expect, sync_playwright)
+
+    def _verify_offline_download(self, name, raw, modes, decoder, expect, sync_playwright):
+        filename = f"{name}.bin"
+        address = self.address(filename, raw)
+        bundle = self.client.get(address + "/download")
+        self.assertEqual(200, bundle.status_code)
+        self.assertIn(bundle.data[4], modes)
+        if name == "generator":
+            compare_page = self.client.get(address + "/compare")
+            self.assertEqual(200, compare_page.status_code)
+            self.assertRegex(compare_page.get_data(as_text=True), r"Generator(vorteil| advantage)")
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
             helper = root / "offline.html"
-            helper.write_bytes(decoder.data)
+            helper.write_bytes(decoder)
             archive = root / "source.simpleoffice-phasepack"
             archive.write_bytes(bundle.data)
             damaged = bytearray(bundle.data)
@@ -210,9 +400,10 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 with page.expect_download() as downloading:
                     page.locator("#sof-result").click()
                 original = downloading.value
-                self.assertEqual("document.bin", original.suggested_filename)
+                self.assertEqual(filename, original.suggested_filename)
                 self.assertEqual(hashlib.sha256(raw).digest(), hashlib.sha256(original.path().read_bytes()).digest())
                 self.assertEqual([], web_requests)
-                print("simpleoffice_phasepack_offline_sha256=pass", flush=True)
+                print("simpleoffice_phasepack_offline_sha256=pass" if name == "adaptive"
+                      else "simpleoffice_phasepack_generator_offline_sha256=pass", flush=True)
             finally:
                 browser.close()
