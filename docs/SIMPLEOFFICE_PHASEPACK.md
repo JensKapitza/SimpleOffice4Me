@@ -304,6 +304,14 @@ Das erste `vertex`-Element in binärem PLY 1.0 kann als Raster gleich langer Pun
 
 `SIMPLEOFFICE_REQUIRE_7Z=1 python -m unittest -v tests.test_simpleoffice_file_ply` prüft beide Byte-Reihenfolgen und misst einen 1-MiB-Datensatz mit tatsächlicher 7-Zip-Rückprüfung. Für eigene Dateien zeigt `python -m tools.benchmark_simpleoffice_file_structures DATEI.ply` beide ausprobierten Modelle.
 
+### Feld-Spuren plus adaptive Blockphasen bei CSV/TSV
+
+Bei erkannten CSV/TSV ab 64 KiB prüft der Encoder zusätzlich, ob auf die exakten Feld-Spuren (`COLS`) eine 64-KiB-Phase oder eine adaptive Phase aus 4-/64-KiB-Blöcken passt. Kosten der zweiten Stufe zählen zur fertigen Archivgröße. Kleine Dateien, nicht passende Tabellen und größere Kandidaten bleiben bei der bisher kleinsten Variante. Ein Generator wird für die Spaltenstufe nicht aus Originaldaten übernommen. Der Decoder setzt zuerst das Zwischenlayout und daraus die Originalfelder samt Quotierung, eingebettetem Zeilenumbruch und Dateiname wieder zusammen.
+
+Modus 11: 4 B unkomprimierte COLS-Zwischenlänge (u32 BE), 1 B Blockmodus (1 oder 4), dann zlib über dem exakten Phasenstrom. Das Zwischenlayout ist auf zweimal Originalgröße plus 24 Bytes begrenzt; der Decoder akzeptiert dafür ausschließlich COLS und prüft am Ende Originalgröße und CRC. Für ein Archiv im neuen Modus muss der Offline-Helfer dieser Version mitgegeben werden. Der neue Helfer liest auch alle bisherigen Modi. Der Dateiname und die PhasePack-Endung ändern sich nicht.
+
+Reproduzieren: `SIMPLEOFFICE_REQUIRE_7Z=1 python -m unittest -v tests.test_simpleoffice_file_hybrid`. Die neue Option wird nur verwendet, wenn das komplette Archiv kleiner ausfällt; ein echter 7-Zip- und ein weiterer ZIP/TAR-Vergleich bleiben im Prüfprotokoll sichtbar.
+
 ### Optionaler Zstd-Packer für vorhandene Dateiphasen
 
 Im Dokumentvergleich kann Zstd ausdrücklich als Alternative getestet werden. Ausgewählt werden höchstens zwei bestehende Strukturphasen nach Deflate-Größe; nur ein insgesamt kleineres Archiv gewinnt. Standarddownload, Vergleich ohne Zstd und bestehende Archivmodi bleiben unverändert. Fehlt auf dem Server das `zstd`-Programm, wird es nicht nachinstalliert und der reguläre Packer bleibt nutzbar. Es startet höchstens ein Vergleich gleichzeitig; Eingabemenge, Encoderläufe und Zeit sind begrenzt.

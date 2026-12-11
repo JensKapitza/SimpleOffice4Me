@@ -432,6 +432,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         layered = bytes((value + (30 if i % 47 == 0 else 0)) & 255 for i, value in enumerate(rng))
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
+        from tests.test_simpleoffice_file_hybrid import fixture as hybrid_fixture
         from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
         from tests.test_simpleoffice_file_ply import fixture as ply_fixture
         from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
@@ -449,12 +450,13 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             ("generator.bin", layered, (6, 7), "simpleoffice_phasepack_generator_offline_sha256=pass"),
             ("pdf-layout.pdf", pdf, (8, 9), "simpleoffice_phasepack_pdf_layout_offline_sha256=pass"),
             ("structure.wav", wav, (10,), "simpleoffice_phasepack_structures_offline_sha256=pass"),
-            ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10,), "simpleoffice_phasepack_csv_offline_sha256=pass"),
+            ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10, 11), "simpleoffice_phasepack_csv_offline_sha256=pass"),
             ("pcm-predictor.wav", pcm_fixture(), (10,), "simpleoffice_phasepack_pcm_offline_sha256=pass"),
             ("snapshot.db", sqlite_bytes, (10,), "simpleoffice_phasepack_sqlite_offline_sha256=pass"),
             ("tiff-rgb.tif", tiff_fixture(), (10,), "simpleoffice_phasepack_tiff_offline_sha256=pass"),
             ("mesh.stl", stl_fixture(), (10,), "simpleoffice_phasepack_stl_offline_sha256=pass"),
             ("mesh.ply", ply_fixture(), (10,), "simpleoffice_phasepack_ply_offline_sha256=pass"),
+            ("hybrid.csv", hybrid_fixture(), (11,), "simpleoffice_phasepack_hybrid_offline_sha256=pass"),
         )
         for name, data, modes, marker in cases:
             with self.subTest(mode=name):
@@ -498,7 +500,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
         if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv", "pcm-predictor.wav", "snapshot.db",
-                    "tiff-rgb.tif", "mesh.stl", "mesh.ply"):
+                    "tiff-rgb.tif", "mesh.stl", "mesh.ply", "hybrid.csv"):
             compare_page = self.client.get(address + "/compare")
             self.assertEqual(200, compare_page.status_code)
             labels = {"generator.bin": r"Generator(vorteil| advantage)",
@@ -509,7 +511,8 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                       "snapshot.db": r"SQLite · Seitengruppen",
                       "tiff-rgb.tif": r"TIFF · ",
                       "mesh.stl": r"STL · Eckpunkttabelle",
-                      "mesh.ply": r"PLY · "}
+                      "mesh.ply": r"PLY · ",
+                      "hybrid.csv": r"CSV · Feld-Spuren \+ Phase adaptiv 4/64 KiB \+ Deflate"}
             self.assertRegex(compare_page.get_data(as_text=True), labels[name])
         self._verify_offline_archive(name, raw, bundle.data, marker, decoder, expect, sync_playwright)
 
