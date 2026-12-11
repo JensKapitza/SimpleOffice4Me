@@ -311,14 +311,88 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             self.assertIn(b"sha256-", decoder.data)
             self.assertNotIn(source, decoder.data)
             script = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
-            embedded = script.read_text(encoding="utf-8").encode("utf-8")
-            self.assertIn(b"<script>" + embedded + b"</script>", decoder.data)
+            self.assertEqual(1, decoder.data.count(b"<script>"))
+            self.assertEqual(1, decoder.data.count(b"</script>"))
+            embedded = decoder.data.split(b"<script>", 1)[1].split(b"</script>", 1)[0]
+            self.assertTrue(embedded.endswith(script.read_text(encoding="utf-8").encode("utf-8")))
+            self.assertIn((script.parent / "vendor/fzstd-0.1.1.js").read_bytes(), embedded)
             script_hash = hashlib.sha256(embedded)
             self.assertIn(b"sha256-" + base64.b64encode(script_hash.digest()), decoder.data)
             revision = script_hash.hexdigest()[:12]
             self.assertIn(f"simpleoffice-phasepack-offline-{revision}.html", decoder.headers["Content-Disposition"])
             self.assertIn(f'id="sof-revision">{revision}</code>'.encode(), decoder.data)
             self.assertEqual("private, no-store", decoder.headers["Cache-Control"])
+
+    def test_multi_pass_is_explicit_and_remains_within_document_permissions(self):
+        from tests.test_simpleoffice_file_passes import fixture
+
+        address = self.address("logger.csv", fixture())
+        standard = self.client.get(address + "/download")
+        combined = self.client.get(address + "/download?passes=1")
+        self.assertEqual(standard.status_code, 200)
+        self.assertEqual(combined.status_code, 200)
+        self.assertNotEqual(standard.data[4], 12)
+        self.assertEqual(combined.data[4], 12)
+        self.assertLess(len(combined.data), len(standard.data))
+        self.assertEqual("private, no-store", combined.headers["Cache-Control"])
+        compared = self.client.get(address + "/compare?passes=1").get_data(as_text=True)
+        self.assertIn('id="phasepack-passes-active"', compared)
+        self.assertIn("Mehrfachkompression · 4 Durchläufe", compared)
+        self.assertIn('id="phasepack-winner-phase">CSV · Feld-Spuren</dd>', compared)
+        self.assertIn('id="phasepack-winner-round">2</dd>', compared)
+        self.assertIn("Deflate (Z_FILTERED)", compared)
+        self.assertIn(f'id="phasepack-winner-final">{len(combined.data)} Byte', compared)
+        with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
+            self.assertEqual(404, self.client.get(address + "/download?passes=1").status_code)
+            self.assertEqual(404, self.client.get(address + "/compare?passes=1").status_code)
+
+    def test_zstd_option_uses_existing_permissions_and_embeds_current_offline_helper(self):
+        from app.simpleoffice_file_zstd import encoder
+        from tests.test_simpleoffice_file_passes import fixture
+
+        if not encoder():
+            if os.environ.get("SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD") == "1":
+                self.fail("zstd missing on required route coverage")
+            self.skipTest("requires native zstd")
+        name, raw = "logger-zstd.csv", fixture()
+        address = self.address(name, raw)
+        ordinary = self.client.get(address + "/download?passes=1")
+        self.assertNotEqual(13, ordinary.data[4])
+        enabled = self.client.get(address + "/download?passes=1&codec=zstd")
+        self.assertEqual(200, enabled.status_code)
+        self.assertEqual(13, enabled.data[4])
+        self.assertLess(len(enabled.data), len(ordinary.data))
+        self.assertEqual("private, no-store", enabled.headers["Cache-Control"])
+        compared = self.client.get(address + "/compare?passes=1&codec=zstd").get_data(as_text=True)
+        self.assertIn('id="phasepack-winner-phase">CSV · Feld-Spuren</dd>', compared)
+        self.assertIn('id="phasepack-winner-round">1</dd>', compared)
+        self.assertIn(f'id="phasepack-winner-final">{len(enabled.data)} Byte', compared)
+        helper = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html").data
+        self.assertIn(b"Arjun Barrett", helper)
+        self.assertIn(b"Decompress", helper)
+        self.assertNotIn(raw[:120], helper)
+        with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
+            self.assertEqual(404, self.client.get(address + "/download?codec=zstd").status_code)
+
+    def test_comparison_extremes_omit_unavailable_encoders_and_store_references(self):
+        address = self.address("tiny.bin", b"xyz")
+        rows = [("ZIP Store", 700, 1.0), ("A with same size", 85, 1.0),
+                ("B with same size", 85, 2.0), ("Slow codec", 95, 4.0),
+                ("TAR", 990, 1.0), ("Unavailable", None, None),
+                ("SimpleOffice PhasePack", 27, 0.1)]
+
+        def measured(*args, phase_profile, **kwargs):
+            phase_profile.update(selection={"phase": None, "round": 0, "packer": None, "steps": ()},
+                                 sizes={}, mode="Originalbytes")
+            return rows
+
+        with patch("app.documents_routes_simpleoffice_file.compare", side_effect=measured):
+            compared = self.client.get(address + "/compare").get_data(as_text=True)
+        self.assertIn('id="phasepack-winner-phase">No phase</dd>', compared)
+        self.assertIn('id="phasepack-winner-round">0 (stored original bytes)</dd>', compared)
+        self.assertIn('id="phasepack-rival-best">A with same size · 85 Byte', compared)
+        self.assertIn('id="phasepack-rival-worst">Slow codec · 95 Byte', compared)
+        self.assertIn("original is no larger", compared)
 
     def test_sqlite_comparison_warns_about_live_database_even_without_a_sqlite_phase(self):
         from contextlib import closing
@@ -442,9 +516,41 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             with self.subTest(mode=name):
                 self._verify_offline_download(name, data, modes, marker, decoder.data, expect, sync_playwright)
 
-    def _verify_offline_download(self, name, raw, modes, marker, decoder, expect, sync_playwright):
+        from tests.test_simpleoffice_file_passes import fixture as passes_fixture
+        self._verify_offline_download(
+            "logger.csv", passes_fixture(), (12,), "simpleoffice_phasepack_multipass_offline_sha256=pass",
+            decoder.data, expect, sync_playwright, passes=True,
+        )
+
+        from app.simpleoffice_file_zstd import encoder as zstd_encoder
+        if zstd_encoder():
+            address = self.address("zstd-logger.csv", passes_fixture())
+            archive = self.client.get(address + "/download?passes=1&codec=zstd")
+            self.assertEqual(200, archive.status_code)
+            self.assertEqual(13, archive.data[4])
+            self._verify_offline_archive(
+                "zstd-logger.csv", passes_fixture(), archive.data,
+                "simpleoffice_phasepack_zstd_offline_sha256=pass", decoder.data, expect, sync_playwright,
+            )
+        elif os.environ.get("SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD") == "1":
+            self.fail("zstd missing on required browser coverage")
+
+        from app.simpleoffice_file_passes import candidates
+        from tests.test_simpleoffice_file_passes import rounded_archive, rounded_fixture
+
+        for bits, transform in ((2, 2), (4, 3)):
+            raw, inner = rounded_fixture(bits)
+            frame = dict(candidates(2, inner))[2]
+            self.assertEqual(transform, frame[2])
+            name = f"rounded-{bits}.bin"
+            self._verify_offline_archive(
+                name, raw, rounded_archive(raw, frame, name.encode()),
+                f"simpleoffice_phasepack_round{bits}_offline_sha256=pass", decoder.data, expect, sync_playwright,
+            )
+
+    def _verify_offline_download(self, name, raw, modes, marker, decoder, expect, sync_playwright, passes=False):
         address = self.address(name, raw)
-        bundle = self.client.get(address + "/download")
+        bundle = self.client.get(address + "/download", query_string={"passes": 1} if passes else None)
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
         if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv", "pcm-predictor.wav", "snapshot.db",
@@ -462,13 +568,16 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                       "mesh.ply": r"PLY · ",
                       "hybrid.csv": r"CSV · Feld-Spuren \+ Phase adaptiv 4/64 KiB \+ Deflate"}
             self.assertRegex(compare_page.get_data(as_text=True), labels[name])
+        self._verify_offline_archive(name, raw, bundle.data, marker, decoder, expect, sync_playwright)
+
+    def _verify_offline_archive(self, name, raw, archive_bytes, marker, decoder, expect, sync_playwright):
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
             helper = root / "offline.html"
             helper.write_bytes(decoder)
             archive = root / "source.simpleoffice-phasepack"
-            archive.write_bytes(bundle.data)
-            damaged = bytearray(bundle.data)
+            archive.write_bytes(archive_bytes)
+            damaged = bytearray(archive_bytes)
             damaged[12] ^= 1  # CRC, not a document write.
             bad = root / "broken.simpleoffice-phasepack"
             bad.write_bytes(damaged)
@@ -492,7 +601,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(raw).digest(), hashlib.sha256(original.path().read_bytes()).digest())
                 self.assertEqual([], web_requests)
                 if name == "pcm-predictor.wav":
-                    self._verify_offline_format_errors(page, root, bundle.data, expect)
+                    self._verify_offline_format_errors(page, root, archive_bytes, expect)
                     self.assertEqual([], web_requests)
                 print(marker, flush=True)
             finally:
