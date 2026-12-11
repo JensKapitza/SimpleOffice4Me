@@ -1,6 +1,7 @@
 """Document archives: byte integrity, comparison measurements and access control."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import shutil
@@ -309,6 +310,50 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             self.assertIn("attachment;", decoder.headers["Content-Disposition"])
             self.assertIn(b"sha256-", decoder.data)
             self.assertNotIn(source, decoder.data)
+            script = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
+            embedded = script.read_text(encoding="utf-8").encode("utf-8")
+            self.assertIn(b"<script>" + embedded + b"</script>", decoder.data)
+            script_hash = hashlib.sha256(embedded)
+            self.assertIn(b"sha256-" + base64.b64encode(script_hash.digest()), decoder.data)
+            revision = script_hash.hexdigest()[:12]
+            self.assertIn(f"simpleoffice-phasepack-offline-{revision}.html", decoder.headers["Content-Disposition"])
+            self.assertIn(f'id="sof-revision">{revision}</code>'.encode(), decoder.data)
+            self.assertEqual("private, no-store", decoder.headers["Cache-Control"])
+
+    def test_sqlite_comparison_warns_about_live_database_even_without_a_sqlite_phase(self):
+        from contextlib import closing
+        import sqlite3
+
+        from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            small = root / "small.db"
+            with closing(sqlite3.connect(small)) as db, db:
+                db.execute("PRAGMA page_size=512")
+                db.execute("CREATE TABLE example (data BLOB)")
+                db.execute("INSERT INTO example VALUES (?)", (hashlib.shake_256(b"opaque").digest(300),))
+            cases = (
+                ("snapshot.db", sqlite_fixture(root / "snapshot.db"), True, "de", "konsistenten Backup-Snapshot"),
+                ("small.db", small.read_bytes(), False, "en", "consistent backup snapshot"),
+                ("small.csv", b"a,b,c\n1,2,3\n2,3,4\n3,4,5\n", False, "de", None),
+            )
+        for name, raw, uses_sqlite_phase, language, warning in cases:
+            with self.subTest(name=name):
+                self.client.post("/auth/language", data={"language": language})
+                address = self.address(name, raw)
+                response = self.client.get(address + "/compare")
+                self.assertEqual(200, response.status_code)
+                page = response.get_data(as_text=True)
+                if warning:
+                    self.assertIn('id="phasepack-sqlite-snapshot-note"', page)
+                    self.assertIn(warning, page)
+                    self.assertIn("WAL", page)
+                    archive = self.client.get(address + "/download")
+                    self.assertEqual(200, archive.status_code)
+                    self.assertEqual(uses_sqlite_phase, archive.data[4] == 10)
+                else:
+                    self.assertNotIn('id="phasepack-sqlite-snapshot-note"', page)
 
     def test_permission_and_size_limits_apply_to_both_views(self):
         address = self.address("small.bin", b"small")
@@ -361,9 +406,12 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         layered = bytes((value + (30 if i % 47 == 0 else 0)) & 255 for i, value in enumerate(rng))
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
+        from tests.test_simpleoffice_file_npy import raster_fixture
         from tests.test_simpleoffice_file_hybrid import fixture as hybrid_fixture
         from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
         from tests.test_simpleoffice_file_ply import fixture as ply_fixture
+        from tests.test_simpleoffice_file_quantized import fixture as quantized_fixture
+        from tests.test_simpleoffice_file_quantized import three_bit_fixture
         from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
         from tests.test_simpleoffice_file_stl import fixture as stl_fixture
         from tests.test_simpleoffice_file_structures import _audio
@@ -377,10 +425,13 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         cases = (
             ("adaptive.bin", adaptive, (4, 5), "simpleoffice_phasepack_offline_sha256=pass"),
             ("generator.bin", layered, (6, 7), "simpleoffice_phasepack_generator_offline_sha256=pass"),
+            ("array.npy", raster_fixture(), (10,), "simpleoffice_phasepack_npy_offline_sha256=pass"),
             ("pdf-layout.pdf", pdf, (8, 9), "simpleoffice_phasepack_pdf_layout_offline_sha256=pass"),
             ("structure.wav", wav, (10,), "simpleoffice_phasepack_structures_offline_sha256=pass"),
             ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10, 11), "simpleoffice_phasepack_csv_offline_sha256=pass"),
             ("pcm-predictor.wav", pcm_fixture(), (10,), "simpleoffice_phasepack_pcm_offline_sha256=pass"),
+            ("quantized.bin", quantized_fixture(65536), (10,), "simpleoffice_phasepack_quantized_offline_sha256=pass"),
+            ("quantized3.bin", three_bit_fixture(65539), (10,), "simpleoffice_phasepack_quantized_three_bit_offline_sha256=pass"),
             ("snapshot.db", sqlite_bytes, (10,), "simpleoffice_phasepack_sqlite_offline_sha256=pass"),
             ("tiff-rgb.tif", tiff_fixture(), (10,), "simpleoffice_phasepack_tiff_offline_sha256=pass"),
             ("mesh.stl", stl_fixture(), (10,), "simpleoffice_phasepack_stl_offline_sha256=pass"),
@@ -431,6 +482,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 page.locator("#sof-archive").set_input_files(str(bad))
                 expect(page.locator("#sof-status")).to_contain_text("beschädigtes Archiv")
                 expect(page.locator("#sof-result")).to_be_hidden()
+                self.assertIsNone(page.locator("#sof-result").get_attribute("href"))
                 page.locator("#sof-archive").set_input_files(str(archive))
                 expect(page.locator("#sof-status")).to_contain_text("erfolgreich geprüft")
                 with page.expect_download() as downloading:
@@ -439,6 +491,31 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 self.assertEqual(name, original.suggested_filename)
                 self.assertEqual(hashlib.sha256(raw).digest(), hashlib.sha256(original.path().read_bytes()).digest())
                 self.assertEqual([], web_requests)
+                if name == "pcm-predictor.wav":
+                    self._verify_offline_format_errors(page, root, bundle.data, expect)
+                    self.assertEqual([], web_requests)
                 print(marker, flush=True)
             finally:
                 browser.close()
+
+
+    def _verify_offline_format_errors(self, page, root, archive, expect):
+        offset = 16 + int.from_bytes(archive[6:8], "big")
+        layout = zlib.decompress(archive[offset:])
+        self.assertEqual(b"PCM1", layout[:4])
+        unknown_tag = archive[:offset] + zlib.compress(b"PCM9" + layout[4:])
+        unknown_mode = archive[:4] + bytes([127]) + archive[5:]
+        invalid_header = unknown_mode[:6] + b"\0\0" + unknown_mode[8:]
+        for index, (candidate, label) in enumerate((
+            (unknown_tag, "Archivformat nicht erkannt"),
+            (unknown_mode, "Archivformat nicht erkannt"),
+            (invalid_header, "beschädigtes Archiv"),
+            (archive[:offset] + zlib.compress(layout[:14]), "beschädigtes Archiv"),
+        )):
+            path = root / f"case-{index}.simpleoffice-phasepack"
+            path.write_bytes(candidate)
+            page.locator("#sof-archive").set_input_files(str(path))
+            expect(page.locator("#sof-status")).to_contain_text(label)
+            expect(page.locator("#sof-result")).to_be_hidden()
+            self.assertIsNone(page.locator("#sof-result").get_attribute("href"))
+        print("simpleoffice_phasepack_versioned_helper_errors=pass", flush=True)

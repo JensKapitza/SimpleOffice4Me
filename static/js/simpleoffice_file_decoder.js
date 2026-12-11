@@ -3,6 +3,7 @@
   'use strict';
   const LIMIT = 4194304, MAX_ARCHIVE = LIMIT + 1024, BLOCK = 65536;
   const fail = () => { throw new Error('invalid archive'); };
+  class UnknownArchiveFormat extends Error {}
   function crc32(bytes) {
     let v = -1;
     for (const byte of bytes) {
@@ -362,6 +363,26 @@
     return output;
   }
 
+  function quantizedFromLayout(layout, size) {
+    const header = 5, width = layout[4];
+    if (![1, 2, 3, 4].includes(width) || size < 1 ||
+        layout.length !== header + size + Math.ceil(size * width / 8)) fail();
+    const out = new Uint8Array(size);
+    const mask = (1 << width) - 1, tail = header + size;
+    const finalBits = (size * width) & 7;
+    if (finalBits && layout[layout.length - 1] >>> finalBits) fail();
+    for (let i = 0; i < size; i++) {
+      const high = layout[header + i];
+      if (high > (255 >>> width)) fail();
+      const bit = i * width, index = tail + (bit >>> 3), shift = bit & 7;
+      let low = layout[index] >>> shift;
+      if (shift + width > 8) low |= layout[index + 1] << (8 - shift);
+      const correction = low & mask;
+      out[i] = (high << width) | correction;
+    }
+    return out;
+  }
+
   function stlFromLayout(bytes, size) {
     const header = 93;
     if (bytes.length < header) fail();
@@ -395,6 +416,8 @@
   async function structureArchive(body, size) {
     const layout = await inflate(body, 2 * size + 24);
     if (layout.length < 8) fail();
+    if (layout[0] === 81 && layout[1] === 78 && layout[2] === 84 && layout[3] === 49)
+      return quantizedFromLayout(layout, size);
     if (layout[0] === 71 && layout[1] === 82 && layout[2] === 73 && layout[3] === 68)
       return gridFromLayout(layout, size);
     if (layout[0] === 84 && layout[1] === 69 && layout[2] === 88 && layout[3] === 84)
@@ -407,7 +430,7 @@
       return sqliteFromLayout(layout, size);
     if (layout[0] === 83 && layout[1] === 84 && layout[2] === 76 && layout[3] === 49)
       return stlFromLayout(layout, size);
-    return fail();
+    throw new UnknownArchiveFormat();
   }
 
   async function columnPhaseArchive(body, size) {
@@ -426,10 +449,11 @@
         bytes[0] !== 83 || bytes[1] !== 80 || bytes[2] !== 80 || bytes[3] !== 49 || bytes[5] !== 0) fail();
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const mode = bytes[4], nameSize = view.getUint16(6), size = view.getUint32(8), checksum = view.getUint32(12);
-    if (mode > 11 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
+    if (nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
     let name = new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(16, 16 + nameSize));
     if (!name || /^ |[ .]$|[\/\\:<>"|?*\p{Cc}\p{Cf}]/u.test(name) ||
         /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(name)) name = 'original.bin';
+    if (mode > 11) throw new UnknownArchiveFormat();
     let body = bytes.subarray(16 + nameSize);
     if (mode === 2 || mode === 3 || mode === 5 || mode === 7) body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
     const data = mode === 11 ? await columnPhaseArchive(body, size)
@@ -447,8 +471,11 @@
   picker.addEventListener('change', async () => {
     const file = picker.files[0];
     result.hidden = true;
+    result.removeAttribute('href');
+    result.removeAttribute('download');
     if (url) URL.revokeObjectURL(url);
-    if (!file) return;
+    url = undefined;
+    if (!file) { status.textContent = ''; return; }
     picker.disabled = true;
     status.textContent = 'Archiv wird geprüft …';
     try {
@@ -463,7 +490,9 @@
     } catch (error) {
       status.textContent = error.message === 'browser not supported'
         ? 'Dieser Browser kann das komprimierte Archiv nicht öffnen. Verwende einen aktuellen Browser.'
-        : 'Ungültiges oder beschädigtes Archiv. Es wurde keine Datei ausgegeben.';
+        : error instanceof UnknownArchiveFormat
+          ? 'Archivformat nicht erkannt. Versuche den aktuellen Offline-Entpacker aus SimpleOffice. Es wurde keine Datei ausgegeben.'
+          : 'Ungültiges oder beschädigtes Archiv. Es wurde keine Datei ausgegeben.';
     } finally { picker.disabled = false; }
   });
   window.addEventListener('pagehide', () => { if (url) URL.revokeObjectURL(url); });

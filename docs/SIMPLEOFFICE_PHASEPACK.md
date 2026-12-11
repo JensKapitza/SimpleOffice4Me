@@ -4,7 +4,9 @@
 
 Download und Kompressionsvergleich teilen sich pro Serverprozess einen Verarbeitungsplatz. Ist dieser belegt, wird nach der Rechte- und Größenprüfung ohne erneutes Lesen oder Komprimieren HTTP 503 zurückgegeben; anschließend kann der Benutzer erneut versuchen. Mehrere Serverprozesse haben jeweils einen eigenen Platz. Der Offline-Entpacker ist davon unabhängig.
 
-Auf dem Zielgerät die vorher einmal heruntergeladene `simpleoffice-phasepack-offline.html` in einem aktuellen Browser öffnen. Diese eine HTML-Datei nutzt ausschließlich eingebetteten Code. Das Archiv auswählen: Es wird automatisch geprüft und im Arbeitsspeicher entpackt. Erst **Original speichern** schreibt die Datei. Kein Upload, kein Login auf dem Zielgerät, keine automatische Ausführung, kein stilles Überschreiben. Eine Betriebssystem-Dateizuordnung und das getrennte Versandmenü mit Original/Spezialformat/authentifiziertem Link sind nicht Teil dieses PR.
+Auf dem Zielgerät den aktuellen, mit dem Archiv aufbewahrten Entpacker `simpleoffice-phasepack-offline-<Kennung>.html` in einem aktuellen Browser öffnen. Diese eine HTML-Datei nutzt ausschließlich eingebetteten Code. Das Archiv auswählen: Es wird automatisch geprüft und im Arbeitsspeicher entpackt. Erst **Original speichern** schreibt die Datei. Kein Upload, kein Login auf dem Zielgerät, keine automatische Ausführung, kein stilles Überschreiben. Eine Betriebssystem-Dateizuordnung und das getrennte Versandmenü mit Original/Spezialformat/authentifiziertem Link sind nicht Teil dieses PR.
+
+Die Kennung im Dateinamen und in der HTML-Datei identifiziert den eingebetteten Entpacker. Sie bleibt bei unverändertem Entpackercode gleich. Meldet der Entpacker „Archivformat nicht erkannt“, kann ein neuerer Entpacker nötig sein; daraus folgt nicht, dass die Datei unbeschädigt ist. Bei beschädigter oder ungültiger Eingabe wird nichts gespeichert. Bereits heruntergeladene ältere Helfer ändern sich nicht automatisch.
 
 ## Format und Auswahl
 
@@ -257,6 +259,11 @@ Referenzmessung: `python -m tools.benchmark_simpleoffice_sqlite`, im CI mit `--r
 
 Beispiel aus dem lokalen Vergleich (SQLite erzeugte 15.000 synthetische Messwerte mit Zeit-/Kanalindex, 1.415.168 B, Seiten zu 1.024 B): PhasePack ohne Struktur 389.175 B, starkes ungefiltertes Deflate 370.331 B, SQLite-Seitengruppen 331.745 B, ZIP Deflate 9 369.658 B, ZIP LZMA 192.598 B. ZIP LZMA bleibt bei diesem Beispiel kleiner und packt schneller (Median 468 ms gegenüber 4.837 ms für PhasePack mit Analyse). Der Offline-JavaScript-Test prüft die komplette Ausgabe; anschließend öffnet SQLite die Testkopie im unveränderlichen Modus und bestätigt Integrität und Zeilenzahl.
 
+### NPY: primitive NumPy arrays as byte tracks
+
+PhasePack recognizes canonical numeric [NPY headers](https://numpy.org/doc/stable/reference/generated/numpy.lib.format.html) (versions 1–3, at most 4 KiB) and checks that dimensions and dtype width exactly describe the available bytes. A one-dimensional array is one row; a two-dimensional array follows its physical C or Fortran order. Supported primitive numbers and booleans are compared using the existing GRID byte-spur, neighbor-delta and row-delta candidates; header and numeric bits stay unchanged. There is no NumPy runtime dependency, no evaluation, and no pickle or object loading. Unsupported headers, objects, structured dtypes, other dimensionalities and unsuitable candidates fall back. The normal size limit and smallest-complete-archive rule remain in force. Existing GRID-capable offline helpers decode these archives unchanged.
+
+DE: Numerische NPY-Arrays nutzen vorhandene GRID-Phasen, wenn dadurch das vollständige Archiv kleiner wird. Ungeeignete Dateien behalten ein allgemeines Profil. Die Vergleichsansicht misst pro Datei; ein besseres Ergebnis gegenüber 7-Zip ist nicht garantiert. Lokal für frei erzeugte Beispieldateien: `python -m tools.benchmark_simpleoffice_file_structures DATEI.npy`.
 ### TIFF: existing GRID model for contiguous strips
 
 Unkomprimierte klassische Einzelbild-TIFFs in Little oder Big Endian können eine zusätzliche Phase erhalten, wenn 8-Bit-Pixel (Graustufen, RGB oder RGBA) in unmittelbar aufeinanderfolgenden, vollständig beschriebenen Streifen liegen. Die Analyse liest nur begrenzte Headerdaten und kopiert Originalbytes; sie rendert oder entkomprimiert TIFF nicht. Mehrseitige, bereits komprimierte, gekachelte, planare, BigTIFF- oder lückenhafte Varianten werden nicht umsortiert. Das normale PhasePack bleibt verfügbar.
@@ -265,6 +272,10 @@ Kein neues Archivlayout und kein neuer Decoder: Der bestehende GRID-Modus konkur
 
 EN: TIFF 6.0 single-image, uncompressed contiguous 8-bit strips are optional candidates for the same reversible GRID layout. Unsupported or losing layouts fall back to ordinary PhasePack. No decoder or offline package-format change.
 
+### Näherung plus exakter Rest (QNT1)
+Für geeignete Dateien probiert der Encoder ein grobes Modell: von jedem Byte bleiben im Modell nur die oberen Bits. Die übrigen 1, 2, 3 oder 4 Bits werden als kompakter, unabhängiger Korrekturstrom gespeichert. Kleine Stichproben am Anfang, in der Mitte und am Ende wählen, ob eine Kandidatin vollständig berechnet wird. Das ist eine begrenzte Suche, keine Garantie auf ein globales Optimum. Gewählt wird das kleinste vollständige Archiv aus den tatsächlich getesteten Kandidaten, inklusive Header und Korrekturen. Zufallsdaten und kleine Dateien können beim bisherigen Verfahren bleiben.
+
+Der vorhandene Strukturmodus 10 erhält das Layout `QNT1`: Kennung, Breite (ein Byte), ein Modellbyte pro Originalbyte, danach die gepackten Korrekturbits (niedrigste Bits zuerst, letzte ungenutzte Bits null). Ein passender Offline-Entpacker rekonstruiert jedes Originalbyte und prüft wie bisher Länge und CRC. Fehlt der Rest oder ist er beschädigt, wird keine Datei ausgegeben. Kein Ersatz für Übertragungs-Fehlerkorrektur: Die nötigen Korrekturinformationen müssen im Archiv vorhanden sein.
 ### Packzeit: exakt gleiche Kandidaten mit weniger Python-Arbeit
 
 Der Encoder zählt ungleiche Bytepositionen exakt in einer Ganzzahloperation. Jede Korrektur kostet mindestens zwei Bytes; Kandidaten, die damit schon nicht mehr gewinnen können, werden gar nicht erst als Bytefolge aufgebaut. Es gibt keine Stichprobenabkürzung, keine abweichende Gewinnersuche und kein neues Archivformat. Die CI vergleicht Archive und Kandidatengrößen gegen die bisherige skalare Verarbeitung, inklusive Grenzen der variablen Ganzzahlkodierung.
