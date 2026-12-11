@@ -362,9 +362,28 @@
     return output;
   }
 
+  function quantizedFromLayout(layout, size) {
+    const header = 5, width = layout[4];
+    if (![1, 2, 4].includes(width) || size < 1 ||
+        layout.length !== header + size + Math.ceil(size * width / 8)) fail();
+    const out = new Uint8Array(size);
+    const perOctet = 8 / width, mask = (1 << width) - 1, tail = header + size;
+    const finalBits = (size % perOctet) * width;
+    if (finalBits && layout[layout.length - 1] >>> finalBits) fail();
+    for (let i = 0; i < size; i++) {
+      const high = layout[header + i];
+      if (high > (255 >>> width)) fail();
+      const correction = (layout[tail + Math.floor(i / perOctet)] >>> ((i % perOctet) * width)) & mask;
+      out[i] = (high << width) | correction;
+    }
+    return out;
+  }
+
   async function structureArchive(body, size) {
     const layout = await inflate(body, 2 * size + 24);
     if (layout.length < 8) fail();
+    if (layout[0] === 81 && layout[1] === 78 && layout[2] === 84 && layout[3] === 49)
+      return quantizedFromLayout(layout, size);
     if (layout[0] === 71 && layout[1] === 82 && layout[2] === 73 && layout[3] === 68)
       return gridFromLayout(layout, size);
     if (layout[0] === 84 && layout[1] === 69 && layout[2] === 88 && layout[3] === 84)

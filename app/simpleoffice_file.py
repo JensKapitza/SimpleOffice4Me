@@ -8,6 +8,7 @@ import zlib
 
 from .simpleoffice_file_generators import GeneratorHint, candidates as _generator_candidates, predict as _predict
 from .simpleoffice_file_pdf import variants as _pdf_variants
+from .simpleoffice_file_quantized import variants as _quantized_variants
 from .simpleoffice_file_structures import identify, variants as _structure_variants
 
 LIMIT = 4 * 1024 * 1024
@@ -249,6 +250,8 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
     if use_structure:
         models = [(10, _strong_deflate(body), f"{source_type} · {kind} + Deflate")
                   for kind, body in _structure_variants(content, source_type, grid)]
+        models.extend((10, _strong_deflate(body), f"{kind} + Deflate")
+                      for kind, body in _quantized_variants(content))
         if models:
             if not pdf_options:
                 options.append((2, _strong_deflate(content), "Deflate ohne Strukturmodell · stark"))
