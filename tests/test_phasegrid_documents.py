@@ -55,6 +55,16 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         self.assertEqual(200, bundle.status_code)
         html = self.client.get("/documents/phasegrid/download/offline-decoder.html").data
         self._verify_offline("sensor.bin", source, bundle.data, html, expect, sync_playwright)
+        from tools.benchmark_simpleoffice_datalogger_archives import datalogger_fixture
+        raw = datalogger_fixture('Mini-Station, "Innenraum"\r\nAnbau')
+        url = self.address("logger.csv", raw)
+        compared = self.client.get(url + "/compare").get_data(as_text=True)
+        self.assertRegex(compared, r"(?:Logger: time grid|Datenlogger: Zeitraster)")
+        logger = self.client.get(url + "/download")
+        self.assertEqual(200, logger.status_code)
+        self.assertEqual(3, logger.data[40])
+        self._verify_offline("logger.csv", raw, logger.data, html, expect, sync_playwright)
+        print("simpleoffice_phasegrid_logger_offline_sha256=pass", flush=True)
 
     def _verify_offline(self, name, source, archive, html, expect, sync_playwright):
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:

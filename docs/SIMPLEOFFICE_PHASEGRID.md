@@ -27,3 +27,10 @@ python -m tools.benchmark_phasegrid --repeat 3 [DATEI …]
 Die Dokumentansicht bietet **Downloadformat → PhaseGrid vergleichen (Experiment)**. Der Vergleich zeigt Regel/Phase, Gewinnerrunde, Originalgröße, Archivgröße, Packzeit und die gemessenen Konkurrenten. Der getrennte Download ist ausdrücklich zu wählen. Die regulären Original- und PhasePack-Downloads ändern sich nicht. Für die App gilt weiterhin die Dokumentgrenze von 4 MiB und die bestehende Rechte- und Parallelitätsprüfung. Der unabhängig gespeicherte HTML-Entpacker arbeitet offline und gibt nur nach der SHA-Prüfung einen Save-Link frei; der Name wird aus dem vom Nutzer gewählten Archivnamen abgeleitet, nicht aus archivierten Pfaden.
 
 Ein Rohbyte-Wellenansatz komprimiert strukturierte CSV-, PDF- oder STL-Dateien nicht automatisch gut.
+
+
+## Phase für unveränderte SimpleOffice-Datenlogger-Exporte
+
+Der dritte Wert des SPG1-Phasenfelds bezeichnet eine eigene Logger-Phase, nicht drei Kurven. Sie speichert einen UTC-Start, einen geschätzten Zeitabstand und exakte Abweichungen. Die Messwerte behalten ihre geschriebene Dezimalpräzision; pro Spur konkurrieren absolute Werte, erste und zweite Differenzen. Übrige Felder verwenden lokale Literal-Tabellen. Periodische Folgen und 64er-Blöcke mit passender Bitbreite werden selbst kodiert, weiterhin ohne Fremdkompression.
+
+Nur CSV mit dem exakten Exporter-Schema und einer bytegenau reproduzierbaren Darstellung darf diese Phase wählen. Eingaben mit ungewöhnlicher Schreibweise, mehr als 10.000 Zeilen oder anderen Tabellen fallen auf die vorhandenen PhaseGrid-Kandidaten zurück. UTF-8, Kommas, Quotes, CRLF und leere Messwerte werden vollständig erhalten. Die innere PGC0-Kennung begrenzt Zeilen, Ausgabe, Literal-Tabellen und numerische Spuren und hat einen eigenen SHA-256; der äußere SPG1-Kopf prüft ebenfalls die Originaldatei. Die Unterstützung gehört zum aktuellen PhaseGrid-Offline-Helfer. Alte Kurvenarchive funktionieren unverändert; ältere Helfer müssen vor dem Öffnen von Logger-Archiven ersetzt werden.
