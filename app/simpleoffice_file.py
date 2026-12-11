@@ -41,6 +41,17 @@ def _varint(value: int) -> bytes:
     return bytes(result)
 
 
+def _differences(left: bytes, right: bytes) -> int:
+    """Count unequal positions in equal-length byte strings."""
+    xor = int.from_bytes(left, "little") ^ int.from_bytes(right, "little")
+    # The low bit of each byte receives only bits from that same byte.
+    xor |= xor >> 1
+    xor |= xor >> 2
+    xor |= xor >> 4
+    mask = int.from_bytes(b"\x01" * len(left), "little")
+    return (xor & mask).bit_count()
+
+
 def _phase_candidates(sample: bytes) -> list[int]:
     # Propose lags from repeated symbol positions, independent of symbol
     # ordering. Nearly constant tracks are uninformative; lag 1 explicitly
@@ -67,8 +78,9 @@ def _phase_candidates(sample: bytes) -> list[int]:
                         key=lambda period: (-votes[period] / (len(sample) - period), period))[:10]
     scored = []
     for period in (1, *(period for period in candidates if votes[period] >= 4)):
-        hits = sum(a == b for a, b in zip(sample[period:], sample))
-        score = hits / (len(sample) - period)
+        length = len(sample) - period
+        hits = length - _differences(sample[period:], sample[:length])
+        score = hits / length
         if score >= 0.30:
             scored.append((-score, period))
     return [period for _, period in sorted(scored)[:6]]
@@ -94,10 +106,18 @@ def _phase_block(block: bytes, compete: int) -> bytes | None:
 
 def _add_corrections(prefix: bytearray, block: bytes, prediction: bytes, compete: int) -> bytes | None:
     # Exact remainder in source order. The first delta is from index -1.
+    # A delta and a value require at least two bytes per correction.
+    # This rejects provably losing candidates without visiting every pair in Python.
+    if len(block) == len(prediction) and len(prefix) + 2 * _differences(block, prediction) >= compete:
+        return None
     previous = -1
     for index, (value, predicted) in enumerate(zip(block, prediction)):
         if value != predicted:
-            prefix.extend(_varint(index - previous - 1))
+            delta = index - previous - 1
+            if delta < 128:
+                prefix.append(delta)
+            else:
+                prefix.extend(_varint(delta))
             prefix.append(value)
             previous = index
             if len(prefix) >= compete:
