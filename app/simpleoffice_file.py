@@ -278,6 +278,7 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
             options.extend(models)
             sizes.update({label: overhead + len(value) for _, value, label in options})
     mode, payload, label = min(options, key=lambda item: len(item[1]))
+    rounded_passes = ()
     if use_passes:
         original_mode, original_payload = mode, payload
         for rounds, framed in _repeat_candidates(original_mode, original_payload):
@@ -285,9 +286,11 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
             sizes[candidate] = overhead + len(framed)
             if len(framed) < len(payload):
                 mode, payload, label = _PASSES_MODE, framed, candidate
+                rounded_passes = tuple(i + 2 for i, transform in enumerate(framed[2:2 + 5 * framed[1]:5])
+                                       if transform in (2, 3))
     archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
     return archive, {"mode": label, "sizes": sizes, "pdf_gain": pdf_gain,
-                     "source_type": source_type, "structure_gain": structure_gain,
+                     "source_type": source_type, "structure_gain": structure_gain, "rounded_passes": rounded_passes,
                      "generator_blocks": generators if mode in (6, 7) else 0,
                      "generator_gain": baseline - min(sizes[names[6]], sizes[names[7]]) if generators else None,
                      "modeled_blocks": mixed_models if mode in (4, 5) else modeled_blocks if mode in (1, 3) else 0,

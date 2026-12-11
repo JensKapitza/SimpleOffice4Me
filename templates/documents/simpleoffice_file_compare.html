@@ -7,7 +7,10 @@
 <p class="text-break">{{ filename }} · {{ original_size }} Byte</p>
 <p>{{ 'Measured archive sizes for this file, including headers and name. TAR itself does not compress.' if g.language == 'en' else 'Gemessene Archivgrößen für diese Datei, inklusive Dateiname und Kopfzeilen. TAR selbst komprimiert nicht.' }}</p>
 {% if use_passes %}
-<p class="alert alert-info" role="status" aria-live="polite" id="phasepack-passes-active">{{ 'Multi-pass comparison is active. The smallest measured archive is kept. A new offline decoder is required if an extra pass wins.' if g.language == 'en' else 'Mehrfachvergleich ist aktiv. Das kleinste gemessene Archiv gewinnt. Wenn ein Zusatzdurchlauf gewinnt, ist ein aktueller Offline-Entpacker nötig.' }}</p>
+<p class="alert alert-info" role="status" aria-live="polite" id="phasepack-passes-active">{{ 'Multi-pass comparison is active. The smallest measured archive is kept, including any exact rounding remainders. A new offline decoder is required if an extra pass wins.' if g.language == 'en' else 'Mehrfachvergleich ist aktiv. Das kleinste gemessene Archiv gewinnt, inklusive aller exakten Rundungsreste. Wenn ein Zusatzdurchlauf gewinnt, ist ein aktueller Offline-Entpacker nötig.' }}</p>
+{% if phase_profile.rounded_passes %}
+<p>{{ 'Rounded intermediate data with exact remainders in passes:' if g.language == 'en' else 'Gerundete Zwischendaten mit exakten Resten in Durchlauf:' }} {{ phase_profile.rounded_passes | join(', ') }}.</p>
+{% endif %}
 {% else %}
 <p><a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_compare', document_id=document_id, passes=1) }}">{{ 'Test up to four compression passes' if g.language == 'en' else 'Bis zu vier Kompressionsdurchläufe testen' }}</a></p>
 {% endif %}

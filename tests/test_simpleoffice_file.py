@@ -410,6 +410,19 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             decoder.data, expect, sync_playwright, passes=True,
         )
 
+        from app.simpleoffice_file_passes import candidates
+        from tests.test_simpleoffice_file_passes import rounded_archive, rounded_fixture
+
+        for bits, transform in ((2, 2), (4, 3)):
+            raw, inner = rounded_fixture(bits)
+            frame = dict(candidates(2, inner))[2]
+            self.assertEqual(transform, frame[2])
+            name = f"rounded-{bits}.bin"
+            self._verify_offline_archive(
+                name, raw, rounded_archive(raw, frame, name.encode()),
+                f"simpleoffice_phasepack_round{bits}_offline_sha256=pass", decoder.data, expect, sync_playwright,
+            )
+
     def _verify_offline_download(self, name, raw, modes, marker, decoder, expect, sync_playwright, passes=False):
         address = self.address(name, raw)
         bundle = self.client.get(address + "/download", query_string={"passes": 1} if passes else None)
@@ -426,13 +439,16 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                       "snapshot.db": r"SQLite · Seitengruppen",
                       "tiff-rgb.tif": r"TIFF · "}
             self.assertRegex(compare_page.get_data(as_text=True), labels[name])
+        self._verify_offline_archive(name, raw, bundle.data, marker, decoder, expect, sync_playwright)
+
+    def _verify_offline_archive(self, name, raw, archive_bytes, marker, decoder, expect, sync_playwright):
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
             helper = root / "offline.html"
             helper.write_bytes(decoder)
             archive = root / "source.simpleoffice-phasepack"
-            archive.write_bytes(bundle.data)
-            damaged = bytearray(bundle.data)
+            archive.write_bytes(archive_bytes)
+            damaged = bytearray(archive_bytes)
             damaged[12] ^= 1  # CRC, not a document write.
             bad = root / "broken.simpleoffice-phasepack"
             bad.write_bytes(damaged)

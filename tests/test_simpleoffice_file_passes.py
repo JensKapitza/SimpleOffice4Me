@@ -9,12 +9,25 @@ import unittest
 import zlib
 
 from app.simpleoffice_file import HEADER, MAGIC, _pack_with_profile
-from app.simpleoffice_file_passes import MODE, _delta, candidates
+from app.simpleoffice_file_passes import MODE, _delta, _rounded_planes, candidates
 from tools.benchmark_simpleoffice_datalogger_archives import datalogger_fixture
 
 
 def fixture():
     return datalogger_fixture("Messstation A")
+
+
+def rounded_fixture(bits):
+    # Isolate a compression round on a valid but deliberately stored zlib stream.
+    n = 123457
+    noise = hashlib.shake_256(b"low bits").digest(n)
+    raw = bytes((64 if (i // 47) % 2 else 160) | (value & ((1 << bits) - 1))
+                for i, value in enumerate(noise))
+    return raw, zlib.compress(raw, 0)
+
+
+def rounded_archive(raw, frame, name):
+    return HEADER.pack(MAGIC, MODE, 0, len(name), len(raw), zlib.crc32(raw)) + name + frame
 
 
 class ExtraPassTests(unittest.TestCase):
@@ -57,7 +70,7 @@ class ExtraPassTests(unittest.TestCase):
             for n, changed in {
                 "depth": frame[:1] + b"\x04" + frame[2:],
                 "nested": bytes((MODE,)) + frame[1:],
-                "transform": frame[:2] + b"\x02" + frame[3:],
+                "transform": frame[:2] + b"\x04" + frame[3:],
                 "cap": frame[:3] + struct.pack(">I", 4194305) + frame[7:],
                 "length": frame[:3] + struct.pack(">I", 24000) + frame[7:],
                 "missing": frame[:-3],
@@ -76,3 +89,35 @@ for(const n of ['depth','nested','transform','cap','length','missing','crc']) aw
 })().catch(e=>{console.error(e);process.exitCode=1;});"""
             subprocess.run(["node", "-e", js, str(decoder), work], check=True)
 
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node for real decoder")
+    def test_rounding_with_both_remainder_widths_wins_and_decodes_exactly(self):
+        decoder = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
+        js = """const fs=require('node:fs'),path=require('node:path'),a=require('node:assert/strict');
+require(process.argv[1]);const d=process.argv[2];const read=n=>fs.readFileSync(path.join(d,n));
+const open=n=>SimpleOfficeFile.unpack(new Uint8Array(read(n)));
+(async()=>{for(const n of ['2','3','4']) a.deepEqual(Buffer.from((await open(n)).data),read('raw'));
+for(const n of ['truncated','invalid-coarse','invalid-padding']) await a.rejects(open(n));
+})().catch(e=>{console.error(e);process.exitCode=1;});"""
+        for bits, transform in ((2, 2), (4, 3)):
+            with self.subTest(bits=bits), tempfile.TemporaryDirectory() as work:
+                raw, inner = rounded_fixture(bits)
+                baseline = dict(candidates(2, inner, try_rounded=False))
+                best = dict(candidates(2, inner))
+                self.assertEqual(transform, best[2][2])
+                self.assertLess(len(best[2]), len(baseline[2]))
+                folder = Path(work)
+                (folder / "raw").write_bytes(raw)
+                for depth, frame in best.items():
+                    self.assertLessEqual(len(frame), len(baseline[depth]))
+                    (folder / str(depth)).write_bytes(rounded_archive(raw, frame, b"example.bin"))
+                plane = _rounded_planes(inner + b"x", bits)
+                self.assertNotEqual(0, len(inner + b"x") % (8 // bits))
+                for name, corrupted in {
+                    "truncated": plane[:-1],
+                    "invalid-coarse": bytes((plane[0] | 1,)) + plane[1:],
+                    "invalid-padding": plane[:-1] + bytes((plane[-1] | 128,)),
+                }.items():
+                    frame = struct.pack(">BBBI", 2, 1, transform, len(inner) + 1) + zlib.compress(corrupted)
+                    (folder / name).write_bytes(rounded_archive(raw, frame, b"example.bin"))
+                subprocess.run(["node", "-e", js, str(decoder), work], check=True)

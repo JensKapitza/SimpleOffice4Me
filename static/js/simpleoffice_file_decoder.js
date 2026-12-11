@@ -394,17 +394,29 @@
     const steps = [];
     for (let i = 0; i < count; i++) {
       const flags = body[2 + 5 * i], length = view.getUint32(3 + 5 * i);
-      if (flags > 1 || !length || length > LIMIT) fail();
+      if (flags > 3 || !length || length > LIMIT) fail();
       steps.push([flags, length]);
     }
     if (body.length >= steps[0][1]) fail();
     let payload = body.subarray(start);
     for (let i = steps.length - 1; i >= 0; i--) {
       const [flags, length] = steps[i];
-      payload = await inflate(payload, length);
-      if (payload.length !== length) fail();
-      if (flags)
-        for (let j = 1; j < payload.length; j++) payload[j] = (payload[j] + payload[j - 1]) & 255;
+      const bits = flags === 2 ? 2 : flags === 3 ? 4 : 0;
+      const group = bits ? 8 / bits : 1, mask = (1 << bits) - 1;
+      const paddedLength = length + (bits ? Math.ceil(length / group) : 0);
+      payload = await inflate(payload, paddedLength);
+      if (payload.length !== paddedLength) fail();
+      if (flags === 1)
+        for (let j = 1; j < length; j++) payload[j] = (payload[j] + payload[j - 1]) & 255;
+      if (bits) {
+        const usedBits = (length % group) * bits;
+        if (usedBits && payload[paddedLength - 1] >>> usedBits) fail();
+        for (let j = 0; j < length; j++) {
+          if (payload[j] & mask) fail();
+          payload[j] |= (payload[length + Math.floor(j / group)] >>> ((j % group) * bits)) & mask;
+        }
+        payload = payload.subarray(0, length);
+      }
     }
     return decodePayload(mode, payload, size);
   }
