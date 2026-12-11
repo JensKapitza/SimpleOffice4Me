@@ -133,11 +133,12 @@ def _pnm(data: bytes) -> Grid | None:
     return Grid(at, rows, cols, cols * group, group)
 
 
-def _csv_rows(data: bytes, sep: int):
+def _csv_rows(data: bytes, sep: int, *, partial: bool = False):
     """Yield raw cell bytes and an LF flag, preserving CR in the final cell.
 
     Quotes, including doubled quotes, and embedded newlines stay in their
     original bytes. Unsupported quoting aborts this model, not the archive.
+    Only bounded format probes may ignore a row cut off at the sample edge.
     """
     token = re.compile(b"[\"\r\n" + bytes([sep]) + b"]")
     at, limit = 0, len(data)
@@ -150,6 +151,8 @@ def _csv_rows(data: bytes, sep: int):
                 while True:
                     end = data.find(b'"', at, min(limit, start + 65536))
                     if end < 0:
+                        if partial and limit < start + 65536:
+                            return
                         raise ValueError("CSV quote")
                     at = end + 1
                     if data[at:at + 1] != b'"':
@@ -159,6 +162,8 @@ def _csv_rows(data: bytes, sep: int):
                 matched = token.search(data, at)
                 at = matched.start() if matched else limit
             delim = data[at] if at < limit else None
+            if partial and delim == 13 and at + 1 == limit:
+                return
             if delim == 13 and data[at:at + 2] == b"\r\n":
                 at += 1
                 delim = 10
@@ -172,11 +177,11 @@ def _csv_rows(data: bytes, sep: int):
             at += 1
 
 
-def _csv_type(sample: bytes) -> str | None:
+def _csv_type(sample: bytes, *, partial: bool = False) -> str | None:
     for sep, name in ((9, "TSV"), (59, "CSV"), (44, "CSV")):
         try:
             widths = []
-            for fields, newline in _csv_rows(sample, sep):
+            for fields, newline in _csv_rows(sample, sep, partial=partial):
                 if not newline:
                     break
                 widths.append(len(fields))
@@ -207,7 +212,7 @@ def _text_type(data: bytes) -> str | None:
         return "JSON/JSONL"
     if re.match(r"(?:<\?xml\b|<[A-Za-z_:][\w:.-]*(?:\s|>|/))", start):
         return "XML/HTML/SVG"
-    return _csv_type(sample) or "UTF-8-Text"
+    return _csv_type(sample, partial=len(sample) < len(data)) or "UTF-8-Text"
 
 
 def identify(data: bytes, filename: str = "") -> tuple[str | None, Grid | None]:
