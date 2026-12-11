@@ -258,3 +258,50 @@ EN: SQLite snapshots compete with bounded reversible grouping of their fixed-siz
 Referenzmessung: `python -m tools.benchmark_simpleoffice_sqlite`, im CI mit `--require-7z`; ZIP Deflate 9, ZIP LZMA und echte 7-Zip-Profile sind unabhängig von der Wahl des App-Formats.
 
 Beispiel aus dem lokalen Vergleich (SQLite erzeugte 15.000 synthetische Messwerte mit Zeit-/Kanalindex, 1.415.168 B, Seiten zu 1.024 B): PhasePack ohne Struktur 389.175 B, starkes ungefiltertes Deflate 370.331 B, SQLite-Seitengruppen 331.745 B, ZIP Deflate 9 369.658 B, ZIP LZMA 192.598 B. ZIP LZMA bleibt bei diesem Beispiel kleiner und packt schneller (Median 468 ms gegenüber 4.837 ms für PhasePack mit Analyse). Der Offline-JavaScript-Test prüft die komplette Ausgabe; anschließend öffnet SQLite die Testkopie im unveränderlichen Modus und bestätigt Integrität und Zeilenzahl.
+
+### TIFF: existing GRID model for contiguous strips
+
+Unkomprimierte klassische Einzelbild-TIFFs in Little oder Big Endian können eine zusätzliche Phase erhalten, wenn 8-Bit-Pixel (Graustufen, RGB oder RGBA) in unmittelbar aufeinanderfolgenden, vollständig beschriebenen Streifen liegen. Die Analyse liest nur begrenzte Headerdaten und kopiert Originalbytes; sie rendert oder entkomprimiert TIFF nicht. Mehrseitige, bereits komprimierte, gekachelte, planare, BigTIFF- oder lückenhafte Varianten werden nicht umsortiert. Das normale PhasePack bleibt verfügbar.
+
+Kein neues Archivlayout und kein neuer Decoder: Der bestehende GRID-Modus konkurriert mit den bisherigen Profilen. Für das RGB-Beispiel gewinnt die Nachbar-Differenz: 355.431 statt 411.569 B mit starkem Deflate ohne Vorstufe. ZIP LZMA bleibt bei 316.415 B kleiner. Bei einer TIFF-Graustufenseite gewann keine TIFF-Phase. [Dateien, Einstellungen und Referenzmessung](https://github.com/JensKapitza/SimpleOffice4Me/pull/1545#issuecomment-7606184794). CI: `python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1`.
+
+EN: TIFF 6.0 single-image, uncompressed contiguous 8-bit strips are optional candidates for the same reversible GRID layout. Unsupported or losing layouts fall back to ordinary PhasePack. No decoder or offline package-format change.
+
+### Packzeit: exakt gleiche Kandidaten mit weniger Python-Arbeit
+
+Der Encoder zählt ungleiche Bytepositionen exakt in einer Ganzzahloperation. Jede Korrektur kostet mindestens zwei Bytes; Kandidaten, die damit schon nicht mehr gewinnen können, werden gar nicht erst als Bytefolge aufgebaut. Es gibt keine Stichprobenabkürzung, keine abweichende Gewinnersuche und kein neues Archivformat. Die CI vergleicht Archive und Kandidatengrößen gegen die bisherige skalare Verarbeitung, inklusive Grenzen der variablen Ganzzahlkodierung.
+
+Lokaler Vergleich: Median aus drei Packläufen je Encoder, gleiche Eingaben, Python 3.12.16; alle Kandidatengrößen und Archiv-SHA-256 vor/nach Änderung identisch. Die Werte sind keine Garantie und kein CI-Zeitlimit.
+
+| Testdatei | PhasePack-Archiv (B) | Vorher (s) | Nachher (s) |
+| --- | ---: | ---: | ---: |
+| RGB-TIFF aus Projektlogo | 355.431 | 8,947 | 6,165 |
+| TIFF-Graustufenseite | 11.539 | 0,515 | 0,431 |
+| LZW-Beispiel-PDF | 1.044.949 | 5,271 | 3,297 |
+| WAV-Alarmton | 300.089 | 2,971 | 1,500 |
+| Mehrzeilige Datenlogger-CSV | 60.900 | 3,243 | 1,705 |
+| SQLite-Messdaten | 334.810 | 4,316 | 2,080 |
+
+EN: exact mismatch counting and provable lower bounds skip building losing payloads; the wire format, selected archive and all scored sizes stay unchanged.
+
+### Binäre STL: Eckpunkttabelle und Byte-Spuren
+
+Für Dateien mit Endung `.stl` und exakt passender binärer Dreieckszahl prüft PhasePack zwei verlustfreie Kandidaten: eine Tabelle exakter Eckpunkt-Bytefolgen sowie dieselbe Tabelle mit getrennten Bytepositionen für Normalen/Attribute, Eckpunkte und ihre Indizes. Jede Dreiecksreihenfolge, der ursprüngliche Kopf, die zwei Attributbytes je Dreieck und alle Float-Bitmuster bleiben erhalten. ASCII-STL, zusätzliche Bytes nach dem letzten Dreieck und Dateien außerhalb der Eingabegrenze erhalten kein STL-Modell. PhasePack entscheidet weiterhin erst nach Vergleich der vollständigen Archivgrößen.
+
+Linux/CI mit 7-Zip: `python -m tools.benchmark_simpleoffice_stl --require-7z [DATEI.stl ...]`. Ohne Dateinamen laufen zwei synthetische Modelle (klein und rund 1 MiB); der Vergleich mit öffentlichen Cura-, PrusaSlicer- und Trimesh-Modellen ist im zugehörigen PR dokumentiert. Die automatische Browserprüfung lädt ein STL-Archiv über die Dokumentroute und entpackt es als Datei ohne Netzwerkzugriff.
+
+Modus 10, Layout `STL1`: Kennung (4 B), unveränderte 84 Header-Bytes, Eckpunktzahl (u32 LE), Variantenbyte (0 = direkt, 1 = getrennte Byte-Spuren). Es folgen 14 B je Dreieck (12 B Normale und 2 B Attribut), 12 B je eindeutiger Eckpunkt und drei LE-Eckpunktindizes je Dreieck (1, 2 oder 3 B, aus der Tabellengröße abgeleitet). Bei Variante 1 wird jede der drei Sektionen für sich nach Byteposition gruppiert. Länge, Referenzgrenzen und ursprüngliche CRC werden vor dem Speichern geprüft. Ein neuer Offline-Helfer ist für STL1 nötig; er liest weiterhin ältere Archive.
+
+### Binäre PLY-Punktwolken: vorhandene GRID-Phasen
+
+Das erste `vertex`-Element in binärem PLY 1.0 kann als Raster gleich langer Punktdatensätze analysiert werden. PhasePack prüft unveränderte Byte-Spuren und Nachbardifferenzen mit derselben Größenentscheidung wie bei Bildern. Die Byte-Reihenfolge der Originalwerte bleibt unverändert; Tiny-Dateien, Listeneigenschaften, nicht unterstützte Varianten und ASCII-PLY laufen wie bisher. Die Kopferkennung ist auf 4 KiB und Punktdatensätze bis 32 Bytes beschränkt. Der Dateikopf und alle späteren Elemente (etwa Flächen) werden unverändert mitgepackt. Es gibt keinen neuen Archivmodus: Alle vorhandenen Offline-Helfer mit GRID-Unterstützung können diese Archive lesen.
+
+`SIMPLEOFFICE_REQUIRE_7Z=1 python -m unittest -v tests.test_simpleoffice_file_ply` prüft beide Byte-Reihenfolgen und misst einen 1-MiB-Datensatz mit tatsächlicher 7-Zip-Rückprüfung. Für eigene Dateien zeigt `python -m tools.benchmark_simpleoffice_file_structures DATEI.ply` beide ausprobierten Modelle.
+
+### Feld-Spuren plus adaptive Blockphasen bei CSV/TSV
+
+Bei erkannten CSV/TSV ab 64 KiB prüft der Encoder zusätzlich, ob auf die exakten Feld-Spuren (`COLS`) eine 64-KiB-Phase oder eine adaptive Phase aus 4-/64-KiB-Blöcken passt. Kosten der zweiten Stufe zählen zur fertigen Archivgröße. Kleine Dateien, nicht passende Tabellen und größere Kandidaten bleiben bei der bisher kleinsten Variante. Ein Generator wird für die Spaltenstufe nicht aus Originaldaten übernommen. Der Decoder setzt zuerst das Zwischenlayout und daraus die Originalfelder samt Quotierung, eingebettetem Zeilenumbruch und Dateiname wieder zusammen.
+
+Modus 11: 4 B unkomprimierte COLS-Zwischenlänge (u32 BE), 1 B Blockmodus (1 oder 4), dann zlib über dem exakten Phasenstrom. Das Zwischenlayout ist auf zweimal Originalgröße plus 24 Bytes begrenzt; der Decoder akzeptiert dafür ausschließlich COLS und prüft am Ende Originalgröße und CRC. Für ein Archiv im neuen Modus muss der Offline-Helfer dieser Version mitgegeben werden. Der neue Helfer liest auch alle bisherigen Modi. Der Dateiname und die PhasePack-Endung ändern sich nicht.
+
+Reproduzieren: `SIMPLEOFFICE_REQUIRE_7Z=1 python -m unittest -v tests.test_simpleoffice_file_hybrid`. Die neue Option wird nur verwendet, wenn das komplette Archiv kleiner ausfällt; ein echter 7-Zip- und ein weiterer ZIP/TAR-Vergleich bleiben im Prüfprotokoll sichtbar.

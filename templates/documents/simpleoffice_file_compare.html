@@ -28,6 +28,11 @@
 {{ 'Advantage of the best structure model (bytes; negative means larger)' if g.language == 'en' else 'Vorteil des besten Strukturmodells (Byte; negativ heißt größer)' }}: <strong>{{ phase_profile.structure_gain }}</strong>.
 {% endif %}</p>
 {% endif %}
+{% if phase_profile.source_type == "SQLite" %}
+<p class="alert alert-warning" id="phasepack-sqlite-snapshot-note">
+  {{ 'For a live SQLite database, create a consistent backup snapshot first. PhasePack only preserves the selected file. Recent committed changes may still be in the separate write-ahead log (WAL).' if g.language == 'en' else 'Bei einer laufenden SQLite-Datenbank zuerst einen konsistenten Backup-Snapshot erstellen. PhasePack sichert nur die ausgewählte Datei. Neuere bereits gespeicherte Änderungen können noch im separaten Schreibprotokoll (WAL) stehen.' }}
+</p>
+{% endif %}
 <details class="mb-3"><summary>{{ 'Show all PhasePack modes' if g.language == 'en' else 'Alle PhasePack-Modi anzeigen' }}</summary><ul>{% for mode, size in phase_profile.sizes.items() %}<li>{{ mode }}: {{ size }} Byte</li>{% endfor %}</ul></details>
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id) }}">SimpleOffice PhasePack</a>
