@@ -362,11 +362,13 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
         from tests.test_simpleoffice_file_structures import _audio
+        from tools.benchmark_simpleoffice_datalogger_archives import SAMPLES, datalogger_fixture
 
         wav, _ = _audio()
         pdf = (Path(__file__).resolve().parents[1] / "libs/jbig2enc/fcd14492.pdf").read_bytes()
         cases = (("adaptive.bin", adaptive, (4, 5)), ("generator.bin", layered, (6, 7)),
-                 ("pdf-layout.pdf", pdf, (8, 9)), ("structure.wav", wav, (10,)))
+                 ("pdf-layout.pdf", pdf, (8, 9)), ("structure.wav", wav, (10,)),
+                 ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10,)))
         for name, data, modes in cases:
             with self.subTest(mode=name):
                 self._verify_offline_download(name, data, modes, decoder.data, expect, sync_playwright)
@@ -376,12 +378,13 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         bundle = self.client.get(address + "/download")
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
-        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav"):
+        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv"):
             compare_page = self.client.get(address + "/compare")
             self.assertEqual(200, compare_page.status_code)
             labels = {"generator.bin": r"Generator(vorteil| advantage)",
                       "pdf-layout.pdf": r"Vorteil der PDF-Vorstufe|PDF transform advantage",
-                      "structure.wav": r"Erkannte Struktur|Detected structure"}
+                      "structure.wav": r"Erkannte Struktur|Detected structure",
+                      "datalogger.csv": r"CSV · Feld-Spuren \+ Deflate"}
             self.assertRegex(compare_page.get_data(as_text=True), labels[name])
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
@@ -414,7 +417,8 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 markers = {"adaptive.bin": "simpleoffice_phasepack_offline_sha256=pass",
                            "generator.bin": "simpleoffice_phasepack_generator_offline_sha256=pass",
                            "pdf-layout.pdf": "simpleoffice_phasepack_pdf_layout_offline_sha256=pass",
-                           "structure.wav": "simpleoffice_phasepack_structures_offline_sha256=pass"}
+                           "structure.wav": "simpleoffice_phasepack_structures_offline_sha256=pass",
+                           "datalogger.csv": "simpleoffice_phasepack_csv_offline_sha256=pass"}
                 print(markers[name], flush=True)
             finally:
                 browser.close()

@@ -127,6 +127,67 @@ def _pnm(data: bytes) -> Grid | None:
     return Grid(at, rows, cols, cols * group, group)
 
 
+def _csv_rows(data: bytes, sep: int, *, partial: bool = False):
+    """Yield raw cell bytes and an LF flag, preserving CR in the final cell.
+
+    Quotes, including doubled quotes, and embedded newlines stay in their
+    original bytes. Unsupported quoting aborts this model, not the archive.
+    Only bounded format probes may ignore a row cut off at the sample edge.
+    """
+    token = re.compile(b"[\"\r\n" + bytes([sep]) + b"]")
+    at, limit = 0, len(data)
+    while at < limit:
+        row = []
+        while True:
+            start = at
+            if data[at:at + 1] == b'"':
+                at += 1
+                while True:
+                    end = data.find(b'"', at, min(limit, start + 65536))
+                    if end < 0:
+                        if partial and limit < start + 65536:
+                            return
+                        raise ValueError("CSV quote")
+                    at = end + 1
+                    if data[at:at + 1] != b'"':
+                        break
+                    at += 1
+            else:
+                matched = token.search(data, at)
+                at = matched.start() if matched else limit
+            delim = data[at] if at < limit else None
+            if partial and delim == 13 and at + 1 == limit:
+                return
+            if delim == 13 and data[at:at + 2] == b"\r\n":
+                at += 1
+                delim = 10
+            if (delim not in (sep, 10, None) or at - start > 65535 or len(row) == 32):
+                raise ValueError("CSV separator or field size")
+            row.append(data[start:at])
+            if delim != sep:
+                yield row, delim == 10
+                at += int(delim == 10)
+                break
+            at += 1
+
+
+def _csv_type(sample: bytes, *, partial: bool = False) -> str | None:
+    for sep, name in ((9, "TSV"), (59, "CSV"), (44, "CSV")):
+        try:
+            widths = []
+            for fields, newline in _csv_rows(sample, sep, partial=partial):
+                if not newline:
+                    break
+                widths.append(len(fields))
+                if widths[0] < 2 or widths[-1] != widths[0] or len(widths) == 8:
+                    break
+            if len(widths) >= 3 and widths[0] >= 2 and len(set(widths)) == 1:
+                return name
+        except ValueError:
+            continue
+    return None
+
+
 def _text_type(data: bytes) -> str | None:
     sample = data[:4096]
     if b"\0" in sample:
@@ -145,11 +206,7 @@ def _text_type(data: bytes) -> str | None:
         return "JSON/JSONL"
     if re.match(r"(?:<\?xml\b|<[A-Za-z_:][\w:.-]*(?:\s|>|/))", start):
         return "XML/HTML/SVG"
-    lines = [line for line in decoded.splitlines()[:8] if line.strip()]
-    for separator, name in (("\t", "TSV"), (";", "CSV"), (",", "CSV")):
-        if len(lines) >= 3 and lines[0].count(separator) and len({line.count(separator) for line in lines}) == 1:
-            return name
-    return "UTF-8-Text"
+    return _csv_type(sample, partial=len(sample) < len(data)) or "UTF-8-Text"
 
 
 def identify(data: bytes) -> tuple[str | None, Grid | None]:
@@ -228,27 +285,27 @@ def _text_layout(data: bytes) -> bytes:
 
 
 def _delimited_layout(data: bytes, kind: str) -> bytes | None:
-    if data.count(b"\n") > 65536 or b'"' in data:
-        return None  # Quoted and multiline fields remain eligible for the text model.
-    ends = data.endswith(b"\n")
-    lines = data[:-1].split(b"\n") if ends else data.split(b"\n")
-    if len(lines) < 3 or len(lines) > 65536:
-        return None
-    for sep in (b"\t",) if kind == "TSV" else (b";", b","):
-        columns = lines[0].count(sep) + 1
-        if not 2 <= columns <= 32:
+    for sep in (9,) if kind == "TSV" else (59, 44):
+        sizes, cells = [], []
+        rows, trailing = 0, False
+        try:
+            for fields, trailing in _csv_rows(data, sep):
+                if not rows:
+                    if len(fields) < 2:
+                        break
+                    sizes = [bytearray() for _ in fields]
+                    cells = [bytearray() for _ in fields]
+                if len(fields) != len(sizes) or rows >= 65536:
+                    rows = 0
+                    break
+                for column, cell in enumerate(fields):
+                    sizes[column].extend(struct.pack(">H", len(cell)))
+                    cells[column].extend(cell)
+                rows += 1
+        except ValueError:
             continue
-        if len(lines) * columns > len(data) + 1 or any(line.count(sep) != columns - 1 for line in lines):
-            continue
-        sizes = [bytearray() for _ in range(columns)]
-        cells = [bytearray() for _ in range(columns)]
-        for row in lines:
-            for column, cell in enumerate(row.split(sep)):
-                if len(cell) > 65535:
-                    return None
-                sizes[column].extend(struct.pack(">H", len(cell)))
-                cells[column].extend(cell)
-        return struct.pack(">4sBBHI", b"COLS", sep[0], columns, ends, len(lines)) + b"".join(sizes + cells)
+        if rows >= 3:
+            return struct.pack(">4sBBHI", b"COLS", sep, len(sizes), trailing, rows) + b"".join(sizes + cells)
     return None
 
 
