@@ -362,6 +362,36 @@
     return output;
   }
 
+  function stlFromLayout(bytes, size) {
+    const header = 93;
+    if (bytes.length < header) fail();
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const facets = view.getUint32(84, true), vertices = view.getUint32(88, true), lanes = bytes[92];
+    if (facets < 2 || size !== 84 + 50 * facets || !vertices || vertices > 3 * facets || lanes > 1) fail();
+    const width = vertices <= 256 ? 1 : vertices <= 65536 ? 2 : 3;
+    const table = header + 14 * facets, indices = table + 12 * vertices;
+    if (bytes.length !== indices + 3 * facets * width) fail();
+    const out = new Uint8Array(size);
+    out.set(bytes.subarray(4, 88));
+    const byte = (start, row, column, rows, stride) =>
+      bytes[start + (lanes ? column * rows + row : row * stride + column)];
+    for (let i = 0; i < facets; i++) {
+      const row = 84 + 50 * i;
+      for (let j = 0; j < 12; j++) out[row + j] = byte(header, i, j, facets, 14);
+      for (let corner = 0; corner < 3; corner++) {
+        let index = 0;
+        for (let j = 0; j < width; j++)
+          index |= byte(indices, 3 * i + corner, j, 3 * facets, width) << (j * 8);
+        if (index >= vertices) fail();
+        for (let j = 0; j < 12; j++)
+          out[row + 12 + corner * 12 + j] = byte(table, index, j, vertices, 12);
+      }
+      out[row + 48] = byte(header, i, 12, facets, 14);
+      out[row + 49] = byte(header, i, 13, facets, 14);
+    }
+    return out;
+  }
+
   async function structureArchive(body, size) {
     const layout = await inflate(body, 2 * size + 24);
     if (layout.length < 8) fail();
@@ -375,6 +405,8 @@
       return pcmFromLayout(layout, size);
     if (layout[0] === 83 && layout[1] === 81 && layout[2] === 76 && layout[3] === 49)
       return sqliteFromLayout(layout, size);
+    if (layout[0] === 83 && layout[1] === 84 && layout[2] === 76 && layout[3] === 49)
+      return stlFromLayout(layout, size);
     return fail();
   }
 

@@ -333,6 +333,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         self.assertEqual(200, decoder.status_code)
         from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
         from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
+        from tests.test_simpleoffice_file_stl import fixture as stl_fixture
         from tests.test_simpleoffice_file_structures import _audio
         from tests.test_simpleoffice_file_tiff import fixture as tiff_fixture
         from tools.benchmark_simpleoffice_datalogger_archives import SAMPLES, datalogger_fixture
@@ -350,6 +351,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             ("pcm-predictor.wav", pcm_fixture(), (10,), "simpleoffice_phasepack_pcm_offline_sha256=pass"),
             ("snapshot.db", sqlite_bytes, (10,), "simpleoffice_phasepack_sqlite_offline_sha256=pass"),
             ("tiff-rgb.tif", tiff_fixture(), (10,), "simpleoffice_phasepack_tiff_offline_sha256=pass"),
+            ("mesh.stl", stl_fixture(), (10,), "simpleoffice_phasepack_stl_offline_sha256=pass"),
         )
         for name, data, modes, marker in cases:
             with self.subTest(mode=name):
@@ -360,7 +362,8 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         bundle = self.client.get(address + "/download")
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
-        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv", "pcm-predictor.wav", "snapshot.db", "tiff-rgb.tif"):
+        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv", "pcm-predictor.wav", "snapshot.db",
+                    "tiff-rgb.tif", "mesh.stl"):
             compare_page = self.client.get(address + "/compare")
             self.assertEqual(200, compare_page.status_code)
             labels = {"generator.bin": r"Generator(vorteil| advantage)",
@@ -369,7 +372,8 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                       "datalogger.csv": r"CSV · Feld-Spuren \+ Deflate",
                       "pcm-predictor.wav": r"WAV · PCM-Vorhersage",
                       "snapshot.db": r"SQLite · Seitengruppen",
-                      "tiff-rgb.tif": r"TIFF · "}
+                      "tiff-rgb.tif": r"TIFF · ",
+                      "mesh.stl": r"STL · Eckpunkttabelle"}
             self.assertRegex(compare_page.get_data(as_text=True), labels[name])
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)

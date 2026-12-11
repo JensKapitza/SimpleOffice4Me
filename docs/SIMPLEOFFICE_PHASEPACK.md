@@ -270,3 +270,11 @@ Lokaler Vergleich: Median aus drei Packläufen je Encoder, gleiche Eingaben, Pyt
 | SQLite-Messdaten | 334.810 | 4,316 | 2,080 |
 
 EN: exact mismatch counting and provable lower bounds skip building losing payloads; the wire format, selected archive and all scored sizes stay unchanged.
+
+### Binäre STL: Eckpunkttabelle und Byte-Spuren
+
+Für Dateien mit Endung `.stl` und exakt passender binärer Dreieckszahl prüft PhasePack zwei verlustfreie Kandidaten: eine Tabelle exakter Eckpunkt-Bytefolgen sowie dieselbe Tabelle mit getrennten Bytepositionen für Normalen/Attribute, Eckpunkte und ihre Indizes. Jede Dreiecksreihenfolge, der ursprüngliche Kopf, die zwei Attributbytes je Dreieck und alle Float-Bitmuster bleiben erhalten. ASCII-STL, zusätzliche Bytes nach dem letzten Dreieck und Dateien außerhalb der Eingabegrenze erhalten kein STL-Modell. PhasePack entscheidet weiterhin erst nach Vergleich der vollständigen Archivgrößen.
+
+Linux/CI mit 7-Zip: `python -m tools.benchmark_simpleoffice_stl --require-7z [DATEI.stl ...]`. Ohne Dateinamen laufen zwei synthetische Modelle (klein und rund 1 MiB); der Vergleich mit öffentlichen Cura-, PrusaSlicer- und Trimesh-Modellen ist im zugehörigen PR dokumentiert. Die automatische Browserprüfung lädt ein STL-Archiv über die Dokumentroute und entpackt es als Datei ohne Netzwerkzugriff.
+
+Modus 10, Layout `STL1`: Kennung (4 B), unveränderte 84 Header-Bytes, Eckpunktzahl (u32 LE), Variantenbyte (0 = direkt, 1 = getrennte Byte-Spuren). Es folgen 14 B je Dreieck (12 B Normale und 2 B Attribut), 12 B je eindeutiger Eckpunkt und drei LE-Eckpunktindizes je Dreieck (1, 2 oder 3 B, aus der Tabellengröße abgeleitet). Bei Variante 1 wird jede der drei Sektionen für sich nach Byteposition gruppiert. Länge, Referenzgrenzen und ursprüngliche CRC werden vor dem Speichern geprüft. Ein neuer Offline-Helfer ist für STL1 nötig; er liest weiterhin ältere Archive.
