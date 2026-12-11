@@ -245,3 +245,11 @@ EN: SQLite snapshots compete with bounded reversible grouping of their fixed-siz
 Referenzmessung: `python -m tools.benchmark_simpleoffice_sqlite`, im CI mit `--require-7z`; ZIP Deflate 9, ZIP LZMA und echte 7-Zip-Profile sind unabhängig von der Wahl des App-Formats.
 
 Beispiel aus dem lokalen Vergleich (SQLite erzeugte 15.000 synthetische Messwerte mit Zeit-/Kanalindex, 1.415.168 B, Seiten zu 1.024 B): PhasePack ohne Struktur 389.175 B, starkes ungefiltertes Deflate 370.331 B, SQLite-Seitengruppen 331.745 B, ZIP Deflate 9 369.658 B, ZIP LZMA 192.598 B. ZIP LZMA bleibt bei diesem Beispiel kleiner und packt schneller (Median 468 ms gegenüber 4.837 ms für PhasePack mit Analyse). Der Offline-JavaScript-Test prüft die komplette Ausgabe; anschließend öffnet SQLite die Testkopie im unveränderlichen Modus und bestätigt Integrität und Zeilenzahl.
+
+### TIFF: existing GRID model for contiguous strips
+
+Unkomprimierte klassische Einzelbild-TIFFs in Little oder Big Endian können eine zusätzliche Phase erhalten, wenn 8-Bit-Pixel (Graustufen, RGB oder RGBA) in unmittelbar aufeinanderfolgenden, vollständig beschriebenen Streifen liegen. Die Analyse liest nur begrenzte Headerdaten und kopiert Originalbytes; sie rendert oder entkomprimiert TIFF nicht. Mehrseitige, bereits komprimierte, gekachelte, planare, BigTIFF- oder lückenhafte Varianten werden nicht umsortiert. Das normale PhasePack bleibt verfügbar.
+
+Kein neues Archivlayout und kein neuer Decoder: Der bestehende GRID-Modus konkurriert mit den bisherigen Profilen. Für das RGB-Beispiel gewinnt die Nachbar-Differenz: 355.431 statt 411.569 B mit starkem Deflate ohne Vorstufe. ZIP LZMA bleibt bei 316.415 B kleiner. Bei einer TIFF-Graustufenseite gewann keine TIFF-Phase. [Dateien, Einstellungen und Referenzmessung](https://github.com/JensKapitza/SimpleOffice4Me/pull/1545#issuecomment-7606184794). CI: `python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1`.
+
+EN: TIFF 6.0 single-image, uncompressed contiguous 8-bit strips are optional candidates for the same reversible GRID layout. Unsupported or losing layouts fall back to ordinary PhasePack. No decoder or offline package-format change.

@@ -8,6 +8,7 @@ import struct
 
 from .simpleoffice_file_pcm import variants as _pcm_variants
 from .simpleoffice_file_sqlite import MAGIC as _SQLITE_MAGIC, variants as _sqlite_variants
+from .simpleoffice_file_tiff import SIGNATURES as _TIFF_SIGNATURES, raster as _tiff_raster
 
 _MODEL = struct.Struct(">4sBBHIIII")
 _SPACE = b" \t\r\n\v\f"
@@ -228,6 +229,9 @@ def identify(data: bytes) -> tuple[str | None, Grid | None]:
             return "PE", None
     if data.startswith(_SQLITE_MAGIC):
         return "SQLite", None
+    if data[:4] in _TIFF_SIGNATURES:
+        shape = _tiff_raster(data)
+        return "TIFF", Grid(*shape) if shape else None
     for signature, label in _KNOWN:
         if data.startswith(signature):
             return label, None
