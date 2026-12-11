@@ -1,6 +1,7 @@
 """Document archives: byte integrity, comparison measurements and access control."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import shutil
@@ -309,6 +310,15 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             self.assertIn("attachment;", decoder.headers["Content-Disposition"])
             self.assertIn(b"sha256-", decoder.data)
             self.assertNotIn(source, decoder.data)
+            script = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
+            embedded = script.read_text(encoding="utf-8").encode("utf-8")
+            self.assertIn(b"<script>" + embedded + b"</script>", decoder.data)
+            script_hash = hashlib.sha256(embedded)
+            self.assertIn(b"sha256-" + base64.b64encode(script_hash.digest()), decoder.data)
+            revision = script_hash.hexdigest()[:12]
+            self.assertIn(f"simpleoffice-phasepack-offline-{revision}.html", decoder.headers["Content-Disposition"])
+            self.assertIn(f'id="sof-revision">{revision}</code>'.encode(), decoder.data)
+            self.assertEqual("private, no-store", decoder.headers["Cache-Control"])
 
     def test_multi_pass_is_explicit_and_remains_within_document_permissions(self):
         from tests.test_simpleoffice_file_passes import fixture
@@ -439,6 +449,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         layered = bytes((value + (30 if i % 47 == 0 else 0)) & 255 for i, value in enumerate(rng))
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
+        from tests.test_simpleoffice_file_npy import raster_fixture
         from tests.test_simpleoffice_file_hybrid import fixture as hybrid_fixture
         from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
         from tests.test_simpleoffice_file_ply import fixture as ply_fixture
@@ -455,6 +466,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         cases = (
             ("adaptive.bin", adaptive, (4, 5), "simpleoffice_phasepack_offline_sha256=pass"),
             ("generator.bin", layered, (6, 7), "simpleoffice_phasepack_generator_offline_sha256=pass"),
+            ("array.npy", raster_fixture(), (10,), "simpleoffice_phasepack_npy_offline_sha256=pass"),
             ("pdf-layout.pdf", pdf, (8, 9), "simpleoffice_phasepack_pdf_layout_offline_sha256=pass"),
             ("structure.wav", wav, (10,), "simpleoffice_phasepack_structures_offline_sha256=pass"),
             ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10, 11), "simpleoffice_phasepack_csv_offline_sha256=pass"),
@@ -531,6 +543,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 page.locator("#sof-archive").set_input_files(str(bad))
                 expect(page.locator("#sof-status")).to_contain_text("beschädigtes Archiv")
                 expect(page.locator("#sof-result")).to_be_hidden()
+                self.assertIsNone(page.locator("#sof-result").get_attribute("href"))
                 page.locator("#sof-archive").set_input_files(str(archive))
                 expect(page.locator("#sof-status")).to_contain_text("erfolgreich geprüft")
                 with page.expect_download() as downloading:
@@ -539,6 +552,31 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 self.assertEqual(name, original.suggested_filename)
                 self.assertEqual(hashlib.sha256(raw).digest(), hashlib.sha256(original.path().read_bytes()).digest())
                 self.assertEqual([], web_requests)
+                if name == "pcm-predictor.wav":
+                    self._verify_offline_format_errors(page, root, bundle.data, expect)
+                    self.assertEqual([], web_requests)
                 print(marker, flush=True)
             finally:
                 browser.close()
+
+
+    def _verify_offline_format_errors(self, page, root, archive, expect):
+        offset = 16 + int.from_bytes(archive[6:8], "big")
+        layout = zlib.decompress(archive[offset:])
+        self.assertEqual(b"PCM1", layout[:4])
+        unknown_tag = archive[:offset] + zlib.compress(b"PCM9" + layout[4:])
+        unknown_mode = archive[:4] + bytes([127]) + archive[5:]
+        invalid_header = unknown_mode[:6] + b"\0\0" + unknown_mode[8:]
+        for index, (candidate, label) in enumerate((
+            (unknown_tag, "Archivformat nicht erkannt"),
+            (unknown_mode, "Archivformat nicht erkannt"),
+            (invalid_header, "beschädigtes Archiv"),
+            (archive[:offset] + zlib.compress(layout[:14]), "beschädigtes Archiv"),
+        )):
+            path = root / f"case-{index}.simpleoffice-phasepack"
+            path.write_bytes(candidate)
+            page.locator("#sof-archive").set_input_files(str(path))
+            expect(page.locator("#sof-status")).to_contain_text(label)
+            expect(page.locator("#sof-result")).to_be_hidden()
+            self.assertIsNone(page.locator("#sof-result").get_attribute("href"))
+        print("simpleoffice_phasepack_versioned_helper_errors=pass", flush=True)

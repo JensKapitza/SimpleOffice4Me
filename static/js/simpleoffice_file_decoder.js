@@ -3,6 +3,7 @@
   'use strict';
   const LIMIT = 4194304, MAX_ARCHIVE = LIMIT + 1024, BLOCK = 65536;
   const fail = () => { throw new Error('invalid archive'); };
+  class UnknownArchiveFormat extends Error {}
   function crc32(bytes) {
     let v = -1;
     for (const byte of bytes) {
@@ -407,7 +408,7 @@
       return sqliteFromLayout(layout, size);
     if (layout[0] === 83 && layout[1] === 84 && layout[2] === 76 && layout[3] === 49)
       return stlFromLayout(layout, size);
-    return fail();
+    throw new UnknownArchiveFormat();
   }
 
   async function columnPhaseArchive(body, size) {
@@ -470,10 +471,11 @@
         bytes[0] !== 83 || bytes[1] !== 80 || bytes[2] !== 80 || bytes[3] !== 49 || bytes[5] !== 0) fail();
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const mode = bytes[4], nameSize = view.getUint16(6), size = view.getUint32(8), checksum = view.getUint32(12);
-    if (mode > 12 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
+    if (nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
     let name = new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(16, 16 + nameSize));
     if (!name || /^ |[ .]$|[\/\\:<>"|?*\p{Cc}\p{Cf}]/u.test(name) ||
         /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(name)) name = 'original.bin';
+    if (mode > 12) throw new UnknownArchiveFormat();
     const body = bytes.subarray(16 + nameSize);
     const data = mode === 12 ? await repeatArchive(body, size) : await decodePayload(mode, body, size);
     if (data.length !== size || crc32(data) !== checksum) fail();
@@ -487,8 +489,11 @@
   picker.addEventListener('change', async () => {
     const file = picker.files[0];
     result.hidden = true;
+    result.removeAttribute('href');
+    result.removeAttribute('download');
     if (url) URL.revokeObjectURL(url);
-    if (!file) return;
+    url = undefined;
+    if (!file) { status.textContent = ''; return; }
     picker.disabled = true;
     status.textContent = 'Archiv wird geprüft …';
     try {
@@ -503,7 +508,9 @@
     } catch (error) {
       status.textContent = error.message === 'browser not supported'
         ? 'Dieser Browser kann das komprimierte Archiv nicht öffnen. Verwende einen aktuellen Browser.'
-        : 'Ungültiges oder beschädigtes Archiv. Es wurde keine Datei ausgegeben.';
+        : error instanceof UnknownArchiveFormat
+          ? 'Archivformat nicht erkannt. Versuche den aktuellen Offline-Entpacker aus SimpleOffice. Es wurde keine Datei ausgegeben.'
+          : 'Ungültiges oder beschädigtes Archiv. Es wurde keine Datei ausgegeben.';
     } finally { picker.disabled = false; }
   });
   window.addEventListener('pagehide', () => { if (url) URL.revokeObjectURL(url); });

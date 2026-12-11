@@ -95,13 +95,16 @@ def simpleoffice_file_decoder():
     )
     if "</script" in script.lower():
         abort(500)
-    digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
+    script_hash = hashlib.sha256(script.encode("utf-8"))
+    digest = base64.b64encode(script_hash.digest()).decode("ascii")
+    revision = script_hash.hexdigest()[:12]
     html = (
         '<!doctype html><html lang="de"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \x27none\x27; script-src \x27sha256-'
         + digest + '\x27; base-uri \x27none\x27; form-action \x27none\x27">'
         '<title>SimpleOffice PhasePack offline öffnen</title></head><body><main><h1>SimpleOffice PhasePack offline öffnen</h1>'
+        f'<p>Entpacker-Kennung: <code id="sof-revision">{revision}</code></p>'
         '<p>Archiv auswählen. Es wird auf diesem Gerät geprüft und entpackt, ohne Upload.</p>'
         '<label for="sof-archive">SimpleOffice-Datei</label> '
         '<input type="file" id="sof-archive" accept=".simpleoffice-phasepack,application/vnd.simpleoffice.phasepack">'
@@ -109,4 +112,4 @@ def simpleoffice_file_decoder():
         '</main><script>' + script + '</script></body></html>'
     )
     return _private(send_file(io.BytesIO(html.encode("utf-8")), mimetype="text/html; charset=utf-8",
-                              as_attachment=True, download_name="simpleoffice-phasepack-offline.html"))
+                              as_attachment=True, download_name=f"simpleoffice-phasepack-offline-{revision}.html"))
