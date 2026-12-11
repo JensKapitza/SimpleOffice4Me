@@ -361,20 +361,24 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         layered = bytes((value + (30 if i % 47 == 0 else 0)) & 255 for i, value in enumerate(rng))
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
-        for name, data, modes in (("adaptive", adaptive, (4, 5)), ("generator", layered, (6, 7))):
+        pdf = (Path(__file__).resolve().parents[1] / "libs/jbig2enc/fcd14492.pdf").read_bytes()
+        cases = (("adaptive.bin", adaptive, (4, 5)), ("generator.bin", layered, (6, 7)),
+                 ("pdf-layout.pdf", pdf, (8, 9)))
+        for name, data, modes in cases:
             with self.subTest(mode=name):
                 self._verify_offline_download(name, data, modes, decoder.data, expect, sync_playwright)
 
     def _verify_offline_download(self, name, raw, modes, decoder, expect, sync_playwright):
-        filename = f"{name}.bin"
-        address = self.address(filename, raw)
+        address = self.address(name, raw)
         bundle = self.client.get(address + "/download")
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
-        if name == "generator":
+        if name in ("generator.bin", "pdf-layout.pdf"):
             compare_page = self.client.get(address + "/compare")
             self.assertEqual(200, compare_page.status_code)
-            self.assertRegex(compare_page.get_data(as_text=True), r"Generator(vorteil| advantage)")
+            label = (r"Generator(vorteil| advantage)" if name == "generator.bin"
+                     else r"Vorteil der PDF-Vorstufe|PDF transform advantage")
+            self.assertRegex(compare_page.get_data(as_text=True), label)
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
             helper = root / "offline.html"
@@ -400,10 +404,12 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 with page.expect_download() as downloading:
                     page.locator("#sof-result").click()
                 original = downloading.value
-                self.assertEqual(filename, original.suggested_filename)
+                self.assertEqual(name, original.suggested_filename)
                 self.assertEqual(hashlib.sha256(raw).digest(), hashlib.sha256(original.path().read_bytes()).digest())
                 self.assertEqual([], web_requests)
-                print("simpleoffice_phasepack_offline_sha256=pass" if name == "adaptive"
-                      else "simpleoffice_phasepack_generator_offline_sha256=pass", flush=True)
+                markers = {"adaptive.bin": "simpleoffice_phasepack_offline_sha256=pass",
+                           "generator.bin": "simpleoffice_phasepack_generator_offline_sha256=pass",
+                           "pdf-layout.pdf": "simpleoffice_phasepack_pdf_layout_offline_sha256=pass"}
+                print(markers[name], flush=True)
             finally:
                 browser.close()

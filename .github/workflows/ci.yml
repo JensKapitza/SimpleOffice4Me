@@ -94,7 +94,7 @@ jobs:
           seven_zip="$(command -v 7zz || command -v 7z)"
           "$seven_zip" i
           node --version
-          python -m unittest -v tests.test_simpleoffice_file
+          python -m unittest -v tests.test_simpleoffice_file tests.test_simpleoffice_file_pdf
           python -m tools.benchmark_simpleoffice_file \
             libs/jbig2enc/fcd14492.pdf \
             static/fontawesome-free-5.15.3-web/metadata/icons.json
