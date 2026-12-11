@@ -133,6 +133,9 @@ class KidsKitchenPageTests(PublicHttpTestCase):
         self.assertIn("burner-hot", template)
         self.assertIn("oven-door", template)
         self.assertIn("knob-dial", template)
+        markers = re.findall(r"<line[^>]*\bdata-active-knob\b[^>]*>", template)
+        self.assertEqual(1, len(markers))
+        self.assertIn('x1="500"', markers[0])
         self.assertIn("pot-body", template)
         # The stove itself is drawn, not an emoji picture.
         stove = template.split("<svg", 1)[1].split("</svg>", 1)[0]
@@ -180,6 +183,7 @@ class KidsKitchenPageTests(PublicHttpTestCase):
                     page.locator('[data-step="measure"]').click()
                     expect(page.locator("[data-temperature]")).to_contain_text("100 °C")
                     page.locator('[data-step="knob-off"]').click()
+                    expect(page.locator("[data-active-knob]")).to_have_attribute("x2", "500")
                     expect(page.locator("[data-active-knob]")).to_have_attribute("y2", "224")
                     expect(page.locator("[data-knob-value]")).to_have_text("0")
                     expect(page.locator("[data-stove]")).to_have_class(re.compile("is-off"))
