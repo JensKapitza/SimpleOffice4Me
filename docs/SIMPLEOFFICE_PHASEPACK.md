@@ -4,7 +4,9 @@
 
 Download und Kompressionsvergleich teilen sich pro Serverprozess einen Verarbeitungsplatz. Ist dieser belegt, wird nach der Rechte- und Größenprüfung ohne erneutes Lesen oder Komprimieren HTTP 503 zurückgegeben; anschließend kann der Benutzer erneut versuchen. Mehrere Serverprozesse haben jeweils einen eigenen Platz. Der Offline-Entpacker ist davon unabhängig.
 
-Auf dem Zielgerät die vorher einmal heruntergeladene `simpleoffice-phasepack-offline.html` in einem aktuellen Browser öffnen. Diese eine HTML-Datei nutzt ausschließlich eingebetteten Code. Das Archiv auswählen: Es wird automatisch geprüft und im Arbeitsspeicher entpackt. Erst **Original speichern** schreibt die Datei. Kein Upload, kein Login auf dem Zielgerät, keine automatische Ausführung, kein stilles Überschreiben. Eine Betriebssystem-Dateizuordnung und das getrennte Versandmenü mit Original/Spezialformat/authentifiziertem Link sind nicht Teil dieses PR.
+Auf dem Zielgerät den aktuellen, mit dem Archiv aufbewahrten Entpacker `simpleoffice-phasepack-offline-<Kennung>.html` in einem aktuellen Browser öffnen. Diese eine HTML-Datei nutzt ausschließlich eingebetteten Code. Das Archiv auswählen: Es wird automatisch geprüft und im Arbeitsspeicher entpackt. Erst **Original speichern** schreibt die Datei. Kein Upload, kein Login auf dem Zielgerät, keine automatische Ausführung, kein stilles Überschreiben. Eine Betriebssystem-Dateizuordnung und das getrennte Versandmenü mit Original/Spezialformat/authentifiziertem Link sind nicht Teil dieses PR.
+
+Die Kennung im Dateinamen und in der HTML-Datei identifiziert den eingebetteten Entpacker. Sie bleibt bei unverändertem Entpackercode gleich. Meldet der Entpacker „Archivformat nicht erkannt“, kann ein neuerer Entpacker nötig sein; daraus folgt nicht, dass die Datei unbeschädigt ist. Bei beschädigter oder ungültiger Eingabe wird nichts gespeichert. Bereits heruntergeladene ältere Helfer ändern sich nicht automatisch.
 
 ## Format und Auswahl
 
@@ -257,6 +259,11 @@ Referenzmessung: `python -m tools.benchmark_simpleoffice_sqlite`, im CI mit `--r
 
 Beispiel aus dem lokalen Vergleich (SQLite erzeugte 15.000 synthetische Messwerte mit Zeit-/Kanalindex, 1.415.168 B, Seiten zu 1.024 B): PhasePack ohne Struktur 389.175 B, starkes ungefiltertes Deflate 370.331 B, SQLite-Seitengruppen 331.745 B, ZIP Deflate 9 369.658 B, ZIP LZMA 192.598 B. ZIP LZMA bleibt bei diesem Beispiel kleiner und packt schneller (Median 468 ms gegenüber 4.837 ms für PhasePack mit Analyse). Der Offline-JavaScript-Test prüft die komplette Ausgabe; anschließend öffnet SQLite die Testkopie im unveränderlichen Modus und bestätigt Integrität und Zeilenzahl.
 
+### NPY: primitive NumPy arrays as byte tracks
+
+PhasePack recognizes canonical numeric [NPY headers](https://numpy.org/doc/stable/reference/generated/numpy.lib.format.html) (versions 1–3, at most 4 KiB) and checks that dimensions and dtype width exactly describe the available bytes. A one-dimensional array is one row; a two-dimensional array follows its physical C or Fortran order. Supported primitive numbers and booleans are compared using the existing GRID byte-spur, neighbor-delta and row-delta candidates; header and numeric bits stay unchanged. There is no NumPy runtime dependency, no evaluation, and no pickle or object loading. Unsupported headers, objects, structured dtypes, other dimensionalities and unsuitable candidates fall back. The normal size limit and smallest-complete-archive rule remain in force. Existing GRID-capable offline helpers decode these archives unchanged.
+
+DE: Numerische NPY-Arrays nutzen vorhandene GRID-Phasen, wenn dadurch das vollständige Archiv kleiner wird. Ungeeignete Dateien behalten ein allgemeines Profil. Die Vergleichsansicht misst pro Datei; ein besseres Ergebnis gegenüber 7-Zip ist nicht garantiert. Lokal für frei erzeugte Beispieldateien: `python -m tools.benchmark_simpleoffice_file_structures DATEI.npy`.
 ### TIFF: existing GRID model for contiguous strips
 
 Unkomprimierte klassische Einzelbild-TIFFs in Little oder Big Endian können eine zusätzliche Phase erhalten, wenn 8-Bit-Pixel (Graustufen, RGB oder RGBA) in unmittelbar aufeinanderfolgenden, vollständig beschriebenen Streifen liegen. Die Analyse liest nur begrenzte Headerdaten und kopiert Originalbytes; sie rendert oder entkomprimiert TIFF nicht. Mehrseitige, bereits komprimierte, gekachelte, planare, BigTIFF- oder lückenhafte Varianten werden nicht umsortiert. Das normale PhasePack bleibt verfügbar.
@@ -264,6 +271,11 @@ Unkomprimierte klassische Einzelbild-TIFFs in Little oder Big Endian können ein
 Kein neues Archivlayout und kein neuer Decoder: Der bestehende GRID-Modus konkurriert mit den bisherigen Profilen. Für das RGB-Beispiel gewinnt die Nachbar-Differenz: 355.431 statt 411.569 B mit starkem Deflate ohne Vorstufe. ZIP LZMA bleibt bei 316.415 B kleiner. Bei einer TIFF-Graustufenseite gewann keine TIFF-Phase. [Dateien, Einstellungen und Referenzmessung](https://github.com/JensKapitza/SimpleOffice4Me/pull/1545#issuecomment-7606184794). CI: `python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1`.
 
 EN: TIFF 6.0 single-image, uncompressed contiguous 8-bit strips are optional candidates for the same reversible GRID layout. Unsupported or losing layouts fall back to ordinary PhasePack. No decoder or offline package-format change.
+
+### Näherung plus exakter Rest (QNT1)
+Für geeignete Dateien probiert der Encoder ein grobes Modell: von jedem Byte bleiben im Modell nur die oberen Bits. Die übrigen 1, 2, 3 oder 4 Bits werden als kompakter, unabhängiger Korrekturstrom gespeichert. Kleine Stichproben am Anfang, in der Mitte und am Ende wählen, ob eine Kandidatin vollständig berechnet wird. Das ist eine begrenzte Suche, keine Garantie auf ein globales Optimum. Gewählt wird das kleinste vollständige Archiv aus den tatsächlich getesteten Kandidaten, inklusive Header und Korrekturen. Zufallsdaten und kleine Dateien können beim bisherigen Verfahren bleiben.
+
+Der vorhandene Strukturmodus 10 erhält das Layout `QNT1`: Kennung, Breite (ein Byte), ein Modellbyte pro Originalbyte, danach die gepackten Korrekturbits (niedrigste Bits zuerst, letzte ungenutzte Bits null). Ein passender Offline-Entpacker rekonstruiert jedes Originalbyte und prüft wie bisher Länge und CRC. Fehlt der Rest oder ist er beschädigt, wird keine Datei ausgegeben. Kein Ersatz für Übertragungs-Fehlerkorrektur: Die nötigen Korrekturinformationen müssen im Archiv vorhanden sein.
 
 ### Packzeit: exakt gleiche Kandidaten mit weniger Python-Arbeit
 
@@ -281,6 +293,14 @@ Lokaler Vergleich: Median aus drei Packläufen je Encoder, gleiche Eingaben, Pyt
 | SQLite-Messdaten | 334.810 | 4,316 | 2,080 |
 
 EN: exact mismatch counting and provable lower bounds skip building losing payloads; the wire format, selected archive and all scored sizes stay unchanged.
+
+### Bis zu vier Kompressionsdurchläufe
+
+Der Dokumentvergleich zeigt die gewählte Dateiphase, den Packer der ersten Stufe und die weiteren Schritte getrennt. Die Übersicht enthält Original- und Endgröße samt Packzeit sowie kleinsten und größten gemessenen komprimierenden Konkurrenten. Unkomprimiertes TAR und ZIP Store bleiben Referenzwerte; Runde 0 heißt gespeicherte Originalbytes.
+
+Unter **Kompression vergleichen → Bis zu vier Kompressionsdurchläufe testen** untersucht PhasePack das beste normale komprimierte Ergebnis weiter. Pro Runde konkurrieren Deflate, reversible Byte-Differenzen und bei geeigneter Stichprobe grobe Bytes mit separat erhaltenen Rundungsresten. Die ungerundete Kette bleibt immer im Vergleich. Gewinnen bei CSV die Feldspuren, prüft PhasePack zusätzlich einen Deflate-Filter für den ersten Durchlauf. Die Übersicht zeigt vollständige Archivgrößen für Runde 2, 3 und 4. Falls nichts kleiner wird, bleibt das normale Ergebnis erhalten. Die gewöhnliche Downloadoption bleibt unverändert. Das ist eine begrenzte Suche, keine Garantie auf ein globales Optimum.
+
+Modus 12: vorhandener innerer Kompressionsmodus (u8), Anzahl zusätzlicher Durchläufe (u8, 1 bis 3), pro Runde Transformation (u8) und ursprüngliche Rundengröße (u32, Big Endian), danach der letzte komprimierte Datenstrom. Transformation 0 speichert die Bytes direkt, 1 speichert Byte-Differenzen, 2 und 3 trennen jeweils 2 oder 4 niedrige Bits. Die groben Bytes stehen vorne, die niedrigen Bits folgen dicht gepackt vom jeweils niedrigsten Bit aus; nicht belegte Restbits sind null. Der aktuelle Offline-Entpacker dreht die Schritte in umgekehrter Reihenfolge um. Jeder Schritt hat ein festes Größenlimit, verschachtelter Modus 12 ist ausgeschlossen; abschließend werden Originalgröße und CRC geprüft. Erst danach kann gespeichert werden.
 
 ### Binäre STL: Eckpunkttabelle und Byte-Spuren
 
@@ -303,3 +323,9 @@ Bei erkannten CSV/TSV ab 64 KiB prüft der Encoder zusätzlich, ob auf die exakt
 Modus 11: 4 B unkomprimierte COLS-Zwischenlänge (u32 BE), 1 B Blockmodus (1 oder 4), dann zlib über dem exakten Phasenstrom. Das Zwischenlayout ist auf zweimal Originalgröße plus 24 Bytes begrenzt; der Decoder akzeptiert dafür ausschließlich COLS und prüft am Ende Originalgröße und CRC. Für ein Archiv im neuen Modus muss der Offline-Helfer dieser Version mitgegeben werden. Der neue Helfer liest auch alle bisherigen Modi. Der Dateiname und die PhasePack-Endung ändern sich nicht.
 
 Reproduzieren: `SIMPLEOFFICE_REQUIRE_7Z=1 python -m unittest -v tests.test_simpleoffice_file_hybrid`. Die neue Option wird nur verwendet, wenn das komplette Archiv kleiner ausfällt; ein echter 7-Zip- und ein weiterer ZIP/TAR-Vergleich bleiben im Prüfprotokoll sichtbar.
+
+### Optionaler Zstd-Packer für vorhandene Dateiphasen
+
+Im Dokumentvergleich kann Zstd ausdrücklich als Alternative getestet werden. Ausgewählt werden höchstens zwei bestehende Strukturphasen nach Deflate-Größe; nur ein insgesamt kleineres Archiv gewinnt. Standarddownload, Vergleich ohne Zstd und bestehende Archivmodi bleiben unverändert. Fehlt auf dem Server das `zstd`-Programm, wird es nicht nachinstalliert und der reguläre Packer bleibt nutzbar. Es startet höchstens ein Vergleich gleichzeitig; Eingabemenge, Encoderläufe und Zeit sind begrenzt.
+
+SPP1-Modus 13 enthält eine einzige Zstd-Frame ohne Wörterbuch, mit bekannter und begrenzter Ausgabegröße. Nach dem Entpacken folgt dieselbe exakte Strukturrekonstruktion wie bei Modus 10; Originalgröße und CRC bleiben verbindlich. Der aktuelle Offline-Entpacker enthält **fzstd 0.1.1** unter MIT-Lizenz ([Upstream](https://github.com/101arrowz/fzstd/tree/0.1.1), [gepackte Quelle](https://registry.npmjs.org/fzstd/-/fzstd-0.1.1.tgz), SHA-256 `5ed2ee2d3439067be211d0093292c708a831045372342c897437e5a4997c45c5`). Die Bibliothek wird beim Öffnen nicht nachgeladen. Bzip2, reservierte Modi und experimentelle gemeinsame Wörterbücher sind davon getrennt.
