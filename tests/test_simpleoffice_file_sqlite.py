@@ -1,4 +1,5 @@
 """Prove the page-group model with SQLite-produced data and the offline decoder."""
+from contextlib import closing
 import shutil
 import sqlite3
 import subprocess
@@ -13,7 +14,7 @@ from app.simpleoffice_file_structures import identify
 
 
 def fixture(path, page=4096, count=15000):
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute(f"PRAGMA page_size={page}")
         conn.execute("CREATE TABLE samples (id INTEGER PRIMARY KEY, stamp INTEGER, channel TEXT, value REAL, note TEXT)")
         conn.execute("CREATE INDEX sample_channel ON samples (channel, stamp)")
@@ -62,6 +63,6 @@ class SQLitePhaseTests(unittest.TestCase):
             subprocess.run(["node", "-e", js, str(decoder), str(root / "archive"), str(restore), str(root / "bad")],
                            check=True)
             self.assertEqual(restore.read_bytes(), raw)
-            with sqlite3.connect(restore.as_uri() + "?immutable=1", uri=True) as db:
+            with closing(sqlite3.connect(restore.as_uri() + "?immutable=1", uri=True)) as db:
                 self.assertEqual(db.execute("PRAGMA quick_check").fetchone(), ("ok",))
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM samples").fetchone(), (15000,))
