@@ -321,6 +321,36 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             self.assertEqual(413, self.client.get(address + "/" + endpoint).status_code)
 
 
+    def test_busy_phasepack_rejects_both_routes_before_storage_copy(self):
+        from app.documents_routes_simpleoffice_file import _PHASEPACK_SLOT
+
+        address = self.address("busy.bin", b"sample")
+        large = self.address("large-busy.bin", b"x" * (LIMIT + 1))
+        self.assertTrue(_PHASEPACK_SLOT.acquire(blocking=False))
+        try:
+            with patch("app.documents_routes_simpleoffice_file._read_original") as read:
+                for endpoint in ("download", "compare"):
+                    self.assertEqual(503, self.client.get(address + "/" + endpoint).status_code)
+                    self.assertEqual(413, self.client.get(large + "/" + endpoint).status_code)
+                    with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
+                        self.assertEqual(404, self.client.get(address + "/" + endpoint).status_code)
+                read.assert_not_called()
+        finally:
+            _PHASEPACK_SLOT.release()
+        self.assertEqual(200, self.client.get(address + "/download").status_code)
+        self.assertEqual(200, self.client.get(address + "/compare").status_code)
+
+    def test_phasepack_releases_slot_after_encoder_or_storage_error(self):
+        address = self.address("retry.bin", b"sample")
+        for path, endpoint in (("pack", "download"), ("compare", "compare"), ("_read_original", "download")):
+            with self.subTest(path=path):
+                with patch.dict(app.config, {"PROPAGATE_EXCEPTIONS": True}):
+                    with patch("app.documents_routes_simpleoffice_file." + path, side_effect=RuntimeError("test")):
+                        with self.assertRaises(RuntimeError):
+                            self.client.get(address + "/" + endpoint)
+                self.assertEqual(200, self.client.get(address + "/download").status_code)
+
+
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEPACK_BROWSER") == "1", "requires Chromium")
     def test_downloaded_tool_reconstructs_original_offline(self):
         from playwright.sync_api import expect, sync_playwright

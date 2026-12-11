@@ -21,6 +21,30 @@ class PhasePackCsvTests(unittest.TestCase):
             ([b'"c"', b"d", b""], False),
         ])
 
+    def test_format_probe_can_end_inside_a_quoted_cell(self):
+        for sep, kind in ((b",", "CSV"), (b";", "CSV"), (b"\t", "TSV")):
+            with self.subTest(sep=sep):
+                prefix = (sep.join((b"a", b"b", b"c")) + b"\r\n") * 3
+                data = prefix + b'"' + b"x" * 5000 + b'\r\n"' + sep + b"y" + sep + b"z\r\n"
+                self.assertEqual(identify(data)[0], kind)
+                self.assertIn("Feld-Spuren", [name for name, _ in variants(data, *identify(data))])
+                invalid = prefix + b'"' + b"x" * 5000
+                self.assertNotIn("Feld-Spuren", [name for name, _ in variants(invalid, *identify(invalid))])
+
+    def test_format_probe_can_end_between_cr_and_lf(self):
+        for sep, kind in ((b",", "CSV"), (b"\t", "TSV")):
+            with self.subTest(sep=sep):
+                prefix = (sep.join((b"a", b"b", b"c")) + b"\r\n") * 3
+                start = prefix + b"a" + sep + b"b" + sep
+                data = start + b"x" * (4095 - len(start)) + b"\r\n"
+                self.assertEqual(identify(data)[0], kind)
+                self.assertIn("Feld-Spuren", [name for name, _ in variants(data, *identify(data))])
+
+    def test_probe_still_needs_three_complete_rows_and_valid_full_input(self):
+        self.assertEqual(identify(b'a,b,c\r\n' * 3 + b'"bad')[0], "UTF-8-Text")
+        data = b'a,b,c\r\n' * 2 + b'"' + b"x" * 5000 + b'",y,z'
+        self.assertEqual(identify(data)[0], "UTF-8-Text")
+
     def test_malformed_and_ragged_files_fall_back_without_forcing_columns(self):
         start = b'a,b,c\r\n' * 24
         for tail in (b'"unterminated', b'"x"unexpected,y,z', b'x"y,y,z', b'a,b\r\n', b'raw\rCR,b,c'):
