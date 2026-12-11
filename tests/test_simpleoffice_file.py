@@ -553,7 +553,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(raw).digest(), hashlib.sha256(original.path().read_bytes()).digest())
                 self.assertEqual([], web_requests)
                 if name == "pcm-predictor.wav":
-                    self._verify_offline_format_errors(page, root, bundle.data, expect)
+                    self._verify_offline_format_errors(page, root, archive_bytes, expect)
                     self.assertEqual([], web_requests)
                 print(marker, flush=True)
             finally:
