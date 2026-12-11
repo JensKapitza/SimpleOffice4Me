@@ -99,6 +99,7 @@ jobs:
             tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv tests.test_simpleoffice_file_pcm \
             tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff tests.test_simpleoffice_file_perf \
             tests.test_simpleoffice_file_stl tests.test_simpleoffice_file_ply tests.test_simpleoffice_file_hybrid
+          python -m unittest -v tests.test_phasegrid_codec tests.test_phasegrid_documents
           python -m unittest -v tests.test_simpleoffice_file_quantized
           if ! command -v zstd >/dev/null; then
             sudo apt-get update -qq
@@ -271,6 +272,10 @@ jobs:
             sudo apt-get install -y --no-install-recommends zstd
           fi
           python -m unittest -v tests.test_simpleoffice_file.SimpleOfficeFileRouteTests.test_downloaded_tool_reconstructs_original_offline
+      - name: Verify PhaseGrid archives in offline Chromium
+        env:
+          SIMPLEOFFICE_PHASEGRID_BROWSER: '1'
+        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate
       - name: Verify Quick Search desktop reveal and ordinary web fallback
         env:
           SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'

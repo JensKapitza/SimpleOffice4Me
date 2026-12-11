@@ -15,6 +15,8 @@ on:
       - 'pyproject.toml'
       - 'tools/generate_sbom.py'
       - 'tools/check_container_image_sbom.py'
+      - 'tools/check_container_phasepack_zstd.py'
+      - 'app/simpleoffice_file_zstd.py'
       - 'tests/test_sbom_xml.py'
       - 'tests/test_container_image_sbom.py'
       - '.github/workflows/docker-build.yml'
@@ -142,28 +144,7 @@ jobs:
           ' > "$marker_environment"
           # Run the built image (not the runner's CLI), as the normal app user.
           docker run --rm --network none --read-only --user simpleoffice \
-            --entrypoint /opt/simpleoffice4me/.venv/bin/python "$image" -c '
-          import runpy
-          import subprocess
-          
-          codec = runpy.run_path("app/simpleoffice_file_zstd.py")
-          binary = codec["encoder"]()
-          if binary is None:
-              raise SystemExit("zstd CLI missing from the built image")
-          
-          layout = b"SimpleOffice4Me PhasePack container smoke\n" * 256
-          encoded = codec["encode"](layout, binary)
-          if not encoded or len(encoded) >= len(layout):
-              raise SystemExit("PhasePack Zstd did not encode the fixture")
-          
-          decoded = subprocess.run(
-              [binary, "-q", "-d", "-c"],
-              input=encoded, capture_output=True, check=True, timeout=5,
-          ).stdout
-          if decoded != layout:
-              raise SystemExit("PhasePack Zstd round trip changed the fixture")
-          print("simpleoffice_container_phasepack_zstd=pass")
-          '
+            --entrypoint /opt/simpleoffice4me/.venv/bin/python "$image" tools/check_container_phasepack_zstd.py
           python tools/generate_sbom.py \
             --python-environment "$site_packages" --marker-environment "$marker_environment" \
             --extra ocr \
