@@ -8,6 +8,17 @@ from app.simpleoffice_file_generators import GeneratorHint
 FAMILIES = {"xorshift32": 1, "lcg32": 2}
 
 
+def _write_new_archive(archive: Path, packed: bytes):
+    target = archive.open("xb")
+    try:
+        with target:
+            if target.write(packed) != len(packed):
+                raise OSError("incomplete archive write")
+    except OSError:
+        archive.unlink(missing_ok=True)
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -25,8 +36,7 @@ def main():
         with args.source.open("rb") as source:
             data = source.read(LIMIT + 1)
         packed = pack(data, args.source.name, generator_hint=hint)
-        with args.archive.open("xb") as archive:
-            archive.write(packed)
+        _write_new_archive(args.archive, packed)
     except (OSError, ValueError) as error:
         parser.exit(1, f"Could not create PhasePack: {error}\n")
 
