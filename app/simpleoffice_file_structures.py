@@ -8,6 +8,7 @@ import struct
 
 from .simpleoffice_file_pcm import variants as _pcm_variants
 from .simpleoffice_file_sqlite import MAGIC as _SQLITE_MAGIC, variants as _sqlite_variants
+from .simpleoffice_file_stl import facets as _stl_facets, variants as _stl_variants
 from .simpleoffice_file_tiff import SIGNATURES as _TIFF_SIGNATURES, raster as _tiff_raster
 
 _MODEL = struct.Struct(">4sBBHIIII")
@@ -213,8 +214,8 @@ def _text_type(data: bytes) -> str | None:
     return _csv_type(sample, partial=len(sample) < len(data)) or "UTF-8-Text"
 
 
-def identify(data: bytes) -> tuple[str | None, Grid | None]:
-    """Inspect signatures and bounded headers, not the extension or external parsers."""
+def identify(data: bytes, filename: str = "") -> tuple[str | None, Grid | None]:
+    """Inspect signatures and bounded headers, using a filename hint only for binary STL."""
     magic = data[:4]
     if magic == b"RIFF" and data[8:12] == b"WAVE":
         return "WAV", _audio(data, True)
@@ -245,6 +246,8 @@ def identify(data: bytes) -> tuple[str | None, Grid | None]:
         if data.startswith(encodings):
             cols = (len(data) - width) // width
             return f"UTF-{width * 8}", Grid(width, 1, cols, cols * width, width)
+    if filename.lower().endswith(".stl") and _stl_facets(data):
+        return "STL", None
     return _text_type(data), None
 
 
@@ -319,6 +322,8 @@ def _delimited_layout(data: bytes, kind: str) -> bytes | None:
 
 
 def variants(data: bytes, label: str | None, grid: Grid | None):
+    if label == "STL":
+        yield from _stl_variants(data)
     if label == "SQLite":
         yield from _sqlite_variants(data)
     if label == "WAV" and grid is not None and grid.valid(len(data)):
