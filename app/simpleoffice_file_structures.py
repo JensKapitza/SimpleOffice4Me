@@ -212,6 +212,45 @@ def _text_type(data: bytes) -> str | None:
     return _csv_type(sample, partial=len(sample) < len(data)) or "UTF-8-Text"
 
 
+_NPY_MAGIC = b"\x93NUMPY"
+_NPY_HEADER = re.compile(
+    rb"\{'descr': '([<>|])([uifb])([1248])', 'fortran_order': (True|False), "
+    rb"'shape': \(([0-9]{1,7}), *(?:([0-9]{1,7}),?)?\), *\} *\n"
+)
+
+
+def _npy_grid(data: bytes) -> Grid | None:
+    version = data[6:8]
+    if version not in (b"\x01\0", b"\x02\0", b"\x03\0"):
+        return None
+    prefix = 10 if version == b"\x01\0" else 12
+    if len(data) < prefix:
+        return None
+    length = int.from_bytes(data[8:prefix], "little")
+    start = prefix + length
+    if not 0 < length <= 4096 or start > len(data) or start % 16:
+        return None
+    match = _NPY_HEADER.fullmatch(data[prefix:start])
+    if not match:
+        return None
+    endian, kind, width_text, order, first, second = match.groups()
+    width = int(width_text)
+    if ((endian == b"|") != (width == 1) or (kind == b"b" and width != 1)
+            or (kind == b"f" and width == 1)):
+        return None
+    if second is None:
+        rows, cols = 1, int(first)
+    elif order == b"True":
+        rows, cols = int(second), int(first)  # contiguous Fortran columns
+    else:
+        rows, cols = int(first), int(second)
+    stride = cols * width
+    if stride * rows != len(data) - start:
+        return None
+    grid = Grid(start, rows, cols, stride, width)
+    return grid if grid.valid(len(data)) else None
+
+
 def identify(data: bytes) -> tuple[str | None, Grid | None]:
     """Inspect signatures and bounded headers, not the extension or external parsers."""
     magic = data[:4]
@@ -231,6 +270,8 @@ def identify(data: bytes) -> tuple[str | None, Grid | None]:
         at = _u32(data, 60)
         if data[at:at + 4] == b"PE\0\0":
             return "PE", None
+    if data.startswith(_NPY_MAGIC):
+        return "NPY", _npy_grid(data)
     if data.startswith(_SQLITE_MAGIC):
         return "SQLite", None
     for signature, label in _KNOWN:
