@@ -1,0 +1,145 @@
+# SimpleOffice PhasePack v1
+
+**Dokumente → Dokument öffnen → Downloadformat → SimpleOffice PhasePack**. Das reguläre Original bleibt eine eigene Option. **Kompression vergleichen** misst die gerade geöffnete Datei. Maximal 4 MiB pro Original in v1. Der Export benutzt dieselbe Lese-, VFS- und Transferfreigabe wie der vorhandene Dokument-Download. Die Ausgabe ist keine ZIP-Datei, kein Link, kein Ton und keine Verschlüsselung.
+
+Download und Kompressionsvergleich teilen sich pro Serverprozess einen Verarbeitungsplatz. Ist dieser belegt, wird nach der Rechte- und Größenprüfung ohne erneutes Lesen oder Komprimieren HTTP 503 zurückgegeben; anschließend kann der Benutzer erneut versuchen. Mehrere Serverprozesse haben jeweils einen eigenen Platz. Der Offline-Entpacker ist davon unabhängig.
+
+Auf dem Zielgerät die vorher einmal heruntergeladene `simpleoffice-phasepack-offline.html` in einem aktuellen Browser öffnen. Diese eine HTML-Datei nutzt ausschließlich eingebetteten Code. Das Archiv auswählen: Es wird automatisch geprüft und im Arbeitsspeicher entpackt. Erst **Original speichern** schreibt die Datei. Kein Upload, kein Login auf dem Zielgerät, keine automatische Ausführung, kein stilles Überschreiben. Eine Betriebssystem-Dateizuordnung und das getrennte Versandmenü mit Original/Spezialformat/authentifiziertem Link sind nicht Teil dieses PR.
+
+## Format und Auswahl
+
+`SPP1`, ein Byte Modus, ein reserviertes Nullbyte, UTF-8-Namenslänge (u16), Originalgröße (u32), Original-CRC32 (u32), dann Dateiname und Nutzdaten. Integer sind Big Endian. CRC32 erkennt typische Beschädigungen, bestätigt aber keinen Absender. Modi: 0 Original, 1 Phase, 2 zlib(Original), 3 zlib(Phase). Kleinste **komplette** Repräsentation gewinnt; bereits komprimierte oder zufällige Daten können wegen Kopfzeile und Dateiname leicht größer werden.
+
+Phase: je 64 KiB ein eigener Block, ein Modusbyte und u32 Nutzdatenlänge. Die Betragswerte selbst werden nicht als künstliche Frequenzen mit mehrstelliger Präzision kodiert. Wiederkehrende Symbolpositionen liefern Kandidatenperioden (Korrelation), maximal 512; je Phase steht der voraussichtliche Bytewert in der Tabelle. Abweichungen sind nullbasierte ULEB128-Positionsdeltas zum letzten Abweichungsindex plus Originalbyte. Ungeeignete Blöcke bleiben roh. Das ist zunächst ein diskretes Phasenmodell, keine Fourier-Transformation. Der Decoder prüft Länge, erlaubte Blöcke und CRC; er begrenzt auch dekomprimierte Daten.
+
+## Referenzmessung
+
+`python -m tools.benchmark_simpleoffice_file` misst pro Profil drei Packläufe, einschließlich Kopfzeilen und Dateiname, und meldet den Median. Synthetische Daten, kein Produktionsmaterial. Archive enthalten jeweils eine Datei. TAR ist **kein** Kompressor. Originalgröße steht pro Datensatz in Klammern; negative Ersparnis heißt zusätzlicher Platz. Packzeit ist nicht Übertragungszeit oder Entpackzeit. CI misst zusätzlich einen 1-MiB-Fall und verifiziert unabhängige Python-zu-JavaScript-Rundläufe; Laufzeitwerte sind kein starres CI-Limit.
+
+Profile: ZIP Store, Deflate 1/9, Bzip2 9, ZIP-LZMA (Python-Standard); TAR.GZ 1/9; TAR.XZ schnell (Preset 0) und klein (9 extreme, Wörterbuch 4 MiB passend zum Dateilimit); 7-Zip, falls installiert, LZMA2 mit `-mx=1 -md=1m -mmt=1` bzw. `-mx=9 -md=4m -mfb=273 -mmt=1`. 7-Zip-Zeit umfasst temporäres Schreiben und Prozessstart, andere Profile laufen im Speicher. In diesem Messlauf war 7-Zip nicht verfügbar; daher **keine erfundenen Zeiten oder Größen**.
+
+**Einordnung:** Bei 1 MiB mit Störungen ist PhasePack deutlich kleiner als ZIP Deflate 9 (1.783 statt 22.931 Byte), aber ZIP-LZMA ist 130 Byte kleiner und schneller; TAR.XZ auf Stufe 0 war hier fast gleich klein wie ZIP-LZMA und noch schneller. Bei 4 MiB bleiben ZIP-LZMA und TAR.XZ kleiner. Bei Zufallsdaten und der kleinen Konfiguration wächst selbst PhasePack; dann ist die Originaldatei die vernünftige Wahl. Der 1-MiB-Rundlauftest mit exakt wiederholtem Motiv zeigt, dass das Modell bei einer anderen Datenstruktur sinnvoll sein kann. Eine universelle Verbesserung ist damit nicht belegt.
+
+Die Vergleichsansicht zeigt jetzt auch den gewählten Modus sowie den Bytevorteil des besten Phasenmodus gegenüber reinem Deflate **im selben Container**. Negative Werte bedeuten, dass das Modell nicht hilft. Der separate CI-Schritt verlangt beide 7-Zip-Profile mit tatsächlicher, bytegleicher Extraktion; die Extraktion wird **nicht** der Packzeit zugerechnet. Ein eigener Chromium-Lauf öffnet den heruntergeladenen Entpacker offline und prüft das gespeicherte Original per SHA-256.
+
+Python 3.12.16, x86_64, Linux; Median aus 3 Packläufen.
+| Datensatz | Format | Archiv (Byte) | Ersparnis (Byte) | Zeit (ms) |
+|---|---|---:|---:|---:|
+| Mini-Konfiguration (63) | SimpleOffice PhasePack | 91 | -28 | 0.23 |
+| Mini-Konfiguration (63) | TAR.GZ · 9 | 161 | -98 | 0.17 |
+| Mini-Konfiguration (63) | ZIP Deflate · 1 | 184 | -121 | 0.06 |
+| Mini-Konfiguration (63) | ZIP Deflate · 9 | 184 | -121 | 0.02 |
+| Mini-Konfiguration (63) | ZIP Store | 185 | -122 | 0.06 |
+| Mini-Konfiguration (63) | ZIP LZMA | 202 | -139 | 3.95 |
+| Mini-Konfiguration (63) | TAR.GZ · 1 | 204 | -141 | 0.14 |
+| Mini-Konfiguration (63) | TAR.XZ · 9e/4MiB | 216 | -153 | 1.05 |
+| Mini-Konfiguration (63) | TAR.XZ · 0 | 220 | -157 | 0.18 |
+| Mini-Konfiguration (63) | ZIP Bzip2 · 9 | 223 | -160 | 0.05 |
+| Mini-Konfiguration (63) | TAR | 10240 | -10177 | 0.11 |
+| Mini-Konfiguration (63) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| Mini-Konfiguration (63) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| Mini-Konfiguration: PhasePack-Modus | Originalbytes | – | kein Phasenmodell | – |
+| 1 MiB Sinus (1048576) | SimpleOffice PhasePack | 1095 | 1047481 | 86.99 |
+| 1 MiB Sinus (1048576) | TAR.XZ · 9e/4MiB | 1276 | 1047300 | 38.08 |
+| 1 MiB Sinus (1048576) | ZIP LZMA | 1358 | 1047218 | 20.70 |
+| 1 MiB Sinus (1048576) | TAR.XZ · 0 | 1772 | 1046804 | 4.86 |
+| 1 MiB Sinus (1048576) | ZIP Bzip2 · 9 | 3251 | 1045325 | 152.46 |
+| 1 MiB Sinus (1048576) | TAR.GZ · 9 | 5707 | 1042869 | 3.15 |
+| 1 MiB Sinus (1048576) | ZIP Deflate · 9 | 5716 | 1042860 | 2.74 |
+| 1 MiB Sinus (1048576) | ZIP Deflate · 1 | 14669 | 1033907 | 1.09 |
+| 1 MiB Sinus (1048576) | TAR.GZ · 1 | 14701 | 1033875 | 1.27 |
+| 1 MiB Sinus (1048576) | ZIP Store | 1048698 | -122 | 0.45 |
+| 1 MiB Sinus (1048576) | TAR | 1054720 | -6144 | 0.36 |
+| 1 MiB Sinus (1048576) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| 1 MiB Sinus (1048576) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 1 MiB Sinus: PhasePack-Modus | Phase + Deflate | – | Phasenvorteil 5395 B | – |
+| 1 MiB Sinus mit Drift (1048576) | ZIP Bzip2 · 9 | 12322 | 1036254 | 194.93 |
+| 1 MiB Sinus mit Drift (1048576) | TAR.XZ · 9e/4MiB | 14888 | 1033688 | 338.94 |
+| 1 MiB Sinus mit Drift (1048576) | ZIP LZMA | 18483 | 1030093 | 69.02 |
+| 1 MiB Sinus mit Drift (1048576) | TAR.XZ · 0 | 21172 | 1027404 | 7.99 |
+| 1 MiB Sinus mit Drift (1048576) | TAR.GZ · 9 | 27229 | 1021347 | 8.87 |
+| 1 MiB Sinus mit Drift (1048576) | ZIP Deflate · 9 | 27230 | 1021346 | 8.50 |
+| 1 MiB Sinus mit Drift (1048576) | SimpleOffice PhasePack | 29869 | 1018707 | 289.73 |
+| 1 MiB Sinus mit Drift (1048576) | ZIP Deflate · 1 | 79771 | 968805 | 2.42 |
+| 1 MiB Sinus mit Drift (1048576) | TAR.GZ · 1 | 79799 | 968777 | 2.95 |
+| 1 MiB Sinus mit Drift (1048576) | ZIP Store | 1048698 | -122 | 0.44 |
+| 1 MiB Sinus mit Drift (1048576) | TAR | 1054720 | -6144 | 0.56 |
+| 1 MiB Sinus mit Drift (1048576) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| 1 MiB Sinus mit Drift (1048576) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 1 MiB Sinus mit Drift: PhasePack-Modus | Deflate ohne Phase | – | kein Phasenmodell | – |
+| 1 MiB Sensor-CSV (1048576) | TAR.XZ · 9e/4MiB | 78972 | 969604 | 380.22 |
+| 1 MiB Sensor-CSV (1048576) | ZIP LZMA | 117181 | 931395 | 307.71 |
+| 1 MiB Sensor-CSV (1048576) | TAR.XZ · 0 | 175204 | 873372 | 30.54 |
+| 1 MiB Sensor-CSV (1048576) | ZIP Bzip2 · 9 | 232892 | 815684 | 60.00 |
+| 1 MiB Sensor-CSV (1048576) | SimpleOffice PhasePack | 268865 | 779711 | 1200.02 |
+| 1 MiB Sensor-CSV (1048576) | ZIP Deflate · 9 | 335551 | 713025 | 168.00 |
+| 1 MiB Sensor-CSV (1048576) | TAR.GZ · 9 | 335582 | 712994 | 179.02 |
+| 1 MiB Sensor-CSV (1048576) | ZIP Deflate · 1 | 401344 | 647232 | 8.89 |
+| 1 MiB Sensor-CSV (1048576) | TAR.GZ · 1 | 401390 | 647186 | 9.30 |
+| 1 MiB Sensor-CSV (1048576) | ZIP Store | 1048698 | -122 | 0.46 |
+| 1 MiB Sensor-CSV (1048576) | TAR | 1054720 | -6144 | 0.34 |
+| 1 MiB Sensor-CSV (1048576) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| 1 MiB Sensor-CSV (1048576) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 1 MiB Sensor-CSV: PhasePack-Modus | Phase + Deflate | – | Phasenvorteil 66994 B | – |
+| 1 MiB periodisch + Abweichungen (1048576) | ZIP LZMA | 1653 | 1046923 | 36.70 |
+| 1 MiB periodisch + Abweichungen (1048576) | TAR.XZ · 0 | 1656 | 1046920 | 5.48 |
+| 1 MiB periodisch + Abweichungen (1048576) | SimpleOffice PhasePack | 1783 | 1046793 | 93.67 |
+| 1 MiB periodisch + Abweichungen (1048576) | TAR.XZ · 9e/4MiB | 1948 | 1046628 | 159.50 |
+| 1 MiB periodisch + Abweichungen (1048576) | ZIP Bzip2 · 9 | 9593 | 1038983 | 158.82 |
+| 1 MiB periodisch + Abweichungen (1048576) | ZIP Deflate · 9 | 22931 | 1025645 | 15.28 |
+| 1 MiB periodisch + Abweichungen (1048576) | TAR.GZ · 9 | 22944 | 1025632 | 16.94 |
+| 1 MiB periodisch + Abweichungen (1048576) | ZIP Deflate · 1 | 30770 | 1017806 | 1.17 |
+| 1 MiB periodisch + Abweichungen (1048576) | TAR.GZ · 1 | 30801 | 1017775 | 1.58 |
+| 1 MiB periodisch + Abweichungen (1048576) | ZIP Store | 1048698 | -122 | 0.50 |
+| 1 MiB periodisch + Abweichungen (1048576) | TAR | 1054720 | -6144 | 0.45 |
+| 1 MiB periodisch + Abweichungen (1048576) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| 1 MiB periodisch + Abweichungen (1048576) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 1 MiB periodisch + Abweichungen: PhasePack-Modus | Phase + Deflate | – | Phasenvorteil 21662 B | – |
+| 1 MiB Pseudozufall (1048576) | SimpleOffice PhasePack | 1048604 | -28 | 67.38 |
+| 1 MiB Pseudozufall (1048576) | ZIP Store | 1048698 | -122 | 0.50 |
+| 1 MiB Pseudozufall (1048576) | ZIP Deflate · 1 | 1049018 | -442 | 21.08 |
+| 1 MiB Pseudozufall (1048576) | ZIP Deflate · 9 | 1049018 | -442 | 22.24 |
+| 1 MiB Pseudozufall (1048576) | TAR.GZ · 9 | 1049085 | -509 | 22.11 |
+| 1 MiB Pseudozufall (1048576) | TAR.GZ · 1 | 1049124 | -548 | 21.51 |
+| 1 MiB Pseudozufall (1048576) | TAR.XZ · 9e/4MiB | 1049476 | -900 | 202.17 |
+| 1 MiB Pseudozufall (1048576) | TAR.XZ · 0 | 1049620 | -1044 | 119.78 |
+| 1 MiB Pseudozufall (1048576) | ZIP Bzip2 · 9 | 1053540 | -4964 | 99.51 |
+| 1 MiB Pseudozufall (1048576) | TAR | 1054720 | -6144 | 0.38 |
+| 1 MiB Pseudozufall (1048576) | ZIP LZMA | 1063039 | -14463 | 240.28 |
+| 1 MiB Pseudozufall (1048576) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| 1 MiB Pseudozufall (1048576) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 1 MiB Pseudozufall: PhasePack-Modus | Originalbytes | – | kein Phasenmodell | – |
+| 4 MiB periodisch + Abweichungen (4194304) | ZIP LZMA | 2097 | 4192207 | 134.96 |
+| 4 MiB periodisch + Abweichungen (4194304) | TAR.XZ · 0 | 2120 | 4192184 | 18.54 |
+| 4 MiB periodisch + Abweichungen (4194304) | TAR.XZ · 9e/4MiB | 2432 | 4191872 | 420.00 |
+| 4 MiB periodisch + Abweichungen (4194304) | SimpleOffice PhasePack | 2691 | 4191613 | 331.69 |
+| 4 MiB periodisch + Abweichungen (4194304) | ZIP Bzip2 · 9 | 26226 | 4168078 | 614.20 |
+| 4 MiB periodisch + Abweichungen (4194304) | TAR.GZ · 9 | 89345 | 4104959 | 60.10 |
+| 4 MiB periodisch + Abweichungen (4194304) | ZIP Deflate · 9 | 89347 | 4104957 | 58.71 |
+| 4 MiB periodisch + Abweichungen (4194304) | ZIP Deflate · 1 | 118837 | 4075467 | 4.06 |
+| 4 MiB periodisch + Abweichungen (4194304) | TAR.GZ · 1 | 118853 | 4075451 | 5.26 |
+| 4 MiB periodisch + Abweichungen (4194304) | ZIP Store | 4194426 | -122 | 1.50 |
+| 4 MiB periodisch + Abweichungen (4194304) | TAR | 4198400 | -4096 | 1.18 |
+| 4 MiB periodisch + Abweichungen (4194304) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| 4 MiB periodisch + Abweichungen (4194304) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 4 MiB periodisch + Abweichungen: PhasePack-Modus | Phase + Deflate | – | Phasenvorteil 87728 B | – |
+| 4 MiB Pseudozufall (4194304) | SimpleOffice PhasePack | 4194332 | -28 | 259.04 |
+| 4 MiB Pseudozufall (4194304) | ZIP Store | 4194426 | -122 | 1.61 |
+| 4 MiB Pseudozufall (4194304) | TAR.XZ · 9e/4MiB | 4195288 | -984 | 1524.99 |
+| 4 MiB Pseudozufall (4194304) | TAR.XZ · 0 | 4195540 | -1236 | 529.92 |
+| 4 MiB Pseudozufall (4194304) | ZIP Deflate · 1 | 4195706 | -1402 | 82.75 |
+| 4 MiB Pseudozufall (4194304) | ZIP Deflate · 9 | 4195706 | -1402 | 90.99 |
+| 4 MiB Pseudozufall (4194304) | TAR.GZ · 9 | 4195758 | -1454 | 91.84 |
+| 4 MiB Pseudozufall (4194304) | TAR.GZ · 1 | 4195764 | -1460 | 89.89 |
+| 4 MiB Pseudozufall (4194304) | TAR | 4198400 | -4096 | 1.66 |
+| 4 MiB Pseudozufall (4194304) | ZIP Bzip2 · 9 | 4212716 | -18412 | 360.93 |
+| 4 MiB Pseudozufall (4194304) | ZIP LZMA | 4251496 | -57192 | 1366.95 |
+| 4 MiB Pseudozufall (4194304) | 7z LZMA2 · schnell | nicht gemessen | – | – |
+| 4 MiB Pseudozufall (4194304) | 7z LZMA2 · klein | nicht gemessen | – | – |
+| 4 MiB Pseudozufall: PhasePack-Modus | Originalbytes | – | kein Phasenmodell | – |
+
+## Adaptives Raster: 4 KiB neben 64 KiB
+
+Modus 4 ergänzt den Phase-Strom um adaptive Gruppen, Modus 5 ist derselbe Strom mit Deflate. Die bisherigen Formate 0–3 unverändert lesbar. Ein Typ-2-Rahmen steht für einen 64-KiB-Bereich, dessen Inhalt aus bis zu 16 Teilrahmen à 4 KiB besteht (letzter ggf. kürzer). Teilrahmen dürfen nicht nochmals geschachtelt sein. Der Encoder versucht die Unterteilung nur, wenn der Datenbereich wenigstens 8 KiB groß ist und eine sichere Byte-Untergrenze sie nicht schon ausschließt. Dann erhält jede 4-KiB-Region bei Bedarf eine eigene Phase. Die Unterteilung muss inklusive Daten und Rahmen gegen den 64-KiB-Rahmen gewinnen. Die endgültige Archivwahl vergleicht weiterhin die vollständigen Kandidaten, auch mit Deflate und Original. Das garantiert den kleinsten **versuchten** Kandidaten, nicht ein globales Optimum über alle denkbaren Modelle. Überlagerte Träger für dieselben Positionen bleiben davon getrennt.
+
+Zusatzprüfung auf 1 MiB mit neuer 137-Byte-Periode alle 4 KiB: 35.826 Byte adaptiv statt 41.616 Byte bester bisheriger Kandidat (5.790 Byte weniger, rund 14 %). Mit gleichbleibender Periode blieb 64 KiB gewählt; bei Pseudozufall blieben die Daten unverändert. Byteidentischer unabhängiger Decoder-Rundlauf lokal grün. Einzelmessung des adaptiven Beispiels ca. 1.262 ms, keine Laufzeitgarantie. Die Tabelle oben bleibt Referenz des vorherigen Vergleichslaufs; die durchgehende CI ermittelt sie für jeden neuen Stand neu.

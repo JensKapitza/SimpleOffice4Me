@@ -16,6 +16,8 @@
   {% endfor %}
 {%- endmacro %}
 {% block body %}
+<div class="container-xl pt-2"><a class="btn btn-sm btn-outline-secondary"
+  href="{{ url_for('documents.simpleoffice_file_decoder') }}">{{ 'Download offline file decoder' if g.language == 'en' else 'Offline-Entpacker herunterladen' }}</a></div>
 <main id="main-content" class="container-xl py-4">
   <div class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-2"><div><h1 class="h2 mb-1">{{ 'Inbox' if inbox_only else ('Documents' if g.language == 'en' else 'Dokumente') }}</h1><p class="text-secondary mb-0">{% if inbox_only %}{{ 'New files without processing. Moving or organizationally editing removes them from the inbox view.' if g.language == 'en' else 'Neue Dateien ohne Bearbeitung. Verschieben oder organisatorisch bearbeiten entfernt sie aus der Inbox-Ansicht.' }}{% else %}{{ 'Folder view with gradually expandable details. The document ID is preserved across moves.' if g.language == 'en' else 'Ordneransicht mit schrittweise aufklappbaren Details. Die Dokument-ID bleibt bei Verschiebungen erhalten.' }}{% endif %}</p></div>{% if documents %}<div class="btn-group"><button class="btn btn-outline-secondary" type="button" data-tree-action="open">{{ 'Expand all' if g.language == 'en' else 'Alle aufklappen' }}</button><button class="btn btn-outline-secondary" type="button" data-tree-action="close">{{ 'Collapse all' if g.language == 'en' else 'Alle schließen' }}</button></div>{% endif %}</div>
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
