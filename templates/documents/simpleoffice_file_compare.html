@@ -22,6 +22,12 @@
 <p>{{ 'PDF transform advantage (bytes; negative means larger)' if g.language == 'en' else 'Vorteil der PDF-Vorstufe (Byte; negativ heißt größer)' }}:
   <strong>{{ phase_profile.pdf_gain }}</strong>.</p>
 {% endif %}
+{% if phase_profile.source_type %}
+<p>{{ 'Detected structure' if g.language == 'en' else 'Erkannte Struktur' }}: <strong>{{ phase_profile.source_type }}</strong>.
+{% if phase_profile.structure_gain is not none %}
+{{ 'Advantage of the best structure model (bytes; negative means larger)' if g.language == 'en' else 'Vorteil des besten Strukturmodells (Byte; negativ heißt größer)' }}: <strong>{{ phase_profile.structure_gain }}</strong>.
+{% endif %}</p>
+{% endif %}
 <details class="mb-3"><summary>{{ 'Show all PhasePack modes' if g.language == 'en' else 'Alle PhasePack-Modi anzeigen' }}</summary><ul>{% for mode, size in phase_profile.sizes.items() %}<li>{{ mode }}: {{ size }} Byte</li>{% endfor %}</ul></details>
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id) }}">SimpleOffice PhasePack</a>

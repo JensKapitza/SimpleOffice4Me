@@ -361,9 +361,12 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         layered = bytes((value + (30 if i % 47 == 0 else 0)) & 255 for i, value in enumerate(rng))
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
+        from tests.test_simpleoffice_file_structures import _audio
+
+        wav, _ = _audio()
         pdf = (Path(__file__).resolve().parents[1] / "libs/jbig2enc/fcd14492.pdf").read_bytes()
         cases = (("adaptive.bin", adaptive, (4, 5)), ("generator.bin", layered, (6, 7)),
-                 ("pdf-layout.pdf", pdf, (8, 9)))
+                 ("pdf-layout.pdf", pdf, (8, 9)), ("structure.wav", wav, (10,)))
         for name, data, modes in cases:
             with self.subTest(mode=name):
                 self._verify_offline_download(name, data, modes, decoder.data, expect, sync_playwright)
@@ -373,12 +376,13 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         bundle = self.client.get(address + "/download")
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
-        if name in ("generator.bin", "pdf-layout.pdf"):
+        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav"):
             compare_page = self.client.get(address + "/compare")
             self.assertEqual(200, compare_page.status_code)
-            label = (r"Generator(vorteil| advantage)" if name == "generator.bin"
-                     else r"Vorteil der PDF-Vorstufe|PDF transform advantage")
-            self.assertRegex(compare_page.get_data(as_text=True), label)
+            labels = {"generator.bin": r"Generator(vorteil| advantage)",
+                      "pdf-layout.pdf": r"Vorteil der PDF-Vorstufe|PDF transform advantage",
+                      "structure.wav": r"Erkannte Struktur|Detected structure"}
+            self.assertRegex(compare_page.get_data(as_text=True), labels[name])
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
             helper = root / "offline.html"
@@ -409,7 +413,8 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 self.assertEqual([], web_requests)
                 markers = {"adaptive.bin": "simpleoffice_phasepack_offline_sha256=pass",
                            "generator.bin": "simpleoffice_phasepack_generator_offline_sha256=pass",
-                           "pdf-layout.pdf": "simpleoffice_phasepack_pdf_layout_offline_sha256=pass"}
+                           "pdf-layout.pdf": "simpleoffice_phasepack_pdf_layout_offline_sha256=pass",
+                           "structure.wav": "simpleoffice_phasepack_structures_offline_sha256=pass"}
                 print(markers[name], flush=True)
             finally:
                 browser.close()

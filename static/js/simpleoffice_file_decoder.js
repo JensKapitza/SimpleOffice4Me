@@ -192,18 +192,131 @@
     return pdfFromLayout(phaseDecode(stream, layoutSize, submode >= 4, submode === 6), size);
   }
 
+  function gridFromLayout(bytes, size) {
+    if (bytes.length !== size + 24 || bytes[4] > 2 || bytes[5] < 1 || bytes[5] > 32 ||
+        bytes[6] || bytes[7]) fail();
+    const predictor = bytes[4], group = bytes[5];
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const start = view.getUint32(8), rows = view.getUint32(12), cols = view.getUint32(16);
+    const stride = view.getUint32(20);
+    if (!rows || rows > 65536 || !cols || !stride || cols * group > stride ||
+        start >= size || rows > Math.floor((size - start) / stride)) fail();
+    const section = rows * stride, count = rows * cols, tight = cols * group;
+    if (section < 64) fail();
+    const out = new Uint8Array(size);
+    let at = 24;
+    out.set(bytes.subarray(at, at + start));
+    at += start;
+    const suffix = size - start - section;
+    out.set(bytes.subarray(at, at + suffix), start + section);
+    at += suffix;
+    for (let lane = 0; lane < group; lane++) {
+      for (let row = 0; row < rows; row++) {
+        const base = start + row * stride + lane;
+        for (let col = 0; col < cols; col++) {
+          const i = base + col * group;
+          const previous = predictor === 1 && col ? out[i - group]
+            : predictor === 2 && row ? out[i - stride] : 0;
+          out[i] = (previous + bytes[at++]) & 255;
+        }
+      }
+    }
+    const pad = stride - tight;
+    if (pad) {
+      for (let row = 0; row < rows; row++) {
+        out.set(bytes.subarray(at, at + pad), start + row * stride + tight);
+        at += pad;
+      }
+    }
+    if (at !== bytes.length || count * group + pad * rows !== section) fail();
+    return out;
+  }
+
+  function textFromLayout(bytes, size) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const count = view.getUint32(4);
+    if (!count || count > size || bytes.length !== 8 + count + size) fail();
+    const laneLengths = [0, 0, 0, 0, 0], starts = [], out = new Uint8Array(size);
+    let total = 0;
+    for (let i = 8; i < 8 + count; i++) {
+      const kind = bytes[i] >>> 5, length = (bytes[i] & 31) + 1;
+      if (kind >= laneLengths.length || total + length > size) fail();
+      laneLengths[kind] += length;
+      total += length;
+    }
+    if (total !== size) fail();
+    let at = 8 + count;
+    for (const length of laneLengths) {
+      starts.push(at);
+      at += length;
+    }
+    at = 0;
+    for (let i = 8; i < 8 + count; i++) {
+      const kind = bytes[i] >>> 5, length = (bytes[i] & 31) + 1;
+      out.set(bytes.subarray(starts[kind], starts[kind] + length), at);
+      starts[kind] += length;
+      at += length;
+    }
+    return out;
+  }
+
+  function columnsFromLayout(bytes, size) {
+    if (bytes.length < 12 || ![9, 44, 59].includes(bytes[4]) || bytes[5] < 2 || bytes[5] > 32) fail();
+    const sep = bytes[4], cols = bytes[5], view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const trailing = view.getUint16(6), rows = view.getUint32(8), cells = rows * cols;
+    const metadataEnd = 12 + 2 * cells;
+    if (rows < 3 || rows > 65536 || trailing > 1 || cells - 1 + trailing > size ||
+        metadataEnd > bytes.length || bytes.length - metadataEnd + cells - 1 + trailing !== size) fail();
+    let data = metadataEnd;
+    const starts = [];
+    for (let col = 0; col < cols; col++) {
+      starts.push(data);
+      for (let row = 0; row < rows; row++) data += view.getUint16(12 + 2 * (col * rows + row));
+      if (data > bytes.length) fail();
+    }
+    if (data !== bytes.length) fail();
+    const out = new Uint8Array(size);
+    let at = 0;
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const length = view.getUint16(12 + 2 * (col * rows + row)), start = starts[col];
+        if (length > size - at) fail();
+        out.set(bytes.subarray(start, start + length), at);
+        starts[col] += length;
+        at += length;
+        if (col + 1 < cols) out[at++] = sep;
+      }
+      if (row + 1 < rows || trailing) out[at++] = 10;
+    }
+    if (at !== size) fail();
+    return out;
+  }
+
+  async function structureArchive(body, size) {
+    const layout = await inflate(body, 2 * size + 24);
+    if (layout.length < 8) fail();
+    if (layout[0] === 71 && layout[1] === 82 && layout[2] === 73 && layout[3] === 68)
+      return gridFromLayout(layout, size);
+    if (layout[0] === 84 && layout[1] === 69 && layout[2] === 88 && layout[3] === 84)
+      return textFromLayout(layout, size);
+    if (layout[0] === 67 && layout[1] === 79 && layout[2] === 76 && layout[3] === 83)
+      return columnsFromLayout(layout, size);
+    return fail();
+  }
+
   async function unpack(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length < 17 || bytes.length > MAX_ARCHIVE ||
         bytes[0] !== 83 || bytes[1] !== 80 || bytes[2] !== 80 || bytes[3] !== 49 || bytes[5] !== 0) fail();
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const mode = bytes[4], nameSize = view.getUint16(6), size = view.getUint32(8), checksum = view.getUint32(12);
-    if (mode > 9 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
+    if (mode > 10 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
     let name = new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(16, 16 + nameSize));
     if (!name || /^ |[ .]$|[\/\\:<>"|?*\p{Cc}\p{Cf}]/u.test(name) ||
         /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(name)) name = 'original.bin';
     let body = bytes.subarray(16 + nameSize);
     if (mode === 2 || mode === 3 || mode === 5 || mode === 7) body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
-    const data = mode >= 8 ? await pdfArchive(body, size, mode)
+    const data = mode === 10 ? await structureArchive(body, size)
+      : mode >= 8 ? await pdfArchive(body, size, mode)
       : [1, 3, 4, 5, 6, 7].includes(mode) ? phaseDecode(body, size, mode >= 4, mode >= 6) : body;
     if (data.length !== size || crc32(data) !== checksum) fail();
     return {name, data};
