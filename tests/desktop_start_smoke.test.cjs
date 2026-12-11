@@ -273,3 +273,30 @@ test('macOS smoke rejects abnormal exit and a surviving backend listener', async
   await assert.rejects(quitPackagedApp(inspector, () => ({code: 0}), () => true,
     'http://127.0.0.1:1234/', wait, async () => false), /backend listener closed/);
 });
+
+const {backendStartupTimeout, waitForBackend: waitForApplicationBackend} = require('../desktop/electron/backend_startup');
+
+test('only packaged Windows receives the bounded cold-start budget', () => {
+  assert.equal(backendStartupTimeout(true, 'win32'), 75000);
+  for (const [packaged, platform] of [[false, 'win32'], [true, 'linux'], [true, 'darwin']]) {
+    assert.equal(backendStartupTimeout(packaged, platform), 30000);
+  }
+});
+
+test('packaged Windows survives delayed extraction but still requires HTTP readiness', async () => {
+  let elapsed = 0;
+  const options = {getBackend: () => ({exitCode: null}), url: 'http://127.0.0.1:1234',
+    packaged: true, platform: 'win32', now: () => elapsed,
+    delay: async ms => { elapsed += ms; }, request: async () => ({status: elapsed < 55000 ? 503 : 200})};
+  await waitForApplicationBackend(options);
+  assert.equal(elapsed, 55000);
+  elapsed = 0;
+  await assert.rejects(waitForApplicationBackend({...options, request: async () => ({status: 503})}), /Startlimits/);
+  assert.equal(elapsed, 75000);
+  elapsed = 0;
+  await assert.rejects(waitForApplicationBackend({...options, packaged: false}), /Startlimits/);
+  assert.equal(elapsed, 30000);
+  elapsed = 0;
+  await assert.rejects(waitForApplicationBackend({...options, getBackend: () => ({exitCode: 1})}), /nicht gestartet/);
+  assert.equal(elapsed, 0);
+});
