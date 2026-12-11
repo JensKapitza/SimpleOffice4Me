@@ -73,7 +73,7 @@ require(process.argv[1]);
                 with self.subTest(filename=filename):
                     data = datalogger_fixture(label)
                     self.assertGreater(len(data), 1 << 20)
-                    packed, profile = _pack_with_profile(data, filename)
+                    packed, profile = _pack_with_profile(data, filename, use_column_phases=False)
                     self.assertEqual(10, packed[4])
                     self.assertEqual("CSV · Feld-Spuren + Deflate", profile["mode"])
                     self.assertGreater(profile["structure_gain"], 1000)

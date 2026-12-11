@@ -36,7 +36,7 @@ class ExtraPassTests(unittest.TestCase):
         name = "logger.csv"
         ordinary, old = _pack_with_profile(raw, name)
         archive, report = _pack_with_profile(raw, name, use_passes=True)
-        self.assertNotEqual(MODE, ordinary[4])
+        self.assertEqual(11, ordinary[4])
         self.assertEqual(MODE, archive[4])
         self.assertEqual(min(report["sizes"].values()), len(archive))
         self.assertLess(len(archive), len(ordinary))
@@ -50,7 +50,8 @@ class ExtraPassTests(unittest.TestCase):
         ordinary, report = _pack_with_profile(raw, "logger.csv")
         with_passes, extra = _pack_with_profile(raw, "logger.csv", use_passes=True)
         self.assertEqual(report["selection"], {
-            "phase": "CSV · Feld-Spuren", "round": 1, "packer": "Deflate", "steps": (),
+            "phase": "CSV · Feld-Spuren + Phase adaptiv 4/64 KiB",
+            "round": 1, "packer": "Deflate", "steps": (),
         })
         self.assertEqual(extra["selection"], {
             "phase": "CSV · Feld-Spuren", "round": 2, "packer": "Deflate (Z_FILTERED)", "steps": (0,),
@@ -150,13 +151,15 @@ SimpleOfficeFile.unpack(new Uint8Array(fs.readFileSync(process.argv[2]))).then(x
                 raw = datalogger_fixture(label)
                 ordinary, previous = _pack_with_profile(raw, name)
                 archive, report = _pack_with_profile(raw, name, use_passes=True)
-                self.assertEqual(10, ordinary[4])
+                self.assertEqual(11, ordinary[4])
                 self.assertNotIn("CSV-Feldspuren mit Deflate-Filter", previous["sizes"])
                 self.assertEqual(MODE, archive[4])
                 self.assertTrue(report["mode"].startswith("CSV-Feldspuren mit Deflate-Filter"))
                 self.assertLess(len(archive), min(size for key, size in report["sizes"].items()
                                                  if "Deflate-Filter" not in key))
                 folder = Path(work)
-                (folder / "archive").write_bytes(archive)
                 (folder / "raw").write_bytes(raw)
-                subprocess.run(["node", "-e", js, str(decoder), str(folder / "archive"), str(folder / "raw")], check=True)
+                for candidate in (ordinary, archive):
+                    (folder / "archive").write_bytes(candidate)
+                    subprocess.run(["node", "-e", js, str(decoder), str(folder / "archive"),
+                                    str(folder / "raw")], check=True)

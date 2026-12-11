@@ -410,10 +410,22 @@
     return fail();
   }
 
+  async function columnPhaseArchive(body, size) {
+    if (body.length < 6) fail();
+    const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+    const layoutSize = view.getUint32(0), submode = body[4];
+    if (layoutSize < 12 || layoutSize > 2 * size + 24 || ![1, 4].includes(submode)) fail();
+    const stream = await inflate(body.subarray(5), layoutSize + 5 * Math.ceil(layoutSize / BLOCK));
+    const layout = phaseDecode(stream, layoutSize, submode === 4, false);
+    if (layout[0] !== 67 || layout[1] !== 79 || layout[2] !== 76 || layout[3] !== 83) fail();
+    return columnsFromLayout(layout, size);
+  }
+
   async function decodePayload(mode, body, size) {
     if (mode === 2 || mode === 3 || mode === 5 || mode === 7)
       body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
-    return mode === 10 ? await structureArchive(body, size)
+    return mode === 11 ? await columnPhaseArchive(body, size)
+      : mode === 10 ? await structureArchive(body, size)
       : mode >= 8 ? await pdfArchive(body, size, mode)
       : [1, 3, 4, 5, 6, 7].includes(mode) ? phaseDecode(body, size, mode >= 4, mode >= 6) : body;
   }
@@ -458,7 +470,7 @@
         bytes[0] !== 83 || bytes[1] !== 80 || bytes[2] !== 80 || bytes[3] !== 49 || bytes[5] !== 0) fail();
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const mode = bytes[4], nameSize = view.getUint16(6), size = view.getUint32(8), checksum = view.getUint32(12);
-    if ((mode > 10 && mode !== 12) || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
+    if (mode > 12 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
     let name = new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(16, 16 + nameSize));
     if (!name || /^ |[ .]$|[\/\\:<>"|?*\p{Cc}\p{Cf}]/u.test(name) ||
         /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(name)) name = 'original.bin';

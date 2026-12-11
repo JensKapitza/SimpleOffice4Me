@@ -234,9 +234,23 @@ def _pdf_candidates(content: bytes, *, use_generators: bool):
     return candidates
 
 
+def _column_phase_candidates(layout: bytes, source_type: str):
+    """Layer classic or adaptive block phases over a reversible column layout."""
+    phase, mixed, _, modeled, _, groups, _ = _phase_streams(
+        layout, use_generators=False, generator_hint=None
+    )
+    for mode, value, enabled, title in (
+        (1, phase, modeled, "Phase 64 KiB"),
+        (4, mixed, groups, "Phase adaptiv 4/64 KiB"),
+    ):
+        if enabled:
+            payload = struct.pack(">IB", len(layout), mode) + _strong_deflate(value)
+            yield (11, payload, f"{source_type} · Feld-Spuren + {title} + Deflate")
+
+
 def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = True,
                        generator_hint: GeneratorHint | None = None, use_pdf: bool = True, use_structure: bool = True,
-                       use_passes: bool = False):
+                       use_column_phases: bool = True, use_passes: bool = False):
     """Return one archive and the sizes before selecting a payload."""
     if len(content) > LIMIT:
         raise ValueError("archive size limit")
@@ -275,6 +289,9 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
             models.append((10, _strong_deflate(body), f"{source_type} · {kind} + Deflate"))
             if use_passes and body.startswith(b"COLS"):
                 fields_layout = body
+            if (use_column_phases and source_type in ("CSV", "TSV") and kind == "Feld-Spuren"
+                    and len(content) >= BLOCK and len(body) <= 2 * len(content) + 24):
+                models.extend(_column_phase_candidates(body, source_type))
         if models:
             if not pdf_options:
                 options.append((2, _strong_deflate(content), "Deflate ohne Strukturmodell · stark"))
@@ -287,23 +304,28 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
     chosen_packer = "Deflate" if mode not in (0, 1, 4, 6) else None
     transforms = ()
     if use_passes:
-        starts = [(mode, payload, "Mehrfachkompression", chosen_packer)]
-        if fields_layout is not None and mode == 10 and label == "CSV · Feld-Spuren + Deflate":
+        # Keep the new column-phase format as a standalone candidate. Older
+        # multipass decoders can still read every permitted inner mode.
+        first = min((item for item in options if item[0] != 11), key=lambda item: len(item[1]))
+        start_mode, start_payload, start_label = first
+        phase = start_label.removesuffix(" + Deflate") if start_mode not in (0, 2) else None
+        packer = "Deflate" if start_mode not in (0, 1, 4, 6) else None
+        starts = [(start_mode, start_payload, "Mehrfachkompression", packer, phase)]
+        if fields_layout is not None and source_type == "CSV":
             filtered = _strong_deflate(fields_layout, zlib.Z_FILTERED)
-            if filtered != payload:
-                strategy = "CSV-Feldspuren mit Deflate-Filter"
-                starts.append((10, filtered, strategy, "Deflate (Z_FILTERED)"))
-                sizes[strategy] = overhead + len(filtered)
-                if len(filtered) < len(payload):
-                    mode, payload, label = 10, filtered, strategy
-                    chosen_packer = "Deflate (Z_FILTERED)"
-        for first_mode, first_payload, strategy, first_packer in starts:
+            strategy = "CSV-Feldspuren mit Deflate-Filter"
+            sizes[strategy] = overhead + len(filtered)
+            starts.append((10, filtered, strategy, "Deflate (Z_FILTERED)", "CSV · Feld-Spuren"))
+            if len(filtered) < len(payload):
+                mode, payload, label = 10, filtered, strategy
+                chosen_round, chosen_packer, chosen_phase = 1, "Deflate (Z_FILTERED)", "CSV · Feld-Spuren"
+        for first_mode, first_payload, strategy, first_packer, first_phase in starts:
             for rounds, framed in _repeat_candidates(first_mode, first_payload):
                 candidate = f"{strategy} · {rounds} Durchläufe"
                 sizes[candidate] = overhead + len(framed)
                 if len(framed) < min(len(first_payload), len(payload)):
                     mode, payload, label = _PASSES_MODE, framed, candidate
-                    chosen_round, chosen_packer = rounds, first_packer
+                    chosen_round, chosen_packer, chosen_phase = rounds, first_packer, first_phase
                     transforms = tuple(framed[2:2 + 5 * framed[1]:5])
     rounded_passes = tuple(i + 2 for i, transform in enumerate(transforms) if transform in (2, 3))
     archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
