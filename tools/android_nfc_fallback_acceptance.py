@@ -160,6 +160,13 @@ def apk_webview(serial):
         _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
 
 
+def verify_offline_photo_ocr(page):
+    from tools.android_photo_ocr_acceptance import verify as verify_photo_ocr
+
+    verify_photo_ocr(page)
+    print("simpleoffice_android_native_photo_ocr_offline=pass", flush=True)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--serial", required=True)
@@ -188,11 +195,8 @@ def main():
     if args.acoustic_media:
         from tools.android_acoustic_media_acceptance import verify_media
     with apk_webview(serial) as page:
-        if args.photo_ocr:
-            from tools.android_photo_ocr_acceptance import verify as verify_photo_ocr
-
-            verify_photo_ocr(page)
-            print("simpleoffice_android_native_photo_ocr_offline=pass", flush=True)
+        if args.photo_ocr and not args.folder_picker:
+            verify_offline_photo_ocr(page)
         verify(page)
         if args.photo_capture:
             from tools.android_photo_capture_acceptance import verify as verify_photo_capture
@@ -231,6 +235,11 @@ def main():
             verify_restored_import(page, ORIGIN)
             if args.acoustic_media:
                 verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
+            # Photo OCR creates two real documents. The folder scenario asserts
+            # an initially empty catalog and its exact originals after restart.
+            # Keep both assertions: run OCR only after those checks finish.
+            if args.photo_ocr:
+                verify_offline_photo_ocr(page)
 
     if args.contact_preview:
         from tools.android_contact_later_edit_acceptance import resume_contact_roundtrip
@@ -262,7 +271,6 @@ def main():
         print("simpleoffice_calendar_later_android_edit=pass", flush=True)
         verify_revoked_calendar(serial, args.calendar_roundtrip_day, office_id, apk_webview, calendar_device)
         print("simpleoffice_calendar_permission_revocation=pass", flush=True)
-
 
 
 if __name__ == "__main__":
