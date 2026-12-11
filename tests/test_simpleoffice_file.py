@@ -325,9 +325,33 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         compared = self.client.get(address + "/compare?passes=1").get_data(as_text=True)
         self.assertIn('id="phasepack-passes-active"', compared)
         self.assertIn("Mehrfachkompression · 4 Durchläufe", compared)
+        self.assertIn('id="phasepack-winner-phase">CSV · Feld-Spuren</dd>', compared)
+        self.assertIn('id="phasepack-winner-round">2</dd>', compared)
+        self.assertIn("Deflate (Z_FILTERED)", compared)
+        self.assertIn(f'id="phasepack-winner-final">{len(combined.data)} Byte', compared)
         with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
             self.assertEqual(404, self.client.get(address + "/download?passes=1").status_code)
             self.assertEqual(404, self.client.get(address + "/compare?passes=1").status_code)
+
+    def test_comparison_extremes_omit_unavailable_encoders_and_store_references(self):
+        address = self.address("tiny.bin", b"xyz")
+        rows = [("ZIP Store", 700, 1.0), ("A with same size", 85, 1.0),
+                ("B with same size", 85, 2.0), ("Slow codec", 95, 4.0),
+                ("TAR", 990, 1.0), ("Unavailable", None, None),
+                ("SimpleOffice PhasePack", 27, 0.1)]
+
+        def measured(*args, phase_profile, **kwargs):
+            phase_profile.update(selection={"phase": None, "round": 0, "packer": None, "steps": ()},
+                                 sizes={}, mode="Originalbytes")
+            return rows
+
+        with patch("app.documents_routes_simpleoffice_file.compare", side_effect=measured):
+            compared = self.client.get(address + "/compare").get_data(as_text=True)
+        self.assertIn('id="phasepack-winner-phase">No phase</dd>', compared)
+        self.assertIn('id="phasepack-winner-round">0 (stored original bytes)</dd>', compared)
+        self.assertIn('id="phasepack-rival-best">A with same size · 85 Byte', compared)
+        self.assertIn('id="phasepack-rival-worst">Slow codec · 95 Byte', compared)
+        self.assertIn("original is no larger", compared)
 
     def test_permission_and_size_limits_apply_to_both_views(self):
         address = self.address("small.bin", b"small")

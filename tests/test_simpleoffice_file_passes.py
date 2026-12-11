@@ -45,6 +45,20 @@ class ExtraPassTests(unittest.TestCase):
         random = hashlib.shake_256(b"random").digest(32768)
         self.assertEqual(_pack_with_profile(random, name)[0], _pack_with_profile(random, name, use_passes=True)[0])
 
+    def test_profile_keeps_phase_provenance_after_wrapping(self):
+        raw = fixture()
+        ordinary, report = _pack_with_profile(raw, "logger.csv")
+        with_passes, extra = _pack_with_profile(raw, "logger.csv", use_passes=True)
+        self.assertEqual(report["selection"], {
+            "phase": "CSV · Feld-Spuren", "round": 1, "packer": "Deflate", "steps": (),
+        })
+        self.assertEqual(extra["selection"], {
+            "phase": "CSV · Feld-Spuren", "round": 2, "packer": "Deflate (Z_FILTERED)", "steps": (0,),
+        })
+        self.assertLess(len(with_passes), len(ordinary))
+        _, tiny = _pack_with_profile(b"xyz", "tiny.bin", use_passes=True)
+        self.assertEqual(tiny["selection"], {"phase": None, "round": 0, "packer": None, "steps": ()})
+
     @unittest.skipUnless(shutil.which("node"), "requires Node for real decoder")
     def test_each_depth_and_transform_decode_and_bad_frames_fail(self):
         # A valid zlib stream with frequent resets makes the extra paths

@@ -14,6 +14,25 @@
 {% else %}
 <p><a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_compare', document_id=document_id, passes=1) }}">{{ 'Test up to four compression passes' if g.language == 'en' else 'Bis zu vier Kompressionsdurchläufe testen' }}</a></p>
 {% endif %}
+{% set selection = phase_profile.selection %}
+{% set step_names = ['Deflate', 'Byte-Differenz + Deflate', '2 Bit runden + exakter Rest', '4 Bit runden + exakter Rest'] if g.language != 'en' else ['Deflate', 'Byte delta + Deflate', '2-bit rounding + exact remainder', '4-bit rounding + exact remainder'] %}
+<section class="mb-3" aria-labelledby="phasepack-winner-heading">
+<h2 class="h5" id="phasepack-winner-heading">{{ 'Which phase won?' if g.language == 'en' else 'Welche Phase hat gewonnen?' }}</h2>
+<dl class="row mb-2">
+<dt class="col-sm-4">{{ 'Original size' if g.language == 'en' else 'Originalgröße' }}</dt><dd class="col-sm-8">{{ original_size }} Byte</dd>
+<dt class="col-sm-4">{{ 'Selected phase' if g.language == 'en' else 'Gewählte Phase' }}</dt><dd class="col-sm-8" id="phasepack-winner-phase">{{ selection.phase or ('No phase' if g.language == 'en' else 'Keine Phase') }}</dd>
+<dt class="col-sm-4">{{ 'Winning pass' if g.language == 'en' else 'Gewinnerrunde' }}</dt><dd class="col-sm-8" id="phasepack-winner-round">{{ selection.round }}{% if selection.round == 0 %} ({{ 'stored original bytes' if g.language == 'en' else 'Originalbytes gespeichert' }}){% endif %}</dd>
+<dt class="col-sm-4">{{ 'First-pass packer' if g.language == 'en' else 'Packer in Runde 1' }}</dt><dd class="col-sm-8">{{ selection.packer or ('None' if g.language == 'en' else 'Keiner') }}</dd>
+{% if selection.steps %}<dt class="col-sm-4">{{ 'Further passes' if g.language == 'en' else 'Weitere Durchläufe' }}</dt><dd class="col-sm-8"><ol start="2" class="mb-0">{% for step in selection.steps %}<li>{{ step_names[step] }}</li>{% endfor %}</ol></dd>{% endif %}
+<dt class="col-sm-4">{{ 'Final archive' if g.language == 'en' else 'PhasePack-Abschluss' }}</dt><dd class="col-sm-8" id="phasepack-winner-final">{{ final_result[1] }} Byte · {{ '%.2f'|format(final_result[2]) }} ms{% if final_result[1] >= original_size %} ({{ 'original is no larger' if g.language == 'en' else 'Original ist nicht größer' }}){% endif %}</dd>
+{% for title, row, field in [
+  ('Best competitor' if g.language == 'en' else 'Bester Konkurrent', best_rival, 'best'),
+  ('Worst competitor' if g.language == 'en' else 'Schlechtester Konkurrent', worst_rival, 'worst')] %}
+<dt class="col-sm-4">{{ title }}</dt><dd class="col-sm-8" id="phasepack-rival-{{ field }}">{% if row %}{{ row[0] }} · {{ row[1] }} Byte · {{ '%.2f'|format(row[2]) }} ms{% else %}{{ 'Not measured' if g.language == 'en' else 'Nicht gemessen' }}{% endif %}</dd>
+{% endfor %}
+</dl>
+<p class="small">{{ 'Competitors are ranked by archive size. TAR and ZIP Store are uncompressed references.' if g.language == 'en' else 'Konkurrenten sind nach Archivgröße bewertet. TAR und ZIP Store sind unkomprimierte Referenzen.' }}</p>
+</section>
 <div class="table-responsive"><table class="table table-sm">
 <thead><tr><th scope="col">Format</th><th scope="col">{{ 'Size in bytes' if g.language == 'en' else 'Größe in Byte' }}</th><th scope="col">{{ 'Saved in bytes' if g.language == 'en' else 'Ersparnis in Byte' }}</th><th scope="col">{{ 'Pack time (ms)' if g.language == 'en' else 'Packzeit (ms)' }}</th></tr></thead>
 <tbody>{% for label, size, milliseconds in results %}

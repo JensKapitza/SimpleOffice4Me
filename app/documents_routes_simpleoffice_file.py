@@ -61,6 +61,13 @@ def simpleoffice_file_download(document_id):
                                   as_attachment=True, download_name=filename + EXTENSION))
 
 
+def _measured_rivals(results):
+    uncompressed = {"SimpleOffice PhasePack", "TAR", "ZIP Store"}
+    return sorted(((label, size, ms) for label, size, ms in results
+                   if label not in uncompressed and size is not None and ms is not None),
+                  key=lambda row: (row[1], row[0]))
+
+
 @bp.get("/<document_id>/simpleoffice-file/compare")
 @login_required
 def simpleoffice_file_compare(document_id):
@@ -68,9 +75,13 @@ def simpleoffice_file_compare(document_id):
         phase_profile = {}
         use_passes = request.args.get("passes") == "1"
         results = compare(content, filename, phase_profile=phase_profile, use_passes=use_passes)
+        rivals = _measured_rivals(results)
+        final_result = next(row for row in results if row[0] == "SimpleOffice PhasePack")
         return _private(make_response(render_template(
             "documents/simpleoffice_file_compare.html", document_id=document_id,
-            filename=filename, original_size=len(content), results=results, phase_profile=phase_profile, use_passes=use_passes,
+            filename=filename, original_size=len(content), results=results, phase_profile=phase_profile,
+            use_passes=use_passes, final_result=final_result, best_rival=rivals[0] if rivals else None,
+            worst_rival=rivals[-1] if rivals else None,
         )))
 
 

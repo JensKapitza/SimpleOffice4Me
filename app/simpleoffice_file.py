@@ -282,27 +282,34 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
             options.extend(models)
             sizes.update({label: overhead + len(value) for _, value, label in options})
     mode, payload, label = min(options, key=lambda item: len(item[1]))
-    rounded_passes = ()
+    chosen_phase = label.removesuffix(" + Deflate") if mode not in (0, 2) else None
+    chosen_round = int(mode != 0)
+    chosen_packer = "Deflate" if mode not in (0, 1, 4, 6) else None
+    transforms = ()
     if use_passes:
-        starts = [(mode, payload, "Mehrfachkompression")]
+        starts = [(mode, payload, "Mehrfachkompression", chosen_packer)]
         if fields_layout is not None and mode == 10 and label == "CSV · Feld-Spuren + Deflate":
             filtered = _strong_deflate(fields_layout, zlib.Z_FILTERED)
             if filtered != payload:
                 strategy = "CSV-Feldspuren mit Deflate-Filter"
-                starts.append((10, filtered, strategy))
+                starts.append((10, filtered, strategy, "Deflate (Z_FILTERED)"))
                 sizes[strategy] = overhead + len(filtered)
                 if len(filtered) < len(payload):
                     mode, payload, label = 10, filtered, strategy
-        for first_mode, first_payload, strategy in starts:
+                    chosen_packer = "Deflate (Z_FILTERED)"
+        for first_mode, first_payload, strategy, first_packer in starts:
             for rounds, framed in _repeat_candidates(first_mode, first_payload):
                 candidate = f"{strategy} · {rounds} Durchläufe"
                 sizes[candidate] = overhead + len(framed)
                 if len(framed) < min(len(first_payload), len(payload)):
                     mode, payload, label = _PASSES_MODE, framed, candidate
-                    rounded_passes = tuple(i + 2 for i, transform in enumerate(framed[2:2 + 5 * framed[1]:5])
-                                           if transform in (2, 3))
+                    chosen_round, chosen_packer = rounds, first_packer
+                    transforms = tuple(framed[2:2 + 5 * framed[1]:5])
+    rounded_passes = tuple(i + 2 for i, transform in enumerate(transforms) if transform in (2, 3))
     archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
     return archive, {"mode": label, "sizes": sizes, "pdf_gain": pdf_gain,
+                     "selection": {"phase": chosen_phase, "round": chosen_round,
+                                   "packer": chosen_packer, "steps": transforms},
                      "source_type": source_type, "structure_gain": structure_gain, "rounded_passes": rounded_passes,
                      "generator_blocks": generators if mode in (6, 7) else 0,
                      "generator_gain": baseline - min(sizes[names[6]], sizes[names[7]]) if generators else None,
