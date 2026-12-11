@@ -96,9 +96,10 @@ jobs:
           node --version
           python -m unittest -v tests.test_simpleoffice_file tests.test_simpleoffice_file_pdf \
             tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv tests.test_simpleoffice_file_pcm \
-            tests.test_simpleoffice_file_sqlite
+            tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff
           python -m tools.benchmark_simpleoffice_datalogger_archives
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
+          python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
           python -m tools.benchmark_simpleoffice_file_structures \
             static/fontawesome-free-5.15.3-web/metadata/icons.json
           python -m tools.benchmark_simpleoffice_file \
