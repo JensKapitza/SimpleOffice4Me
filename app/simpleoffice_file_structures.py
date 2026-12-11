@@ -7,6 +7,7 @@ import re
 import struct
 
 from .simpleoffice_file_pcm import variants as _pcm_variants
+from .simpleoffice_file_ply import vertex_table as _ply_vertex_table
 from .simpleoffice_file_sqlite import MAGIC as _SQLITE_MAGIC, variants as _sqlite_variants
 from .simpleoffice_file_stl import facets as _stl_facets, variants as _stl_variants
 from .simpleoffice_file_tiff import SIGNATURES as _TIFF_SIGNATURES, raster as _tiff_raster
@@ -287,6 +288,12 @@ def identify(data: bytes, filename: str = "") -> tuple[str | None, Grid | None]:
         if data.startswith(encodings):
             cols = (len(data) - width) // width
             return f"UTF-{width * 8}", Grid(width, 1, cols, cols * width, width)
+    if data.startswith((b"ply\nformat binary_", b"ply\r\nformat binary_")):
+        table = _ply_vertex_table(data)
+        if table is None:
+            return "PLY", None
+        start, vertices, stride = table
+        return "PLY", Grid(start, 1, vertices, vertices * stride, stride)
     if filename.lower().endswith(".stl") and _stl_facets(data):
         return "STL", None
     return _text_type(data), None
