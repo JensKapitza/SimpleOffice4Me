@@ -92,7 +92,7 @@
     return op;
   }
 
-  function failure(op, error) {
+  function failure(op, error, keepPartial = false) {
     const key = error?.message;
     finish(op, key === 'format'
       ? msg('JPEG, PNG, WebP, MP3 oder Ogg auswählen.', 'Choose JPEG, PNG, WebP, MP3 or Ogg.')
@@ -102,7 +102,7 @@
         : error?.name === 'NotAllowedError'
           ? msg('Mikrofonzugriff wurde nicht erlaubt.', 'Microphone access was not allowed.')
           : msg('Übertragung fehlgeschlagen. Keine ungeprüfte Datei wurde gespeichert.',
-              'Transfer failed. No unverified file was saved.'));
+              'Transfer failed. No unverified file was saved.'), keepPartial);
   }
 
   function supported() {
@@ -219,7 +219,7 @@
     op.processor.onaudioprocess = event => {
       if (active !== op || op.finishing) return;
       try { decoder.push(event.inputBuffer.getChannelData(0), onPacket); }
-      catch (error) { failure(op, error); }
+      catch (error) { failure(op, error, true); }
     };
     op.input.connect(op.processor);
     op.processor.connect(op.silent);

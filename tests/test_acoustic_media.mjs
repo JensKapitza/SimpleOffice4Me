@@ -180,7 +180,7 @@ for (const fault of ['create', 'start']) {
   });
 }
 
-function microphoneFixture(source, initialState = 'live') {
+function microphoneFixture(source, initialState = 'live', failAt = 0) {
   const controls = new Map(), timeouts = new Map(), listeners = new Map();
   let context, processor, id = 0;
   function control(name) {
@@ -223,7 +223,11 @@ function microphoneFixture(source, initialState = 'live') {
     add(frame) { this.first = frame; this.parts.set(0, frame); }
   }
   class Decoder {
-    push(_data, callback) { callback({count: 2}); }
+    calls = 0;
+    push(_data, callback) {
+      if (++this.calls === failAt) throw Error('decoder failure');
+      callback({count: 2});
+    }
   }
   const window = {
     AudioContext, crypto: {subtle: {}}, addEventListener() {},
@@ -282,3 +286,30 @@ test('explicit stop removes the track listener and retains its own status', asyn
   assert.equal(f.context().state, 'closed');
   assert.equal(f.control('status').textContent, 'Stopped.');
 });
+
+for (const failAt of [1, 2]) {
+  test(`decoder failure retains only existing incomplete media blocks (packet ${failAt})`, async () => {
+    const source = readFileSync(new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+    const f = microphoneFixture(source, 'live', failAt);
+    f.control('receive').click();
+    await Promise.resolve();
+    await Promise.resolve();
+    const event = {inputBuffer: {getChannelData: () => new Float32Array(1)}};
+    for (let i = 0; i < failAt; i++) f.processor().onaudioprocess(event);
+    assert.equal(f.context().state, 'closed');
+    assert.equal(f.track.readyState, 'ended');
+    assert.equal(f.listeners.size, 0);
+    assert.equal(f.processor().onaudioprocess, null);
+    assert.equal(f.control('stop').disabled, true);
+    assert.equal(f.control('receive').disabled, false);
+    assert.equal(f.control('save').hidden, true);
+    assert.match(f.control('status').textContent, /Transfer failed/);
+    assert.equal(f.control('resume').hidden, failAt === 1);
+    assert.equal(f.timeouts.size, failAt === 1 ? 0 : 1);
+    if (failAt === 2) {
+      assert.match(f.control('retained').textContent, /1 \/ 2 blocks/);
+      f.control('discard').click();
+      assert.equal(f.timeouts.size, 0);
+    }
+  });
+}
