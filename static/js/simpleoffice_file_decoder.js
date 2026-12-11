@@ -324,6 +324,45 @@
     return out;
   }
 
+  function sqliteFromLayout(layout, size) {
+    const header = 10;
+    if (layout.length < header) fail();
+    const view = new DataView(layout.buffer, layout.byteOffset, layout.byteLength);
+    const stride = view.getUint32(4), width = view.getUint16(8);
+    if (stride < 512 || stride > 65536 || (stride & (stride - 1)) ||
+        size % stride || size < 3 * stride || ![32, 128, 256].includes(width)) fail();
+    const pages = size / stride;
+    const mapStart = header + stride;
+    const dataStart = mapStart + pages - 1;
+    if (layout.length !== size + header + pages - 1) fail();
+    const magic = [83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0];
+    if (!magic.every((byte, i) => byte === layout[header + i])) fail();
+    const code = view.getUint16(header + 16);
+    if ((code === 1 ? 65536 : code) !== stride) fail();
+    const order = layout.subarray(mapStart, dataStart);
+    const counts = [0, 0, 0, 0, 0], seen = counts.slice(), offsets = counts.slice();
+    for (const group of order) {
+      if (group > 4) fail();
+      counts[group]++;
+    }
+    let next = dataStart;
+    for (let group = 0; group < counts.length; group++) {
+      offsets[group] = next;
+      next += counts[group] * stride;
+    }
+    const output = new Uint8Array(size);
+    output.set(layout.subarray(header, mapStart));
+    for (let i = 0; i < order.length; i++) {
+      const group = order[i], index = seen[group]++;
+      const prefix = offsets[group] + index * width;
+      const body = offsets[group] + counts[group] * width + index * (stride - width);
+      const target = (i + 1) * stride;
+      output.set(layout.subarray(prefix, prefix + width), target);
+      output.set(layout.subarray(body, body + stride - width), target + width);
+    }
+    return output;
+  }
+
   async function structureArchive(body, size) {
     const layout = await inflate(body, 2 * size + 24);
     if (layout.length < 8) fail();
@@ -335,6 +374,8 @@
       return columnsFromLayout(layout, size);
     if (layout[0] === 80 && layout[1] === 67 && layout[2] === 77 && layout[3] === 49)
       return pcmFromLayout(layout, size);
+    if (layout[0] === 83 && layout[1] === 81 && layout[2] === 76 && layout[3] === 49)
+      return sqliteFromLayout(layout, size);
     throw new UnknownArchiveFormat();
   }
 

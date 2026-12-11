@@ -244,3 +244,17 @@ Lokale Messung (Linux, Python 3.12.16; Packen, Median aus drei Durchläufen). Qu
 | Künstliche Welle, 1.048.634 B | 260.866 / 949,48 | **105.705 / 1.670,63** | 164.061 / 261,45* |
 
 Alle drei vollständigen Originale aus PhasePack bytegleich rekonstruiert. FLAC 12 bleibt bei den zwei realen Quellen kleiner. *Bei der künstlichen WAV stellte FFmpeg/FLAC die Samples, aber nicht die komplette WAV-Datei wieder her. Laufzeiten aus den Läufen vor und nach der Änderung, keine CI-Grenzwerte.
+
+### SQLite: reversible page groups / SQL1
+
+PhasePack erkennt vollständige SQLite-Dateien anhand der Kennung und des Seitenrasters (siehe [SQLite-Dateiformat](https://www.sqlite.org/fileformat2.html)). Es startet SQLite nicht und führt keine Abfragen auf der Eingabe aus. Die erste Seite bleibt unverändert; weitere Seiten werden nach ihrem ersten Byte in fünf feste Gruppen sortiert (vier B-Tree-Kennungen und ein Rest). Dies ist nur ein Muster, keine Interpretation von Datenbankinhalten. In jeder Gruppe werden 32, 128 oder 256 Bytes pro Seite als eigene Spur zusammengelegt. Gewählt wird automatisch das kleinste vollständige Archiv, auch wenn es keinen Vorteil durch SQLite-Gruppierung gibt.
+
+Modus 10, Layout `SQL1`: Magic (4 B), Seitengröße (u32 BE), Präfixlänge (u16 BE), unveränderte erste Seite, ein Gruppencode je Folgeseite in Originalreihenfolge (0–4), danach pro Gruppe alle Präfixe und dann alle Seitenreste. Kodierung der Gruppencodes: 1/2/3/4 für erstes Byte 2/5/10/13, sonst 0. Größen, Grenzen und Original-CRC werden offline geprüft. Der aktualisierte Offline-Helfer ist für neue SQL1-Archive erforderlich und liest auch ältere Archive.
+
+Wichtig: Ein Archiv enthält die eingestellte Datei bytegenau, nicht automatisch eine konsistente Sicherung einer laufenden SQLite-Datenbank. Bei einer laufenden Datenbank zuerst einen SQLite-Backup-Snapshot erzeugen, damit noch nicht übertragene WAL-Änderungen nicht fehlen.
+
+EN: SQLite snapshots compete with bounded reversible grouping of their fixed-size pages. No SQLite engine opens the input; the offline decoder restores the original file and metadata, not hidden sidecars. Use a consistent snapshot rather than copying a live database file on its own.
+
+Referenzmessung: `python -m tools.benchmark_simpleoffice_sqlite`, im CI mit `--require-7z`; ZIP Deflate 9, ZIP LZMA und echte 7-Zip-Profile sind unabhängig von der Wahl des App-Formats.
+
+Beispiel aus dem lokalen Vergleich (SQLite erzeugte 15.000 synthetische Messwerte mit Zeit-/Kanalindex, 1.415.168 B, Seiten zu 1.024 B): PhasePack ohne Struktur 389.175 B, starkes ungefiltertes Deflate 370.331 B, SQLite-Seitengruppen 331.745 B, ZIP Deflate 9 369.658 B, ZIP LZMA 192.598 B. ZIP LZMA bleibt bei diesem Beispiel kleiner und packt schneller (Median 468 ms gegenüber 4.837 ms für PhasePack mit Analyse). Der Offline-JavaScript-Test prüft die komplette Ausgabe; anschließend öffnet SQLite die Testkopie im unveränderlichen Modus und bestätigt Integrität und Zeilenzahl.
