@@ -272,6 +272,10 @@ Kein neues Archivlayout und kein neuer Decoder: Der bestehende GRID-Modus konkur
 
 EN: TIFF 6.0 single-image, uncompressed contiguous 8-bit strips are optional candidates for the same reversible GRID layout. Unsupported or losing layouts fall back to ordinary PhasePack. No decoder or offline package-format change.
 
+### Näherung plus exakter Rest (QNT1)
+Für geeignete Dateien probiert der Encoder ein grobes Modell: von jedem Byte bleiben im Modell nur die oberen Bits. Die übrigen 1, 2, 3 oder 4 Bits werden als kompakter, unabhängiger Korrekturstrom gespeichert. Kleine Stichproben am Anfang, in der Mitte und am Ende wählen, ob eine Kandidatin vollständig berechnet wird. Das ist eine begrenzte Suche, keine Garantie auf ein globales Optimum. Gewählt wird das kleinste vollständige Archiv aus den tatsächlich getesteten Kandidaten, inklusive Header und Korrekturen. Zufallsdaten und kleine Dateien können beim bisherigen Verfahren bleiben.
+
+Der vorhandene Strukturmodus 10 erhält das Layout `QNT1`: Kennung, Breite (ein Byte), ein Modellbyte pro Originalbyte, danach die gepackten Korrekturbits (niedrigste Bits zuerst, letzte ungenutzte Bits null). Ein passender Offline-Entpacker rekonstruiert jedes Originalbyte und prüft wie bisher Länge und CRC. Fehlt der Rest oder ist er beschädigt, wird keine Datei ausgegeben. Kein Ersatz für Übertragungs-Fehlerkorrektur: Die nötigen Korrekturinformationen müssen im Archiv vorhanden sein.
 ### Packzeit: exakt gleiche Kandidaten mit weniger Python-Arbeit
 
 Der Encoder zählt ungleiche Bytepositionen exakt in einer Ganzzahloperation. Jede Korrektur kostet mindestens zwei Bytes; Kandidaten, die damit schon nicht mehr gewinnen können, werden gar nicht erst als Bytefolge aufgebaut. Es gibt keine Stichprobenabkürzung, keine abweichende Gewinnersuche und kein neues Archivformat. Die CI vergleicht Archive und Kandidatengrößen gegen die bisherige skalare Verarbeitung, inklusive Grenzen der variablen Ganzzahlkodierung.
