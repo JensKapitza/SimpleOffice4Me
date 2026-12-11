@@ -406,6 +406,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         layered = bytes((value + (30 if i % 47 == 0 else 0)) & 255 for i, value in enumerate(rng))
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
+        from tests.test_simpleoffice_file_npy import raster_fixture
         from tests.test_simpleoffice_file_hybrid import fixture as hybrid_fixture
         from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
         from tests.test_simpleoffice_file_ply import fixture as ply_fixture
@@ -422,6 +423,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         cases = (
             ("adaptive.bin", adaptive, (4, 5), "simpleoffice_phasepack_offline_sha256=pass"),
             ("generator.bin", layered, (6, 7), "simpleoffice_phasepack_generator_offline_sha256=pass"),
+            ("array.npy", raster_fixture(), (10,), "simpleoffice_phasepack_npy_offline_sha256=pass"),
             ("pdf-layout.pdf", pdf, (8, 9), "simpleoffice_phasepack_pdf_layout_offline_sha256=pass"),
             ("structure.wav", wav, (10,), "simpleoffice_phasepack_structures_offline_sha256=pass"),
             ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10, 11), "simpleoffice_phasepack_csv_offline_sha256=pass"),
