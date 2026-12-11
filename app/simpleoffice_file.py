@@ -40,6 +40,17 @@ def _varint(value: int) -> bytes:
     return bytes(result)
 
 
+def _differences(left: bytes, right: bytes) -> int:
+    """Count unequal positions in equal-length byte strings."""
+    xor = int.from_bytes(left, "little") ^ int.from_bytes(right, "little")
+    # The low bit of each byte receives only bits from that same byte.
+    xor |= xor >> 1
+    xor |= xor >> 2
+    xor |= xor >> 4
+    mask = int.from_bytes(b"\x01" * len(left), "little")
+    return (xor & mask).bit_count()
+
+
 def _phase_candidates(sample: bytes) -> list[int]:
     # Propose lags from repeated symbol positions, independent of symbol
     # ordering. Nearly constant tracks are uninformative; lag 1 explicitly
@@ -66,8 +77,9 @@ def _phase_candidates(sample: bytes) -> list[int]:
                         key=lambda period: (-votes[period] / (len(sample) - period), period))[:10]
     scored = []
     for period in (1, *(period for period in candidates if votes[period] >= 4)):
-        hits = sum(a == b for a, b in zip(sample[period:], sample))
-        score = hits / (len(sample) - period)
+        length = len(sample) - period
+        hits = length - _differences(sample[period:], sample[:length])
+        score = hits / length
         if score >= 0.30:
             scored.append((-score, period))
     return [period for _, period in sorted(scored)[:6]]
@@ -93,10 +105,18 @@ def _phase_block(block: bytes, compete: int) -> bytes | None:
 
 def _add_corrections(prefix: bytearray, block: bytes, prediction: bytes, compete: int) -> bytes | None:
     # Exact remainder in source order. The first delta is from index -1.
+    # A delta and a value require at least two bytes per correction.
+    # This rejects provably losing candidates without visiting every pair in Python.
+    if len(block) == len(prediction) and len(prefix) + 2 * _differences(block, prediction) >= compete:
+        return None
     previous = -1
     for index, (value, predicted) in enumerate(zip(block, prediction)):
         if value != predicted:
-            prefix.extend(_varint(index - previous - 1))
+            delta = index - previous - 1
+            if delta < 128:
+                prefix.append(delta)
+            else:
+                prefix.extend(_varint(delta))
             prefix.append(value)
             previous = index
             if len(prefix) >= compete:
@@ -213,8 +233,23 @@ def _pdf_candidates(content: bytes, *, use_generators: bool):
     return candidates
 
 
+def _column_phase_candidates(layout: bytes, source_type: str):
+    """Layer classic or adaptive block phases over a reversible column layout."""
+    phase, mixed, _, modeled, _, groups, _ = _phase_streams(
+        layout, use_generators=False, generator_hint=None
+    )
+    for mode, value, enabled, title in (
+        (1, phase, modeled, "Phase 64 KiB"),
+        (4, mixed, groups, "Phase adaptiv 4/64 KiB"),
+    ):
+        if enabled:
+            payload = struct.pack(">IB", len(layout), mode) + _strong_deflate(value)
+            yield (11, payload, f"{source_type} · Feld-Spuren + {title} + Deflate")
+
+
 def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = True,
-                       generator_hint: GeneratorHint | None = None, use_pdf: bool = True, use_structure: bool = True):
+                       generator_hint: GeneratorHint | None = None, use_pdf: bool = True, use_structure: bool = True,
+                       use_column_phases: bool = True):
     """Return one archive and the sizes before selecting a payload."""
     if len(content) > LIMIT:
         raise ValueError("archive size limit")
@@ -244,11 +279,15 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
         pdf_gain = min(len(value) for _, value, _ in options) - min(len(value) for _, value, _ in pdf_options)
         options.extend(pdf_options)
         sizes.update({label: overhead + len(value) for _, value, label in options})
-    source_type, grid = identify(content)
+    source_type, grid = identify(content, filename)
     structure_gain = None
     if use_structure:
-        models = [(10, _strong_deflate(body), f"{source_type} · {kind} + Deflate")
-                  for kind, body in _structure_variants(content, source_type, grid)]
+        models = []
+        for kind, body in _structure_variants(content, source_type, grid):
+            models.append((10, _strong_deflate(body), f"{source_type} · {kind} + Deflate"))
+            if (use_column_phases and source_type in ("CSV", "TSV") and kind == "Feld-Spuren"
+                    and len(content) >= BLOCK and len(body) <= 2 * len(content) + 24):
+                models.extend(_column_phase_candidates(body, source_type))
         if models:
             if not pdf_options:
                 options.append((2, _strong_deflate(content), "Deflate ohne Strukturmodell · stark"))
