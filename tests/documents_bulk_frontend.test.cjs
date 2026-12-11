@@ -23,7 +23,7 @@ class Element {
 
 function page(size, language = 'en') {
   const parts = Object.fromEntries([
-    'count', 'status', 'progress', 'progress-bar', 'reload', 'tags', 'folder', 'tags-apply', 'move-apply',
+    'count', 'status', 'progress', 'progress-bar', 'reload', 'tags', 'folder', 'tags-apply', 'move-apply', 'phasegrid',
   ].map(name => [name, new Element()]));
   parts.tags.value = 'selected-tag';
   parts.folder.value = 'archive/2026';
@@ -35,23 +35,32 @@ function page(size, language = 'en') {
   const bar = new Element();
   bar.querySelector = selector => parts[selector.slice(11, -1)] || null;
   bar.dataset = {bulkLanguage: language, bulkTagsUrl: '/documents/bulk-tags',
-    bulkMoveUrl: '/documents/bulk-move'};
+    bulkMoveUrl: '/documents/bulk-move', bulkPhasegridUrl: '/documents/phasegrid/bundle/download',
+    bulkPhasegridCsrf: 'fixture-csrf'};
   const requests = [];
   const timers = [];
   let reloaded = 0;
+  const downloads = [];
   const fetch = (url, options) => new Promise((resolve, reject) => {
-    requests.push({url, redirect: options.redirect, data: JSON.parse(options.body), resolve, reject});
+    requests.push({url, redirect: options.redirect, headers: options.headers, data: JSON.parse(options.body), resolve, reject});
   });
   vm.runInNewContext(script, {
-    document: {querySelector: () => bar, querySelectorAll: () => boxes},
+    document: {querySelector: () => bar, querySelectorAll: () => boxes, body: {append() {}},
+      createElement: () => ({click() { downloads.push(this.download); }, remove() {}})},
+    URL: {createObjectURL: () => 'blob:fixture', revokeObjectURL() {}},
     window: {location: {reload: () => reloaded++}, setTimeout: fn => timers.push(fn)},
     fetch,
   });
   const tick = () => new Promise(resolve => setImmediate(resolve));
   return {
-    parts, bar, boxes, requests, timers, reloads: () => reloaded,
+    parts, bar, boxes, requests, timers, downloads, reloads: () => reloaded,
     async reply(index, updated, failed) {
       requests[index].resolve({ok: true, json: async () => ({updated, failed})});
+      await tick();
+    },
+    async archive(index, statusCode) {
+      requests[index].resolve({ok: statusCode === 200, status: statusCode,
+        headers: {get: () => 'application/vnd.simpleoffice.phasegrid-bundle'}, blob: async () => ({})});
       await tick();
     },
     async drop(index) {
@@ -140,4 +149,25 @@ test('explicit per-document rejection remains visible without stopping later ind
   assert.doesNotMatch(p.parts.status.textContent, /unconfirmed|not sent/);
   assert.equal(p.parts.reload.hidden, false);
   assert.equal(p.timers.length, 0);
+});
+
+test('PhaseGrid sends only selected IDs, then downloads and keeps selection', async () => {
+  const p = page(3);
+  p.boxes[1].checked = false;
+  p.boxes[1].fire('change');
+  assert.equal(p.parts.phasegrid.disabled, false);
+  p.parts.phasegrid.fire();
+  p.parts['move-apply'].fire();
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.requests[0].url, '/documents/phasegrid/bundle/download');
+  assert.equal(p.requests[0].headers['X-CSRF-Token'], 'fixture-csrf');
+  assert.deepEqual(p.requests[0].data, {ids: ['doc-0', 'doc-2']});
+  await p.archive(0, 200);
+  assert.deepEqual(p.downloads, ['simpleoffice.phasegrid-bundle']);
+  assert(p.boxes[0].checked && !p.boxes[1].checked && p.boxes[2].checked);
+  p.parts.phasegrid.fire();
+  await p.archive(1, 409);
+  assert.equal(p.downloads.length, 1);
+  assert.match(p.parts.status.textContent, /distinct and safe/);
+  assert.equal(p.parts.phasegrid.disabled, false);
 });
