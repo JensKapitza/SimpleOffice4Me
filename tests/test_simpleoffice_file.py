@@ -310,6 +310,25 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             self.assertIn(b"sha256-", decoder.data)
             self.assertNotIn(source, decoder.data)
 
+    def test_multi_pass_is_explicit_and_remains_within_document_permissions(self):
+        from tests.test_simpleoffice_file_passes import fixture
+
+        address = self.address("logger.csv", fixture())
+        standard = self.client.get(address + "/download")
+        combined = self.client.get(address + "/download?passes=1")
+        self.assertEqual(standard.status_code, 200)
+        self.assertEqual(combined.status_code, 200)
+        self.assertNotEqual(standard.data[4], 12)
+        self.assertEqual(combined.data[4], 12)
+        self.assertLess(len(combined.data), len(standard.data))
+        self.assertEqual("private, no-store", combined.headers["Cache-Control"])
+        compared = self.client.get(address + "/compare?passes=1").get_data(as_text=True)
+        self.assertIn('id="phasepack-passes-active"', compared)
+        self.assertIn("Mehrfachkompression · 4 Durchläufe", compared)
+        with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
+            self.assertEqual(404, self.client.get(address + "/download?passes=1").status_code)
+            self.assertEqual(404, self.client.get(address + "/compare?passes=1").status_code)
+
     def test_permission_and_size_limits_apply_to_both_views(self):
         address = self.address("small.bin", b"small")
         with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
@@ -385,9 +404,15 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             with self.subTest(mode=name):
                 self._verify_offline_download(name, data, modes, marker, decoder.data, expect, sync_playwright)
 
-    def _verify_offline_download(self, name, raw, modes, marker, decoder, expect, sync_playwright):
+        from tests.test_simpleoffice_file_passes import fixture as passes_fixture
+        self._verify_offline_download(
+            "logger.csv", passes_fixture(), (12,), "simpleoffice_phasepack_multipass_offline_sha256=pass",
+            decoder.data, expect, sync_playwright, passes=True,
+        )
+
+    def _verify_offline_download(self, name, raw, modes, marker, decoder, expect, sync_playwright, passes=False):
         address = self.address(name, raw)
-        bundle = self.client.get(address + "/download")
+        bundle = self.client.get(address + "/download", query_string={"passes": 1} if passes else None)
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
         if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv", "pcm-predictor.wav", "snapshot.db", "tiff-rgb.tif"):

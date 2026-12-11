@@ -281,3 +281,8 @@ Lokaler Vergleich: Median aus drei Packläufen je Encoder, gleiche Eingaben, Pyt
 | SQLite-Messdaten | 334.810 | 4,316 | 2,080 |
 
 EN: exact mismatch counting and provable lower bounds skip building losing payloads; the wire format, selected archive and all scored sizes stay unchanged.
+
+### Bis zu vier Kompressionsdurchläufe
+Unter **Kompression vergleichen → Bis zu vier Kompressionsdurchläufe testen** untersucht PhasePack das beste normale komprimierte Ergebnis weiter. Pro Runde konkurrieren Deflate und reversible Byte-Differenzen mit Deflate; nur die kleinere Zwischenvariante läuft weiter. Die Übersicht zeigt die vollständigen gemessenen Archive für Runde 2, 3 und 4. Falls alle größer sind, bleibt das normale Ergebnis erhalten. Die gewöhnliche Downloadoption bleibt unverändert. Das ist eine begrenzte Suche, keine Garantie auf ein globales Optimum.
+
+Modus 12: vorhandener innerer Kompressionsmodus (u8), Anzahl zusätzlicher Durchläufe (u8, 1 bis 3), pro Runde Transformation (u8) und ursprüngliche Rundengröße (u32, Big Endian), danach der letzte komprimierte Datenstrom. Der aktuelle Offline-Entpacker dreht die Schritte in umgekehrter Reihenfolge um. Jeder Schritt hat ein festes Größenlimit, verschachtelter Modus 12 ist ausgeschlossen; abschließend werden Originalgröße und CRC geprüft. Erst danach kann gespeichert werden.

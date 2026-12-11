@@ -378,20 +378,48 @@
     return fail();
   }
 
+  async function decodePayload(mode, body, size) {
+    if (mode === 2 || mode === 3 || mode === 5 || mode === 7)
+      body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
+    return mode === 10 ? await structureArchive(body, size)
+      : mode >= 8 ? await pdfArchive(body, size, mode)
+      : [1, 3, 4, 5, 6, 7].includes(mode) ? phaseDecode(body, size, mode >= 4, mode >= 6) : body;
+  }
+
+  async function repeatArchive(body, size) {
+    if (body.length < 8) fail();
+    const mode = body[0], count = body[1], start = 2 + count * 5;
+    if (![2, 3, 5, 7, 8, 9, 10].includes(mode) || count < 1 || count > 3 || start >= body.length) fail();
+    const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+    const steps = [];
+    for (let i = 0; i < count; i++) {
+      const flags = body[2 + 5 * i], length = view.getUint32(3 + 5 * i);
+      if (flags > 1 || !length || length > LIMIT) fail();
+      steps.push([flags, length]);
+    }
+    if (body.length >= steps[0][1]) fail();
+    let payload = body.subarray(start);
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const [flags, length] = steps[i];
+      payload = await inflate(payload, length);
+      if (payload.length !== length) fail();
+      if (flags)
+        for (let j = 1; j < payload.length; j++) payload[j] = (payload[j] + payload[j - 1]) & 255;
+    }
+    return decodePayload(mode, payload, size);
+  }
+
   async function unpack(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length < 17 || bytes.length > MAX_ARCHIVE ||
         bytes[0] !== 83 || bytes[1] !== 80 || bytes[2] !== 80 || bytes[3] !== 49 || bytes[5] !== 0) fail();
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const mode = bytes[4], nameSize = view.getUint16(6), size = view.getUint32(8), checksum = view.getUint32(12);
-    if (mode > 10 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
+    if ((mode > 10 && mode !== 12) || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
     let name = new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(16, 16 + nameSize));
     if (!name || /^ |[ .]$|[\/\\:<>"|?*\p{Cc}\p{Cf}]/u.test(name) ||
         /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(name)) name = 'original.bin';
-    let body = bytes.subarray(16 + nameSize);
-    if (mode === 2 || mode === 3 || mode === 5 || mode === 7) body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
-    const data = mode === 10 ? await structureArchive(body, size)
-      : mode >= 8 ? await pdfArchive(body, size, mode)
-      : [1, 3, 4, 5, 6, 7].includes(mode) ? phaseDecode(body, size, mode >= 4, mode >= 6) : body;
+    const body = bytes.subarray(16 + nameSize);
+    const data = mode === 12 ? await repeatArchive(body, size) : await decodePayload(mode, body, size);
     if (data.length !== size || crc32(data) !== checksum) fail();
     return {name, data};
   }

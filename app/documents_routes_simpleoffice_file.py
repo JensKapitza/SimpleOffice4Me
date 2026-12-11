@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import BoundedSemaphore
 
-from flask import abort, g, make_response, render_template, send_file
+from flask import abort, g, make_response, render_template, request, send_file
 
 from .auth import login_required
 from .documents_core import _storage, bp
@@ -57,7 +57,7 @@ def _private(response):
 @login_required
 def simpleoffice_file_download(document_id):
     with _phasepack_input(document_id) as (filename, content):
-        return _private(send_file(io.BytesIO(pack(content, filename)), mimetype=MIME,
+        return _private(send_file(io.BytesIO(pack(content, filename, use_passes=request.args.get("passes") == "1")), mimetype=MIME,
                                   as_attachment=True, download_name=filename + EXTENSION))
 
 
@@ -66,10 +66,11 @@ def simpleoffice_file_download(document_id):
 def simpleoffice_file_compare(document_id):
     with _phasepack_input(document_id) as (filename, content):
         phase_profile = {}
-        results = compare(content, filename, phase_profile=phase_profile)
+        use_passes = request.args.get("passes") == "1"
+        results = compare(content, filename, phase_profile=phase_profile, use_passes=use_passes)
         return _private(make_response(render_template(
             "documents/simpleoffice_file_compare.html", document_id=document_id,
-            filename=filename, original_size=len(content), results=results, phase_profile=phase_profile,
+            filename=filename, original_size=len(content), results=results, phase_profile=phase_profile, use_passes=use_passes,
         )))
 
 

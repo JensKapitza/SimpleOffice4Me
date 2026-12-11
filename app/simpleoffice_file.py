@@ -8,6 +8,7 @@ import zlib
 
 from .simpleoffice_file_generators import GeneratorHint, candidates as _generator_candidates, predict as _predict
 from .simpleoffice_file_pdf import variants as _pdf_variants
+from .simpleoffice_file_passes import MODE as _PASSES_MODE, candidates as _repeat_candidates
 from .simpleoffice_file_structures import identify, variants as _structure_variants
 
 LIMIT = 4 * 1024 * 1024
@@ -234,7 +235,8 @@ def _pdf_candidates(content: bytes, *, use_generators: bool):
 
 
 def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = True,
-                       generator_hint: GeneratorHint | None = None, use_pdf: bool = True, use_structure: bool = True):
+                       generator_hint: GeneratorHint | None = None, use_pdf: bool = True, use_structure: bool = True,
+                       use_passes: bool = False):
     """Return one archive and the sizes before selecting a payload."""
     if len(content) > LIMIT:
         raise ValueError("archive size limit")
@@ -276,6 +278,13 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
             options.extend(models)
             sizes.update({label: overhead + len(value) for _, value, label in options})
     mode, payload, label = min(options, key=lambda item: len(item[1]))
+    if use_passes:
+        original_mode, original_payload = mode, payload
+        for rounds, framed in _repeat_candidates(original_mode, original_payload):
+            candidate = f"Mehrfachkompression · {rounds} Durchläufe"
+            sizes[candidate] = overhead + len(framed)
+            if len(framed) < len(payload):
+                mode, payload, label = _PASSES_MODE, framed, candidate
     archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
     return archive, {"mode": label, "sizes": sizes, "pdf_gain": pdf_gain,
                      "source_type": source_type, "structure_gain": structure_gain,
@@ -286,12 +295,13 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
                      if modeled_blocks or mixed_models else None}
 
 
-def pack(content: bytes, filename: str, *, generator_hint: GeneratorHint | None = None) -> bytes:
+def pack(content: bytes, filename: str, *, generator_hint: GeneratorHint | None = None,
+         use_passes: bool = False) -> bytes:
     """Pick the smallest complete payload; a producer hint is only a prediction."""
-    return _pack_with_profile(content, filename, generator_hint=generator_hint)[0]
+    return _pack_with_profile(content, filename, generator_hint=generator_hint, use_passes=use_passes)[0]
 
 
-def compare(content: bytes, filename: str, *, phase_profile: dict | None = None
+def compare(content: bytes, filename: str, *, phase_profile: dict | None = None, use_passes: bool = False
             ) -> list[tuple[str, int | None, float | None]]:
     """Measure actual single-file archives at fixed, documented settings."""
     import gzip
@@ -330,7 +340,7 @@ def compare(content: bytes, filename: str, *, phase_profile: dict | None = None
         return buffer.getvalue()
 
     def pack_measured():
-        archive, profile = _pack_with_profile(content, filename)
+        archive, profile = _pack_with_profile(content, filename, use_passes=use_passes)
         if phase_profile is not None:
             phase_profile.update(profile)
         return archive

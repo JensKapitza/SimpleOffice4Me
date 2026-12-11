@@ -6,6 +6,11 @@
 <h1 class="h3">{{ 'Compression comparison' if g.language == 'en' else 'Kompressionsvergleich' }}</h1>
 <p class="text-break">{{ filename }} · {{ original_size }} Byte</p>
 <p>{{ 'Measured archive sizes for this file, including headers and name. TAR itself does not compress.' if g.language == 'en' else 'Gemessene Archivgrößen für diese Datei, inklusive Dateiname und Kopfzeilen. TAR selbst komprimiert nicht.' }}</p>
+{% if use_passes %}
+<p class="alert alert-info" id="phasepack-passes-active">{{ 'Multi-pass comparison is active. The smallest measured archive is kept. A new offline decoder is required if an extra pass wins.' if g.language == 'en' else 'Mehrfachvergleich ist aktiv. Das kleinste gemessene Archiv gewinnt. Wenn ein Zusatzdurchlauf gewinnt, ist ein aktueller Offline-Entpacker nötig.' }}</p>
+{% else %}
+<p><a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_compare', document_id=document_id, passes=1) }}">{{ 'Test up to four compression passes' if g.language == 'en' else 'Bis zu vier Kompressionsdurchläufe testen' }}</a></p>
+{% endif %}
 <div class="table-responsive"><table class="table table-sm">
 <thead><tr><th scope="col">Format</th><th scope="col">{{ 'Size in bytes' if g.language == 'en' else 'Größe in Byte' }}</th><th scope="col">{{ 'Saved in bytes' if g.language == 'en' else 'Ersparnis in Byte' }}</th><th scope="col">{{ 'Pack time (ms)' if g.language == 'en' else 'Packzeit (ms)' }}</th></tr></thead>
 <tbody>{% for label, size, milliseconds in results %}
@@ -31,6 +36,9 @@
 <details class="mb-3"><summary>{{ 'Show all PhasePack modes' if g.language == 'en' else 'Alle PhasePack-Modi anzeigen' }}</summary><ul>{% for mode, size in phase_profile.sizes.items() %}<li>{{ mode }}: {{ size }} Byte</li>{% endfor %}</ul></details>
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id) }}">SimpleOffice PhasePack</a>
+{% if use_passes %}
+<a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id, passes=1) }}">{{ 'Download with multi-pass comparison' if g.language == 'en' else 'Mit Mehrfachvergleich herunterladen' }}</a>
+{% endif %}
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_decoder') }}">{{ 'Download offline decoder' if g.language == 'en' else 'Offline-Entpacker herunterladen' }}</a>
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.detail', document_id=document_id) }}">{{ 'Back to original' if g.language == 'en' else 'Zurück zum Original' }}</a>
 </p>
