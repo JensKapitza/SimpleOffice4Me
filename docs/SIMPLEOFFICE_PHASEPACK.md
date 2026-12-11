@@ -8,7 +8,7 @@ Auf dem Zielgerät die vorher einmal heruntergeladene `simpleoffice-phasepack-of
 
 ## Format und Auswahl
 
-`SPP1`, ein Byte Modus, ein reserviertes Nullbyte, UTF-8-Namenslänge (u16), Originalgröße (u32), Original-CRC32 (u32), dann Dateiname und Nutzdaten. Integer sind Big Endian. CRC32 erkennt typische Beschädigungen, bestätigt aber keinen Absender. Modi: 0 Original, 1 Phase, 2 zlib(Original), 3 zlib(Phase). Kleinste **komplette** Repräsentation gewinnt; bereits komprimierte oder zufällige Daten können wegen Kopfzeile und Dateiname leicht größer werden.
+`SPP1`, ein Byte Modus, ein reserviertes Nullbyte, UTF-8-Namenslänge (u16), Originalgröße (u32), Original-CRC32 (u32), dann Dateiname und Nutzdaten. Integer sind Big Endian. CRC32 erkennt typische Beschädigungen, bestätigt aber keinen Absender. Modi: 0 Original, 1 Phase, 2 zlib(Original), 3 zlib(Phase), 4 adaptiv, 5 zlib(adaptiv), 6 Generatorstrom, 7 zlib(Generatorstrom). Kleinste **komplette** Repräsentation gewinnt; bereits komprimierte oder zufällige Daten können wegen Kopfzeile und Dateiname leicht größer werden.
 
 Phase: je 64 KiB ein eigener Block, ein Modusbyte und u32 Nutzdatenlänge. Die Betragswerte selbst werden nicht als künstliche Frequenzen mit mehrstelliger Präzision kodiert. Wiederkehrende Symbolpositionen liefern Kandidatenperioden (Korrelation), maximal 512; je Phase steht der voraussichtliche Bytewert in der Tabelle. Abweichungen sind nullbasierte ULEB128-Positionsdeltas zum letzten Abweichungsindex plus Originalbyte. Ungeeignete Blöcke bleiben roh. Das ist zunächst ein diskretes Phasenmodell, keine Fourier-Transformation. Der Decoder prüft Länge, erlaubte Blöcke und CRC; er begrenzt auch dekomprimierte Daten.
 
@@ -143,3 +143,67 @@ Python 3.12.16, x86_64, Linux; Median aus 3 Packläufen.
 Modus 4 ergänzt den Phase-Strom um adaptive Gruppen, Modus 5 ist derselbe Strom mit Deflate. Die bisherigen Formate 0–3 unverändert lesbar. Ein Typ-2-Rahmen steht für einen 64-KiB-Bereich, dessen Inhalt aus bis zu 16 Teilrahmen à 4 KiB besteht (letzter ggf. kürzer). Teilrahmen dürfen nicht nochmals geschachtelt sein. Der Encoder versucht die Unterteilung nur, wenn der Datenbereich wenigstens 8 KiB groß ist und eine sichere Byte-Untergrenze sie nicht schon ausschließt. Dann erhält jede 4-KiB-Region bei Bedarf eine eigene Phase. Die Unterteilung muss inklusive Daten und Rahmen gegen den 64-KiB-Rahmen gewinnen. Die endgültige Archivwahl vergleicht weiterhin die vollständigen Kandidaten, auch mit Deflate und Original. Das garantiert den kleinsten **versuchten** Kandidaten, nicht ein globales Optimum über alle denkbaren Modelle. Überlagerte Träger für dieselben Positionen bleiben davon getrennt.
 
 Zusatzprüfung auf 1 MiB mit neuer 137-Byte-Periode alle 4 KiB: 35.826 Byte adaptiv statt 41.616 Byte bester bisheriger Kandidat (5.790 Byte weniger, rund 14 %). Mit gleichbleibender Periode blieb 64 KiB gewählt; bei Pseudozufall blieben die Daten unverändert. Byteidentischer unabhängiger Decoder-Rundlauf lokal grün. Einzelmessung des adaptiven Beispiels ca. 1.262 ms, keine Laufzeitgarantie. Die Tabelle oben bleibt Referenz des vorherigen Vergleichslaufs; die durchgehende CI ermittelt sie für jeden neuen Stand neu.
+
+
+## Generatorphase: reproduzierbares Rauschen plus Welle
+
+Für ein geeignetes Stück kann PhasePack statt frei gespeicherter Bytes einen bekannten mathematischen Generator und dessen 32-Bit-Anfangszustand speichern. Unterstützt sind Xorshift32 (Schritte 13/17/5, Zustand ungleich null) und LCG32 (Multiplikator 1664525, Inkrement 1013904223, modulo 2³²). Startzustand zuerst little-endian ausgeben und erst dann weiterschalten. PhasePack rät nicht alle Seeds durch: Es rechnet die ersten 16 ausgerichteten Wörter zurück; mindestens vier müssen denselben Anfangszustand ergeben. Ein paar Änderungen am Anfang sind deshalb tolerierbar. Der Offline-Entpacker übernimmt keine fremden Generatoren, Skripte oder Formeln, und unbekanntes Pseudozufallsrauschen bleibt unverändert oder wird vom bisherigen besten Verfahren gepackt.
+
+Der Generatorstrom benutzt dieselben 64/4-KiB-Grenzen, Literal- und Phasenrahmen. Rahmen 3 trägt Typ (u8, 1 Xorshift32 / 2 LCG32), Zustand (u32 big-endian) und die üblichen Positionsdeltas mit Ersatzbyte. Rahmen 4 hat denselben Kopf; danach folgt ein normaler periodischer Phasenkörper über **(Original − Generator) mod 256** mit exakten Korrekturen. Der Decoder bildet die Summe modulo 256. So kann dieselbe Position gleichzeitig einen Generatoranteil und eine Welle haben, nicht nur verschiedene Modelle in verschiedenen Blöcken. Ein dichtes oder unbekanntes Mischsignal kann den Startwert verdecken; der Encoder hat keine blinde Trennung beliebiger Wellen und kein frei eingebettetes Programm. Ungeeignete Dateien bleiben im besten bisherigen Modus; der Zusatzgewinn wird gegen den besten vollständigen Kandidaten **ohne** Generator ausgewiesen, nicht nur gegen Deflate.
+
+Die Offline-HTML aus diesem Stand liest weiterhin Modi 0–5, alte HTML-Entpacker lehnen die neuen Modi 6/7 ab. Für neue Archive gegebenenfalls den aktualisierten Entpacker einmal herunterladen. Die Grenze bleibt 4 MiB. Nur zwei fest eingebaute Rechenregeln, begrenzte Rahmen, streng steigende Korrekturpositionen und CRC-Prüfung vor Ausgabe; kein Kontakt zum Netz und keine Dateiausgabe für ungültige Archive. CRC ist weiterhin keine Authentifizierung.
+
+Die CI führt die synthetischen Kontrollen sowie reale PDF- und JSON-Reposamples mit beiden 7-Zip-Profilen aus. Lokal reproduzierbar:
+
+```sh
+python -m tools.benchmark_simpleoffice_file --generators-only \
+  libs/jbig2enc/fcd14492.pdf static/fontawesome-free-5.15.3-web/metadata/icons.json
+```
+
+Weitere reale Dateien von 1–4 MiB können als Argumente übergeben werden. Der Vergleich liest sie lokal, druckt Namen und SHA-256, veröffentlicht keine Eingabedateien, und misst auch PhasePack ohne Generator-Suche. Für private Daten ist der Vergleich in SimpleOffice vorgesehen.
+
+[Messwerte mit fünf echten Dateien und zwei synthetischen Generatorfällen](SIMPLEOFFICE_PHASEPACK_GENERATORS_BENCHMARK.md).
+
+### Startwert aus deinem eigenen Programm übergeben
+
+Eine durchgehende Welle kann alle vollständigen 32-Bit-Wörter verändern. Dann reicht die automatische Startwertsuche nicht. Für bekannte Quelldaten kann der Erzeuger seinen **nicht geheimen** Startzustand beim Packen direkt übergeben:
+
+```sh
+python -m tools.pack_phasepack daten.bin daten.simpleoffice-phasepack \
+  --generator xorshift32 --first-word 0x9fe5a025
+```
+
+Alternativ in Python: `pack(data, "daten.bin", generator_hint=GeneratorHint(1, 0x9fe5a025))`; `GeneratorHint` wird aus `app.simpleoffice_file_generators` importiert. Für LCG32 ist die ID 2 bzw. `--generator lcg32`. Der Startwert bezeichnet das erste vollständig ausgegebene 32-Bit-Wort an Byteposition null, nicht den Zustand vor einem eventuell separat ausgeführten PRNG-Schritt. Diese Version unterstützt Quellen, die ab Byte null durchgehend diesem Generator folgen; keine frei definierbaren Offsets, keine Formel und keine beliebige Generatordatei. Den Hinweis gibt es in API und Kommandozeile, nicht als neues Feld im Dokumentbereich.
+
+PhasePack versucht den Hinweis neben den normalen Kandidaten und korrigiert jede Abweichung. Ein falscher Startwert verändert deshalb nicht die Originaldaten. Wenn er nichts spart, wird er nicht verwendet. Der Offline-Entpacker benötigt keinen zusätzlichen Startwert; die benötigten Blockzustände stehen ohnehin im bisherigen Archivformat. Generatoren und der übergebene Startwert sind kein Schutz für Geheimnisse. Die CLI überschreibt keine vorhandenen Zielarchive und entfernt eine neu angelegte Teilausgabe bei gemeldeten Schreib- oder Abschlussfehlern. Ein Prozessabbruch oder ein Dateisystemfehler, der auch das Entfernen verhindert, kann weiterhin eine Teildatei hinterlassen.
+
+## PDF: LZW-Bitstruktur je Datei kombinieren
+
+Bei einem PDF mit direkt gespeicherten LZW-Streams probiert der Encoder pro Datei drei verlustfreie Anordnungen der LZW-Codewörter: obere Bits als Bytes, als Halbbytes oder jeweils als eigene Bitebene. Für **jede** Anordnung wird separat gemessen: starkes Deflate allein sowie, wenn ein Modell passt, 64-KiB-Phase, adaptive 4/64-KiB-Phase und Generator mit exaktem Rest vor starkem Deflate. Stärkeres, normales Deflate ohne Vorstufe und sämtliche bisherigen Datei-Optionen bleiben im Rennen. Der Gewinner ist das kleinste **vollständige** getestete Archiv einschließlich aller Kopfdaten, nicht ein theoretisches Optimum. Ein explizit gegebener Startwert ist nur in der ursprünglichen Reihenfolge gültig und wird nach einer Umsortierung nicht übernommen.
+
+Die Analyse ist Bestandteil des Packens; sie ist nicht die Benchmark-Methode und hängt nicht von Dateiendung, Vorwissen zum Dokument oder externen Programmen ab. In **Kompression vergleichen** sieht man Kandidatengrößen und **Vorteil der PDF-Vorstufe** gegenüber dem besten Profil ohne Vorstufe. Ist die Zahl negativ oder null, wird die Vorstufe nicht ausgewählt. PDFs ohne unterstütztes LZW, etwa JBIG2- oder Flate-PDFs, bleiben beim normalen Ablauf. Bereits gepackte Objektdaten werden nicht als Bilder oder Text analysiert; die Vorstufe sortiert nur bereits kodierte LZW-Wörter um.
+
+Neue Archivmodi 8 (Deflate über PDF-Layout) und 9 (Deflate über Phase/Generator über PDF-Layout). Modus 9 speichert zunächst die Layoutgröße als u32 und einen Typ 1/4/6 für den jeweiligen PhasePack-Strom. Layoutkopf `LZWP`: Anordnung u8 (0 Byte, 1 Halbbyte, 2 vier Bitebenen), drei reservierte Nullbytes, fünf u32 (Streamzahl, Literalbytes, Anzahl Codewörter, Länge oberer Ebene(n), Länge Restbytes); dann pro erfasstem Stream drei u32 für Literalstrecke, Codewortanzahl und Restlänge. Darauf folgen verbliebene Originalbytes, niederwertige Codebytes, obere Ebenen sowie Füllbits und zusätzliche Restbytes. Alle Kopfzahlen sind Big Endian. Beim Wiederaufbau bleiben alle Originalbytes einschließlich Metadaten, Streamenden und möglicher Signaturen unverändert. Modi 0–7 sind mit der neuen Offline-HTML weiter lesbar; alte HTML-Entpacker lehnen die neuen Modi ab.
+
+Nur einfache, direkt begrenzte LZW-Streams mit Standard-EarlyChange werden erkannt. Keine LZW-Dekompression zu unbeschränkten Pixeldaten, keine PDF-Umsetzung, kein Netzwerk. Bereits vorhandene Archivgrenze 4 MiB für das Original, höchstens 4.096 Streams und maximal doppelte Originalgröße plus 4.096 Byte für die reversible Zwischenbeschreibung. Der Decoder prüft alle Teilgrößen, Codes, Endmarkierungen und die CRC des gesamten Originals, bevor er eine Datei anbietet. Ein Paket, das mehr Rechenzeit kostet und keine Bytes spart, erhält keinen Vorrang.
+
+## Strukturmodelle über mehrere Dateiformate
+
+PhasePack erkennt Formate anhand von Signaturen oder begrenzten Proben im Inhalt. Eine Dateiendung allein reicht nicht. **Kompression vergleichen** zeigt den erkannten Typ, die Größe aller getesteten Kandidaten und den Vorteil des besten Strukturmodells gegenüber dem besten Kandidaten ohne diese zusätzliche Vorstufe. Ist der Vorteil nicht positiv, bleibt es beim üblichen Archiv. Die Suche findet das kleinste vollständige Archiv unter den versuchten Modellen, nicht ein theoretisches Optimum.
+
+| Eingabe | Reversible Modelle |
+| --- | --- |
+| WAV PCM und IEEE-Float mit unterstützt aufgebautem RIFF; AIFF PCM | Bytepositionen pro Sample und Kanal getrennt; Differenz zur vorherigen Probe pro Spur |
+| BMP (unkomprimierte 8-, 24- und 32-Bit-Raster), binäres PGM/PPM | Pixel-/Byte-Spuren, horizontale oder vertikale Nachbardifferenz; ungenutzte Zeilenbytes bleiben erhalten |
+| UTF-16/32 mit BOM | Kodierungseinheiten zu Byte-Spuren umordnen; BOM und Restbytes erhalten |
+| UTF-8-Text, JSON/JSONL, XML/HTML/SVG, CSV/TSV | Umkehrbare Spuren für Buchstaben, Ziffern, Leerraum, Mehrbyte- und Sonderzeichen; bei gleichförmigen CSV/TSV ohne Anführungszeichen zusätzlich Spalten trennen |
+| PDF mit direkt begrenzten LZW-Streams | Die getrennt beschriebenen PDF-LZW-Kandidaten |
+| PNG, JPEG, GIF, WebP, TIFF, PSD, ZIP/Office, GZIP, 7z, XZ, Zstandard, FLAC, Ogg, MP4/ISO-BMFF, ELF, PE oder nicht unterstützte Varianten | Signatur erkannt, keine neue Umkodierung; bisherige allgemeine Verfahren bleiben verfügbar |
+
+Text und Tabellen werden **nicht** semantisch neu gespeichert. Escape-Sequenzen, Zeilenenden, Trennzeichen, Metadaten und Originalbytes bleiben unverändert. Erkennung von Textfamilien ist eine Heuristik und keine Dokumentvalidierung. Es wird kein eingebetteter Code gestartet und kein Fremdparser zur Rekonstruktion benutzt.
+
+Modus 10 ist starkes Deflate über eines der Layouts `GRID`, `TEXT` oder `COLS`. Alle Kopffelder sind Big Endian. `GRID` speichert Prädiktortyp, Gruppengröße, reservierte Null, Start, Anzahl Zeilen/Spalten und Zeilenlänge; danach Prefix/Suffix, Byte-Spuren und Zeilenfüllbytes. Prädiktoren sind unverändert, Vorgänger in derselben Zeile oder darüber, jeweils Differenz modulo 256. `TEXT` speichert die Anzahl Steuerbytes und pro Steuerbyte Spur in den oberen drei Bits, Länge minus eins in den übrigen fünf Bits, gefolgt von den Zeichenspuren. `COLS` speichert Separator, Spaltenzahl, abschließenden Zeilenumbruch und Zeilenzahl, danach spaltenweise u16-Feldlängen und die Feldbytes. Ausgabe bleibt auf 4 MiB begrenzt; das Layout darf maximal doppelte Originalgröße plus 24 Bytes belegen. Abgeschnittene oder widersprüchliche Layoutdaten werden vor einem Download abgelehnt. Ältere Offline-Entpacker lehnen Modus 10 ab; die aktualisierte HTML-Datei liest weiterhin alle älteren Modi.
+
+Reproduzieren: `python -m tools.benchmark_simpleoffice_file_structures DATEI [WEITERE_DATEIEN ...]` zeigt Typ, Kandidaten, Zeit und die Abweichung gegenüber abgeschalteter Struktursuche. Bei schon komprimierten Formaten ist ein Nullgewinn ein normales Ergebnis.
+
+[Vollständige Vergleichstabelle mit realen und synthetischen Dateien](SIMPLEOFFICE_PHASEPACK_STRUCTURES_BENCHMARK.md).
