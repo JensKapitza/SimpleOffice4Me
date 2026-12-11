@@ -18,6 +18,13 @@ def fixture(dtype, shape, raw, *, fortran=False, version=1):
     return b"\x93NUMPY" + bytes((version, 0)) + len(header).to_bytes(prefix - 8, "little") + header + raw
 
 
+def raster_fixture():
+    # Vary in both physical directions, using genuine big-endian integers.
+    values = b"".join(struct.pack(">h", (r * 11 + c * 3) % 32000)
+                      for r in range(128) for c in range(256))
+    return fixture(">i2", (128, 256), values)
+
+
 class NPYPhaseTests(unittest.TestCase):
     def test_only_bounded_contiguous_primitive_layouts(self):
         for version in (1, 2, 3):
@@ -39,10 +46,7 @@ class NPYPhaseTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "requires Node to check the unchanged offline decoder")
     def test_smallest_archive_wins_and_exact_original_is_restored(self):
-        # Vary in both physical directions, using genuine big-endian integers.
-        values = b"".join(struct.pack(">h", (r * 11 + c * 3) % 32000)
-                          for r in range(128) for c in range(256))
-        raw = fixture(">i2", (128, 256), values)
+        raw = raster_fixture()
         archive, stats = _pack_with_profile(raw, "array.npy")
         self.assertIn("NPY ·", stats["mode"])
         self.assertEqual(archive[4], 10)
