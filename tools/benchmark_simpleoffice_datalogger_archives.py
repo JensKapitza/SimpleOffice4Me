@@ -58,7 +58,7 @@ def main():
                 print(f"| {filename} | {label} | nicht gemessen | – |")
             else:
                 print(f"| {filename} | {label} | {size} | {statistics.median(times):.2f} |")
-        for model in ("Deflate ohne Strukturmodell · stark", "CSV · Zeichen-Spuren + Deflate", "CSV · Feld-Spuren + Deflate"):
+        for model in (m for m in profile["sizes"] if m.startswith(("Deflate ohne Strukturmodell", "CSV · "))):
             print(f"| {filename} | {model} | {profile['sizes'][model]} | – |")
         print(f"SHA-256 {filename}: {hashlib.sha256(data).hexdigest()}; Original {len(data)} B", flush=True)
 
