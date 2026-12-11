@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import BoundedSemaphore
 
-from flask import abort, g, make_response, render_template, send_file
+from flask import abort, g, make_response, render_template, request, send_file
 
 from .auth import login_required
 from .documents_core import _storage, bp
@@ -57,8 +57,15 @@ def _private(response):
 @login_required
 def simpleoffice_file_download(document_id):
     with _phasepack_input(document_id) as (filename, content):
-        return _private(send_file(io.BytesIO(pack(content, filename)), mimetype=MIME,
+        return _private(send_file(io.BytesIO(pack(content, filename, use_passes=request.args.get("passes") == "1")), mimetype=MIME,
                                   as_attachment=True, download_name=filename + EXTENSION))
+
+
+def _measured_rivals(results):
+    uncompressed = {"SimpleOffice PhasePack", "TAR", "ZIP Store"}
+    return sorted(((label, size, ms) for label, size, ms in results
+                   if label not in uncompressed and size is not None and ms is not None),
+                  key=lambda row: (row[1], row[0]))
 
 
 @bp.get("/<document_id>/simpleoffice-file/compare")
@@ -66,10 +73,15 @@ def simpleoffice_file_download(document_id):
 def simpleoffice_file_compare(document_id):
     with _phasepack_input(document_id) as (filename, content):
         phase_profile = {}
-        results = compare(content, filename, phase_profile=phase_profile)
+        use_passes = request.args.get("passes") == "1"
+        results = compare(content, filename, phase_profile=phase_profile, use_passes=use_passes)
+        rivals = _measured_rivals(results)
+        final_result = next(row for row in results if row[0] == "SimpleOffice PhasePack")
         return _private(make_response(render_template(
             "documents/simpleoffice_file_compare.html", document_id=document_id,
             filename=filename, original_size=len(content), results=results, phase_profile=phase_profile,
+            use_passes=use_passes, final_result=final_result, best_rival=rivals[0] if rivals else None,
+            worst_rival=rivals[-1] if rivals else None,
         )))
 
 
@@ -83,13 +95,16 @@ def simpleoffice_file_decoder():
     )
     if "</script" in script.lower():
         abort(500)
-    digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
+    script_hash = hashlib.sha256(script.encode("utf-8"))
+    digest = base64.b64encode(script_hash.digest()).decode("ascii")
+    revision = script_hash.hexdigest()[:12]
     html = (
         '<!doctype html><html lang="de"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \x27none\x27; script-src \x27sha256-'
         + digest + '\x27; base-uri \x27none\x27; form-action \x27none\x27">'
         '<title>SimpleOffice PhasePack offline öffnen</title></head><body><main><h1>SimpleOffice PhasePack offline öffnen</h1>'
+        f'<p>Entpacker-Kennung: <code id="sof-revision">{revision}</code></p>'
         '<p>Archiv auswählen. Es wird auf diesem Gerät geprüft und entpackt, ohne Upload.</p>'
         '<label for="sof-archive">SimpleOffice-Datei</label> '
         '<input type="file" id="sof-archive" accept=".simpleoffice-phasepack,application/vnd.simpleoffice.phasepack">'
@@ -97,4 +112,4 @@ def simpleoffice_file_decoder():
         '</main><script>' + script + '</script></body></html>'
     )
     return _private(send_file(io.BytesIO(html.encode("utf-8")), mimetype="text/html; charset=utf-8",
-                              as_attachment=True, download_name="simpleoffice-phasepack-offline.html"))
+                              as_attachment=True, download_name=f"simpleoffice-phasepack-offline-{revision}.html"))

@@ -6,6 +6,12 @@ from dataclasses import dataclass
 import re
 import struct
 
+from .simpleoffice_file_pcm import variants as _pcm_variants
+from .simpleoffice_file_ply import vertex_table as _ply_vertex_table
+from .simpleoffice_file_sqlite import MAGIC as _SQLITE_MAGIC, variants as _sqlite_variants
+from .simpleoffice_file_stl import facets as _stl_facets, variants as _stl_variants
+from .simpleoffice_file_tiff import SIGNATURES as _TIFF_SIGNATURES, raster as _tiff_raster
+
 _MODEL = struct.Struct(">4sBBHIIII")
 _SPACE = b" \t\r\n\v\f"
 _TEXT_RUNS = re.compile(rb"[A-Za-z_]+|[0-9]+|[ \t\r\n]+|[\x80-\xff]+|[^A-Za-z_0-9 \t\r\n\x80-\xff]+")
@@ -209,8 +215,47 @@ def _text_type(data: bytes) -> str | None:
     return _csv_type(sample, partial=len(sample) < len(data)) or "UTF-8-Text"
 
 
-def identify(data: bytes) -> tuple[str | None, Grid | None]:
-    """Inspect signatures and bounded headers, not the extension or external parsers."""
+_NPY_MAGIC = b"\x93NUMPY"
+_NPY_HEADER = re.compile(
+    rb"\{'descr': '([<>|])([uifb])([1248])', 'fortran_order': (True|False), "
+    rb"'shape': \(([0-9]{1,7}), *(?:([0-9]{1,7}),?)?\), *\} *\n"
+)
+
+
+def _npy_grid(data: bytes) -> Grid | None:
+    version = data[6:8]
+    if version not in (b"\x01\0", b"\x02\0", b"\x03\0"):
+        return None
+    prefix = 10 if version == b"\x01\0" else 12
+    if len(data) < prefix:
+        return None
+    length = int.from_bytes(data[8:prefix], "little")
+    start = prefix + length
+    if not 0 < length <= 4096 or start > len(data) or start % 16:
+        return None
+    match = _NPY_HEADER.fullmatch(data[prefix:start])
+    if not match:
+        return None
+    endian, kind, width_text, order, first, second = match.groups()
+    width = int(width_text)
+    if ((endian == b"|") != (width == 1) or (kind == b"b" and width != 1)
+            or (kind == b"f" and width == 1)):
+        return None
+    if second is None:
+        rows, cols = 1, int(first)
+    elif order == b"True":
+        rows, cols = int(second), int(first)  # contiguous Fortran columns
+    else:
+        rows, cols = int(first), int(second)
+    stride = cols * width
+    if stride * rows != len(data) - start:
+        return None
+    grid = Grid(start, rows, cols, stride, width)
+    return grid if grid.valid(len(data)) else None
+
+
+def identify(data: bytes, filename: str = "") -> tuple[str | None, Grid | None]:
+    """Inspect signatures and bounded headers, using a filename hint only for binary STL."""
     magic = data[:4]
     if magic == b"RIFF" and data[8:12] == b"WAVE":
         return "WAV", _audio(data, True)
@@ -228,6 +273,13 @@ def identify(data: bytes) -> tuple[str | None, Grid | None]:
         at = _u32(data, 60)
         if data[at:at + 4] == b"PE\0\0":
             return "PE", None
+    if data.startswith(_NPY_MAGIC):
+        return "NPY", _npy_grid(data)
+    if data.startswith(_SQLITE_MAGIC):
+        return "SQLite", None
+    if data[:4] in _TIFF_SIGNATURES:
+        shape = _tiff_raster(data)
+        return "TIFF", Grid(*shape) if shape else None
     for signature, label in _KNOWN:
         if data.startswith(signature):
             return label, None
@@ -236,6 +288,14 @@ def identify(data: bytes) -> tuple[str | None, Grid | None]:
         if data.startswith(encodings):
             cols = (len(data) - width) // width
             return f"UTF-{width * 8}", Grid(width, 1, cols, cols * width, width)
+    if data.startswith((b"ply\nformat binary_", b"ply\r\nformat binary_")):
+        table = _ply_vertex_table(data)
+        if table is None:
+            return "PLY", None
+        start, vertices, stride = table
+        return "PLY", Grid(start, 1, vertices, vertices * stride, stride)
+    if filename.lower().endswith(".stl") and _stl_facets(data):
+        return "STL", None
     return _text_type(data), None
 
 
@@ -310,6 +370,12 @@ def _delimited_layout(data: bytes, kind: str) -> bytes | None:
 
 
 def variants(data: bytes, label: str | None, grid: Grid | None):
+    if label == "STL":
+        yield from _stl_variants(data)
+    if label == "SQLite":
+        yield from _sqlite_variants(data)
+    if label == "WAV" and grid is not None and grid.valid(len(data)):
+        yield from _pcm_variants(data, _chunks(data, "little"))
     if grid is not None and grid.valid(len(data)):
         for mode, name in enumerate(("Byte-Spuren", "Nachbar-Differenz", "Zeilen-Differenz")):
             if mode != 2 or grid.rows > 1:

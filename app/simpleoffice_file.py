@@ -8,6 +8,8 @@ import zlib
 
 from .simpleoffice_file_generators import GeneratorHint, candidates as _generator_candidates, predict as _predict
 from .simpleoffice_file_pdf import variants as _pdf_variants
+from .simpleoffice_file_passes import MODE as _PASSES_MODE, candidates as _repeat_candidates
+from .simpleoffice_file_quantized import variants as _quantized_variants
 from .simpleoffice_file_structures import identify, variants as _structure_variants
 
 LIMIT = 4 * 1024 * 1024
@@ -40,6 +42,17 @@ def _varint(value: int) -> bytes:
     return bytes(result)
 
 
+def _differences(left: bytes, right: bytes) -> int:
+    """Count unequal positions in equal-length byte strings."""
+    xor = int.from_bytes(left, "little") ^ int.from_bytes(right, "little")
+    # The low bit of each byte receives only bits from that same byte.
+    xor |= xor >> 1
+    xor |= xor >> 2
+    xor |= xor >> 4
+    mask = int.from_bytes(b"\x01" * len(left), "little")
+    return (xor & mask).bit_count()
+
+
 def _phase_candidates(sample: bytes) -> list[int]:
     # Propose lags from repeated symbol positions, independent of symbol
     # ordering. Nearly constant tracks are uninformative; lag 1 explicitly
@@ -66,8 +79,9 @@ def _phase_candidates(sample: bytes) -> list[int]:
                         key=lambda period: (-votes[period] / (len(sample) - period), period))[:10]
     scored = []
     for period in (1, *(period for period in candidates if votes[period] >= 4)):
-        hits = sum(a == b for a, b in zip(sample[period:], sample))
-        score = hits / (len(sample) - period)
+        length = len(sample) - period
+        hits = length - _differences(sample[period:], sample[:length])
+        score = hits / length
         if score >= 0.30:
             scored.append((-score, period))
     return [period for _, period in sorted(scored)[:6]]
@@ -93,10 +107,18 @@ def _phase_block(block: bytes, compete: int) -> bytes | None:
 
 def _add_corrections(prefix: bytearray, block: bytes, prediction: bytes, compete: int) -> bytes | None:
     # Exact remainder in source order. The first delta is from index -1.
+    # A delta and a value require at least two bytes per correction.
+    # This rejects provably losing candidates without visiting every pair in Python.
+    if len(block) == len(prediction) and len(prefix) + 2 * _differences(block, prediction) >= compete:
+        return None
     previous = -1
     for index, (value, predicted) in enumerate(zip(block, prediction)):
         if value != predicted:
-            prefix.extend(_varint(index - previous - 1))
+            delta = index - previous - 1
+            if delta < 128:
+                prefix.append(delta)
+            else:
+                prefix.extend(_varint(delta))
             prefix.append(value)
             previous = index
             if len(prefix) >= compete:
@@ -184,8 +206,8 @@ def _phase_streams(data: bytes, *, use_generators: bool, generator_hint: Generat
     return bytes(classic), bytes(mixed), bytes(generated), classic_models, mixed_models, groups, generator_models
 
 
-def _strong_deflate(data: bytes) -> bytes:
-    codec = zlib.compressobj(9, zlib.DEFLATED, 15, 9)
+def _strong_deflate(data: bytes, strategy: int = zlib.Z_DEFAULT_STRATEGY) -> bytes:
+    codec = zlib.compressobj(9, zlib.DEFLATED, 15, 9, strategy)
     return codec.compress(data) + codec.flush()
 
 
@@ -213,8 +235,23 @@ def _pdf_candidates(content: bytes, *, use_generators: bool):
     return candidates
 
 
+def _column_phase_candidates(layout: bytes, source_type: str):
+    """Layer classic or adaptive block phases over a reversible column layout."""
+    phase, mixed, _, modeled, _, groups, _ = _phase_streams(
+        layout, use_generators=False, generator_hint=None
+    )
+    for mode, value, enabled, title in (
+        (1, phase, modeled, "Phase 64 KiB"),
+        (4, mixed, groups, "Phase adaptiv 4/64 KiB"),
+    ):
+        if enabled:
+            payload = struct.pack(">IB", len(layout), mode) + _strong_deflate(value)
+            yield (11, payload, f"{source_type} · Feld-Spuren + {title} + Deflate")
+
+
 def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = True,
-                       generator_hint: GeneratorHint | None = None, use_pdf: bool = True, use_structure: bool = True):
+                       generator_hint: GeneratorHint | None = None, use_pdf: bool = True, use_structure: bool = True,
+                       use_column_phases: bool = True, use_passes: bool = False):
     """Return one archive and the sizes before selecting a payload."""
     if len(content) > LIMIT:
         raise ValueError("archive size limit")
@@ -244,11 +281,20 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
         pdf_gain = min(len(value) for _, value, _ in options) - min(len(value) for _, value, _ in pdf_options)
         options.extend(pdf_options)
         sizes.update({label: overhead + len(value) for _, value, label in options})
-    source_type, grid = identify(content)
+    source_type, grid = identify(content, filename)
     structure_gain = None
+    fields_layout = None
     if use_structure:
-        models = [(10, _strong_deflate(body), f"{source_type} · {kind} + Deflate")
-                  for kind, body in _structure_variants(content, source_type, grid)]
+        models = []
+        for kind, body in _structure_variants(content, source_type, grid):
+            models.append((10, _strong_deflate(body), f"{source_type} · {kind} + Deflate"))
+            if use_passes and body.startswith(b"COLS"):
+                fields_layout = body
+            if (use_column_phases and source_type in ("CSV", "TSV") and kind == "Feld-Spuren"
+                    and len(content) >= BLOCK and len(body) <= 2 * len(content) + 24):
+                models.extend(_column_phase_candidates(body, source_type))
+        models.extend((10, _strong_deflate(body), f"{kind} + Deflate")
+                      for kind, body in _quantized_variants(content))
         if models:
             if not pdf_options:
                 options.append((2, _strong_deflate(content), "Deflate ohne Strukturmodell · stark"))
@@ -256,9 +302,40 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
             options.extend(models)
             sizes.update({label: overhead + len(value) for _, value, label in options})
     mode, payload, label = min(options, key=lambda item: len(item[1]))
+    chosen_phase = label.removesuffix(" + Deflate") if mode not in (0, 2) else None
+    chosen_round = int(mode != 0)
+    chosen_packer = "Deflate" if mode not in (0, 1, 4, 6) else None
+    transforms = ()
+    if use_passes:
+        # Keep the new column-phase format as a standalone candidate. Older
+        # multipass decoders can still read every permitted inner mode.
+        first = min((item for item in options if item[0] != 11), key=lambda item: len(item[1]))
+        start_mode, start_payload, start_label = first
+        phase = start_label.removesuffix(" + Deflate") if start_mode not in (0, 2) else None
+        packer = "Deflate" if start_mode not in (0, 1, 4, 6) else None
+        starts = [(start_mode, start_payload, "Mehrfachkompression", packer, phase)]
+        if fields_layout is not None and source_type == "CSV":
+            filtered = _strong_deflate(fields_layout, zlib.Z_FILTERED)
+            strategy = "CSV-Feldspuren mit Deflate-Filter"
+            sizes[strategy] = overhead + len(filtered)
+            starts.append((10, filtered, strategy, "Deflate (Z_FILTERED)", "CSV · Feld-Spuren"))
+            if len(filtered) < len(payload):
+                mode, payload, label = 10, filtered, strategy
+                chosen_round, chosen_packer, chosen_phase = 1, "Deflate (Z_FILTERED)", "CSV · Feld-Spuren"
+        for first_mode, first_payload, strategy, first_packer, first_phase in starts:
+            for rounds, framed in _repeat_candidates(first_mode, first_payload):
+                candidate = f"{strategy} · {rounds} Durchläufe"
+                sizes[candidate] = overhead + len(framed)
+                if len(framed) < min(len(first_payload), len(payload)):
+                    mode, payload, label = _PASSES_MODE, framed, candidate
+                    chosen_round, chosen_packer, chosen_phase = rounds, first_packer, first_phase
+                    transforms = tuple(framed[2:2 + 5 * framed[1]:5])
+    rounded_passes = tuple(i + 2 for i, transform in enumerate(transforms) if transform in (2, 3))
     archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
     return archive, {"mode": label, "sizes": sizes, "pdf_gain": pdf_gain,
-                     "source_type": source_type, "structure_gain": structure_gain,
+                     "selection": {"phase": chosen_phase, "round": chosen_round,
+                                   "packer": chosen_packer, "steps": transforms},
+                     "source_type": source_type, "structure_gain": structure_gain, "rounded_passes": rounded_passes,
                      "generator_blocks": generators if mode in (6, 7) else 0,
                      "generator_gain": baseline - min(sizes[names[6]], sizes[names[7]]) if generators else None,
                      "modeled_blocks": mixed_models if mode in (4, 5) else modeled_blocks if mode in (1, 3) else 0,
@@ -266,12 +343,13 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
                      if modeled_blocks or mixed_models else None}
 
 
-def pack(content: bytes, filename: str, *, generator_hint: GeneratorHint | None = None) -> bytes:
+def pack(content: bytes, filename: str, *, generator_hint: GeneratorHint | None = None,
+         use_passes: bool = False) -> bytes:
     """Pick the smallest complete payload; a producer hint is only a prediction."""
-    return _pack_with_profile(content, filename, generator_hint=generator_hint)[0]
+    return _pack_with_profile(content, filename, generator_hint=generator_hint, use_passes=use_passes)[0]
 
 
-def compare(content: bytes, filename: str, *, phase_profile: dict | None = None
+def compare(content: bytes, filename: str, *, phase_profile: dict | None = None, use_passes: bool = False
             ) -> list[tuple[str, int | None, float | None]]:
     """Measure actual single-file archives at fixed, documented settings."""
     import gzip
@@ -310,7 +388,7 @@ def compare(content: bytes, filename: str, *, phase_profile: dict | None = None
         return buffer.getvalue()
 
     def pack_measured():
-        archive, profile = _pack_with_profile(content, filename)
+        archive, profile = _pack_with_profile(content, filename, use_passes=use_passes)
         if phase_profile is not None:
             phase_profile.update(profile)
         return archive

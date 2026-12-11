@@ -1,6 +1,7 @@
 """Document archives: byte integrity, comparison measurements and access control."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import shutil
@@ -309,6 +310,93 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             self.assertIn("attachment;", decoder.headers["Content-Disposition"])
             self.assertIn(b"sha256-", decoder.data)
             self.assertNotIn(source, decoder.data)
+            script = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
+            embedded = script.read_text(encoding="utf-8").encode("utf-8")
+            self.assertIn(b"<script>" + embedded + b"</script>", decoder.data)
+            script_hash = hashlib.sha256(embedded)
+            self.assertIn(b"sha256-" + base64.b64encode(script_hash.digest()), decoder.data)
+            revision = script_hash.hexdigest()[:12]
+            self.assertIn(f"simpleoffice-phasepack-offline-{revision}.html", decoder.headers["Content-Disposition"])
+            self.assertIn(f'id="sof-revision">{revision}</code>'.encode(), decoder.data)
+            self.assertEqual("private, no-store", decoder.headers["Cache-Control"])
+
+    def test_multi_pass_is_explicit_and_remains_within_document_permissions(self):
+        from tests.test_simpleoffice_file_passes import fixture
+
+        address = self.address("logger.csv", fixture())
+        standard = self.client.get(address + "/download")
+        combined = self.client.get(address + "/download?passes=1")
+        self.assertEqual(standard.status_code, 200)
+        self.assertEqual(combined.status_code, 200)
+        self.assertNotEqual(standard.data[4], 12)
+        self.assertEqual(combined.data[4], 12)
+        self.assertLess(len(combined.data), len(standard.data))
+        self.assertEqual("private, no-store", combined.headers["Cache-Control"])
+        compared = self.client.get(address + "/compare?passes=1").get_data(as_text=True)
+        self.assertIn('id="phasepack-passes-active"', compared)
+        self.assertIn("Mehrfachkompression · 4 Durchläufe", compared)
+        self.assertIn('id="phasepack-winner-phase">CSV · Feld-Spuren</dd>', compared)
+        self.assertIn('id="phasepack-winner-round">2</dd>', compared)
+        self.assertIn("Deflate (Z_FILTERED)", compared)
+        self.assertIn(f'id="phasepack-winner-final">{len(combined.data)} Byte', compared)
+        with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
+            self.assertEqual(404, self.client.get(address + "/download?passes=1").status_code)
+            self.assertEqual(404, self.client.get(address + "/compare?passes=1").status_code)
+
+    def test_comparison_extremes_omit_unavailable_encoders_and_store_references(self):
+        address = self.address("tiny.bin", b"xyz")
+        rows = [("ZIP Store", 700, 1.0), ("A with same size", 85, 1.0),
+                ("B with same size", 85, 2.0), ("Slow codec", 95, 4.0),
+                ("TAR", 990, 1.0), ("Unavailable", None, None),
+                ("SimpleOffice PhasePack", 27, 0.1)]
+
+        def measured(*args, phase_profile, **kwargs):
+            phase_profile.update(selection={"phase": None, "round": 0, "packer": None, "steps": ()},
+                                 sizes={}, mode="Originalbytes")
+            return rows
+
+        with patch("app.documents_routes_simpleoffice_file.compare", side_effect=measured):
+            compared = self.client.get(address + "/compare").get_data(as_text=True)
+        self.assertIn('id="phasepack-winner-phase">No phase</dd>', compared)
+        self.assertIn('id="phasepack-winner-round">0 (stored original bytes)</dd>', compared)
+        self.assertIn('id="phasepack-rival-best">A with same size · 85 Byte', compared)
+        self.assertIn('id="phasepack-rival-worst">Slow codec · 95 Byte', compared)
+        self.assertIn("original is no larger", compared)
+
+    def test_sqlite_comparison_warns_about_live_database_even_without_a_sqlite_phase(self):
+        from contextlib import closing
+        import sqlite3
+
+        from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            small = root / "small.db"
+            with closing(sqlite3.connect(small)) as db, db:
+                db.execute("PRAGMA page_size=512")
+                db.execute("CREATE TABLE example (data BLOB)")
+                db.execute("INSERT INTO example VALUES (?)", (hashlib.shake_256(b"opaque").digest(300),))
+            cases = (
+                ("snapshot.db", sqlite_fixture(root / "snapshot.db"), True, "de", "konsistenten Backup-Snapshot"),
+                ("small.db", small.read_bytes(), False, "en", "consistent backup snapshot"),
+                ("small.csv", b"a,b,c\n1,2,3\n2,3,4\n3,4,5\n", False, "de", None),
+            )
+        for name, raw, uses_sqlite_phase, language, warning in cases:
+            with self.subTest(name=name):
+                self.client.post("/auth/language", data={"language": language})
+                address = self.address(name, raw)
+                response = self.client.get(address + "/compare")
+                self.assertEqual(200, response.status_code)
+                page = response.get_data(as_text=True)
+                if warning:
+                    self.assertIn('id="phasepack-sqlite-snapshot-note"', page)
+                    self.assertIn(warning, page)
+                    self.assertIn("WAL", page)
+                    archive = self.client.get(address + "/download")
+                    self.assertEqual(200, archive.status_code)
+                    self.assertEqual(uses_sqlite_phase, archive.data[4] == 10)
+                else:
+                    self.assertNotIn('id="phasepack-sqlite-snapshot-note"', page)
 
     def test_permission_and_size_limits_apply_to_both_views(self):
         address = self.address("small.bin", b"small")
@@ -361,38 +449,91 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         layered = bytes((value + (30 if i % 47 == 0 else 0)) & 255 for i, value in enumerate(rng))
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
+        from tests.test_simpleoffice_file_npy import raster_fixture
+        from tests.test_simpleoffice_file_hybrid import fixture as hybrid_fixture
+        from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
+        from tests.test_simpleoffice_file_ply import fixture as ply_fixture
+        from tests.test_simpleoffice_file_quantized import fixture as quantized_fixture
+        from tests.test_simpleoffice_file_quantized import three_bit_fixture
+        from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
+        from tests.test_simpleoffice_file_stl import fixture as stl_fixture
         from tests.test_simpleoffice_file_structures import _audio
+        from tests.test_simpleoffice_file_tiff import fixture as tiff_fixture
         from tools.benchmark_simpleoffice_datalogger_archives import SAMPLES, datalogger_fixture
 
         wav, _ = _audio()
         pdf = (Path(__file__).resolve().parents[1] / "libs/jbig2enc/fcd14492.pdf").read_bytes()
-        cases = (("adaptive.bin", adaptive, (4, 5)), ("generator.bin", layered, (6, 7)),
-                 ("pdf-layout.pdf", pdf, (8, 9)), ("structure.wav", wav, (10,)),
-                 ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10,)))
-        for name, data, modes in cases:
+        with tempfile.TemporaryDirectory() as work:
+            sqlite_bytes = sqlite_fixture(Path(work) / "snapshot.db")
+        cases = (
+            ("adaptive.bin", adaptive, (4, 5), "simpleoffice_phasepack_offline_sha256=pass"),
+            ("generator.bin", layered, (6, 7), "simpleoffice_phasepack_generator_offline_sha256=pass"),
+            ("array.npy", raster_fixture(), (10,), "simpleoffice_phasepack_npy_offline_sha256=pass"),
+            ("pdf-layout.pdf", pdf, (8, 9), "simpleoffice_phasepack_pdf_layout_offline_sha256=pass"),
+            ("structure.wav", wav, (10,), "simpleoffice_phasepack_structures_offline_sha256=pass"),
+            ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10, 11), "simpleoffice_phasepack_csv_offline_sha256=pass"),
+            ("pcm-predictor.wav", pcm_fixture(), (10,), "simpleoffice_phasepack_pcm_offline_sha256=pass"),
+            ("quantized.bin", quantized_fixture(65536), (10,), "simpleoffice_phasepack_quantized_offline_sha256=pass"),
+            ("quantized3.bin", three_bit_fixture(65539), (10,), "simpleoffice_phasepack_quantized_three_bit_offline_sha256=pass"),
+            ("snapshot.db", sqlite_bytes, (10,), "simpleoffice_phasepack_sqlite_offline_sha256=pass"),
+            ("tiff-rgb.tif", tiff_fixture(), (10,), "simpleoffice_phasepack_tiff_offline_sha256=pass"),
+            ("mesh.stl", stl_fixture(), (10,), "simpleoffice_phasepack_stl_offline_sha256=pass"),
+            ("mesh.ply", ply_fixture(), (10,), "simpleoffice_phasepack_ply_offline_sha256=pass"),
+            ("hybrid.csv", hybrid_fixture(), (11,), "simpleoffice_phasepack_hybrid_offline_sha256=pass"),
+        )
+        for name, data, modes, marker in cases:
             with self.subTest(mode=name):
-                self._verify_offline_download(name, data, modes, decoder.data, expect, sync_playwright)
+                self._verify_offline_download(name, data, modes, marker, decoder.data, expect, sync_playwright)
 
-    def _verify_offline_download(self, name, raw, modes, decoder, expect, sync_playwright):
+        from tests.test_simpleoffice_file_passes import fixture as passes_fixture
+        self._verify_offline_download(
+            "logger.csv", passes_fixture(), (12,), "simpleoffice_phasepack_multipass_offline_sha256=pass",
+            decoder.data, expect, sync_playwright, passes=True,
+        )
+
+        from app.simpleoffice_file_passes import candidates
+        from tests.test_simpleoffice_file_passes import rounded_archive, rounded_fixture
+
+        for bits, transform in ((2, 2), (4, 3)):
+            raw, inner = rounded_fixture(bits)
+            frame = dict(candidates(2, inner))[2]
+            self.assertEqual(transform, frame[2])
+            name = f"rounded-{bits}.bin"
+            self._verify_offline_archive(
+                name, raw, rounded_archive(raw, frame, name.encode()),
+                f"simpleoffice_phasepack_round{bits}_offline_sha256=pass", decoder.data, expect, sync_playwright,
+            )
+
+    def _verify_offline_download(self, name, raw, modes, marker, decoder, expect, sync_playwright, passes=False):
         address = self.address(name, raw)
-        bundle = self.client.get(address + "/download")
+        bundle = self.client.get(address + "/download", query_string={"passes": 1} if passes else None)
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
-        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv"):
+        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv", "pcm-predictor.wav", "snapshot.db",
+                    "tiff-rgb.tif", "mesh.stl", "mesh.ply", "hybrid.csv"):
             compare_page = self.client.get(address + "/compare")
             self.assertEqual(200, compare_page.status_code)
             labels = {"generator.bin": r"Generator(vorteil| advantage)",
                       "pdf-layout.pdf": r"Vorteil der PDF-Vorstufe|PDF transform advantage",
                       "structure.wav": r"Erkannte Struktur|Detected structure",
-                      "datalogger.csv": r"CSV · Feld-Spuren \+ Deflate"}
+                      "datalogger.csv": r"CSV · Feld-Spuren \+ Deflate",
+                      "pcm-predictor.wav": r"WAV · PCM-Vorhersage",
+                      "snapshot.db": r"SQLite · Seitengruppen",
+                      "tiff-rgb.tif": r"TIFF · ",
+                      "mesh.stl": r"STL · Eckpunkttabelle",
+                      "mesh.ply": r"PLY · ",
+                      "hybrid.csv": r"CSV · Feld-Spuren \+ Phase adaptiv 4/64 KiB \+ Deflate"}
             self.assertRegex(compare_page.get_data(as_text=True), labels[name])
+        self._verify_offline_archive(name, raw, bundle.data, marker, decoder, expect, sync_playwright)
+
+    def _verify_offline_archive(self, name, raw, archive_bytes, marker, decoder, expect, sync_playwright):
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
             helper = root / "offline.html"
             helper.write_bytes(decoder)
             archive = root / "source.simpleoffice-phasepack"
-            archive.write_bytes(bundle.data)
-            damaged = bytearray(bundle.data)
+            archive.write_bytes(archive_bytes)
+            damaged = bytearray(archive_bytes)
             damaged[12] ^= 1  # CRC, not a document write.
             bad = root / "broken.simpleoffice-phasepack"
             bad.write_bytes(damaged)
@@ -406,6 +547,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 page.locator("#sof-archive").set_input_files(str(bad))
                 expect(page.locator("#sof-status")).to_contain_text("beschädigtes Archiv")
                 expect(page.locator("#sof-result")).to_be_hidden()
+                self.assertIsNone(page.locator("#sof-result").get_attribute("href"))
                 page.locator("#sof-archive").set_input_files(str(archive))
                 expect(page.locator("#sof-status")).to_contain_text("erfolgreich geprüft")
                 with page.expect_download() as downloading:
@@ -414,11 +556,31 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 self.assertEqual(name, original.suggested_filename)
                 self.assertEqual(hashlib.sha256(raw).digest(), hashlib.sha256(original.path().read_bytes()).digest())
                 self.assertEqual([], web_requests)
-                markers = {"adaptive.bin": "simpleoffice_phasepack_offline_sha256=pass",
-                           "generator.bin": "simpleoffice_phasepack_generator_offline_sha256=pass",
-                           "pdf-layout.pdf": "simpleoffice_phasepack_pdf_layout_offline_sha256=pass",
-                           "structure.wav": "simpleoffice_phasepack_structures_offline_sha256=pass",
-                           "datalogger.csv": "simpleoffice_phasepack_csv_offline_sha256=pass"}
-                print(markers[name], flush=True)
+                if name == "pcm-predictor.wav":
+                    self._verify_offline_format_errors(page, root, archive_bytes, expect)
+                    self.assertEqual([], web_requests)
+                print(marker, flush=True)
             finally:
                 browser.close()
+
+
+    def _verify_offline_format_errors(self, page, root, archive, expect):
+        offset = 16 + int.from_bytes(archive[6:8], "big")
+        layout = zlib.decompress(archive[offset:])
+        self.assertEqual(b"PCM1", layout[:4])
+        unknown_tag = archive[:offset] + zlib.compress(b"PCM9" + layout[4:])
+        unknown_mode = archive[:4] + bytes([127]) + archive[5:]
+        invalid_header = unknown_mode[:6] + b"\0\0" + unknown_mode[8:]
+        for index, (candidate, label) in enumerate((
+            (unknown_tag, "Archivformat nicht erkannt"),
+            (unknown_mode, "Archivformat nicht erkannt"),
+            (invalid_header, "beschädigtes Archiv"),
+            (archive[:offset] + zlib.compress(layout[:14]), "beschädigtes Archiv"),
+        )):
+            path = root / f"case-{index}.simpleoffice-phasepack"
+            path.write_bytes(candidate)
+            page.locator("#sof-archive").set_input_files(str(path))
+            expect(page.locator("#sof-status")).to_contain_text(label)
+            expect(page.locator("#sof-result")).to_be_hidden()
+            self.assertIsNone(page.locator("#sof-result").get_attribute("href"))
+        print("simpleoffice_phasepack_versioned_helper_errors=pass", flush=True)

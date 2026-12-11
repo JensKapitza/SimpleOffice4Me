@@ -3,6 +3,7 @@
   'use strict';
   const LIMIT = 4194304, MAX_ARCHIVE = LIMIT + 1024, BLOCK = 65536;
   const fail = () => { throw new Error('invalid archive'); };
+  class UnknownArchiveFormat extends Error {}
   function crc32(bytes) {
     let v = -1;
     for (const byte of bytes) {
@@ -292,16 +293,199 @@
     return out;
   }
 
+  function pcmFromLayout(layout, size) {
+    const header = 15;
+    if (layout.length !== size + header) fail();
+    const view = new DataView(layout.buffer, layout.byteOffset, layout.byteLength);
+    const start = view.getUint32(4, true), length = view.getUint32(8, true);
+    const channels = layout[12], order = layout[13], coupled = layout[14];
+    if (start < 12 || length < 1024 || start + length > size ||
+        (channels !== 1 && channels !== 2) || length % (channels * 2) ||
+        (order !== 1 && order !== 2) || coupled > 1 || (coupled && channels !== 2)) fail();
+    const out = new Uint8Array(size);
+    out.set(layout.subarray(header, header + start));
+    out.set(layout.subarray(header + start + length), start + length);
+    const output = new DataView(out.buffer);
+    const frames = length / (channels * 2);
+    for (let channel = 0; channel < channels; channel++) {
+      const base = header + start + channel * frames * 2;
+      let prior = 0, older = 0;
+      for (let i = 0; i < frames; i++) {
+        const value = layout[base + i] | (layout[base + frames + i] << 8);
+        const diff = (value >>> 1) ^ -(value & 1);
+        const pred = order === 2 && i >= 2 ? 2 * prior - older : prior;
+        const word = ((diff + pred) << 16) >> 16;
+        const at = start + (i * channels + channel) * 2;
+        output.setUint16(at, word + (coupled && channel === 1 ? output.getInt16(at - 2, true) : 0), true);
+        older = prior;
+        prior = word;
+      }
+    }
+    return out;
+  }
+
+  function sqliteFromLayout(layout, size) {
+    const header = 10;
+    if (layout.length < header) fail();
+    const view = new DataView(layout.buffer, layout.byteOffset, layout.byteLength);
+    const stride = view.getUint32(4), width = view.getUint16(8);
+    if (stride < 512 || stride > 65536 || (stride & (stride - 1)) ||
+        size % stride || size < 3 * stride || ![32, 128, 256].includes(width)) fail();
+    const pages = size / stride;
+    const mapStart = header + stride;
+    const dataStart = mapStart + pages - 1;
+    if (layout.length !== size + header + pages - 1) fail();
+    const magic = [83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0];
+    if (!magic.every((byte, i) => byte === layout[header + i])) fail();
+    const code = view.getUint16(header + 16);
+    if ((code === 1 ? 65536 : code) !== stride) fail();
+    const order = layout.subarray(mapStart, dataStart);
+    const counts = [0, 0, 0, 0, 0], seen = counts.slice(), offsets = counts.slice();
+    for (const group of order) {
+      if (group > 4) fail();
+      counts[group]++;
+    }
+    let next = dataStart;
+    for (let group = 0; group < counts.length; group++) {
+      offsets[group] = next;
+      next += counts[group] * stride;
+    }
+    const output = new Uint8Array(size);
+    output.set(layout.subarray(header, mapStart));
+    for (let i = 0; i < order.length; i++) {
+      const group = order[i], index = seen[group]++;
+      const prefix = offsets[group] + index * width;
+      const body = offsets[group] + counts[group] * width + index * (stride - width);
+      const target = (i + 1) * stride;
+      output.set(layout.subarray(prefix, prefix + width), target);
+      output.set(layout.subarray(body, body + stride - width), target + width);
+    }
+    return output;
+  }
+
+  function quantizedFromLayout(layout, size) {
+    const header = 5, width = layout[4];
+    if (![1, 2, 3, 4].includes(width) || size < 1 ||
+        layout.length !== header + size + Math.ceil(size * width / 8)) fail();
+    const out = new Uint8Array(size);
+    const mask = (1 << width) - 1, tail = header + size;
+    const finalBits = (size * width) & 7;
+    if (finalBits && layout[layout.length - 1] >>> finalBits) fail();
+    for (let i = 0; i < size; i++) {
+      const high = layout[header + i];
+      if (high > (255 >>> width)) fail();
+      const bit = i * width, index = tail + (bit >>> 3), shift = bit & 7;
+      let low = layout[index] >>> shift;
+      if (shift + width > 8) low |= layout[index + 1] << (8 - shift);
+      const correction = low & mask;
+      out[i] = (high << width) | correction;
+    }
+    return out;
+  }
+
+  function stlFromLayout(bytes, size) {
+    const header = 93;
+    if (bytes.length < header) fail();
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const facets = view.getUint32(84, true), vertices = view.getUint32(88, true), lanes = bytes[92];
+    if (facets < 2 || size !== 84 + 50 * facets || !vertices || vertices > 3 * facets || lanes > 1) fail();
+    const width = vertices <= 256 ? 1 : vertices <= 65536 ? 2 : 3;
+    const table = header + 14 * facets, indices = table + 12 * vertices;
+    if (bytes.length !== indices + 3 * facets * width) fail();
+    const out = new Uint8Array(size);
+    out.set(bytes.subarray(4, 88));
+    const byte = (start, row, column, rows, stride) =>
+      bytes[start + (lanes ? column * rows + row : row * stride + column)];
+    for (let i = 0; i < facets; i++) {
+      const row = 84 + 50 * i;
+      for (let j = 0; j < 12; j++) out[row + j] = byte(header, i, j, facets, 14);
+      for (let corner = 0; corner < 3; corner++) {
+        let index = 0;
+        for (let j = 0; j < width; j++)
+          index |= byte(indices, 3 * i + corner, j, 3 * facets, width) << (j * 8);
+        if (index >= vertices) fail();
+        for (let j = 0; j < 12; j++)
+          out[row + 12 + corner * 12 + j] = byte(table, index, j, vertices, 12);
+      }
+      out[row + 48] = byte(header, i, 12, facets, 14);
+      out[row + 49] = byte(header, i, 13, facets, 14);
+    }
+    return out;
+  }
+
   async function structureArchive(body, size) {
     const layout = await inflate(body, 2 * size + 24);
     if (layout.length < 8) fail();
+    if (layout[0] === 81 && layout[1] === 78 && layout[2] === 84 && layout[3] === 49)
+      return quantizedFromLayout(layout, size);
     if (layout[0] === 71 && layout[1] === 82 && layout[2] === 73 && layout[3] === 68)
       return gridFromLayout(layout, size);
     if (layout[0] === 84 && layout[1] === 69 && layout[2] === 88 && layout[3] === 84)
       return textFromLayout(layout, size);
     if (layout[0] === 67 && layout[1] === 79 && layout[2] === 76 && layout[3] === 83)
       return columnsFromLayout(layout, size);
-    return fail();
+    if (layout[0] === 80 && layout[1] === 67 && layout[2] === 77 && layout[3] === 49)
+      return pcmFromLayout(layout, size);
+    if (layout[0] === 83 && layout[1] === 81 && layout[2] === 76 && layout[3] === 49)
+      return sqliteFromLayout(layout, size);
+    if (layout[0] === 83 && layout[1] === 84 && layout[2] === 76 && layout[3] === 49)
+      return stlFromLayout(layout, size);
+    throw new UnknownArchiveFormat();
+  }
+
+  async function columnPhaseArchive(body, size) {
+    if (body.length < 6) fail();
+    const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+    const layoutSize = view.getUint32(0), submode = body[4];
+    if (layoutSize < 12 || layoutSize > 2 * size + 24 || ![1, 4].includes(submode)) fail();
+    const stream = await inflate(body.subarray(5), layoutSize + 5 * Math.ceil(layoutSize / BLOCK));
+    const layout = phaseDecode(stream, layoutSize, submode === 4, false);
+    if (layout[0] !== 67 || layout[1] !== 79 || layout[2] !== 76 || layout[3] !== 83) fail();
+    return columnsFromLayout(layout, size);
+  }
+
+  async function decodePayload(mode, body, size) {
+    if (mode === 2 || mode === 3 || mode === 5 || mode === 7)
+      body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
+    return mode === 11 ? await columnPhaseArchive(body, size)
+      : mode === 10 ? await structureArchive(body, size)
+      : mode >= 8 ? await pdfArchive(body, size, mode)
+      : [1, 3, 4, 5, 6, 7].includes(mode) ? phaseDecode(body, size, mode >= 4, mode >= 6) : body;
+  }
+
+  async function repeatArchive(body, size) {
+    if (body.length < 8) fail();
+    const mode = body[0], count = body[1], start = 2 + count * 5;
+    if (![2, 3, 5, 7, 8, 9, 10].includes(mode) || count < 1 || count > 3 || start >= body.length) fail();
+    const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+    const steps = [];
+    for (let i = 0; i < count; i++) {
+      const flags = body[2 + 5 * i], length = view.getUint32(3 + 5 * i);
+      if (flags > 3 || !length || length > LIMIT) fail();
+      steps.push([flags, length]);
+    }
+    if (body.length >= steps[0][1]) fail();
+    let payload = body.subarray(start);
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const [flags, length] = steps[i];
+      const bits = flags === 2 ? 2 : flags === 3 ? 4 : 0;
+      const group = bits ? 8 / bits : 1, mask = (1 << bits) - 1;
+      const paddedLength = length + (bits ? Math.ceil(length / group) : 0);
+      payload = await inflate(payload, paddedLength);
+      if (payload.length !== paddedLength) fail();
+      if (flags === 1)
+        for (let j = 1; j < length; j++) payload[j] = (payload[j] + payload[j - 1]) & 255;
+      if (bits) {
+        const usedBits = (length % group) * bits;
+        if (usedBits && payload[paddedLength - 1] >>> usedBits) fail();
+        for (let j = 0; j < length; j++) {
+          if (payload[j] & mask) fail();
+          payload[j] |= (payload[length + Math.floor(j / group)] >>> ((j % group) * bits)) & mask;
+        }
+        payload = payload.subarray(0, length);
+      }
+    }
+    return decodePayload(mode, payload, size);
   }
 
   async function unpack(bytes) {
@@ -309,15 +493,13 @@
         bytes[0] !== 83 || bytes[1] !== 80 || bytes[2] !== 80 || bytes[3] !== 49 || bytes[5] !== 0) fail();
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const mode = bytes[4], nameSize = view.getUint16(6), size = view.getUint32(8), checksum = view.getUint32(12);
-    if (mode > 10 || nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
+    if (nameSize < 1 || nameSize > 255 || 16 + nameSize > bytes.length || size > LIMIT) fail();
     let name = new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(16, 16 + nameSize));
     if (!name || /^ |[ .]$|[\/\\:<>"|?*\p{Cc}\p{Cf}]/u.test(name) ||
         /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(name)) name = 'original.bin';
-    let body = bytes.subarray(16 + nameSize);
-    if (mode === 2 || mode === 3 || mode === 5 || mode === 7) body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
-    const data = mode === 10 ? await structureArchive(body, size)
-      : mode >= 8 ? await pdfArchive(body, size, mode)
-      : [1, 3, 4, 5, 6, 7].includes(mode) ? phaseDecode(body, size, mode >= 4, mode >= 6) : body;
+    if (mode > 12) throw new UnknownArchiveFormat();
+    const body = bytes.subarray(16 + nameSize);
+    const data = mode === 12 ? await repeatArchive(body, size) : await decodePayload(mode, body, size);
     if (data.length !== size || crc32(data) !== checksum) fail();
     return {name, data};
   }
@@ -329,8 +511,11 @@
   picker.addEventListener('change', async () => {
     const file = picker.files[0];
     result.hidden = true;
+    result.removeAttribute('href');
+    result.removeAttribute('download');
     if (url) URL.revokeObjectURL(url);
-    if (!file) return;
+    url = undefined;
+    if (!file) { status.textContent = ''; return; }
     picker.disabled = true;
     status.textContent = 'Archiv wird geprüft …';
     try {
@@ -345,7 +530,9 @@
     } catch (error) {
       status.textContent = error.message === 'browser not supported'
         ? 'Dieser Browser kann das komprimierte Archiv nicht öffnen. Verwende einen aktuellen Browser.'
-        : 'Ungültiges oder beschädigtes Archiv. Es wurde keine Datei ausgegeben.';
+        : error instanceof UnknownArchiveFormat
+          ? 'Archivformat nicht erkannt. Versuche den aktuellen Offline-Entpacker aus SimpleOffice. Es wurde keine Datei ausgegeben.'
+          : 'Ungültiges oder beschädigtes Archiv. Es wurde keine Datei ausgegeben.';
     } finally { picker.disabled = false; }
   });
   window.addEventListener('pagehide', () => { if (url) URL.revokeObjectURL(url); });

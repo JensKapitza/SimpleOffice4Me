@@ -6,6 +6,33 @@
 <h1 class="h3">{{ 'Compression comparison' if g.language == 'en' else 'Kompressionsvergleich' }}</h1>
 <p class="text-break">{{ filename }} · {{ original_size }} Byte</p>
 <p>{{ 'Measured archive sizes for this file, including headers and name. TAR itself does not compress.' if g.language == 'en' else 'Gemessene Archivgrößen für diese Datei, inklusive Dateiname und Kopfzeilen. TAR selbst komprimiert nicht.' }}</p>
+{% if use_passes %}
+<p class="alert alert-info" role="status" aria-live="polite" id="phasepack-passes-active">{{ 'Multi-pass comparison is active. The smallest measured archive is kept, including any exact rounding remainders. A new offline decoder is required if an extra pass wins.' if g.language == 'en' else 'Mehrfachvergleich ist aktiv. Das kleinste gemessene Archiv gewinnt, inklusive aller exakten Rundungsreste. Wenn ein Zusatzdurchlauf gewinnt, ist ein aktueller Offline-Entpacker nötig.' }}</p>
+{% if phase_profile.rounded_passes %}
+<p>{{ 'Rounded intermediate data with exact remainders in passes:' if g.language == 'en' else 'Gerundete Zwischendaten mit exakten Resten in Durchlauf:' }} {{ phase_profile.rounded_passes | join(', ') }}.</p>
+{% endif %}
+{% else %}
+<p><a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_compare', document_id=document_id, passes=1) }}">{{ 'Test up to four compression passes' if g.language == 'en' else 'Bis zu vier Kompressionsdurchläufe testen' }}</a></p>
+{% endif %}
+{% set selection = phase_profile.selection %}
+{% set step_names = ['Deflate', 'Byte-Differenz + Deflate', '2 Bit runden + exakter Rest', '4 Bit runden + exakter Rest'] if g.language != 'en' else ['Deflate', 'Byte delta + Deflate', '2-bit rounding + exact remainder', '4-bit rounding + exact remainder'] %}
+<section class="mb-3" aria-labelledby="phasepack-winner-heading">
+<h2 class="h5" id="phasepack-winner-heading">{{ 'Which phase won?' if g.language == 'en' else 'Welche Phase hat gewonnen?' }}</h2>
+<dl class="row mb-2">
+<dt class="col-sm-4">{{ 'Original size' if g.language == 'en' else 'Originalgröße' }}</dt><dd class="col-sm-8">{{ original_size }} Byte</dd>
+<dt class="col-sm-4">{{ 'Selected phase' if g.language == 'en' else 'Gewählte Phase' }}</dt><dd class="col-sm-8" id="phasepack-winner-phase">{{ selection.phase or ('No phase' if g.language == 'en' else 'Keine Phase') }}</dd>
+<dt class="col-sm-4">{{ 'Winning pass' if g.language == 'en' else 'Gewinnerrunde' }}</dt><dd class="col-sm-8" id="phasepack-winner-round">{{ selection.round }}{% if selection.round == 0 %} ({{ 'stored original bytes' if g.language == 'en' else 'Originalbytes gespeichert' }}){% endif %}</dd>
+<dt class="col-sm-4">{{ 'First-pass packer' if g.language == 'en' else 'Packer in Runde 1' }}</dt><dd class="col-sm-8">{{ selection.packer or ('None' if g.language == 'en' else 'Keiner') }}</dd>
+{% if selection.steps %}<dt class="col-sm-4">{{ 'Further passes' if g.language == 'en' else 'Weitere Durchläufe' }}</dt><dd class="col-sm-8"><ol start="2" class="mb-0">{% for step in selection.steps %}<li>{{ step_names[step] }}</li>{% endfor %}</ol></dd>{% endif %}
+<dt class="col-sm-4">{{ 'Final archive' if g.language == 'en' else 'PhasePack-Abschluss' }}</dt><dd class="col-sm-8" id="phasepack-winner-final">{{ final_result[1] }} Byte · {{ '%.2f'|format(final_result[2]) }} ms{% if final_result[1] >= original_size %} ({{ 'original is no larger' if g.language == 'en' else 'Original ist nicht größer' }}){% endif %}</dd>
+{% for title, row, field in [
+  ('Best competitor' if g.language == 'en' else 'Bester Konkurrent', best_rival, 'best'),
+  ('Worst competitor' if g.language == 'en' else 'Schlechtester Konkurrent', worst_rival, 'worst')] %}
+<dt class="col-sm-4">{{ title }}</dt><dd class="col-sm-8" id="phasepack-rival-{{ field }}">{% if row %}{{ row[0] }} · {{ row[1] }} Byte · {{ '%.2f'|format(row[2]) }} ms{% else %}{{ 'Not measured' if g.language == 'en' else 'Nicht gemessen' }}{% endif %}</dd>
+{% endfor %}
+</dl>
+<p class="small">{{ 'Competitors are ranked by archive size. TAR and ZIP Store are uncompressed references.' if g.language == 'en' else 'Konkurrenten sind nach Archivgröße bewertet. TAR und ZIP Store sind unkomprimierte Referenzen.' }}</p>
+</section>
 <div class="table-responsive"><table class="table table-sm">
 <thead><tr><th scope="col">Format</th><th scope="col">{{ 'Size in bytes' if g.language == 'en' else 'Größe in Byte' }}</th><th scope="col">{{ 'Saved in bytes' if g.language == 'en' else 'Ersparnis in Byte' }}</th><th scope="col">{{ 'Pack time (ms)' if g.language == 'en' else 'Packzeit (ms)' }}</th></tr></thead>
 <tbody>{% for label, size, milliseconds in results %}
@@ -28,11 +55,20 @@
 {{ 'Advantage of the best structure model (bytes; negative means larger)' if g.language == 'en' else 'Vorteil des besten Strukturmodells (Byte; negativ heißt größer)' }}: <strong>{{ phase_profile.structure_gain }}</strong>.
 {% endif %}</p>
 {% endif %}
+{% if phase_profile.source_type == "SQLite" %}
+<p class="alert alert-warning" id="phasepack-sqlite-snapshot-note">
+  {{ 'For a live SQLite database, create a consistent backup snapshot first. PhasePack only preserves the selected file. Recent committed changes may still be in the separate write-ahead log (WAL).' if g.language == 'en' else 'Bei einer laufenden SQLite-Datenbank zuerst einen konsistenten Backup-Snapshot erstellen. PhasePack sichert nur die ausgewählte Datei. Neuere bereits gespeicherte Änderungen können noch im separaten Schreibprotokoll (WAL) stehen.' }}
+</p>
+{% endif %}
 <details class="mb-3"><summary>{{ 'Show all PhasePack modes' if g.language == 'en' else 'Alle PhasePack-Modi anzeigen' }}</summary><ul>{% for mode, size in phase_profile.sizes.items() %}<li>{{ mode }}: {{ size }} Byte</li>{% endfor %}</ul></details>
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id) }}">SimpleOffice PhasePack</a>
+{% if use_passes %}
+<a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id, passes=1) }}">{{ 'Download with multi-pass comparison' if g.language == 'en' else 'Mit Mehrfachvergleich herunterladen' }}</a>
+{% endif %}
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_decoder') }}">{{ 'Download offline decoder' if g.language == 'en' else 'Offline-Entpacker herunterladen' }}</a>
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.detail', document_id=document_id) }}">{{ 'Back to original' if g.language == 'en' else 'Zurück zum Original' }}</a>
 </p>
+<p class="small text-secondary">{{ 'For offline use, keep the current decoder with the archive.' if g.language == 'en' else 'Für die Offline-Nutzung den aktuellen Entpacker zusammen mit dem Archiv aufbewahren.' }}</p>
 </main>
 {% endblock %}

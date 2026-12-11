@@ -44,6 +44,7 @@
 <li><a href="{{ url_for('documents.simpleoffice_file_download', document_id=document.document_id) }}">SimpleOffice PhasePack</a></li>
 <li><a href="{{ url_for('documents.simpleoffice_file_compare', document_id=document.document_id) }}">{{ 'Compare compression' if g.language == 'en' else 'Kompression vergleichen' }}</a></li>
 <li><a href="{{ url_for('documents.simpleoffice_file_decoder') }}">{{ 'Download offline decoder' if g.language == 'en' else 'Offline-Entpacker herunterladen' }}</a></li>
+<li class="small text-secondary">{{ 'For offline use, keep the current decoder with the archive.' if g.language == 'en' else 'Für die Offline-Nutzung den aktuellen Entpacker zusammen mit dem Archiv aufbewahren.' }}</li>
 </ul>
 </details>
 {% endif %}
