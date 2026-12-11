@@ -100,6 +100,7 @@ jobs:
             tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff tests.test_simpleoffice_file_perf \
             tests.test_simpleoffice_file_stl tests.test_simpleoffice_file_ply tests.test_simpleoffice_file_hybrid
           python -m unittest -v tests.test_simpleoffice_file_quantized
+          python -m unittest -v tests.test_simpleoffice_file_passes
           python -m tools.benchmark_simpleoffice_datalogger_archives
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
           python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
