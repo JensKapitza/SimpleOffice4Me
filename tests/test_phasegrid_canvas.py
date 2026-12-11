@@ -2,6 +2,7 @@
 import hashlib
 import random
 import unittest
+from unittest.mock import patch
 
 from tools.phasegrid_canvas import BLK, KERNELS, decode, encode, pack_bundle, unpack_bundle
 
@@ -32,6 +33,23 @@ class CanvasTests(unittest.TestCase):
             for invalid in (archive + b'!', archive[:-1]):
                 with self.assertRaises(ValueError):
                     decode(invalid)
+
+    def test_dense_block_cannot_win_with_the_available_points(self):
+        files = [("dense.bin", b"\xff" * BLK)]
+        with patch("tools.phasegrid_canvas.points", side_effect=AssertionError("impossible search")):
+            for mode in ("clipped", "overlap", "chain"):
+                self.assertEqual(files, decode(encode(files, mode)))
+
+    def test_tail_shorter_than_pending_point_response(self):
+        draws = bytearray(BLK + 1)
+        for pos in (23, 100, BLK * 8 - 1):
+            for tap in KERNELS[2]:
+                bit = pos + tap
+                if bit < len(draws) * 8:
+                    draws[bit // 8] ^= 1 << (bit % 8)
+        files = [("first.bin", bytes(draws[:BLK])), ("last.bin", bytes(draws[BLK:]))]
+        for mode in ("clipped", "overlap", "chain"):
+            self.assertEqual(files, decode(encode(files, mode)))
 
     def test_selector_keeps_names_metadata_and_empty_files(self):
         source = [('Mäßchen.csv', b'alpha\n' * 95, b'\0opaque metadata'),

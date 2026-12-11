@@ -49,7 +49,14 @@ def canvas(raw, taps, overlap):
         chunk = raw[start:start+BLK]
         bits = 8 * len(chunk)
         n = int.from_bytes(chunk, 'little')
-        selected, rest, following = points(n ^ carry, k, bits)
+        target = (n ^ carry) & ((1 << bits) - 1)
+        # CAP points contribute at most CAP * len(taps) ones, and CAP
+        # corrections at most CAP more. XOR cannot increase that sum.
+        if target.bit_count() > CAP * (len(taps) + 1):
+            out.extend(b'\x00' + chunk)
+            carry = 0
+            continue
+        selected, rest, following = points(target, k, bits)
         fixes = []
         while rest and len(fixes) < CAP:
             b = (rest & -rest).bit_length()-1
@@ -81,10 +88,15 @@ def chain(raw, width=4):
 
         cheapest = min(beam.values(), key=lambda story: story[0])
         add(0, cheapest, b'\0' + chunk)
+        mask = (1 << bits) - 1
         for carry, history in beam.items():
+            target = (n ^ carry) & mask
+            ones = target.bit_count()
             for kind, taps in enumerate(KERNELS):
+                if ones > CAP * (len(taps) + 1):
+                    continue
                 k = sum(1 << x for x in taps)
-                selected, rest, following = points(n ^ carry, k, bits)
+                selected, rest, following = points(target, k, bits)
                 if rest.bit_count() > CAP:
                     continue
                 fixes = []
