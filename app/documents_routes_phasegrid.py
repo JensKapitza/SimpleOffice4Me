@@ -108,3 +108,30 @@ def phasegrid_decoder():
     )
     return _private(send_file(io.BytesIO(html.encode()), mimetype="text/html; charset=utf-8",
                               as_attachment=True, download_name="simpleoffice-phasegrid-offline.html"))
+
+
+@bp.get("/phasegrid/download/offline-bundle.html")
+@login_required
+def phasegrid_bundle_decoder():
+    js = Path(__file__).resolve().parents[1] / "static" / "js"
+    script = "\n".join((js / name).read_text(encoding="utf-8")
+                       for name in ("phasegrid_logger.js", "phasegrid_decoder.js",
+                                    "phasegrid_canvas.js", "phasegrid_canvas_offline.js"))
+    if "</script" in script.lower():
+        abort(500)
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
+    html = (
+        '<!doctype html><html lang="de"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;sha256-'
+        + digest + '&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">'
+        '<title>PhaseGrid-Mehrdateiarchiv offline öffnen</title></head><body><main>'
+        '<h1>PhaseGrid-Mehrdateiarchiv offline öffnen</h1>'
+        '<p>Das Archiv bleibt auf deinem Gerät. Du entscheidest, welche Dateien du speicherst.</p>'
+        '<label for="canvas-input">PhaseGrid-Mehrdateiarchiv auswählen</label> '
+        '<input type="file" id="canvas-input" accept=".phasegrid-bundle,.cvb">'
+        '<p role="status" aria-live="polite" id="canvas-state"></p><ul id="canvas-results"></ul>'
+        '</main><script>' + script + '</script></body></html>'
+    )
+    return _private(send_file(io.BytesIO(html.encode()), mimetype="text/html; charset=utf-8",
+                              as_attachment=True, download_name="simpleoffice-phasegrid-bundle-offline.html"))
