@@ -33,7 +33,25 @@ def hourly_fixture(gaps=True):
     return csv_content(dict(channel_id="city", name="Station", unit="µg/m³"), rows).encode()
 
 
+def precise_fixture():
+    raw = hourly_fixture().decode().splitlines(keepends=True)
+    words = ("-0.0000000", "-0", "1.00000000", "1E-07", "0.000", "")
+    for i, line in enumerate(raw[1:], 1):
+        cells = line.split(",")
+        cells[6] = words[i % len(words)] if i % 23 < 6 else f"{12 + i % 4}.{i % 200:04d}01234"
+        raw[i] = ",".join(cells)
+    return "".join(raw).encode()
+
+
 class PhaseGridLoggerTests(unittest.TestCase):
+    def test_exact_precision_with_signed_zeros_exponents_and_empty_cells(self):
+        raw = precise_fixture()
+        archive, report = pack(raw)
+        self.assertEqual("logger-exact", report["coding"])
+        self.assertEqual(raw, unpack(archive))
+        regular, _ = pack(hourly_fixture())
+        self.assertEqual(b"PGC0", regular[41:45])
+
     def test_prefers_measured_cadence_with_missing_observations(self):
         for gaps in (True, False):
             with self.subTest(gaps=gaps):
@@ -43,17 +61,24 @@ class PhaseGridLoggerTests(unittest.TestCase):
                 self.assertEqual(3_600_000_000, HOW.unpack_from(archive, 41)[4])
                 self.assertEqual(raw, unpack(archive))
 
-    def test_unrounded_native_memory_sample_falls_back_unchanged(self):
+    def test_unrounded_native_memory_sample_keeps_its_spelling(self):
         with patch("app.datalogger_collectors.Path.read_text",
                    return_value="MemTotal: 3 kB\nMemAvailable: 2 kB\n"):
             value = collect_linux({"metric": "memory_used_percent"})
         row = dict(measured_at="2026-01-01T00:00:00+00:00", value=value,
                    source_name="Linux", source_kind="linux", quality="good", error_code=None)
-        raw = csv_content(dict(channel_id="ram", name="RAM", unit="%"), [row]).encode()
+        raw = csv_content(dict(channel_id="ram", name="RAM", unit="%"),
+                          [dict(row, measured_at=(datetime(2026, 1, 1, tzinfo=timezone.utc) +
+                                                   timedelta(minutes=i)).isoformat()) for i in range(120)]).encode()
         self.assertIn(str(value).encode(), raw)
         archive, report = pack(raw)
-        self.assertNotEqual("logger-grid", report["coding"])
+        self.assertEqual("logger-exact", report["coding"])
+        self.assertEqual(b"PGC1", archive[41:45])
         self.assertEqual(raw, unpack(archive))
+        atypical = raw.replace(str(value).encode(), b"not a number", 1)
+        fallback, info = pack(atypical)
+        self.assertNotIn(info["coding"], ("logger-grid", "logger-exact"))
+        self.assertEqual(atypical, unpack(fallback))
 
     def test_native_export_lossless_and_does_not_normalize(self):
         for raw in (datalogger_fixture('Messstation A'),
@@ -78,13 +103,13 @@ class PhaseGridLoggerTests(unittest.TestCase):
 const [js,w]=process.argv.slice(1);
 require(path.join(js,'phasegrid_logger.js'));require(path.join(js,'phasegrid_decoder.js'));
 const load=n=>new Uint8Array(fs.readFileSync(path.join(w,n)));
-(async()=>{for(const n of [0,1,2]){
+(async()=>{for(const n of [0,1,2,3]){
  const frame=load('frame'+n);a.deepEqual(await SimpleOfficePhaseGrid.unpack(frame),load('raw'+n));
  frame[41+32]^=1;await a.rejects(SimpleOfficePhaseGrid.unpack(frame));
 }})().catch(e=>{console.error(e);process.exit(1);});"""
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
-            data = (datalogger_fixture('Mini-Station, "Innenraum"\r\nAnbau'), jitter_fixture(), hourly_fixture())
+            data = (datalogger_fixture('Mini-Station, "Innenraum"\r\nAnbau'), jitter_fixture(), hourly_fixture(), precise_fixture())
             for i, raw in enumerate(data):
                 archive, _ = pack(raw)
                 (folder / f"raw{i}").write_bytes(raw)
