@@ -76,6 +76,7 @@
     sourceCrypto: '{{ 'This browser cannot create a permanently usable source identifier. Clear the source name and import once.' if g.language == 'en' else 'Dieser Browser kann keine dauerhaft nutzbare Quellkennung erstellen. Quellenname leeren und einmalig importieren.' }}',
     selectNone: '{{ 'No files selected' if g.language == 'en' else 'Keine Dateien ausgewählt' }}',
     pathTooLong: '{{ 'A relative folder path is longer than 4096 bytes and cannot be imported.' if g.language == 'en' else 'Ein relativer Ordnerpfad ist länger als 4096 Byte und kann nicht importiert werden.' }}',
+    pathConflict: '{{ 'Selected folder paths conflict. Rename conflicting files or directories and select the folder again.' if g.language == 'en' else 'Ausgewählte Ordnerpfade stehen im Konflikt. Betroffene Dateien oder Ordner umbenennen und erneut auswählen.' }}',
     filesUnit: '{{ 'file(s)' if g.language == 'en' else 'Datei(en)' }}',
     mibSelected: '{{ 'MiB selected' if g.language == 'en' else 'MiB ausgewählt' }}',
     inclSubfolders: '{{ '(including subfolders)' if g.language == 'en' else '(inklusive Unterordner)' }}',
@@ -407,15 +408,16 @@
       const paths = selected.slice(0, maxFolderBatchFiles)
         .map((file) => file.webkitRelativePath || file.name);
       manifest.value = JSON.stringify(paths);
-      const invalidPath = selected.find((file) =>
-        new TextEncoder().encode(file.webkitRelativePath || file.name).length > 4096);
-      if (invalidPath) {
+      const problem = window.SimpleOfficeDocumentUpload.folderSelectionProblem(selected);
+      if (problem) {
         submit.disabled = true;
-        status.textContent = STR.pathTooLong;
+        status.textContent = STR[problem];
+        status.setAttribute('role', 'alert');
         return;
       }
     }
     submit.disabled = false;
+    status.setAttribute('role', 'status');
     const bytes = selected.reduce((sum, file) => sum + file.size, 0);
     status.textContent = selected.length + ' ' + STR.filesUnit + ', ' +
       (bytes / 1048576).toFixed(1) + ' ' + STR.mibSelected +
@@ -653,6 +655,12 @@
       status.setAttribute('role', 'alert');
       return;
     }
+    const problem = window.SimpleOfficeDocumentUpload.folderSelectionProblem(selected);
+    if (problem) {
+      status.textContent = STR[problem];
+      status.setAttribute('role', 'alert');
+      return;
+    }
     if (selected.length > 1000) {
       status.textContent = STR.previewTooMany;
       status.setAttribute('role', 'alert');
@@ -750,6 +758,13 @@
     ++previewGeneration;
     const isFolder = document.getElementById('document-folder-import').value === '1';
     const selected = Array.from((isFolder ? folder : files).files || []);
+    const problem = isFolder && window.SimpleOfficeDocumentUpload.folderSelectionProblem(selected);
+    if (problem) {
+      submit.disabled = true;
+      status.textContent = STR[problem];
+      status.setAttribute('role', 'alert');
+      return;
+    }
     const label = isFolder ? sourceProfile.value.trim().normalize('NFC') : '';
     let sourceIdentity = '';
     if (label) {
