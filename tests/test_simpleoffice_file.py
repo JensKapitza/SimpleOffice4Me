@@ -381,6 +381,41 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         self.assertIn('id="phasepack-rival-worst">Slow codec · 95 Byte', compared)
         self.assertIn("original is no larger", compared)
 
+    def test_sqlite_comparison_warns_about_live_database_even_without_a_sqlite_phase(self):
+        from contextlib import closing
+        import sqlite3
+
+        from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            small = root / "small.db"
+            with closing(sqlite3.connect(small)) as db, db:
+                db.execute("PRAGMA page_size=512")
+                db.execute("CREATE TABLE example (data BLOB)")
+                db.execute("INSERT INTO example VALUES (?)", (hashlib.shake_256(b"opaque").digest(300),))
+            cases = (
+                ("snapshot.db", sqlite_fixture(root / "snapshot.db"), True, "de", "konsistenten Backup-Snapshot"),
+                ("small.db", small.read_bytes(), False, "en", "consistent backup snapshot"),
+                ("small.csv", b"a,b,c\n1,2,3\n2,3,4\n3,4,5\n", False, "de", None),
+            )
+        for name, raw, uses_sqlite_phase, language, warning in cases:
+            with self.subTest(name=name):
+                self.client.post("/auth/language", data={"language": language})
+                address = self.address(name, raw)
+                response = self.client.get(address + "/compare")
+                self.assertEqual(200, response.status_code)
+                page = response.get_data(as_text=True)
+                if warning:
+                    self.assertIn('id="phasepack-sqlite-snapshot-note"', page)
+                    self.assertIn(warning, page)
+                    self.assertIn("WAL", page)
+                    archive = self.client.get(address + "/download")
+                    self.assertEqual(200, archive.status_code)
+                    self.assertEqual(uses_sqlite_phase, archive.data[4] == 10)
+                else:
+                    self.assertNotIn('id="phasepack-sqlite-snapshot-note"', page)
+
     def test_permission_and_size_limits_apply_to_both_views(self):
         address = self.address("small.bin", b"small")
         with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
