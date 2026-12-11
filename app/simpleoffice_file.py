@@ -265,7 +265,7 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
         pdf_gain = min(len(value) for _, value, _ in options) - min(len(value) for _, value, _ in pdf_options)
         options.extend(pdf_options)
         sizes.update({label: overhead + len(value) for _, value, label in options})
-    source_type, grid = identify(content)
+    source_type, grid = identify(content, filename)
     structure_gain = None
     if use_structure:
         models = [(10, _strong_deflate(body), f"{source_type} · {kind} + Deflate")
