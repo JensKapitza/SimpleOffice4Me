@@ -167,7 +167,8 @@ jobs:
             -o "cyclonedx-xml@1.6=artifacts/container/${{ matrix.arch }}-image.cdx.xml"
           python tools/check_container_image_sbom.py \
             --python-sbom "artifacts/container/${{ matrix.arch }}-python.cdx.json" \
-            --image-sbom "artifacts/container/${{ matrix.arch }}-image.cdx.json"
+            --image-sbom "artifacts/container/${{ matrix.arch }}-image.cdx.json" \
+            --require-debian-package zstd
 
           validator="$RUNNER_TEMP/cyclonedx"
           curl --fail --location --retry 3 \
