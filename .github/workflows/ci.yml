@@ -100,7 +100,11 @@ jobs:
             tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff tests.test_simpleoffice_file_perf \
             tests.test_simpleoffice_file_stl tests.test_simpleoffice_file_ply tests.test_simpleoffice_file_hybrid
           python -m unittest -v tests.test_simpleoffice_file_quantized
-          python -m unittest -v tests.test_simpleoffice_file_passes
+          if ! command -v zstd >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
+          SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD=1 python -m unittest -v tests.test_simpleoffice_file_passes tests.test_simpleoffice_file_zstd
           python -m tools.benchmark_simpleoffice_datalogger_archives
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
           python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
@@ -260,7 +264,13 @@ jobs:
       - name: Verify the downloaded PhasePack decoder in offline Chromium
         env:
           SIMPLEOFFICE_PHASEPACK_BROWSER: '1'
-        run: python -m unittest -v tests.test_simpleoffice_file.SimpleOfficeFileRouteTests.test_downloaded_tool_reconstructs_original_offline
+          SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD: '1'
+        run: |
+          if ! command -v zstd >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
+          python -m unittest -v tests.test_simpleoffice_file.SimpleOfficeFileRouteTests.test_downloaded_tool_reconstructs_original_offline
       - name: Verify Quick Search desktop reveal and ordinary web fallback
         env:
           SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'

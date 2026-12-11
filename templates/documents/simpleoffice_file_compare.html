@@ -12,7 +12,13 @@
 <p>{{ 'Rounded intermediate data with exact remainders in passes:' if g.language == 'en' else 'Gerundete Zwischendaten mit exakten Resten in Durchlauf:' }} {{ phase_profile.rounded_passes | join(', ') }}.</p>
 {% endif %}
 {% else %}
-<p><a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_compare', document_id=document_id, passes=1) }}">{{ 'Test up to four compression passes' if g.language == 'en' else 'Bis zu vier Kompressionsdurchläufe testen' }}</a></p>
+<p><a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_compare', document_id=document_id, passes=1, codec='zstd' if use_zstd else none) }}">{{ 'Test up to four compression passes' if g.language == 'en' else 'Bis zu vier Kompressionsdurchläufe testen' }}</a></p>
+{% endif %}
+{% if use_zstd %}
+<p class="text-break">{{ 'Zstd is an additional candidate. Only a smaller complete archive wins. Use the current offline decoder.' if g.language == 'en' else 'Zstd ist ein Zusatzkandidat. Nur ein kleineres vollständiges Archiv gewinnt. Verwende den aktuellen Offline-Entpacker.' }}</p>
+{% if not phase_profile.zstd_measured %}<p>{{ 'Zstd not measured: the encoder is unavailable, the file has no eligible structure, or encoding failed.' if g.language == 'en' else 'Zstd nicht gemessen: Der Packer fehlt, es gibt keine geeignete Dateistruktur oder die Kompression ist fehlgeschlagen.' }}</p>{% endif %}
+{% else %}
+<p><a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_compare', document_id=document_id, codec='zstd', passes=1 if use_passes else none) }}">{{ 'Include Zstd (current offline decoder)' if g.language == 'en' else 'Zstd mitprüfen (aktueller Offline-Entpacker)' }}</a></p>
 {% endif %}
 {% set selection = phase_profile.selection %}
 {% set step_names = ['Deflate', 'Byte-Differenz + Deflate', '2 Bit runden + exakter Rest', '4 Bit runden + exakter Rest'] if g.language != 'en' else ['Deflate', 'Byte delta + Deflate', '2-bit rounding + exact remainder', '4-bit rounding + exact remainder'] %}
@@ -63,6 +69,9 @@
 <details class="mb-3"><summary>{{ 'Show all PhasePack modes' if g.language == 'en' else 'Alle PhasePack-Modi anzeigen' }}</summary><ul>{% for mode, size in phase_profile.sizes.items() %}<li>{{ mode }}: {{ size }} Byte</li>{% endfor %}</ul></details>
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id) }}">SimpleOffice PhasePack</a>
+{% if use_zstd and phase_profile.zstd_measured %}
+<a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id, codec='zstd', passes=1 if use_passes else none) }}">{{ 'Download with Zstd comparison' if g.language == 'en' else 'Mit Zstd-Vergleich herunterladen' }}</a>
+{% endif %}
 {% if use_passes %}
 <a class="btn btn-primary" href="{{ url_for('documents.simpleoffice_file_download', document_id=document_id, passes=1) }}">{{ 'Download with multi-pass comparison' if g.language == 'en' else 'Mit Mehrfachvergleich herunterladen' }}</a>
 {% endif %}

@@ -11,6 +11,7 @@ from .simpleoffice_file_pdf import variants as _pdf_variants
 from .simpleoffice_file_passes import MODE as _PASSES_MODE, candidates as _repeat_candidates
 from .simpleoffice_file_quantized import variants as _quantized_variants
 from .simpleoffice_file_structures import identify, variants as _structure_variants
+from .simpleoffice_file_zstd import MODE as _ZSTD_MODE, encode as _encode_zstd, encoder as _zstd_encoder
 
 LIMIT = 4 * 1024 * 1024
 MAX_ARCHIVE = LIMIT + 1024
@@ -251,7 +252,7 @@ def _column_phase_candidates(layout: bytes, source_type: str):
 
 def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = True,
                        generator_hint: GeneratorHint | None = None, use_pdf: bool = True, use_structure: bool = True,
-                       use_column_phases: bool = True, use_passes: bool = False):
+                       use_column_phases: bool = True, use_passes: bool = False, use_zstd: bool = False):
     """Return one archive and the sizes before selecting a payload."""
     if len(content) > LIMIT:
         raise ValueError("archive size limit")
@@ -284,10 +285,17 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
     source_type, grid = identify(content, filename)
     structure_gain = None
     fields_layout = None
+    zstd_binary = _zstd_encoder() if use_zstd else None
+    zstd_trials = []
     if use_structure:
         models = []
         for kind, body in _structure_variants(content, source_type, grid):
-            models.append((10, _strong_deflate(body), f"{source_type} · {kind} + Deflate"))
+            ordinary = _strong_deflate(body)
+            models.append((10, ordinary, f"{source_type} · {kind} + Deflate"))
+            if zstd_binary and len(body) <= 2 * len(content) + 24:
+                zstd_trials.append((len(ordinary), f"{source_type} · {kind}", body))
+                zstd_trials.sort(key=lambda item: item[0])
+                del zstd_trials[2:]
             if use_passes and body.startswith(b"COLS"):
                 fields_layout = body
             if (use_column_phases and source_type in ("CSV", "TSV") and kind == "Feld-Spuren"
@@ -330,11 +338,23 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
                     mode, payload, label = _PASSES_MODE, framed, candidate
                     chosen_round, chosen_packer, chosen_phase = rounds, first_packer, first_phase
                     transforms = tuple(framed[2:2 + 5 * framed[1]:5])
+    zstd_measured = 0
+    for _, structure, layout in zstd_trials:
+        encoded = _encode_zstd(layout, zstd_binary)
+        if encoded is None:
+            continue
+        zstd_measured += 1
+        candidate = structure + " + Zstd"
+        sizes[candidate] = overhead + len(encoded)
+        if len(encoded) < len(payload):
+            mode, payload, label = _ZSTD_MODE, encoded, candidate
+            chosen_phase, chosen_round, chosen_packer, transforms = structure, 1, "Zstd", ()
     rounded_passes = tuple(i + 2 for i, transform in enumerate(transforms) if transform in (2, 3))
     archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
     return archive, {"mode": label, "sizes": sizes, "pdf_gain": pdf_gain,
                      "selection": {"phase": chosen_phase, "round": chosen_round,
                                    "packer": chosen_packer, "steps": transforms},
+                     "zstd_available": zstd_binary is not None, "zstd_measured": zstd_measured,
                      "source_type": source_type, "structure_gain": structure_gain, "rounded_passes": rounded_passes,
                      "generator_blocks": generators if mode in (6, 7) else 0,
                      "generator_gain": baseline - min(sizes[names[6]], sizes[names[7]]) if generators else None,
@@ -344,12 +364,14 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
 
 
 def pack(content: bytes, filename: str, *, generator_hint: GeneratorHint | None = None,
-         use_passes: bool = False) -> bytes:
+         use_passes: bool = False, use_zstd: bool = False) -> bytes:
     """Pick the smallest complete payload; a producer hint is only a prediction."""
-    return _pack_with_profile(content, filename, generator_hint=generator_hint, use_passes=use_passes)[0]
+    return _pack_with_profile(content, filename, generator_hint=generator_hint, use_passes=use_passes,
+                              use_zstd=use_zstd)[0]
 
 
-def compare(content: bytes, filename: str, *, phase_profile: dict | None = None, use_passes: bool = False
+def compare(content: bytes, filename: str, *, phase_profile: dict | None = None, use_passes: bool = False,
+            use_zstd: bool = False
             ) -> list[tuple[str, int | None, float | None]]:
     """Measure actual single-file archives at fixed, documented settings."""
     import gzip
@@ -388,7 +410,7 @@ def compare(content: bytes, filename: str, *, phase_profile: dict | None = None,
         return buffer.getvalue()
 
     def pack_measured():
-        archive, profile = _pack_with_profile(content, filename, use_passes=use_passes)
+        archive, profile = _pack_with_profile(content, filename, use_passes=use_passes, use_zstd=use_zstd)
         if phase_profile is not None:
             phase_profile.update(profile)
         return archive

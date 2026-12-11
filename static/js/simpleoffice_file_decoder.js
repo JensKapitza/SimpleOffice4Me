@@ -413,8 +413,42 @@
     return out;
   }
 
-  async function structureArchive(body, size) {
-    const layout = await inflate(body, 2 * size + 24);
+  function zstdLayout(body, cap) {
+    if (typeof globalThis.fzstd?.Decompress !== 'function') throw new Error('browser not supported');
+    if (body.length < 9 || body[0] !== 0x28 || body[1] !== 0xb5 || body[2] !== 0x2f || body[3] !== 0xfd) fail();
+    // Accept one ordinary frame, with known content size, no dictionary or checksum.
+    const descriptor = body[4], flag = descriptor >>> 6;
+    if ((descriptor & 63) !== 32 || flag === 3) fail();
+    let at = 5, expected = flag === 1 ? 256 : 0;
+    const sizeBytes = 1 << flag;
+    if (at + sizeBytes > body.length) fail();
+    for (let i = 0; i < sizeBytes; i++) expected += body[at++] * 256 ** i;
+    if (expected < 8 || expected > cap) fail();
+    // Reject oversized blocks, concatenated frames, skippable frames and trailing bytes.
+    for (;;) {
+      if (at + 3 > body.length) fail();
+      const flags = body[at] | (body[at + 1] << 8) | (body[at + 2] << 16);
+      at += 3;
+      const type = (flags >>> 1) & 3, length = flags >>> 3;
+      if (type === 3 || length > Math.min(131072, expected)) fail();
+      at += type === 1 ? 1 : length;
+      if (at > body.length) fail();
+      if (flags & 1) break;
+    }
+    if (at !== body.length) fail();
+    const out = new Uint8Array(expected);
+    let used = 0, finished = false;
+    new globalThis.fzstd.Decompress((chunk, final) => {
+      if (used + chunk.length > expected) fail();
+      out.set(chunk, used);
+      used += chunk.length;
+      finished ||= final;
+    }).push(body, true);
+    if (!finished || used !== expected) fail();
+    return out;
+  }
+
+  function structureFromLayout(layout, size) {
     if (layout.length < 8) fail();
     if (layout[0] === 81 && layout[1] === 78 && layout[2] === 84 && layout[3] === 49)
       return quantizedFromLayout(layout, size);
@@ -447,8 +481,9 @@
   async function decodePayload(mode, body, size) {
     if (mode === 2 || mode === 3 || mode === 5 || mode === 7)
       body = await inflate(body, mode === 2 ? size : size + 5 * Math.ceil(size / BLOCK));
-    return mode === 11 ? await columnPhaseArchive(body, size)
-      : mode === 10 ? await structureArchive(body, size)
+    return mode === 13 ? structureFromLayout(zstdLayout(body, 2 * size + 24), size)
+      : mode === 11 ? await columnPhaseArchive(body, size)
+      : mode === 10 ? structureFromLayout(await inflate(body, 2 * size + 24), size)
       : mode >= 8 ? await pdfArchive(body, size, mode)
       : [1, 3, 4, 5, 6, 7].includes(mode) ? phaseDecode(body, size, mode >= 4, mode >= 6) : body;
   }
@@ -497,7 +532,7 @@
     let name = new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(16, 16 + nameSize));
     if (!name || /^ |[ .]$|[\/\\:<>"|?*\p{Cc}\p{Cf}]/u.test(name) ||
         /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(name)) name = 'original.bin';
-    if (mode > 12) throw new UnknownArchiveFormat();
+    if (mode > 13) throw new UnknownArchiveFormat();
     const body = bytes.subarray(16 + nameSize);
     const data = mode === 12 ? await repeatArchive(body, size) : await decodePayload(mode, body, size);
     if (data.length !== size || crc32(data) !== checksum) fail();
