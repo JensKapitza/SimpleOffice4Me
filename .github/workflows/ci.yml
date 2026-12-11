@@ -94,11 +94,18 @@ jobs:
           seven_zip="$(command -v 7zz || command -v 7z)"
           "$seven_zip" i
           node --version
+          python -m unittest -v tests.test_simpleoffice_file_npy
           python -m unittest -v tests.test_simpleoffice_file tests.test_simpleoffice_file_pdf \
             tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv tests.test_simpleoffice_file_pcm \
             tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff tests.test_simpleoffice_file_perf \
             tests.test_simpleoffice_file_stl tests.test_simpleoffice_file_ply tests.test_simpleoffice_file_hybrid
           python -m unittest -v tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger
+          python -m unittest -v tests.test_simpleoffice_file_quantized
+          if ! command -v zstd >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
+          SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD=1 python -m unittest -v tests.test_simpleoffice_file_passes tests.test_simpleoffice_file_zstd
           python -m tools.benchmark_simpleoffice_datalogger_archives
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
           python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
@@ -263,7 +270,13 @@ jobs:
       - name: Verify the downloaded PhasePack decoder in offline Chromium
         env:
           SIMPLEOFFICE_PHASEPACK_BROWSER: '1'
-        run: python -m unittest -v tests.test_simpleoffice_file.SimpleOfficeFileRouteTests.test_downloaded_tool_reconstructs_original_offline
+          SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD: '1'
+        run: |
+          if ! command -v zstd >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
+          python -m unittest -v tests.test_simpleoffice_file.SimpleOfficeFileRouteTests.test_downloaded_tool_reconstructs_original_offline
       - name: Verify PhaseGrid archives in offline Chromium
         env:
           SIMPLEOFFICE_PHASEGRID_BROWSER: '1'
