@@ -2,6 +2,7 @@
 
 Pure Python standard library. The SPG1 dispatcher decides whether the candidate wins.
 """
+from collections import Counter
 from datetime import datetime, timezone, timedelta
 import csv
 import hashlib
@@ -198,11 +199,21 @@ def pack(raw):
     ts = list(map(utc, cols[0]))
     n = len(ts)
     step = round((ts[-1] - ts[0]) / ((n - 1) * 1000000)) * 1000000 if n > 1 else 0
-    diff = [t - ts[0] - i * step for i, t in enumerate(ts)]
-    divisor = math.gcd(*diff) or 1
-    if divisor > 2 ** 32 - 1:
-        divisor = 1
-    time = lane([val(d // divisor) for d in diff])
+    def clock_lane(interval):
+        diff = [t - ts[0] - i * interval for i, t in enumerate(ts)]
+        divisor = math.gcd(*diff) or 1
+        if divisor > 2 ** 32 - 1:
+            divisor = 1
+        return divisor, lane([val(d // divisor) for d in diff])
+
+    divisor, time = clock_lane(step)
+    intervals = Counter(b - a for a, b in zip(ts, ts[1:]) if b > a)
+    if intervals:
+        cadence = intervals.most_common(1)[0][0]
+        if cadence != step:
+            candidate_divisor, candidate_time = clock_lane(cadence)
+            if len(candidate_time) < len(time):
+                step, divisor, time = cadence, candidate_divisor, candidate_time
     vals = list(map(decimal, cols[6]))
     precision = lane([p for v, p in vals])
     vbody = value_codec([v for v, p in vals if p])

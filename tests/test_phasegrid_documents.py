@@ -64,6 +64,14 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         self.assertEqual(200, logger.status_code)
         self.assertEqual(3, logger.data[40])
         self._verify_offline("logger.csv", raw, logger.data, html, expect, sync_playwright)
+        from tests.test_phasegrid_logger import hourly_fixture
+        from tools.phasegrid_logger import HOW
+        raw = hourly_fixture()
+        logger = self.client.get(self.address("logger-gaps.csv", raw) + "/download")
+        self.assertEqual(200, logger.status_code)
+        self.assertEqual(3, logger.data[40])
+        self.assertEqual(3_600_000_000, HOW.unpack_from(logger.data, 41)[4])
+        self._verify_offline("logger-gaps.csv", raw, logger.data, html, expect, sync_playwright)
         print("simpleoffice_phasegrid_logger_offline_sha256=pass", flush=True)
 
     def _verify_offline(self, name, source, archive, html, expect, sync_playwright):
