@@ -198,6 +198,17 @@ def pack(data: bytes) -> tuple[bytes, dict]:
             if len(body) < len(winner):
                 winner, chosen, symbol = body, tuple(map(len, tables)), coded[0]
                 rules = tuple(rule for _, rule in descriptions)
+    if data.startswith(b"time_utc,channel_id,channel,source,source_kind,unit,value,status,error_code\r\n"):
+        from . import phasegrid_logger
+        try:
+            logger_frame, _ = phasegrid_logger.pack(data)
+        except (ValueError, OverflowError):
+            pass  # A noncanonical export is never silently normalized.
+        else:
+            if len(logger_frame) < len(winner):
+                frame = HEADER.pack(MAGIC, len(data), hashlib.sha256(data).digest(), 3) + logger_frame
+                return frame, {"periods": (), "rules": (), "coding": "logger-grid",
+                               "round": 1, "original_size": len(data), "archive_size": len(frame)}
     frame = HEADER.pack(MAGIC, len(data), hashlib.sha256(data).digest(), len(chosen)) + winner
     return frame, {"periods": chosen, "rules": rules, "coding": ("raw", "repeat", "radix")[symbol],
                    "round": int(bool(chosen) or symbol != RAW),
@@ -208,8 +219,17 @@ def unpack(frame: bytes) -> bytes:
     if not HEADER.size < len(frame) <= LIMIT + HEADER.size + 1:
         raise ValueError("invalid archive length")
     magic, n, digest, count = HEADER.unpack_from(frame)
-    if magic != MAGIC or n > LIMIT or count > 2:
+    if magic != MAGIC or n > LIMIT or count > 3:
         raise ValueError("invalid header")
+    if count == 3:
+        from . import phasegrid_logger
+        try:
+            data = phasegrid_logger.unpack(frame[HEADER.size:])
+        except (OverflowError, struct.error) as error:
+            raise ValueError("invalid logger frame") from error
+        if len(data) != n or hashlib.sha256(data).digest() != digest:
+            raise ValueError("digest mismatch")
+        return data
     at = HEADER.size
     tables = []
     for _ in range(count):

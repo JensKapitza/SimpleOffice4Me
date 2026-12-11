@@ -89,7 +89,7 @@ def phasegrid_download(document_id):
 def phasegrid_decoder():
     js = Path(__file__).resolve().parents[1] / "static" / "js"
     script = "\n".join((js / name).read_text(encoding="utf-8")
-                       for name in ("phasegrid_decoder.js", "phasegrid_offline.js"))
+                       for name in ("phasegrid_logger.js", "phasegrid_decoder.js", "phasegrid_offline.js"))
     if "</script" in script.lower():
         abort(500)
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
