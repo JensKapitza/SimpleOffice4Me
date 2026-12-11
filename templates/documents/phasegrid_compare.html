@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% block title %}PhaseGrid · SimpleOffice{% endblock %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+<h1 class="h3">{{ 'PhaseGrid comparison' if g.language == 'en' else 'PhaseGrid-Vergleich' }}</h1>
+<p class="text-break">{{ filename }}</p>
+<p>{{ 'Independent lossless format. Existing PhasePack downloads stay unchanged.' if g.language == 'en' else 'Eigenes verlustfreies Format. Bestehende PhasePack-Downloads bleiben unverändert.' }}</p>
+<dl class="row">
+<dt class="col-sm-4">{{ 'Original size' if g.language == 'en' else 'Originalgröße' }}</dt><dd class="col-sm-8">{{ original_size }} Byte</dd>
+<dt class="col-sm-4">{{ 'Selected phase' if g.language == 'en' else 'Gewählte Phase' }}</dt><dd class="col-sm-8" id="pg-phase">
+{% if profile.periods %}<ul class="mb-1">{% for period in profile.periods %}{% set rule = profile.rules[loop.index0] %}
+<li>{{ 'Period' if g.language == 'en' else 'Periode' }} {{ period }}: {% if rule[0] %}{{ rule[0] }} {{ 'control points' if g.language == 'en' else 'Stützpunkte' }}, {{ rule[1] }} {{ 'exact correction bytes' if g.language == 'en' else 'Byte exakte Kurvenkorrektur' }}{% else %}{{ 'exact periodic table' if g.language == 'en' else 'exakte Periodentabelle' }}{% endif %}</li>
+{% endfor %}</ul>{% else %}{{ 'No wave phase' if g.language == 'en' else 'Keine Wellenphase' }}{% endif %}
+</dd>
+<dt class="col-sm-4">{{ 'Symbol encoding' if g.language == 'en' else 'Symbolkodierung' }}</dt><dd class="col-sm-8">{{ {'raw':'Originalbytes','repeat':'Repeat byte' if g.language == 'en' else 'Wiederholbyte','radix':'Radix grid' if g.language == 'en' else 'Stellenwertraster'}[profile.coding] }}</dd>
+<dt class="col-sm-4">{{ 'Winning pass' if g.language == 'en' else 'Gewinnerrunde' }}</dt><dd class="col-sm-8" id="pg-round">{{ profile.round }}</dd>
+<dt class="col-sm-4">{{ 'Final PhaseGrid archive' if g.language == 'en' else 'PhaseGrid-Abschluss' }}</dt><dd class="col-sm-8" id="pg-final">{{ archive_size }} Byte · {{ '%.2f'|format(ms) }} ms</dd>
+<dt class="col-sm-4">{{ 'Existing PhasePack' if g.language == 'en' else 'Bisheriges PhasePack' }}</dt><dd class="col-sm-8">{{ classic[1] }} Byte · {{ '%.2f'|format(classic[2]) }} ms</dd>
+{% for title, row in [('Best competitor' if g.language == 'en' else 'Bester Konkurrent',best),('Worst competitor' if g.language == 'en' else 'Schlechtester Konkurrent',worst)] %}
+<dt class="col-sm-4">{{ title }}</dt><dd class="col-sm-8">{% if row %}{{ row[0] }} · {{ row[1] }} Byte · {{ '%.2f'|format(row[2]) }} ms{% else %}{{ 'Not measured' if g.language == 'en' else 'Nicht gemessen' }}{% endif %}</dd>
+{% endfor %}
+</dl>
+{% if archive_size >= original_size %}<p>{{ 'The original is no larger. Keep the original unless you specifically need a PhaseGrid archive.' if g.language == 'en' else 'Das Original ist nicht größer. Ohne besonderen Grund ist das Original die bessere Wahl.' }}</p>{% endif %}
+<p class="d-flex flex-wrap gap-2">
+<a class="btn btn-primary" href="{{ url_for('documents.transfer_download', document_id=document_id) }}">{{ 'Download original' if g.language == 'en' else 'Original herunterladen' }}</a>
+<a class="btn btn-outline-primary" href="{{ url_for('documents.phasegrid_download', document_id=document_id) }}">PhaseGrid (.phasegrid)</a>
+<a class="btn btn-outline-secondary" href="{{ url_for('documents.phasegrid_decoder') }}">{{ 'PhaseGrid offline decoder' if g.language == 'en' else 'PhaseGrid-Offline-Entpacker' }}</a>
+</p>
+</main>
+{% endblock %}

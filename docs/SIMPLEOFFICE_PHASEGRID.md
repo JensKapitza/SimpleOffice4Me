@@ -24,4 +24,6 @@ python -m unittest -v tests.test_phasegrid_codec
 python -m tools.benchmark_phasegrid --repeat 3 [DATEI …]
 ```
 
-Dieser PR ergänzt den begrenzten Referenzkern, eine plattformunabhängige JS-Rekonstruktion, das Vergleichswerkzeug und CI. Kein neuer Standard-Download und keine Behauptung, dass ein reiner Rohbyte-Wellenansatz strukturierte CSV-, PDF- oder STL-Dateien bereits besser packt.
+Die Dokumentansicht bietet **Downloadformat → PhaseGrid vergleichen (Experiment)**. Der Vergleich zeigt Regel/Phase, Gewinnerrunde, Originalgröße, Archivgröße, Packzeit und die gemessenen Konkurrenten. Der getrennte Download ist ausdrücklich zu wählen. Die regulären Original- und PhasePack-Downloads ändern sich nicht. Für die App gilt weiterhin die Dokumentgrenze von 4 MiB und die bestehende Rechte- und Parallelitätsprüfung. Der unabhängig gespeicherte HTML-Entpacker arbeitet offline und gibt nur nach der SHA-Prüfung einen Save-Link frei; der Name wird aus dem vom Nutzer gewählten Archivnamen abgeleitet, nicht aus archivierten Pfaden.
+
+Ein Rohbyte-Wellenansatz komprimiert strukturierte CSV-, PDF- oder STL-Dateien nicht automatisch gut.
