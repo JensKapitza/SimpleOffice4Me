@@ -78,5 +78,6 @@
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.simpleoffice_file_decoder') }}">{{ 'Download offline decoder' if g.language == 'en' else 'Offline-Entpacker herunterladen' }}</a>
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.detail', document_id=document_id) }}">{{ 'Back to original' if g.language == 'en' else 'Zurück zum Original' }}</a>
 </p>
+<p class="small text-secondary">{{ 'For offline use, keep the current decoder with the archive.' if g.language == 'en' else 'Für die Offline-Nutzung den aktuellen Entpacker zusammen mit dem Archiv aufbewahren.' }}</p>
 </main>
 {% endblock %}
