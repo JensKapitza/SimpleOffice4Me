@@ -362,6 +362,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
         from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
+        from tests.test_simpleoffice_file_ply import fixture as ply_fixture
         from tests.test_simpleoffice_file_quantized import fixture as quantized_fixture
         from tests.test_simpleoffice_file_quantized import three_bit_fixture
         from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
@@ -386,6 +387,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             ("snapshot.db", sqlite_bytes, (10,), "simpleoffice_phasepack_sqlite_offline_sha256=pass"),
             ("tiff-rgb.tif", tiff_fixture(), (10,), "simpleoffice_phasepack_tiff_offline_sha256=pass"),
             ("mesh.stl", stl_fixture(), (10,), "simpleoffice_phasepack_stl_offline_sha256=pass"),
+            ("mesh.ply", ply_fixture(), (10,), "simpleoffice_phasepack_ply_offline_sha256=pass"),
         )
         for name, data, modes, marker in cases:
             with self.subTest(mode=name):
@@ -397,7 +399,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
         if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv", "pcm-predictor.wav", "snapshot.db",
-                    "tiff-rgb.tif", "mesh.stl"):
+                    "tiff-rgb.tif", "mesh.stl", "mesh.ply"):
             compare_page = self.client.get(address + "/compare")
             self.assertEqual(200, compare_page.status_code)
             labels = {"generator.bin": r"Generator(vorteil| advantage)",
@@ -407,7 +409,8 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                       "pcm-predictor.wav": r"WAV · PCM-Vorhersage",
                       "snapshot.db": r"SQLite · Seitengruppen",
                       "tiff-rgb.tif": r"TIFF · ",
-                      "mesh.stl": r"STL · Eckpunkttabelle"}
+                      "mesh.stl": r"STL · Eckpunkttabelle",
+                      "mesh.ply": r"PLY · "}
             self.assertRegex(compare_page.get_data(as_text=True), labels[name])
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
