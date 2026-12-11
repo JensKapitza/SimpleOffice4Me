@@ -3,6 +3,7 @@
 const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, session } = require('electron');
 const { spawn } = require('node:child_process');
 const {stopWindowsBackend, createBackendQuitHandler} = require('./backend_shutdown');
+const {waitForBackend} = require('./backend_startup');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -223,23 +224,6 @@ async function startBackend() {
   });
 }
 
-async function waitForBackend(timeoutMs = 30000) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    if (!backend || backend.exitCode !== null) {
-      throw new Error('Python-Backend konnte nicht gestartet werden.');
-    }
-    try {
-      const response = await fetch(backendUrl, { redirect: 'manual', signal: AbortSignal.timeout(1200) });
-      if (response.status >= 200 && response.status < 500) return;
-    } catch (_) {
-      // Server is still starting.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  throw new Error('Python-Backend antwortet nicht innerhalb des Startlimits.');
-}
-
 function isLocalUrl(value) {
   if (!backendUrl) return false;
   try {
@@ -330,7 +314,8 @@ app.whenReady().then(async () => {
 
   try {
     await startBackend();
-    await waitForBackend();
+    await waitForBackend({getBackend: () => backend, url: backendUrl,
+      packaged: app.isPackaged, platform: process.platform});
     await window.loadURL(backendUrl);
   } catch (error) {
     console.error(error);
