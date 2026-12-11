@@ -71,7 +71,10 @@
       source.disconnect();
     }
     op.sources.clear();
-    op.stream?.getTracks().forEach(track => track.stop());
+    op.stream?.getTracks().forEach(track => {
+      if (op.trackEnded) track.removeEventListener('ended', op.trackEnded);
+      track.stop();
+    });
     if (op.ctx && op.ctx.state !== 'closed') op.ctx.close().catch(() => {});
     status.textContent = result;
     if (keepPartial) storePartial(op.assembly);
@@ -249,6 +252,11 @@
         audio: {channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false}, video: false,
       });
       if (active !== op) { op.stream.getTracks().forEach(track => track.stop()); return; }
+      const tracks = op.stream.getTracks();
+      op.trackEnded = () => finish(op,
+        msg('Mikrofonverbindung unterbrochen. Starte den Empfang erneut.', 'Microphone disconnected. Start receiving again.'), true);
+      for (const track of tracks) track.addEventListener('ended', op.trackEnded, {once: true});
+      if (!tracks.length || tracks.some(track => track.readyState === 'ended')) { op.trackEnded(); return; }
       await resumed;
       if (active === op) listen(op, codec.profile(op.ctx.sampleRate, selectedBand));
     } catch (error) {

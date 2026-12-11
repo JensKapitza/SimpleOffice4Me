@@ -179,3 +179,106 @@ for (const fault of ['create', 'start']) {
     assert.equal(control('stop').disabled, true);
   });
 }
+
+function microphoneFixture(source, initialState = 'live') {
+  const controls = new Map(), timeouts = new Map(), listeners = new Map();
+  let context, processor, id = 0;
+  function control(name) {
+    if (!controls.has(name)) controls.set(name, {
+      addEventListener(event, callback) { this[event] = callback; },
+      removeAttribute() {},
+    });
+    return controls.get(name);
+  }
+  control('file').files = [];
+  control('band').value = 'audible';
+  control('repeat').value = '1';
+  const panel = {querySelector: selector => control(selector.slice(12, -1))};
+  const document = {
+    querySelector: selector => selector === '[data-acoustic-media]' ? panel : null,
+    documentElement: {lang: 'en'},
+  };
+  const track = {
+    readyState: initialState,
+    addEventListener(event, callback) { listeners.set(event, callback); },
+    removeEventListener(event, callback) {
+      if (listeners.get(event) === callback) listeners.delete(event);
+    },
+    stop() { this.readyState = 'ended'; },
+    end() { this.readyState = 'ended'; listeners.get('ended')?.(); },
+  };
+  const navigator = {mediaDevices: {getUserMedia: async () => ({getTracks: () => [track]})}};
+  const node = () => ({connect() {}, disconnect() {}, gain: {}});
+  class AudioContext {
+    constructor() { context = this; this.sampleRate = 48000; this.state = 'running'; }
+    async resume() {}
+    async close() { this.state = 'closed'; }
+    createMediaStreamSource() { return node(); }
+    createScriptProcessor() { processor = node(); return processor; }
+    createGain() { return node(); }
+  }
+  class Assembly {
+    parts = new Map();
+    matches() { return true; }
+    add(frame) { this.first = frame; this.parts.set(0, frame); }
+  }
+  class Decoder {
+    push(_data, callback) { callback({count: 2}); }
+  }
+  const window = {
+    AudioContext, crypto: {subtle: {}}, addEventListener() {},
+    AcousticMediaCodec: {LIMIT: 16384, Assembly, Decoder, profile: () => ({packetSamples: 48000, rate: 48000})},
+  };
+  new Function('document', 'window', 'navigator', 'setTimeout', 'clearTimeout', 'clearInterval', source)(
+    document, window, navigator, callback => { timeouts.set(++id, callback); return id; },
+    key => timeouts.delete(key), () => {},
+  );
+  return {control, track, listeners, timeouts, context: () => context, processor: () => processor};
+}
+
+for (const state of ['live', 'ended']) {
+  test(`releases receiver after microphone interruption (${state})`, async () => {
+    const source = readFileSync(new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+    const f = microphoneFixture(source, state);
+    f.control('receive').click();
+    // Flush asynchronous permission and context-resume continuations.
+    await Promise.resolve();
+    await Promise.resolve();
+    if (state === 'live') {
+      assert.equal(f.control('stop').disabled, false);
+      f.processor().onaudioprocess({inputBuffer: {getChannelData: () => new Float32Array(1)}});
+      assert.equal(f.control('progress').value, 1);
+      f.track.end();
+    }
+    assert.equal(f.context().state, 'closed');
+    assert.equal(f.track.readyState, 'ended');
+    assert.equal(f.listeners.size, 0);
+    assert.equal(f.control('receive').disabled, false);
+    assert.equal(f.control('stop').disabled, true);
+    assert.equal(f.control('resume').hidden, state === 'ended');
+    assert.equal(f.timeouts.size, state === 'live' ? 1 : 0);
+    assert.match(f.control('status').textContent, /Microphone disconnected/);
+    if (state === 'live') {
+      assert.equal(f.processor().onaudioprocess, null);
+      assert.match(f.control('retained').textContent, /1 \/ 2 blocks/);
+      f.control('discard').click();
+      assert.equal(f.timeouts.size, 0);
+    }
+  });
+}
+
+test('explicit stop removes the track listener and retains its own status', async () => {
+  const source = readFileSync(new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+  const f = microphoneFixture(source);
+  f.control('receive').click();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(f.listeners.size, 1);
+  const stale = f.listeners.get('ended');
+  f.control('stop').click();
+  stale();
+  assert.equal(f.listeners.size, 0);
+  assert.equal(f.timeouts.size, 0);
+  assert.equal(f.context().state, 'closed');
+  assert.equal(f.control('status').textContent, 'Stopped.');
+});
