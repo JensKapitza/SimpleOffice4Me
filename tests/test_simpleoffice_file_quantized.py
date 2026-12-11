@@ -17,6 +17,17 @@ def fixture(size):
     return bytes((((i // 32 * 7) % 64) << 2) | rng.randrange(4) for i in range(size))
 
 
+def three_bit_fixture(size):
+    state = 0x1520
+    output = bytearray()
+    for i in range(size):
+        state ^= (state << 13) & 0xFFFFFFFF
+        state ^= state >> 17
+        state ^= (state << 5) & 0xFFFFFFFF
+        output.append(((((i >> 7) + (i >> 17)) % 32) << 3) | (state & 7))
+    return bytes(output)
+
+
 def archive_with_layout(raw, model):
     name = b"example.bin"
     return HEADER.pack(MAGIC, 10, 0, len(name), len(raw), zlib.crc32(raw)) + name + zlib.compress(model)
@@ -32,6 +43,13 @@ class QuantizedPhaseTests(unittest.TestCase):
         self.assertEqual(min(report["sizes"].values()), len(archive))
         self.assertLess(len(archive), len(baseline))
 
+    def test_three_bits_win_and_cross_an_octet_boundary(self):
+        raw = three_bit_fixture(65539)
+        archive, report = _pack_with_profile(raw, "example.bin")
+        self.assertIn("3 Korrekturbits", report["mode"])
+        self.assertEqual(min(report["sizes"].values()), len(archive))
+        self.assertEqual(layout(bytes([1, 2, 7]), 3)[-2:], b"\xd1\x01")
+
     def test_random_bytes_keep_existing_archive(self):
         raw = hashlib.shake_256(b"random").digest(65536)
         archive, report = _pack_with_profile(raw, "random.bin")
@@ -45,21 +63,24 @@ class QuantizedPhaseTests(unittest.TestCase):
         js = """const fs=require('node:fs'),path=require('node:path'),a=require('node:assert/strict');
 require(process.argv[1]);const d=process.argv[2];
 const open=n=>SimpleOfficeFile.unpack(new Uint8Array(fs.readFileSync(path.join(d,n))));
-(async()=>{for(const n of ['1','2','4']) {
+(async()=>{for(const n of ['1','2','3','4']) {
  const x=await open(n);a.equal(x.name,'example.bin');a.deepEqual(Buffer.from(x.data),fs.readFileSync(path.join(d,'original')));
 }
-for (const n of ['truncated','padding','high','width','crc']) await a.rejects(open(n),/invalid archive|unexpected end/i);
+for (const n of ['truncated','padding','padding3','truncated3','high','width','crc']) await a.rejects(open(n),/invalid archive|unexpected end/i);
 })().catch(e=>{console.error(e);process.exitCode=1;});"""
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             (folder/"original").write_bytes(raw)
-            for width in (1, 2, 4):
+            for width in (1, 2, 3, 4):
                 (folder/str(width)).write_bytes(archive_with_layout(raw, layout(raw, width)))
             model = layout(raw, 2)
             (folder/"truncated").write_bytes(archive_with_layout(raw, model[:-1]))
             (folder/"padding").write_bytes(archive_with_layout(raw, model[:-1] + bytes((model[-1] | 128,))))
             (folder/"high").write_bytes(archive_with_layout(raw, model[:5] + b"\xff" + model[6:]))
-            (folder/"width").write_bytes(archive_with_layout(raw, model[:4] + b"\x03" + model[5:]))
+            (folder/"width").write_bytes(archive_with_layout(raw, model[:4] + b"\x05" + model[5:]))
+            model3 = layout(raw, 3)
+            (folder/"padding3").write_bytes(archive_with_layout(raw, model3[:-1] + bytes((model3[-1] | 128,))))
+            (folder/"truncated3").write_bytes(archive_with_layout(raw, model3[:-1]))
             wrong_checksum = bytearray(archive_with_layout(raw, model))
             wrong_checksum[12] ^= 1
             (folder/"crc").write_bytes(wrong_checksum)

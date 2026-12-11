@@ -363,6 +363,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         self.assertEqual(200, decoder.status_code)
         from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
         from tests.test_simpleoffice_file_quantized import fixture as quantized_fixture
+        from tests.test_simpleoffice_file_quantized import three_bit_fixture
         from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
         from tests.test_simpleoffice_file_structures import _audio
         from tests.test_simpleoffice_file_tiff import fixture as tiff_fixture
@@ -380,6 +381,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10,), "simpleoffice_phasepack_csv_offline_sha256=pass"),
             ("pcm-predictor.wav", pcm_fixture(), (10,), "simpleoffice_phasepack_pcm_offline_sha256=pass"),
             ("quantized.bin", quantized_fixture(65536), (10,), "simpleoffice_phasepack_quantized_offline_sha256=pass"),
+            ("quantized3.bin", three_bit_fixture(65539), (10,), "simpleoffice_phasepack_quantized_three_bit_offline_sha256=pass"),
             ("snapshot.db", sqlite_bytes, (10,), "simpleoffice_phasepack_sqlite_offline_sha256=pass"),
             ("tiff-rgb.tif", tiff_fixture(), (10,), "simpleoffice_phasepack_tiff_offline_sha256=pass"),
         )
