@@ -253,3 +253,20 @@ Unkomprimierte klassische Einzelbild-TIFFs in Little oder Big Endian können ein
 Kein neues Archivlayout und kein neuer Decoder: Der bestehende GRID-Modus konkurriert mit den bisherigen Profilen. Für das RGB-Beispiel gewinnt die Nachbar-Differenz: 355.431 statt 411.569 B mit starkem Deflate ohne Vorstufe. ZIP LZMA bleibt bei 316.415 B kleiner. Bei einer TIFF-Graustufenseite gewann keine TIFF-Phase. [Dateien, Einstellungen und Referenzmessung](https://github.com/JensKapitza/SimpleOffice4Me/pull/1545#issuecomment-7606184794). CI: `python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1`.
 
 EN: TIFF 6.0 single-image, uncompressed contiguous 8-bit strips are optional candidates for the same reversible GRID layout. Unsupported or losing layouts fall back to ordinary PhasePack. No decoder or offline package-format change.
+
+### Packzeit: exakt gleiche Kandidaten mit weniger Python-Arbeit
+
+Der Encoder zählt ungleiche Bytepositionen exakt in einer Ganzzahloperation. Jede Korrektur kostet mindestens zwei Bytes; Kandidaten, die damit schon nicht mehr gewinnen können, werden gar nicht erst als Bytefolge aufgebaut. Es gibt keine Stichprobenabkürzung, keine abweichende Gewinnersuche und kein neues Archivformat. Die CI vergleicht Archive und Kandidatengrößen gegen die bisherige skalare Verarbeitung, inklusive Grenzen der variablen Ganzzahlkodierung.
+
+Lokaler Vergleich: Median aus drei Packläufen je Encoder, gleiche Eingaben, Python 3.12.16; alle Kandidatengrößen und Archiv-SHA-256 vor/nach Änderung identisch. Die Werte sind keine Garantie und kein CI-Zeitlimit.
+
+| Testdatei | PhasePack-Archiv (B) | Vorher (s) | Nachher (s) |
+| --- | ---: | ---: | ---: |
+| RGB-TIFF aus Projektlogo | 355.431 | 8,947 | 6,165 |
+| TIFF-Graustufenseite | 11.539 | 0,515 | 0,431 |
+| LZW-Beispiel-PDF | 1.044.949 | 5,271 | 3,297 |
+| WAV-Alarmton | 300.089 | 2,971 | 1,500 |
+| Mehrzeilige Datenlogger-CSV | 60.900 | 3,243 | 1,705 |
+| SQLite-Messdaten | 334.810 | 4,316 | 2,080 |
+
+EN: exact mismatch counting and provable lower bounds skip building losing payloads; the wire format, selected archive and all scored sizes stay unchanged.
