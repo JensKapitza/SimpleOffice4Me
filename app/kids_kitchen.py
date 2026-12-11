@@ -1,7 +1,7 @@
 """Kitchen safety game for children in the Kids area.
 
-A realistic electric stove: children learn by doing that the stove must
-be switched off. Four age levels (2-3, 4-5, 6-7, 8-10) share one game
+A virtual stove: children learn to keep back, get a grown-up and observe
+heat without touching the stove. Four age levels (2-3, 4-5, 6-7, 8-10) share one game
 and one positive-only rule: a tap that is not the expected step never
 advances, never counts and never marks a choice. It only guides back
 to the expected step. There is no time limit and no score.
@@ -22,22 +22,22 @@ KITCHEN_LEVELS = {
     "2-3": {
         "ageDe": "2 bis 3 Jahre",
         "ageEn": "ages 2 to 3",
-        "steps": ["knob-off"],
+        "steps": ["fetch-adult"],
     },
     "4-5": {
         "ageDe": "4 bis 5 Jahre",
         "ageEn": "ages 4 to 5",
-        "steps": ["hot-plate", "knob-off"],
+        "steps": ["fetch-adult", "measure"],
     },
     "6-7": {
         "ageDe": "6 bis 7 Jahre",
         "ageEn": "ages 6 to 7",
-        "steps": ["pot-away", "knob-off", "check-off"],
+        "steps": ["fetch-adult", "measure", "knob-off"],
     },
     "8-10": {
         "ageDe": "8 bis 10 Jahre",
         "ageEn": "ages 8 to 10",
-        "steps": ["knob-off", "cool-down", "handles-in", "fetch-adult"],
+        "steps": ["fetch-adult", "measure", "knob-off", "cool-down"],
     },
 }
 

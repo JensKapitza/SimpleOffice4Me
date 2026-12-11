@@ -31,7 +31,10 @@
   const resultTitle = root.querySelector('[data-result-title]');
   const resultCopy = root.querySelector('[data-result-copy]');
   const stove = root.querySelector('[data-stove]');
-  const pot = root.querySelector('[data-pot]');
+  const knob = root.querySelector('[data-active-knob]');
+  const knobValue = root.querySelector('[data-knob-value]');
+  const heat = root.querySelector('[data-heat]');
+  const temperature = root.querySelector('[data-temperature]');
   const hotPlate = root.querySelector('[data-hot-plate]');
 
   let game = null;
@@ -54,7 +57,7 @@
     if (target) target.classList.add('is-next');
   }
 
-  function showStep() {
+  function showStep(prefix = '') {
     if (!game) return;
     const expected = logic.expectedStep(game);
     if (!expected) return;
@@ -67,36 +70,50 @@
       );
     }
     glowExpected();
-    speak(stepText.prompt);
+    speak([prefix, stepText.prompt].filter(Boolean).join(' '));
   }
 
-  function showDone() {
+  function updateStove() {
+    const off = logic.isStoveOff(game);
+    const cool = logic.isPlateCool(game);
+    if (stove) stove.classList.toggle('is-off', off);
+    if (hotPlate) hotPlate.classList.toggle('is-cool', cool);
+    if (knob) {
+      knob.setAttribute('x2', off ? '500' : '514');
+      knob.setAttribute('y2', off ? '224' : '250');
+    }
+    if (knobValue) knobValue.textContent = off ? '0' : '9';
+    if (heat) heat.textContent = off && !cool
+      ? text('Herd aus, Platte noch heiß.', 'Stove off, burner still hot.')
+      : '';
+  }
+
+  function showDone(praise) {
     if (!game) return;
     if (play) play.hidden = true;
     if (result) result.hidden = false;
-    if (resultTitle) {
-      resultTitle.textContent = text('Der Herd ist aus. Gut gemacht!', 'The stove is off. Well done!');
-    }
+    const title = text('Gut gemacht: Du hast Hilfe geholt!', 'Well done: you got help!');
+    if (resultTitle) resultTitle.textContent = title;
     if (resultCopy) {
       resultCopy.textContent = text(
-        'Du hast alles richtig gemacht. Der Herd ist aus und die Platte kühlt ab.',
-        'You did everything right. The stove is off and the plate is cooling down.',
+        'Am echten Herd gilt: Abstand halten und Erwachsene holen. Nichts anfassen.',
+        'At a real stove: Keep back and get a grown-up. Do not touch anything.',
       );
     }
-    if (stove) stove.classList.add('is-off');
+    const summary = root.querySelector('[data-result-temperature]');
+    if (summary) summary.textContent = temperature ? temperature.textContent : '';
     if (resultTitle) resultTitle.focus();
-    speak(text('Der Herd ist aus. Gut gemacht!', 'The stove is off. Well done!'));
+    speak([praise, title].filter(Boolean).join(' '));
   }
 
   function start(levelId) {
     game = logic.createGame(levelId);
     if (praiseElement) praiseElement.textContent = '';
+    if (temperature) temperature.textContent = '';
     if (setup) setup.hidden = true;
     if (result) result.hidden = true;
     if (play) play.hidden = false;
-    if (stove) stove.classList.remove('is-off');
-    if (pot) pot.classList.remove('is-away');
-    if (hotPlate) hotPlate.classList.remove('is-cool');
+    updateStove();
     if (titleElement) {
       const level = (config.levels || {})[game.levelId] || {};
       titleElement.textContent = text(
@@ -114,14 +131,14 @@
     const outcome = logic.tap(game, button.dataset.step, language);
     if (outcome.advanced) {
       if (praiseElement) praiseElement.textContent = outcome.praise || '';
-      if (button.dataset.step === 'pot-away' && pot) pot.classList.add('is-away');
-      if (button.dataset.step === 'knob-off' && hotPlate) hotPlate.classList.add('is-cool');
-      if (button.dataset.step === 'cool-down' && hotPlate) hotPlate.classList.add('is-cool');
-      speak(outcome.praise || '');
+      updateStove();
+      if (button.dataset.step === 'measure' && temperature) {
+        temperature.textContent = text('Kochwasser im Spiel: etwa 100 °C', 'Cooking water in the game: about 100 °C');
+      }
       if (outcome.done) {
-        showDone();
+        showDone(outcome.praise);
       } else {
-        showStep();
+        showStep(outcome.praise);
       }
       return;
     }

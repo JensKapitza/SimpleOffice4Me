@@ -9,12 +9,12 @@ const domSource = fs.readFileSync(path.join(__dirname, '../static/js/kids_kitche
 
 test('levels cover ages 2 to 10 with growing step counts', () => {
   assert.deepEqual(logic.levelIds(), ['2-3', '4-5', '6-7', '8-10']);
-  assert.deepEqual(logic.stepsFor('2-3'), ['knob-off']);
-  assert.deepEqual(logic.stepsFor('4-5'), ['hot-plate', 'knob-off']);
-  assert.deepEqual(logic.stepsFor('6-7'), ['pot-away', 'knob-off', 'check-off']);
+  assert.deepEqual(logic.stepsFor('2-3'), ['fetch-adult']);
+  assert.deepEqual(logic.stepsFor('4-5'), ['fetch-adult', 'measure']);
+  assert.deepEqual(logic.stepsFor('6-7'), ['fetch-adult', 'measure', 'knob-off']);
   assert.deepEqual(
     logic.stepsFor('8-10'),
-    ['knob-off', 'cool-down', 'handles-in', 'fetch-adult'],
+    ['fetch-adult', 'measure', 'knob-off', 'cool-down'],
   );
   for (const levelId of logic.levelIds()) {
     const steps = logic.stepsFor(levelId);
@@ -26,24 +26,29 @@ test('levels cover ages 2 to 10 with growing step counts', () => {
 test('unknown level falls back to the youngest level', () => {
   const game = logic.createGame('not-a-level');
   assert.equal(game.levelId, '2-3');
-  assert.deepEqual(game.steps, ['knob-off']);
-  assert.equal(logic.expectedStep(game), 'knob-off');
+  assert.deepEqual(game.steps, ['fetch-adult']);
+  assert.equal(logic.expectedStep(game), 'fetch-adult');
   assert.equal(logic.isStoveOff(game), false);
 });
 
-test('the expected step advances and finishes the stove-off state', () => {
-  const game = logic.createGame('4-5');
-  const first = logic.tap(game, 'hot-plate', 'de');
-  assert.equal(first.advanced, true);
-  assert.equal(first.done, false);
-  assert.match(first.praise, /Gut gesehen/);
-  const last = logic.tap(game, 'knob-off', 'de');
-  assert.equal(last.advanced, true);
-  assert.equal(last.done, true);
+test('every age must get help first; switching off does not cool the burner', () => {
+  for (const id of logic.levelIds()) {
+    const game = logic.createGame(id);
+    for (const step of ['measure', 'knob-off', 'cool-down', 'pot-away', 'handles-in']) {
+      assert.equal(logic.tap(game, step, 'de').advanced, false);
+    }
+    assert.equal(logic.tap(game, 'fetch-adult', 'de').advanced, true);
+    assert.equal(logic.isStoveOff(game), false);
+    assert.equal(logic.isPlateCool(game), false);
+  }
+  const game = logic.createGame('8-10');
+  logic.tap(game, 'fetch-adult', 'de');
+  assert.match(logic.tap(game, 'measure', 'de').praise, /100 Grad/);
+  assert.equal(logic.tap(game, 'knob-off', 'de').done, false);
   assert.equal(logic.isStoveOff(game), true);
-  assert.equal(logic.expectedStep(game), null);
-  // A finished game stays finished; nothing more can be tapped.
-  assert.equal(logic.tap(game, 'knob-off', 'de').advanced, false);
+  assert.equal(logic.isPlateCool(game), false);
+  assert.equal(logic.tap(game, 'cool-down', 'de').done, true);
+  assert.equal(logic.isPlateCool(game), true);
 });
 
 test('any other tap guides back and never advances or counts', () => {
@@ -52,7 +57,7 @@ test('any other tap guides back and never advances or counts', () => {
   const outcome = logic.tap(game, 'knob-off', 'de');
   assert.equal(outcome.advanced, false);
   assert.equal(outcome.done, false);
-  assert.equal(outcome.expected, 'pot-away');
+  assert.equal(outcome.expected, 'fetch-adult');
   assert.match(outcome.hint, /Schau mal hier/);
   assert.equal(JSON.stringify(game), before, 'game state is unchanged');
   assert.equal('attempts' in game, false);
@@ -64,17 +69,17 @@ test('any other tap guides back and never advances or counts', () => {
 
 test('reset restarts the same level from the first step', () => {
   const game = logic.createGame('8-10');
-  logic.tap(game, 'knob-off', 'en');
-  logic.tap(game, 'cool-down', 'en');
+  logic.tap(game, 'fetch-adult', 'en');
+  logic.tap(game, 'measure', 'en');
   assert.equal(game.index, 2);
   logic.reset(game);
   assert.equal(game.index, 0);
   assert.equal(game.done, false);
-  assert.equal(logic.expectedStep(game), 'knob-off');
+  assert.equal(logic.expectedStep(game), 'fetch-adult');
 });
 
 test('every step has a prompt, praise and guide in German and English', () => {
-  for (const stepId of ['hot-plate', 'knob-off', 'pot-away', 'check-off', 'cool-down', 'handles-in', 'fetch-adult']) {
+  for (const stepId of ['fetch-adult', 'measure', 'knob-off', 'cool-down']) {
     for (const language of ['de', 'en']) {
       const entry = logic.textFor(stepId, language);
       assert.ok(entry.prompt.length > 5, `${stepId}/${language} prompt`);

@@ -107,3 +107,6 @@
 }
 
 .kids-kitchen-prompt { font-size: 1.25rem; }
+
+.kids-kitchen-stove.is-off .steam { animation: none; }
+.kids-kitchen-stove.is-off:has(.is-cool) .steam { visibility: hidden; }

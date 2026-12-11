@@ -10,61 +10,37 @@
   // (data-step), the praise texts and the tests. Keep them short and
   // free of any judgement words: there is no "bad" step in this game.
   const STEP_TEXTS = {
-    'hot-plate': {
-      de: 'Schau: Diese Platte ist heiß und glüht.',
-      en: 'Look: this plate is hot and glowing.',
-      praiseDe: 'Gut gesehen, die Platte ist heiß.',
-      praiseEn: 'Well spotted, that plate is hot.',
-      hintDe: 'Schau mal hier: Die Platte, die glüht.',
-      hintEn: 'Look here: the plate that is glowing.',
+    'fetch-adult': {
+      de: 'Am echten Herd: Bleib auf Abstand und hol einen Erwachsenen.',
+      en: 'At a real stove: Keep back and get a grown-up.',
+      praiseDe: 'Gut, du hast Hilfe geholt.',
+      praiseEn: 'Well done, you got help.',
+      hintDe: 'Schau mal hier: Hol zuerst einen Erwachsenen.',
+      hintEn: 'Look here: Get a grown-up first.',
+    },
+    'measure': {
+      de: 'Miss im Spiel die Temperatur des Kochwassers mit dem Temperaturfühler. Echte Töpfe und Platten nicht anfassen.',
+      en: 'In the game, use the temperature probe to measure the cooking water. Do not touch real pots or burners.',
+      praiseDe: 'Etwa 100 Grad! Das Wasser kocht. Darin kann ein Erwachsener ein Ei kochen.',
+      praiseEn: 'About 100 degrees Celsius! The water is boiling. A grown-up can cook an egg in it.',
+      hintDe: 'Schau mal hier: Nimm den Temperaturfühler im Spiel.',
+      hintEn: 'Look here: Use the temperature probe in the game.',
     },
     'knob-off': {
-      de: 'Dreh den Knopf auf 0. Dann ist der Herd aus.',
-      en: 'Turn the knob to 0. Then the stove is off.',
-      praiseDe: 'Super, der Herd ist aus.',
-      praiseEn: 'Great, the stove is off.',
-      hintDe: 'Schau mal hier: Der Knopf gehört auf 0.',
-      hintEn: 'Look here: the knob goes to 0.',
-    },
-    'pot-away': {
-      de: 'Stell den Topf an einen sicheren Platz.',
-      en: 'Move the pot to a safe place.',
-      praiseDe: 'Gut, der Topf steht sicher.',
-      praiseEn: 'Good, the pot is in a safe place.',
-      hintDe: 'Schau mal hier: Der Topf braucht einen sicheren Platz.',
-      hintEn: 'Look here: the pot needs a safe place.',
-    },
-    'check-off': {
-      de: 'Prüfe: Leuchtet noch etwas? Ist alles auf 0?',
-      en: 'Check: is anything still lit? Is everything at 0?',
-      praiseDe: 'Gut geprüft, alles ist aus.',
-      praiseEn: 'Well checked, everything is off.',
-      hintDe: 'Schau mal hier: Prüfe, ob alles auf 0 steht.',
-      hintEn: 'Look here: check that everything is at 0.',
+      de: 'Tippe im Spiel auf den Knopf. Der Erwachsene schaltet den Herd aus. Der Strich zeigt auf die Null oben. Die Platte bleibt noch heiß.',
+      en: 'Tap the game button. The grown-up switches the stove off. The line points to the 0 at the top. The burner stays hot.',
+      praiseDe: 'Der Spielherd ist aus. Die Platte hat noch Restwärme.',
+      praiseEn: 'The game stove is off. The burner is still hot.',
+      hintDe: 'Schau mal hier: Der Erwachsene schaltet den Spielherd aus.',
+      hintEn: 'Look here: The grown-up switches off the game stove.',
     },
     'cool-down': {
-      de: 'Die Platte kühlt jetzt ab. Warte einen Moment und fasse sie nicht an.',
-      en: 'The plate is cooling down now. Wait a moment and do not touch it.',
-      praiseDe: 'Gut gewartet, die Platte kühlt ab.',
-      praiseEn: 'Well waited, the plate is cooling down.',
-      hintDe: 'Schau mal hier: Die Platte braucht Zeit zum Abkühlen.',
-      hintEn: 'Look here: the plate needs time to cool down.',
-    },
-    'handles-in': {
-      de: 'Dreh die Topfgriffe nach innen, damit niemand dagegen stößt.',
-      en: 'Turn the pot handles inward so nobody bumps into them.',
-      praiseDe: 'Gut, die Griffe zeigen nach innen.',
-      praiseEn: 'Good, the handles point inward.',
-      hintDe: 'Schau mal hier: Die Griffe gehören nach innen.',
-      hintEn: 'Look here: the handles point inward.',
-    },
-    'fetch-adult': {
-      de: 'Hol einen Erwachsenen dazu, wenn etwas heiß ist.',
-      en: 'Fetch a grown-up when something is hot.',
-      praiseDe: 'Gut, du hast einen Erwachsenen geholt.',
-      praiseEn: 'Good, you fetched a grown-up.',
-      hintDe: 'Schau mal hier: Ein Erwachsener hilft dir.',
-      hintEn: 'Look here: a grown-up helps you.',
+      de: 'Im Spiel ist Zeit vergangen. Lass den Erwachsenen die Platte prüfen. In echt bleiben Hände weg.',
+      en: 'Time has passed in the game. Let the grown-up check the burner. In real life, keep your hands off.',
+      praiseDe: 'Die Platte ist jetzt nur im Spiel abgekühlt. In echt prüft das ein Erwachsener.',
+      praiseEn: 'The burner has cooled only in the game. In real life a grown-up checks it.',
+      hintDe: 'Schau mal hier: Lass den Erwachsenen die Spielplatte prüfen.',
+      hintEn: 'Look here: Let the grown-up check the game burner.',
     },
   };
 
@@ -72,13 +48,13 @@
   // single clear target; older children get the full, realistic sequence.
   // Ages are labels, not gates: any child may pick any level.
   const LEVELS = {
-    '2-3': {ageDe: '2 bis 3 Jahre', ageEn: 'ages 2 to 3', steps: ['knob-off']},
-    '4-5': {ageDe: '4 bis 5 Jahre', ageEn: 'ages 4 to 5', steps: ['hot-plate', 'knob-off']},
-    '6-7': {ageDe: '6 bis 7 Jahre', ageEn: 'ages 6 to 7', steps: ['pot-away', 'knob-off', 'check-off']},
+    '2-3': {ageDe: '2 bis 3 Jahre', ageEn: 'ages 2 to 3', steps: ['fetch-adult']},
+    '4-5': {ageDe: '4 bis 5 Jahre', ageEn: 'ages 4 to 5', steps: ['fetch-adult', 'measure']},
+    '6-7': {ageDe: '6 bis 7 Jahre', ageEn: 'ages 6 to 7', steps: ['fetch-adult', 'measure', 'knob-off']},
     '8-10': {
       ageDe: '8 bis 10 Jahre',
       ageEn: 'ages 8 to 10',
-      steps: ['knob-off', 'cool-down', 'handles-in', 'fetch-adult'],
+      steps: ['fetch-adult', 'measure', 'knob-off', 'cool-down'],
     },
   };
 
@@ -142,11 +118,16 @@
     return game;
   }
 
-  function isStoveOff(game) { return Boolean(game && game.done); }
+  function completed(game, step) {
+    return Boolean(game && game.steps.slice(0, game.index).includes(step));
+  }
+
+  function isStoveOff(game) { return completed(game, 'knob-off'); }
+  function isPlateCool(game) { return completed(game, 'cool-down'); }
 
   const api = {
     LEVELS, STEP_TEXTS, levelIds, stepsFor, createGame,
-    expectedStep, textFor, tap, reset, isStoveOff,
+    expectedStep, textFor, tap, reset, isStoveOff, isPlateCool,
   };
   scope.SimpleOfficeKidsKitchen = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
