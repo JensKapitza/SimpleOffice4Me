@@ -292,6 +292,37 @@
     return out;
   }
 
+  function pcmFromLayout(layout, size) {
+    const header = 15;
+    if (layout.length !== size + header) fail();
+    const view = new DataView(layout.buffer, layout.byteOffset, layout.byteLength);
+    const start = view.getUint32(4, true), length = view.getUint32(8, true);
+    const channels = layout[12], order = layout[13], coupled = layout[14];
+    if (start < 12 || length < 1024 || start + length > size ||
+        (channels !== 1 && channels !== 2) || length % (channels * 2) ||
+        (order !== 1 && order !== 2) || coupled > 1 || (coupled && channels !== 2)) fail();
+    const out = new Uint8Array(size);
+    out.set(layout.subarray(header, header + start));
+    out.set(layout.subarray(header + start + length), start + length);
+    const output = new DataView(out.buffer);
+    const frames = length / (channels * 2);
+    for (let channel = 0; channel < channels; channel++) {
+      const base = header + start + channel * frames * 2;
+      let prior = 0, older = 0;
+      for (let i = 0; i < frames; i++) {
+        const value = layout[base + i] | (layout[base + frames + i] << 8);
+        const diff = (value >>> 1) ^ -(value & 1);
+        const pred = order === 2 && i >= 2 ? 2 * prior - older : prior;
+        const word = ((diff + pred) << 16) >> 16;
+        const at = start + (i * channels + channel) * 2;
+        output.setUint16(at, word + (coupled && channel === 1 ? output.getInt16(at - 2, true) : 0), true);
+        older = prior;
+        prior = word;
+      }
+    }
+    return out;
+  }
+
   async function structureArchive(body, size) {
     const layout = await inflate(body, 2 * size + 24);
     if (layout.length < 8) fail();
@@ -301,6 +332,8 @@
       return textFromLayout(layout, size);
     if (layout[0] === 67 && layout[1] === 79 && layout[2] === 76 && layout[3] === 83)
       return columnsFromLayout(layout, size);
+    if (layout[0] === 80 && layout[1] === 67 && layout[2] === 77 && layout[3] === 49)
+      return pcmFromLayout(layout, size);
     return fail();
   }
 

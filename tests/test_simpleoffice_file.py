@@ -361,30 +361,37 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         layered = bytes((value + (30 if i % 47 == 0 else 0)) & 255 for i, value in enumerate(rng))
         decoder = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, decoder.status_code)
+        from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
         from tests.test_simpleoffice_file_structures import _audio
         from tools.benchmark_simpleoffice_datalogger_archives import SAMPLES, datalogger_fixture
 
         wav, _ = _audio()
         pdf = (Path(__file__).resolve().parents[1] / "libs/jbig2enc/fcd14492.pdf").read_bytes()
-        cases = (("adaptive.bin", adaptive, (4, 5)), ("generator.bin", layered, (6, 7)),
-                 ("pdf-layout.pdf", pdf, (8, 9)), ("structure.wav", wav, (10,)),
-                 ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10,)))
-        for name, data, modes in cases:
+        cases = (
+            ("adaptive.bin", adaptive, (4, 5), "simpleoffice_phasepack_offline_sha256=pass"),
+            ("generator.bin", layered, (6, 7), "simpleoffice_phasepack_generator_offline_sha256=pass"),
+            ("pdf-layout.pdf", pdf, (8, 9), "simpleoffice_phasepack_pdf_layout_offline_sha256=pass"),
+            ("structure.wav", wav, (10,), "simpleoffice_phasepack_structures_offline_sha256=pass"),
+            ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10,), "simpleoffice_phasepack_csv_offline_sha256=pass"),
+            ("pcm-predictor.wav", pcm_fixture(), (10,), "simpleoffice_phasepack_pcm_offline_sha256=pass"),
+        )
+        for name, data, modes, marker in cases:
             with self.subTest(mode=name):
-                self._verify_offline_download(name, data, modes, decoder.data, expect, sync_playwright)
+                self._verify_offline_download(name, data, modes, marker, decoder.data, expect, sync_playwright)
 
-    def _verify_offline_download(self, name, raw, modes, decoder, expect, sync_playwright):
+    def _verify_offline_download(self, name, raw, modes, marker, decoder, expect, sync_playwright):
         address = self.address(name, raw)
         bundle = self.client.get(address + "/download")
         self.assertEqual(200, bundle.status_code)
         self.assertIn(bundle.data[4], modes)
-        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv"):
+        if name in ("generator.bin", "pdf-layout.pdf", "structure.wav", "datalogger.csv", "pcm-predictor.wav"):
             compare_page = self.client.get(address + "/compare")
             self.assertEqual(200, compare_page.status_code)
             labels = {"generator.bin": r"Generator(vorteil| advantage)",
                       "pdf-layout.pdf": r"Vorteil der PDF-Vorstufe|PDF transform advantage",
                       "structure.wav": r"Erkannte Struktur|Detected structure",
-                      "datalogger.csv": r"CSV · Feld-Spuren \+ Deflate"}
+                      "datalogger.csv": r"CSV · Feld-Spuren \+ Deflate",
+                      "pcm-predictor.wav": r"WAV · PCM-Vorhersage"}
             self.assertRegex(compare_page.get_data(as_text=True), labels[name])
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
@@ -414,11 +421,6 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
                 self.assertEqual(name, original.suggested_filename)
                 self.assertEqual(hashlib.sha256(raw).digest(), hashlib.sha256(original.path().read_bytes()).digest())
                 self.assertEqual([], web_requests)
-                markers = {"adaptive.bin": "simpleoffice_phasepack_offline_sha256=pass",
-                           "generator.bin": "simpleoffice_phasepack_generator_offline_sha256=pass",
-                           "pdf-layout.pdf": "simpleoffice_phasepack_pdf_layout_offline_sha256=pass",
-                           "structure.wav": "simpleoffice_phasepack_structures_offline_sha256=pass",
-                           "datalogger.csv": "simpleoffice_phasepack_csv_offline_sha256=pass"}
-                print(markers[name], flush=True)
+                print(marker, flush=True)
             finally:
                 browser.close()

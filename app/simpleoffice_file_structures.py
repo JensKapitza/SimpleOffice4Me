@@ -6,6 +6,8 @@ from dataclasses import dataclass
 import re
 import struct
 
+from .simpleoffice_file_pcm import variants as _pcm_variants
+
 _MODEL = struct.Struct(">4sBBHIIII")
 _SPACE = b" \t\r\n\v\f"
 _TEXT_RUNS = re.compile(rb"[A-Za-z_]+|[0-9]+|[ \t\r\n]+|[\x80-\xff]+|[^A-Za-z_0-9 \t\r\n\x80-\xff]+")
@@ -310,6 +312,8 @@ def _delimited_layout(data: bytes, kind: str) -> bytes | None:
 
 
 def variants(data: bytes, label: str | None, grid: Grid | None):
+    if label == "WAV" and grid is not None and grid.valid(len(data)):
+        yield from _pcm_variants(data, _chunks(data, "little"))
     if grid is not None and grid.valid(len(data)):
         for mode, name in enumerate(("Byte-Spuren", "Nachbar-Differenz", "Zeilen-Differenz")):
             if mode != 2 or grid.rows > 1:
