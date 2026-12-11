@@ -167,6 +167,66 @@ require(process.argv[1]);
             self.assertNotEqual(0, result.returncode)
             self.assertFalse((Path(work) / "uncreated").exists())
 
+
+    def test_cli_write_failures_remove_only_new_archive(self):
+        from contextlib import contextmanager
+        from tools.pack_phasepack import _write_new_archive
+
+        with tempfile.TemporaryDirectory() as work:
+            real_open = Path.open
+            for failure in ("write", "short", "close"):
+                with self.subTest(failure=failure):
+                    archive = Path(work) / (failure + ".simpleoffice-phasepack")
+
+                    def faulty_open(path, *args, **kwargs):
+                        target = real_open(path, *args, **kwargs)
+
+                        @contextmanager
+                        def opened():
+                            with target:
+                                write = target.write
+
+                                def faulty_write(data):
+                                    count = write(data[:2])
+                                    if failure == "write":
+                                        raise OSError("simulated write failure")
+                                    return count
+
+                                if failure == "close":
+                                    yield target
+                                else:
+                                    with patch.object(target, "write", faulty_write):
+                                        yield target
+                            if failure == "close":
+                                raise OSError("simulated close failure")
+
+                        class Output:
+                            def __enter__(self):
+                                self.context = opened()
+                                self.context.__enter__()
+                                return target
+
+                            def __exit__(self, *exc):
+                                return self.context.__exit__(*exc)
+
+                            def write(self, data):
+                                return target.write(data)
+
+                        return Output()
+
+                    with patch.object(Path, "open", faulty_open), self.assertRaises(OSError):
+                        _write_new_archive(archive, b"complete archive")
+                    self.assertFalse(archive.exists())
+
+            archive = Path(work) / "existing.simpleoffice-phasepack"
+            archive.write_bytes(b"preserve")
+            with self.assertRaises(FileExistsError):
+                _write_new_archive(archive, b"replacement")
+            self.assertEqual(b"preserve", archive.read_bytes())
+            created = Path(work) / "success.simpleoffice-phasepack"
+            _write_new_archive(created, b"complete archive")
+            self.assertEqual(b"complete archive", created.read_bytes())
+
     @unittest.skipUnless(shutil.which("node"), "Node is required for JavaScript decoder regression")
     def test_cli_seed_recreates_continuous_wave_offline_and_wrong_seed_falls_back(self):
         source, hint = continuous_fixture()
