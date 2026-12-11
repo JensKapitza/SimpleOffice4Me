@@ -94,11 +94,13 @@ jobs:
           seven_zip="$(command -v 7zz || command -v 7z)"
           "$seven_zip" i
           node --version
+          python -m unittest -v tests.test_simpleoffice_file_npy
           python -m unittest -v tests.test_simpleoffice_file tests.test_simpleoffice_file_pdf \
             tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv tests.test_simpleoffice_file_pcm \
             tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff tests.test_simpleoffice_file_perf \
             tests.test_simpleoffice_file_stl tests.test_simpleoffice_file_ply tests.test_simpleoffice_file_hybrid
           python -m unittest -v tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger
+          python -m unittest -v tests.test_simpleoffice_file_quantized
           python -m tools.benchmark_simpleoffice_datalogger_archives
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
           python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
