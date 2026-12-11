@@ -4,7 +4,9 @@
 
 Download und Kompressionsvergleich teilen sich pro Serverprozess einen Verarbeitungsplatz. Ist dieser belegt, wird nach der Rechte- und Größenprüfung ohne erneutes Lesen oder Komprimieren HTTP 503 zurückgegeben; anschließend kann der Benutzer erneut versuchen. Mehrere Serverprozesse haben jeweils einen eigenen Platz. Der Offline-Entpacker ist davon unabhängig.
 
-Auf dem Zielgerät die vorher einmal heruntergeladene `simpleoffice-phasepack-offline.html` in einem aktuellen Browser öffnen. Diese eine HTML-Datei nutzt ausschließlich eingebetteten Code. Das Archiv auswählen: Es wird automatisch geprüft und im Arbeitsspeicher entpackt. Erst **Original speichern** schreibt die Datei. Kein Upload, kein Login auf dem Zielgerät, keine automatische Ausführung, kein stilles Überschreiben. Eine Betriebssystem-Dateizuordnung und das getrennte Versandmenü mit Original/Spezialformat/authentifiziertem Link sind nicht Teil dieses PR.
+Auf dem Zielgerät den aktuellen, mit dem Archiv aufbewahrten Entpacker `simpleoffice-phasepack-offline-<Kennung>.html` in einem aktuellen Browser öffnen. Diese eine HTML-Datei nutzt ausschließlich eingebetteten Code. Das Archiv auswählen: Es wird automatisch geprüft und im Arbeitsspeicher entpackt. Erst **Original speichern** schreibt die Datei. Kein Upload, kein Login auf dem Zielgerät, keine automatische Ausführung, kein stilles Überschreiben. Eine Betriebssystem-Dateizuordnung und das getrennte Versandmenü mit Original/Spezialformat/authentifiziertem Link sind nicht Teil dieses PR.
+
+Die Kennung im Dateinamen und in der HTML-Datei identifiziert den eingebetteten Entpacker. Sie bleibt bei unverändertem Entpackercode gleich. Meldet der Entpacker „Archivformat nicht erkannt“, kann ein neuerer Entpacker nötig sein; daraus folgt nicht, dass die Datei unbeschädigt ist. Bei beschädigter oder ungültiger Eingabe wird nichts gespeichert. Bereits heruntergeladene ältere Helfer ändern sich nicht automatisch.
 
 ## Format und Auswahl
 
