@@ -484,6 +484,8 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         from tests.test_simpleoffice_file_hybrid import fixture as hybrid_fixture
         from tests.test_simpleoffice_file_pcm import fixture as pcm_fixture
         from tests.test_simpleoffice_file_ply import fixture as ply_fixture
+        from tests.test_simpleoffice_file_quantized import fixture as quantized_fixture
+        from tests.test_simpleoffice_file_quantized import three_bit_fixture
         from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
         from tests.test_simpleoffice_file_stl import fixture as stl_fixture
         from tests.test_simpleoffice_file_structures import _audio
@@ -502,6 +504,8 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             ("structure.wav", wav, (10,), "simpleoffice_phasepack_structures_offline_sha256=pass"),
             ("datalogger.csv", datalogger_fixture(SAMPLES[-1][1]), (10, 11), "simpleoffice_phasepack_csv_offline_sha256=pass"),
             ("pcm-predictor.wav", pcm_fixture(), (10,), "simpleoffice_phasepack_pcm_offline_sha256=pass"),
+            ("quantized.bin", quantized_fixture(65536), (10,), "simpleoffice_phasepack_quantized_offline_sha256=pass"),
+            ("quantized3.bin", three_bit_fixture(65539), (10,), "simpleoffice_phasepack_quantized_three_bit_offline_sha256=pass"),
             ("snapshot.db", sqlite_bytes, (10,), "simpleoffice_phasepack_sqlite_offline_sha256=pass"),
             ("tiff-rgb.tif", tiff_fixture(), (10,), "simpleoffice_phasepack_tiff_offline_sha256=pass"),
             ("mesh.stl", stl_fixture(), (10,), "simpleoffice_phasepack_stl_offline_sha256=pass"),

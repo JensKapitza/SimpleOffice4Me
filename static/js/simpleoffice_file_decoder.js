@@ -363,6 +363,26 @@
     return output;
   }
 
+  function quantizedFromLayout(layout, size) {
+    const header = 5, width = layout[4];
+    if (![1, 2, 3, 4].includes(width) || size < 1 ||
+        layout.length !== header + size + Math.ceil(size * width / 8)) fail();
+    const out = new Uint8Array(size);
+    const mask = (1 << width) - 1, tail = header + size;
+    const finalBits = (size * width) & 7;
+    if (finalBits && layout[layout.length - 1] >>> finalBits) fail();
+    for (let i = 0; i < size; i++) {
+      const high = layout[header + i];
+      if (high > (255 >>> width)) fail();
+      const bit = i * width, index = tail + (bit >>> 3), shift = bit & 7;
+      let low = layout[index] >>> shift;
+      if (shift + width > 8) low |= layout[index + 1] << (8 - shift);
+      const correction = low & mask;
+      out[i] = (high << width) | correction;
+    }
+    return out;
+  }
+
   function stlFromLayout(bytes, size) {
     const header = 93;
     if (bytes.length < header) fail();
@@ -430,6 +450,8 @@
 
   function structureFromLayout(layout, size) {
     if (layout.length < 8) fail();
+    if (layout[0] === 81 && layout[1] === 78 && layout[2] === 84 && layout[3] === 49)
+      return quantizedFromLayout(layout, size);
     if (layout[0] === 71 && layout[1] === 82 && layout[2] === 73 && layout[3] === 68)
       return gridFromLayout(layout, size);
     if (layout[0] === 84 && layout[1] === 69 && layout[2] === 88 && layout[3] === 84)

@@ -21,6 +21,18 @@ class PhasePackZstdTests(unittest.TestCase):
         self.assertEqual(selected, ordinary)
         self.assertEqual(profile["zstd_measured"], 0)
 
+    def test_missing_encoder_preserves_quantized_candidate(self):
+        from tests.test_simpleoffice_file_quantized import fixture as quantized_fixture
+
+        raw = quantized_fixture(65536)
+        ordinary, report = _pack_with_profile(raw, "example.bin")
+        self.assertIn("Näherung", report["mode"])
+        self.assertEqual(ordinary[4], 10)
+        with patch("app.simpleoffice_file._zstd_encoder", return_value=None):
+            selected, profile = _pack_with_profile(raw, "example.bin", use_zstd=True)
+        self.assertEqual(selected, ordinary)
+        self.assertEqual(profile["zstd_measured"], 0)
+
     def test_zstd_binary_and_offline_decoder(self):
         if not encoder() or not shutil.which("node"):
             if os.environ.get("SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD") == "1":
