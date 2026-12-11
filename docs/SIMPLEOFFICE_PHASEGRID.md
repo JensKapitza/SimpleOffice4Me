@@ -27,3 +27,24 @@ python -m tools.benchmark_phasegrid --repeat 3 [DATEI …]
 Die Dokumentansicht bietet **Downloadformat → PhaseGrid vergleichen (Experiment)**. Der Vergleich zeigt Regel/Phase, Gewinnerrunde, Originalgröße, Archivgröße, Packzeit und die gemessenen Konkurrenten. Der getrennte Download ist ausdrücklich zu wählen. Die regulären Original- und PhasePack-Downloads ändern sich nicht. Für die App gilt weiterhin die Dokumentgrenze von 4 MiB und die bestehende Rechte- und Parallelitätsprüfung. Der unabhängig gespeicherte HTML-Entpacker arbeitet offline und gibt nur nach der SHA-Prüfung einen Save-Link frei; der Name wird aus dem vom Nutzer gewählten Archivnamen abgeleitet, nicht aus archivierten Pfaden.
 
 Ein Rohbyte-Wellenansatz komprimiert strukturierte CSV-, PDF- oder STL-Dateien nicht automatisch gut.
+
+
+## Phase für unveränderte SimpleOffice-Datenlogger-Exporte
+
+Der dritte Wert des SPG1-Phasenfelds bezeichnet eine eigene Logger-Phase, nicht drei Kurven. Sie speichert einen UTC-Start, einen geschätzten Zeitabstand und exakte Abweichungen. Die Messwerte behalten ihre geschriebene Dezimalpräzision; pro Spur konkurrieren absolute Werte, erste und zweite Differenzen. Übrige Felder verwenden lokale Literal-Tabellen. Periodische Folgen und 64er-Blöcke mit passender Bitbreite werden selbst kodiert, weiterhin ohne Fremdkompression.
+
+Nur CSV mit dem exakten Exporter-Schema und einer bytegenau reproduzierbaren Darstellung darf diese Phase wählen. Eingaben mit ungewöhnlicher Schreibweise, mehr als 10.000 Zeilen oder anderen Tabellen fallen auf die vorhandenen PhaseGrid-Kandidaten zurück. UTF-8, Kommas, Quotes, CRLF und leere Messwerte werden vollständig erhalten. Die innere PGC0-Kennung begrenzt Zeilen, Ausgabe, Literal-Tabellen und numerische Spuren und hat einen eigenen SHA-256; der äußere SPG1-Kopf prüft ebenfalls die Originaldatei. Die Unterstützung gehört zum aktuellen PhaseGrid-Offline-Helfer. Alte Kurvenarchive funktionieren unverändert; ältere Helfer müssen vor dem Öffnen von Logger-Archiven ersetzt werden.
+
+Bei Messlücken prüft der Encoder zusätzlich den häufigsten positiven Abstand zwischen benachbarten Messungen. Beide Kandidaten werden anhand der tatsächlich gespeicherten Zeitspur verglichen; bei Gleichstand bleibt das bisherige Raster. Der Decoder und das PGC0-Format ändern sich nicht. Werte mit mehr als vier Nachkommastellen, etwa manche Linux-RAM-Prozentwerte, werden nicht gerundet: Dafür bleibt das allgemeine PhaseGrid-Verfahren zuständig.
+
+### Messprobe mit echten Daten und Messlücken
+
+[Öffentliches OpenAQ-Beispiel aus pandas](https://github.com/pandas-dev/pandas/blob/main/doc/data/air_quality_no2_long.csv), Git-Blob `5d959370b7d48973ed5908c4a8e8b5d4c6c0e1ac`. Je Station nach UTC sortiert und in Logger-CSV mit CRLF umhüllt; die Messwerte sind unverändert. Gewinnerphase je Zeile: **Datenlogger-Zeitraster**, **Runde 1**. Vollständige Archive in Byte, Packzeit als einmalige lokale Stichprobe; Python und Node entpackten jeweils bytegleich.
+
+| Station | Original | SPG1 vorher | SPG1 neu / Packzeit | Kleinster gemessener Konkurrent | Größter gemessener Konkurrent |
+| --- | ---: | ---: | ---: | --- | --- |
+| Paris | 80.351 | 4.482 | 2.889 / 138 ms | ZIP Bzip2 -1, 3.399 B / 6,1 ms | ZIP Deflate -1, 7.016 B / 0,4 ms |
+| London Westminster | 98.818 | 4.256 | 2.739 / 140 ms | Zstd -19, 2.354 B / 108 ms | ZIP Deflate -1, 5.551 B / 0,3 ms |
+| Antwerpen | 7.673 | 660 | 558 / 114 ms | Zstd -19, 528 B / 155 ms | ZIP Deflate -1, 869 B / 0,8 ms |
+
+Verglichen wurden ZIP Deflate und ZIP Bzip2 jeweils mit Stufe 1/9 sowie Zstd 1.5.7 mit Stufe 1/19. Das ist eine kleine Messlückenprobe, kein allgemeines Ranking. Die kontinuierlichen synthetischen Daten und die verschachtelt quotierten Exporte bleiben in den automatischen Tests.

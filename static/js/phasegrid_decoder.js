@@ -53,7 +53,15 @@
         data[0] !== 83 || data[1] !== 80 || data[2] !== 71 || data[3] !== 49) fail();
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
     const size = view.getUint32(4), count = data[40], tables = [];
-    if (size > LIMIT || count > 2) fail();
+    if (size > LIMIT || count > 3) fail();
+    if (count === 3) {
+      if (typeof globalThis.SimpleOfficePhaseGridLogger?.unpack !== 'function') fail();
+      const restored = await globalThis.SimpleOfficePhaseGridLogger.unpack(data.subarray(HEADER));
+      if (restored.length !== size) fail();
+      const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', restored));
+      for (let i = 0; i < 32; i++) if (digest[i] !== data[8 + i]) fail();
+      return restored;
+    }
     let at = HEADER;
     for (let i = 0; i < count; i++) {
       if (at + 2 >= data.length) fail();
