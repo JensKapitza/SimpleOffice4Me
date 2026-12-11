@@ -311,6 +311,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             self.assertNotIn(source, decoder.data)
 
     def test_sqlite_comparison_warns_about_live_database_even_without_a_sqlite_phase(self):
+        from contextlib import closing
         import sqlite3
 
         from tests.test_simpleoffice_file_sqlite import fixture as sqlite_fixture
@@ -318,7 +319,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             small = root / "small.db"
-            with sqlite3.connect(small) as db:
+            with closing(sqlite3.connect(small)) as db, db:
                 db.execute("PRAGMA page_size=512")
                 db.execute("CREATE TABLE example (data BLOB)")
                 db.execute("INSERT INTO example VALUES (?)", (hashlib.shake_256(b"opaque").digest(300),))
