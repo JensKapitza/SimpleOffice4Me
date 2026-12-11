@@ -121,3 +121,28 @@ for(const n of ['truncated','invalid-coarse','invalid-padding']) await a.rejects
                     frame = struct.pack(">BBBI", 2, 1, transform, len(inner) + 1) + zlib.compress(corrupted)
                     (folder / name).write_bytes(rounded_archive(raw, frame, b"example.bin"))
                 subprocess.run(["node", "-e", js, str(decoder), work], check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node for real decoder")
+    def test_selects_first_pass_for_final_archive_size(self):
+        decoder = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
+        js = """const fs=require('node:fs'),a=require('node:assert/strict');
+require(process.argv[1]);
+SimpleOfficeFile.unpack(new Uint8Array(fs.readFileSync(process.argv[2]))).then(x=>{
+ a.equal(x.name,'logger.csv'); a.deepEqual(Buffer.from(x.data),fs.readFileSync(process.argv[3]));
+}).catch(e=>{console.error(e);process.exitCode=1;});"""
+        for label in ("Messstation A", 'Mini-Station, "Innenraum"\r\nAnbau'):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as work:
+                name = "logger.csv"
+                raw = datalogger_fixture(label)
+                ordinary, previous = _pack_with_profile(raw, name)
+                archive, report = _pack_with_profile(raw, name, use_passes=True)
+                self.assertEqual(10, ordinary[4])
+                self.assertNotIn("CSV-Feldspuren mit Deflate-Filter", previous["sizes"])
+                self.assertEqual(MODE, archive[4])
+                self.assertTrue(report["mode"].startswith("CSV-Feldspuren mit Deflate-Filter"))
+                self.assertLess(len(archive), min(size for key, size in report["sizes"].items()
+                                                 if "Deflate-Filter" not in key))
+                folder = Path(work)
+                (folder / "archive").write_bytes(archive)
+                (folder / "raw").write_bytes(raw)
+                subprocess.run(["node", "-e", js, str(decoder), str(folder / "archive"), str(folder / "raw")], check=True)

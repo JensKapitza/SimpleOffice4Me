@@ -205,8 +205,8 @@ def _phase_streams(data: bytes, *, use_generators: bool, generator_hint: Generat
     return bytes(classic), bytes(mixed), bytes(generated), classic_models, mixed_models, groups, generator_models
 
 
-def _strong_deflate(data: bytes) -> bytes:
-    codec = zlib.compressobj(9, zlib.DEFLATED, 15, 9)
+def _strong_deflate(data: bytes, strategy: int = zlib.Z_DEFAULT_STRATEGY) -> bytes:
+    codec = zlib.compressobj(9, zlib.DEFLATED, 15, 9, strategy)
     return codec.compress(data) + codec.flush()
 
 
@@ -268,9 +268,13 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
         sizes.update({label: overhead + len(value) for _, value, label in options})
     source_type, grid = identify(content)
     structure_gain = None
+    fields_layout = None
     if use_structure:
-        models = [(10, _strong_deflate(body), f"{source_type} · {kind} + Deflate")
-                  for kind, body in _structure_variants(content, source_type, grid)]
+        models = []
+        for kind, body in _structure_variants(content, source_type, grid):
+            models.append((10, _strong_deflate(body), f"{source_type} · {kind} + Deflate"))
+            if use_passes and body.startswith(b"COLS"):
+                fields_layout = body
         if models:
             if not pdf_options:
                 options.append((2, _strong_deflate(content), "Deflate ohne Strukturmodell · stark"))
@@ -280,14 +284,23 @@ def _pack_with_profile(content: bytes, filename: str, *, use_generators: bool = 
     mode, payload, label = min(options, key=lambda item: len(item[1]))
     rounded_passes = ()
     if use_passes:
-        original_mode, original_payload = mode, payload
-        for rounds, framed in _repeat_candidates(original_mode, original_payload):
-            candidate = f"Mehrfachkompression · {rounds} Durchläufe"
-            sizes[candidate] = overhead + len(framed)
-            if len(framed) < len(payload):
-                mode, payload, label = _PASSES_MODE, framed, candidate
-                rounded_passes = tuple(i + 2 for i, transform in enumerate(framed[2:2 + 5 * framed[1]:5])
-                                       if transform in (2, 3))
+        starts = [(mode, payload, "Mehrfachkompression")]
+        if fields_layout is not None and mode == 10 and label == "CSV · Feld-Spuren + Deflate":
+            filtered = _strong_deflate(fields_layout, zlib.Z_FILTERED)
+            if filtered != payload:
+                strategy = "CSV-Feldspuren mit Deflate-Filter"
+                starts.append((10, filtered, strategy))
+                sizes[strategy] = overhead + len(filtered)
+                if len(filtered) < len(payload):
+                    mode, payload, label = 10, filtered, strategy
+        for first_mode, first_payload, strategy in starts:
+            for rounds, framed in _repeat_candidates(first_mode, first_payload):
+                candidate = f"{strategy} · {rounds} Durchläufe"
+                sizes[candidate] = overhead + len(framed)
+                if len(framed) < min(len(first_payload), len(payload)):
+                    mode, payload, label = _PASSES_MODE, framed, candidate
+                    rounded_passes = tuple(i + 2 for i, transform in enumerate(framed[2:2 + 5 * framed[1]:5])
+                                           if transform in (2, 3))
     archive = HEADER.pack(MAGIC, mode, 0, len(name), len(content), zlib.crc32(content)) + name + payload
     return archive, {"mode": label, "sizes": sizes, "pdf_gain": pdf_gain,
                      "source_type": source_type, "structure_gain": structure_gain, "rounded_passes": rounded_passes,
