@@ -1,9 +1,9 @@
 """Document archives: byte integrity, comparison measurements and access control."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
-import re
 import shutil
 import struct
 import subprocess
@@ -310,8 +310,12 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             self.assertIn("attachment;", decoder.headers["Content-Disposition"])
             self.assertIn(b"sha256-", decoder.data)
             self.assertNotIn(source, decoder.data)
-            embedded = re.search(rb"<script>(.*?)</script>", decoder.data, re.S).group(1)
-            revision = hashlib.sha256(embedded).hexdigest()[:12]
+            script = Path(__file__).resolve().parents[1] / "static/js/simpleoffice_file_decoder.js"
+            embedded = script.read_text(encoding="utf-8").encode("utf-8")
+            self.assertIn(b"<script>" + embedded + b"</script>", decoder.data)
+            script_hash = hashlib.sha256(embedded)
+            self.assertIn(b"sha256-" + base64.b64encode(script_hash.digest()), decoder.data)
+            revision = script_hash.hexdigest()[:12]
             self.assertIn(f"simpleoffice-phasepack-offline-{revision}.html", decoder.headers["Content-Disposition"])
             self.assertIn(f'id="sof-revision">{revision}</code>'.encode(), decoder.data)
             self.assertEqual("private, no-store", decoder.headers["Cache-Control"])
