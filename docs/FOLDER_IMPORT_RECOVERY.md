@@ -221,7 +221,12 @@ geprüft werden: `POST /documents/upload/preview` validiert dieselben Manifeste
 wie der Import, hasht die Dateien im Stream und meldet je Datei Name, Pfad,
 Größe, Änderungszeit, SHA-256-Kürzel und Duplikatstatus (vollständiger Hash und Bytezahl bereits im
 gemeinsamen Bestand). Maximal 1000 Dateien je Vorschau; die Duplikatsuche ist
-auf 10.000 Indexeinträge begrenzt. Ein fehlender, inkonsistenter oder nicht
+auf 10.000 Indexeinträge begrenzt. Zusätzlich liest der Bestandsabgleich
+höchstens 4 MiB JSON-Metadaten je Dokument und 64 MiB je Vorschau (einschließlich
+privater Einträge). Bei Überschreitung werden auch bereits gesammelte Treffer
+verworfen; der Bestandsstatus ist unbekannt, die Duplikatprüfung innerhalb der
+Auswahl und der normale Import bleiben möglich. Metadaten werden weder gekürzt
+noch gelöscht. Ein fehlender, inkonsistenter oder nicht
 lesbarer Index meldet wie ein überschrittenes Limit „unbekannt“. Die Vorschau
 öffnet den vorhandenen SQLite-Index ausschließlich lesend; Initialisierung,
 Reparatur und Wiederherstellung bleiben dem normalen Speicherbetrieb vorbehalten.

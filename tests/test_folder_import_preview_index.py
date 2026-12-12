@@ -6,6 +6,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from app.folder_import_preview_index import preview_content_hashes
 
@@ -164,3 +165,27 @@ class FolderImportPreviewIndexTests(unittest.TestCase):
         )
         self.assertEqual(({("ab" * 32, 5), ("cd" * 32, 5)}, False),
                          preview_content_hashes(self.store, 10))
+
+    def test_oversized_metadata_discards_partial_matches_without_writes(self):
+        self.create_index({"document_id": "a", "sha256": "ab" * 32},
+                          {"document_id": "b", "sha256": "cd" * 32, "notes": "x" * 4096})
+        before = {p: p.read_bytes() for p in self.store.root.rglob("*") if p.is_file()}
+        with patch("app.folder_import_preview_index.MAX_PREVIEW_METADATA_BYTES", 1024, create=True):
+            self.assertEqual((set(), True), preview_content_hashes(self.store, 10))
+        self.assertEqual(before, {p: p.read_bytes() for p in self.store.root.rglob("*") if p.is_file()})
+
+    def test_total_metadata_budget_counts_private_documents_and_exact_bound(self):
+        self.create_index({"document_id": "a", "sha256": "ab" * 32},
+                          {"document_id": "b", "sha256": "cd" * 32,
+                           "attributes": {"chat_attachment": {"visibility": "chat"}}})
+        total = sum(p.stat().st_size for p in self.store.documents.glob("*.json"))
+        with patch("app.folder_import_preview_index.MAX_PREVIEW_TOTAL_METADATA_BYTES", total - 1, create=True):
+            self.assertEqual((set(), True), preview_content_hashes(self.store, 10))
+        with patch("app.folder_import_preview_index.MAX_PREVIEW_TOTAL_METADATA_BYTES", total, create=True):
+            self.assertEqual(({("ab" * 32, 5)}, False), preview_content_hashes(self.store, 10))
+
+    def test_per_record_exact_byte_limit_is_allowed(self):
+        self.create_index({"document_id": "a", "sha256": "ab" * 32})
+        size = (self.store.documents / "a.json").stat().st_size
+        with patch("app.folder_import_preview_index.MAX_PREVIEW_METADATA_BYTES", size, create=True):
+            self.assertEqual(({("ab" * 32, 5)}, False), preview_content_hashes(self.store, 10))
