@@ -204,6 +204,7 @@
     const info = findForm.querySelector('[data-reader-find-status]');
     const results = findForm.querySelector('[data-reader-find-results]');
     const labels = findForm.dataset;
+    findForm.hidden = false;
     let pending = 0, nextPage = null, activeQuery = '';
     const clear = () => {
       nextPage = null;
@@ -232,7 +233,7 @@
       startButton.disabled = true;
       info.textContent = labels.searching;
       try {
-        const body = await request(labels.searchUrl, {method: 'POST',
+        const body = await request(findForm.action, {method: 'POST',
           body: JSON.stringify({query, start_page: startPage, document_version: version})});
         if (serial !== pending) return;
         nextPage = body.next_page;

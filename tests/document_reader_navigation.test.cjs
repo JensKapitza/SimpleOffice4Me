@@ -38,8 +38,9 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false} = {})
   const findRequests = [];
   if (find) {
     for (const name of ['query', 'start', 'next', 'status', 'results']) search[name] = new Element();
-    elements.find = new Element({searchUrl: '/find', pageLabel: 'Seite', rangeLabel: 'Durchsucht:',
+    elements.find = new Element({pageLabel: 'Seite', rangeLabel: 'Durchsucht:',
       hitsLabel: 'Trefferseiten:', noText: 'Kein Text', failed: 'Fehler'});
+    elements.find.action = '/find';
     elements.find.querySelector = selector => search[selector.slice(18, -1)] || null;
   }
   const chapters = ['a', 'b', 'c'].map((id, index) => new Element({

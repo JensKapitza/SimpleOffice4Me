@@ -53,8 +53,8 @@
           {% with speech_url=url_for('reader.read_aloud', document_id=document.document_id), speech_ocr_url=url_for('reader.read_aloud_ocr', document_id=document.document_id), speech_ocr_text_url=url_for('reader.pdf_ocr_text', document_id=document.document_id), speech_kind='pdf' %}
             {% include 'reader/_read_aloud.html' %}
           {% endwith %}
-          <form class="mb-3" data-reader-find
-                data-search-url="{{ url_for('reader.find_pdf_text', document_id=document.document_id) }}"
+          <form class="mb-3" data-reader-find method="post" hidden
+                action="{{ url_for('reader.find_pdf_text', document_id=document.document_id) }}"
                 data-page-label="{{ 'Page' if g.language == 'en' else 'Seite' }}"
                 data-hits-label="{{ 'Pages with a match:' if g.language == 'en' else 'Seiten mit Treffer:' }}"
                 data-range-label="{{ 'Pages searched:' if g.language == 'en' else 'Durchsuchte Seiten:' }}"
@@ -63,6 +63,7 @@
                 data-no-text="{{ 'No searchable text in this range. Scanned pages need an OCR text layer.' if g.language == 'en' else 'Kein durchsuchbarer Text in diesem Bereich. Gescannte Seiten brauchen eine OCR-Textebene.' }}"
                 data-unavailable="{{ 'PDF text search is unavailable on this host.' if g.language == 'en' else 'Die PDF-Textsuche ist auf diesem Host nicht verfügbar.' }}"
                 data-failed="{{ 'PDF search could not finish. Try again or reopen the document.' if g.language == 'en' else 'PDF-Suche konnte nicht abgeschlossen werden. Bitte erneut versuchen oder das Dokument neu öffnen.' }}">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
             <label class="form-label" for="reader-find-query">{{ 'Find in PDF' if g.language == 'en' else 'Im PDF suchen' }}</label>
             <div class="d-flex flex-wrap gap-2">
               <input id="reader-find-query" data-reader-find-query class="form-control flex-grow-1 w-auto"
