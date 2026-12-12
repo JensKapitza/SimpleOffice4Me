@@ -68,3 +68,21 @@ bleibt unbekannt. Die Zeit ist eine Momentaufnahme beim Seitenaufruf.
 Der bisherige Windows-Katalog bleibt separat und unverändert freigegeben.
 Externe Agenten, Befehlsausführung, GUI-Sitzungen und autorisierte SMART-
 Telemetrie sind nicht Bestandteil dieses Teilumfangs.
+
+### Typisierter lokaler Katalog
+
+Die angemeldete Benutzeransicht und `GET /remote/apps/capabilities` verwenden
+denselben Katalog. Die JSON-Antwort enthält `source: "local"`, `version: 1`
+und `capabilities` mit den festen IDs `clock`, `storage`, `smart` und
+`documents`. Jeder Eintrag besitzt `kind` (status oder web) und `status`
+(available, denied oder unavailable). Nur verfügbare Statuswerte enthalten
+`value` (Zeit und Zeitzone oder Speicherwerte in Bytes); nur der freigegebene
+Dokumentbrowser enthält `href`. SMART enthält noch keine Messwerte.
+Der lokale Katalog ist nicht die Identität eines gekoppelten Peers.
+
+Die Abfrage verwendet ausschließlich die aktuelle Sitzung und das konfigurierte
+Dokument-Dateisystem, ignoriert URL-Parameter zur Agenten-, Pfad- oder
+Benutzerauswahl und liefert private, nicht cachebare Antworten. Der bestehende
+Dokumentbrowser prüft das Recht beim tatsächlichen Zugriff erneut. Diese
+Schnittstelle führt keine Befehle aus und veröffentlicht keine Hostpfade,
+Tokens oder Windows-Startprofile.

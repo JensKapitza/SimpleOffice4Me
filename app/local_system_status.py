@@ -32,3 +32,25 @@ def local_capabilities(root: str | Path, *, documents_allowed: bool) -> dict:
     else:
         result["storage_status"] = "available"
     return result
+
+
+def local_capability_catalog(
+    root: str | Path, *, documents_allowed: bool, document_browser_url: str,
+) -> dict:
+    """Describe local capabilities using the same measurements for HTML and JSON."""
+    snapshot = local_capabilities(root, documents_allowed=documents_allowed)
+    storage = {"kind": "status", "status": snapshot["storage_status"]}
+    if snapshot["storage"] is not None:
+        usage = snapshot["storage"]
+        storage["value"] = {"total": usage.total, "used": usage.used, "free": usage.free}
+    documents = {"kind": "web", "status": "denied"}
+    if documents_allowed:
+        documents.update(status="available", href=document_browser_url)
+    return {
+        "clock": {"kind": "status", "status": "available", "value": {
+            "time": snapshot["time"], "timezone": snapshot["timezone"],
+        }},
+        "storage": storage,
+        "smart": {"kind": "status", "status": "unavailable"},
+        "documents": documents,
+    }
