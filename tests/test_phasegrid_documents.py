@@ -84,6 +84,61 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         self._verify_offline("logger-precision.csv", raw, logger.data, html, expect, sync_playwright)
         print("simpleoffice_phasegrid_precision_offline_sha256=pass", flush=True)
 
+    def test_bundle_selected_documents_are_downloaded_without_storing_copy(self):
+        from app import app
+        from tools.phasegrid_canvas import unpack_bundle
+
+        docs = [("Sensor ä.csv", b"alpha-012" * 51), ("Leer.txt", b""),
+                ("Notizen.txt", b"notebook" * 23)]
+        ids = [self.address(name, raw).split("/")[2] for name, raw in docs]
+        page = self.client.get("/documents/")
+        self.assertEqual(200, page.status_code)
+        self.assertIn(b"data-bulk-phasegrid-url", page.data)
+        self.assertIn(b"data-bulk-phasegrid-csrf", page.data)
+        url = "/documents/phasegrid/bundle/download"
+        with self.client.session_transaction() as session:
+            token = session["_csrf_token"]
+        with patch.dict(app.config, {"TEST_CSRF_PROTECTION": True}):
+            bundle = self.client.post(url, json={"ids": ids}, headers={"X-CSRF-Token": token})
+        with bundle:
+            self.assertEqual(200, bundle.status_code)
+            self.assertEqual("private, no-store", bundle.headers["Cache-Control"])
+            self.assertIn("simpleoffice.phasegrid-bundle", bundle.headers["Content-Disposition"])
+            self.assertEqual([(n, raw, b"") for n, raw in docs], unpack_bundle(bundle.data))
+            self.assertFalse(list(self.fixture.root.rglob("*.phasegrid-bundle")))
+            self.assertEqual([raw for _, raw in docs], [(self.fixture.root / name).read_bytes() for name, _ in docs])
+
+    def test_bundle_denials_do_not_copy_any_document_bytes(self):
+        from app import app
+        url = "/documents/phasegrid/bundle/download"
+        good = self.address("OK.txt", b"visible").split("/")[2]
+        bad = self.address("No.txt", b"denied").split("/")[2]
+        with patch("app.documents_routes_transfer.VirtualFileSystem.allows",
+                   side_effect=lambda user, logical, acl: "No.txt" not in logical):
+            with patch("app.documents_routes_phasegrid._read_original") as copy:
+                self.assertEqual(404, self.client.post(url, json={"ids": [good, bad]}).status_code)
+                copy.assert_not_called()
+        for ids in ([good], [good, good], [good, "../path"], [good] * 9):
+            self.assertEqual(400, self.client.post(url, json={"ids": ids}).status_code)
+        self.assertNotEqual(200, app.test_client().post(url, json={"ids": [good, bad]}).status_code)
+        large = self.address("Large.bin", b"x" * (4 * 1024 * 1024)).split("/")[2]
+        with patch("app.documents_routes_phasegrid._read_original") as copy:
+            self.assertEqual(413, self.client.post(url, json={"ids": [good, large]}).status_code)
+            copy.assert_not_called()
+        with patch.dict(app.config, {"TEST_CSRF_PROTECTION": True}):
+            self.assertEqual(403, self.client.post(url, json={"ids": [good, bad]}).status_code)
+
+    def test_duplicate_basenames_are_rejected_without_renaming(self):
+        url = "/documents/phasegrid/bundle/download"
+        a = self.address("Bericht.txt", b"a").split("/")[2]
+        (self.fixture.root / "other").mkdir()
+        b = self.address("other/bericht.txt", b"b").split("/")[2]
+        with patch("app.documents_routes_phasegrid._read_original") as copy:
+            resp = self.client.post(url, json={"ids": [a, b]})
+            self.assertEqual(409, resp.status_code)
+            self.assertEqual({"error": "file_names"}, resp.json)
+            copy.assert_not_called()
+
     def test_bundle_decoder_is_authenticated_self_contained_download(self):
         from app import app
 
@@ -136,8 +191,23 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                 page.locator("#canvas-input").set_input_files(str(bad))
                 expect(page.locator("#canvas-state")).to_contain_text("beschädigtes Archiv")
                 expect(rows).to_have_count(0)
+                stored = [(f"export-{i}.bin", raw) for i, (_, raw, _) in enumerate(data)]
+                ids = [self.address(name, raw).split("/")[2] for name, raw in stored]
+                with self.client.post("/documents/phasegrid/bundle/download", json={"ids": ids}) as bundle:
+                    self.assertEqual(200, bundle.status_code)
+                    result = root / "export.phasegrid-bundle"
+                    result.write_bytes(bundle.data)
+                page.locator("#canvas-input").set_input_files(str(result))
+                expect(rows).to_have_count(len(stored))
+                for i, (name, raw) in enumerate(stored):
+                    with page.expect_download() as downloaded:
+                        rows.nth(i).locator(".canvas-file").click()
+                    self.assertEqual(name, downloaded.value.suggested_filename)
+                    self.assertEqual(raw, downloaded.value.path().read_bytes())
+                    expect(rows.nth(i).locator(".canvas-meta")).to_have_count(0)
                 self.assertEqual([], network)
         print("simpleoffice_phasegrid_bundle_offline_sha256=pass", flush=True)
+        print("simpleoffice_phasegrid_bundle_export_offline_sha256=pass", flush=True)
 
     def _verify_offline(self, name, source, archive, html, expect, sync_playwright):
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
