@@ -121,5 +121,7 @@ Der experimentelle Mehrdatei-Offline-Entpacker ist über den
 PhaseGrid-Dokumentvergleich als eigenständige HTML-Datei herunterladbar.
 Er validiert das gesamte CVB1-Archiv und alle Dateiprüfsummen vor dem ersten
 Speicherlink. Originale und optionale Metadaten können einzeln gespeichert
-werden. Ohne Netzwerk, Konto oder automatische Extraktion. Das Erstellen von
-Mehrdateiarchiven bleibt in diesem Schritt beim Python-Prototyp.
+werden. Ohne Netzwerk, Konto oder automatische Extraktion. Beim Verlassen der
+Seite werden Speicherlinks verworfen; nach der Rückkehr das Archiv erneut
+wählen. Das Erstellen von Mehrdateiarchiven bleibt in diesem Schritt beim
+Python-Prototyp.
