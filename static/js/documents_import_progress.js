@@ -142,10 +142,20 @@
     return file.size + new TextEncoder().encode(path).length * 2 + 4096;
   }
 
+  // Match the server's legacy multipart filename checks for both pickers.
+  function invalidUploadName(name, encoder) {
+    return name.replace(/\\/g, '/').split('/').some(segment =>
+      !segment || /[ .]$/.test(segment) || encoder.encode(segment).length > 255 ||
+      segment.normalize('NFC') !== segment || /[\x00-\x1f\uD800-\uDFFF:]/u.test(segment) ||
+      /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/is.test(segment));
+  }
+
   // Apply the same conservative request estimate before any batch can be sent.
   function uploadSelectionProblem(selected, isFolder, maxRequestBytes) {
     if (!Number.isSafeInteger(maxRequestBytes) || maxRequestBytes <= 0) return 'uploadLimitInvalid';
+    const encoder = new TextEncoder();
     for (const file of selected) {
+      if (invalidUploadName(file.name, encoder)) return 'invalidFilename';
       const path = isFolder ? file.webkitRelativePath || file.name : '';
       if (2048 + uploadEntryBytes(file, path) > maxRequestBytes) return 'fileTooLarge';
     }
