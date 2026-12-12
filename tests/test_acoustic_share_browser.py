@@ -81,6 +81,14 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 page.goto(self.base_url + "/quick-share", wait_until="networkidle")
                 panel = page.locator("[data-acoustic-media]")
                 panel.locator("summary").tap()
+                for selector in ("[data-media-outgoing]", "[data-media-preview]"):
+                    image = panel.locator(selector)
+                    expect(image).to_be_hidden()
+                    self.assertTrue(image.get_attribute("src").startswith("data:image/gif;"))
+                save = panel.locator("[data-media-save]")
+                expect(save).to_be_hidden()
+                self.assertIsNone(save.get_attribute("href"))
+                self.assertIsNone(save.get_attribute("download"))
                 panel.locator("[data-media-band]").select_option("audible")
                 page.evaluate("""() => {
                   const expose = URL.createObjectURL.bind(URL);
