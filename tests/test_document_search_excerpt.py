@@ -5,6 +5,7 @@ import io
 import unittest
 
 from app import app
+from app.db import get_db
 from app.document_search_excerpt import current_text_excerpt, excerpt_pattern
 from app.document_store import DocumentStore
 from app.search_query import compile_query
@@ -54,6 +55,13 @@ class DocumentSearchExcerptHttpTests(PublicHttpTestCase):
                               attributes={"chat_attachment": {"visibility": "chat",
                                           "allowed_local_users": ["someone-else"]}}, author="owner")
         url = "/documents/search"
+        # The first registered user is admin and can read chat attachments.
+        admin_page = self.client.get(url, query_string={"q": "text:Kolibri"})
+        self.assertIn("INTERNAL-MAIL-NEVER-SHOW", admin_page.get_data(as_text=True))
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET is_admin = 0 WHERE username = ?", ("owner",))
+            db.commit()
         response = self.client.get(url, query_string={"q": "text:Kolibri"})
         self.assertEqual(200, response.status_code)
         self.assertEqual("private, no-store", response.headers["Cache-Control"])
