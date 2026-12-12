@@ -196,6 +196,89 @@
     scheduleSave();
   };
 
+  const findForm = root.querySelector('[data-reader-find]');
+  if (format === 'pdf' && findForm) {
+    const queryInput = findForm.querySelector('[data-reader-find-query]');
+    const startButton = findForm.querySelector('[data-reader-find-start]');
+    const moreButton = findForm.querySelector('[data-reader-find-next]');
+    const info = findForm.querySelector('[data-reader-find-status]');
+    const results = findForm.querySelector('[data-reader-find-results]');
+    const labels = findForm.dataset;
+    findForm.hidden = false;
+    let pending = 0, nextPage = null, activeQuery = '';
+    const clear = () => {
+      nextPage = null;
+      results.replaceChildren();
+      moreButton.hidden = true;
+    };
+    const showHit = hit => {
+      if (!Number.isSafeInteger(hit.page) || hit.page < 1 || (pageCount && hit.page > pageCount)) return;
+      const item = document.createElement('li');
+      item.className = 'list-group-item';
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'btn btn-sm btn-outline-primary me-2';
+      link.textContent = labels.pageLabel + ' ' + hit.page;
+      link.addEventListener('click', () => loadPdf(hit.page));
+      const excerpt = document.createElement('span');
+      const match = document.createElement('mark');
+      match.textContent = hit.match;
+      excerpt.append(document.createTextNode(hit.before), match, document.createTextNode(hit.after));
+      item.append(link, excerpt);
+      results.append(item);
+    };
+    const search = async (startPage, query) => {
+      const serial = ++pending;
+      moreButton.disabled = true;
+      startButton.disabled = true;
+      info.textContent = labels.searching;
+      try {
+        const body = await request(findForm.action, {method: 'POST',
+          body: JSON.stringify({query, start_page: startPage, document_version: version})});
+        if (serial !== pending) return;
+        nextPage = body.next_page;
+        moreButton.hidden = nextPage === null;
+        body.hits.forEach(showHit);
+        const summary = body.hits.length ? labels.hitsLabel + ' ' + body.hits.length
+          : (body.has_text ? labels.noHits : labels.noText);
+        info.textContent = labels.rangeLabel + ' ' + body.first_page + '–' + body.last_page + ' / ' +
+          body.total_pages + '. ' + summary;
+        if (body.hits.length && Number.isSafeInteger(body.hits[0].page) && body.hits[0].page > 0) {
+          loadPdf(body.hits[0].page);
+        }
+      } catch (error) {
+        if (serial !== pending) return;
+        info.textContent = error.message === 'pdf_extractor_unavailable' ? labels.unavailable : labels.failed;
+      } finally {
+        if (serial === pending) {
+          startButton.disabled = false;
+          moreButton.disabled = false;
+        }
+      }
+    };
+    queryInput.addEventListener('input', () => {
+      pending += 1;
+      activeQuery = '';
+      clear();
+      info.textContent = '';
+      startButton.disabled = false;
+      moreButton.disabled = false;
+    });
+    findForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const query = queryInput.value.trim();
+      if (query.length < 2) return;
+      activeQuery = query;
+      clear();
+      search(1, activeQuery);
+    });
+    moreButton.addEventListener('click', () => {
+      if (!moreButton.disabled && Number.isSafeInteger(nextPage) && nextPage > 0 && activeQuery) {
+        search(nextPage, activeQuery);
+      }
+    });
+  }
+
   root.querySelector('[data-reader-prev]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current - 1) : loadEpub(requestedEpub - 1));
   root.querySelector('[data-reader-next]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current + 1) : loadEpub(requestedEpub + 1));
   position?.addEventListener('change', () => format === 'pdf' ? loadPdf(Number(position.value)) : loadEpub(Number(position.value) - 1));
