@@ -210,6 +210,8 @@ jobs:
 
   publish:
     name: Publish multi-arch image
+    # Do not publish until both architecture builds and their checks pass.
+    needs: artifact
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       (github.ref == 'refs/heads/main' ||
