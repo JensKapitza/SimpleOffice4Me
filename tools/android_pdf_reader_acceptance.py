@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from io import BytesIO
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
@@ -47,8 +48,12 @@ def verify(page, device, origin):
     # Seed only the synthetic fixture through the authenticated WebView and
     # actual upload route. The Android Files picker is not part of this setup.
     documents = origin + "/documents/"
-    response = page.goto(documents, wait_until="domcontentloaded")
-    assert response and response.ok and page.url.rstrip("/") == documents.rstrip("/"), "Documents is unavailable"
+    if page.url.rstrip("/") != documents.rstrip("/"):
+        response = page.goto(documents, wait_until="domcontentloaded")
+        if not response or not response.ok or page.url.rstrip("/") != documents.rstrip("/"):
+            code = response.status if response is not None else "no response"
+            raise AssertionError(f"Documents is unavailable: HTTP {code}, path {urlsplit(page.url).path}")
+    expect(page.locator("#capture-first")).to_be_visible()
     result = page.evaluate("""async ({name, bytes}) => {
       const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
       if (!csrf) throw new Error("Missing CSRF token for test fixture");
@@ -70,6 +75,7 @@ def verify(page, device, origin):
     page.locator('[data-tree-action="open"]').click()
     expect(row.locator("summary")).to_be_visible()
     row.get_by_role("link", name=re.compile(r"^(Open|Öffnen)$")).click()
+    detail = page.url
     reader = page.get_by_role("link", name=READER)
     expect(reader).to_be_visible()
     assert_no_picker()
@@ -94,7 +100,7 @@ def verify(page, device, origin):
     expect(image).to_be_visible()
     assert frame.get_attribute("src") is None
     assert_no_picker()
-    page.go_back(wait_until="domcontentloaded")
+    page.goto(detail, wait_until="domcontentloaded")
     expect(page.get_by_role("link", name=DOWNLOAD)).to_be_visible()
     page.get_by_role("link", name=DOWNLOAD).click()
     device.wait_node(system_save, "Save PDF")

@@ -195,10 +195,15 @@ def main():
     contact_identity = None
     if args.acoustic_media:
         from tools.android_acoustic_media_acceptance import verify_media
+    if args.pdf_reader:
+        from tools.android_pdf_reader_acceptance import verify as verify_pdf_reader
+
     with apk_webview(serial) as page:
         if args.photo_ocr and not args.folder_picker:
             verify_offline_photo_ocr(page)
         verify(page)
+        if args.pdf_reader and not args.folder_picker:
+            verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)
         if args.photo_capture:
             from tools.android_photo_capture_acceptance import verify as verify_photo_capture
 
@@ -234,6 +239,9 @@ def main():
         _adb("shell", "am", "force-stop", APP, serial=serial, timeout=15)
         with apk_webview(serial) as page:
             verify_restored_import(page, ORIGIN)
+            # Reuse the same authenticated WebView and its verified Documents view.
+            if args.pdf_reader:
+                verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)
             if args.acoustic_media:
                 verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
             # Photo OCR creates two real documents. The folder scenario asserts
@@ -272,12 +280,6 @@ def main():
         print("simpleoffice_calendar_later_android_edit=pass", flush=True)
         verify_revoked_calendar(serial, args.calendar_roundtrip_day, office_id, apk_webview, calendar_device)
         print("simpleoffice_calendar_permission_revocation=pass", flush=True)
-
-    if args.pdf_reader:
-        from tools.android_pdf_reader_acceptance import verify as verify_pdf_reader
-
-        with apk_webview(serial) as page:
-            verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)
 
 
 if __name__ == "__main__":
