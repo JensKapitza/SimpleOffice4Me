@@ -1,6 +1,9 @@
 """Authenticated, opt-in PhaseGrid document archive and offline decoder."""
 from __future__ import annotations
 
+from collections import Counter
+from math import log2
+
 import base64
 import hashlib
 import io
@@ -14,13 +17,13 @@ import zipfile
 from flask import abort, jsonify, make_response, render_template, request, send_file
 
 from tools.phasegrid_canvas import name_key, names_ok, pack_bundle
-from tools.phasegrid_codec import EXTENSION, pack as phasegrid_pack
+from tools.phasegrid_codec import EXTENSION, pack as phasegrid_pack, unpack as phasegrid_unpack
 
 from .auth import login_required
 from .documents_core import bp
 from .documents_routes_simpleoffice_file import _PHASEPACK_SLOT, _phasepack_input, _private, _read_original
 from .documents_routes_transfer import _transfer_document
-from .simpleoffice_file import pack as phasepack_pack
+from .simpleoffice_file import compare as phasepack_compare, pack as phasepack_pack
 
 MIME = "application/vnd.simpleoffice.phasegrid"
 
@@ -50,31 +53,69 @@ def _rivals(content, filename):
             rows.append(_measured(label, lambda: zip_archive(method, level)))
         except RuntimeError:
             pass  # Some packaged runtimes omit an optional zip backend.
-    zstd = shutil.which("zstd")
-    if zstd:
-        try:
-            rows.append(_measured("Zstd · 3", lambda: subprocess.run(
-                [zstd, "-q", "--single-thread", "-3", "-c"],
-                input=content, capture_output=True, check=True, timeout=5,
-            ).stdout))
-        except (OSError, subprocess.SubprocessError):
-            pass
+    zstd = _zstd_profile(content, 3)
+    if zstd[1] is not None:
+        rows.append(zstd)
     return sorted(rows, key=lambda row: (row[1], row[0]))
 
 
-@bp.get("/<document_id>/phasegrid/compare")
+def _zstd_profile(content, level):
+    label = f"Zstd · {level}"
+    binary = shutil.which("zstd")
+    if binary:
+        try:
+            return _measured(label, lambda: subprocess.run(
+                [binary, "-q", "--single-thread", f"-{level}", "-c"],
+                input=content, capture_output=True, check=True, timeout=5,
+            ).stdout)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return label, None, None
+
+
+def _analysis_rivals(content, filename, mode):
+    if mode == "deep":
+        rows = phasepack_compare(content, filename)
+        classic = next(row for row in rows if row[0] == "SimpleOffice PhasePack")
+        rows = [row for row in rows if row[0] != "SimpleOffice PhasePack"]
+        rows.extend(_zstd_profile(content, level) for level in (3, 9, 19))
+    else:
+        classic = _measured("SimpleOffice PhasePack", lambda: phasepack_pack(content, filename))
+        rows = _rivals(content, filename)
+        if mode == "standard":
+            if not any(row[0] == "Zstd · 3" for row in rows):
+                rows.append(("Zstd · 3", None, None))
+            rows.append(_zstd_profile(content, 9))
+    return classic, sorted(rows, key=lambda row: (row[1] is None, row[1] or 0, row[0]))
+
+
+def _analysis_details(content, archive, candidates):
+    counts = Counter(content)
+    n = len(content)
+    entropy = -sum((count / n) * log2(count / n) for count in counts.values()) if n else 0.0
+    return {"symbols": len(counts), "entropy": entropy, "candidates": candidates,
+            "verified": phasegrid_unpack(archive) == content}
+
+
+@bp.route("/<document_id>/phasegrid/compare", methods=["GET", "POST"])
 @login_required
 def phasegrid_compare(document_id):
+    mode = request.form.get("analysis_mode") if request.method == "POST" else "quick"
+    if mode not in {"quick", "standard", "deep"}:
+        abort(400)
     with _phasepack_input(document_id) as (filename, content):
+        candidates = [] if mode != "quick" else None
         start = perf_counter()
-        archive, profile = phasegrid_pack(content)
+        archive, profile = phasegrid_pack(content, trace=candidates)
         milliseconds = (perf_counter() - start) * 1000
-        rivals = _rivals(content, filename)
-        classic = _measured("SimpleOffice PhasePack", lambda: phasepack_pack(content, filename))
+        classic, rivals = _analysis_rivals(content, filename, mode)
+        ranked = [row for row in rivals if row[1] is not None and row[0] not in {"TAR", "ZIP Store"}]
+        details = _analysis_details(content, archive, candidates) if candidates is not None else None
         return _private(make_response(render_template(
             "documents/phasegrid_compare.html", document_id=document_id, filename=filename,
             original_size=len(content), archive_size=len(archive), ms=milliseconds, profile=profile,
-            classic=classic, rivals=rivals, best=rivals[0] if rivals else None, worst=rivals[-1] if rivals else None,
+            classic=classic, rivals=rivals, best=ranked[0] if ranked else None, worst=ranked[-1] if ranked else None,
+            mode=mode, details=details,
         )))
 
 
