@@ -42,6 +42,23 @@ class ContainerImageSbomTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no Python packages"):
             validate_combined_sbom(_sbom(), _sbom("pkg:deb/debian/libc6@2.36"))
 
+    def test_requires_the_exact_debian_package_when_requested(self):
+        python_sbom = _sbom("pkg:pypi/flask@3.1.0")
+        for candidate in ("pkg:deb/debian/libzstd1@1.5.4", "pkg:pypi/zstd@1.5.4",
+                          "pkg:deb/debian/zstd-tools@1.5.4", "pkg:deb/debian/zstd",
+                          "pkg:deb/debian/zstd@?arch=amd64"):
+            with self.subTest(candidate=candidate):
+                image_sbom = _sbom("pkg:pypi/flask@3.1.0", "pkg:deb/debian/libc6@2.36", candidate)
+                validate_combined_sbom(python_sbom, image_sbom)
+                with self.assertRaisesRegex(ValueError, "omits required Debian package: zstd"):
+                    validate_combined_sbom(python_sbom, image_sbom, required_debian_packages=("zstd",))
+        for arch in ("amd64", "arm64"):
+            with self.subTest(arch=arch):
+                validate_combined_sbom(
+                    python_sbom, _sbom("pkg:pypi/flask@3.1.0", f"pkg:deb/debian/zstd@1.5.4%2Bdfsg2-5?arch={arch}"),
+                    required_debian_packages=("zstd",),
+                )
+
     def test_rejects_wrong_cyclonedx_version(self):
         invalid = _sbom("pkg:pypi/flask@3.1.0")
         invalid["specVersion"] = "1.5"

@@ -15,6 +15,7 @@
   const msg = (de, en) => german ? de : en;
   let active = null, objectUrl = null, previewFile = null, preparing = false, verified = null;
   let partial = null, partialExpiry = null, previewUrl = null, previewDimensions = '';
+  let preparationRevision = 0;
   const contextType = window.AudioContext || window.webkitAudioContext;
 
   function update() {
@@ -319,12 +320,14 @@
   prepare.addEventListener('click', async () => {
     if (prepare.disabled) return;
     const source = file.files[0];
+    const revision = ++preparationRevision;
     preparing = true;
     update();
     try {
       const selected = budgetTarget.value;
       const limit = selected === 'quality' ? codec.LIMIT : codec.sizeForSeconds(Number(selected), Number(repeat.value));
       const prepared = await reduceImage(source, limit);
+      if (revision !== preparationRevision) return;
       clearOutgoing();
       previewFile = prepared.file;
       previewDimensions = prepared.dimensions;
@@ -334,20 +337,26 @@
       status.textContent = msg('Verkleinerte Kopie bereit. Das Original bleibt unverändert.',
         'Reduced copy ready. The original is unchanged.');
     } catch {
+      if (revision !== preparationRevision) return;
       status.textContent = previewFile
         ? msg('Keine neue Vorschau passt in das Zeitlimit. Die bisherige Kopie bleibt ausgewählt.',
             'No new preview fits the time budget. The previous copy stays selected.')
         : msg('Keine Vorschau passt in das gewählte Zeitlimit. Längeres Ziel wählen.',
             'No preview fits the selected time budget. Choose a longer target.');
-    } finally { preparing = false; update(); }
+    } finally {
+      if (revision === preparationRevision) { preparing = false; update(); }
+    }
   });
   file.addEventListener('change', () => { clearOutgoing(); update(); });
   repeat.addEventListener('change', update);
   window.addEventListener('pagehide', () => {
+    preparationRevision++;
+    preparing = false;
     if (active) finish(active, '');
     forgetPartial();
     clearResult();
     clearOutgoing();
+    update();
   });
   update();
 })();

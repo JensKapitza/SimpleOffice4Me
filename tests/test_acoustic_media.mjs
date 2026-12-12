@@ -313,3 +313,69 @@ for (const failAt of [1, 2]) {
     }
   });
 }
+
+for (const outcome of ['success', 'failure']) {
+  test(`pagehide invalidates an in-flight image preparation (${outcome})`, async () => {
+    const source = readFileSync(new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+    const controls = new Map(), events = new Map(), pending = [], urls = [], revoked = [];
+    let closed = 0;
+    function control(name) {
+      if (!controls.has(name)) controls.set(name, {
+        addEventListener(event, callback) { this[event] = callback; },
+        removeAttribute(name) { delete this[name]; },
+      });
+      return controls.get(name);
+    }
+    const original = {size: 100, type: 'image/png'};
+    control('file').files = [original];
+    control('band').value = 'audible';
+    control('repeat').value = '1';
+    control('target').value = 'quality';
+    const panel = {querySelector: selector => control(selector.slice(12, -1))};
+    const candidate = {size: 3, type: 'image/webp', arrayBuffer: async () => new ArrayBuffer(3)};
+    const document = {
+      querySelector: selector => selector === '[data-acoustic-media]' ? panel : null,
+      documentElement: {lang: 'en'},
+      createElement: () => ({
+        getContext: () => ({fillRect() {}, drawImage() {}}),
+        toBlob: callback => callback(candidate),
+      }),
+    };
+    const window = {
+      addEventListener: (event, callback) => events.set(event, callback),
+      AcousticMediaCodec: {LIMIT: 16384, duration: () => 1, mediaType: () => ['image/webp']},
+    };
+    const urlApi = {
+      createObjectURL() { const url = 'blob:' + urls.length; urls.push(url); return url; },
+      revokeObjectURL(url) { revoked.push(url); },
+    };
+    const bitmap = () => ({width: 100, height: 100, close() { closed++; }});
+    const decode = () => new Promise((resolve, reject) => pending.push({resolve, reject}));
+    new Function('document', 'window', 'URL', 'createImageBitmap', 'clearTimeout', source)(
+      document, window, urlApi, decode, () => {},
+    );
+    const first = control('prepare').click();
+    assert.equal(pending.length, 1);
+    events.get('pagehide')();
+    assert.equal(control('prepare').disabled, false);
+    assert.equal(control('outgoing').hidden, true);
+    const second = control('prepare').click();
+    assert.equal(pending.length, 2);
+    if (outcome === 'success') pending[0].resolve(bitmap());
+    else pending[0].reject(Error('decode failed'));
+    await first;
+    assert.equal(urls.length, 0);
+    assert.equal(control('outgoing').hidden, true);
+    assert.equal(control('prepare').disabled, true);
+    assert.equal(control('status').textContent ?? '', '');
+    pending[1].resolve(bitmap());
+    await second;
+    assert.equal(urls.length, 1);
+    assert.equal(control('outgoing').hidden, false);
+    assert.equal(control('prepare').disabled, false);
+    assert.equal(closed, outcome === 'success' ? 2 : 1);
+    events.get('pagehide')();
+    assert.equal(control('outgoing').hidden, true);
+    assert.deepEqual(revoked, urls);
+  });
+}
