@@ -354,22 +354,20 @@ class FolderImportBrowserTests(unittest.TestCase):
                     progress.evaluate("""root => {
                       const current = root.querySelector('[data-import-current]');
                       const total = root.querySelector('[data-import-total]');
-                      window.observedRealImport = [];
                       new MutationObserver(() => {
-                        window.observedRealImport.push([
-                          current.getAttribute('value'), current.max, total.value
-                        ]);
-                      }).observe(root, {attributes: true, subtree: true});
+                        const bytes = Number(current.getAttribute('value'));
+                        if (bytes > 0 && bytes < current.max && total.value === 0) {
+                          root.setAttribute('data-test-real-intermediate', String(bytes));
+                        }
+                      }).observe(root, {attributes: true, attributeFilter: ['value'], subtree: true});
                     }""")
                     page.locator("#document-upload-form button[type=submit]").click()
                     expect(progress).to_be_visible()
                     expect(active).to_be_visible()
-                    page.wait_for_function(
-                        "window.observedRealImport.some(([v, max, total]) => +v > 0 && +v < max && total === 0)",
-                        timeout=25000,
-                    )
+                    expect(progress).to_have_attribute("data-test-real-intermediate", re.compile(r"[1-9][0-9]*"),
+                                                       timeout=25000)
                     self.assertTrue(response_ready.wait(timeout=20), "real Flask upload did not reach its response")
-                    expect(current).not_to_have_attribute("value", re.compile(r".*"))
+                    expect(current).to_have_js_property("position", -1)
                     expect(total).to_have_attribute("value", "0")
                     expect(total).to_have_attribute("max", str(len(pdf)))
                     expect(page.locator("#pick-document-files")).to_be_disabled()
