@@ -59,7 +59,7 @@ def _approved(token, principal, digest):
 def _sample(entry):
     row = entry.row.fields
     return {"line": entry.row.first_line, "state": entry.state, "problem": entry.row.problem, "values": {
-        key: row[key] for key in ("title", "handwritten_title", "isbn", "location", "shelf_code") if key in row
+        key: row[key] for key in ("title", "handwritten_title", "isbn", "page_count", "location", "shelf_code") if key in row
     }}
 
 

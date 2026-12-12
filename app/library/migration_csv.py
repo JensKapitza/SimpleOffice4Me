@@ -20,7 +20,7 @@ LIMITS = {
     "copy_key": 160, "title": 300, "handwritten_title": 300, "isbn": 40,
     "authors": 400, "publisher": 240, "year": 40, "language": 50,
     "genre": 140, "series": 240, "series_number": 50, "description": 4000,
-    "location": 240, "shelf_code": 100,
+    "location": 240, "shelf_code": 100, "page_count": 20,
 }
 CSV_KEYSPACE = uuid.UUID("5a0b72aa-e76d-496b-a557-ed0cf684af8a")
 OWNED_JSON_KEYSPACE = uuid.UUID("8bd230da-4761-4a91-92c1-2630e21c634c")

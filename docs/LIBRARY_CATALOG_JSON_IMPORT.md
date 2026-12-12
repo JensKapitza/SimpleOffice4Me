@@ -40,3 +40,11 @@ Version 1 remains importable. Source IDs and UUID namespaces are unchanged;
 reimporting an unchanged version 1 record without a description does not create
 a second copy. A newly supplied description on an already imported record is a
 changed-source conflict, never an automatic overwrite.
+
+Version 3 adds the optional inventory `page_count` metadata field. It is a
+single-line string limited to 20 characters, consistent with the inventory
+form, not a conversion of legacy bibliographic `pages` ranges. Versions 1
+and 2 remain strict and importable; no copy ID or fingerprint changes when
+the field is absent. Adding a count to an already imported source record is
+a changed-source conflict. CSV column mapping and both previews expose the
+page count as well. Existing CSV exports are unchanged.
