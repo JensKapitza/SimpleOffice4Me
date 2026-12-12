@@ -121,7 +121,17 @@ Der experimentelle Mehrdatei-Offline-Entpacker ist über den
 PhaseGrid-Dokumentvergleich als eigenständige HTML-Datei herunterladbar.
 Er validiert das gesamte CVB1-Archiv und alle Dateiprüfsummen vor dem ersten
 Speicherlink. Originale und optionale Metadaten können einzeln gespeichert
-werden. Ohne Netzwerk, Konto oder automatische Extraktion. Beim Verlassen der
-Seite werden Speicherlinks verworfen; nach der Rückkehr das Archiv erneut
-wählen. Das Erstellen von Mehrdateiarchiven bleibt in diesem Schritt beim
-Python-Prototyp.
+werden. Ohne Netzwerk, Konto oder automatische Extraktion. Die Anmeldung ist nur für den Download des HTML-Helfers in SimpleOffice nötig.
+Beim Verlassen der Seite werden Speicherlinks verworfen; nach der Rückkehr
+das Archiv erneut wählen.
+
+Mehrdateiarchive lassen sich in der Dokumentliste über die vorhandenen
+Auswahlkästchen und **PhaseGrid-Archiv** erstellen: zwei bis acht Dokumente,
+insgesamt bis zu 4 MiB. Bei einer nicht mehr verfügbaren Datei, widersprüchlichen
+Dateinamen oder überschrittener Größe wird kein Teilarchiv erstellt. Die
+Originale bleiben unverändert; interne Pfade oder Metadaten werden nicht
+exportiert. Der Mehrdatei-Offline-Helfer öffnet das Ergebnis ohne Serverkontakt.
+Beim Verlassen der Dokumentliste wird ein noch laufender Export im Browser
+abgebrochen. Verspätete Antworten starten keinen Download; nach der Rückkehr
+kann eine neue Auswahl exportiert werden. Eine bereits gestartete serverseitige
+Komprimierung kann dabei noch bis zum regulären Ende laufen.

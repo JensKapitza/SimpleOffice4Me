@@ -4,19 +4,22 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import re
 from pathlib import Path
 from time import perf_counter
 import shutil
 import subprocess
 import zipfile
 
-from flask import abort, make_response, render_template, send_file
+from flask import abort, jsonify, make_response, render_template, request, send_file
 
+from tools.phasegrid_canvas import name_key, names_ok, pack_bundle
 from tools.phasegrid_codec import EXTENSION, pack as phasegrid_pack
 
 from .auth import login_required
 from .documents_core import bp
-from .documents_routes_simpleoffice_file import _phasepack_input, _private
+from .documents_routes_simpleoffice_file import _PHASEPACK_SLOT, _phasepack_input, _private, _read_original
+from .documents_routes_transfer import _transfer_document
 from .simpleoffice_file import pack as phasepack_pack
 
 MIME = "application/vnd.simpleoffice.phasegrid"
@@ -135,3 +138,36 @@ def phasegrid_bundle_decoder():
     )
     return _private(send_file(io.BytesIO(html.encode()), mimetype="text/html; charset=utf-8",
                               as_attachment=True, download_name="simpleoffice-phasegrid-bundle-offline.html"))
+
+
+@bp.post("/phasegrid/bundle/download")
+@login_required
+def phasegrid_bundle_download():
+    # The caller selects only existing document identities, never paths.
+    if not request.is_json or request.content_length is None or request.content_length > 4096:
+        abort(400)
+    payload = request.get_json(silent=True)
+    ids = payload.get("ids") if isinstance(payload, dict) else None
+    if (not isinstance(ids, list) or not 2 <= len(ids) <= 8
+            or any(not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", key) for key in ids)
+            or len(set(ids)) != len(ids)):
+        abort(400)
+
+    # Resolve rights and reject mixed selections before copying any file bytes.
+    resolved = [_transfer_document(key) for key in ids]
+    if any(stored.size < 0 for _, stored in resolved) or sum(stored.size for _, stored in resolved) > 4 * 1024 * 1024:
+        abort(413)
+    names = [str(doc["last_path"]).rsplit("/", 1)[-1] for doc, _ in resolved]
+    if not all(names_ok(name) for name in names) or len({name_key(name) for name in names}) != len(names):
+        return _private(jsonify(error="file_names")), 409
+    if not _PHASEPACK_SLOT.acquire(blocking=False):
+        abort(503)
+    try:
+        # Keep names as displayed, but don't export internal paths or metadata.
+        entries = [(name, _read_original(doc, stored)[1], b"")
+                   for name, (doc, stored) in zip(names, resolved, strict=True)]
+        archive, _ = pack_bundle(entries)
+    finally:
+        _PHASEPACK_SLOT.release()
+    return _private(send_file(io.BytesIO(archive), mimetype="application/vnd.simpleoffice.phasegrid-bundle",
+                              as_attachment=True, download_name="simpleoffice.phasegrid-bundle"))
