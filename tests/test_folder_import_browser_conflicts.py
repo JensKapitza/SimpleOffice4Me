@@ -112,6 +112,22 @@ class FolderImportBrowserConflictTests(unittest.TestCase):
                 self.assertEqual([], page.evaluate("window.uploadBatches"))
                 self.assertEqual(0, page.evaluate("window.previewRequests"))
                 expect(page.locator("#folder-import-preview")).to_be_hidden()
+                # Unicode case folding must also catch directory aliases across batches.
+                self._select_folder_files(page, [
+                    "root/Straße/a.txt",
+                    *[f"root/filler-{index}.txt" for index in range(99)],
+                    "root/STRASSE/b.txt",
+                ])
+                expect(submit).to_be_disabled()
+                expect(selection).to_have_attribute("role", "alert")
+                expect(selection).to_contain_text(re.compile(r"paths conflict|Ordnerpfade stehen im Konflikt"))
+                page.locator("#document-upload-form").evaluate(
+                    "form => form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))"
+                )
+                preview_button.click()
+                self.assertEqual([], page.evaluate("window.uploadBatches"))
+                self.assertEqual(0, page.evaluate("window.previewRequests"))
+                expect(page.locator("#folder-import-preview")).to_be_hidden()
                 # A non-conflicting selection must still reach the real preview endpoint.
                 self._select_folder_files(page, ["root/Reports/a.txt", "root/Reports/b.txt"])
                 preview_button.click()

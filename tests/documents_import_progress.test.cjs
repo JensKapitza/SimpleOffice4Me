@@ -171,3 +171,25 @@ test('portable Unicode paths and exact depth and segment boundaries remain valid
   for (const path of paths) assert.equal(folderSelectionProblem(selection([path])), '', path);
   assert.equal(folderSelectionProblem(selection(['root/' + 'é'.repeat(2046)])), 'pathTooLong');
 });
+
+test('Unicode case-fold collisions across batches include filenames, directory aliases and ancestors', () => {
+  const filler = Array.from({length: 99}, (_, i) => 'root/filler-' + i);
+  for (const [first, last] of [
+    ['root/Straße.txt', 'root/STRASSE.txt'],
+    ['root/ﬃ.txt', 'root/FFI.txt'],
+    ['root/ΟΣ.txt', 'root/οσ.txt'],
+    ['root/ẞ.txt', 'root/ss.txt'],
+    ['root/Ꭰ.txt', 'root/ꭰ.txt'],
+    ['root/Straße/a.txt', 'root/STRASSE/b.txt'],
+    ['root/Straße', 'root/STRASSE/child.txt'],
+    ['root/STRASSE/child.txt', 'root/Straße'],
+  ]) {
+    assert.equal(folderSelectionProblem(selection([first, ...filler, last])), 'pathConflict', `${first} / ${last}`);
+  }
+});
+
+test('case folding preserves distinct dotless I and shared directory spellings', () => {
+  const paths = ['root/i.txt', 'root/ı.txt', 'root/İ.txt', 'root/Straße/a.txt',
+    'root/Straße/b.txt', 'root/Strass/child.txt'];
+  assert.equal(folderSelectionProblem(selection(paths)), '');
+});

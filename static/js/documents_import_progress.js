@@ -95,8 +95,21 @@
       /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9\u00b9\u00b2\u00b3])$/.test(stem);
   }
 
+  // Default Unicode case folding, not contextual string lowercasing.
+  // Per-code-point upper/lower covers expansions and final sigma; dotless I,
+  // capital sharp S and Cherokee are exceptions. Unicode versions may differ
+  // across browser/server runtimes; the server remains authoritative.
+  function folderCaseKey(path) {
+    if (/^[\x00-\x7f]*$/.test(path)) return path.toLowerCase();
+    return path.replace(/[A-Z]|[^\x00-\x7f]/gu, char => {
+      if (char === '\u0131') return char;
+      if (char === '\u1e9e') return 'ss';
+      if (/[\u13a0-\u13f5\u13f8-\u13fd\uab70-\uabbf]/u.test(char)) return char.toUpperCase();
+      return char.toUpperCase().toLowerCase();
+    });
+  }
+
   // Check the entire browser selection before splitting it into HTTP batches.
-  // The server remains authoritative (including full Unicode case folding).
   function folderSelectionProblem(selected) {
     const encoder = new TextEncoder();
     const files = new Set();
@@ -108,13 +121,13 @@
       if (segments.length > 66 || segments.some(segment => invalidFolderSegment(segment, encoder))) {
         return 'invalidPath';
       }
-      const key = path.toLowerCase();
+      const key = folderCaseKey(path);
       if (files.has(key) || directories.has(key)) return 'pathConflict';
       files.add(key);
-      let parent = path;
+      let parent = path, parentKey = key;
       while (parent.includes('/')) {
         parent = parent.slice(0, parent.lastIndexOf('/'));
-        const parentKey = parent.toLowerCase();
+        parentKey = parentKey.slice(0, parentKey.lastIndexOf('/'));
         if (files.has(parentKey) ||
             (directories.has(parentKey) && directories.get(parentKey) !== parent)) {
           return 'pathConflict';
