@@ -86,6 +86,15 @@
     return {start, update, report, finish, reset};
   }
 
+  // Mirror the portable segment checks in app/folder_import_validation.py.
+  function invalidFolderSegment(segment, encoder) {
+    const stem = segment.split('.', 1)[0].replace(/ +$/, '').toUpperCase();
+    return !segment || /[.\p{White_Space}]$/u.test(segment) ||
+      encoder.encode(segment).length > 255 || segment.normalize('NFC') !== segment ||
+      /[\x00-\x1f\x7f\uD800-\uDFFF:<>"|?*]/u.test(segment) ||
+      /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9\u00b9\u00b2\u00b3])$/.test(stem);
+  }
+
   // Check the entire browser selection before splitting it into HTTP batches.
   // The server remains authoritative (including full Unicode case folding).
   function folderSelectionProblem(selected) {
@@ -95,6 +104,10 @@
     for (const file of selected) {
       const path = (file.webkitRelativePath || file.name).replace(/\\/g, '/');
       if (encoder.encode(path).length > 4096) return 'pathTooLong';
+      const segments = path.split('/');
+      if (segments.length > 66 || segments.some(segment => invalidFolderSegment(segment, encoder))) {
+        return 'invalidPath';
+      }
       const key = path.toLowerCase();
       if (files.has(key) || directories.has(key)) return 'pathConflict';
       files.add(key);
