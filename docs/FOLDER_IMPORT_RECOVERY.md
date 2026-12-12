@@ -282,3 +282,13 @@ Bei Ablauf sind alle Bestandstreffer unbekannt. Die Prüfung innerhalb der
 Auswahl und der Import bleiben davon unabhängig. Die Frist ist kein
 garantierter HTTP-Timeout: blockierende Dateisystemoperationen, SQLite-
 Sperrwartezeiten und einzelne JSON-Parseraufrufe können sie überschreiten.
+
+Resumable folder-batch metadata snapshots now accept at most 1 MiB of UTF-8
+JSON, on both first persistence and subsequent reads. Duplicate keys, non-integer
+schema versions, invalid UTF-8 strings and excessive JSON nesting are rejected
+rather than silently choosing a value. The existing retryable HTTP 503 path
+is used before any document or inbox write. Invalid existing control files are
+preserved for diagnosis; an administrator must inspect them before retrying.
+The limit also applies to unusually large configured default tags or states.
+Valid Unicode metadata, actor isolation and the first-batch snapshot remain
+unchanged. This is not a transaction spanning the document store and upload.
