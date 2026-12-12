@@ -7,7 +7,7 @@
 <p class="text-break">{{ filename }}</p>
 <p>{{ 'Independent lossless format. Existing PhasePack downloads stay unchanged.' if g.language == 'en' else 'Eigenes verlustfreies Format. Bestehende PhasePack-Downloads bleiben unverändert.' }}</p>
 <form method="post" action="{{ url_for('documents.phasegrid_compare', document_id=document_id) }}" class="mb-3">
-<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="_csrf_token" id="pg-analysis-csrf" value="{{ csrf_token() }}">
 <label for="pg-analysis-mode" class="form-label">{{ 'Analysis level' if g.language == 'en' else 'Analysestufe' }}</label>
 <select id="pg-analysis-mode" name="analysis_mode" class="form-select w-auto mb-2">
 <option value="quick"{% if mode == 'quick' %} selected{% endif %}>{{ 'Quick: ZIP and Zstd 3' if g.language == 'en' else 'Schnell: ZIP und Zstd 3' }}</option>

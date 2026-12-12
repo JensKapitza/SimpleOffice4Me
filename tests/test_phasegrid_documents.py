@@ -74,13 +74,14 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             token = session["_csrf_token"]
             session["simpleoffice_language"] = "de"
+        self.assertIn(b'name="_csrf_token" id="pg-analysis-csrf"', self.client.get(url).data)
         with patch.dict(app.config, {"TEST_CSRF_PROTECTION": True}):
             self.assertEqual(403, self.client.post(url, data={"analysis_mode": "deep"}).status_code)
-            self.assertEqual(400, self.client.post(url, data={"analysis_mode": "invalid", "csrf_token": token}).status_code)
+            self.assertEqual(400, self.client.post(url, data={"analysis_mode": "invalid", "_csrf_token": token}).status_code)
             with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
-                self.assertEqual(404, self.client.post(url, data={"analysis_mode": "deep", "csrf_token": token}).status_code)
+                self.assertEqual(404, self.client.post(url, data={"analysis_mode": "deep", "_csrf_token": token}).status_code)
             with patch("app.documents_routes_phasegrid.shutil.which", return_value=None):
-                standard = self.client.post(url, data={"analysis_mode": "standard", "csrf_token": token})
+                standard = self.client.post(url, data={"analysis_mode": "standard", "_csrf_token": token})
                 self.assertEqual(200, standard.status_code)
                 self.assertIn("Zstd · 9", standard.get_data(as_text=True))
                 self.assertNotIn(b"-mfb=273", standard.data)
@@ -88,7 +89,7 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                     ("SimpleOffice PhasePack", 35, 2.0), ("ZIP Store", 1, 0.1),
                     ("ZIP Deflate · 9", 20, 1.0), ("7z LZMA2 · klein", None, None),
                 ]):
-                    deep = self.client.post(url, data={"analysis_mode": "deep", "csrf_token": token})
+                    deep = self.client.post(url, data={"analysis_mode": "deep", "_csrf_token": token})
         self.assertEqual(200, deep.status_code)
         self.assertEqual("private, no-store", deep.headers["Cache-Control"])
         html = deep.get_data(as_text=True)
