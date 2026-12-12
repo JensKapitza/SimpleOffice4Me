@@ -15,8 +15,11 @@ Der Status oberhalb der Liste gibt an, ob der Windows-Host unterstützt wird
 und der Begleitagent eingerichtet, aktiv, inaktiv oder im Beenden begriffen
 ist. Wenn die Statusabfrage fehlschlägt, bleiben die zugewiesenen Anwendungen
 sichtbar. Für den Status zählt die letzte gültige Meldung des Begleitagenten
-innerhalb der vergangenen 15 Sekunden. Start und Fensterübertragung sind
-weitere Ausbaustufen.
+innerhalb der vergangenen 15 Sekunden. Prozess-ID und Zeitstempel müssen
+als ganze JSON-Zahlen vorliegen, die Prozess-ID im Plattformbereich und
+die Instanzkennung als Zeichenkette. Ungültige oder nicht endliche Werte
+werden als inaktiv behandelt, ohne Prozessabfrage. Start und
+Fensterübertragung sind weitere Ausbaustufen.
 
 ## Linux: feste Profile im Adminbereich
 
