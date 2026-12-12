@@ -160,6 +160,9 @@
   const frame = root.querySelector('[data-reader-pdf-frame]');
   const nativeBox = root.querySelector('[data-reader-native-pdf]');
   const nativeImage = root.querySelector('[data-reader-pdf-image]');
+  const expectsNativePdf = () => Boolean(window.SimpleOfficeAndroid) ||
+    /\bSimpleOffice4Me-Android\//.test(window.navigator?.userAgent || '') ||
+    typeof window.SimpleOfficePdf?.render === 'function';
   const showPdfFramePage = () => {
     if (!frame) return;
     const url = new URL(root.dataset.pdfUrl, window.location.href);
@@ -168,33 +171,60 @@
     frame.classList.remove('d-none');
   };
   let pdfRequest = 0;
+  let bridgeTimer = null;
+  let waitingForPdfBridge = false;
   const loadPdf = async (page) => {
     const requestId = ++pdfRequest;
+    clearTimeout(bridgeTimer);
+    waitingForPdfBridge = false;
     const previous = current;
     current = Math.max(1, pageCount ? Math.min(pageCount, Number(page) || 1) : Number(page) || 1);
     updateStatus(pageCount);
     if (current !== previous) {
       root.dispatchEvent(new CustomEvent('reader:page-changed', {bubbles: true, detail: {page: current}}));
     }
-    if (window.SimpleOfficePdf && nativeBox && nativeImage) {
+    if (expectsNativePdf()) {
+      // WebView cannot display a raw PDF iframe. Never fall back to one,
+      // even while the native bridge is being injected or after a failure.
+      clearTimeout(saveTimer);
+      positionReady = false;
+      if (saveNewProgress) saveNewProgress.disabled = true;
+      frame?.classList.add('d-none');
+      nativeBox?.classList.add('d-none');
+      if (errorSource === 'pdf') errorBox?.classList.add('d-none');
+      if (typeof window.SimpleOfficePdf?.render !== 'function') {
+        waitingForPdfBridge = true;
+        bridgeTimer = setTimeout(() => {
+          if (requestId !== pdfRequest) return;
+          waitingForPdfBridge = false;
+          showError('PDF-Reader ist nicht bereit. Bitte lade die Ansicht neu.', 'pdf');
+        }, 5000);
+        return;
+      }
       try {
-        const rendered = await window.SimpleOfficePdf.render(root.dataset.pdfUrl, current - 1, Math.min(2048, Math.max(720, window.innerWidth * window.devicePixelRatio * fontScale)));
+        const url = new URL(root.dataset.pdfUrl, window.location.href);
+        const rendered = await window.SimpleOfficePdf.render(url.toString(), current - 1, Math.min(2048, Math.max(720, window.innerWidth * window.devicePixelRatio * fontScale)));
         if (requestId !== pdfRequest) return;
-        if (rendered && rendered.dataUrl) {
-          nativeImage.src = rendered.dataUrl;
-          nativeBox.classList.remove('d-none');
-          frame?.classList.add('d-none');
+        if (!nativeBox || !nativeImage || typeof rendered?.dataUrl !== 'string' ||
+            !rendered.dataUrl.startsWith('data:image/jpeg;base64,')) {
+          throw new Error('Invalid PDF render result');
         }
+        nativeImage.src = rendered.dataUrl;
+        nativeBox.classList.remove('d-none');
       } catch (_) {
         if (requestId !== pdfRequest) return;
-        nativeBox.classList.add('d-none');
-        showPdfFramePage();
+        showError('PDF konnte nicht angezeigt werden. Bitte versuche es erneut oder lade die Ansicht neu.', 'pdf');
+        return;
       }
     } else {
       showPdfFramePage();
     }
     scheduleSave();
   };
+  window.addEventListener('simpleoffice:native-ready', () => {
+    // Android emits this event more than once, including before PDF is ready.
+    if (waitingForPdfBridge && typeof window.SimpleOfficePdf?.render === 'function') loadPdf(current);
+  });
 
   const findForm = root.querySelector('[data-reader-find]');
   if (format === 'pdf' && findForm) {
