@@ -122,6 +122,8 @@ PhaseGrid-Dokumentvergleich als eigenständige HTML-Datei herunterladbar.
 Er validiert das gesamte CVB1-Archiv und alle Dateiprüfsummen vor dem ersten
 Speicherlink. Originale und optionale Metadaten können einzeln gespeichert
 werden. Ohne Netzwerk, Konto oder automatische Extraktion. Die Anmeldung ist nur für den Download des HTML-Helfers in SimpleOffice nötig.
+Beim Verlassen der Seite werden Speicherlinks verworfen; nach der Rückkehr
+das Archiv erneut wählen.
 
 Mehrdateiarchive lassen sich in der Dokumentliste über die vorhandenen
 Auswahlkästchen und **PhaseGrid-Archiv** erstellen: zwei bis acht Dokumente,
