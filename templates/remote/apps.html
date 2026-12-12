@@ -10,21 +10,21 @@
     <p class="text-secondary">{{ 'Measurements from the running instance, including its container view if containerized. No physical host measurements.' if english else 'Messwerte aus Sicht der laufenden Instanz, bei Containerbetrieb aus dessen Sicht. Keine Messung des physischen Hosts.' }}</p>
     <dl class="row">
       <dt class="col-sm-4">{{ 'Local date and time' if english else 'Lokales Datum und Uhrzeit' }}</dt>
-      <dd class="col-sm-8"><time data-local-clock datetime="{{ local.time }}">{{ local.time }}</time> {{ local.timezone }}</dd>
+      <dd class="col-sm-8"><time data-local-clock datetime="{{ local.clock.value.time }}">{{ local.clock.value.time }}</time> {{ local.clock.value.timezone }}</dd>
       <dt class="col-sm-4">{{ 'Document filesystem' if english else 'Dokument-Dateisystem' }}</dt>
-      <dd class="col-sm-8" data-local-storage-status="{{ local.storage_status }}">
-        {% if local.storage_status == 'available' %}
-          {{ 'Total' if english else 'Gesamt' }}: {{ (local.storage.total / 1073741824)|round(1) }} GiB,
-          {{ 'Used' if english else 'Belegt' }}: {{ (local.storage.used / 1073741824)|round(1) }} GiB,
-          {{ 'Free' if english else 'Frei' }}: {{ (local.storage.free / 1073741824)|round(1) }} GiB
-        {% elif local.storage_status == 'denied' %}{{ 'No permission' if english else 'Keine Berechtigung' }}
+      <dd class="col-sm-8" data-local-storage-status="{{ local.storage.status }}">
+        {% if local.storage.status == 'available' %}
+          {{ 'Total' if english else 'Gesamt' }}: {{ (local.storage.value.total / 1073741824)|round(1) }} GiB,
+          {{ 'Used' if english else 'Belegt' }}: {{ (local.storage.value.used / 1073741824)|round(1) }} GiB,
+          {{ 'Free' if english else 'Frei' }}: {{ (local.storage.value.free / 1073741824)|round(1) }} GiB
+        {% elif local.storage.status == 'denied' %}{{ 'No permission' if english else 'Keine Berechtigung' }}
         {% else %}{{ 'Currently unavailable' if english else 'Derzeit nicht verfügbar' }}{% endif %}
       </dd>
       <dt class="col-sm-4">{{ 'Drive health (SMART)' if english else 'Laufwerkszustand (SMART)' }}</dt>
-      <dd class="col-sm-8" data-smart-status="unavailable">{{ 'Unavailable: no verified SMART telemetry' if english else 'Nicht verfügbar: keine verifizierte SMART-Telemetrie' }}</dd>
+      <dd class="col-sm-8" data-smart-status="{{ local.smart.status }}">{{ 'Unavailable: no verified SMART telemetry' if english else 'Nicht verfügbar: keine verifizierte SMART-Telemetrie' }}</dd>
     </dl>
-    {% if local.storage_status != 'denied' %}
-      <a class="btn btn-outline-primary" data-local-service="documents" href="{{ url_for('documents.index') }}">{{ 'Open document browser' if english else 'Dokumentbrowser öffnen' }}</a>
+    {% if local.documents.status == 'available' %}
+      <a class="btn btn-outline-primary" data-local-service="documents" href="{{ local.documents.href }}">{{ 'Open document browser' if english else 'Dokumentbrowser öffnen' }}</a>
     {% endif %}
   </section>
   <h2 class="h5">{{ 'Shared Windows applications' if english else 'Freigegebene Windows-Anwendungen' }}</h2>

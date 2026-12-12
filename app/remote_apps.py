@@ -1,11 +1,11 @@
 """Read-only local capabilities and a signed-in user's RemoteApp grants."""
 from __future__ import annotations
 
-from flask import Blueprint, current_app, g, render_template
+from flask import Blueprint, current_app, g, jsonify, render_template, url_for
 
 from .access_control import has_feature
 from .auth import login_required
-from .local_system_status import local_capabilities
+from .local_system_status import local_capability_catalog
 from .companion_agent import status
 from .remote_app_catalog import RemoteAppCatalog
 
@@ -37,6 +37,20 @@ def _private_catalog(response):
     return response
 
 
+def _local_catalog(root: str) -> dict:
+    return local_capability_catalog(
+        root, documents_allowed=has_feature(g.user, "documents"),
+        document_browser_url=url_for("documents.index"),
+    )
+
+
+@bp.get("/capabilities")
+@login_required
+def capabilities():
+    # Local source only; never resolve an agent, URL or path from the request.
+    return jsonify(source="local", version=1, capabilities=_local_catalog(current_app.config["DOCUMENT_ROOT"]))
+
+
 @bp.get("")
 @login_required
 def index():
@@ -53,5 +67,5 @@ def index():
             "description": description if isinstance(description, str) else "",
             "favorite": row.get("favorite") is True,
         })
-    local = local_capabilities(root, documents_allowed=has_feature(g.user, "documents"))
+    local = _local_catalog(root)
     return render_template("remote/apps.html", apps=apps, availability=_availability(root), local=local)
