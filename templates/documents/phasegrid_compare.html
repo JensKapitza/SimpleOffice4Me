@@ -6,6 +6,18 @@
 <h1 class="h3">{{ 'PhaseGrid comparison' if g.language == 'en' else 'PhaseGrid-Vergleich' }}</h1>
 <p class="text-break">{{ filename }}</p>
 <p>{{ 'Independent lossless format. Existing PhasePack downloads stay unchanged.' if g.language == 'en' else 'Eigenes verlustfreies Format. Bestehende PhasePack-Downloads bleiben unverändert.' }}</p>
+<form method="post" action="{{ url_for('documents.phasegrid_compare', document_id=document_id) }}" class="mb-3">
+<input type="hidden" name="_csrf_token" id="pg-analysis-csrf" value="{{ csrf_token() }}">
+<label for="pg-analysis-mode" class="form-label">{{ 'Analysis level' if g.language == 'en' else 'Analysestufe' }}</label>
+<select id="pg-analysis-mode" name="analysis_mode" class="form-select w-auto mb-2">
+<option value="quick"{% if mode == 'quick' %} selected{% endif %}>{{ 'Quick: ZIP and Zstd 3' if g.language == 'en' else 'Schnell: ZIP und Zstd 3' }}</option>
+<option value="standard"{% if mode == 'standard' %} selected{% endif %}>{{ 'Standard: phases, data profile and Zstd 9' if g.language == 'en' else 'Standard: Phasen, Datenprofil und Zstd 9' }}</option>
+<option value="deep"{% if mode == 'deep' %} selected{% endif %}>{{ 'Deep: additional formats and stronger presets' if g.language == 'en' else 'Tief: weitere Formate und stärkere Profile' }}</option>
+</select>
+<button type="submit" class="btn btn-primary">{{ 'Run analysis' if g.language == 'en' else 'Analyse starten' }}</button>
+<p class="text-body-secondary mt-2 mb-0">{{ 'Measures this document. Deep analysis takes longer. The original is unchanged.' if g.language == 'en' else 'Misst dieses Dokument. Die Tiefenanalyse dauert länger. Das Original bleibt unverändert.' }}</p>
+</form>
+{% if packer_setup %}{% include "documents/_phasegrid_packer_setup.html" %}{% endif %}
 <dl class="row">
 <dt class="col-sm-4">{{ 'Original size' if g.language == 'en' else 'Originalgröße' }}</dt><dd class="col-sm-8">{{ original_size }} Byte</dd>
 <dt class="col-sm-4">{{ 'Selected phase' if g.language == 'en' else 'Gewählte Phase' }}</dt><dd class="col-sm-8" id="pg-phase">
@@ -21,16 +33,39 @@
 <dt class="col-sm-4">{{ title }}</dt><dd class="col-sm-8">{% if row %}{{ row[0] }} · {{ row[1] }} Byte · {{ '%.2f'|format(row[2]) }} ms{% else %}{{ 'Not measured' if g.language == 'en' else 'Nicht gemessen' }}{% endif %}</dd>
 {% endfor %}
 </dl>
+{% if mode == 'quick' %}
 <p class="text-body-secondary">{{ 'This quick comparison ranks the presets measured here by output size. Tuned 7-Zip and higher Zstd levels are not included. ZIP results include the ZIP container; Zstd is a standalone stream.' if g.language == 'en' else 'Dieser Schnellvergleich sortiert die hier gemessenen Profile nach Ausgabegröße. Optimierte 7-Zip-Profile und höhere Zstd-Stufen sind nicht enthalten. ZIP umfasst den ZIP-Container; Zstd ist ein einzelner Datenstrom.' }}</p>
+{% else %}
+<p class="text-body-secondary">{{ 'Ranked by output size. TAR and ZIP Store are uncompressed references. Zstd is a standalone stream, not a ZIP archive. Unavailable or failed profiles do not count toward the ranking.' if g.language == 'en' else 'Gewertet wird nach Ausgabegröße. TAR und ZIP Store sind unkomprimierte Referenzen. Zstd ist ein Einzelstrom, kein ZIP-Archiv. Nicht verfügbare oder fehlgeschlagene Profile zählen nicht zur Rangliste.' }}</p>
+{% if mode == 'deep' %}<p>{{ '7-Zip LZMA2 settings: fast -mx=1 -md=1m; small -mx=9 -md=4m -mfb=273. Both use one thread.' if g.language == 'en' else '7-Zip LZMA2: schnell -mx=1 -md=1m; klein -mx=9 -md=4m -mfb=273. Beide laufen mit einem Thread.' }}</p>{% endif %}
+{% endif %}
 {% if rivals %}
 <details class="mb-3">
 <summary>{{ 'Measured presets' if g.language == 'en' else 'Gemessene Profile' }}</summary>
 <ul class="mt-2 mb-0">
 {% for label, size, duration in rivals %}
-<li>{{ label }} · {{ size }} Byte · {{ '%.2f'|format(duration) }} ms</li>
+<li>{{ label }} · {% if size is not none %}{{ size }} Byte · {{ '%.2f'|format(duration) }} ms{% if details %} · {{ 'Savings' if g.language == 'en' else 'Ersparnis' }}: {{ original_size - size }} Byte{% endif %}{% else %}{{ 'Not measured' if g.language == 'en' else 'Nicht gemessen' }}{% endif %}</li>
 {% endfor %}
 </ul>
 </details>
+{% endif %}
+{% if details %}
+<section aria-labelledby="pg-data-profile" class="mb-3">
+<h2 class="h5" id="pg-data-profile">{{ 'Data profile and phase analysis' if g.language == 'en' else 'Datenprofil und Phasenanalyse' }}</h2>
+<p>{{ 'Distinct bytes' if g.language == 'en' else 'Verschiedene Bytewerte' }}: {{ details.symbols }} / 256 · {{ 'Byte entropy' if g.language == 'en' else 'Byte-Entropie' }}: {{ '%.2f'|format(details.entropy) }} Bit/Byte · {{ 'PhaseGrid saved' if g.language == 'en' else 'PhaseGrid spart' }}: {{ original_size - archive_size }} Byte.</p>
+<p>{{ ('Decoded output matches the source byte for byte.' if g.language == 'en' else 'Entpacktes Ergebnis stimmt Byte für Byte mit dem Original überein.') if details.verified else ('Decoded output does not match the source.' if g.language == 'en' else 'Entpacktes Ergebnis weicht vom Original ab.') }}</p>
+<div class="table-responsive">
+<table class="table table-sm">
+<caption>{{ 'Measured PhaseGrid candidates including the archive header. The round describes the encoding pass, not the number of wave phases.' if g.language == 'en' else 'Gemessene PhaseGrid-Kandidaten einschließlich Archivkopf. Die Runde bezeichnet den Packdurchlauf, nicht die Zahl der Wellenphasen.' }}</caption>
+<thead><tr><th scope="col">Phase</th><th scope="col">{{ 'Pass' if g.language == 'en' else 'Runde' }}</th><th scope="col">Original</th><th scope="col">{{ 'Final size' if g.language == 'en' else 'Abschlussgröße' }}</th><th scope="col">{{ 'Savings' if g.language == 'en' else 'Ersparnis' }}</th></tr></thead>
+<tbody>
+{% for kind, periods, pass_number, size in details.candidates %}
+<tr><td>{{ {'raw':'Rohbytes' if g.language != 'en' else 'Raw bytes', 'wave':'Wellenphase' if g.language != 'en' else 'Wave phase', 'repeat':'Wiederholbyte' if g.language != 'en' else 'Repeat byte', 'radix':'Stellenwertraster' if g.language != 'en' else 'Radix grid', 'logger':'Datenlogger' if g.language != 'en' else 'Data logger'}[kind] }}{% if periods %} · {{ periods|join(' + ') }}{% endif %}</td><td>{{ pass_number }}</td><td>{{ original_size }} Byte</td><td>{{ size }} Byte</td><td>{{ original_size - size }} Byte</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</section>
 {% endif %}
 {% if archive_size >= original_size %}<p>{{ 'The original is no larger. Keep the original unless you specifically need a PhaseGrid archive.' if g.language == 'en' else 'Das Original ist nicht größer. Ohne besonderen Grund ist das Original die bessere Wahl.' }}</p>{% endif %}
 <p class="d-flex flex-wrap gap-2">

@@ -1,0 +1,30 @@
+<aside id="pg-packer-setup" class="alert alert-secondary" aria-labelledby="pg-packer-title">
+<h2 class="h6" id="pg-packer-title">{{ 'Optional tools not found' if g.language == 'en' else 'Optionale Packer fehlen' }}</h2>
+<p>{{ 'Not found on the SimpleOffice host:' if g.language == 'en' else 'Auf dem SimpleOffice-Host nicht gefunden:' }} {% for tool in packer_setup.missing %}{{ tool[0] }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>
+{% if packer_setup.target == 'admin' %}
+<p>{{ 'Ask an administrator to install them on the SimpleOffice host.' if g.language == 'en' else 'Bitte einen Administrator um die Installation auf dem SimpleOffice-Host.' }}</p>
+{% elif packer_setup.target == 'android' %}
+<p>{{ 'This Android APK cannot install system command-line tools. Use the available presets or run the comparison on a desktop or server that has the tools.' if g.language == 'en' else 'Diese Android-APK kann keine Systemwerkzeuge nachinstallieren. Nutze die verfügbaren Profile oder führe den Vergleich auf einem PC oder Server mit den Werkzeugen aus.' }}</p>
+{% else %}
+<details>
+<summary>{{ 'Show installation options' if g.language == 'en' else 'Installationsmöglichkeiten anzeigen' }}</summary>
+<p>{{ 'Do this on the machine running SimpleOffice, not on the device opening this page. SimpleOffice will not run these commands.' if g.language == 'en' else 'Auf dem Rechner ausführen, auf dem SimpleOffice läuft, nicht auf dem Gerät mit dieser Webseite. SimpleOffice führt die Befehle nicht aus.' }}</p>
+{% if packer_setup.target == 'debian' %}
+<pre><code>sudo apt update
+sudo apt install {{ packer_setup.packages }}</code></pre>
+{% elif packer_setup.target == 'container' %}
+<p>{{ 'Add the missing packages to a derived image, rebuild it and recreate the container with its existing data volumes.' if g.language == 'en' else 'Fehlende Pakete in ein abgeleitetes Image aufnehmen, neu bauen und den Container mit seinen bestehenden Datenvolumes neu erstellen.' }}</p>
+<pre><code>RUN apt-get update &amp;&amp; apt-get install -y --no-install-recommends {{ packer_setup.packages }} &amp;&amp; rm -rf /var/lib/apt/lists/*</code></pre>
+<p>{{ 'Use a build stage with package-install permissions, then restore the original unprivileged user.' if g.language == 'en' else 'Dafür eine Build-Stufe mit Installationsrechten nutzen, danach wieder zum ursprünglichen Benutzer ohne erhöhte Rechte wechseln.' }}</p>
+{% elif packer_setup.target == 'macos' %}
+<p>{{ 'If Homebrew is installed:' if g.language == 'en' else 'Falls Homebrew installiert ist:' }}</p>
+<pre><code>brew install {{ packer_setup.packages }}</code></pre>
+{% endif %}
+<ul>
+{% for tool in packer_setup.missing %}<li><a href="{{ tool[3] }}" rel="noreferrer">{{ tool[0] }}: {{ 'official downloads' if g.language == 'en' else 'offizielle Downloads' }}</a></li>{% endfor %}
+</ul>
+<p>{{ 'Restart SimpleOffice if needed so its process can find the executables in PATH.' if g.language == 'en' else 'SimpleOffice bei Bedarf neu starten, damit der Prozess die Werkzeuge im PATH findet.' }}</p>
+</details>
+{% endif %}
+<a class="alert-link" href="{{ url_for('documents.phasegrid_compare', document_id=document_id) }}">{{ 'Check availability again' if g.language == 'en' else 'Verfügbarkeit erneut prüfen' }}</a>
+</aside>
