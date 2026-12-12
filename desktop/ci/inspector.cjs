@@ -44,9 +44,24 @@ class Inspector {
   static async connect(url, timeout = 10000) {
     const socket = new WebSocket(url);
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { socket.close(); reject(new Error('Inspector connection timeout')); }, timeout);
-      socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, {once: true});
-      socket.addEventListener('error', () => { clearTimeout(timer); reject(new Error('Inspector connection failed')); }, {once: true});
+      const finish = error => {
+        clearTimeout(timer);
+        socket.removeEventListener('open', onOpen);
+        socket.removeEventListener('error', onError);
+        socket.removeEventListener('close', onClose);
+        if (error) reject(error);
+        else resolve();
+      };
+      const onOpen = () => finish();
+      const onError = () => finish(new Error('Inspector connection failed'));
+      const onClose = () => finish(new Error('Inspector disconnected before connection'));
+      const timer = setTimeout(() => {
+        finish(new Error('Inspector connection timeout'));
+        socket.close();
+      }, timeout);
+      socket.addEventListener('open', onOpen);
+      socket.addEventListener('error', onError);
+      socket.addEventListener('close', onClose);
     });
     return new Inspector(socket);
   }

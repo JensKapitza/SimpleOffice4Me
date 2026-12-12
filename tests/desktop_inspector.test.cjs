@@ -60,3 +60,48 @@ test('connected event delivery and normal request and event timeouts are preserv
   assert.equal(inspector.listeners.size, 0);
   inspector.close();
 });
+
+function handshakeSocket(t) {
+  const socket = new FakeSocket();
+  t.mock.method(globalThis, 'WebSocket', function () { return socket; });
+  return socket;
+}
+
+function assertHandshakeClean(socket, connected = false) {
+  const {getEventListeners} = require('node:events');
+  assert.equal(getEventListeners(socket, 'open').length, 0);
+  assert.equal(getEventListeners(socket, 'error').length, 0);
+  assert.equal(getEventListeners(socket, 'close').length, connected ? 1 : 0);
+}
+
+test('connect rejects a socket closed before opening without waiting for the timeout', async t => {
+  const socket = handshakeSocket(t);
+  const rejected = assert.rejects(Inspector.connect('ws://127.0.0.1:1', 20), /Inspector disconnected before connection/);
+  socket.close();
+  await rejected;
+  assertHandshakeClean(socket);
+});
+
+test('connect removes handshake listeners on error and timeout', async t => {
+  const socket = handshakeSocket(t);
+  const failed = assert.rejects(Inspector.connect('ws://127.0.0.1:1', 50), /Inspector connection failed/);
+  socket.dispatchEvent(new Event('error'));
+  await failed;
+  assertHandshakeClean(socket);
+  let closed = 0;
+  socket.close = () => { closed++; socket.dispatchEvent(new Event('close')); };
+  await assert.rejects(Inspector.connect('ws://127.0.0.1:1', 5), /Inspector connection timeout/);
+  assert.equal(closed, 1);
+  assertHandshakeClean(socket);
+});
+
+test('connect removes handshake listeners on success but still observes disconnect', async t => {
+  const socket = handshakeSocket(t);
+  const connecting = Inspector.connect('ws://127.0.0.1:1', 50);
+  socket.dispatchEvent(new Event('open'));
+  const inspector = await connecting;
+  assertHandshakeClean(socket, true);
+  const request = assert.rejects(inspector.send('Runtime.enable'), /Inspector disconnected/);
+  socket.close();
+  await request;
+});
