@@ -17,10 +17,21 @@
 <dt class="col-sm-4">{{ 'Winning pass' if g.language == 'en' else 'Gewinnerrunde' }}</dt><dd class="col-sm-8" id="pg-round">{{ profile.round }}</dd>
 <dt class="col-sm-4">{{ 'Final PhaseGrid archive' if g.language == 'en' else 'PhaseGrid-Abschluss' }}</dt><dd class="col-sm-8" id="pg-final">{{ archive_size }} Byte · {{ '%.2f'|format(ms) }} ms</dd>
 <dt class="col-sm-4">{{ 'Existing PhasePack' if g.language == 'en' else 'Bisheriges PhasePack' }}</dt><dd class="col-sm-8">{{ classic[1] }} Byte · {{ '%.2f'|format(classic[2]) }} ms</dd>
-{% for title, row in [('Best competitor' if g.language == 'en' else 'Bester Konkurrent',best),('Worst competitor' if g.language == 'en' else 'Schlechtester Konkurrent',worst)] %}
+{% for title, row in [('Best measured competitor' if g.language == 'en' else 'Bester gemessener Konkurrent',best),('Worst measured competitor' if g.language == 'en' else 'Schlechtester gemessener Konkurrent',worst)] %}
 <dt class="col-sm-4">{{ title }}</dt><dd class="col-sm-8">{% if row %}{{ row[0] }} · {{ row[1] }} Byte · {{ '%.2f'|format(row[2]) }} ms{% else %}{{ 'Not measured' if g.language == 'en' else 'Nicht gemessen' }}{% endif %}</dd>
 {% endfor %}
 </dl>
+<p class="text-body-secondary">{{ 'This quick comparison ranks the presets measured here by output size. Tuned 7-Zip and higher Zstd levels are not included. ZIP results include the ZIP container; Zstd is a standalone stream.' if g.language == 'en' else 'Dieser Schnellvergleich sortiert die hier gemessenen Profile nach Ausgabegröße. Optimierte 7-Zip-Profile und höhere Zstd-Stufen sind nicht enthalten. ZIP umfasst den ZIP-Container; Zstd ist ein einzelner Datenstrom.' }}</p>
+{% if rivals %}
+<details class="mb-3">
+<summary>{{ 'Measured presets' if g.language == 'en' else 'Gemessene Profile' }}</summary>
+<ul class="mt-2 mb-0">
+{% for label, size, duration in rivals %}
+<li>{{ label }} · {{ size }} Byte · {{ '%.2f'|format(duration) }} ms</li>
+{% endfor %}
+</ul>
+</details>
+{% endif %}
 {% if archive_size >= original_size %}<p>{{ 'The original is no larger. Keep the original unless you specifically need a PhaseGrid archive.' if g.language == 'en' else 'Das Original ist nicht größer. Ohne besonderen Grund ist das Original die bessere Wahl.' }}</p>{% endif %}
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.transfer_download', document_id=document_id) }}">{{ 'Download original' if g.language == 'en' else 'Original herunterladen' }}</a>
