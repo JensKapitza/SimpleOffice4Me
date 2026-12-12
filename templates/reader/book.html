@@ -53,6 +53,26 @@
           {% with speech_url=url_for('reader.read_aloud', document_id=document.document_id), speech_ocr_url=url_for('reader.read_aloud_ocr', document_id=document.document_id), speech_ocr_text_url=url_for('reader.pdf_ocr_text', document_id=document.document_id), speech_kind='pdf' %}
             {% include 'reader/_read_aloud.html' %}
           {% endwith %}
+          <form class="mb-3" data-reader-find
+                data-search-url="{{ url_for('reader.find_pdf_text', document_id=document.document_id) }}"
+                data-page-label="{{ 'Page' if g.language == 'en' else 'Seite' }}"
+                data-hits-label="{{ 'Pages with a match:' if g.language == 'en' else 'Seiten mit Treffer:' }}"
+                data-range-label="{{ 'Pages searched:' if g.language == 'en' else 'Durchsuchte Seiten:' }}"
+                data-searching="{{ 'Searching PDF…' if g.language == 'en' else 'PDF wird durchsucht…' }}"
+                data-no-hits="{{ 'No match in this range.' if g.language == 'en' else 'Kein Treffer in diesem Bereich.' }}"
+                data-no-text="{{ 'No searchable text in this range. Scanned pages need an OCR text layer.' if g.language == 'en' else 'Kein durchsuchbarer Text in diesem Bereich. Gescannte Seiten brauchen eine OCR-Textebene.' }}"
+                data-unavailable="{{ 'PDF text search is unavailable on this host.' if g.language == 'en' else 'Die PDF-Textsuche ist auf diesem Host nicht verfügbar.' }}"
+                data-failed="{{ 'PDF search could not finish. Try again or reopen the document.' if g.language == 'en' else 'PDF-Suche konnte nicht abgeschlossen werden. Bitte erneut versuchen oder das Dokument neu öffnen.' }}">
+            <label class="form-label" for="reader-find-query">{{ 'Find in PDF' if g.language == 'en' else 'Im PDF suchen' }}</label>
+            <div class="d-flex flex-wrap gap-2">
+              <input id="reader-find-query" data-reader-find-query class="form-control flex-grow-1 w-auto"
+                     type="search" minlength="2" maxlength="120" required autocomplete="off">
+              <button class="btn btn-outline-primary" data-reader-find-start type="submit">{{ 'Find' if g.language == 'en' else 'Suchen' }}</button>
+              <button class="btn btn-outline-secondary" data-reader-find-next type="button" hidden>{{ 'Search more pages' if g.language == 'en' else 'Weitere Seiten durchsuchen' }}</button>
+            </div>
+            <p class="small text-secondary mt-2 mb-1" role="status" data-reader-find-status></p>
+            <ul class="list-group" data-reader-find-results></ul>
+          </form>
           {% if pdf_isbn_available %}
           <form method="post" class="mb-2" action="{{ url_for('reader.pdf_isbn', document_id=document.document_id) }}">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">

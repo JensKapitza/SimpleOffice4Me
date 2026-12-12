@@ -77,6 +77,51 @@ class ReaderReadAloudTests(unittest.TestCase):
             session["_csrf_token"] = self.csrf
             session["simpleoffice_language"] = "de"
 
+    def test_find_pdf_returns_the_actual_page_and_literal_excerpt(self):
+        doc = self.document("Search.pdf", self.pdf())
+        endpoint = f"/documents/reader/{doc['document_id']}/pdf/find"
+        version = reader_version(doc)
+        markup = self.client.get(f"/documents/reader/{doc['document_id']}")
+        self.assertIn(b"data-reader-find", markup.data)
+        self.assertIn(endpoint.encode(), markup.data)
+        body = {"query": "SECOND   unique", "start_page": 1, "document_version": version}
+        headers = {"X-CSRF-Token": self.csrf}
+        self.assertEqual(403, self.client.post(endpoint, json=body).status_code)
+        response = self.client.post(endpoint, json=body, headers=headers)
+        self.assertEqual(200, response.status_code, response.data)
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        result = response.get_json()
+        self.assertEqual((1, 2, None), (result["first_page"], result["last_page"], result["next_page"]))
+        self.assertTrue(result["has_text"])
+        self.assertEqual([(2, "Second unique")], [(hit["page"], hit["match"]) for hit in result["hits"]])
+        self.assertEqual([], self.client.post(endpoint, json={**body, "query": "Second.*"},
+                                              headers=headers).get_json()["hits"])
+        self.assertEqual(409, self.client.post(endpoint, json={**body, "document_version": "old"},
+                                               headers=headers).status_code)
+        self.login("limited")
+        self.assertEqual(403, self.client.post(endpoint, json=body, headers=headers).status_code)
+
+    def test_find_pdf_keeps_blank_pages_and_continues_larger_documents(self):
+        output = io.BytesIO()
+        writer = canvas.Canvas(output)
+        for page in range(1, 34):
+            if page == 33:
+                writer.drawString(40, 700, "Faraway literal phrase")
+            writer.showPage()
+        writer.save()
+        doc = self.document("Pages.pdf", output.getvalue())
+        endpoint = f"/documents/reader/{doc['document_id']}/pdf/find"
+        headers = {"X-CSRF-Token": self.csrf}
+        body = {"query": "Faraway literal", "start_page": 1, "document_version": reader_version(doc)}
+        first = self.client.post(endpoint, json=body, headers=headers)
+        self.assertEqual(200, first.status_code, first.data)
+        self.assertFalse(first.get_json()["has_text"])
+        self.assertEqual(33, first.get_json()["next_page"])
+        second = self.client.post(endpoint, json={**body, "start_page": 33}, headers=headers)
+        self.assertEqual(200, second.status_code, second.data)
+        self.assertEqual([(33, "Faraway literal")], [(hit["page"], hit["match"]) for hit in second.get_json()["hits"]])
+        self.assertIsNone(second.get_json()["next_page"])
+
     def render_wave(self, text, voice, directory, *, model, document_root=None):
         self.spoken.append(text)
         directory = Path(directory)

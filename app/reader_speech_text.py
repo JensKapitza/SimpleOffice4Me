@@ -26,6 +26,8 @@ MAX_READ_ALOUD_TEXT_BYTES = 256 * 1024
 MAX_READ_ALOUD_TEXT_SECTION_CHARS = 1200
 MAX_PDF_STDOUT_BYTES = 256 * 1024
 MAX_PDF_INSPECT_PAGES = 10_000
+MAX_PDF_FIND_WINDOW = 32
+MAX_PDF_FIND_BYTES = 1024 * 1024
 _PDF_TIMEOUT_SECONDS = 6
 _PDF_STAGE_SECONDS = 10
 _PDF_PARSER_ENV_KEYS = (
@@ -55,6 +57,30 @@ from pypdf import PdfReader
 limit = int(sys.argv[1])
 page_number = int(sys.argv[2])
 reader = PdfReader(sys.stdin.buffer, strict=True)
+if len(sys.argv) == 4:
+    final_page = int(sys.argv[3])
+    count = len(reader.pages) if not reader.is_encrypted else 0
+    if not 1 <= page_number <= min(count, 10_000) or not page_number <= final_page < page_number + 32:
+        sys.stdout.buffer.write(b"0\n")
+        raise SystemExit(0)
+    upper = min(count, final_page, 10_000)
+    output = sys.stdout.buffer
+    output.write(str(min(count, 10_000)).encode("ascii") + b"\n")
+    written = 6
+    def put_window(encoded):
+        global written
+        if written + len(encoded) > limit:
+            output.write(b"x" * (limit + 1))
+            output.flush()
+            raise SystemExit(2)
+        output.write(encoded)
+        written += len(encoded)
+    def collect_window(text, *_args):
+        put_window(text.replace("\f", " ").encode("utf-8", errors="replace"))
+    for index in range(page_number - 1, upper):
+        reader.pages[index].extract_text(visitor_text=collect_window)
+        put_window(b"\x0c")
+    raise SystemExit(0)
 if not reader.is_encrypted and page_number == 0:
     sys.stdout.buffer.write(str(len(reader.pages)).encode("ascii"))
     raise SystemExit(0)
@@ -254,16 +280,19 @@ def bounded_tool_output(
     return bytes(output)
 
 
-def _python_pdf_tool(source: Path, page: int, output_limit: int) -> bytes:
+def _python_pdf_tool(source: Path, page: int, output_limit: int, last_page: int | None = None) -> bytes:
     """Parse a verified staged PDF in a separate process with bounded work."""
     with source.open("rb") as stream:
         if os.fstat(stream.fileno()).st_size > MAX_READ_ALOUD_PDF_BYTES:
             raise ReadAloudError("document_too_large", 413)
         if stream.read(5) != b"%PDF-":
             raise ReadAloudError("pdf_text_unavailable", 422)
+    command = [sys.executable, "-c", _PYTHON_PDF_PAGE_SCRIPT,
+               str(MAX_PDF_STDOUT_BYTES if last_page is None else output_limit), str(page)]
+    if last_page is not None:
+        command.append(str(last_page))
     return bounded_tool_output(
-        [sys.executable, "-c", _PYTHON_PDF_PAGE_SCRIPT, str(MAX_PDF_STDOUT_BYTES), str(page)],
-        input_path=source, max_output=output_limit, timeout=_PDF_TIMEOUT_SECONDS,
+        command, input_path=source, max_output=output_limit, timeout=_PDF_TIMEOUT_SECONDS,
         unavailable_code="pdf_extractor_unavailable", failure_code="pdf_text_unavailable",
         timeout_code="read_aloud_timeout",
         env={**{key: os.environ[key] for key in _PDF_PARSER_ENV_KEYS if key in os.environ},
@@ -315,6 +344,26 @@ def pdf_page_text(source: Path, page: int, *, embedded_android: bool = False) ->
         timeout_code="read_aloud_timeout",
     ).decode("utf-8", errors="replace")
     return _normalize_pdf_page_text(text)
+
+
+def pdf_find_window(source: Path, start_page: int, *, embedded_android: bool = False) -> tuple[int, list[str]]:
+    """Extract one bounded range, preserving blank pages and their numbers."""
+    if type(start_page) is not int or not 1 <= start_page <= MAX_PDF_INSPECT_PAGES:
+        raise ReadAloudError("invalid_page", 404)
+    if embedded_android or not sys.executable:
+        raise ReadAloudError("pdf_extractor_unavailable", 503)
+    last_page = min(MAX_PDF_INSPECT_PAGES, start_page + MAX_PDF_FIND_WINDOW - 1)
+    response = _python_pdf_tool(source, start_page, MAX_PDF_FIND_BYTES, last_page)
+    count, sep, body = response.partition(b"\n")
+    if not sep or not count.isdigit() or len(count) > 5:
+        raise ReadAloudError("pdf_text_unavailable", 422)
+    total = int(count)
+    if not start_page <= total <= MAX_PDF_INSPECT_PAGES:
+        raise ReadAloudError("invalid_page", 404)
+    pages = body.split(b"\x0c")
+    if len(pages) != min(total, last_page) - start_page + 2 or pages[-1] != b"":
+        raise ReadAloudError("pdf_text_unavailable", 422)
+    return total, [page.decode("utf-8", errors="replace") for page in pages[:-1]]
 
 
 def _normalize_pdf_page_text(text: str) -> str:
