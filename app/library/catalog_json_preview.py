@@ -11,7 +11,7 @@ from uuid import UUID
 
 from ..object_store import ObjectStore
 from .catalog import _is_book
-from .catalog_export import CATALOG_VERSION, _IDENTITIES, _METADATA
+from .catalog_export import CATALOG_VERSION, _IDENTITIES, _METADATA, _METADATA_V1_V2
 from .migration_csv import (OWNED_JSON_KEYSPACE, CsvMigrationError, LIMITS, MAX_CSV_BYTES, MAX_DATA_ROWS,
                             preview_identity)
 from .migration_service import commit_import, preview_import
@@ -52,11 +52,12 @@ def _canonical_uuid(value):
 
 def _row(book, version):
     required = {"source_id", "title", "metadata", "identities"}
-    optional = {"location", "description"} if version == 2 else {"location"}
+    optional = {"location", "description"} if version >= 2 else {"location"}
     if not isinstance(book, dict) or not required <= book.keys() <= required | optional:
         raise CsvMigrationError("invalid_catalog_record")
     metadata, identities = book["metadata"], book["identities"]
-    if not isinstance(metadata, dict) or metadata.keys() - set(_METADATA):
+    allowed_metadata = _METADATA_V1_V2 if version in (1, 2) else _METADATA
+    if not isinstance(metadata, dict) or metadata.keys() - set(allowed_metadata):
         raise CsvMigrationError("invalid_catalog_metadata")
     if (not isinstance(identities, dict) or identities.keys() - set(_IDENTITIES)
             or any(not _canonical_uuid(value) for value in identities.values())):
@@ -83,7 +84,7 @@ def _catalog_csv(content: bytes) -> bytes:
     except (ValueError, RecursionError):
         raise CsvMigrationError("invalid_catalog_json") from None
     if (not isinstance(catalog, dict) or catalog.keys() != {"format", "version", "books"}
-            or catalog["format"] != FORMAT or type(catalog["version"]) is not int or catalog["version"] not in (1, CATALOG_VERSION)
+            or catalog["format"] != FORMAT or type(catalog["version"]) is not int or catalog["version"] not in (1, 2, CATALOG_VERSION)
             or not isinstance(catalog["books"], list)):
         raise CsvMigrationError("unsupported_catalog_format")
     if len(catalog["books"]) > MAX_DATA_ROWS:
