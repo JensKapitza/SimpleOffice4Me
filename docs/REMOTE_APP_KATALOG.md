@@ -47,3 +47,21 @@ Hintergrund:
 [LibreOffice-Startparameter](https://help.libreoffice.org/latest/de/text/shared/guide/start_parameters.html),
 [GIMP-Instanzoptionen](https://www.gimp.org/man/gimp.html) und
 [Gio-Anwendungsinstanzen](https://docs.gtk.org/gio/class.Application.html).
+
+## Eigene Instanz (Teilumfang #1593)
+
+Die Remote-Anwendungsseite zeigt unabhängig vom Companion-Agent und dessen
+Betriebssystem die lokale Zeit der laufenden Instanz mit UTC-Offset und
+Zeitzonenbezeichnung. Bei Dokumentberechtigung sind die Kapazitätswerte
+des konfigurierten Dokument-Dateisystems und der bestehende Dokumentbrowser
+verfügbar; ein Entzug der Berechtigung sperrt die Werte und den Einstieg.
+Die bestehende Dokumentroute prüft ihre Berechtigungen weiterhin selbst.
+
+Es wird kein Host-Dateisystem durchsucht und kein SMART-Kommando ausgeführt.
+Im Container gelten die Messwerte für die Sicht der laufenden Instanz auf
+das konfigurierte Dateisystem, nicht für den gesamten physischen Host.
+Fehlende Speichermesswerte werden als nicht verfügbar angezeigt; SMART
+bleibt unbekannt. Die Zeit ist eine Momentaufnahme beim Seitenaufruf.
+Der bisherige Windows-Katalog bleibt separat und unverändert freigegeben.
+Externe Agenten, Befehlsausführung, GUI-Sitzungen und autorisierte SMART-
+Telemetrie sind nicht Bestandteil dieses Teilumfangs.
