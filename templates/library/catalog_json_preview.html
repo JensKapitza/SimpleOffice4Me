@@ -20,7 +20,7 @@
     {% set upload_errors = {
       'invalid_file_size': ('Select one JSON file no larger than 8 MiB.' if english else 'Wähle genau eine JSON-Datei mit höchstens 8 MiB.'),
       'invalid_source': ('Enter a source name with 1–64 letters, numbers, dots, hyphens or underscores; start with a letter or number.' if english else 'Gib der Quelle einen Namen mit 1–64 Zeichen aus A–Z, Zahlen, Punkten, Binde- oder Unterstrichen. Beginne mit einem Buchstaben oder einer Zahl.'),
-      'unsupported_catalog_format': ('Use the file downloaded via Own books (JSON), version 1 or 2.' if english else 'Verwende eine Datei aus „Eigene Bücher (JSON)“, Version 1 oder 2.'),
+      'unsupported_catalog_format': ('Use the file downloaded via Own books (JSON), version 1, 2 or 3.' if english else 'Verwende eine Datei aus „Eigene Bücher (JSON)“, Version 1, 2 oder 3.'),
       'invalid_catalog_json': ('The file is not valid UTF-8 JSON. Download the export again.' if english else 'Die Datei ist kein gültiges UTF-8-JSON. Lade den Export erneut herunter.'),
       'duplicate_json_key': ('The file contains repeated field names. Check the original export.' if english else 'Die Datei enthält doppelte Feldnamen. Prüfe den ursprünglichen Export.'),
       'too_many_rows': ('The file exceeds the preview limit of 10,000 rows.' if english else 'Die Datei überschreitet die Vorschaugrenze von 10.000 Einträgen.'),
@@ -57,6 +57,7 @@
           {% for item in result.samples %}
             <li>{{ labels[item.state] }}{% if item['values'].title %}: {{ item['values'].title }}{% endif %}
               {% if item['values'].isbn %} (ISBN {{ item['values'].isbn }}){% endif %}
+              {% if item['values'].page_count %}<br>{{ 'Page count:' if english else 'Seitenzahl:' }} {{ item['values'].page_count }}{% endif %}
               {% if item['values'].location %}<br>{{ 'Shelf label from file:' if english else 'Regalname aus der Datei:' }} {{ item['values'].location }}{% endif %}
               {% if item.problem %}<small>({{ item.problem }})</small>{% endif %}
             </li>

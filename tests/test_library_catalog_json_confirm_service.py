@@ -41,7 +41,7 @@ class JsonConfirmServiceTests(unittest.TestCase):
         self.objects.create({"name": "Beschreibung", "type": "book", "description": description,
                              "fields": {"internal_note": "not exported"}}, "source-owner")
         self.catalog = owned_book_catalog(self.root, "source-owner")
-        self.assertEqual(self.catalog["version"], 2)
+        self.assertEqual(self.catalog["version"], 3)
         book = next(row for row in self.catalog["books"] if row["title"] == "Beschreibung")
         self.assertEqual(book["description"], description)
         self.assertNotIn("internal_note", json.dumps(self.catalog))
@@ -50,6 +50,22 @@ class JsonConfirmServiceTests(unittest.TestCase):
                         if row["name"] == "Beschreibung")
         self.assertEqual(restored["description"], description)
         self.assertEqual(self.add(), {"already_imported": 3})
+
+    def test_page_count_roundtrip_preserves_text_and_conflict(self):
+        self.objects.create({"name": "Page count", "type": "book",
+                             "fields": {"page_count": "245", "pages": "22-40"}}, "source-owner")
+        self.catalog = owned_book_catalog(self.root, "source-owner")
+        book = next(row for row in self.catalog["books"] if row["title"] == "Page count")
+        self.assertEqual(book["metadata"], {"page_count": "245"})
+        self.assertEqual(self.add(), {"created": 3})
+        before = list(self.objects.iter_owned_inventory("target"))
+        restored = next(row for row in before if row["name"] == "Page count")
+        self.assertEqual(restored["fields"]["page_count"], "245")
+        self.assertEqual(self.add(), {"already_imported": 3})
+        book["metadata"]["page_count"] = "246"
+        with self.assertRaisesRegex(CsvMigrationError, "confirm_valid_only"):
+            self.add()
+        self.assertEqual(before, list(self.objects.iter_owned_inventory("target")))
 
     def test_version_one_replay_without_description_keeps_identity(self):
         self.catalog["version"] = 1
