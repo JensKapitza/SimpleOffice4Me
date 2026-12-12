@@ -96,8 +96,8 @@ höchstens 16 MiB Inhalt, pro Eintrag bis zu 1.024 Byte undurchsichtige
 Metadaten. Keine Dateipfade oder automatische Wiederherstellung von
 OS-Berechtigungen. Optionaler Unicode-Name bleibt unverändert; kollidierende
 Namen werden abgelehnt. Die Prüfsummen erkennen Beschädigungen, nicht die
-Urheberschaft. Die App und ihr HTML-Entpacker akzeptieren dieses
-Experimentformat noch nicht.
+Urheberschaft. Der Einzeldatei-Entpacker akzeptiert dieses Experimentformat nicht; der
+separate Mehrdatei-Helfer ist unten beschrieben.
 
 Messprobe: vier Dateien pro Zeile. Die Zahlen messen das innere Archiv mit
 Namen, Längen und Dateiprüfsummen; die optionale Metadatenhülle ergänzt bei
@@ -116,3 +116,12 @@ Profil war jeweils LZMA2: 26.467, 23.660 und 97.013 Byte. Kein
 allgemeines Kompressionsversprechen. Der Code-Test
 `python -m unittest -v tests.test_phasegrid_canvas` prüft den Regelwechsel,
 die Überlappungen, Unicode-Namen, Dateiinhalte und Metadaten.
+
+Der experimentelle Mehrdatei-Offline-Entpacker ist über den
+PhaseGrid-Dokumentvergleich als eigenständige HTML-Datei herunterladbar.
+Er validiert das gesamte CVB1-Archiv und alle Dateiprüfsummen vor dem ersten
+Speicherlink. Originale und optionale Metadaten können einzeln gespeichert
+werden. Ohne Netzwerk, Konto oder automatische Extraktion. Beim Verlassen der
+Seite werden Speicherlinks verworfen; nach der Rückkehr das Archiv erneut
+wählen. Das Erstellen von Mehrdateiarchiven bleibt in diesem Schritt beim
+Python-Prototyp.

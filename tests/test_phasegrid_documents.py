@@ -84,6 +84,61 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         self._verify_offline("logger-precision.csv", raw, logger.data, html, expect, sync_playwright)
         print("simpleoffice_phasegrid_precision_offline_sha256=pass", flush=True)
 
+    def test_bundle_decoder_is_authenticated_self_contained_download(self):
+        from app import app
+
+        path = "/documents/phasegrid/download/offline-bundle.html"
+        self.assertNotEqual(200, app.test_client().get(path).status_code)
+        with self.client.get(path) as reply:
+            self.assertEqual(200, reply.status_code)
+            self.assertIn("simpleoffice-phasegrid-bundle-offline.html", reply.headers["Content-Disposition"])
+            self.assertEqual("private, no-store", reply.headers["Cache-Control"])
+            self.assertIn(b"sha256-", reply.data)
+            self.assertIn(b"SimpleOfficePhaseGridCanvas", reply.data)
+            self.assertNotIn(b"<script src=", reply.data)
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEGRID_BROWSER") == "1", "requires Chromium")
+    def test_bundle_decoder_restores_files_and_metadata_offline(self):
+        from playwright.sync_api import expect, sync_playwright
+        from tests.test_phasegrid_canvas_offline import fixture, forced_archive
+
+        data = fixture()
+        archive = forced_archive(data, "chain")
+        broken = archive[:40] + bytes((archive[40] ^ 1,)) + archive[41:]
+        url = "/documents/phasegrid/download/offline-bundle.html"
+        with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
+            root = Path(work)
+            helper, good, bad = (root / n for n in ("helper.html", "valid.cvb", "invalid.cvb"))
+            helper.write_bytes(self.client.get(url).data)
+            good.write_bytes(archive)
+            bad.write_bytes(broken)
+            with pw.chromium.launch() as browser:
+                ctx = browser.new_context(offline=True, accept_downloads=True)
+                page = ctx.new_page()
+                network = []
+                page.on("request", lambda r: network.append(r.url) if r.url.startswith(("http://", "https://")) else None)
+                page.goto(helper.as_uri())
+                page.locator("#canvas-input").set_input_files(str(good))
+                expect(page.locator("#canvas-state")).to_contain_text("3 Dateien erfolgreich geprüft")
+                rows = page.locator("#canvas-results li")
+                expect(rows).to_have_count(3)
+                for i, (name, original, meta) in enumerate(data):
+                    with page.expect_download() as downloaded:
+                        rows.nth(i).locator(".canvas-file").click()
+                    self.assertEqual(name, downloaded.value.suggested_filename)
+                    self.assertEqual(original, downloaded.value.path().read_bytes())
+                    if meta:
+                        with page.expect_download() as downloaded:
+                            rows.nth(i).locator(".canvas-meta").click()
+                        self.assertEqual(meta, downloaded.value.path().read_bytes())
+                    else:
+                        expect(rows.nth(i).locator(".canvas-meta")).to_have_count(0)
+                page.locator("#canvas-input").set_input_files(str(bad))
+                expect(page.locator("#canvas-state")).to_contain_text("beschädigtes Archiv")
+                expect(rows).to_have_count(0)
+                self.assertEqual([], network)
+        print("simpleoffice_phasegrid_bundle_offline_sha256=pass", flush=True)
+
     def _verify_offline(self, name, source, archive, html, expect, sync_playwright):
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             p = Path(work)
