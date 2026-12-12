@@ -74,7 +74,7 @@ def phasegrid_compare(document_id):
         return _private(make_response(render_template(
             "documents/phasegrid_compare.html", document_id=document_id, filename=filename,
             original_size=len(content), archive_size=len(archive), ms=milliseconds, profile=profile,
-            classic=classic, best=rivals[0] if rivals else None, worst=rivals[-1] if rivals else None,
+            classic=classic, rivals=rivals, best=rivals[0] if rivals else None, worst=rivals[-1] if rivals else None,
         )))
 
 
