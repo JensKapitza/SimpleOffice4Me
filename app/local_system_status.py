@@ -1,0 +1,34 @@
+"""Read-only measurements from the running SimpleOffice instance."""
+from __future__ import annotations
+
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+
+def local_time() -> datetime:
+    return datetime.now().astimezone()
+
+
+def document_storage_usage(root: str | Path):
+    # Never enumerate mounts or accept a path supplied by the browser.
+    return shutil.disk_usage(root)
+
+
+def local_capabilities(root: str | Path, *, documents_allowed: bool) -> dict:
+    now = local_time()
+    result = {
+        "time": now.isoformat(timespec="seconds"),
+        "timezone": now.tzname(),
+        "storage_status": "denied",
+        "storage": None,
+    }
+    if not documents_allowed:
+        return result
+    try:
+        result["storage"] = document_storage_usage(root)
+    except OSError:
+        result["storage_status"] = "unavailable"
+    else:
+        result["storage_status"] = "available"
+    return result

@@ -5,13 +5,36 @@
 {% set english = g.language == 'en' %}
 <main id="main-content" class="container py-4">
   <h1 class="h3 mb-3">{{ 'Remote applications' if english else 'Remote-Anwendungen' }}</h1>
+  <section class="mb-4" aria-labelledby="local-services-title">
+    <h2 class="h5" id="local-services-title">{{ 'This SimpleOffice instance' if english else 'Diese SimpleOffice-Instanz' }}</h2>
+    <p class="text-secondary">{{ 'Measurements from the running instance, including its container view if containerized. No physical host measurements.' if english else 'Messwerte aus Sicht der laufenden Instanz, bei Containerbetrieb aus dessen Sicht. Keine Messung des physischen Hosts.' }}</p>
+    <dl class="row">
+      <dt class="col-sm-4">{{ 'Local date and time' if english else 'Lokales Datum und Uhrzeit' }}</dt>
+      <dd class="col-sm-8"><time data-local-clock datetime="{{ local.time }}">{{ local.time }}</time> {{ local.timezone }}</dd>
+      <dt class="col-sm-4">{{ 'Document filesystem' if english else 'Dokument-Dateisystem' }}</dt>
+      <dd class="col-sm-8" data-local-storage-status="{{ local.storage_status }}">
+        {% if local.storage_status == 'available' %}
+          {{ 'Total' if english else 'Gesamt' }}: {{ (local.storage.total / 1073741824)|round(1) }} GiB,
+          {{ 'Used' if english else 'Belegt' }}: {{ (local.storage.used / 1073741824)|round(1) }} GiB,
+          {{ 'Free' if english else 'Frei' }}: {{ (local.storage.free / 1073741824)|round(1) }} GiB
+        {% elif local.storage_status == 'denied' %}{{ 'No permission' if english else 'Keine Berechtigung' }}
+        {% else %}{{ 'Currently unavailable' if english else 'Derzeit nicht verfügbar' }}{% endif %}
+      </dd>
+      <dt class="col-sm-4">{{ 'Drive health (SMART)' if english else 'Laufwerkszustand (SMART)' }}</dt>
+      <dd class="col-sm-8" data-smart-status="unavailable">{{ 'Unavailable: no verified SMART telemetry' if english else 'Nicht verfügbar: keine verifizierte SMART-Telemetrie' }}</dd>
+    </dl>
+    {% if local.storage_status != 'denied' %}
+      <a class="btn btn-outline-primary" data-local-service="documents" href="{{ url_for('documents.index') }}">{{ 'Open document browser' if english else 'Dokumentbrowser öffnen' }}</a>
+    {% endif %}
+  </section>
+  <h2 class="h5">{{ 'Shared Windows applications' if english else 'Freigegebene Windows-Anwendungen' }}</h2>
   <p>{{ 'This catalog lists applications shared with your account. Starting applications from the browser is still pending.' if english else 'Hier findest du die Anwendungen, die für dein Konto freigegeben sind. Der Start aus dem Browser steht noch aus.' }}</p>
   <p class="alert {{ 'alert-success' if availability == 'active' else 'alert-secondary' }}" data-agent-status="{{ availability }}">
     {% if availability == 'active' %}{{ 'The companion agent is active on the Windows host.' if english else 'Der Begleitagent ist auf dem Windows-Host aktiv.' }}
     {% elif availability == 'stopping' %}{{ 'The companion agent is stopping.' if english else 'Der Begleitagent wird gerade beendet.' }}
     {% elif availability == 'offline' %}{{ 'The companion agent is stopped or is not responding.' if english else 'Der Begleitagent ist angehalten oder antwortet gerade nicht.' }}
     {% elif availability == 'missing' %}{{ 'The companion agent has not been set up yet.' if english else 'Der Begleitagent wurde noch nicht eingerichtet.' }}
-    {% elif availability == 'unsupported' %}{{ 'Remote applications require a Windows host.' if english else 'Remote-Anwendungen benötigen einen Windows-Host.' }}
+    {% elif availability == 'unsupported' %}{{ 'The Windows EXE catalog is not supported on this runtime; local services above remain available.' if english else 'Der Windows-EXE-Katalog wird auf dieser Laufzeit nicht unterstützt; die lokalen Dienste oben bleiben verfügbar.' }}
     {% else %}{{ 'The agent status is currently unavailable.' if english else 'Der Agentenstatus ist gerade nicht abrufbar.' }}{% endif %}
   </p>
   {% if apps %}

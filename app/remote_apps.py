@@ -1,9 +1,11 @@
-"""Read-only view of a signed-in user's RemoteApp grants."""
+"""Read-only local capabilities and a signed-in user's RemoteApp grants."""
 from __future__ import annotations
 
 from flask import Blueprint, current_app, g, render_template
 
+from .access_control import has_feature
 from .auth import login_required
+from .local_system_status import local_capabilities
 from .companion_agent import status
 from .remote_app_catalog import RemoteAppCatalog
 
@@ -51,4 +53,5 @@ def index():
             "description": description if isinstance(description, str) else "",
             "favorite": row.get("favorite") is True,
         })
-    return render_template("remote/apps.html", apps=apps, availability=_availability(root))
+    local = local_capabilities(root, documents_allowed=has_feature(g.user, "documents"))
+    return render_template("remote/apps.html", apps=apps, availability=_availability(root), local=local)
