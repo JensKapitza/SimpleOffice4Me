@@ -40,6 +40,7 @@
       unsent: 'nicht gesendet', tagsRequired: 'Gib mindestens ein Tag ein.', folderRequired: 'Gib einen Zielordner ein.',
       review: 'Lade die Liste neu und prüfe das Ergebnis, bevor du es erneut versuchst.'};
   let locked = false;
+  let activeArchive = null;
 
   function selected() {
     return [...new Set(boxes().filter(box => box.checked).map(box => box.value))];
@@ -136,12 +137,20 @@
     controls.forEach(control => { control.disabled = true; });
     refresh();
     status.textContent = phasegridText.running;
+    const controller = new AbortController();
+    const operation = {controller, restore() {
+      controls.forEach((control, index) => { control.disabled = original[index]; });
+      locked = false;
+      refresh();
+    }};
+    activeArchive = operation;
     try {
       const response = await fetch(bar.dataset.bulkPhasegridUrl, {
-        method: 'POST', redirect: 'error',
+        method: 'POST', redirect: 'error', signal: controller.signal,
         headers: {'Content-Type': 'application/json', 'X-CSRF-Token': bar.dataset.bulkPhasegridCsrf},
         body: JSON.stringify({ids}),
       });
+      if (activeArchive !== operation) return;
       if (!response.ok) {
         const message = {404:'unavailable', 409:'names', 413:'tooLarge', 503:'busy'}[response.status] || 'failed';
         status.textContent = phasegridText[message];
@@ -151,6 +160,7 @@
         throw new Error('Unexpected archive response');
       }
       const blob = await response.blob();
+      if (activeArchive !== operation) return;
       const url = URL.createObjectURL(blob);
       const download = document.createElement('a');
       download.href = url;
@@ -163,12 +173,23 @@
       }
       status.textContent = phasegridText.done;
     } catch (error) {
-      status.textContent = phasegridText.failed;
+      if (activeArchive === operation) status.textContent = phasegridText.failed;
     } finally {
-      controls.forEach((control, index) => { control.disabled = original[index]; });
-      locked = false;
-      refresh();
+      if (activeArchive === operation) {
+        activeArchive = null;
+        operation.restore();
+      }
     }
+  });
+
+  window.addEventListener('pagehide', () => {
+    const operation = activeArchive;
+    if (!operation) return;
+    // A cached page must not start a download or unlock a newer bulk action.
+    activeArchive = null;
+    operation.controller.abort();
+    operation.restore();
+    status.textContent = '';
   });
 
   reload?.addEventListener('click', () => window.location.reload());

@@ -131,3 +131,7 @@ insgesamt bis zu 4 MiB. Bei einer nicht mehr verfügbaren Datei, widersprüchlic
 Dateinamen oder überschrittener Größe wird kein Teilarchiv erstellt. Die
 Originale bleiben unverändert; interne Pfade oder Metadaten werden nicht
 exportiert. Der Mehrdatei-Offline-Helfer öffnet das Ergebnis ohne Serverkontakt.
+Beim Verlassen der Dokumentliste wird ein noch laufender Export im Browser
+abgebrochen. Verspätete Antworten starten keinen Download; nach der Rückkehr
+kann eine neue Auswahl exportiert werden. Eine bereits gestartete serverseitige
+Komprimierung kann dabei noch bis zum regulären Ende laufen.

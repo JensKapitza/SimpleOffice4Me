@@ -41,19 +41,22 @@ function page(size, language = 'en') {
   const timers = [];
   let reloaded = 0;
   const downloads = [];
+  const listeners = new Map();
   const fetch = (url, options) => new Promise((resolve, reject) => {
-    requests.push({url, redirect: options.redirect, headers: options.headers, data: JSON.parse(options.body), resolve, reject});
+    requests.push({url, redirect: options.redirect, headers: options.headers, data: JSON.parse(options.body), signal: options.signal, resolve, reject});
   });
   vm.runInNewContext(script, {
     document: {querySelector: () => bar, querySelectorAll: () => boxes, body: {append() {}},
       createElement: () => ({click() { downloads.push(this.download); }, remove() {}})},
     URL: {createObjectURL: () => 'blob:fixture', revokeObjectURL() {}},
-    window: {location: {reload: () => reloaded++}, setTimeout: fn => timers.push(fn)},
-    fetch,
+    window: {location: {reload: () => reloaded++}, setTimeout: fn => timers.push(fn),
+      addEventListener: (name, fn) => listeners.set(name, fn)},
+    fetch, AbortController,
   });
   const tick = () => new Promise(resolve => setImmediate(resolve));
   return {
     parts, bar, boxes, requests, timers, downloads, reloads: () => reloaded,
+    hide: () => listeners.get('pagehide')?.(), tick,
     async reply(index, updated, failed) {
       requests[index].resolve({ok: true, json: async () => ({updated, failed})});
       await tick();
@@ -168,6 +171,58 @@ test('PhaseGrid sends only selected IDs, then downloads and keeps selection', as
   p.parts.phasegrid.fire();
   await p.archive(1, 409);
   assert.equal(p.downloads.length, 1);
+  assert.match(p.parts.status.textContent, /distinct and safe/);
+  assert.equal(p.parts.phasegrid.disabled, false);
+});
+
+test('leaving during the archive request aborts and cannot download or unlock a newer export', async () => {
+  const p = page(2);
+  p.parts.phasegrid.fire();
+  p.hide();
+  assert.equal(p.parts.phasegrid.disabled, false);
+  assert.equal(p.requests[0].signal.aborted, true);
+  p.parts.phasegrid.fire();
+  assert.equal(p.requests.length, 2);
+  await p.archive(0, 200);
+  assert.equal(p.downloads.length, 0);
+  assert.equal(p.parts.phasegrid.disabled, true);
+  assert.equal(p.parts.status.textContent, 'Packing selected documents…');
+  await p.archive(1, 200);
+  assert.deepEqual(p.downloads, ['simpleoffice.phasegrid-bundle']);
+  assert.equal(p.parts.phasegrid.disabled, false);
+});
+
+test('leaving during blob reading discards a late result without unlocking a document write', async () => {
+  const p = page(2);
+  p.parts.phasegrid.fire();
+  let resolveBlob;
+  p.requests[0].resolve({ok: true,
+    headers: {get: () => 'application/vnd.simpleoffice.phasegrid-bundle'},
+    blob: () => new Promise(resolve => { resolveBlob = resolve; })});
+  await p.tick();
+  assert.equal(typeof resolveBlob, 'function');
+  p.hide();
+  assert.equal(p.requests[0].signal.aborted, true);
+  p.parts['tags-apply'].fire();
+  assert.equal(p.requests.length, 2);
+  resolveBlob({});
+  await p.tick();
+  assert.equal(p.downloads.length, 0);
+  assert.equal(p.parts.status.textContent, 'Processing…');
+  assert(p.boxes.every(box => box.disabled));
+  await p.reply(1, p.requests[1].data.ids, []);
+  assert.equal(p.parts.status.textContent, '2/2 updated.');
+});
+
+test('late archive rejection after leaving cannot overwrite a new status', async () => {
+  const p = page(2);
+  p.parts.phasegrid.fire();
+  p.hide();
+  p.parts.phasegrid.fire();
+  await p.drop(0);
+  assert.equal(p.parts.status.textContent, 'Packing selected documents…');
+  assert.equal(p.parts.phasegrid.disabled, true);
+  await p.archive(1, 409);
   assert.match(p.parts.status.textContent, /distinct and safe/);
   assert.equal(p.parts.phasegrid.disabled, false);
 });
