@@ -286,6 +286,109 @@ class FolderImportBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_real_pdf_upload_reports_transfer_before_storage_confirmation(self):
+        import hashlib
+
+        from playwright.sync_api import expect, sync_playwright
+
+        # A valid, entirely synthetic PDF with a large legal comment stream.
+        stream = (b"%" + b"x" * 1022 + b"\n") * 4096 + b"BT /F1 14 Tf 40 400 Td (Upload test) Tj ET\n"
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+            b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"endstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]
+        payload = bytearray(b"%PDF-1.4\n")
+        offsets = []
+        for index, obj in enumerate(objects, 1):
+            offsets.append(len(payload))
+            payload.extend(b"%d 0 obj\n" % index + obj + b"\nendobj\n")
+        xref = len(payload)
+        payload.extend(b"xref\n0 6\n0000000000 65535 f \n")
+        payload.extend(b"".join(b"%010d 00000 n \n" % offset for offset in offsets))
+        payload.extend(b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref)
+        pdf = bytes(payload)
+        filename = "real-import-progress.pdf"
+        allow_response = threading.Event()
+        response_ready = threading.Event()
+        original_app = self.server.app
+
+        def gate_upload(environ, start_response):
+            if environ.get("PATH_INFO") != "/documents/upload" or environ.get("REQUEST_METHOD") != "POST":
+                return original_app(environ, start_response)
+
+            def hold_response(status, headers, exc_info=None):
+                response_ready.set()
+                allow_response.wait(timeout=45)
+                return start_response(status, headers, exc_info)
+
+            return original_app(environ, hold_response)
+
+        self.server.app = gate_upload
+        try:
+            with sync_playwright() as playwright:
+                browser = self._launch_chromium(playwright)
+                context = browser.new_context(viewport={"width": 320, "height": 800})
+                try:
+                    context.add_cookies([{
+                        "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                        "value": self.cookie, "url": self.base_url,
+                    }])
+                    page = context.new_page()
+                    page.goto(f"{self.base_url}/documents/")
+                    page.locator("#document-files").set_input_files({
+                        "name": filename, "mimeType": "application/pdf", "buffer": pdf,
+                    })
+                    cdp = context.new_cdp_session(page)
+                    cdp.send("Network.emulateNetworkConditions", {
+                        "offline": False, "latency": 20, "downloadThroughput": -1,
+                        "uploadThroughput": 512 * 1024,
+                    })
+                    progress = page.locator("#document-import-progress")
+                    total = page.locator("#document-import-total")
+                    current = page.locator("#document-import-current")
+                    active = progress.locator("[data-import-active]")
+                    progress.evaluate("""root => {
+                      const current = root.querySelector('[data-import-current]');
+                      const total = root.querySelector('[data-import-total]');
+                      new MutationObserver(() => {
+                        const bytes = Number(current.getAttribute('value'));
+                        if (bytes > 0 && bytes < current.max && total.value === 0) {
+                          root.setAttribute('data-test-real-intermediate', String(bytes));
+                        }
+                      }).observe(root, {attributes: true, attributeFilter: ['value'], subtree: true});
+                    }""")
+                    page.locator("#document-upload-form button[type=submit]").click()
+                    expect(progress).to_be_visible()
+                    expect(active).to_be_visible()
+                    expect(progress).to_have_attribute("data-test-real-intermediate", re.compile(r"[1-9][0-9]*"),
+                                                       timeout=25000)
+                    self.assertTrue(response_ready.wait(timeout=20), "real Flask upload did not reach its response")
+                    expect(current).to_have_js_property("position", -1)
+                    expect(total).to_have_attribute("value", "0")
+                    expect(total).to_have_attribute("max", str(len(pdf)))
+                    expect(page.locator("#pick-document-files")).to_be_disabled()
+                    allow_response.set()
+                    expect(page.locator("#document-selection")).to_contain_text(_FILE_COMPLETED_RE)
+                    expect(active).to_be_hidden()
+                    expect(total).to_have_attribute("value", str(len(pdf)))
+                    expect(progress.locator("[data-import-confirmed]")).to_contain_text("1 / 1")
+                    root = Path(app.config["DOCUMENT_ROOT"])
+                    stored = list(root.rglob(filename))
+                    self.assertEqual(1, len(stored))
+                    self.assertEqual(hashlib.sha256(pdf).hexdigest(),
+                                     hashlib.sha256(stored[0].read_bytes()).hexdigest())
+                finally:
+                    allow_response.set()
+                    context.close()
+                    browser.close()
+        finally:
+            allow_response.set()
+            self.server.app = original_app
+
     def test_mixed_empty_file_progress_waits_for_last_batch(self):
         from playwright.sync_api import expect, sync_playwright
 
