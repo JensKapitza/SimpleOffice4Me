@@ -255,6 +255,33 @@ class FolderImportPreviewTests(PublicHttpTestCase):
         )
         self.assertEqual(0, self.stored_count())
 
+    def test_metadata_budget_is_unknown_without_blocking_batch_duplicates_or_upload(self):
+        content = b"already stored"
+        self.assertEqual(200, self.client.post(
+            "/documents/upload",
+            data=folder_batch(["root/stored.txt"], [content], extra={"batch_upload": "1"}),
+            headers=self.headers,
+        ).status_code)
+        self.assertEqual(1, self.stored_count())
+        paths = ["root/a.txt", "root/b.txt"]
+        with patch("app.folder_import_preview_index.MAX_PREVIEW_TOTAL_METADATA_BYTES", 1):
+            preview = self.client.post(
+                "/documents/upload/preview", data=folder_batch(paths, [content, content]), headers=self.headers,
+            )
+            self.assertEqual(200, preview.status_code)
+            result = preview.get_json()
+            self.assertTrue(result["batch"]["duplicates_unknown"])
+            self.assertEqual([None, None], [entry["duplicate"] for entry in result["files"]])
+            self.assertEqual([False, True], [entry["duplicate_in_batch"] for entry in result["files"]])
+            self.assertEqual(1, self.stored_count())
+            imported = self.client.post(
+                "/documents/upload",
+                data=folder_batch(["root/new.txt"], [b"new document"], extra={"batch_upload": "1"}),
+                headers=self.headers,
+            )
+            self.assertEqual(200, imported.status_code)
+        self.assertEqual(2, self.stored_count())
+
     def test_preview_fresh_store_stays_uninitialized(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "fresh"
