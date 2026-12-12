@@ -1,6 +1,8 @@
 """Authenticated entry point and offline download for the independent archive."""
 import hashlib
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,6 +10,53 @@ from unittest.mock import patch
 
 from tools.phasegrid_codec import LIMIT, unpack
 from tests.test_phasegrid_codec import wave
+
+
+class PhaseGridZstdProfileTests(unittest.TestCase):
+    def test_unverified_streams_are_not_ranked(self):
+        from app.documents_routes_phasegrid import _zstd_profile
+
+        module = "app.documents_routes_phasegrid"
+        invalid = (b"wrong", subprocess.CalledProcessError(1, "zstd"),
+                   subprocess.TimeoutExpired("zstd", 5))
+        with patch(f"{module}.shutil.which", return_value="/mock/zstd"):
+            for outcome in invalid:
+                with self.subTest(outcome=outcome):
+                    result = outcome if isinstance(outcome, Exception) else subprocess.CompletedProcess([], 0, outcome)
+                    with patch(f"{module}.subprocess.run", side_effect=[
+                        subprocess.CompletedProcess([], 0, b"packed"), result,
+                    ]):
+                        self.assertEqual(("Zstd · 9", None, None), _zstd_profile(b"source", 9))
+            with patch(f"{module}.subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"")) as run:
+                self.assertEqual(("Zstd · 9", None, None), _zstd_profile(b"", 9))
+                run.assert_called_once()
+
+    def test_verification_does_not_count_towards_encoding_time(self):
+        from app.documents_routes_phasegrid import _zstd_profile
+
+        module = "app.documents_routes_phasegrid"
+        with patch(f"{module}.shutil.which", return_value="/mock/zstd"), patch(
+            f"{module}.perf_counter", side_effect=[10.0, 10.25]
+        ), patch(f"{module}.subprocess.run", side_effect=[
+            subprocess.CompletedProcess([], 0, b"packed"),
+            subprocess.CompletedProcess([], 0, b"source"),
+        ]) as run:
+            self.assertEqual(("Zstd · 3", 6, 250.0), _zstd_profile(b"source", 3))
+            self.assertEqual(2, run.call_count)
+            self.assertEqual(b"packed", run.call_args.kwargs["input"])
+            self.assertIn("-d", run.call_args.args[0])
+
+    @unittest.skipUnless(shutil.which("zstd"), "requires zstd CLI")
+    def test_real_zstd_roundtrip_profiles(self):
+        from app.documents_routes_phasegrid import _zstd_profile
+
+        for level in (3, 9, 19):
+            for source in (b"", b"fixture\x00\xff" * 1024):
+                with self.subTest(level=level, size=len(source)):
+                    label, size, duration = _zstd_profile(source, level)
+                    self.assertEqual(f"Zstd · {level}", label)
+                    self.assertGreater(size, 0)
+                    self.assertGreaterEqual(duration, 0)
 
 
 class PhaseGridDocumentsTests(unittest.TestCase):
@@ -66,6 +115,59 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                 self.assertIn("<li>ZIP Bzip2 · 9 · 10 Byte · 4.00 ms</li>", html)
                 self.assertIn("<li>ZIP Deflate · 1 · 25 Byte · 1.00 ms</li>", html)
                 self.assertNotIn("<li>Zstd", html)
+
+    def test_missing_packer_offer_only_lists_missing_tools_and_does_not_run_installer(self):
+        url = self.address("sensor.bin", b"fixture" * 50) + "/compare"
+        module = "app.documents_routes_phasegrid"
+        with self.client.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
+        with patch(f"{module}._rivals", return_value=[]), patch(f"{module}.subprocess") as process:
+            with patch(f"{module}.shutil.which", side_effect=lambda exe: "/mock/zstd" if exe == "zstd" else None):
+                with patch(f"{module}.is_admin", return_value=False):
+                    html = self.client.get(url).get_data(as_text=True)
+                    self.assertIn("Optionale Packer fehlen", html)
+                    self.assertIn("nicht gefunden: 7-Zip", html)
+                    self.assertNotIn("7-zip.org/download.html", html)
+                with patch(f"{module}.is_admin", return_value=True), patch(f"{module}._packer_host", return_value="debian"):
+                    html = self.client.get(url).get_data(as_text=True)
+                    self.assertIn("sudo apt install 7zip", html)
+                    self.assertNotIn("sudo apt install zstd", html)
+                    self.assertIn("https://www.7-zip.org/download.html", html)
+            with patch(f"{module}.shutil.which", return_value="/mock/installed"):
+                self.assertNotIn(b'id="pg-packer-setup"', self.client.get(url).data)
+            process.run.assert_not_called()
+
+    def test_analysis_levels_are_explicit_and_unmeasured_profiles_do_not_rank(self):
+        from app import app
+
+        url = self.address("sensor.bin", b"fixture" * 50) + "/compare"
+        with self.client.session_transaction() as session:
+            token = session["_csrf_token"]
+            session["simpleoffice_language"] = "de"
+        self.assertIn(b'name="_csrf_token" id="pg-analysis-csrf"', self.client.get(url).data)
+        with patch.dict(app.config, {"TEST_CSRF_PROTECTION": True}):
+            self.assertEqual(403, self.client.post(url, data={"analysis_mode": "deep"}).status_code)
+            self.assertEqual(400, self.client.post(url, data={"analysis_mode": "invalid", "_csrf_token": token}).status_code)
+            with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
+                self.assertEqual(404, self.client.post(url, data={"analysis_mode": "deep", "_csrf_token": token}).status_code)
+            with patch("app.documents_routes_phasegrid.shutil.which", return_value=None):
+                standard = self.client.post(url, data={"analysis_mode": "standard", "_csrf_token": token})
+                self.assertEqual(200, standard.status_code)
+                self.assertIn("Zstd · 9", standard.get_data(as_text=True))
+                self.assertNotIn(b"-mfb=273", standard.data)
+                with patch("app.documents_routes_phasegrid.phasepack_compare", return_value=[
+                    ("SimpleOffice PhasePack", 35, 2.0), ("ZIP Store", 1, 0.1),
+                    ("ZIP Deflate · 9", 20, 1.0), ("7z LZMA2 · klein", None, None),
+                ]):
+                    deep = self.client.post(url, data={"analysis_mode": "deep", "_csrf_token": token})
+        self.assertEqual(200, deep.status_code)
+        self.assertEqual("private, no-store", deep.headers["Cache-Control"])
+        html = deep.get_data(as_text=True)
+        self.assertIn("Datenprofil und Phasenanalyse", html)
+        self.assertIn("stimmt Byte für Byte mit dem Original überein", html)
+        self.assertIn("-mfb=273", html)
+        self.assertIn("7z LZMA2 · klein · Nicht gemessen", html)
+        self.assertIn('Bester gemessener Konkurrent</dt><dd class="col-sm-8">ZIP Deflate · 9', html)
 
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEGRID_BROWSER") == "1", "requires Chromium")
     def test_real_download_restores_offline_with_checksum_gate(self):

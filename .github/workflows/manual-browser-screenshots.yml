@@ -26,6 +26,7 @@ on:
       - tests/test_federation_diagnostics.py
       - templates/documents/nav.html
       - templates/documents/phasegrid_compare.html
+      - templates/documents/_phasegrid_packer_setup.html
       - templates/quick_share/**
       - .github/workflows/manual-browser-screenshots.yml
       - requirements-ci-pip.in

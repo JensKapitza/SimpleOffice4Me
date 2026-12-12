@@ -19,6 +19,16 @@ def wave(periods, size=98305):
 
 
 class PhaseGridTests(unittest.TestCase):
+    def test_analysis_trace_reports_real_candidate_sizes_without_changing_archive(self):
+        for source in (b"", b"A" * 1024, wave((67, 97), 98305)):
+            with self.subTest(length=len(source)):
+                rows = []
+                archive, profile = codec.pack(source, trace=rows)
+                self.assertEqual((archive, profile), codec.pack(source))
+                self.assertEqual(source, codec.unpack(archive))
+                self.assertEqual(("raw", (), 0, codec.HEADER.size + 1 + len(source)), rows[0])
+                self.assertEqual(len(archive), min(size for _, _, _, size in rows))
+
     def test_two_periodic_tables_and_exact_radix_tail(self):
         for periods in ((257,), (67, 97)):
             with self.subTest(periods=periods):

@@ -175,11 +175,15 @@ def _describe(table: bytes) -> tuple[bytes, tuple[int, int]]:
     return best, report
 
 
-def pack(data: bytes) -> tuple[bytes, dict]:
+def pack(data: bytes, *, trace: list[tuple] | None = None) -> tuple[bytes, dict]:
     if len(data) > LIMIT:
         raise ValueError("input exceeds 16 MiB")
     plain = _smallest(data)
     winner, chosen, symbol, rules = plain, (), plain[0], ()
+    if trace is not None:
+        trace.append(("raw", (), 0, HEADER.size + 1 + len(data)))
+        if plain[0] != RAW:
+            trace.append((("raw", "repeat", "radix")[plain[0]], (), 1, HEADER.size + len(plain)))
     sample = data[:65536]
     periods = _periods(sample)
     for p in periods:
@@ -195,6 +199,8 @@ def pack(data: bytes) -> tuple[bytes, dict]:
             coded = _smallest(_align(data, tables))
             descriptions = [_describe(t) for t in tables]
             body = b"".join(desc for desc, _ in descriptions) + coded
+            if trace is not None:
+                trace.append(("wave", tuple(map(len, tables)), 1, HEADER.size + len(body)))
             if len(body) < len(winner):
                 winner, chosen, symbol = body, tuple(map(len, tables)), coded[0]
                 rules = tuple(rule for _, rule in descriptions)
@@ -205,6 +211,8 @@ def pack(data: bytes) -> tuple[bytes, dict]:
         except (ValueError, OverflowError):
             pass  # A noncanonical export is never silently normalized.
         else:
+            if trace is not None:
+                trace.append(("logger", (), 1, HEADER.size + len(logger_frame)))
             if len(logger_frame) < len(winner):
                 frame = HEADER.pack(MAGIC, len(data), hashlib.sha256(data).digest(), 3) + logger_frame
                 return frame, {"periods": (), "rules": (), "coding": "logger-exact" if logger_frame[:4] == b"PGC1" else "logger-grid",
