@@ -7,8 +7,10 @@ class Inspector {
     this.sequence = 0;
     this.pending = new Map();
     this.events = [];
-    this.listeners = new Set();
+    this.listeners = new Map();
+    this.disconnected = false;
     socket.addEventListener('message', ({data}) => {
+      if (this.disconnected) return;
       const message = JSON.parse(String(data));
       if (message.id) {
         const request = this.pending.get(message.id);
@@ -19,16 +21,24 @@ class Inspector {
         else request.resolve(message.result);
       } else {
         this.events.push(message);
-        for (const listener of this.listeners) listener(message);
+        for (const listener of this.listeners.keys()) listener(message);
       }
     });
-    socket.addEventListener('close', () => {
-      for (const request of this.pending.values()) {
-        clearTimeout(request.timer);
-        request.reject(new Error('Inspector disconnected'));
-      }
-      this.pending.clear();
-    });
+    socket.addEventListener('close', () => this.disconnect());
+  }
+
+  disconnect() {
+    if (this.disconnected) return;
+    this.disconnected = true;
+    const error = new Error('Inspector disconnected');
+    for (const request of this.pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(error);
+    }
+    this.pending.clear();
+    for (const cancel of this.listeners.values()) cancel(error);
+    this.listeners.clear();
+    this.events.length = 0;
   }
 
   static async connect(url, timeout = 10000) {
@@ -42,6 +52,7 @@ class Inspector {
   }
 
   send(method, params = {}, timeout = 10000) {
+    if (this.disconnected) return Promise.reject(new Error('Inspector disconnected'));
     return new Promise((resolve, reject) => {
       const id = ++this.sequence;
       const timer = setTimeout(() => {
@@ -49,11 +60,18 @@ class Inspector {
         reject(new Error(`Inspector timeout: ${method}`));
       }, timeout);
       this.pending.set(id, {resolve, reject, timer});
-      this.socket.send(JSON.stringify({id, method, params}));
+      try {
+        this.socket.send(JSON.stringify({id, method, params}));
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
 
   async waitFor(method, timeout = 10000) {
+    if (this.disconnected) throw new Error('Inspector disconnected');
     const take = () => {
       const index = this.events.findIndex((event) => event.method === method);
       return index < 0 ? null : this.events.splice(index, 1)[0].params;
@@ -68,11 +86,13 @@ class Inspector {
         this.listeners.delete(listener);
         resolve(event);
       };
-      const timer = setTimeout(() => {
+      const cancel = error => {
+        clearTimeout(timer);
         this.listeners.delete(listener);
-        reject(new Error(`Inspector event timeout: ${method}`));
-      }, timeout);
-      this.listeners.add(listener);
+        reject(error);
+      };
+      const timer = setTimeout(() => cancel(new Error(`Inspector event timeout: ${method}`)), timeout);
+      this.listeners.set(listener, cancel);
     });
   }
 
@@ -84,7 +104,11 @@ class Inspector {
     return result.result.value;
   }
 
-  close() { this.socket.close(); }
+  close() {
+    if (this.disconnected) return;
+    this.disconnect();
+    this.socket.close();
+  }
 }
 
 module.exports = {Inspector};
