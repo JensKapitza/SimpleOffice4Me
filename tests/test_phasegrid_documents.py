@@ -1,6 +1,8 @@
 """Authenticated entry point and offline download for the independent archive."""
 import hashlib
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,6 +10,53 @@ from unittest.mock import patch
 
 from tools.phasegrid_codec import LIMIT, unpack
 from tests.test_phasegrid_codec import wave
+
+
+class PhaseGridZstdProfileTests(unittest.TestCase):
+    def test_unverified_streams_are_not_ranked(self):
+        from app.documents_routes_phasegrid import _zstd_profile
+
+        module = "app.documents_routes_phasegrid"
+        invalid = (b"wrong", subprocess.CalledProcessError(1, "zstd"),
+                   subprocess.TimeoutExpired("zstd", 5))
+        with patch(f"{module}.shutil.which", return_value="/mock/zstd"):
+            for outcome in invalid:
+                with self.subTest(outcome=outcome):
+                    result = outcome if isinstance(outcome, Exception) else subprocess.CompletedProcess([], 0, outcome)
+                    with patch(f"{module}.subprocess.run", side_effect=[
+                        subprocess.CompletedProcess([], 0, b"packed"), result,
+                    ]):
+                        self.assertEqual(("Zstd · 9", None, None), _zstd_profile(b"source", 9))
+            with patch(f"{module}.subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"")) as run:
+                self.assertEqual(("Zstd · 9", None, None), _zstd_profile(b"", 9))
+                run.assert_called_once()
+
+    def test_verification_does_not_count_towards_encoding_time(self):
+        from app.documents_routes_phasegrid import _zstd_profile
+
+        module = "app.documents_routes_phasegrid"
+        with patch(f"{module}.shutil.which", return_value="/mock/zstd"), patch(
+            f"{module}.perf_counter", side_effect=[10.0, 10.25]
+        ), patch(f"{module}.subprocess.run", side_effect=[
+            subprocess.CompletedProcess([], 0, b"packed"),
+            subprocess.CompletedProcess([], 0, b"source"),
+        ]) as run:
+            self.assertEqual(("Zstd · 3", 6, 250.0), _zstd_profile(b"source", 3))
+            self.assertEqual(2, run.call_count)
+            self.assertEqual(b"packed", run.call_args.kwargs["input"])
+            self.assertIn("-d", run.call_args.args[0])
+
+    @unittest.skipUnless(shutil.which("zstd"), "requires zstd CLI")
+    def test_real_zstd_roundtrip_profiles(self):
+        from app.documents_routes_phasegrid import _zstd_profile
+
+        for level in (3, 9, 19):
+            for source in (b"", b"fixture\x00\xff" * 1024):
+                with self.subTest(level=level, size=len(source)):
+                    label, size, duration = _zstd_profile(source, level)
+                    self.assertEqual(f"Zstd · {level}", label)
+                    self.assertGreater(size, 0)
+                    self.assertGreaterEqual(duration, 0)
 
 
 class PhaseGridDocumentsTests(unittest.TestCase):

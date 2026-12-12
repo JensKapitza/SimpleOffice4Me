@@ -67,10 +67,21 @@ def _zstd_profile(content, level):
     binary = shutil.which("zstd")
     if binary:
         try:
-            return _measured(label, lambda: subprocess.run(
+            start = perf_counter()
+            packed = subprocess.run(
                 [binary, "-q", "--single-thread", f"-{level}", "-c"],
                 input=content, capture_output=True, check=True, timeout=5,
-            ).stdout)
+            ).stdout
+            elapsed = (perf_counter() - start) * 1000
+            # As with the 7-Zip benchmark, only rank a verified archive;
+            # decoding time is not part of the encoding measurement.
+            if packed:
+                restored = subprocess.run(
+                    [binary, "-q", "-d", "-c"], input=packed,
+                    capture_output=True, check=True, timeout=5,
+                ).stdout
+                if restored == content:
+                    return label, len(packed), elapsed
         except (OSError, subprocess.SubprocessError):
             pass
     return label, None, None
