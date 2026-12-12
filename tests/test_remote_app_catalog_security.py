@@ -310,7 +310,7 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
         endpoint = "/remote/apps/capabilities"
         self.assertEqual(302, app.test_client().get(endpoint).status_code)
         self.root.mkdir(parents=True, exist_ok=True)
-        response = self.client.get(endpoint, query_string={"agent": "remote", "root": "/untrusted"})
+        response = self.client.get(endpoint, query_string={"agent": "local", "root": "/untrusted"})
         self.assertEqual(200, response.status_code)
         self.assertTrue(response.cache_control.private)
         self.assertTrue(response.cache_control.no_store)
@@ -339,6 +339,19 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
         self.assertEqual({"kind": "web", "status": "denied"}, entries["documents"])
         self.assertEqual("available", entries["clock"]["status"])
         self.assertEqual(403, self.client.get("/documents/").status_code)
+
+    def test_local_catalog_rejects_wrong_or_ambiguous_agent_before_probe(self) -> None:
+        endpoint = "/remote/apps/capabilities"
+        for query in ("agent=remote", "agent=", "agent=LOCAL", "agent=local&agent=remote",
+                      "agent=remote&agent=local", "agent=local&agent=local",
+                      "agent=..%2Fhost", "agent=https%3A%2F%2Fexample.invalid"):
+            with self.subTest(query=query), patch("app.remote_apps._local_catalog") as catalog:
+                response = self.client.get(endpoint + "?" + query)
+                self.assertEqual(404, response.status_code)
+                self.assertTrue(response.cache_control.no_store)
+                catalog.assert_not_called()
+        self.assertEqual(302, app.test_client().get(endpoint + "?agent=remote").status_code)
+        self.assertEqual("local", self.client.get(endpoint).get_json()["source"])
 
     def test_admin_catalog_and_user_view_preserve_distinct_scope(self) -> None:
         catalog = RemoteAppCatalog(self.root)

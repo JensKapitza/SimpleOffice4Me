@@ -1,11 +1,11 @@
 """Read-only local capabilities and a signed-in user's RemoteApp grants."""
 from __future__ import annotations
 
-from flask import Blueprint, current_app, g, jsonify, render_template, url_for
+from flask import Blueprint, abort, current_app, g, jsonify, render_template, request, url_for
 
 from .access_control import has_feature
 from .auth import login_required
-from .local_system_status import local_capability_catalog
+from .local_system_status import is_local_agent_selection, local_capability_catalog
 from .companion_agent import status
 from .remote_app_catalog import RemoteAppCatalog
 
@@ -47,7 +47,9 @@ def _local_catalog(root: str) -> dict:
 @bp.get("/capabilities")
 @login_required
 def capabilities():
-    # Local source only; never resolve an agent, URL or path from the request.
+    # Never silently substitute the local instance for an explicitly requested peer.
+    if not is_local_agent_selection(request.args.getlist("agent")):
+        abort(404)
     return jsonify(source="local", version=1, capabilities=_local_catalog(current_app.config["DOCUMENT_ROOT"]))
 
 
