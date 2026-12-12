@@ -83,8 +83,8 @@ A batch cannot use a file destination as an ancestor directory of another
 file. This is checked before inbox or storage operations, in either upload
 order, using the same case-insensitive, slash-normalized path identity as
 duplicate-path validation. Shared directories and similarly named siblings
-remain valid. This preflight covers a single multipart batch, not collisions
-with paths committed by an earlier batch.
+remain valid. This initial preflight covers a single multipart batch. Resumable uploads
+also reserve path identities across batches as described below.
 
 Folder-import paths with trailing Unicode whitespace in a segment are rejected
 before storage. The shared storage location strips surrounding whitespace;
@@ -104,10 +104,24 @@ folder before preview or upload, including paths in separate HTTP batches:
 duplicate destinations, differently spelled case-equivalent directories
 and file/directory ancestor collisions block the selection before any upload.
 The user must correct the source paths and reselect; no automatic renaming
-or source modification occurs. The client uses JavaScript lowercase
-comparison, not the server's full Unicode casefold. Server validation
-remains authoritative per batch; server-side cross-batch reconciliation
-and full Unicode casefold parity remain open.
+or source modification occurs. The browser approximates Unicode casefold; runtime Unicode versions may
+still differ. Server validation remains authoritative.
+
+For resumable uploads with a client import ID, the server now reserves
+casefolded path keys, exact spellings, file/directory roles and root source
+identities in a private per-import SQLite registry alongside the existing
+batch settings. Only SHA-256 path digests, roles and opaque source identities
+are recorded there. One transaction reserves the entire batch before any
+inbox or document write. A conflicting later batch receives HTTP 409 with
+zero stored files; unavailable control state returns a retryable HTTP 503.
+Exact path replays remain allowed and still require existing content and
+provenance checks. Reservations persist even after a failed upload; they
+are not proof of stored content. A changed selection may require a new
+import ID. Previously completed batches without registry entries are not
+retroactively indexed; existing document storage and source files remain
+untouched. Python Unicode version changes may affect casefold identities.
+The registry is import control state, not physical deduplication or an
+atomic transaction spanning multiple uploads. No change to read-only preview.
 
 The first successful storage operation is also checked against the exact
 requested destination and the catalog document ID, content SHA-256 and
