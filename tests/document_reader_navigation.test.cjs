@@ -17,13 +17,16 @@ class Element {
     this.offsetTop = 400;
     this.value = '';
     this.innerHTML = '';
+    this.children = [];
   }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = [...nodes]; }
   addEventListener(name, fn) { this.listeners.set(name, fn); }
   fire(name = 'click', event) { return this.listeners.get(name)?.(event); }
   dispatchEvent(event) { this.fire(event.type, event); }
 }
 
-function reader(saved = {}, {stale = false, format = 'epub'} = {}) {
+function reader(saved = {}, {stale = false, format = 'epub', find = false} = {}) {
   const root = new Element({format, documentVersion: 'version-1',
     savedLocator: JSON.stringify(saved), epubUrl: '/chapters', progressApi: '/progress',
     annotationApi: '/notes', pdfUrl: '/book.pdf', pageCount: '5'});
@@ -31,6 +34,15 @@ function reader(saved = {}, {stale = false, format = 'epub'} = {}) {
   if (stale) names.push('stale-progress', 'save-new-progress', 'save-new-status');
   const elements = Object.fromEntries(names.map(name => [name, new Element()]));
   if (stale) elements['save-new-progress'].disabled = true;
+  const search = {};
+  const findRequests = [];
+  if (find) {
+    for (const name of ['query', 'start', 'next', 'status', 'results']) search[name] = new Element();
+    elements.find = new Element({pageLabel: 'Seite', rangeLabel: 'Durchsucht:',
+      hitsLabel: 'Trefferseiten:', noText: 'Kein Text', failed: 'Fehler'});
+    elements.find.action = '/find';
+    elements.find.querySelector = selector => search[selector.slice(18, -1)] || null;
+  }
   const chapters = ['a', 'b', 'c'].map((id, index) => new Element({
     readerChapter: String(index), readerChapterId: id,
   }));
@@ -48,6 +60,9 @@ function reader(saved = {}, {stale = false, format = 'epub'} = {}) {
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const response = (body, ok = true) => ({ok, status: ok ? 200 : 503, json: async () => body});
   const fetch = (url, options) => {
+    if (url === '/find') {
+      return new Promise(resolve => findRequests.push({data: JSON.parse(options.body), resolve}));
+    }
     if (options.method === 'POST') {
       writes.push({url, data: JSON.parse(options.body)});
       const next = url === '/progress' && progressReplies.shift();
@@ -60,7 +75,9 @@ function reader(saved = {}, {stale = false, format = 'epub'} = {}) {
   win.location = new URL('http://localhost/reader/book');
   win.scrollTo = opts => scrolls.push(opts.top);
   vm.runInNewContext(script, {
-    document: {getElementById: id => id === 'reader-root' ? root : null, querySelector: () => null},
+    document: {getElementById: id => id === 'reader-root' ? root : null, querySelector: () => null,
+      createElement: name => Object.assign(new Element(), {tagName: name}),
+      createTextNode: value => ({textContent: value})},
     window: win, Headers, URL, fetch, requestAnimationFrame: fn => frames.push(fn),
     setTimeout: (fn, delay) => { timers.set(++serial, {fn, delay}); return serial; },
     clearTimeout: id => timers.delete(id),
@@ -69,7 +86,7 @@ function reader(saved = {}, {stale = false, format = 'epub'} = {}) {
     },
   });
   return {
-    elements, chapters, gets, writes, frames, scrolls, win, progressReplies,
+    elements, chapters, gets, writes, frames, scrolls, win, progressReplies, search, findRequests, tick, response,
     async finish(index, id, ok = true) {
       const data = ok ? {id, html: '<p>' + id + '</p>'} : {error: id};
       gets[index].resolve(response(data, ok));
@@ -279,4 +296,33 @@ test('the acknowledged position is snapshotted before later navigation resumes a
   await save;
   await r.runTimers(350);
   assert.deepEqual(r.writes.map(x => x.data.locator.page), [1, 2]);
+});
+
+test('PDF search opens the matching page, marks text safely and jumps to another hit', async () => {
+  const r = reader({}, {format: 'pdf', find: true});
+  r.search.query.value = 'literal';
+  r.elements.find.fire('submit', {preventDefault() {}});
+  assert.deepEqual(r.findRequests[0].data, {query: 'literal', start_page: 1, document_version: 'version-1'});
+  r.findRequests[0].resolve(r.response({first_page: 1, last_page: 5, total_pages: 5, next_page: null,
+    hits: [{page: 2, before: '<img src=x>', match: 'literal', after: '&'}, {page: 4, before: '', match: 'Literal', after: ''}]}));
+  await r.tick();
+  assert.equal(new URL(r.elements['pdf-frame'].src).hash, '#page=2');
+  const [first, second] = r.search.results.children;
+  assert.equal(first.children[1].children[0].textContent, '<img src=x>');
+  assert.equal(first.children[1].children[1].tagName, 'mark');
+  assert.equal(first.children[1].children[1].textContent, 'literal');
+  second.children[0].fire();
+  assert.equal(new URL(r.elements['pdf-frame'].src).hash, '#page=4');
+});
+
+test('PDF search ignores results for an edited term', async () => {
+  const r = reader({}, {format: 'pdf', find: true});
+  r.search.query.value = 'previous';
+  r.elements.find.fire('submit', {preventDefault() {}});
+  r.search.query.value = 'new query';
+  r.search.query.fire('input');
+  r.findRequests[0].resolve(r.response({hits: [{page: 3, match: 'previous'}]}));
+  await r.tick();
+  assert.equal(new URL(r.elements['pdf-frame'].src).hash, '#page=1');
+  assert.equal(r.search.results.children.length, 0);
 });
