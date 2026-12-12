@@ -277,6 +277,35 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                 self.assertNotIn("hidden-operational-start-time", body)
                 self.assertNotIn("private runtime probe details", body)
 
+    def test_local_services_without_windows_and_with_permission_revocation(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        agent = {"platform": "linux", "installed": False, "running": False, "stop_pending": False}
+        with patch("app.remote_apps.status", return_value=agent):
+            response = self.client.get("/remote/apps")
+            self.assertEqual(200, response.status_code)
+            markup = response.get_data(as_text=True)
+            self.assertIn("data-local-clock", markup)
+            self.assertIn('data-local-storage-status="available"', markup)
+            self.assertIn('data-smart-status="unavailable"', markup)
+            self.assertIn('data-local-service="documents"', markup)
+            self.assertNotIn("Remote applications require a Windows host.", markup)
+            self.assertTrue(response.cache_control.no_store)
+            with app.app_context():
+                db = database.get_db()
+                db.execute(
+                    "INSERT INTO user_permission(user_id,feature,enabled,updated_at) "
+                    "VALUES(?, 'documents', 0, CURRENT_TIMESTAMP)", (self.user_id,),
+                )
+                db.commit()
+            with patch("app.local_system_status.document_storage_usage", side_effect=AssertionError("denied probe")):
+                denied = self.client.get("/remote/apps")
+            self.assertEqual(200, denied.status_code)
+            body = denied.get_data(as_text=True)
+            self.assertIn("data-local-clock", body)
+            self.assertIn('data-local-storage-status="denied"', body)
+            self.assertNotIn('data-local-service="documents"', body)
+            self.assertEqual(403, self.client.get("/documents/").status_code)
+
     def test_admin_catalog_and_user_view_preserve_distinct_scope(self) -> None:
         catalog = RemoteAppCatalog(self.root)
         catalog.publish(label="Administration only", executable=str(self.executable))
