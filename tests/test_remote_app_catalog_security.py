@@ -11,6 +11,7 @@ from unittest.mock import patch
 from app import app
 from app import db as database
 from app.companion_agent import install, status
+from app.file_lock import exclusive_file_lock
 from app.linux_remote_presets import LinuxRemotePresets
 from app.password_security import hash_password
 from app.remote_app_catalog import RemoteAppCatalog
@@ -64,6 +65,26 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
             session["_csrf_token"] = self.csrf
             session["simpleoffice_language"] = "de"
         app.config["TEST_CSRF_PROTECTION"] = True
+
+    def test_busy_companion_lifecycle_returns_conflict_without_state_changes(self) -> None:
+        self._promote_test_admin()
+        install(self.root)
+        control = self.root / ".simpleoffice-meta"
+        state = control / "companion-agent.json"
+        before = state.read_bytes()
+        with exclusive_file_lock(control / ".companion-agent.lock"):
+            for action in ("install", "start", "stop"):
+                with self.subTest(action=action):
+                    response = self.client.post(
+                        f"/admin/remote/agent/{action}", data={"_csrf_token": self.csrf},
+                    )
+                    self.assertEqual(409, response.status_code)
+                    self.assertEqual(before, state.read_bytes())
+                    self.assertFalse((control / "companion-agent-stop.json").exists())
+            self.assertEqual(200, self.client.get("/admin/remote").status_code)
+        self.assertIn(self.client.post(
+            "/admin/remote/agent/install", data={"_csrf_token": self.csrf},
+        ).status_code, {302, 303})
 
     def test_linux_admin_can_activate_and_disable_only_fixed_preset_ids(self) -> None:
         self._promote_test_admin()
