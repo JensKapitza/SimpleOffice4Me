@@ -8,7 +8,7 @@
 <option value="same_folder">{{ 'Same folder' if g.language == 'en' else 'Gleicher Ordner' }}</option>
 <option value="collection_member">{{ 'Part of a collection' if g.language == 'en' else 'Teil einer Sammlung' }}</option>
 <option value="related" selected>{{ 'Generally linked' if g.language == 'en' else 'Allgemein verbunden' }}</option>{%- endmacro %}
-{% block body %}<main id="main-content" class="container-xl py-4">
+{% block body %}{% set native_android = 'SimpleOffice4Me-Android/' in request.user_agent.string %}<main id="main-content" class="container-xl py-4">
 <a class="text-decoration-none" href="{{ url_for('documents.index') }}">← {{ 'Documents' if g.language == 'en' else 'Dokumente' }}</a>
 {% if search_return_url %}<a class="btn btn-sm btn-outline-secondary ms-2" data-search-return href="{{ search_return_url }}">{{ 'Back to search results' if g.language == 'en' else 'Zurück zu den Suchtreffern' }}</a>{% endif %}
 <div class="d-flex flex-wrap justify-content-between gap-3 mt-2 mb-3">
@@ -70,8 +70,10 @@
 <button type="submit" class="btn btn-outline-danger">
 {{ 'Scan with ' ~ (scanner_name or 'ClamAV') if g.language == 'en' else 'Mit ' ~ (scanner_name or 'ClamAV') ~ ' prüfen' }}</button>
 </form>{% endif %}
+{% if not (native_android and document.last_path.lower().endswith('.pdf')) %}
 <a class="btn btn-outline-primary" href="{{ url_for('documents.image_preview', document_id=document.document_id) }}" target="_blank" rel="noopener noreferrer">
 {{ 'Open original' if g.language == 'en' else 'Original öffnen' }}</a>
+{% endif %}
 {% if document.last_path.lower().endswith('.pdf') or document.last_path.lower().endswith('.txt') %}
 <a class="btn btn-outline-primary" href="{{ url_for('reader.open_text' if document.last_path.lower().endswith('.txt') else 'reader.open_book', document_id=document.document_id) }}">
 {{ 'Open in Reader' if g.language == 'en' else 'Im Reader öffnen' }}</a>
@@ -98,8 +100,13 @@
     </audio>
     <p class="small text-secondary mt-2 mb-0">{{ 'If codec or browser does not support playback:' if g.language == 'en' else 'Falls Codec oder Browser die Wiedergabe nicht unterstützen:' }} <a href="{{ preview.download_url }}" download>{{ 'Download original file' if g.language == 'en' else 'Originaldatei herunterladen' }}</a>.</p>
     {% elif preview.kind == 'pdf' %}
+    {% if native_android %}
+    <a class="btn btn-primary" href="{{ url_for('reader.open_book', document_id=document.document_id) }}">{{ 'Show PDF in Reader' if g.language == 'en' else 'PDF im Reader anzeigen' }}</a>
+    <p class="small text-secondary mt-2 mb-0"><a href="{{ preview.download_url }}" download>{{ 'Download PDF' if g.language == 'en' else 'PDF herunterladen' }}</a></p>
+    {% else %}
     <iframe class="w-100 border rounded" title="{{ 'PDF preview' if g.language == 'en' else 'PDF-Vorschau' }}: {{ preview.name }}" src="{{ preview.url }}" loading="lazy" referrerpolicy="no-referrer" style="height:65vh"></iframe>
     <p class="small text-secondary mt-2 mb-0">{{ 'If the browser does not support PDF preview:' if g.language == 'en' else 'Wenn der Browser keine PDF-Vorschau unterstützt:' }} <a href="{{ preview.download_url }}" download>{{ 'Download PDF' if g.language == 'en' else 'PDF herunterladen' }}</a>.</p>
+    {% endif %}
     {% elif preview.kind == 'image' and preview.thumbnail_available %}
     <img class="img-fluid rounded" src="{{ preview.thumbnail_url }}" alt="{{ 'Preview' if g.language == 'en' else 'Vorschau' }}: {{ preview.name }}" loading="eager" fetchpriority="high" decoding="async" style="max-height:65vh">
     {% elif preview.kind == 'image' and show_photo_inline %}
