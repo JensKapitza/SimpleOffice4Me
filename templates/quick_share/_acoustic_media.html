@@ -1,0 +1,54 @@
+  <details class="card mb-4" data-acoustic-media>
+    <summary class="card-header py-3">{{ 'Send a file directly by sound' if en else 'Datei direkt per Ton senden' }}</summary>
+    <div class="card-body">
+      <p>{{ 'Send the actual image or audio bytes, not a link. Open this mode on both devices, select the same band, and start receiving first.' if en else 'Sendet die Bild- oder Audiodatei selbst, keinen Link. Öffne diesen Modus auf beiden Geräten, wähle dasselbe Frequenzband und starte zuerst den Empfang.' }}</p>
+      <label class="form-label" for="acoustic-media-file">{{ 'Image or short audio clip' if en else 'Bild oder kurzer Audioclip' }}</label>
+      <input class="form-control" id="acoustic-media-file" type="file" data-media-file accept="image/jpeg,image/png,image/webp,audio/mpeg,audio/ogg,.opus" aria-describedby="acoustic-media-budget">
+      <div class="row g-2 align-items-end mt-1">
+        <div class="col-sm-6">
+          <label class="form-label" for="acoustic-media-target">{{ 'Prepare preview for' if en else 'Vorschau vorbereiten für' }}</label>
+          <select class="form-select" id="acoustic-media-target" data-media-target>
+            <option value="30">{{ 'About 30 seconds of sound' if en else 'Ca. 30 Sekunden Ton' }}</option>
+            <option value="60">{{ 'About 60 seconds of sound' if en else 'Ca. 60 Sekunden Ton' }}</option>
+            <option value="quality">{{ 'More detail (up to 16 KiB)' if en else 'Mehr Details (bis 16 KiB)' }}</option>
+          </select>
+        </div>
+        <div class="col-sm-auto"><button type="button" class="btn btn-outline-secondary" data-media-prepare>{{ 'Prepare picture preview' if en else 'Bildvorschau vorbereiten' }}</button></div>
+      </div>
+      <img class="img-fluid rounded mt-2" data-media-outgoing hidden loading="lazy" decoding="async" alt="{{ 'Prepared image as it will be sent' if en else 'Vorbereitetes Bild, wie es gesendet wird' }}">
+      <p class="form-text">{{ 'Small previews may not show readable text. Your original stays unchanged. For a retry keep the same prepared copy.' if en else 'Text kann in einer kleinen Vorschau unleserlich sein. Das Original bleibt unverändert. Für einen erneuten Sendeversuch dieselbe vorbereitete Kopie behalten.' }}</p>
+      <p id="acoustic-media-budget" class="form-text" data-media-budget aria-live="polite"></p>
+      <div class="row g-3 mb-3">
+        <div class="col-sm-6">
+          <label class="form-label" for="acoustic-media-band">{{ 'Band' if en else 'Frequenzband' }}</label>
+          <select class="form-select" id="acoustic-media-band" data-media-band>
+            <option value="high">{{ 'Near-ultrasound (18–20 kHz)' if en else 'Nahultraschall (ca. 18–20 kHz)' }}</option>
+            <option value="audible">{{ 'Audible (more compatible)' if en else 'Hörbar (kompatibler)' }}</option>
+          </select>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="acoustic-media-repeat">{{ 'Packet repetition' if en else 'Datenblöcke wiederholen' }}</label>
+          <select class="form-select" id="acoustic-media-repeat" data-media-repeat>
+            <option value="1">{{ 'Send once' if en else 'Einmal senden' }}</option>
+            <option value="2">{{ 'Send each block twice' if en else 'Jeden Block zweimal senden' }}</option>
+          </select>
+        </div>
+      </div>
+      <p class="small">{{ 'Up to 16 KiB, without upload or network transfer. Near-ultrasound can be audible or filtered out; use moderate volume. Nearby devices can receive the file. The checksum verifies contents, not sender identity.' if en else 'Bis 16 KiB, ohne Upload oder Netzwerkübertragung. Nahultraschall kann hörbar sein oder vom Gerät gefiltert werden. Nur mit mäßiger Lautstärke verwenden. Geräte in Reichweite können mithören. Die Prüfsumme bestätigt den Inhalt, nicht den Absender.' }}</p>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-primary" data-media-send disabled>{{ 'Send file' if en else 'Datei senden' }}</button>
+        <button type="button" class="btn btn-outline-primary" data-media-receive>{{ 'Receive file' if en else 'Datei empfangen' }}</button>
+        <button type="button" class="btn btn-outline-secondary" data-media-stop disabled>{{ 'Stop' if en else 'Stoppen' }}</button>
+      </div>
+      <div class="d-flex flex-wrap gap-2 mt-2">
+        <button type="button" class="btn btn-outline-primary" data-media-resume hidden>{{ 'Resume receiving' if en else 'Empfang fortsetzen' }}</button>
+        <button type="button" class="btn btn-outline-secondary" data-media-discard hidden>{{ 'Discard partial blocks' if en else 'Teilblöcke verwerfen' }}</button>
+      </div>
+      <p class="form-text" data-media-retained role="status" hidden></p>
+      <progress class="w-100 mt-2" data-media-progress hidden aria-label="{{ 'File transfer progress' if en else 'Fortschritt der Dateiübertragung' }}"></progress>
+      <p class="small mt-2" role="status" aria-live="polite" data-media-status></p>
+      <img class="img-fluid rounded" data-media-preview hidden loading="lazy" decoding="async" alt="{{ 'Received image' if en else 'Empfangenes Bild' }}">
+      <audio data-media-audio controls preload="none" hidden></audio>
+      <a class="btn btn-outline-secondary mt-2" data-media-save hidden download>{{ 'Save verified file' if en else 'Geprüfte Datei speichern' }}</a>
+    </div>
+  </details>

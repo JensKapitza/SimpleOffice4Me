@@ -654,6 +654,7 @@ public class MainActivity extends Activity {
         return "(function(){"
                 + "if(!window.SimpleOfficeAndroid)return;"
                 + "const bridgeToken=" + quotedToken + ";"
+                + "window.SimpleOfficeAcousticMedia={save:(mime,b64)=>window.SimpleOfficeAndroid.saveAcousticMedia(bridgeToken,String(mime),String(b64))};"
                  + "window.SimpleOfficeFolderImport={"
                   + "add:csrf=>String(window.SimpleOfficeAndroid.addFolderToImportQueue(bridgeToken,String(csrf||''))),"
                   + "count:()=>Number(window.SimpleOfficeAndroid.queuedFolderImportCount(bridgeToken)),"
@@ -1212,6 +1213,16 @@ public class MainActivity extends Activity {
     }
 
     private final class NativeBridge {
+        @JavascriptInterface
+        public void saveAcousticMedia(String token, String mime, String encoded) {
+            if (!acousticMediaPage(token) || encoded == null || encoded.length() > 21848) return;
+            mainHandler.post(() -> {
+                if (acousticMediaPage(token) && downloadHandler != null) {
+                    downloadHandler.beginAcousticMedia(mime, encoded);
+                }
+            });
+        }
+
         @JavascriptInterface
         public String requestMotion(String bridgeToken, String nonce, String kind, String csrf) {
             return requestMotionInternal(bridgeToken, nonce, kind, csrf, 0);
@@ -1903,6 +1914,13 @@ public class MainActivity extends Activity {
             dispatchNativeAudioStatus("");
             return "ok";
         }
+    }
+
+    private boolean acousticMediaPage(String token) {
+        String url = currentWebViewUrl;
+        if (!bridgeAllowed(token) || !isLocalUrl(url)) return false;
+        String path = Uri.parse(url).getPath();
+        return "/quick-share".equals(path) || "/quick-share/".equals(path);
     }
 
     private boolean audioBridgeAllowed(String token) {

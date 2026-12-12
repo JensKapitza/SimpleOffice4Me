@@ -288,6 +288,11 @@ jobs:
         run: >-
           python -m unittest -v
           tests.test_quick_search_browser.QuickSearchBrowserTests.test_saved_quick_search_document_reveals_id_only_in_desktop
+      - name: Verify acoustic media protocol and mobile PNG round trip without uploads
+        run: >-
+          python -m unittest -v
+          tests.test_acoustic_protocol
+          tests.test_acoustic_share_browser.AcousticShareBrowserTests.test_mobile_media_receives_and_downloads_a_real_png_without_upload
       - name: Install Firefox for document-import acceptance
         timeout-minutes: 8
         run: python -m playwright install --with-deps firefox

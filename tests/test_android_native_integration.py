@@ -372,6 +372,20 @@ class AndroidNativeIntegrationTests(unittest.TestCase):
         self.assertIn('AuthorizationClient', docs)
 
 
+    def test_acoustic_media_save_is_quick_share_only_and_offline(self):
+        main = self.read(JAVA / "MainActivity.java")
+        download = self.read(JAVA / "AndroidDownloadHandler.java")
+        bridge = main.split("public void saveAcousticMedia(", 1)[1].split("@JavascriptInterface", 1)[0]
+        self.assertIn("acousticMediaPage(token)", bridge)
+        self.assertIn("encoded.length() > 21848", bridge)
+        gate = main.split("private boolean acousticMediaPage(", 1)[1].split("private boolean", 1)[0]
+        self.assertIn("bridgeAllowed(token)", gate)
+        self.assertIn('"/quick-share/".equals(path)', gate)
+        self.assertIn('Intent.ACTION_CREATE_DOCUMENT', download)
+        local_save = download.split("private void saveAcousticMedia(", 1)[1].split("private static", 1)[0]
+        self.assertIn("output.write(download.localBytes)", local_save)
+        self.assertNotIn("openConnection", local_save)
+
     def test_native_folder_import_is_scoped_bounded_authenticated_and_cancellable(self):
         activity = self.read(JAVA / "MainActivity.java")
         importer = self.read(JAVA / "AndroidFolderImportTask.java")
