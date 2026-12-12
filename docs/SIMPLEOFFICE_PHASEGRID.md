@@ -78,3 +78,50 @@ Die Packzeit umfasst die reguläre Kandidatenauswahl; alle Dateien wurden Python
 Konkurrenten: ZIP Deflate und Bzip2 jeweils Stufe 1/9, Zstd 1.5.7 Stufe 1/19/22 (22 mit `--ultra`),
 7-Zip 26.06 BZip2 `-m0=BZip2 -mx=9 -mmt=1` sowie PPMd
 `-m0=PPMd:mem=64m:o=16 -mx=9 -mmt=1`. Größe und Geschwindigkeit können unterschiedliche Gewinner haben.
+
+## Experiment: mehrere Dateien auf einer Leinwand
+
+Der Python-Prototyp `tools.phasegrid_canvas` trennt das Dateiverzeichnis von der
+Regelkette. Die Startposition ist die Summe der vorigen Dateilängen; Block- und
+Dateigrenzen sind unabhängig. Pro 4-KiB-Block konkurrieren drei feste
+XOR-Punktantworten. Eine Antwort kann in den nächsten Block hineinreichen; dort
+kann eine andere Regel zeichnen. Eine begrenzte Suche behält bis zu vier
+Fortsetzungen und zählt wirklich gespeicherte Steuerbytes, Punkte und exakte
+Korrekturen. Additive Verstärkung wird hier nicht unterstützt.
+
+`pack_bundle([(basename, content_bytes, metadata_bytes), ...])` liefert
+`(archive_bytes, winning_mode)`; `unpack_bundle(archive_bytes)` liefert dieselben
+Einträge in derselben Reihenfolge, ohne Dateien zu schreiben. 1–64 Namen,
+höchstens 16 MiB Inhalt, pro Eintrag bis zu 1.024 Byte undurchsichtige
+Metadaten. Keine Dateipfade oder automatische Wiederherstellung von
+OS-Berechtigungen. Optionaler Unicode-Name bleibt unverändert; kollidierende
+Namen werden abgelehnt. Die Prüfsummen erkennen Beschädigungen, nicht die
+Urheberschaft. Der Einzeldatei-Entpacker akzeptiert dieses Experimentformat nicht; der
+separate Mehrdatei-Helfer ist unten beschrieben.
+
+Messprobe: vier Dateien pro Zeile. Die Zahlen messen das innere Archiv mit
+Namen, Längen und Dateiprüfsummen; die optionale Metadatenhülle ergänzt bei
+vier leeren Metadatenfeldern weitere 41 Byte. Dieselben Daten wurden aus jedem
+Archiv bytegleich gelesen. Lokale einmalige Stichprobe:
+
+| Daten | Original B | Eine überlappende Regel B | Kette / Runde 1 B / ms | Beste eigene Variante | Kleinster getesteter 7z-Konkurrent B / ms |
+| --- | ---: | ---: | --- | --- | --- |
+| Vier Teilstücke, wechselnde künstliche Punktantworten | 1.048.576 | 160.400 | 21.188 / 1.634 | Kette | 22.705 / 13,3 (PPMd) |
+| Vier Teilstücke, gleiche künstliche Punktantwort | 1.048.576 | 21.193 | 21.188 / 1.583 | Kette | 19.412 / 12,9 (PPMd) |
+| Vier UCI-Logger-Exporte | 3.601.441 | 3.602.509 | 3.602.504 / 1.978 | Pro Datei PhaseGrid: 81.244 B / 1.936 ms | 84.252 / 35,7 (PPMd) |
+
+7-Zip 26.06, je `-t7z -mx=9 -mmt=1`, einmal
+`-m0=LZMA2:fb=273:d=4m`, einmal `-m0=PPMd:mem=64m:o=16`. Das größere
+Profil war jeweils LZMA2: 26.467, 23.660 und 97.013 Byte. Kein
+allgemeines Kompressionsversprechen. Der Code-Test
+`python -m unittest -v tests.test_phasegrid_canvas` prüft den Regelwechsel,
+die Überlappungen, Unicode-Namen, Dateiinhalte und Metadaten.
+
+Der experimentelle Mehrdatei-Offline-Entpacker ist über den
+PhaseGrid-Dokumentvergleich als eigenständige HTML-Datei herunterladbar.
+Er validiert das gesamte CVB1-Archiv und alle Dateiprüfsummen vor dem ersten
+Speicherlink. Originale und optionale Metadaten können einzeln gespeichert
+werden. Ohne Netzwerk, Konto oder automatische Extraktion. Beim Verlassen der
+Seite werden Speicherlinks verworfen; nach der Rückkehr das Archiv erneut
+wählen. Das Erstellen von Mehrdateiarchiven bleibt in diesem Schritt beim
+Python-Prototyp.

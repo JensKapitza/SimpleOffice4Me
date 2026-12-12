@@ -26,6 +26,7 @@
 <a class="btn btn-primary" href="{{ url_for('documents.transfer_download', document_id=document_id) }}">{{ 'Download original' if g.language == 'en' else 'Original herunterladen' }}</a>
 <a class="btn btn-outline-primary" href="{{ url_for('documents.phasegrid_download', document_id=document_id) }}">PhaseGrid (.phasegrid)</a>
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.phasegrid_decoder') }}">{{ 'PhaseGrid offline decoder' if g.language == 'en' else 'PhaseGrid-Offline-Entpacker' }}</a>
+<a class="btn btn-outline-secondary" href="{{ url_for('documents.phasegrid_bundle_decoder') }}">{{ 'Multi-file offline decoder (experiment)' if g.language == 'en' else 'Mehrdatei-Offline-Entpacker (Experiment)' }}</a>
 </p>
 </main>
 {% endblock %}
