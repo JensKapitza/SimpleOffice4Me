@@ -20,7 +20,7 @@ def _cipher(query: str, page: int) -> Fernet:
     return Fernet(base64.urlsafe_b64encode(key))
 
 
-def search_link_page(store, query: str, page: int) -> dict:
+def search_link_page(store, query: str, page: int, *, include_excerpt: bool = False) -> dict:
     token = request.args.get("cursor", "")
     after = None
     if page > 1 and token and len(token) <= 256:
@@ -29,7 +29,8 @@ def search_link_page(store, query: str, page: int) -> dict:
             after = int.from_bytes(position, "big")
         except InvalidToken:
             pass  # Old or mismatched links still support ordinary page navigation.
-    result = store.search_continuation_page(query, page=page, after_rowid=after)
+    extras = {"include_excerpt": True} if include_excerpt else {}
+    result = store.search_continuation_page(query, page=page, after_rowid=after, **extras)
     if after is not None:
         result["current_cursor"] = token
     next_position = result.pop("next_rowid", None)
