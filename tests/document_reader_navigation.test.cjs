@@ -26,11 +26,11 @@ class Element {
   dispatchEvent(event) { this.fire(event.type, event); }
 }
 
-function reader(saved = {}, {stale = false, format = 'epub', find = false} = {}) {
+function reader(saved = {}, {stale = false, format = 'epub', find = false, android = false, bridge} = {}) {
   const root = new Element({format, documentVersion: 'version-1',
     savedLocator: JSON.stringify(saved), epubUrl: '/chapters', progressApi: '/progress',
     annotationApi: '/notes', pdfUrl: '/book.pdf', pageCount: '5'});
-  const names = ['status', 'position', 'error', 'epub-body', 'pdf-frame', 'prev', 'next', 'note', 'add-note'];
+  const names = ['status', 'position', 'error', 'epub-body', 'pdf-frame', 'native-pdf', 'pdf-image', 'prev', 'next', 'note', 'add-note'];
   if (stale) names.push('stale-progress', 'save-new-progress', 'save-new-status');
   const elements = Object.fromEntries(names.map(name => [name, new Element()]));
   if (stale) elements['save-new-progress'].disabled = true;
@@ -74,6 +74,10 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false} = {})
   const win = new Element();
   win.location = new URL('http://localhost/reader/book');
   win.scrollTo = opts => scrolls.push(opts.top);
+  win.navigator = {userAgent: android ? 'Mobile SimpleOffice4Me-Android/1.0' : 'Desktop'};
+  win.innerWidth = 400;
+  win.devicePixelRatio = 2;
+  win.SimpleOfficePdf = bridge;
   vm.runInNewContext(script, {
     document: {getElementById: id => id === 'reader-root' ? root : null, querySelector: () => null,
       createElement: name => Object.assign(new Element(), {tagName: name}),
@@ -325,4 +329,55 @@ test('PDF search ignores results for an edited term', async () => {
   await r.tick();
   assert.equal(new URL(r.elements['pdf-frame'].src).hash, '#page=1');
   assert.equal(r.search.results.children.length, 0);
+});
+
+test('Android waits for the PDF bridge, ignores early readiness, and renders the selected page', async () => {
+  const r = reader({}, {format: 'pdf', android: true});
+  r.elements.next.fire();
+  assert.equal(r.elements['pdf-frame'].src, undefined);
+  r.win.fire('simpleoffice:native-ready');
+  await r.runTimers(350);
+  assert.deepEqual(r.writes, []);
+  const calls = [];
+  r.win.SimpleOfficePdf = {render: async (...args) => {
+    calls.push(args);
+    return {dataUrl: 'data:image/jpeg;base64,AAAA'};
+  }};
+  r.win.fire('simpleoffice:native-ready');
+  r.win.fire('simpleoffice:native-ready');
+  await r.tick();
+  await r.runTimers(350);
+  assert.deepEqual(calls, [['http://localhost/book.pdf', 1, 800]]);
+  assert.equal(r.elements['pdf-image'].src, 'data:image/jpeg;base64,AAAA');
+  assert.equal(r.elements['pdf-frame'].src, undefined);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [2]);
+});
+
+test('Android render rejection or invalid response never loads an iframe or saves unread progress', async () => {
+  for (const render of [async () => { throw Error('rejected'); }, async () => ({})]) {
+    const r = reader({}, {format: 'pdf', android: true, bridge: {render}, stale: true});
+    await r.tick();
+    await r.runTimers(350);
+    assert.equal(r.elements['pdf-frame'].src, undefined);
+    assert.equal(r.elements['native-pdf'].classes.has('d-none'), true);
+    assert.equal(r.elements.error.classes.has('d-none'), false);
+    assert.equal(r.elements['save-new-progress'].disabled, true);
+    assert.deepEqual(r.writes, []);
+  }
+});
+
+test('Android missing bridge reports a bounded wait without opening the raw PDF', async () => {
+  const r = reader({}, {format: 'pdf', android: true});
+  await r.runTimers(5000);
+  assert.match(r.elements.error.textContent, /nicht bereit/);
+  assert.equal(r.elements['pdf-frame'].src, undefined);
+  await r.runTimers(350);
+  assert.deepEqual(r.writes, []);
+});
+
+test('PDF reader template never starts an iframe request before script initialization', () => {
+  const markup = fs.readFileSync(path.join(__dirname, '../templates/reader/book.html'), 'utf8');
+  const tag = markup.match(/<iframe data-reader-pdf-frame[^>]*>/);
+  assert.ok(tag);
+  assert.doesNotMatch(tag[0], /\bsrc\s*=/);
 });

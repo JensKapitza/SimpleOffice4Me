@@ -12,7 +12,7 @@
   {% endfor %}
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div><a href="{{ url_for('reader.shelf') }}" class="small text-decoration-none">← Bücherregal</a><h1 class="h3 mb-0">{{ book.title }}</h1>{% if book.author %}<div class="text-secondary">{{ book.author }}</div>{% endif %}</div>
-    <div class="d-flex flex-wrap gap-2"><span class="badge text-bg-secondary align-self-center">{{ book.format|upper }}</span>{% if book.format == 'pdf' %}<form method="post" action="{{ url_for('reader.grayscale_pdf', document_id=document.document_id) }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-secondary" type="submit" title="Erstellt eine Schwarz-Weiß-Kopie mit unsichtbarer OCR-Textebene">S/W-PDF mit OCR</button></form>{% endif %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.detail', document_id=document.document_id) }}">Dokument</a><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.image_preview', document_id=document.document_id) }}" target="_blank" rel="noopener noreferrer">Original öffnen</a><button class="btn btn-sm btn-outline-secondary" type="button" onclick="window.print()">Drucken</button></div>
+    <div class="d-flex flex-wrap gap-2"><span class="badge text-bg-secondary align-self-center">{{ book.format|upper }}</span>{% if book.format == 'pdf' %}<form method="post" action="{{ url_for('reader.grayscale_pdf', document_id=document.document_id) }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-secondary" type="submit" title="Erstellt eine Schwarz-Weiß-Kopie mit unsichtbarer OCR-Textebene">S/W-PDF mit OCR</button></form>{% endif %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.detail', document_id=document.document_id) }}">Dokument</a><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.image_preview', document_id=document.document_id) }}" target="_blank" rel="noopener noreferrer">{{ 'Original extern öffnen' if book.format == 'pdf' and 'SimpleOffice4Me-Android/' in request.user_agent.string else 'Original öffnen' }}</a><button class="btn btn-sm btn-outline-secondary" type="button" onclick="window.print()">Drucken</button></div>
   </div>
   <div id="reader-root" style="padding-bottom:max(1rem, env(safe-area-inset-bottom));touch-action:pan-x pan-y pinch-zoom"
        data-document-reader
@@ -83,7 +83,7 @@
           </form>
           {% endif %}
           <div data-reader-native-pdf class="text-center d-none"><img data-reader-pdf-image class="img-fluid" alt="PDF-Seite" loading="lazy" decoding="async"></div>
-          <iframe data-reader-pdf-frame title="PDF Reader" src="{{ url_for('documents.image_preview', document_id=document.document_id) }}" style="width:100%;height:75vh;border:0"></iframe>
+          <iframe data-reader-pdf-frame class="d-none" title="PDF Reader" style="width:100%;height:75vh;border:0"></iframe>
           {% else %}
           {% with speech_url=url_for('reader.read_aloud', document_id=document.document_id), speech_kind='epub' %}
             {% include 'reader/_read_aloud.html' %}

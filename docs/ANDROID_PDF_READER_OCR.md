@@ -122,3 +122,9 @@ vorhanden, kann die App nur dann mit einer englischen Android-Offlinestimme
 vorlesen, wenn diese Betriebsart bzw. der Android-Ersatz bereits freigegeben
 ist. Sonst erscheint ein Hinweis. Erkannten Text kannst du unabhängig von
 einer Stimme anzeigen.
+
+## Android-PDF-Anzeige (Teilumfang #1594)
+
+Der PDF-Reader lädt beim HTML-Aufbau kein rohes PDF-iframe mehr. In der APK wartet er bis zu fünf Sekunden auf die vorhandene native PDF-Bridge; frühe Ready-Ereignisse ohne PDF-API lösen keinen Download aus. Die native Engine erhält eine absolute lokale Vorschau-URL. Fehlt die Bridge oder schlägt das Rendern fehl, bleibt das iframe inaktiv und der Reader zeigt einen Fehler; nicht angezeigte Seiten werden nicht als neuer Lesestand gespeichert. Desktop-Web lädt das iframe weiterhin aus JavaScript.
+
+Die Android-Dokumentdetailseite bietet für PDFs zunächst einen direkten Einstieg in den bestehenden Reader und separat den Download. Das ist noch keine automatische eingebettete erste Seite. Andere Öffnungspfade, mobiles Web/PWA, echte APK-/Emulator-Abnahme und expliziter Download bleiben im Issue #1594 zu prüfen. Native URL-/ACL-Prüfungen, Renderengine und DownloadListener bleiben unverändert.
