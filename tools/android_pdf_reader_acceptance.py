@@ -44,15 +44,32 @@ def verify(page, device, origin):
     def assert_no_picker():
         assert not any(n.get("package") in DOCS_UI for n in device.nodes()), "Unexpected Android file dialog"
 
-    page.goto(origin + "/documents/", wait_until="domcontentloaded")
-    form = page.locator("#document-upload-form")
-    form.locator("#document-files").set_input_files({
-        "name": NAME, "mimeType": "application/pdf", "buffer": fixture_pdf(),
-    })
-    form.locator("button[type=submit]").click()
-    detail_link = page.get_by_role("link", name=NAME, exact=True).first
-    expect(detail_link).to_be_visible(timeout=30000)
-    detail_link.click()
+    # Seed only the synthetic fixture through the authenticated WebView and
+    # actual upload route. The Android Files picker is not part of this setup.
+    documents = origin + "/documents/"
+    response = page.goto(documents, wait_until="domcontentloaded")
+    assert response and response.ok and page.url.rstrip("/") == documents.rstrip("/"), "Documents is unavailable"
+    result = page.evaluate("""async ({name, bytes}) => {
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+      if (!csrf) throw new Error("Missing CSRF token for test fixture");
+      const data = new FormData();
+      data.set('batch_upload', '1');
+      data.append('files', new Blob([Uint8Array.from(bytes)], {type: 'application/pdf'}), name);
+      const response = await fetch('/documents/upload', {
+        method: 'POST', credentials: 'same-origin', mode: 'same-origin',
+        redirect: 'error', headers: {'X-CSRF-Token': csrf}, body: data,
+      });
+      if (!response.ok) throw new Error('PDF fixture upload failed: HTTP ' + response.status);
+      return await response.json();
+    }""", {"name": NAME, "bytes": list(fixture_pdf())})
+    assert result.get("ok") is True and result.get("stored") == 1, "PDF fixture was not stored"
+
+    page.reload(wait_until="domcontentloaded")
+    row = page.locator(".document-tree-document").filter(has=page.get_by_text(NAME, exact=True))
+    expect(row).to_have_count(1, timeout=30000)
+    page.locator('[data-tree-action="open"]').click()
+    expect(row.locator("summary")).to_be_visible()
+    row.get_by_role("link", name=re.compile(r"^(Open|Öffnen)$")).click()
     reader = page.get_by_role("link", name=READER)
     expect(reader).to_be_visible()
     assert_no_picker()
