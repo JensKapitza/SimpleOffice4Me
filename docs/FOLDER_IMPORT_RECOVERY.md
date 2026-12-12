@@ -274,3 +274,13 @@ conservative multipart estimate as batch construction (including UTF-8 path
 bytes). It prevents a known oversized file later in the selection from causing
 a preventable partial import. Valid selections still split into batches; the
 server remains authoritative for actual request limits and partial failures.
+
+Resumable folder-batch metadata snapshots now accept at most 1 MiB of UTF-8
+JSON, on both first persistence and subsequent reads. Duplicate keys, non-integer
+schema versions, invalid UTF-8 strings and excessive JSON nesting are rejected
+rather than silently choosing a value. The existing retryable HTTP 503 path
+is used before any document or inbox write. Invalid existing control files are
+preserved for diagnosis; an administrator must inspect them before retrying.
+The limit also applies to unusually large configured default tags or states.
+Valid Unicode metadata, actor isolation and the first-batch snapshot remain
+unchanged. This is not a transaction spanning the document store and upload.
