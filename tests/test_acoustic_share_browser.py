@@ -81,6 +81,16 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 page.goto(self.base_url + "/quick-share", wait_until="networkidle")
                 panel = page.locator("[data-acoustic-media]")
                 panel.locator("summary").tap()
+                placeholders = {}
+                for selector in ("[data-media-outgoing]", "[data-media-preview]"):
+                    image = panel.locator(selector)
+                    expect(image).to_be_hidden()
+                    placeholders[selector] = image.get_attribute("src")
+                    self.assertTrue(placeholders[selector].startswith("data:image/gif;"))
+                save = panel.locator("[data-media-save]")
+                expect(save).to_be_hidden()
+                self.assertIsNone(save.get_attribute("href"))
+                self.assertIsNone(save.get_attribute("download"))
                 panel.locator("[data-media-band]").select_option("audible")
                 page.evaluate("""() => {
                   const expose = URL.createObjectURL.bind(URL);
@@ -112,8 +122,10 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 panel.locator("[data-media-file]").set_input_files({
                     "name": "quick-share-source.png", "mimeType": "image/png", "buffer": bytes(fixture),
                 })
-                panel.locator("[data-media-prepare]").tap()
                 outgoing = panel.locator("[data-media-outgoing]")
+                expect(outgoing).to_be_hidden()
+                self.assertEqual(placeholders["[data-media-outgoing]"], outgoing.get_attribute("src"))
+                panel.locator("[data-media-prepare]").tap()
                 expect(outgoing).to_be_visible(timeout=12000)
                 page.wait_for_function(
                     "document.querySelector('[data-media-outgoing]').naturalWidth > 0", timeout=8000,
@@ -146,6 +158,15 @@ class AcousticShareBrowserTests(unittest.TestCase):
                 result = downloaded.value
                 self.assertEqual("bild.png", result.suggested_filename)
                 self.assertEqual(bytes(original), Path(result.path()).read_bytes())
+                # Exercise the same reset used when the page is left or cached.
+                page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+                for selector, placeholder in placeholders.items():
+                    image = panel.locator(selector)
+                    expect(image).to_be_hidden()
+                    self.assertEqual(placeholder, image.get_attribute("src"))
+                expect(save).to_be_hidden()
+                self.assertIsNone(save.get_attribute("href"))
+                self.assertIsNone(save.get_attribute("download"))
                 self.assertNotIn("POST", request_methods)
                 context.close()
             finally:

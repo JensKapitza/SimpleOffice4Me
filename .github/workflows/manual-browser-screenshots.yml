@@ -25,6 +25,7 @@ on:
       - tests/test_federation_admin_policy_ui.py
       - tests/test_federation_diagnostics.py
       - templates/documents/nav.html
+      - templates/quick_share/**
       - .github/workflows/manual-browser-screenshots.yml
       - requirements-ci-pip.in
       - requirements-ci-pip.txt
