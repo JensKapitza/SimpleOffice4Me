@@ -15,6 +15,8 @@ on:
       - 'pyproject.toml'
       - 'tools/generate_sbom.py'
       - 'tools/check_container_image_sbom.py'
+      - 'tools/check_container_phasepack_zstd.py'
+      - 'app/simpleoffice_file_zstd.py'
       - 'tests/test_sbom_xml.py'
       - 'tests/test_container_image_sbom.py'
       - '.github/workflows/docker-build.yml'
@@ -140,6 +142,9 @@ jobs:
               "sys_platform": sys.platform,
           }, sort_keys=True))
           ' > "$marker_environment"
+          # Run the built image (not the runner's CLI), as the normal app user.
+          docker run --rm --network none --read-only --user simpleoffice \
+            --entrypoint /opt/simpleoffice4me/.venv/bin/python "$image" tools/check_container_phasepack_zstd.py
           python tools/generate_sbom.py \
             --python-environment "$site_packages" --marker-environment "$marker_environment" \
             --extra ocr \
@@ -162,7 +167,8 @@ jobs:
             -o "cyclonedx-xml@1.6=artifacts/container/${{ matrix.arch }}-image.cdx.xml"
           python tools/check_container_image_sbom.py \
             --python-sbom "artifacts/container/${{ matrix.arch }}-python.cdx.json" \
-            --image-sbom "artifacts/container/${{ matrix.arch }}-image.cdx.json"
+            --image-sbom "artifacts/container/${{ matrix.arch }}-image.cdx.json" \
+            --require-debian-package zstd
 
           validator="$RUNNER_TEMP/cyclonedx"
           curl --fail --location --retry 3 \
