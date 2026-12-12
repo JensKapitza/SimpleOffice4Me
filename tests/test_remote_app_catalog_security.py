@@ -306,6 +306,40 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
             self.assertNotIn('data-local-service="documents"', body)
             self.assertEqual(403, self.client.get("/documents/").status_code)
 
+    def test_typed_local_catalog_uses_session_permissions_and_no_store(self) -> None:
+        endpoint = "/remote/apps/capabilities"
+        self.assertEqual(302, app.test_client().get(endpoint).status_code)
+        self.root.mkdir(parents=True, exist_ok=True)
+        response = self.client.get(endpoint, query_string={"agent": "remote", "root": "/untrusted"})
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(response.cache_control.private)
+        self.assertTrue(response.cache_control.no_store)
+        payload = response.get_json()
+        self.assertEqual("local", payload["source"])
+        self.assertEqual(1, payload["version"])
+        entries = payload["capabilities"]
+        self.assertEqual("available", entries["storage"]["status"])
+        self.assertEqual("/documents/", entries["documents"]["href"])
+        self.assertNotIn(str(self.root), response.get_data(as_text=True))
+        self.assertNotIn("/untrusted", response.get_data(as_text=True))
+        self.assertEqual(405, self.client.post(endpoint).status_code)
+        with app.app_context():
+            db = database.get_db()
+            db.execute(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) "
+                "VALUES(?, 'documents', 0, CURRENT_TIMESTAMP)", (self.user_id,),
+            )
+            db.commit()
+        with patch("app.local_system_status.document_storage_usage", side_effect=AssertionError("denied probe")):
+            denied = self.client.get(endpoint, query_string={"user_id": self.user_id + 1, "is_admin": 1})
+        self.assertEqual(200, denied.status_code)
+        self.assertTrue(denied.cache_control.no_store)
+        entries = denied.get_json()["capabilities"]
+        self.assertEqual({"kind": "status", "status": "denied"}, entries["storage"])
+        self.assertEqual({"kind": "web", "status": "denied"}, entries["documents"])
+        self.assertEqual("available", entries["clock"]["status"])
+        self.assertEqual(403, self.client.get("/documents/").status_code)
+
     def test_admin_catalog_and_user_view_preserve_distinct_scope(self) -> None:
         catalog = RemoteAppCatalog(self.root)
         catalog.publish(label="Administration only", executable=str(self.executable))
