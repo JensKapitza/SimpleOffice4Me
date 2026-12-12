@@ -138,6 +138,21 @@ def install(root: str | Path) -> dict[str, Any]:
     return status(root)
 
 
+def _terminate_failed_start(process: subprocess.Popen) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            # TimeoutExpired includes the command line (and instance token).
+            raise RuntimeError("Companion-Agent konnte nicht beendet werden") from None
+
+
 def start(root: str | Path) -> dict[str, Any]:
     current = status(root)
     if not current["installed"]:
@@ -174,31 +189,38 @@ def start(root: str | Path) -> dict[str, Any]:
         kwargs["start_new_session"] = True
 
     process = subprocess.Popen(command, **kwargs)
-    state = _read_state(root_path)
-    state.update(
-        {
-            "version": STATE_VERSION,
-            "installed": True,
-            "pid": process.pid,
-            "instance_token": instance_token,
-            "stop_pending": False,
-        }
-    )
-    _write_state(root_path, state)
+    started = False
+    try:
+        state = _read_state(root_path)
+        state.update(
+            {
+                "version": STATE_VERSION,
+                "installed": True,
+                "pid": process.pid,
+                "instance_token": instance_token,
+                "stop_pending": False,
+            }
+        )
+        _write_state(root_path, state)
 
-    deadline = time.monotonic() + 3
-    while time.monotonic() < deadline:
-        current = status(root_path)
-        if current["running"]:
-            return current
-        if process.poll() is not None:
-            break
-        time.sleep(0.1)
-
-    state = _read_state(root_path)
-    state.update({"pid": 0, "instance_token": "", "stop_pending": False})
-    _write_state(root_path, state)
-    raise RuntimeError("Companion-Agent konnte nicht gestartet werden")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                break
+            current = status(root_path)
+            if current["running"] and current["pid"] == process.pid and process.poll() is None:
+                started = True
+                return current
+            time.sleep(0.1)
+        raise RuntimeError("Companion-Agent konnte nicht gestartet werden")
+    finally:
+        if not started:
+            # Reap only the child we launched, never a PID read from disk.
+            _terminate_failed_start(process)
+            state = _read_state(root_path)
+            if state.get("instance_token") == instance_token and state.get("pid") == process.pid:
+                state.update({"pid": 0, "instance_token": "", "stop_pending": False})
+                _write_state(root_path, state)
 
 
 def stop(root: str | Path) -> dict[str, Any]:
