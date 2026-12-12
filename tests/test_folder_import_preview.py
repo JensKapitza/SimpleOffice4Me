@@ -138,6 +138,54 @@ class FolderImportPreviewTests(PublicHttpTestCase):
                         self.assertNotIn("files", payload)
                         self.assertEqual(before, self.stored_count())
 
+    def test_resumable_upload_rejects_cross_batch_paths_before_inbox_writes(self):
+        extra = {"import_id": "a" * 32, "batch_upload": "1"}
+        first = self.client.post(
+            "/documents/upload", data=folder_batch(["root/Reports/a.txt"], [b"alpha"], extra=extra),
+            headers=self.headers,
+        )
+        self.assertEqual(200, first.status_code)
+        before = self.stored_count()
+        with patch("app.documents_routes_upload.begin_web_inbox_upload") as begin:
+            conflict = self.client.post(
+                "/documents/upload",
+                data=folder_batch(["root/new.txt", "root/reports/b.txt"], [b"new", b"beta"], extra=extra),
+                headers=self.headers,
+            )
+            begin.assert_not_called()
+        self.assertEqual(409, conflict.status_code)
+        self.assertEqual(0, conflict.get_json()["stored"])
+        self.assertFalse(conflict.get_json()["retryable"])
+        self.assertEqual(before, self.stored_count())
+        replay = self.client.post(
+            "/documents/upload", data=folder_batch(["root/Reports/a.txt"], [b"alpha"], extra=extra),
+            headers=self.headers,
+        )
+        self.assertEqual(200, replay.status_code)
+        self.assertEqual(before, self.stored_count())
+        corrected = self.client.post(
+            "/documents/upload", data=folder_batch(["root/NEW.txt"], [b"new"], extra=extra),
+            headers=self.headers,
+        )
+        self.assertEqual(200, corrected.status_code)
+        self.assertEqual(before + 1, self.stored_count())
+
+    def test_unavailable_path_registry_stops_resumable_upload_before_writes(self):
+        before = self.stored_count()
+        with patch("app.documents_routes_upload.reserve_folder_batch_paths", side_effect=OSError("private")), \
+                patch("app.documents_routes_upload.begin_web_inbox_upload") as begin:
+            response = self.client.post(
+                "/documents/upload",
+                data=folder_batch(["root/a.txt"], [b"alpha"], extra={"import_id": "b" * 32}),
+                headers=self.headers,
+            )
+            begin.assert_not_called()
+        self.assertEqual(503, response.status_code)
+        self.assertEqual(0, response.get_json()["stored"])
+        self.assertTrue(response.get_json()["retryable"])
+        self.assertNotIn("private", response.get_data(as_text=True))
+        self.assertEqual(before, self.stored_count())
+
     def test_duplicate_detected_across_shared_library(self):
         content = b"shared bytes"
         upload = folder_batch(["root/mine.txt"], [content], extra={"batch_upload": "1"})
