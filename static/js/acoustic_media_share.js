@@ -11,6 +11,7 @@
   const resume = get('resume'), discard = get('discard'), retained = get('retained');
   const budget = get('budget'), status = get('status'), progress = get('progress');
   const save = get('save'), image = get('preview'), audio = get('audio');
+  const emptyPreview = image.src, emptyOutgoing = outgoing.src;
   const german = document.documentElement.lang !== 'en';
   const msg = (de, en) => german ? de : en;
   let active = null, objectUrl = null, previewFile = null, preparing = false, verified = null;
@@ -41,8 +42,9 @@
 
   function clearResult() {
     for (const element of [save, image, audio]) element.hidden = true;
+    save.removeAttribute('download');
     save.removeAttribute('href');
-    image.removeAttribute('src'); audio.removeAttribute('src');
+    image.src = emptyPreview; audio.removeAttribute('src');
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = null;
     verified = null;
@@ -310,7 +312,7 @@
 
   function clearOutgoing() {
     outgoing.hidden = true;
-    outgoing.removeAttribute('src');
+    outgoing.src = emptyOutgoing;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = null;
     previewFile = null;

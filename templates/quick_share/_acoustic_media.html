@@ -15,7 +15,7 @@
         </div>
         <div class="col-sm-auto"><button type="button" class="btn btn-outline-secondary" data-media-prepare>{{ 'Prepare picture preview' if en else 'Bildvorschau vorbereiten' }}</button></div>
       </div>
-      <img class="img-fluid rounded mt-2" data-media-outgoing hidden loading="lazy" decoding="async" alt="{{ 'Prepared image as it will be sent' if en else 'Vorbereitetes Bild, wie es gesendet wird' }}">
+      <img class="img-fluid rounded mt-2" data-media-outgoing hidden src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" loading="lazy" decoding="async" alt="{{ 'Prepared image as it will be sent' if en else 'Vorbereitetes Bild, wie es gesendet wird' }}">
       <p class="form-text">{{ 'Small previews may not show readable text. Your original stays unchanged. For a retry keep the same prepared copy.' if en else 'Text kann in einer kleinen Vorschau unleserlich sein. Das Original bleibt unverändert. Für einen erneuten Sendeversuch dieselbe vorbereitete Kopie behalten.' }}</p>
       <p id="acoustic-media-budget" class="form-text" data-media-budget aria-live="polite"></p>
       <div class="row g-3 mb-3">
@@ -47,8 +47,8 @@
       <p class="form-text" data-media-retained role="status" hidden></p>
       <progress class="w-100 mt-2" data-media-progress hidden aria-label="{{ 'File transfer progress' if en else 'Fortschritt der Dateiübertragung' }}"></progress>
       <p class="small mt-2" role="status" aria-live="polite" data-media-status></p>
-      <img class="img-fluid rounded" data-media-preview hidden loading="lazy" decoding="async" alt="{{ 'Received image' if en else 'Empfangenes Bild' }}">
+      <img class="img-fluid rounded" data-media-preview hidden src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" loading="lazy" decoding="async" alt="{{ 'Received image' if en else 'Empfangenes Bild' }}">
       <audio data-media-audio controls preload="none" hidden></audio>
-      <a class="btn btn-outline-secondary mt-2" data-media-save hidden download>{{ 'Save verified file' if en else 'Geprüfte Datei speichern' }}</a>
+      <a class="btn btn-outline-secondary mt-2" data-media-save hidden>{{ 'Save verified file' if en else 'Geprüfte Datei speichern' }}</a>
     </div>
   </details>
