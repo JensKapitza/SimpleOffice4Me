@@ -25,12 +25,16 @@ class Inspector {
       }
     });
     socket.addEventListener('close', () => this.disconnect());
+    socket.addEventListener('error', () => {
+      if (this.disconnected) return;
+      this.disconnect(new Error('Inspector transport error'));
+      socket.close();
+    });
   }
 
-  disconnect() {
+  disconnect(error = new Error('Inspector disconnected')) {
     if (this.disconnected) return;
     this.disconnected = true;
-    const error = new Error('Inspector disconnected');
     for (const request of this.pending.values()) {
       clearTimeout(request.timer);
       request.reject(error);

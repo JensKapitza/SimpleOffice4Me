@@ -70,7 +70,7 @@ function handshakeSocket(t) {
 function assertHandshakeClean(socket, connected = false) {
   const {getEventListeners} = require('node:events');
   assert.equal(getEventListeners(socket, 'open').length, 0);
-  assert.equal(getEventListeners(socket, 'error').length, 0);
+  assert.equal(getEventListeners(socket, 'error').length, connected ? 1 : 0);
   assert.equal(getEventListeners(socket, 'close').length, connected ? 1 : 0);
 }
 
@@ -104,4 +104,24 @@ test('connect removes handshake listeners on success but still observes disconne
   const request = assert.rejects(inspector.send('Runtime.enable'), /Inspector disconnected/);
   socket.close();
   await request;
+});
+
+test('connected transport errors cancel requests and event waits before close', async () => {
+  const socket = new FakeSocket();
+  let closes = 0;
+  socket.close = () => { closes++; };
+  const inspector = new Inspector(socket);
+  const request = assert.rejects(inspector.send('Runtime.evaluate', {}, 50), /Inspector transport error/);
+  const event = assert.rejects(inspector.waitFor('Debugger.paused', 50), /Inspector transport error/);
+  socket.dispatchEvent(new Event('error'));
+  await Promise.all([request, event]);
+  assert.equal(inspector.pending.size, 0);
+  assert.equal(inspector.listeners.size, 0);
+  socket.message({method: 'Debugger.paused', params: {late: true}});
+  socket.dispatchEvent(new Event('error'));
+  socket.dispatchEvent(new Event('close'));
+  inspector.close();
+  assert.equal(inspector.events.length, 0);
+  assert.equal(closes, 1);
+  await assert.rejects(inspector.send('Runtime.enable'), /Inspector disconnected/);
 });
