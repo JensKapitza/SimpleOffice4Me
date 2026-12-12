@@ -154,3 +154,42 @@ test('complete selection rejects conflicts even across the 100-file batch bounda
   assert.equal(folderSelectionProblem(selection(['root/' + 'é'.repeat(2046)])), 'pathTooLong');
   assert.equal(folderSelectionProblem([{name: 'single.txt'}]), '');
 });
+
+test('nonportable or malformed paths in later batches prevent the entire selection', () => {
+  const filler = Array.from({length: 100}, (_, i) => 'root/filler-' + i);
+  for (const invalid of ['root/CON.txt', 'root/COM\u00b9/a.txt', 'root/a?.txt', 'root/CON .txt',
+    'root/a./b.txt', 'root/a\u00a0/b.txt', 'root/../b.txt', 'root//b.txt', 'root/cafe\u0301.txt',
+    'root/' + 'é'.repeat(128), 'root/' + 'a/'.repeat(65) + 'b.txt', 'root/a\u007f.txt',
+    'root/a\ud800.txt']) {
+    assert.equal(folderSelectionProblem(selection([...filler, invalid])), 'invalidPath', invalid);
+  }
+});
+
+test('portable Unicode paths and exact depth and segment boundaries remain valid', () => {
+  const paths = ['root/café.txt', 'root/COM10.txt', 'root/CONSOLE.txt', 'root/a[b].txt',
+    'root/' + 'a'.repeat(255), 'root/' + 'a/'.repeat(64) + 'b.txt', 'root/emoji-😀.txt'];
+  for (const path of paths) assert.equal(folderSelectionProblem(selection([path])), '', path);
+  assert.equal(folderSelectionProblem(selection(['root/' + 'é'.repeat(2046)])), 'pathTooLong');
+});
+
+test('Unicode case-fold collisions across batches include filenames, directory aliases and ancestors', () => {
+  const filler = Array.from({length: 99}, (_, i) => 'root/filler-' + i);
+  for (const [first, last] of [
+    ['root/Straße.txt', 'root/STRASSE.txt'],
+    ['root/ﬃ.txt', 'root/FFI.txt'],
+    ['root/ΟΣ.txt', 'root/οσ.txt'],
+    ['root/ẞ.txt', 'root/ss.txt'],
+    ['root/Ꭰ.txt', 'root/ꭰ.txt'],
+    ['root/Straße/a.txt', 'root/STRASSE/b.txt'],
+    ['root/Straße', 'root/STRASSE/child.txt'],
+    ['root/STRASSE/child.txt', 'root/Straße'],
+  ]) {
+    assert.equal(folderSelectionProblem(selection([first, ...filler, last])), 'pathConflict', `${first} / ${last}`);
+  }
+});
+
+test('case folding preserves distinct dotless I and shared directory spellings', () => {
+  const paths = ['root/i.txt', 'root/ı.txt', 'root/İ.txt', 'root/Straße/a.txt',
+    'root/Straße/b.txt', 'root/Strass/child.txt'];
+  assert.equal(folderSelectionProblem(selection(paths)), '');
+});
