@@ -262,3 +262,10 @@ oder Erfolgsbestätigung; die Auswahl kann erneut versucht werden. Die
 Diagnose protokolliert nur den Ausnahmetyp, keine Dateiinhalte oder
 Ausnahmetexte. Der Größenlimit-Fehler bleibt HTTP 400. Es werden weder
 Dokumente gespeichert noch Herkunftsdaten geändert.
+
+The browser checks that each selected file fits into an otherwise empty upload
+batch before creating a checkpoint or sending any request. This uses the same
+conservative multipart estimate as batch construction (including UTF-8 path
+bytes). It prevents a known oversized file later in the selection from causing
+a preventable partial import. Valid selections still split into batches; the
+server remains authoritative for actual request limits and partial failures.

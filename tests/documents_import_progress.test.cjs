@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {send, createProgress, folderSelectionProblem} = require('../static/js/documents_import_progress.js');
+const {send, createProgress, folderSelectionProblem, uploadEntryBytes, uploadSelectionProblem} = require('../static/js/documents_import_progress.js');
 
 class FakeRequest extends EventTarget {
   static current;
@@ -192,4 +192,26 @@ test('case folding preserves distinct dotless I and shared directory spellings',
   const paths = ['root/i.txt', 'root/ı.txt', 'root/İ.txt', 'root/Straße/a.txt',
     'root/Straße/b.txt', 'root/Strass/child.txt'];
   assert.equal(folderSelectionProblem(selection(paths)), '');
+});
+
+test('oversized file after the first hundred entries is rejected before upload', () => {
+  const files = Array.from({length: 100}, (_, i) => ({name: `f-${i}.txt`, size: 10}));
+  const last = {name: 'large.txt', size: 9000, webkitRelativePath: 'root/large.txt'};
+  for (const isFolder of [false, true]) {
+    assert.equal(uploadSelectionProblem([...files, last], isFolder, 9000), 'fileTooLarge');
+    assert.equal(uploadSelectionProblem(files, isFolder, 9000), '');
+  }
+});
+
+test('request overhead and UTF-8 path bytes match batch calculation at the boundary', () => {
+  const file = {name: 'a.txt', size: 100, webkitRelativePath: 'r/é/a.txt'};
+  const path = file.webkitRelativePath;
+  assert.equal(uploadEntryBytes(file, path), 4216);
+  assert.equal(uploadSelectionProblem([file], true, 6264), '');
+  assert.equal(uploadSelectionProblem([file], true, 6263), 'fileTooLarge');
+  assert.equal(uploadSelectionProblem([file], false, 6244), '');
+  assert.equal(uploadSelectionProblem([file], false, 6243), 'fileTooLarge');
+  for (const limit of [0, NaN, 1.5, Infinity]) {
+    assert.equal(uploadSelectionProblem([file], false, limit), 'uploadLimitInvalid');
+  }
 });

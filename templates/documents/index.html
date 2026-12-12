@@ -449,8 +449,10 @@
   };
   const uploadBrowserSelection = async (selected, isFolder, sourceIdentity) => {
     const maxRequestBytes = Number(form.dataset.maxUploadBytes || 0);
-    if (!Number.isSafeInteger(maxRequestBytes) || maxRequestBytes <= 0) {
-      status.textContent = STR.uploadLimitInvalid;
+    const sizeProblem = window.SimpleOfficeDocumentUpload.uploadSelectionProblem(
+      selected, isFolder, maxRequestBytes);
+    if (sizeProblem) {
+      status.textContent = STR[sizeProblem];
       status.setAttribute('role', 'alert');
       return;
     }
@@ -508,14 +510,13 @@
         while (end < totalFiles && batch.length < maxFolderBatchFiles) {
           const file = selected[end];
           const path = isFolder ? file.webkitRelativePath || file.name : '';
-          const pathBytes = isFolder ? new TextEncoder().encode(path).length : 0;
           const candidatePaths = isFolder ? [...batchPaths, path] : [];
           const candidatePathBytes = isFolder
             ? new TextEncoder().encode(JSON.stringify(candidatePaths)).length : 0;
           const candidateSourceBytes = isFolder ? new TextEncoder().encode(JSON.stringify(
             Array(candidatePaths.length).fill(sourceIdentity)
           )).length : 0;
-          const entryBytes = file.size + pathBytes * 2 + 4096;
+          const entryBytes = window.SimpleOfficeDocumentUpload.uploadEntryBytes(file, path);
           if (batch.length && (bodyBytes + entryBytes > maxRequestBytes ||
               candidatePathBytes > maxFolderPathManifestBytes ||
               candidateSourceBytes > maxFolderSourceManifestBytes)) break;
