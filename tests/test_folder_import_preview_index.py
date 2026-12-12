@@ -189,3 +189,27 @@ class FolderImportPreviewIndexTests(unittest.TestCase):
         size = (self.store.documents / "a.json").stat().st_size
         with patch("app.folder_import_preview_index.MAX_PREVIEW_METADATA_BYTES", size, create=True):
             self.assertEqual(({("ab" * 32, 5)}, False), preview_content_hashes(self.store, 10))
+
+    def test_deadline_discards_partial_matches_without_writes(self):
+        self.create_index({"document_id": "a", "sha256": "ab" * 32},
+                          {"document_id": "b", "sha256": "cd" * 32})
+        before = {p: p.read_bytes() for p in self.store.root.rglob("*") if p.is_file()}
+        with patch("app.folder_import_preview_index.monotonic", side_effect=[0, 0, 4], create=True):
+            self.assertEqual((set(), True), preview_content_hashes(self.store, 10))
+        self.assertEqual(before, {p: p.read_bytes() for p in self.store.root.rglob("*") if p.is_file()})
+
+    def test_deadline_after_final_row_including_private_metadata(self):
+        self.create_index({"document_id": "a", "sha256": "ab" * 32,
+                           "attributes": {"chat_attachment": {"visibility": "chat"}}})
+        with patch("app.folder_import_preview_index.monotonic", side_effect=[0, 0, 3], create=True):
+            self.assertEqual((set(), True), preview_content_hashes(self.store, 10))
+        with patch("app.folder_import_preview_index.monotonic", return_value=0, create=True):
+            self.assertEqual((set(), False), preview_content_hashes(self.store, 10))
+
+    def test_sqlite_progress_handler_interrupts_expired_query(self):
+        self.create_index({"document_id": "a", "sha256": "ab" * 32})
+        with patch("app.folder_import_preview_index.PREVIEW_SQLITE_PROGRESS_STEPS", 1, create=True), \
+             patch("app.folder_import_preview_index.monotonic", side_effect=[0, 4], create=True), \
+             patch("app.folder_import_preview_index.open_file_under") as open_metadata:
+            self.assertEqual((set(), True), preview_content_hashes(self.store, 10))
+        open_metadata.assert_not_called()

@@ -275,6 +275,14 @@ bytes). It prevents a known oversized file later in the selection from causing
 a preventable partial import. Valid selections still split into batches; the
 server remains authoritative for actual request limits and partial failures.
 
+Zusätzlich begrenzt ein kooperatives Zeitbudget von drei Sekunden den
+lesenden Bestandsabgleich: SQLite prüft die Frist während der Abfrage, und
+die Anwendung prüft sie zwischen Metadatensätzen sowie vor der Rückgabe.
+Bei Ablauf sind alle Bestandstreffer unbekannt. Die Prüfung innerhalb der
+Auswahl und der Import bleiben davon unabhängig. Die Frist ist kein
+garantierter HTTP-Timeout: blockierende Dateisystemoperationen, SQLite-
+Sperrwartezeiten und einzelne JSON-Parseraufrufe können sie überschreiten.
+
 Resumable folder-batch metadata snapshots now accept at most 1 MiB of UTF-8
 JSON, on both first persistence and subsequent reads. Duplicate keys, non-integer
 schema versions, invalid UTF-8 strings and excessive JSON nesting are rejected
