@@ -133,6 +133,37 @@ class FolderImportBrowserConflictTests(unittest.TestCase):
                 preview_button.click()
                 expect(page.locator("#folder-import-preview tbody")).to_contain_text("root/Reports/b.txt")
                 self.assertEqual(1, page.evaluate("window.previewRequests"))
+                # Reject a file that cannot fit even an otherwise empty batch,
+                # before sending any preceding files (folder and flat selection).
+                page.evaluate("""() => {
+                  const form = document.getElementById('document-upload-form');
+                  window.originalUploadLimit = form.dataset.maxUploadBytes;
+                  form.dataset.maxUploadBytes = '7000';
+                }""")
+                for selector in ("#document-folder", "#document-files"):
+                    page.locator(selector).evaluate("""input => {
+                      const transfer = new DataTransfer();
+                      for (let i = 0; i <= 100; i++) {
+                        const name = 'file-' + i + '.txt';
+                        const file = new File([i === 100 ? new Uint8Array(7000) : 'x'], name);
+                        if (input.id === 'document-folder') {
+                          Object.defineProperty(file, 'webkitRelativePath', {value: 'root/' + name});
+                        }
+                        transfer.items.add(file);
+                      }
+                      input.files = transfer.files;
+                      input.dispatchEvent(new Event('change', {bubbles: true}));
+                    }""")
+                    page.locator("#document-upload-form").evaluate(
+                        "form => form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))"
+                    )
+                    expect(selection).to_have_attribute("role", "alert")
+                    expect(selection).to_contain_text(re.compile(r"exceeds the upload limit|überschreitet das Upload-Limit"))
+                    self.assertEqual([], page.evaluate("window.uploadBatches"))
+                    expect(page.locator("#cancel-folder-import")).to_be_hidden()
+                page.evaluate("""() => {
+                  document.getElementById('document-upload-form').dataset.maxUploadBytes = window.originalUploadLimit;
+                }""")
                 self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(1001)])
                 self.assertTrue(submit.is_enabled())
                 page.locator("#document-upload-form button[type=submit]").click()
