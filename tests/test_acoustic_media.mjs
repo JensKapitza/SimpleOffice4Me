@@ -379,3 +379,49 @@ for (const outcome of ['success', 'failure']) {
     assert.deepEqual(revoked, urls);
   });
 }
+
+for (const action of ['selection', 'pagehide']) {
+  test(`keeps inactive media markup valid after ${action}`, () => {
+    const source = readFileSync(new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+    const controls = new Map(), events = new Map();
+    function control(name) {
+      if (!controls.has(name)) controls.set(name, {
+        addEventListener(event, callback) { this[event] = callback; },
+        removeAttribute(name) { delete this[name]; },
+      });
+      return controls.get(name);
+    }
+    const placeholder = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    control('preview').src = control('outgoing').src = placeholder;
+    control('file').files = [];
+    control('repeat').value = '1';
+    const panel = {querySelector: selector => control(selector.slice(12, -1))};
+    const document = {
+      querySelector: selector => selector === '[data-acoustic-media]' ? panel : null,
+      documentElement: {lang: 'en'},
+    };
+    const window = {
+      addEventListener: (event, callback) => events.set(event, callback),
+      AcousticMediaCodec: {LIMIT: 16384, duration: () => 1},
+    };
+    new Function('document', 'window', 'clearTimeout', source)(document, window, () => {});
+    control('outgoing').src = 'blob:prepared';
+    if (action === 'selection') {
+      control('file').change();
+    } else {
+      control('preview').src = 'blob:received';
+      control('audio').src = 'blob:received';
+      control('save').href = 'blob:received';
+      control('save').download = 'received.png';
+      events.get('pagehide')();
+      assert.equal(control('preview').hidden, true);
+      assert.equal(control('preview').src, placeholder);
+      assert.equal(control('audio').src, undefined);
+      assert.equal(control('save').hidden, true);
+      assert.equal(control('save').href, undefined);
+      assert.equal(control('save').download, undefined);
+    }
+    assert.equal(control('outgoing').hidden, true);
+    assert.equal(control('outgoing').src, placeholder);
+  });
+}
