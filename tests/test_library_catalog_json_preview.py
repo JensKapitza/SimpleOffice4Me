@@ -48,7 +48,7 @@ class CatalogJsonPreviewTests(unittest.TestCase):
         self.assertFalse(list(self.root.iterdir()))
 
     def test_bad_version_or_unknown_field_never_partially_previewed(self):
-        for version in (True, 1.0, 3):
+        for version in (True, 1.0, 4):
             with self.subTest(version=version), self.assertRaisesRegex(CsvMigrationError, "unsupported_catalog_format"):
                 self.preview([self.book], version=version)
         with self.assertRaisesRegex(CsvMigrationError, "invalid_catalog_record"):

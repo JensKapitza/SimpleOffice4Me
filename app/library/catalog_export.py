@@ -5,9 +5,10 @@ from ..object_store import ObjectStore
 from .catalog import _is_book
 from .store import LibraryStore
 
-CATALOG_VERSION = 2
-_METADATA = ("isbn", "authors", "publisher", "year", "language", "genre",
+CATALOG_VERSION = 3
+_METADATA_V1_V2 = ("isbn", "authors", "publisher", "year", "language", "genre",
              "series", "series_number", "handwritten_title")
+_METADATA = (*_METADATA_V1_V2, "page_count")
 _IDENTITIES = ("library_work_id", "library_edition_id", "library_copy_id")
 
 

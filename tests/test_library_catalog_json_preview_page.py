@@ -21,10 +21,10 @@ class CatalogPreviewPageTests(PublicHttpTestCase):
         self.assertEqual(form["enctype"], "multipart/form-data")
         csrf = form.select_one('[name="_csrf_token"]')["value"]
         books = [{"source_id": key, "title": "<b>Sicherer Titel</b>",
-                  "identities": {}, "metadata": {"isbn": "9783161484100"}, "location": key}
+                  "identities": {}, "metadata": {"isbn": "9783161484100", "page_count": "<245>"}, "location": key}
                  for key in ("Regal A", "Regal B")]
         data = {"_csrf_token": csrf, "source": "probe", "file": (
-            io.BytesIO(json.dumps({"format": FORMAT, "version": 1, "books": books}).encode()), "Bücher.json")}
+            io.BytesIO(json.dumps({"format": FORMAT, "version": 3, "books": books}).encode()), "Bücher.json")}
         response = self.client.post(self.path, data=data)
         self.assertEqual(response.status_code, 200)
         result = BeautifulSoup(response.data, "html.parser").select_one('section[aria-labelledby="book-json-results"]')
@@ -33,6 +33,7 @@ class CatalogPreviewPageTests(PublicHttpTestCase):
         self.assertIn("Regal B", result.get_text())
         self.assertIn("<b>Sicherer Titel</b>", result.get_text())
         self.assertIsNone(result.select_one("b"))
+        self.assertIn("<245>", result.get_text())
         self.assertEqual(len(result.select("button, form")), 0)
         member = self.client.application.test_client()
         self._register(self.client, "member")
