@@ -40,10 +40,14 @@ def fixture_pdf() -> bytes:
 
 
 def verify(page, device, origin):
-    from tools.android_sms_download_acceptance import DOCS_UI, system_save
+    from tools.android_acoustic_media_acceptance import cancel_system_save
+    from tools.android_sms_download_acceptance import APP, DOCS_UI, system_save
+
+    picker_baseline = device.download_phases().count("picker-opened")
 
     def assert_no_picker():
         assert not any(n.get("package") in DOCS_UI for n in device.nodes()), "Unexpected Android file dialog"
+        assert device.download_phases().count("picker-opened") == picker_baseline, "Unexpected native download"
 
     # Seed only the synthetic fixture through the authenticated WebView and
     # actual upload route. The Android Files picker is not part of this setup.
@@ -104,5 +108,7 @@ def verify(page, device, origin):
     expect(page.get_by_role("link", name=DOWNLOAD)).to_be_visible()
     page.get_by_role("link", name=DOWNLOAD).click()
     device.wait_node(system_save, "Save PDF")
-    device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    cancel_system_save(device)
+    device.wait_node(lambda node: node.get("package") == APP, "return to SimpleOffice after canceling PDF download")
+    page.wait_for_function("() => document.visibilityState === 'visible' && document.hasFocus()")
     print("simpleoffice_android_pdf_reader_no_implicit_download=pass", flush=True)
