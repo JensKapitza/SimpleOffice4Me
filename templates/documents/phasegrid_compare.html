@@ -17,6 +17,7 @@
 <button type="submit" class="btn btn-primary">{{ 'Run analysis' if g.language == 'en' else 'Analyse starten' }}</button>
 <p class="text-body-secondary mt-2 mb-0">{{ 'Measures this document. Deep analysis takes longer. The original is unchanged.' if g.language == 'en' else 'Misst dieses Dokument. Die Tiefenanalyse dauert länger. Das Original bleibt unverändert.' }}</p>
 </form>
+{% if packer_setup %}{% include "documents/_phasegrid_packer_setup.html" %}{% endif %}
 <dl class="row">
 <dt class="col-sm-4">{{ 'Original size' if g.language == 'en' else 'Originalgröße' }}</dt><dd class="col-sm-8">{{ original_size }} Byte</dd>
 <dt class="col-sm-4">{{ 'Selected phase' if g.language == 'en' else 'Gewählte Phase' }}</dt><dd class="col-sm-8" id="pg-phase">

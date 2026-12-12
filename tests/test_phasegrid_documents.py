@@ -67,6 +67,27 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                 self.assertIn("<li>ZIP Deflate · 1 · 25 Byte · 1.00 ms</li>", html)
                 self.assertNotIn("<li>Zstd", html)
 
+    def test_missing_packer_offer_only_lists_missing_tools_and_does_not_run_installer(self):
+        url = self.address("sensor.bin", b"fixture" * 50) + "/compare"
+        module = "app.documents_routes_phasegrid"
+        with self.client.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
+        with patch(f"{module}._rivals", return_value=[]), patch(f"{module}.subprocess") as process:
+            with patch(f"{module}.shutil.which", side_effect=lambda exe: "/mock/zstd" if exe == "zstd" else None):
+                with patch(f"{module}.is_admin", return_value=False):
+                    html = self.client.get(url).get_data(as_text=True)
+                    self.assertIn("Optionale Packer fehlen", html)
+                    self.assertIn("nicht gefunden: 7-Zip", html)
+                    self.assertNotIn("7-zip.org/download.html", html)
+                with patch(f"{module}.is_admin", return_value=True), patch(f"{module}._packer_host", return_value="debian"):
+                    html = self.client.get(url).get_data(as_text=True)
+                    self.assertIn("sudo apt install 7zip", html)
+                    self.assertNotIn("sudo apt install zstd", html)
+                    self.assertIn("https://www.7-zip.org/download.html", html)
+            with patch(f"{module}.shutil.which", return_value="/mock/installed"):
+                self.assertNotIn(b'id="pg-packer-setup"', self.client.get(url).data)
+            process.run.assert_not_called()
+
     def test_analysis_levels_are_explicit_and_unmeasured_profiles_do_not_rank(self):
         from app import app
 

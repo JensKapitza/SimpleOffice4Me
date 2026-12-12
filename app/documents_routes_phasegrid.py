@@ -7,18 +7,21 @@ from math import log2
 import base64
 import hashlib
 import io
+import platform
 import re
 from pathlib import Path
 from time import perf_counter
 import shutil
 import subprocess
+import sys
 import zipfile
 
-from flask import abort, jsonify, make_response, render_template, request, send_file
+from flask import abort, g, jsonify, make_response, render_template, request, send_file
 
 from tools.phasegrid_canvas import name_key, names_ok, pack_bundle
 from tools.phasegrid_codec import EXTENSION, pack as phasegrid_pack, unpack as phasegrid_unpack
 
+from .access_control import is_admin
 from .auth import login_required
 from .documents_core import bp
 from .documents_routes_simpleoffice_file import _PHASEPACK_SLOT, _phasepack_input, _private, _read_original
@@ -89,6 +92,35 @@ def _analysis_rivals(content, filename, mode):
     return classic, sorted(rows, key=lambda row: (row[1] is None, row[1] or 0, row[0]))
 
 
+def _packer_host():
+    if hasattr(sys, "getandroidapilevel"):
+        return "android"
+    if sys.platform == "darwin":
+        return "macos"
+    if sys.platform.startswith("linux"):
+        try:
+            debian = platform.freedesktop_os_release().get("ID") == "debian"
+        except OSError:
+            debian = False
+        if debian:
+            container = Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
+            return "container" if container else "debian"
+    return "manual"
+
+
+def _packer_setup():
+    missing = []
+    if not shutil.which("zstd"):
+        missing.append(("Zstd", "zstd", "zstd", "https://github.com/facebook/zstd/releases"))
+    if not (shutil.which("7zz") or shutil.which("7z")):
+        missing.append(("7-Zip", "7zip", "sevenzip", "https://www.7-zip.org/download.html"))
+    if not missing:
+        return None
+    target = _packer_host() if is_admin(g.user) else "admin"
+    return {"missing": missing, "target": target,
+            "packages": " ".join(tool[2 if target == "macos" else 1] for tool in missing)}
+
+
 def _analysis_details(content, archive, candidates):
     counts = Counter(content)
     n = len(content)
@@ -115,7 +147,7 @@ def phasegrid_compare(document_id):
             "documents/phasegrid_compare.html", document_id=document_id, filename=filename,
             original_size=len(content), archive_size=len(archive), ms=milliseconds, profile=profile,
             classic=classic, rivals=rivals, best=ranked[0] if ranked else None, worst=ranked[-1] if ranked else None,
-            mode=mode, details=details,
+            mode=mode, details=details, packer_setup=_packer_setup(),
         )))
 
 
