@@ -189,6 +189,101 @@ def value_decode(r, n):
         nums.append(a)
     return nums
 
+def lexical_tokens(seq):
+    strings = list(dict.fromkeys(seq))
+    if not 1 <= len(strings) <= NMAX:
+        raise ValueError('lexical count')
+    idx = {s: i for i, s in enumerate(strings)}
+    payload = bytearray(var(len(strings)))
+    for s in strings:
+        b = s.encode()
+        if len(b) > 64:
+            raise ValueError('lexical length')
+        payload.extend(var(len(b)))
+        payload.extend(b)
+    payload.extend(lane([idx[s] for s in seq]))
+    return bytes(payload)
+
+
+def unlexical(r, n):
+    count = r.var()
+    if not 1 <= count <= n:
+        raise ValueError('lexical count')
+    values = []
+    for _ in range(count):
+        size = r.var()
+        if size > 64:
+            raise ValueError('lexical length')
+        values.append(r.get(size).decode())
+    idx = unlane(r, n)
+    if any(i >= count for i in idx):
+        raise ValueError('lexical index')
+    return [values[i] for i in idx]
+
+
+LEX = re.compile(r'(-?)(0|[1-9][0-9]{0,6})(?:\.([0-9]{1,56}))?\Z')
+
+
+EXACT_VALUE = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z')
+
+
+def pack_lexical(spellings):
+    if any(len(s) > 63 or (s and not EXACT_VALUE.fullmatch(s)) for s in spellings):
+        raise ValueError('lexical spelling')
+    best = b'\x00' + lexical_tokens(spellings)
+    for places in range(5):
+        suffixes, coarse = [], []
+        for s in spellings:
+            m = LEX.fullmatch(s)
+            if not m or len(m[3] or '') < places:
+                suffixes.append('=' + s)
+                coarse.append(0)
+                continue
+            sign, whole, frac = m.groups()
+            markers = 'PN' if frac is None else 'pn'
+            frac = frac or ''
+            suffixes.append(markers[bool(sign)] + frac[places:])
+            coarse.append(int(whole + frac[:places]))
+        try:
+            candidate = bytes((places + 1,)) + value_codec(coarse) + lexical_tokens(suffixes)
+        except ValueError:
+            continue
+        if len(candidate) < len(best):
+            best = candidate
+    return best
+
+
+def unpack_lexical(r, n):
+    variant = r.get(1)[0]
+    if variant == 0:
+        results = unlexical(r, n)
+        if any(len(s) > 63 or (s and not EXACT_VALUE.fullmatch(s)) for s in results):
+            raise ValueError('lexical spelling')
+        return results
+    if variant > 5:
+        raise ValueError('lexical format')
+    places = variant - 1
+    coarse = value_decode(r, n)
+    result = []
+    for value, s in zip(coarse, unlexical(r, n)):
+        if not s or not 0 <= value < 10 ** (7 + places):
+            raise ValueError('lexical prefix')
+        tag, tail = s[0], s[1:]
+        if tag == '=':
+            if value or (tail and not EXACT_VALUE.fullmatch(tail)):
+                raise ValueError('lexical constant')
+            result.append(tail)
+            continue
+        if tag not in 'pnPN' or (tag in 'PN' and (places or tail)) or (tail and not re.fullmatch('[0-9]+', tail)):
+            raise ValueError('lexical suffix')
+        text = str(value).zfill(places + 1)
+        whole, frac = (text[:-places], text[-places:]) if places else (text, '')
+        result.append(('-' if tag in 'nN' else '') + whole + ('.' + frac + tail if tag in 'pn' else ''))
+    if any(len(s) > 63 or (s and not EXACT_VALUE.fullmatch(s)) for s in result):
+        raise ValueError('lexical spelling')
+    return result
+
+
 def pack(raw):
     if len(raw) > 4 * 1024 * 1024:
         raise ValueError('large')
@@ -214,11 +309,20 @@ def pack(raw):
             candidate_divisor, candidate_time = clock_lane(cadence)
             if len(candidate_time) < len(time):
                 step, divisor, time = cadence, candidate_divisor, candidate_time
-    vals = list(map(decimal, cols[6]))
-    precision = lane([p for v, p in vals])
-    vbody = value_codec([v for v, p in vals if p])
+    magic = b'PGC0'
+    try:
+        vals = list(map(decimal, cols[6]))
+        if any(p and dec_text(v, p) != original for (v, p), original in zip(vals, cols[6])):
+            raise ValueError('numeric spelling')
+    except ValueError:
+        magic = b'PGC1'
+        precision = b''
+        vbody = pack_lexical(cols[6])
+    else:
+        precision = lane([p for v, p in vals])
+        vbody = value_codec([v for v, p in vals if p])
     literals = b''.join((token(cols[i]) for i in range(1, 9) if i != 6))
-    frame = HOW.pack(b'PGC0', n, len(raw), ts[0], step, divisor, hashlib.sha256(raw).digest()) + time + precision + vbody + literals
+    frame = HOW.pack(magic, n, len(raw), ts[0], step, divisor, hashlib.sha256(raw).digest()) + time + precision + vbody + literals
     if unpack(frame) != raw:
         raise ValueError('noncanonical input')
     return (frame, [len(time), len(precision), len(vbody), len(literals)])
@@ -227,12 +331,16 @@ def unpack(frame):
     if not HOW.size < len(frame) <= 4 * 1024 * 1024:
         raise ValueError('frame size')
     magic, n, length, ts, step, g, digest = HOW.unpack_from(frame)
-    if magic != b'PGC0' or not 1 <= n <= NMAX or (not 1 <= length <= 4 * 1024 * 1024) or (not g):
+    if magic not in (b'PGC0', b'PGC1') or not 1 <= n <= NMAX or (not 1 <= length <= 4 * 1024 * 1024) or (not g):
         raise ValueError('metadata')
     r = Reader(frame[HOW.size:])
     timeline = unlane(r, n)
-    prec = unlane(r, n)
-    vals = iter(value_decode(r, sum((p != 0 for p in prec))))
+    if magic == b'PGC1':
+        values = unpack_lexical(r, n)
+    else:
+        prec = unlane(r, n)
+        vals = iter(value_decode(r, sum(p != 0 for p in prec)))
+        values = [dec_text(next(vals), p) if p else '' for p in prec]
     lits = [untoken(r, n) for _ in range(7)]
     r.done()
     row = io.StringIO(newline='')
@@ -245,7 +353,7 @@ def unpack(frame):
         t = (EPOCH + timedelta(microseconds=ts + i * step + inv(timeline[i]) * g)).isoformat()
         row.seek(0)
         row.truncate()
-        w.writerow([t, *(lane[i] for lane in lits[:5]), dec_text(next(vals), prec[i]) if prec[i] else '', lits[5][i], lits[6][i]])
+        w.writerow([t, *(lane[i] for lane in lits[:5]), values[i], lits[5][i], lits[6][i]])
         line = row.getvalue().encode()
         if len(out) + len(line) > length:
             raise ValueError('output size')

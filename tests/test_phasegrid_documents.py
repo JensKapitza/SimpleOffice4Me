@@ -73,6 +73,16 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         self.assertEqual(3_600_000_000, HOW.unpack_from(logger.data, 41)[4])
         self._verify_offline("logger-gaps.csv", raw, logger.data, html, expect, sync_playwright)
         print("simpleoffice_phasegrid_logger_offline_sha256=pass", flush=True)
+        from tests.test_phasegrid_logger import precise_fixture
+        raw = precise_fixture()
+        url = self.address("logger-precision.csv", raw)
+        compared = self.client.get(url + "/compare").get_data(as_text=True)
+        self.assertRegex(compared, r"(?:exact decimal spellings|exakte Dezimalspuren)")
+        logger = self.client.get(url + "/download")
+        self.assertEqual(200, logger.status_code)
+        self.assertEqual(b"PGC1", logger.data[41:45])
+        self._verify_offline("logger-precision.csv", raw, logger.data, html, expect, sync_playwright)
+        print("simpleoffice_phasegrid_precision_offline_sha256=pass", flush=True)
 
     def _verify_offline(self, name, source, archive, html, expect, sync_playwright):
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:

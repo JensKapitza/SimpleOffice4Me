@@ -207,7 +207,7 @@ def pack(data: bytes) -> tuple[bytes, dict]:
         else:
             if len(logger_frame) < len(winner):
                 frame = HEADER.pack(MAGIC, len(data), hashlib.sha256(data).digest(), 3) + logger_frame
-                return frame, {"periods": (), "rules": (), "coding": "logger-grid",
+                return frame, {"periods": (), "rules": (), "coding": "logger-exact" if logger_frame[:4] == b"PGC1" else "logger-grid",
                                "round": 1, "original_size": len(data), "archive_size": len(frame)}
     frame = HEADER.pack(MAGIC, len(data), hashlib.sha256(data).digest(), len(chosen)) + winner
     return frame, {"periods": chosen, "rules": rules, "coding": ("raw", "repeat", "radix")[symbol],

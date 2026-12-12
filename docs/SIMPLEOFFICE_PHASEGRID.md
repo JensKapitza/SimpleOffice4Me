@@ -48,3 +48,33 @@ Bei Messlücken prüft der Encoder zusätzlich den häufigsten positiven Abstand
 | Antwerpen | 7.673 | 660 | 558 / 114 ms | Zstd -19, 528 B / 155 ms | ZIP Deflate -1, 869 B / 0,8 ms |
 
 Verglichen wurden ZIP Deflate und ZIP Bzip2 jeweils mit Stufe 1/9 sowie Zstd 1.5.7 mit Stufe 1/19. Das ist eine kleine Messlückenprobe, kein allgemeines Ranking. Die kontinuierlichen synthetischen Daten und die verschachtelt quotierten Exporte bleiben in den automatischen Tests.
+
+### Exakte Dezimalspuren (PGC1)
+
+Dateien mit numerischen Spellings außerhalb des bisherigen Logger-Formats können
+das gleiche Zeitraster mit einem `PGC1`-Teil nutzen. Minuszeichen bei Null,
+Nachkommastellen, Exponent-Schreibweise und leere Zellen bleiben erhalten.
+Pro Wertspur konkurrieren eine Tabelle kompletter Schreibweisen und
+Ganzzahl-Prädiktoren mit exaktem Rest. Es wird nicht gerundet. Je Zelle sind
+höchstens 63 ASCII-Zeichen zulässig, je Tabelle höchstens so viele Einträge wie
+Zeilen. Nicht numerische Zellen und nicht reproduzierbare CSV-Formate fallen
+unverändert auf die allgemeinen PhaseGrid-Modi zurück. Alte `PGC0`-Dateien und
+konventionelle Logger-Exporte bleiben unverändert; `PGC1` benötigt den aktuellen Offline-Helfer.
+
+Vollständige Archive, einmalige lokale Laufzeitmessung. Für die [öffentliche UCI-Messdatei](https://github.com/LuisM78/Appliances-energy-prediction-data/blob/master/energydata_complete.csv)
+(Blob `7535108143b2f78a0fbaa38b99ff20be5f475f96`) wurden die ersten 10.000 Zeilen je Spalte als Logger-CSV mit CRLF umhüllt,
+die numerischen Schreibweisen unverändert übernommen und die Zeitachse mit nominellem UTC-Offset versehen.
+Die Packzeit umfasst die reguläre Kandidatenauswahl; alle Dateien wurden Python- und Node-seitig bytegenau geprüft.
+
+| Datei | Phase / Runde | Original B | Vorher B | Neu B / ms | Kleinster getesteter Konkurrent / B / ms | Größter getesteter Konkurrent / B / ms |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| Küche T1 | Dezimalspur mit Rest / 1 | 870.077 | 586.654 | 11.536 / 541 | 7-Zip PPMd / 18.067 / 21,7 | ZIP Deflate 1 / 59.628 / 1,8 |
+| Küche RH_1 | Dezimalspur mit Rest / 1 | 890.077 | 604.067 | 19.079 / 539 | 7-Zip PPMd / 21.774 / 13,2 | ZIP Deflate 1 / 73.252 / 3,0 |
+| Wohnraum T2 | Dezimalspur mit Rest / 1 | 870.077 | 586.654 | 14.461 / 538 | 7-Zip PPMd / 18.957 / 16,9 | ZIP Deflate 1 / 62.704 / 2,0 |
+| Außen T_out | Dezimalspur mit Werttabelle / 1 | 971.210 | 654.834 | 35.975 / 410 | 7-Zip PPMd / 23.175 / 13,8 | ZIP Deflate 1 / 76.911 / 2,0 |
+| Logger mit sechs Sonderwerten | Dezimalspur mit Rest / 1 | 1.033.403 | 713.630 | 22.433 / 448 | 7-Zip PPMd / 33.253 / 20,1 | ZIP Deflate 1 / 83.074 / 2,4 |
+| Logger unverändert | PGC0 / 1 | 1.033.406 | 14.775 | 14.775 / 400 | 7-Zip PPMd / 33.246 / 27,7 | ZIP Deflate 1 / 83.064 / 2,5 |
+
+Konkurrenten: ZIP Deflate und Bzip2 jeweils Stufe 1/9, Zstd 1.5.7 Stufe 1/19/22 (22 mit `--ultra`),
+7-Zip 26.06 BZip2 `-m0=BZip2 -mx=9 -mmt=1` sowie PPMd
+`-m0=PPMd:mem=64m:o=16 -mx=9 -mmt=1`. Größe und Geschwindigkeit können unterschiedliche Gewinner haben.
