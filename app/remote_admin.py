@@ -7,7 +7,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 
 from .access_control import audit, is_admin
 from .auth import login_required
-from .companion_agent import install, start, status, stop
+from .companion_agent import CompanionLifecycleBusy, install, start, status, stop
 from .db import get_db
 from .linux_remote_presets import LINUX_REMOTE_PRESETS, LinuxRemotePresets, LinuxRemotePresetStateError
 from .remote_app_catalog import RemoteAppCatalog
@@ -89,7 +89,10 @@ def configure_linux_profile(profile_id: str):
 @bp.post("/agent/install")
 @admin_required
 def install_agent():
-    result = install(_root())
+    try:
+        result = install(_root())
+    except CompanionLifecycleBusy:
+        abort(409)
     audit("remote_agent_installed", "service", "companion-agent", detail={"platform": result["platform"]})
     flash(translate(g.language, "remote.agent.prepared"))
     return _redirect()
@@ -100,6 +103,8 @@ def install_agent():
 def start_agent():
     try:
         result = start(_root())
+    except CompanionLifecycleBusy:
+        abort(409)
     except Exception as exc:
         audit("remote_agent_started", "service", "companion-agent", outcome="failure", detail={"error_type": type(exc).__name__})
         flash(translate(g.language, "remote.agent.start.failed").format(exc=exc))
@@ -112,7 +117,10 @@ def start_agent():
 @bp.post("/agent/stop")
 @admin_required
 def stop_agent():
-    result = stop(_root())
+    try:
+        result = stop(_root())
+    except CompanionLifecycleBusy:
+        abort(409)
     audit("remote_agent_stopped", "service", "companion-agent", detail={"platform": result["platform"]})
     flash(translate(g.language, "remote.agent.stopped"))
     return _redirect()

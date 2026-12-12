@@ -7,8 +7,11 @@ import secrets
 import subprocess
 import sys
 import time
+from functools import wraps
 from pathlib import Path
 from typing import Any
+
+from .file_lock import exclusive_file_lock
 
 STATE_VERSION = 3
 HEARTBEAT_MAX_AGE_SECONDS = 15
@@ -16,6 +19,21 @@ HEARTBEAT_MAX_AGE_SECONDS = 15
 
 def _meta_dir(root: str | Path) -> Path:
     return Path(root).expanduser().resolve() / ".simpleoffice-meta"
+
+
+class CompanionLifecycleBusy(RuntimeError):
+    """Another lifecycle operation already owns this document root."""
+
+
+def _serialize_lifecycle(operation):
+    @wraps(operation)
+    def guarded(root: str | Path):
+        lock = _meta_dir(root) / ".companion-agent.lock"
+        with exclusive_file_lock(lock, blocking=False) as acquired:
+            if not acquired:
+                raise CompanionLifecycleBusy("Companion-Agent: lifecycle operation already in progress")
+            return operation(root)
+    return guarded
 
 
 def _state_path(root: str | Path) -> Path:
@@ -131,6 +149,7 @@ def status(root: str | Path, *, check_process: bool = True) -> dict[str, Any]:
     }
 
 
+@_serialize_lifecycle
 def install(root: str | Path) -> dict[str, Any]:
     state = _read_state(root)
     state.update({"version": STATE_VERSION, "installed": True})
@@ -153,6 +172,7 @@ def _terminate_failed_start(process: subprocess.Popen) -> None:
             raise RuntimeError("Companion-Agent konnte nicht beendet werden") from None
 
 
+@_serialize_lifecycle
 def start(root: str | Path) -> dict[str, Any]:
     current = status(root)
     if not current["installed"]:
@@ -223,6 +243,7 @@ def start(root: str | Path) -> dict[str, Any]:
                 _write_state(root_path, state)
 
 
+@_serialize_lifecycle
 def stop(root: str | Path) -> dict[str, Any]:
     root_path = Path(root).expanduser().resolve()
     state = _read_state(root_path)
