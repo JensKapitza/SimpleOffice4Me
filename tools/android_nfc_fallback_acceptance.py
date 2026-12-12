@@ -170,6 +170,7 @@ def verify_offline_photo_ocr(page):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--serial", required=True)
+    cli.add_argument("--pdf-reader", action="store_true", help="Verify the native PDF Reader and explicit download")
     cli.add_argument("--photo-ocr", action="store_true", help="Also verify bundled photo OCR offline")
     cli.add_argument("--photo-capture", action="store_true", help="Also verify native camera and gallery launches")
     cli.add_argument("--device-source-dialogs", action="store_true")
@@ -271,6 +272,12 @@ def main():
         print("simpleoffice_calendar_later_android_edit=pass", flush=True)
         verify_revoked_calendar(serial, args.calendar_roundtrip_day, office_id, apk_webview, calendar_device)
         print("simpleoffice_calendar_permission_revocation=pass", flush=True)
+
+    if args.pdf_reader:
+        from tools.android_pdf_reader_acceptance import verify as verify_pdf_reader
+
+        with apk_webview(serial) as page:
+            verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)
 
 
 if __name__ == "__main__":

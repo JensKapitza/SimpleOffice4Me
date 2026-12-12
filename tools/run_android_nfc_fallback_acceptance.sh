@@ -117,6 +117,7 @@ tadb shell settings put system screen_off_timeout 1800000
 tadb shell input keyevent KEYCODE_WAKEUP
 tadb shell wm dismiss-keyguard
 extra=()
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PDF_READER:-}" == true ]]; then extra+=(--pdf-reader); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" == true ]]; then extra+=(--photo-ocr); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" == true ]]; then extra+=(--photo-capture); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then extra+=(--device-source-dialogs); fi
