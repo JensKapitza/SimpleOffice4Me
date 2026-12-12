@@ -46,6 +46,27 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         self.assertGreater(LIMIT, 4 * 1024 * 1024)  # App uses the existing lower document ceiling.
         self.assertEqual(413, self.client.get(large + "/download").status_code)
 
+    def test_quick_comparison_lists_only_measured_presets_in_both_languages(self):
+        url = self.address("sensor.bin", b"fixture" * 50) + "/compare"
+        rivals = [("ZIP Bzip2 · 9", 10, 4.0), ("ZIP Deflate · 1", 25, 1.0)]
+        for language, best, worst, scope in (
+            ("en", "Best measured competitor", "Worst measured competitor", "Measured presets"),
+            ("de", "Bester gemessener Konkurrent", "Schlechtester gemessener Konkurrent", "Gemessene Profile"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as session:
+                    session["simpleoffice_language"] = language
+                with patch("app.documents_routes_phasegrid._rivals", return_value=rivals):
+                    reply = self.client.get(url)
+                self.assertEqual(200, reply.status_code)
+                html = reply.get_data(as_text=True)
+                self.assertIn(f">{best}</dt>", html)
+                self.assertIn(f">{worst}</dt>", html)
+                self.assertIn(f"<summary>{scope}</summary>", html)
+                self.assertIn("<li>ZIP Bzip2 · 9 · 10 Byte · 4.00 ms</li>", html)
+                self.assertIn("<li>ZIP Deflate · 1 · 25 Byte · 1.00 ms</li>", html)
+                self.assertNotIn("<li>Zstd", html)
+
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEGRID_BROWSER") == "1", "requires Chromium")
     def test_real_download_restores_offline_with_checksum_gate(self):
         from playwright.sync_api import expect, sync_playwright
