@@ -6,6 +6,11 @@ from datetime import datetime
 from pathlib import Path
 
 
+def is_local_agent_selection(agent_ids: list[str]) -> bool:
+    """Accept only the default or a single explicit local source."""
+    return agent_ids in ([], ["local"])
+
+
 def local_time() -> datetime:
     return datetime.now().astimezone()
 
