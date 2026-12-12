@@ -51,7 +51,37 @@ final class AndroidDownloadHandler {
         }
         String mime = safeMimeType(mimeType);
         String filename = URLUtil.guessFileName(url, contentDisposition, mime);
-        pending = new PendingDownload(url, userAgent, mime);
+        return beginSave(new PendingDownload(url, userAgent, mime, null), filename);
+    }
+
+    void beginAcousticMedia(String mime, String encoded) {
+        if (mime == null || encoded == null || encoded.length() > 21848) return;
+        String name = switch (mime) {
+            case "image/jpeg" -> "foto.jpg";
+            case "image/png" -> "bild.png";
+            case "image/webp" -> "bild.webp";
+            case "audio/mpeg" -> "audio.mp3";
+            case "audio/ogg" -> "audio.ogg";
+            default -> "";
+        };
+        if (name.isEmpty()) return;
+        byte[] bytes;
+        try {
+            bytes = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP);
+        } catch (IllegalArgumentException error) {
+            return;
+        }
+        if (bytes.length == 0 || bytes.length > 16 * 1024) return;
+        if (pending != null) {
+            Toast.makeText(activity, "Bitte den laufenden Download zuerst abschließen.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        beginSave(new PendingDownload(null, "", mime, bytes), name);
+    }
+
+    private boolean beginSave(PendingDownload item, String filename) {
+        pending = item;
+        String mime = item.mimeType;
         Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         save.addCategory(Intent.CATEGORY_OPENABLE);
         save.setType(mime);
@@ -81,10 +111,26 @@ final class AndroidDownloadHandler {
             Toast.makeText(activity, "Unsicheres Speicherziel wurde abgelehnt.", Toast.LENGTH_LONG).show();
             return true;
         }
+        if (download.localBytes != null) {
+            executor.execute(() -> saveAcousticMedia(download, destination));
+            return true;
+        }
         // Use the current session, not a cookie captured before the document picker.
         String cookie = CookieManager.getInstance().getCookie(download.url);
         executor.execute(() -> downloadTo(download, destination, cookie));
         return true;
+    }
+
+    private void saveAcousticMedia(PendingDownload download, Uri destination) {
+        try (OutputStream output = activity.getContentResolver().openOutputStream(destination, "w")) {
+            if (output == null) throw new IOException("destination is not writable");
+            output.write(download.localBytes);
+            output.flush();
+            mainHandler.post(() -> showCompleted(destination, download.mimeType));
+        } catch (IOException | SecurityException error) {
+            mainHandler.post(() -> Toast.makeText(
+                    activity, "Datei konnte nicht gespeichert werden.", Toast.LENGTH_LONG).show());
+        }
     }
 
     private static void debugStage(String phase) {
@@ -192,10 +238,13 @@ final class AndroidDownloadHandler {
         final String userAgent;
         final String mimeType;
 
-        PendingDownload(String url, String userAgent, String mimeType) {
+        final byte[] localBytes;
+
+        PendingDownload(String url, String userAgent, String mimeType, byte[] localBytes) {
             this.url = url;
             this.userAgent = userAgent == null ? "" : userAgent;
             this.mimeType = mimeType;
+            this.localBytes = localBytes;
         }
     }
 }

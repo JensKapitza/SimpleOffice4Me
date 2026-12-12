@@ -174,6 +174,7 @@ def main():
     cli.add_argument("--photo-capture", action="store_true", help="Also verify native camera and gallery launches")
     cli.add_argument("--device-source-dialogs", action="store_true")
     cli.add_argument("--folder-picker", action="store_true")
+    cli.add_argument("--acoustic-media", action="store_true")
     cli.add_argument("--contact-preview", action="store_true")
     cli.add_argument("--calendar-roundtrip-day", type=date.fromisoformat)
     args = cli.parse_args()
@@ -191,6 +192,8 @@ def main():
         if _adb("shell", "settings", "get", "global", "airplane_mode_on", serial=serial, timeout=15).strip() != "1":
             raise AssertionError("Android must be in airplane mode before first app launch")
     contact_identity = None
+    if args.acoustic_media:
+        from tools.android_acoustic_media_acceptance import verify_media
     with apk_webview(serial) as page:
         if args.photo_ocr and not args.folder_picker:
             verify_offline_photo_ocr(page)
@@ -221,12 +224,17 @@ def main():
             identity = CalendarRoundtrip(page, NativeSourceDevice("adb", serial), args.calendar_roundtrip_day).verify()
             print("simpleoffice_calendar_webview_write=pass", flush=True)
 
+        if args.acoustic_media and not args.folder_picker:
+            verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
+
     if args.folder_picker:
         from tools.android_folder_picker_acceptance import verify_restored_import
 
         _adb("shell", "am", "force-stop", APP, serial=serial, timeout=15)
         with apk_webview(serial) as page:
             verify_restored_import(page, ORIGIN)
+            if args.acoustic_media:
+                verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
             # Photo OCR creates two real documents. The folder scenario asserts
             # an initially empty catalog and its exact originals after restart.
             # Keep both assertions: run OCR only after those checks finish.

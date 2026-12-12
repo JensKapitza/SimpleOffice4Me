@@ -8,9 +8,9 @@ serial=${2:-}
 motion=${3:-}
 [[ -z "$motion" || "$motion" == "--motion" ]] || { echo 'Unknown emulator acceptance mode.' >&2; exit 2; }
 test -f "$apk"
-if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true ]]; then
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true || "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true ]]; then
   [[ -z "$serial" && "${GITHUB_ACTIONS:-}" == true ]] || {
-    echo "Folder picker fixtures require a newly provisioned disposable CI emulator." >&2; exit 2;
+    echo "Native Files fixtures require a newly provisioned disposable CI emulator." >&2; exit 2;
   }
 fi
 pdf_ocr_apk=${SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK:-}
@@ -121,9 +121,11 @@ if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" == true ]]; then extra+=(--ph
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" == true ]]; then extra+=(--photo-capture); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then extra+=(--device-source-dialogs); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true ]]; then extra+=(--folder-picker); fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true ]]; then extra+=(--acoustic-media); fi
 if [[ -n "$contact_preview_apk" ]]; then extra+=(--contact-preview); fi
 if [[ -n "$calendar_roundtrip_apk" ]]; then extra+=(--calendar-roundtrip-day "$calendar_day"); fi
 acceptance_timeout=400
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true ]]; then acceptance_timeout=500; fi
 if [[ -n "$calendar_roundtrip_apk" || -n "$contact_preview_apk" ]]; then acceptance_timeout=680; fi
 timeout "$acceptance_timeout" python -m tools.android_nfc_fallback_acceptance --serial "$serial" "${extra[@]}"
 if [[ -n "$calendar_roundtrip_apk" ]]; then

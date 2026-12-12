@@ -66,6 +66,91 @@ class AcousticShareBrowserTests(unittest.TestCase):
     def test_mobile_send_and_receive_with_legacy_tempo(self):
         self._round_trip('legacy', 12)
 
+    def test_mobile_media_receives_and_downloads_a_real_png_without_upload(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--no-sandbox"])
+            try:
+                context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+                context.add_cookies([{
+                    "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                    "value": self.cookie, "url": self.base_url,
+                }])
+                page = context.new_page()
+                page.goto(self.base_url + "/quick-share", wait_until="networkidle")
+                panel = page.locator("[data-acoustic-media]")
+                panel.locator("summary").tap()
+                panel.locator("[data-media-band]").select_option("audible")
+                page.evaluate("""() => {
+                  const expose = URL.createObjectURL.bind(URL);
+                  window.__acousticPreviewSizes = new Map();
+                  URL.createObjectURL = blob => {
+                    const uri = expose(blob);
+                    window.__acousticPreviewSizes.set(uri, blob.size);
+                    return uri;
+                  };
+                }""")
+                panel.locator("[data-media-target]").select_option("30")
+                fixture = page.evaluate("""() => {
+                  const canvas = document.createElement('canvas');
+                  canvas.width = canvas.height = 256;
+                  const paint = canvas.getContext('2d');
+                  const input = paint.createImageData(256, 256);
+                  let noise = 209;
+                  for (let i = 0; i < input.data.length; i += 4) {
+                    for (let c = 0; c < 3; c++) {
+                      noise = (Math.imul(noise, 1664525) + 1013904223) >>> 0;
+                      input.data[i + c] = noise >>> 24;
+                    }
+                    input.data[i + 3] = 255;
+                  }
+                  paint.putImageData(input, 0, 0);
+                  return Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
+                }""")
+                self.assertGreater(len(fixture), 16384)
+                panel.locator("[data-media-file]").set_input_files({
+                    "name": "quick-share-source.png", "mimeType": "image/png", "buffer": bytes(fixture),
+                })
+                panel.locator("[data-media-prepare]").tap()
+                outgoing = panel.locator("[data-media-outgoing]")
+                expect(outgoing).to_be_visible(timeout=12000)
+                page.wait_for_function(
+                    "document.querySelector('[data-media-outgoing]').naturalWidth > 0", timeout=8000,
+                )
+                prepared_uri = outgoing.get_attribute("src")
+                length = outgoing.evaluate("image => window.__acousticPreviewSizes.get(image.src)")
+                self.assertLessEqual(length, 1502)
+                self.assertEqual(len(fixture), panel.locator("[data-media-file]").evaluate("el => el.files[0].size"))
+                panel.locator("[data-media-repeat]").select_option("2")
+                self.assertEqual(prepared_uri, outgoing.get_attribute("src"))
+                request_methods = []
+                page.on("request", lambda request: request_methods.append(request.method))
+                from tools.acoustic_media_pcm_fixture import install_media_fixture, pump_media_pcm
+
+                original = install_media_fixture(page)
+                panel.locator("[data-media-receive]").tap()
+                pump_media_pcm(page)
+                expect(panel.locator("[data-media-status]")).to_contain_text(
+                    re.compile(r"Datei geprüft|File verified", re.I), timeout=20000,
+                )
+                preview = panel.locator("[data-media-preview]")
+                expect(preview).to_be_visible()
+                page.wait_for_function(
+                    "document.querySelector('[data-media-preview]').naturalWidth === 2", timeout=8000,
+                )
+                expect(panel.locator("[data-media-stop]")).to_be_disabled()
+                self.assertTrue(page.evaluate("window.__simpleofficeMediaFixture.session.stream.getTracks().every(t => t.readyState === 'ended')"))
+                with page.expect_download() as downloaded:
+                    panel.locator("[data-media-save]").tap()
+                result = downloaded.value
+                self.assertEqual("bild.png", result.suggested_filename)
+                self.assertEqual(bytes(original), Path(result.path()).read_bytes())
+                self.assertNotIn("POST", request_methods)
+                context.close()
+            finally:
+                browser.close()
+
     def _round_trip(self, selected_speed, symbol_ms):
         from playwright.sync_api import sync_playwright
         from playwright.sync_api import expect

@@ -10,6 +10,7 @@
 
   {% set en = g.language == 'en' %}
   {% include "quick_share/_acoustic_share.html" %}
+  {% include "quick_share/_acoustic_media.html" %}
   <details class="card mb-4" data-transfer-receiver>
     <summary class="card-header py-3">{{ 'Receive a small file' if en else 'Kleine Datei empfangen' }}</summary>
     <div class="card-body">
@@ -111,4 +112,6 @@
 <script src="{{ url_for('static', filename='js/acoustic_fec.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/acoustic_codec.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/acoustic_share.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/acoustic_media_codec.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/acoustic_media_share.js') }}" defer></script>
 {% endblock %}
