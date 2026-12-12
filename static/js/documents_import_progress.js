@@ -147,7 +147,7 @@
     return name.replace(/\\/g, '/').split('/').some(segment =>
       !segment || /[ .]$/.test(segment) || encoder.encode(segment).length > 255 ||
       segment.normalize('NFC') !== segment || /[\x00-\x1f\uD800-\uDFFF:]/u.test(segment) ||
-      /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i.test(segment));
+      /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/is.test(segment));
   }
 
   // Apply the same conservative request estimate before any batch can be sent.

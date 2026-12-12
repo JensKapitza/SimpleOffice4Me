@@ -219,7 +219,7 @@ test('request overhead and UTF-8 path bytes match batch calculation at the bound
 test('invalid multipart filenames in later batches prevent the entire selection', () => {
   const filler = Array.from({length: 100}, (_, i) => ({name: `f-${i}.txt`, size: 10}));
   for (const name of ['', 'CON.txt', 'LPT9', 'a.', 'a ', 'cafe\u0301.txt', 'a:b',
-    'a\u0001b', 'a\ud800b', 'é'.repeat(128), 'a\\..\\b']) {
+    'CON.\u2028x', 'LPT1.\u2029', 'a\u0001b', 'a\ud800b', 'é'.repeat(128), 'a\\..\\b']) {
     const file = {name, size: 10, webkitRelativePath: 'root/valid.txt'};
     for (const isFolder of [false, true]) {
       assert.equal(uploadSelectionProblem([...filler, file], isFolder, 9000), 'invalidFilename', name);
@@ -229,7 +229,7 @@ test('invalid multipart filenames in later batches prevent the entire selection'
 
 test('legacy valid filenames are not subjected to stricter folder portability rules', () => {
   for (const name of ['café.txt', 'COM10.txt', 'CON .txt', 'a?.txt', 'a\u00a0',
-    'a\u007f.txt', 'a'.repeat(255), 'emoji-😀.txt', 'a\\b.txt']) {
+    'a.\u2028', 'a\u007f.txt', 'a'.repeat(255), 'emoji-😀.txt', 'a\\b.txt']) {
     assert.equal(uploadSelectionProblem([{name, size: 10}], false, 9000), '', name);
   }
 });
