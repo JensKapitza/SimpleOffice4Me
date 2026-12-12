@@ -164,6 +164,25 @@ class FolderImportBrowserConflictTests(unittest.TestCase):
                 page.evaluate("""() => {
                   document.getElementById('document-upload-form').dataset.maxUploadBytes = window.originalUploadLimit;
                 }""")
+                # A reserved filename late in a flat selection must not
+                # let the first (otherwise valid) upload batch through.
+                page.locator("#document-files").evaluate("""input => {
+                  const transfer = new DataTransfer();
+                  for (let i = 0; i <= 100; i++) {
+                    const name = i === 100 ? 'CON.txt' : 'safe-' + i + '.txt';
+                    transfer.items.add(new File(['x'], name, {type: 'text/plain'}));
+                  }
+                  input.files = transfer.files;
+                  input.dispatchEvent(new Event('change', {bubbles: true}));
+                }""")
+                expect(submit).to_be_enabled()
+                submit.click()
+                expect(selection).to_have_attribute("role", "alert")
+                expect(selection).to_contain_text(re.compile(
+                    r"selected filename is invalid|ausgewählter Dateiname ist ungültig"
+                ))
+                self.assertEqual([], page.evaluate("window.uploadBatches"))
+                expect(page.locator("#cancel-folder-import")).to_be_hidden()
                 self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(1001)])
                 self.assertTrue(submit.is_enabled())
                 page.locator("#document-upload-form button[type=submit]").click()
