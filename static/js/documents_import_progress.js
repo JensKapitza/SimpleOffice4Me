@@ -138,7 +138,21 @@
     return '';
   }
 
-  const api = {send, createProgress, folderSelectionProblem};
+  function uploadEntryBytes(file, path) {
+    return file.size + new TextEncoder().encode(path).length * 2 + 4096;
+  }
+
+  // Apply the same conservative request estimate before any batch can be sent.
+  function uploadSelectionProblem(selected, isFolder, maxRequestBytes) {
+    if (!Number.isSafeInteger(maxRequestBytes) || maxRequestBytes <= 0) return 'uploadLimitInvalid';
+    for (const file of selected) {
+      const path = isFolder ? file.webkitRelativePath || file.name : '';
+      if (2048 + uploadEntryBytes(file, path) > maxRequestBytes) return 'fileTooLarge';
+    }
+    return '';
+  }
+
+  const api = {send, createProgress, folderSelectionProblem, uploadEntryBytes, uploadSelectionProblem};
   if (typeof module === 'object' && module.exports) module.exports = api;
   else scope.SimpleOfficeDocumentUpload = api;
 })(typeof window === 'undefined' ? globalThis : window);
