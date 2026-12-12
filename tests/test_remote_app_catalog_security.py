@@ -350,5 +350,24 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                     self.assertNotIn("synthetic-instance", body)
 
 
+    def test_catalog_remains_available_with_malformed_agent_heartbeat(self) -> None:
+        control = self.root / ".simpleoffice-meta"
+        control.mkdir(parents=True, exist_ok=True)
+        state = {"installed": True, "pid": 12345, "instance_token": "synthetic-instance"}
+        (control / "companion-agent.json").write_text(json.dumps(state), encoding="utf-8")
+        heartbeat = {**state, "heartbeat_at": float("inf")}
+        (control / "companion-agent-heartbeat.json").write_text(json.dumps(heartbeat), encoding="utf-8")
+        with patch("app.companion_agent.platform_name", return_value="windows"), patch(
+            "app.companion_agent._pid_alive", side_effect=AssertionError("invalid heartbeat must not probe"),
+        ):
+            response = self.client.get("/remote/apps")
+        self.assertEqual(200, response.status_code)
+        body = response.get_data(as_text=True)
+        self.assertIn('data-agent-status="offline"', body)
+        self.assertIn("data-local-clock", body)
+        self.assertNotIn("synthetic-instance", body)
+
+
+
 if __name__ == "__main__":
     unittest.main()

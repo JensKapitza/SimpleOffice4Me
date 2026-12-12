@@ -91,12 +91,20 @@ def _heartbeat_matches(
     root: str | Path, state: dict[str, Any], *, check_process: bool = True,
 ) -> tuple[bool, dict[str, Any]]:
     heartbeat = _read_json(_heartbeat_path(root))
-    token = str(state.get("instance_token") or "")
-    try:
-        pid = int(state.get("pid") or 0)
-        heartbeat_pid = int(heartbeat.get("pid") or 0)
-        heartbeat_at = int(heartbeat.get("heartbeat_at") or 0)
-    except (TypeError, ValueError):
+    token = state.get("instance_token")
+    pid = state.get("pid")
+    heartbeat_pid = heartbeat.get("pid")
+    heartbeat_at = heartbeat.get("heartbeat_at")
+    # The worker writes integer fields and a string instance identifier. Do not
+    # coerce malformed JSON values into a valid identity or process number.
+    max_pid = (2**32 - 1) if os.name == "nt" else (2**31 - 1)
+    if (
+        not isinstance(token, str)
+        or type(pid) is not int
+        or not 0 < pid <= max_pid
+        or type(heartbeat_pid) is not int
+        or type(heartbeat_at) is not int
+    ):
         return False, heartbeat
     age = int(time.time()) - heartbeat_at
     matches = bool(
@@ -104,7 +112,6 @@ def _heartbeat_matches(
         and heartbeat.get("instance_token") == token
         and heartbeat_pid == pid
         and 0 <= age <= HEARTBEAT_MAX_AGE_SECONDS
-        and pid > 0
         and (not check_process or _pid_alive(pid))
     )
     return matches, heartbeat
