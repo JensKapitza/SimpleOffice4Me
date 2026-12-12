@@ -12,6 +12,11 @@ from .mail_document_access import private_mail_document
 from .safe_paths import SAFE_DOCUMENT_ID, open_file_under
 
 
+# Preview is advisory: never read unbounded catalog metadata in one request.
+MAX_PREVIEW_METADATA_BYTES = 4 * 1024 * 1024
+MAX_PREVIEW_TOTAL_METADATA_BYTES = 64 * 1024 * 1024
+
+
 def _unique_metadata_keys(pairs):
     """Reject ambiguous JSON before interpreting document visibility."""
     result = {}
@@ -25,6 +30,7 @@ def _unique_metadata_keys(pairs):
 def preview_content_hashes(store, limit: int) -> tuple[set[tuple[str, int]], bool]:
     """Return shared hash/size pairs or unknown without initializing or repairing storage."""
     known: set[tuple[str, int]] = set()
+    remaining_bytes = MAX_PREVIEW_TOTAL_METADATA_BYTES
     try:
         index = store.index_path
         if not index.is_file() or index.resolve(strict=True) != index:
@@ -46,8 +52,13 @@ def preview_content_hashes(store, limit: int) -> tuple[set[tuple[str, int]], boo
                 if not isinstance(document_id, str) or not SAFE_DOCUMENT_ID.fullmatch(document_id):
                     raise ValueError("invalid document index entry")
                 path = store.documents / f"{document_id}.json"
+                read_limit = min(MAX_PREVIEW_METADATA_BYTES, remaining_bytes)
                 with open_file_under(store.root, path.relative_to(store.root)) as source:
-                    metadata = json.load(source, object_pairs_hook=_unique_metadata_keys)
+                    raw = source.read(read_limit + 1)
+                if len(raw) > read_limit:
+                    raise ValueError("folder preview metadata budget exceeded")
+                remaining_bytes -= len(raw)
+                metadata = json.loads(raw, object_pairs_hook=_unique_metadata_keys)
                 if not isinstance(metadata, dict) or metadata.get("document_id") != document_id:
                     raise ValueError("invalid document metadata")
                 # A shared-library preview must not reveal private mail or chat
