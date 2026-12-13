@@ -146,3 +146,10 @@ Eine verspätete Antwort auf das Speichern der zuvor angezeigten Seite darf
 keinen Lesestand für eine noch nicht angezeigte Seite auslösen. Nach erfolgreicher
 Darstellung wird der vorhandene Speichervorgang fortgesetzt; bei Renderfehlern
 bleibt die Sperre bestehen. Der Desktop-iframe-Pfad bleibt unverändert.
+
+Die native JPEG-Antwort muss zusätzlich vom WebView-Bilddecoder erfolgreich
+verarbeitet werden. Bis dahin bleibt die Seite ausgeblendet und die Schreibsperre
+aktiv. Fehlerhafte Bilddaten werden wie ein Renderfehler behandelt; verspätete
+Decoderantworten älterer Seiten werden ignoriert. Das einzelne Seitenbild wird
+nicht lazy geladen, damit die Dekodierung auch im ausgeblendeten Zustand beginnen
+kann. Keine zusätzliche PDF-Anfrage, kein iframe-Fallback in der APK.
