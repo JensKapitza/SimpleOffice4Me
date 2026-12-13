@@ -60,7 +60,8 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false, andro
   const noteReplies = [];
   let serial = 0;
   const tick = () => new Promise(resolve => setImmediate(resolve));
-  const response = (body, ok = true) => ({ok, status: ok ? 200 : 503, json: async () => body});
+  const response = (body, ok = true) => ({ok, status: ok ? 200 : 503,
+    json: async () => { if (body instanceof Error) throw body; return body; }});
   const fetch = (url, options) => {
     if (url === '/find') {
       return new Promise(resolve => findRequests.push({data: JSON.parse(options.body), resolve}));
@@ -864,14 +865,15 @@ test('failed annotation releases the guard only when the current native PDF page
   assert.equal(r.elements['add-note'].disabled, true);
 });
 
-test('failed EPUB annotation restores the save control and preserves the draft', async () => {
+for (const reply of [{ok: false, body: {error: 'offline'}}, {ok: true, body: new SyntaxError('HTML')}])
+test('failed EPUB annotation restores the save control and preserves the draft (HTTP ok=' + reply.ok + ')', async () => {
   const r = reader();
   await r.finish(0, 'a');
   r.win.location.reload = () => {};
   r.elements.note.value = 'Synthetic note';
   let complete;
   const defer = new Promise(resolve => { complete = resolve; });
-  r.noteReplies.push({defer, ok: false, body: {error: 'offline'}});
+  r.noteReplies.push({...reply, defer});
   const first = r.elements['add-note'].fire();
   assert.equal(r.elements['add-note'].disabled, true);
   complete();
@@ -946,17 +948,18 @@ test('zooming a settled resume page does not trigger a new progress request', as
   assert.deepEqual(r.writes, []);
 });
 
-test('failed PDF progress remains dirty without automatic retries and is saved on later zoom', async () => {
+for (const reply of [{ok: false, body: {error: 'offline'}}, {ok: true, body: new SyntaxError('HTML')}])
+test('failed PDF progress remains dirty and is saved on later zoom (HTTP ok=' + reply.ok + ')', async () => {
   const bridge = {render: async () => ({dataUrl: 'data:image/jpeg;base64,AAAA'})};
   const r = reader({page: 2}, {format: 'pdf', android: true, bridge});
   await r.tick();
   r.elements.next.fire();
   await r.tick();
-  r.progressReplies.push({ok: false, body: {error: 'offline'}});
+  r.progressReplies.push(reply);
   await r.runTimers(350);
   await r.runTimers(350);
   assert.deepEqual(r.writes.map(w => w.data.locator.page), [3]);
-  assert.equal(r.elements.error.textContent, 'offline');
+  assert.equal(r.elements.error.textContent, reply.ok ? 'Ungültige Reader-Antwort. Bitte prüfe die Anmeldung und versuche es erneut.' : 'offline');
   r.elements['font-plus'].fire();
   await r.tick();
   await r.runTimers(350);

@@ -57,8 +57,13 @@
       headers.set('X-CSRF-Token', csrf());
     }
     const response = await fetch(url, {...options, headers, credentials: 'same-origin', cache: 'no-store'});
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || ('HTTP ' + response.status));
+    let body;
+    try { body = await response.json(); }
+    catch (_) {
+      // A login page or proxy HTML response can have HTTP 200 after a redirect.
+      if (response.ok) throw new Error('Ungültige Reader-Antwort. Bitte prüfe die Anmeldung und versuche es erneut.');
+    }
+    if (!response.ok) throw new Error(body?.error || ('HTTP ' + response.status));
     return body;
   };
   const locator = () => format === 'pdf'
