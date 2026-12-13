@@ -1,6 +1,7 @@
 """Lifecycle helpers for the optional SimpleOffice companion agent."""
 from __future__ import annotations
 
+import csv
 import json
 import os
 import secrets
@@ -23,6 +24,10 @@ def _meta_dir(root: str | Path) -> Path:
 
 class CompanionLifecycleBusy(RuntimeError):
     """Another lifecycle operation already owns this document root."""
+
+
+class CompanionProcessProbeError(RuntimeError):
+    """The process probe failed; absence has not been established."""
 
 
 def _serialize_lifecycle(operation):
@@ -90,18 +95,30 @@ def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
     if os.name == "nt":
-        result = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        return str(pid) in result.stdout
+        try:
+            result = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if result.returncode != 0:
+                raise CompanionProcessProbeError("Companion-Agent: process status unavailable")
+            # CSV isolates the PID from executable names and memory usage.
+            return any(len(row) == 5 and row[1].strip() == str(pid)
+                       for row in csv.reader(result.stdout.splitlines(), strict=True))
+        except (OSError, subprocess.TimeoutExpired, UnicodeError, csv.Error):
+            raise CompanionProcessProbeError("Companion-Agent: process status unavailable") from None
     try:
         os.kill(pid, 0)
-    except OSError:
+    except ProcessLookupError:
         return False
+    except PermissionError:
+        # EPERM establishes existence, not permission to signal the process.
+        return True
+    except OSError:
+        raise CompanionProcessProbeError("Companion-Agent: process status unavailable") from None
     return True
 
 
