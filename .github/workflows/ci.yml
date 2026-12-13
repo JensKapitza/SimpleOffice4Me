@@ -230,6 +230,7 @@ jobs:
           python -m playwright install --with-deps chromium webkit
       - name: Test desktop/mobile search, capture, invoice icons, media previews and reports
         env:
+          SIMPLEOFFICE_KITCHEN_BROWSER: '1'
           SIMPLEOFFICE_WORK_INVENTORY_BROWSER: '1'
           SIMPLEOFFICE_PERSONNEL_BROWSER: '1'
           SIMPLEOFFICE_STATION_SETUP_BROWSER: '1'
@@ -247,6 +248,7 @@ jobs:
           tests.test_inventory_station_setup_browser
           tests.test_kids_shinobi
           tests.test_kids_shinobi_browser
+          tests.test_kids_kitchen
           tests.test_invoice_icons_browser
           tests.test_personnel_time_analytics.PersonnelTimeAnalyticsTest.test_team_day_fields_are_configurable_in_browser
           tests.test_folder_import_browser
