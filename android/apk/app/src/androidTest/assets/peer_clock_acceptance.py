@@ -84,25 +84,65 @@ def _must_raise(kind, callable_, *args):
 def verify_clock_proxy(temp_parent, *, require_android=True):
     if require_android and sys.platform != "android":
         raise AssertionError("not_android")
-    with tempfile.TemporaryDirectory(prefix="peer-clock-test-", dir=temp_parent) as tmp, ExitStack() as stack:
-        base = Path(tmp)
-        stack.enter_context(patch.dict(os.environ, {"SIMPLEOFFICE_LAN_PROXY_TLS_DIR": str(base)}))
-        cert, key = ensure_self_signed_certificate("127.0.0.1")
-        a = stack.enter_context(_instance(base, "clock-fixture-a", cert, key))
-        b = stack.enter_context(_instance(base, "clock-fixture-b", cert, key))
-        _grant(a, b)
-        _grant(b, a)
-        stack.enter_context(patch.object(client, "local_peer_id", side_effect=lambda: current_app.name))
-        _must_raise(ConnectionError, _fetch, a, b)
-        stack.enter_context(patch.dict(os.environ, {"SSL_CERT_FILE": str(base / cert)}))
-        with ThreadPoolExecutor(2) as pool:
-            outgoing = (pool.submit(_fetch,a, b), pool.submit(_fetch,b, a))
-            for future in outgoing:
-                future.result(timeout=12)
-        _grant(b, a,send=False)
-        _must_raise(PermissionError, _fetch, a, b)
-        _fetch(b, a)
-        _grant(a, b,receive=False)
-        with patch.object(client, "resolve_pinned_endpoint", side_effect=AssertionError("network_on_denial")):
+    return _verify_clock_steps(temp_parent)
+
+
+def _verify_clock_steps(temp_parent):
+    with ExitStack() as stack:
+        with _step("temp"):
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="peer-clock-test-", dir=temp_parent))
+            base = Path(tmp)
+            stack.enter_context(patch.dict(os.environ, {"SIMPLEOFFICE_LAN_PROXY_TLS_DIR": str(base)}))
+        with _step("identity"):
+            cert, key = ensure_self_signed_certificate("127.0.0.1")
+        with _step("listeners"):
+            a = stack.enter_context(_instance(base, "clock-fixture-a", cert, key))
+            b = stack.enter_context(_instance(base, "clock-fixture-b", cert, key))
+        with _step("grants"):
+            _grant(a, b)
+            _grant(b, a)
+            stack.enter_context(patch.object(client, "local_peer_id", side_effect=lambda: current_app.name))
+        with _step("untrusted"):
+            _must_raise(ConnectionError, _fetch, a, b)
+        with _step("parallel"):
+            stack.enter_context(patch.dict(os.environ, {"SSL_CERT_FILE": str(base / cert)}))
+            with ThreadPoolExecutor(2) as pool:
+                outgoing = (pool.submit(_fetch, a, b), pool.submit(_fetch, b, a))
+                for future in outgoing:
+                    future.result(timeout=12)
+        with _step("provider_revoke"):
+            _grant(b, a, send=False)
             _must_raise(PermissionError, _fetch, a, b)
+            _fetch(b, a)
+        with _step("consumer_revoke"):
+            _grant(a, b, receive=False)
+            with patch.object(client, "resolve_pinned_endpoint", side_effect=AssertionError("network_on_denial")):
+                _must_raise(PermissionError, _fetch, a, b)
     return "pass"
+
+
+def android_clock_acceptance(temp_parent):
+    """Report only fixed test stages and exception types, never payloads."""
+    stage = "runtime"
+    try:
+        if sys.platform != "android":
+            raise AssertionError("not_android")
+        return _verify_clock_steps(temp_parent)
+    except _StepFailure as exc:
+        return exc.code
+    except Exception as exc:
+        return f"{stage}/{type(exc).__name__}"
+
+
+class _StepFailure(Exception):
+    def __init__(self, stage, cause):
+        self.code = f"{stage}/{type(cause).__name__}"
+        super().__init__(self.code)
+
+
+@contextmanager
+def _step(stage):
+    try:
+        yield
+    except Exception as exc:
+        raise _StepFailure(stage, exc) from exc

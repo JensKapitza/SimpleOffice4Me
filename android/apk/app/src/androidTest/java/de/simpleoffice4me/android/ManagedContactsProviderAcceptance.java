@@ -89,7 +89,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
                 return;
             }
             if (peerClockAcceptance) {
-                AndroidPeerClockAcceptance.verify(this);
+                AndroidPeerClockAcceptance.verify(this, result);
                 result.putString("simpleoffice_peer_clock_apk", "pass");
                 finish(Activity.RESULT_OK, result);
                 return;
@@ -133,7 +133,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         } catch (Exception | AssertionError failure) {
             if (peerClockAcceptance) {
                 result.putString("simpleoffice_peer_clock_apk", "failed");
-                result.putString("stage", failure.getClass().getSimpleName());
+                result.putString("failure_type", failure.getClass().getSimpleName());
                 finish(Activity.RESULT_CANCELED, result);
                 return;
             }
