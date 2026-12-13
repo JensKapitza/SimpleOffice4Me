@@ -9,6 +9,8 @@ on:
       - 'templates/android/device_sources.html'
       - 'static/js/android_managed_calendar_selection.js'
       - 'app/android_device_sources.py'
+      - 'app/federation_remote_clock*.py'
+      - 'app/remote_apps.py'
       - 'app/android_managed_snapshot.py'
       - 'app/android_sync_*.py'
       # This shared setup runs inside the APK WebView as well as on the server.
@@ -759,7 +761,13 @@ jobs:
             'android/apk/app/src/main/java/**/FolderImportModifiedTimes.java' \
             'android/apk/app/src/androidTest/java/**/FolderImport*.java')"
           if [[ -n "$saf" ]]; then echo 'saf=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$audio_rtp" || -n "$audio_protected" || -n "$saf" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+          peer_clock="$(git diff --name-only HEAD^1 HEAD -- \
+            'app/federation_remote_clock*.py' 'app/remote_apps.py' \
+            'android/apk/app/src/androidTest/**/AndroidPeerClockAcceptance.java' \
+            'android/apk/app/src/androidTest/assets/peer_clock_acceptance.py' \
+            'tools/run_android_contacts_provider_acceptance.sh')"
+          if [[ -n "$peer_clock" ]]; then echo 'peer-clock=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$changed" || -n "$audio_rtp" || -n "$audio_protected" || -n "$saf" || -n "$peer_clock" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
 
       - name: Prepare disposable secure audio test identities
         id: prepare-protected-audio-identities
@@ -792,6 +800,17 @@ jobs:
         timeout-minutes: 22
         env:
           SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE: '1'
+        run: |
+          bash tools/run_android_contacts_provider_acceptance.sh \
+            android/apk/app/build/outputs/apk/debug/app-debug.apk \
+            android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+      - name: Verify the regular APK peer clock client and provider over HTTPS
+        if: ${{ !cancelled() && steps.build-contacts-test.outcome == 'success' && steps.contacts-acceptance.outputs.peer-clock == 'true' }}
+        timeout-minutes: 22
+        shell: bash
+        env:
+          SIMPLEOFFICE_ANDROID_PEER_CLOCK_ACCEPTANCE: '1'
         run: |
           bash tools/run_android_contacts_provider_acceptance.sh \
             android/apk/app/build/outputs/apk/debug/app-debug.apk \
