@@ -122,6 +122,19 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _valid_pid(pid: Any) -> bool:
+    max_pid = (2**32 - 1) if os.name == "nt" else (2**31 - 1)
+    return type(pid) is int and 0 < pid <= max_pid
+
+
+def _require_absent_process(state: dict[str, Any]) -> None:
+    # A missing heartbeat establishes unavailability, not process absence.
+    # Never signal an unconfirmed PID or discard its lifecycle metadata.
+    pid = state.get("pid")
+    if _valid_pid(pid) and _pid_alive(pid):
+        raise CompanionProcessProbeError("Companion-Agent: process exists without a confirmed heartbeat")
+
+
 def _heartbeat_matches(
     root: str | Path, state: dict[str, Any], *, check_process: bool = True,
 ) -> tuple[bool, dict[str, Any]]:
@@ -132,11 +145,9 @@ def _heartbeat_matches(
     heartbeat_at = heartbeat.get("heartbeat_at")
     # The worker writes integer fields and a string instance identifier. Do not
     # coerce malformed JSON values into a valid identity or process number.
-    max_pid = (2**32 - 1) if os.name == "nt" else (2**31 - 1)
     if (
         not isinstance(token, str)
-        or type(pid) is not int
-        or not 0 < pid <= max_pid
+        or not _valid_pid(pid)
         or type(heartbeat_pid) is not int
         or type(heartbeat_at) is not int
     ):
@@ -198,6 +209,7 @@ def start(root: str | Path) -> dict[str, Any]:
         return current
 
     root_path = Path(root).expanduser().resolve()
+    _require_absent_process(_read_state(root_path))
     instance_token = secrets.token_urlsafe(32)
     for stale_path in (_stop_path(root_path), _heartbeat_path(root_path)):
         try:
@@ -266,6 +278,7 @@ def stop(root: str | Path) -> dict[str, Any]:
     state = _read_state(root_path)
     running, _heartbeat = _heartbeat_matches(root_path, state)
     if not running:
+        _require_absent_process(state)
         state.update({"pid": 0, "instance_token": "", "stop_pending": False})
         _write_state(root_path, state)
         return status(root_path)
