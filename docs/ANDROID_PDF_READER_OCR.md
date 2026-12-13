@@ -170,3 +170,7 @@ auf die Dokumentgrenzen begrenzt. So stimmen Anzeige, nativer Seitenindex und
 Lesestand überein. / Empty, fractional or unsafe page inputs are rejected
 without interrupting a pending native render. Invalid saved page numbers start
 on page 1; valid integers remain clamped to document bounds.
+
+## PDF-Suche: Position beim Weitersuchen / Keep the current position when searching more pages
+
+Die Suche öffnet höchstens den ersten gültigen Treffer pro Suchauftrag automatisch, auch wenn er erst in einem späteren Suchbereich gefunden wird. Wer inzwischen eine Seite oder einen Treffer öffnet, behält diese Position. Weitere Ergebnisse und Textausschnitte erscheinen trotzdem; ein Treffer lässt sich immer bewusst anklicken. / Search opens at most the first valid hit automatically, even if it is found in a later range. An explicit page or result selection takes precedence; later hits and excerpts remain available. This does not add native Android PDF text extraction.
