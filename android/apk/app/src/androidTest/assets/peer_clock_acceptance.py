@@ -4,6 +4,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import os
 import socket
+import ssl
 import sys
 import tempfile
 import threading
@@ -81,6 +82,17 @@ def _must_raise(kind, callable_, *args):
     raise AssertionError(f"expected_{kind.__name__}")
 
 
+def _trust_fixture_certificate(cert_path):
+    """Extend the test-only default trust store, including on Chaquopy."""
+    original = ssl.SSLContext.set_default_verify_paths
+
+    def load_paths(context):
+        original(context)
+        context.load_verify_locations(cafile=str(cert_path))
+
+    return patch.object(ssl.SSLContext, "set_default_verify_paths", load_paths)
+
+
 def verify_clock_proxy(temp_parent, *, require_android=True):
     if require_android and sys.platform != "android":
         raise AssertionError("not_android")
@@ -105,7 +117,7 @@ def _verify_clock_steps(temp_parent):
         with _step("untrusted"):
             _must_raise(ConnectionError, _fetch, a, b)
         with _step("parallel"):
-            stack.enter_context(patch.dict(os.environ, {"SSL_CERT_FILE": str(base / cert)}))
+            stack.enter_context(_trust_fixture_certificate(base / cert))
             with ThreadPoolExecutor(2) as pool:
                 outgoing = (pool.submit(_fetch, a, b), pool.submit(_fetch, b, a))
                 for future in outgoing:
