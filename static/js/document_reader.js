@@ -387,7 +387,11 @@
     try {
       const kind = root.querySelector('[data-reader-note-kind]')?.value || 'note';
       const quote = String(window.getSelection?.().toString() || '').trim().slice(0, 4000);
-      await request(root.dataset.annotationApi, {method:'POST', body:JSON.stringify({locator:locator(), text, kind, quote, document_version:version})});
+      const state = await request(root.dataset.annotationApi, {method:'POST', body:JSON.stringify({locator:locator(), text, kind, quote, document_version:version})});
+      if (typeof state?.annotation_id !== 'string' || !state.annotation_id.trim() ||
+          state.document_version !== version || state.stale !== false) {
+        throw new Error('Speichern der Anmerkung konnte nicht bestätigt werden. Bitte prüfe die Anmerkungen vor einem erneuten Versuch.');
+      }
     } catch (error) {
       annotationPending = false;
       updateNoteAvailability();
