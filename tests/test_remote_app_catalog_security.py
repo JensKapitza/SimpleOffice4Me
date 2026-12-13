@@ -99,7 +99,7 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
         before = state.read_bytes()
         with patch("app.companion_agent._pid_alive", side_effect=CompanionProcessProbeError("private probe detail")), patch(
             "app.companion_agent.subprocess.Popen",
-        ) as spawn:
+        ) as spawn, patch("app.remote_admin.audit") as audit:
             self.assertEqual(503, self.client.get("/admin/remote").status_code)
             for action in ("start", "stop"):
                 with self.subTest(action=action):
@@ -110,6 +110,10 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                     self.assertFalse((control / "companion-agent-stop.json").exists())
             self.assertEqual(200, self.client.get("/remote/apps").status_code)
             spawn.assert_not_called()
+            audit.assert_called_once_with(
+                "remote_agent_started", "service", "companion-agent", outcome="failure",
+                detail={"error_type": "CompanionProcessProbeError"},
+            )
 
     def test_linux_admin_can_activate_and_disable_only_fixed_preset_ids(self) -> None:
         self._promote_test_admin()

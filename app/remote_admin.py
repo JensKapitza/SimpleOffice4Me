@@ -108,10 +108,10 @@ def start_agent():
         result = start(_root())
     except CompanionLifecycleBusy:
         abort(409)
-    except CompanionProcessProbeError:
-        raise
     except Exception as exc:
         audit("remote_agent_started", "service", "companion-agent", outcome="failure", detail={"error_type": type(exc).__name__})
+        if isinstance(exc, CompanionProcessProbeError):
+            raise
         flash(translate(g.language, "remote.agent.start.failed").format(exc=exc))
     else:
         audit("remote_agent_started", "service", "companion-agent", detail={"platform": result["platform"]})
