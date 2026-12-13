@@ -125,6 +125,15 @@ einer Stimme anzeigen.
 
 ## Android-PDF-Anzeige (Teilumfang #1594)
 
+Vor der nativen Bitmap-Allokation wird die PDF-Seite proportional in die
+angeforderte Breite (320 bis 2048 Pixel), maximal 4096 Pixel Höhe und insgesamt
+8 Millionen Pixel eingepasst. Bei extremen Seitenverhältnissen kann die
+Bildbreite deshalb unter 320 Pixel fallen. Die reine ARGB-Bitmap benötigt
+höchstens 32 MB; PDF-Parsing, JPEG und Base64 benötigen zusätzlichen Speicher.
+Ungültige Seitengrößen werden abgewiesen. Die bereits verwendete OCR-Rasterlogik
+nutzt dieselbe Geometrieberechnung, behält aber ihre eigenen 2200-Kanten- und
+4-Millionen-Pixel-Grenzen. Kein neuer Download- oder URL-Pfad.
+
 Der PDF-Reader lädt beim HTML-Aufbau kein rohes PDF-iframe mehr. In der APK wartet er bis zu fünf Sekunden auf die vorhandene native PDF-Bridge; frühe Ready-Ereignisse ohne PDF-API lösen keinen Download aus. Die native Engine erhält eine absolute lokale Vorschau-URL. Fehlt die Bridge oder schlägt das Rendern fehl, bleibt das iframe inaktiv und der Reader zeigt einen Fehler; nicht angezeigte Seiten werden nicht als neuer Lesestand gespeichert. Desktop-Web lädt das iframe weiterhin aus JavaScript.
 
 Die Android-Dokumentdetailseite bietet für PDFs zunächst einen direkten Einstieg in den bestehenden Reader und separat den Download. Das ist noch keine automatische eingebettete erste Seite. Andere Öffnungspfade, mobiles Web/PWA, echte APK-/Emulator-Abnahme und expliziter Download bleiben im Issue #1594 zu prüfen. Native URL-/ACL-Prüfungen, Renderengine und DownloadListener bleiben unverändert.

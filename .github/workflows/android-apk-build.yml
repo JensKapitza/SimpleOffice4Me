@@ -557,10 +557,12 @@ jobs:
             'templates/inventory/capture.html' 'static/js/capture_inbox.js' 'tools/android_photo_capture_acceptance.py')"
           pdf_reader_changed="$(git diff --name-only HEAD^1 HEAD -- \
             'static/js/document_reader.js' 'templates/reader/book.html' 'templates/documents/detail.html' \
+            'android/apk/app/src/main/**/AndroidPdfRenderer.java' 'android/apk/app/src/main/**/PdfRasterGeometry.java' \
             'tools/android_pdf_reader_acceptance.py' 'tools/android_nfc_fallback_acceptance.py')"
           pdf_ocr_changed="$(git diff --name-only HEAD^1 HEAD -- \
             'app/android_pdf_ocr.py' 'app/reader_speech_text.py' 'app/reader_routes.py' \
             'android/apk/app/src/main/**/AndroidPdf*' 'android/apk/app/src/main/**/PdfOcrRaster.java' \
+            'android/apk/app/src/main/**/PdfRasterGeometry.java' \
             'android/apk/app/src/androidTest/**/AndroidPdfOcrAcceptance.java' \
             'android/apk/app/build.gradle' 'tools/run_android_nfc_fallback_acceptance.sh')"
           folder_picker="$(git diff --name-only HEAD^1 HEAD -- \
