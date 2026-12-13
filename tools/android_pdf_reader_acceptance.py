@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from io import BytesIO
 from urllib.parse import urlsplit
@@ -87,16 +88,52 @@ def verify(page, device, origin):
     reader = page.get_by_role("link", name=READER)
     expect(reader).to_be_visible()
     assert_no_picker()
+    # Hold the real bridge on this one Reader document until its warning
+    # appears. The native shim still runs normally and registers its listeners.
+    # No renderer, JPEG, fetch or clock is replaced.
+    reader_href = reader.get_attribute("href")
+    assert reader_href is not None
+    reader_path = urlsplit(reader_href).path
+    page.add_init_script(script="""(readerPath => {
+      if (location.pathname !== readerPath) return;
+      let bridge;
+      let released = false;
+      Object.defineProperty(window, 'SimpleOfficePdf', {
+        configurable: true,
+        get: () => released ? bridge : undefined,
+        set: value => { bridge = value; },
+      });
+      window.__simpleofficePdfAcceptance = {
+        available: () => typeof bridge?.render === 'function',
+        release: () => {
+          released = true;
+          window.dispatchEvent(new Event('simpleoffice:native-ready'));
+        },
+      };
+    })(""" + json.dumps(reader_path) + ");")
     reader.click()
     image = page.locator("[data-reader-pdf-image]")
     frame = page.locator("[data-reader-pdf-frame]")
+    error = page.locator("[data-reader-error]")
+    note = page.locator("[data-reader-add-note]")
+    page.wait_for_function("() => window.__simpleofficePdfAcceptance?.available()")
+    expect(error).to_have_text(re.compile(r"PDF-Reader ist .*nicht bereit"), timeout=15000)
+    expect(error).to_be_visible()
+    expect(image).not_to_be_visible()
+    expect(note).to_be_disabled()
+    assert frame.get_attribute("src") is None
+    assert_no_picker()
+    page.evaluate("() => window.__simpleofficePdfAcceptance.release()")
     expect(image).to_have_attribute("loading", "eager", timeout=20000)
     expect(image).to_be_visible(timeout=20000)
     image.evaluate("(img) => img.decode()")
     first = image.get_attribute("src")
     assert first and first.startswith("data:image/"), "Expected native page image"
+    expect(error).not_to_be_visible()
+    expect(note).to_be_enabled()
     assert frame.get_attribute("src") is None
     assert_no_picker()
+    print("simpleoffice_android_pdf_reader_delayed_bridge_recovery=pass", flush=True)
     page.locator("[data-reader-next]").click()
     expect(page.locator("[data-reader-position]")).to_have_value("2")
     page.wait_for_function(
