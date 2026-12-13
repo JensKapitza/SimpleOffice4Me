@@ -310,7 +310,7 @@ test('PDF search opens the matching page, marks text safely and jumps to another
   r.search.query.value = 'literal';
   r.elements.find.fire('submit', {preventDefault() {}});
   assert.deepEqual(r.findRequests[0].data, {query: 'literal', start_page: 1, document_version: 'version-1'});
-  r.findRequests[0].resolve(r.response({first_page: 1, last_page: 5, total_pages: 5, next_page: null,
+  r.findRequests[0].resolve(r.response({first_page: 1, last_page: 5, total_pages: 5, next_page: null, has_text: true,
     hits: [{page: 2, before: '<img src=x>', match: 'literal', after: '&'}, {page: 4, before: '', match: 'Literal', after: ''}]}));
   await r.tick();
   assert.equal(new URL(r.elements['pdf-frame'].src).hash, '#page=2');
