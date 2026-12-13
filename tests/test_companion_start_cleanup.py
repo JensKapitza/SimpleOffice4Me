@@ -63,6 +63,10 @@ class CompanionStartCleanupTests(unittest.TestCase):
         self.assertEqual(result["pid"], self.children[0].pid)
         self.assertIsNone(self.children[0].poll())
 
+    def test_successful_start_preserves_worker_with_leading_dash_in_token(self):
+        with patch.object(companion_agent.secrets, "token_urlsafe", return_value="-fixture_token"):
+            self.test_successful_start_preserves_worker()
+
     def test_failure_does_not_clear_another_instance_state(self):
         replacement = {"installed": True, "pid": 67890, "instance_token": "replacement"}
 

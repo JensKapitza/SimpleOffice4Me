@@ -223,8 +223,8 @@ def start(root: str | Path) -> dict[str, Any]:
         "tools.background_worker",
         "--root",
         str(root_path),
-        "--token",
-        instance_token,
+        # Bind the value even when token_urlsafe starts it with a dash.
+        f"--token={instance_token}",
     ]
     kwargs: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
