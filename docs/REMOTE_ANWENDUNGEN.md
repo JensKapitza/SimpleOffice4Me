@@ -22,6 +22,18 @@ die Vorbereitung kann bereits gespeichert worden sein. Der lesende
 Benutzerkatalog bleibt auf Heartbeat-Basis verfügbar. Die Prüfung bestätigt
 nur die Existenz einer PID, nicht die Identität eines wiederverwendeten PID-Werts.
 
+Ein fehlender, veralteter oder unpassender Heartbeat allein ist kein Nachweis,
+dass ein zuvor registrierter Prozess beendet wurde. Vor einem neuen Start
+oder einem Stopp ohne bestätigten Heartbeat prüft die Verwaltung zusätzlich
+die gespeicherte gültige PID. Existiert sie noch oder schlägt die Prüfung fehl,
+bricht die Aktion mit HTTP 503 ab, ohne einen neuen Worker zu starten oder
+die Metadaten zu löschen. Die lesende Statusanzeige bleibt inaktiv.
+Eine wiederverwendete PID kann die Aktion vorsorglich blockieren; die
+Prozessidentität muss dann administrativ geklärt werden. Es werden keine
+Signale an den unbestätigten Prozess gesendet. Diese Prüfung betrifft den
+Beginn der Verwaltungsaktion, nicht alle möglichen Fehler während eines
+bereits laufenden Stopps.
+
 Um eine Anwendung in den Katalog aufzunehmen, braucht der SimpleOffice-Host
 Windows und eine bereits lokal installierte `.exe`-Datei. Unter **Anwendung
 freigeben** einen Anzeigenamen, den vollständigen Pfad auf dem Host und die
