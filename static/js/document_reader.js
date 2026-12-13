@@ -174,12 +174,15 @@
   let pdfRequest = 0;
   let bridgeTimer = null;
   let waitingForPdfBridge = false;
-  const loadPdf = async (page) => {
+  let autoOpenPdfHit = false;
+  const loadPdf = async (page, {manual = false} = {}) => {
     const target = Number(page);
     if (!Number.isSafeInteger(target)) {
       if (position) position.value = String(current);
       return;
     }
+    // Only an explicit, valid page selection supersedes search auto-navigation.
+    if (manual) autoOpenPdfHit = false;
     const requestId = ++pdfRequest;
     clearTimeout(bridgeTimer);
     waitingForPdfBridge = false;
@@ -253,15 +256,16 @@
       results.replaceChildren();
       moreButton.hidden = true;
     };
+    const isValidHit = hit => Number.isSafeInteger(hit.page) && hit.page > 0 && (!pageCount || hit.page <= pageCount);
     const showHit = hit => {
-      if (!Number.isSafeInteger(hit.page) || hit.page < 1 || (pageCount && hit.page > pageCount)) return;
+      if (!isValidHit(hit)) return;
       const item = document.createElement('li');
       item.className = 'list-group-item';
       const link = document.createElement('button');
       link.type = 'button';
       link.className = 'btn btn-sm btn-outline-primary me-2';
       link.textContent = labels.pageLabel + ' ' + hit.page;
-      link.addEventListener('click', () => loadPdf(hit.page));
+      link.addEventListener('click', () => loadPdf(hit.page, {manual: true}));
       const excerpt = document.createElement('span');
       const match = document.createElement('mark');
       match.textContent = hit.match;
@@ -285,8 +289,10 @@
           : (body.has_text ? labels.noHits : labels.noText);
         info.textContent = labels.rangeLabel + ' ' + body.first_page + '–' + body.last_page + ' / ' +
           body.total_pages + '. ' + summary;
-        if (body.hits.length && Number.isSafeInteger(body.hits[0].page) && body.hits[0].page > 0) {
-          loadPdf(body.hits[0].page);
+        const firstHit = autoOpenPdfHit && body.hits.find(isValidHit);
+        if (firstHit) {
+          autoOpenPdfHit = false;
+          loadPdf(firstHit.page);
         }
       } catch (error) {
         if (serial !== pending) return;
@@ -301,6 +307,7 @@
     queryInput.addEventListener('input', () => {
       pending += 1;
       activeQuery = '';
+      autoOpenPdfHit = false;
       clear();
       info.textContent = '';
       startButton.disabled = false;
@@ -311,6 +318,7 @@
       const query = queryInput.value.trim();
       if (query.length < 2) return;
       activeQuery = query;
+      autoOpenPdfHit = true;
       clear();
       search(1, activeQuery);
     });
@@ -321,9 +329,9 @@
     });
   }
 
-  root.querySelector('[data-reader-prev]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current - 1) : loadEpub(requestedEpub - 1));
-  root.querySelector('[data-reader-next]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current + 1) : loadEpub(requestedEpub + 1));
-  position?.addEventListener('change', () => format === 'pdf' ? loadPdf(position.value.trim() ? Number(position.value) : NaN) : loadEpub(Number(position.value) - 1));
+  root.querySelector('[data-reader-prev]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current - 1, {manual: true}) : loadEpub(requestedEpub - 1));
+  root.querySelector('[data-reader-next]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current + 1, {manual: true}) : loadEpub(requestedEpub + 1));
+  position?.addEventListener('change', () => format === 'pdf' ? loadPdf(position.value.trim() ? Number(position.value) : NaN, {manual: true}) : loadEpub(Number(position.value) - 1));
   root.querySelectorAll('[data-reader-chapter]').forEach(button => button.addEventListener('click', () => loadEpub(Number(button.dataset.readerChapter))));
 
   addNote?.addEventListener('click', async () => {
@@ -355,7 +363,7 @@
   root.querySelectorAll('[data-reader-jump-note]').forEach(button => button.addEventListener('click', () => {
     try {
       const target = JSON.parse(button.dataset.readerJumpNote || '{}');
-      if (format === 'pdf') return loadPdf(Number(target.page || 1));
+      if (format === 'pdf') return loadPdf(Number(target.page || 1), {manual: true});
       const byId = [...root.querySelectorAll('[data-reader-chapter]')].find(
         item => String(item.dataset.readerChapterId || '') === String(target.chapter || '')
       );

@@ -608,6 +608,74 @@ test('invalid saved PDF page opens page one; a valid saved integer still resumes
   }
 });
 
+const startPdfSearch = (r, query) => {
+  r.search.query.value = query;
+  r.elements.find.fire('submit', {preventDefault() {}});
+};
+const answerPdfSearch = async (r, request, first, last, next, pages) => {
+  r.findRequests[request].resolve(r.response({first_page: first, last_page: last, total_pages: 5,
+    next_page: next, has_text: true,
+    hits: pages.map(page => ({page, before: '', match: 'word', after: ''}))}));
+  await r.tick();
+};
+const visiblePdfPage = r => new URL(r.elements['pdf-frame'].src).hash;
+
+test('PDF Find does not override an explicit page entered while the result is pending', async () => {
+  const r = reader({}, {format: 'pdf', find: true});
+  await r.runTimers(350);
+  startPdfSearch(r, 'word');
+  r.elements.position.value = '5';
+  r.elements.position.fire('change');
+  await answerPdfSearch(r, 0, 1, 3, 4, [2]);
+  assert.equal(visiblePdfPage(r), '#page=5');
+  assert.equal(r.search.results.children.length, 1);
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [1, 5]);
+});
+
+test('PDF Find appends later hits without auto-opening a second page', async () => {
+  const r = reader({}, {format: 'pdf', find: true});
+  startPdfSearch(r, 'word');
+  await answerPdfSearch(r, 0, 1, 3, 4, [2]);
+  assert.equal(visiblePdfPage(r), '#page=2');
+  await r.runTimers(350);
+  r.search.next.fire();
+  assert.equal(r.findRequests[1].data.start_page, 4);
+  await answerPdfSearch(r, 1, 4, 5, null, [4]);
+  assert.equal(visiblePdfPage(r), '#page=2');
+  assert.equal(r.search.results.children.length, 2);
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [2]);
+  r.search.results.children[1].children[0].fire();
+  assert.equal(visiblePdfPage(r), '#page=4');
+});
+
+test('PDF Find still opens the first hit in a later range and resets for a new query', async () => {
+  const r = reader({}, {format: 'pdf', find: true});
+  startPdfSearch(r, 'word');
+  await answerPdfSearch(r, 0, 1, 3, 4, []);
+  assert.equal(visiblePdfPage(r), '#page=1');
+  r.search.next.fire();
+  await answerPdfSearch(r, 1, 4, 5, null, [4]);
+  assert.equal(visiblePdfPage(r), '#page=4');
+  startPdfSearch(r, 'next word');
+  r.elements.position.value = '2.5';
+  r.elements.position.fire('change');
+  await answerPdfSearch(r, 2, 1, 5, null, [2]);
+  assert.equal(visiblePdfPage(r), '#page=2');
+});
+
+test('PDF Find does not jump from a result the reader opens while scanning more pages', async () => {
+  const r = reader({}, {format: 'pdf', find: true});
+  startPdfSearch(r, 'word');
+  await answerPdfSearch(r, 0, 1, 3, 4, [2,3]);
+  r.search.next.fire();
+  r.search.results.children[1].children[0].fire();
+  await answerPdfSearch(r, 1, 4, 5, null, [4]);
+  assert.equal(visiblePdfPage(r), '#page=3');
+  assert.equal(r.search.results.children.length, 3);
+});
+
 test('native PDF zoom changes the displayed width independently of the bounded raster width', async () => {
   const calls = [];
   const r = reader({}, {format: 'pdf', android: true, bridge: {
