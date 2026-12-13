@@ -402,8 +402,18 @@
     catch (error) { showError(error.message); }
   });
   root.querySelectorAll('[data-reader-delete-note]').forEach(button => button.addEventListener('click', async () => {
-    try { await request(button.dataset.readerDeleteNote, {method:'POST', body:'{}'}); button.closest('[data-annotation-id]')?.remove(); }
-    catch (error) { showError(error.message); }
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const state = await request(button.dataset.readerDeleteNote, {method:'POST', body:'{}'});
+      if (state?.ok !== true) {
+        throw new Error('Löschen konnte nicht bestätigt werden. Bitte lade den Reader neu.');
+      }
+      button.closest('[data-annotation-id]')?.remove();
+    } catch (error) {
+      button.disabled = false;
+      showError(error.message);
+    }
   }));
   root.querySelector('[data-reader-font-plus]')?.addEventListener('click', () => {
     fontScale = Math.min(1.8, fontScale + .1);
