@@ -919,7 +919,7 @@ test('native zoom during navigation preserves the write, and returning to the re
   const r = reader({page: 2}, {format:'pdf', android:true, bridge});
   await r.tick();
   let release;
-  r.progressReplies.push({defer: new Promise(resolve => { release = resolve; })});
+  r.progressReplies.push({defer: new Promise(resolve => { release = resolve; }), body: {document_version: 'version-1', stale: false}});
   r.elements.next.fire();
   r.elements['font-plus'].fire();
   await r.tick();
@@ -948,8 +948,10 @@ test('zooming a settled resume page does not trigger a new progress request', as
   assert.deepEqual(r.writes, []);
 });
 
-for (const reply of [{ok: false, body: {error: 'offline'}}, {ok: true, body: new SyntaxError('HTML')}])
-test('failed PDF progress remains dirty and is saved on later zoom (HTTP ok=' + reply.ok + ')', async () => {
+for (const reply of [{ok: false, body: {error: 'offline'}}, {ok: true, body: new SyntaxError('HTML')},
+  ...[null, {}, {document_version: 'version-2', stale: false}, {document_version: 'version-1', stale: true},
+    {document_version: 'version-1'}, {document_version: 'version-1', stale: 0}].map(body => ({ok: true, body}))])
+test('failed PDF progress remains dirty and is saved on later zoom: ' + JSON.stringify(reply), async () => {
   const bridge = {render: async () => ({dataUrl: 'data:image/jpeg;base64,AAAA'})};
   const r = reader({page: 2}, {format: 'pdf', android: true, bridge});
   await r.tick();
@@ -959,7 +961,7 @@ test('failed PDF progress remains dirty and is saved on later zoom (HTTP ok=' + 
   await r.runTimers(350);
   await r.runTimers(350);
   assert.deepEqual(r.writes.map(w => w.data.locator.page), [3]);
-  assert.equal(r.elements.error.textContent, reply.ok ? 'Ungültige Reader-Antwort. Bitte prüfe die Anmeldung und versuche es erneut.' : 'offline');
+  assert.equal(r.elements.error.textContent, !reply.ok ? 'offline' : reply.body instanceof Error ? 'Ungültige Reader-Antwort. Bitte prüfe die Anmeldung und versuche es erneut.' : 'Speichern konnte nicht bestätigt werden. Bitte lade den Reader neu.');
   r.elements['font-plus'].fire();
   await r.tick();
   await r.runTimers(350);

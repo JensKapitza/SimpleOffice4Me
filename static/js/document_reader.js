@@ -76,7 +76,13 @@
   const progressPayload = () => JSON.stringify({
     locator: locator(), percent: percent(), document_version: version
   });
-  const writeProgress = body => request(root.dataset.progressApi, {method: 'POST', body});
+  const writeProgress = async body => {
+    const state = await request(root.dataset.progressApi, {method: 'POST', body});
+    if (state?.document_version !== version || state.stale !== false) {
+      throw new Error('Speichern konnte nicht bestätigt werden. Bitte lade den Reader neu.');
+    }
+    return state;
+  };
   let progressWriteInFlight = false;
   let progressWritePending = false;
   const scheduleSave = ({persist = true} = {}) => {
@@ -125,10 +131,7 @@
     saveNewStatus.textContent = 'Speichert …';
     const body = progressPayload();
     try {
-      const state = await writeProgress(body);
-      if (state?.document_version !== version || state.stale !== false) {
-        throw new Error('Speichern konnte nicht bestätigt werden. Bitte lade den Reader neu.');
-      }
+      await writeProgress(body);
       progressPaused = false;
       if (format === 'pdf' && progressPayload() === body) pdfNeedsSave = false;
       const returnFocus = document.activeElement === saveNewProgress;
