@@ -135,6 +135,10 @@ def _read_clock(origin: str, auth_headers: dict) -> bytes:
                 raise ValueError("invalid clock response")
             raw = reply.read(_MAX_RESPONSE + 1)
             _remaining(deadline)
+            # Bounded HTTPResponse.read() can return early at EOF without
+            # raising IncompleteRead for a declared Content-Length.
+            if reply.length not in (None, 0):
+                raise ValueError("invalid clock response")
             return raw
     except _ClockNotShared:
         raise
