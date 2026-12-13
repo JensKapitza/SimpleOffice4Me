@@ -945,3 +945,47 @@ test('zooming a settled resume page does not trigger a new progress request', as
   assert.equal(r.elements['add-note'].disabled, false);
   assert.deepEqual(r.writes, []);
 });
+
+test('failed PDF progress remains dirty without automatic retries and is saved on later zoom', async () => {
+  const bridge = {render: async () => ({dataUrl: 'data:image/jpeg;base64,AAAA'})};
+  const r = reader({page: 2}, {format: 'pdf', android: true, bridge});
+  await r.tick();
+  r.elements.next.fire();
+  await r.tick();
+  r.progressReplies.push({ok: false, body: {error: 'offline'}});
+  await r.runTimers(350);
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(w => w.data.locator.page), [3]);
+  assert.equal(r.elements.error.textContent, 'offline');
+  r.elements['font-plus'].fire();
+  await r.tick();
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(w => w.data.locator.page), [3, 3]);
+  assert.equal(r.elements.error.classes.has('d-none'), true);
+  r.elements['font-plus'].fire();
+  await r.tick();
+  await r.runTimers(350);
+  assert.equal(r.writes.length, 2);
+});
+
+test('failed PDF progress does not save an unfinished page and clears its error after recovery', async () => {
+  const renders = [];
+  const r = reader({}, {format: 'pdf', android: true, bridge: {
+    render: () => new Promise(resolve => renders.push(resolve)),
+  }});
+  renders[0]({dataUrl: 'data:image/jpeg;base64,AAAA'});
+  await r.tick();
+  let complete;
+  r.progressReplies.push({defer: new Promise(resolve => { complete = resolve; }), ok: false, body: {error: 'offline'}});
+  const first = r.runTimers(350);
+  r.elements.next.fire();
+  complete();
+  await first;
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(w => w.data.locator.page), [1]);
+  renders[1]({dataUrl: 'data:image/jpeg;base64,BBBB'});
+  await r.tick();
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(w => w.data.locator.page), [1, 2]);
+  assert.equal(r.elements.error.classes.has('d-none'), true);
+});

@@ -91,8 +91,18 @@
       }
       progressWriteInFlight = true;
       if (format === 'pdf') pdfNeedsSave = false;
-      try { await writeProgress(progressPayload()); }
-      catch (error) { showError(error.message); }
+      try {
+        await writeProgress(progressPayload());
+        if (errorSource === 'progress') {
+          errorBox?.classList.add('d-none');
+          errorSource = undefined;
+        }
+      } catch (error) {
+        // A failed write must not mark a PDF position as persisted. Retry only
+        // on a later ready render or an already queued navigation, not a loop.
+        if (format === 'pdf') pdfNeedsSave = true;
+        showError(error.message, 'progress');
+      }
       finally {
         progressWriteInFlight = false;
         if (progressWritePending) {
