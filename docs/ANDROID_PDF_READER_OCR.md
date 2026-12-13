@@ -159,3 +159,14 @@ iframe-Fallback in der APK.
 ## Verzögerte Android-PDF-Bridge / Delayed Android PDF bridge
 
 Ist die native PDF-Bridge nach fünf Sekunden noch nicht verfügbar, zeigt der Reader einmal einen Hinweis. Ein späteres `simpleoffice:native-ready` mit verfügbarer Renderfunktion lädt die zuletzt gewählte Seite automatisch; doppelte Ereignisse starten keinen weiteren Renderauftrag. Bis zur erfolgreichen Bilddekodierung bleiben Lesestand und Anmerkungen gesperrt. Es gibt keinen Rückfall auf einen rohen PDF-iframe. / After five seconds the reader reports the delay once, but a subsequent ready event with a usable render function automatically opens the latest selected page. Duplicate events do not start extra renders; progress and notes remain gated on successful decoding. No raw PDF iframe fallback.
+
+## PDF-Seitenwahl / PDF page selection
+
+Leere, nicht ganzzahlige oder nicht sicher darstellbare Seiteneingaben werden
+verworfen; das Eingabefeld zeigt wieder die zuletzt gewählte Seite. Ein bereits
+laufender nativer Renderauftrag bleibt gültig. Ein ungültiger gespeicherter
+Seitenwert beginnt bei Seite 1; gültige ganzzahlige Eingaben werden wie bisher
+auf die Dokumentgrenzen begrenzt. So stimmen Anzeige, nativer Seitenindex und
+Lesestand überein. / Empty, fractional or unsafe page inputs are rejected
+without interrupting a pending native render. Invalid saved page numbers start
+on page 1; valid integers remain clamped to document bounds.
