@@ -759,6 +759,15 @@ class EpubReaderFrontendTests(unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for frontend tests")
+    def test_pdf_search_validates_the_entire_result_window(self):
+        script = Path(__file__).with_name("document_reader_find.test.cjs")
+        result = subprocess.run(
+            [shutil.which("node"), "--test", str(script)],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
 
 class AndroidPdfReaderContractTests(unittest.TestCase):
     def test_native_renderer_is_bounded_loopback_only_and_async_bridge_is_present(self):

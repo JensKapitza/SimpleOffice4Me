@@ -300,6 +300,24 @@
       moreButton.hidden = true;
     };
     const isValidHit = hit => Number.isSafeInteger(hit.page) && hit.page > 0 && (!pageCount || hit.page <= pageCount);
+    // Validate the entire window before changing the cursor or appending any hit.
+    const validWindow = (body, startPage) => {
+      if (!body || body.first_page !== startPage || !Number.isSafeInteger(body.last_page) ||
+          !Number.isSafeInteger(body.total_pages) || body.last_page < startPage ||
+          body.last_page > body.total_pages || body.total_pages > 10000 ||
+          (pageCount > 0 && body.total_pages > pageCount) || body.last_page - startPage >= 32 ||
+          body.next_page !== (body.last_page < body.total_pages ? body.last_page + 1 : null) ||
+          typeof body.has_text !== 'boolean' || !Array.isArray(body.hits) ||
+          (body.hits.length > 0 && !body.has_text)) return false;
+      let previous = startPage - 1;
+      for (const hit of body.hits) {
+        if (!hit || !isValidHit(hit) || hit.page <= previous || hit.page > body.last_page ||
+            typeof hit.before !== 'string' || typeof hit.match !== 'string' || !hit.match ||
+            typeof hit.after !== 'string') return false;
+        previous = hit.page;
+      }
+      return true;
+    };
     const showHit = hit => {
       if (!isValidHit(hit)) return;
       const item = document.createElement('li');
@@ -325,6 +343,7 @@
         const body = await request(findForm.action, {method: 'POST',
           body: JSON.stringify({query, start_page: startPage, document_version: version})});
         if (serial !== pending) return;
+        if (!validWindow(body, startPage)) throw new Error("Invalid PDF search response");
         nextPage = body.next_page;
         moreButton.hidden = nextPage === null;
         body.hits.forEach(showHit);
