@@ -57,6 +57,7 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false, andro
   const frames = [];
   const scrolls = [];
   const progressReplies = [];
+  const noteReplies = [];
   let serial = 0;
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const response = (body, ok = true) => ({ok, status: ok ? 200 : 503, json: async () => body});
@@ -66,7 +67,7 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false, andro
     }
     if (options.method === 'POST') {
       writes.push({url, data: JSON.parse(options.body)});
-      const next = url === '/progress' && progressReplies.shift();
+      const next = url === '/progress' ? progressReplies.shift() : url === '/notes' ? noteReplies.shift() : undefined;
       if (next?.defer) return next.defer.then(() => response(next.body, next.ok));
       return Promise.resolve(next ? response(next.body, next.ok) : response({document_version: 'version-1', stale: false}));
     }
@@ -91,7 +92,7 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false, andro
     },
   });
   return {
-    elements, chapters, gets, writes, frames, scrolls, win, progressReplies, search, findRequests, tick, response,
+    elements, chapters, gets, writes, frames, scrolls, win, progressReplies, noteReplies, search, findRequests, tick, response,
     async finish(index, id, ok = true) {
       const data = ok ? {id, html: '<p>' + id + '</p>'} : {error: id};
       gets[index].resolve(response(data, ok));
@@ -808,4 +809,76 @@ test('completion of an old autosave never saves an unfinished native PDF page', 
   await r.runTimers(350);
   assert.deepEqual(r.writes.map(x => x.data.locator.page), [1, 3]);
   assert.equal(r.elements['pdf-frame'].src, undefined);
+});
+
+test('native PDF annotation stays locked across clicks and a completed page change until reload', async () => {
+  const r = reader({}, {format: 'pdf', android: true, bridge: {
+    render: async () => ({dataUrl: 'data:image/jpeg;base64,AAAA'}),
+  }});
+  await r.tick();
+  let reloads = 0, complete;
+  r.win.location.reload = () => { reloads++; };
+  r.elements.note.value = 'Synthetic note';
+  const defer = new Promise(resolve => { complete = resolve; });
+  r.noteReplies.push({defer, ok: true, body: {}});
+  const first = r.elements['add-note'].fire();
+  r.elements['add-note'].fire();
+  r.elements.next.fire();
+  await r.tick();
+  r.elements['add-note'].fire();
+  assert.equal(r.writes.length, 1);
+  assert.equal(r.elements['add-note'].disabled, true);
+  assert.equal(r.writes[0].data.locator.page, 1);
+  complete();
+  await first;
+  assert.equal(reloads, 1);
+  assert.equal(r.elements['add-note'].disabled, true);
+});
+
+test('failed annotation releases the guard only when the current native PDF page is ready', async () => {
+  const renders = [];
+  const r = reader({}, {format: 'pdf', android: true, bridge: {
+    render: () => new Promise(resolve => renders.push(resolve)),
+  }});
+  r.win.location.reload = () => {};
+  renders[0]({dataUrl: 'data:image/jpeg;base64,AAAA'});
+  await r.tick();
+  r.elements.note.value = 'Synthetic note';
+  let complete;
+  const defer = new Promise(resolve => { complete = resolve; });
+  r.noteReplies.push({defer, ok: false, body: {error: 'offline'}});
+  const first = r.elements['add-note'].fire();
+  r.elements.next.fire();
+  complete();
+  await first;
+  assert.equal(r.elements.error.textContent, 'offline');
+  assert.equal(r.elements['add-note'].disabled, true);
+  await r.elements['add-note'].fire();
+  assert.equal(r.writes.length, 1);
+  renders[1]({dataUrl: 'data:image/jpeg;base64,BBBB'});
+  await r.tick();
+  assert.equal(r.elements['add-note'].disabled, false);
+  assert.equal(r.elements.note.value, 'Synthetic note');
+  await r.elements['add-note'].fire();
+  assert.equal(r.writes[1].data.locator.page, 2);
+  assert.equal(r.elements['add-note'].disabled, true);
+});
+
+test('failed EPUB annotation restores the save control and preserves the draft', async () => {
+  const r = reader();
+  await r.finish(0, 'a');
+  r.win.location.reload = () => {};
+  r.elements.note.value = 'Synthetic note';
+  let complete;
+  const defer = new Promise(resolve => { complete = resolve; });
+  r.noteReplies.push({defer, ok: false, body: {error: 'offline'}});
+  const first = r.elements['add-note'].fire();
+  assert.equal(r.elements['add-note'].disabled, true);
+  complete();
+  await first;
+  assert.equal(r.elements['add-note'].disabled, false);
+  assert.equal(r.elements.note.value, 'Synthetic note');
+  await r.elements['add-note'].fire();
+  assert.equal(r.writes.length, 2);
+  assert.deepEqual(r.writes[1].data.locator, locator('a', 0));
 });
