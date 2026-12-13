@@ -745,3 +745,67 @@ test('native PDF zoom has a keyboard-focusable scrolling region with an unconstr
   assert.match(image[0], /max-width:none/);
   assert.doesNotMatch(image[0], /\bimg-fluid\b/);
 });
+
+test('overlapping PDF autosaves are serialized and intermediate pages coalesced', async () => {
+  const r = reader({}, {format: 'pdf'});
+  let complete;
+  const defer = new Promise(resolve => { complete = resolve; });
+  r.progressReplies.push({defer, ok: true, body: {document_version: 'version-1', stale: false}});
+  const first = r.runTimers(350);
+  r.elements.next.fire();
+  await r.runTimers(350);
+  r.elements.next.fire();
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [1]);
+  complete();
+  await first;
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [1, 3]);
+});
+
+test('a failed autosave does not prevent the latest EPUB position being saved', async () => {
+  const r = reader();
+  await r.finish(0, 'a');
+  let complete;
+  const defer = new Promise(resolve => { complete = resolve; });
+  r.progressReplies.push({defer, ok: false, body: {error: 'offline'}});
+  const first = r.runTimers(350);
+  r.elements.next.fire();
+  await r.finish(1, 'b');
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator), [locator('a', 0)]);
+  complete();
+  await first;
+  assert.equal(r.elements.error.textContent, 'offline');
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator), [locator('a', 0), locator('b', 1)]);
+});
+
+test('completion of an old autosave never saves an unfinished native PDF page', async () => {
+  const renders = [];
+  const r = reader({}, {format: 'pdf', android: true, bridge: {
+    render: () => new Promise(resolve => renders.push(resolve)),
+  }});
+  renders[0]({dataUrl: 'data:image/jpeg;base64,AAAA'});
+  await r.tick();
+  let complete;
+  const defer = new Promise(resolve => { complete = resolve; });
+  r.progressReplies.push({defer, ok: true, body: {document_version: 'version-1', stale: false}});
+  const first = r.runTimers(350);
+  r.elements.next.fire();
+  renders[1]({dataUrl: 'data:image/jpeg;base64,BBBB'});
+  await r.tick();
+  await r.runTimers(350);
+  r.elements.next.fire();
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [1]);
+  complete();
+  await first;
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [1]);
+  assert.equal(r.elements['add-note'].disabled, true);
+  renders[2]({dataUrl: 'data:image/jpeg;base64,CCCC'});
+  await r.tick();
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [1, 3]);
+  assert.equal(r.elements['pdf-frame'].src, undefined);
+});

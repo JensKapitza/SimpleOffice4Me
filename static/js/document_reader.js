@@ -71,6 +71,8 @@
     locator: locator(), percent: percent(), document_version: version
   });
   const writeProgress = body => request(root.dataset.progressApi, {method: 'POST', body});
+  let progressWriteInFlight = false;
+  let progressWritePending = false;
   const scheduleSave = () => {
     positionReady = true;
     if (progressPaused) {
@@ -79,8 +81,21 @@
     }
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
+      if (progressWriteInFlight) {
+        progressWritePending = true;
+        return;
+      }
+      progressWriteInFlight = true;
       try { await writeProgress(progressPayload()); }
       catch (error) { showError(error.message); }
+      finally {
+        progressWriteInFlight = false;
+        if (progressWritePending) {
+          progressWritePending = false;
+          // Coalesce intermediate positions; never save an unfinished native render.
+          if (positionReady && !progressPaused) scheduleSave();
+        }
+      }
     }, 350);
   };
   saveNewProgress?.addEventListener('click', async () => {
