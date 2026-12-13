@@ -189,6 +189,24 @@ Neue Archivmodi 8 (Deflate über PDF-Layout) und 9 (Deflate über Phase/Generato
 
 Nur einfache, direkt begrenzte LZW-Streams mit Standard-EarlyChange werden erkannt. Keine LZW-Dekompression zu unbeschränkten Pixeldaten, keine PDF-Umsetzung, kein Netzwerk. Bereits vorhandene Archivgrenze 4 MiB für das Original, höchstens 4.096 Streams und maximal doppelte Originalgröße plus 4.096 Byte für die reversible Zwischenbeschreibung. Der Decoder prüft alle Teilgrößen, Codes, Endmarkierungen und die CRC des gesamten Originals, bevor er eine Datei anbietet. Ein Paket, das mehr Rechenzeit kostet und keine Bytes spart, erhält keinen Vorrang.
 
+### Reale Vergleichsdatei `fcd14492.pdf`
+
+1.178.352 Originalbytes, 189 Seiten, 344 LZW-Streams, kein JBIG2-Stream. Trotz Ablage im JBIG2-Ordner ist diese Datei ein LZW-Beispiel. Dieselbe Datei lässt sich mit `python -m tools.benchmark_simpleoffice_file --generators-only libs/jbig2enc/fcd14492.pdf` nachmessen.
+
+| PhasePack-Kandidat | Archivgröße in Byte |
+| --- | ---: |
+| Bisheriges Deflate ohne Vorstufe | 1.067.876 |
+| Starkes Deflate ohne Vorstufe | 1.065.553 |
+| LZW-Bytes + starkes Deflate | 1.092.083 |
+| LZW-Bytes + adaptive Phase + starkes Deflate | 1.092.913 |
+| LZW-Halbbytes + starkes Deflate | 1.070.799 |
+| LZW-Halbbytes + adaptive Phase + starkes Deflate | 1.071.139 |
+| LZW-Bitebenen + starkes Deflate | **1.044.946** |
+| LZW-Bitebenen + 64-KiB-Phase + starkes Deflate | 1.054.141 |
+| LZW-Bitebenen + adaptive Phase + starkes Deflate | 1.056.025 |
+
+Die Zusatzphasen und der fehlende Generator-Kandidat werden beim Packen nicht erzwungen. Der Sieger spart 20.607 B gegenüber dem stärksten untransformierten PhasePack-Profil und 22.930 B gegenüber dem bisherigen PhasePack. Das unveränderte Dokument wurde aus jedem angebotenen Archivmodus und jeder gemessenen Anordnung im Offline-JavaScript wiederhergestellt. Lokal dauerte die vollständige Suche im Median dreier Packläufe rund 5,37 s, vorher rund 0,68 s. Der vorhandene 7-Zip-23.01-CI-Messwert für dieselbe Datei war 1.055.369 B; das ist ein Größenvergleich, kein Laufzeitvergleich zwischen verschiedenen Rechnern.
+
 ## Strukturmodelle über mehrere Dateiformate
 
 PhasePack erkennt Formate anhand von Signaturen oder begrenzten Proben im Inhalt. Eine Dateiendung allein reicht nicht. **Kompression vergleichen** zeigt den erkannten Typ, die Größe aller getesteten Kandidaten und den Vorteil des besten Strukturmodells gegenüber dem besten Kandidaten ohne diese zusätzliche Vorstufe. Ist der Vorteil nicht positiv, bleibt es beim üblichen Archiv. Die Suche findet das kleinste vollständige Archiv unter den versuchten Modellen, nicht ein theoretisches Optimum.
