@@ -30,7 +30,7 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false, andro
   const root = new Element({format, documentVersion: 'version-1',
     savedLocator: JSON.stringify(saved), epubUrl: '/chapters', progressApi: '/progress',
     annotationApi: '/notes', pdfUrl: '/book.pdf', pageCount: '5'});
-  const names = ['status', 'position', 'error', 'epub-body', 'pdf-frame', 'native-pdf', 'pdf-image', 'prev', 'next', 'note', 'add-note'];
+  const names = ['status', 'position', 'error', 'epub-body', 'pdf-frame', 'native-pdf', 'pdf-image', 'prev', 'next', 'note', 'add-note', 'font-plus', 'font-minus'];
   if (stale) names.push('stale-progress', 'save-new-progress', 'save-new-status');
   const elements = Object.fromEntries(names.map(name => [name, new Element()]));
   elements['pdf-image'].decode = arguments[1]?.decode || (async () => {});
@@ -606,4 +606,74 @@ test('invalid saved PDF page opens page one; a valid saved integer still resumes
     assert.deepEqual(r.writes.map(x => x.data.locator.page), [expected]);
     assert.equal(r.elements.position.value, String(expected));
   }
+});
+
+test('native PDF zoom changes the displayed width independently of the bounded raster width', async () => {
+  const calls = [];
+  const r = reader({}, {format: 'pdf', android: true, bridge: {
+    render: async (...args) => {
+      calls.push(args);
+      return {dataUrl: 'data:image/jpeg;base64,AAAA'};
+    },
+  }});
+  await r.tick();
+  const image = r.elements['pdf-image'];
+  assert.equal(image.style.width, '100%');
+  r.win.innerWidth = 2000;
+  for (let i = 0; i < 12; i++) r.elements['font-plus'].fire();
+  await r.tick();
+  assert.equal(image.style.width, '180%');
+  assert.equal(calls.at(-1)[2], 2048);
+  r.elements.next.fire();
+  await r.tick();
+  assert.equal(image.style.width, '180%');
+  assert.equal(calls.at(-1)[1], 1);
+  for (let i = 0; i < 20; i++) r.elements['font-minus'].fire();
+  await r.tick();
+  assert.equal(image.style.width, '70%');
+  assert.equal(r.elements['pdf-frame'].src, undefined);
+});
+
+test('obsolete native zoom decodes cannot display a pending newer image', async () => {
+  const decodes = [];
+  const r = reader({}, {format: 'pdf', android: true, bridge: {
+    render: async () => ({dataUrl: 'data:image/jpeg;base64,AAAA'}),
+  }, decode: () => new Promise(resolve => decodes.push(resolve))});
+  await r.tick();
+  decodes[0]();
+  await r.tick();
+  assert.equal(r.elements['pdf-image'].style.width, '100%');
+  r.elements['font-plus'].fire();
+  await r.tick();
+  r.elements['font-plus'].fire();
+  await r.tick();
+  decodes[1]();
+  await r.tick();
+  assert.equal(r.elements['native-pdf'].classes.has('d-none'), true);
+  assert.equal(r.elements['pdf-image'].style.width, '100%');
+  decodes[2]();
+  await r.tick();
+  assert.equal(r.elements['pdf-image'].style.width, '120%');
+  assert.equal(r.elements['native-pdf'].classes.has('d-none'), false);
+});
+
+test('desktop PDF zoom controls preserve the iframe and leave native image sizing untouched', async () => {
+  const r = reader({}, {format: 'pdf'});
+  await r.tick();
+  r.elements['font-plus'].fire();
+  await r.tick();
+  assert.equal(new URL(r.elements['pdf-frame'].src).hash, '#page=1');
+  assert.equal(r.elements['pdf-image'].style.width, undefined);
+});
+
+test('native PDF zoom has a keyboard-focusable scrolling region with an unconstrained image', () => {
+  const markup = fs.readFileSync(path.join(__dirname, '../templates/reader/book.html'), 'utf8');
+  const box = markup.match(/<div data-reader-native-pdf[^>]*>/);
+  const image = markup.match(/<img data-reader-pdf-image[^>]*>/);
+  assert.ok(box);
+  assert.ok(image);
+  assert.match(box[0], /\boverflow-auto\b/);
+  assert.match(box[0], /\btabindex="0"/);
+  assert.match(image[0], /max-width:none/);
+  assert.doesNotMatch(image[0], /\bimg-fluid\b/);
 });

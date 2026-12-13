@@ -170,3 +170,7 @@ auf die Dokumentgrenzen begrenzt. So stimmen Anzeige, nativer Seitenindex und
 Lesestand überein. / Empty, fractional or unsafe page inputs are rejected
 without interrupting a pending native render. Invalid saved page numbers start
 on page 1; valid integers remain clamped to document bounds.
+
+## Native PDF-Seitenbreite / Native PDF display zoom
+
+A− und A+ ändern im nativen Reader die dargestellte Breite in Zehn-Prozent-Schritten zwischen 70 und 180 Prozent. Der PDF-Bereich lässt sich bei Vergrößerung horizontal verschieben; die gewählte Breite bleibt beim Seitenwechsel erhalten. Die Rastergrenze bleibt unverändert (2048 Pixel Breite sowie die bestehenden Höhen- und Pixellimits). Bei maximaler Rasterauflösung kann weitere Vergrößerung daher unschärfer werden. / A− and A+ change native display width from 70 to 180 percent in ten-percentage-point steps. Enlarged pages scroll horizontally within the PDF region, and the selected width survives page changes. Existing raster limits remain; zoom beyond the raster resolution may appear less sharp. Desktop iframe and EPUB behavior are unchanged.

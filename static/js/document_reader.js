@@ -219,6 +219,8 @@
         nativeImage.src = rendered.dataUrl;
         await nativeImage.decode();
         if (requestId !== pdfRequest) return;
+        // Raster resolution and displayed zoom are independent.
+        nativeImage.style.width = Math.round(fontScale * 100) + '%';
         nativeBox.classList.remove('d-none');
         if (addNote) addNote.disabled = false;
       } catch (_) {
