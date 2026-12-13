@@ -381,3 +381,58 @@ test('PDF reader template never starts an iframe request before script initializ
   assert.ok(tag);
   assert.doesNotMatch(tag[0], /\bsrc\s*=/);
 });
+
+test('native PDF save acknowledgement cannot save an unrendered next page', async () => {
+  for (const ok of [true, false]) {
+    const renders = [];
+    const r = reader({}, {format: 'pdf', android: true, stale: true, bridge: {
+      render: () => new Promise(resolve => renders.push(resolve)),
+    }});
+    renders[0]({dataUrl: 'data:image/jpeg;base64,AAAA'});
+    await r.tick();
+    let complete;
+    const defer = new Promise(resolve => { complete = resolve; });
+    r.progressReplies.push({defer, ok, body: ok
+      ? {document_version: 'version-1', stale: false} : {error: 'write failed'}});
+    const save = r.elements['save-new-progress'].fire();
+    r.elements.next.fire();
+    complete();
+    await save;
+    await r.runTimers(350);
+    assert.deepEqual(r.writes.map(x => x.data.locator.page), [1]);
+    assert.equal(r.elements['save-new-progress'].disabled, true);
+    renders[1]({dataUrl: 'data:image/jpeg;base64,BBBB'});
+    await r.tick();
+    await r.runTimers(350);
+    assert.deepEqual(r.writes.map(x => x.data.locator.page), ok ? [1, 2] : [1]);
+    if (!ok) assert.equal(r.elements['save-new-progress'].disabled, false);
+  }
+});
+
+test('native PDF notes require a successfully rendered current page', async () => {
+  const renders = [];
+  const r = reader({}, {format: 'pdf', android: true, bridge: {
+    render: () => new Promise(resolve => renders.push(resolve)),
+  }});
+  r.win.location.reload = () => {};
+  r.elements.note.value = 'Synthetic note';
+  assert.equal(r.elements['add-note'].disabled, true);
+  await r.elements['add-note'].fire();
+  assert.deepEqual(r.writes, []);
+  renders[0]({dataUrl: 'data:image/jpeg;base64,AAAA'});
+  await r.tick();
+  assert.equal(r.elements['add-note'].disabled, false);
+  r.elements.next.fire();
+  assert.equal(r.elements['add-note'].disabled, true);
+  await r.elements['add-note'].fire();
+  renders[1]({});
+  await r.tick();
+  await r.elements['add-note'].fire();
+  assert.deepEqual(r.writes, []);
+  r.elements.next.fire();
+  renders[2]({dataUrl: 'data:image/jpeg;base64,CCCC'});
+  await r.tick();
+  assert.equal(r.elements['add-note'].disabled, false);
+  await r.elements['add-note'].fire();
+  assert.deepEqual(r.writes.map(x => [x.url, x.data.locator.page]), [['/notes', 3]]);
+});
