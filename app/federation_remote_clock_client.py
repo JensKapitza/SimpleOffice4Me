@@ -1,0 +1,105 @@
+"""Fetch one read-only clock value from an opted-in, directly verified peer."""
+from __future__ import annotations
+
+import http.client
+import json
+from datetime import datetime
+from urllib.parse import urlsplit
+
+from .federation_discovery_endpoint import _connection_for, host_header, normalize_endpoint, resolve_pinned_endpoint
+from .federation_local_profile import local_peer_id
+from .federation_peer_auth import headers
+from .federation_store import FederationStore, sanitize_peer_id
+from .federation_trust_store import FederationTrustStore
+from .v2.federation_policy import FederationPolicyStore
+
+_PATH = "/federation/v1/remote/clock"
+_MAX_RESPONSE = 1024
+_TIMEOUT_SECONDS = 3
+_OBJECT_REF = "service:remote-clock"
+
+
+def _validated_reply(raw: bytes) -> dict:
+    if len(raw) > _MAX_RESPONSE:
+        raise ValueError("invalid clock response")
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError("invalid clock response")
+            fields[key] = value
+        return fields
+
+    try:
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    except (UnicodeError, RecursionError) as exc:
+        raise ValueError("invalid clock response") from exc
+    if (not isinstance(value, dict) or set(value) != {"version", "kind", "time", "timezone"}
+            or type(value["version"]) is not int or value["version"] != 1 or value["kind"] != "clock"):
+        raise ValueError("invalid clock response")
+    stamp = value["time"]
+    zone = value["timezone"]
+    if (not isinstance(stamp, str) or len(stamp) > 40
+            or not isinstance(zone, str) or not zone or len(zone) > 64 or not zone.isprintable()):
+        raise ValueError("invalid clock response")
+    instant = datetime.fromisoformat(stamp)
+    if instant.utcoffset() is None or instant.isoformat(timespec="seconds") != stamp:
+        raise ValueError("invalid clock response")
+    return value
+
+
+def authorized_clock_peer(root, selected_peer_id: str) -> dict:
+    """Return one explicitly enabled peer without performing any network I/O."""
+    peer_id = sanitize_peer_id(selected_peer_id)
+    if peer_id != selected_peer_id:
+        raise ValueError("invalid peer selection")
+    store = FederationStore(root)
+    peer = store.get_peer(peer_id)
+    trust = FederationTrustStore(root).get_trust(peer_id)
+    if (not peer or peer.get("enabled") is not True
+            or not trust or trust.get("trust_level") not in {"NORMAL", "HIGH"}
+            or trust.get("verification_state") not in {"VERIFIED_MUTUAL", "VERIFIED_IN_PERSON", "VERIFIED_ADMIN"}):
+        raise PermissionError("clock peer not permitted")
+    policy = peer.get("policy")
+    clock = policy.get("remote_clock") if isinstance(policy, dict) else None
+    if not isinstance(clock, dict) or clock.get("receive") is not True:
+        raise PermissionError("clock peer not permitted")
+    if not FederationPolicyStore(root).decision(
+        [peer_id], scope="metadata", target_peer=peer_id, object_refs=(_OBJECT_REF,),
+    ).allowed:
+        raise PermissionError("clock peer not permitted")
+
+    return peer
+
+
+def fetch_peer_clock(root, selected_peer_id: str) -> dict:
+    """No fallback to local data or another endpoint."""
+    peer = authorized_clock_peer(root, selected_peer_id)
+    origin = normalize_endpoint(peer["base_url"])
+    address = urlsplit(origin)
+    if address.scheme != "https" or address.path:
+        raise ValueError("a direct HTTPS peer origin is required")
+    token = FederationStore(root).peer_token(peer["peer_id"])
+    if not token:
+        raise PermissionError("clock peer credential missing")
+    _, parsed, port, addresses = resolve_pinned_endpoint(origin, timeout=_TIMEOUT_SECONDS)
+    connection = _connection_for("https", addresses[0].compressed, port, parsed.hostname, _TIMEOUT_SECONDS)
+    try:
+        connection.request("GET", _PATH, headers={
+            **headers(local_peer_id(), token, "GET", _PATH),
+            "Accept": "application/json",
+            "Host": host_header(parsed.hostname, port, "https"),
+        })
+        reply = connection.getresponse()
+        if reply.status in {401, 403, 404}:
+            raise PermissionError("clock not shared or unsupported")
+        if reply.status != 200 or reply.headers.get_content_type() != "application/json":
+            raise ValueError("invalid clock response")
+        raw = reply.read(_MAX_RESPONSE + 1)
+    except PermissionError:
+        raise
+    except (OSError, http.client.HTTPException) as exc:
+        raise ConnectionError("clock peer unavailable") from exc
+    finally:
+        connection.close()
+    return _validated_reply(raw)

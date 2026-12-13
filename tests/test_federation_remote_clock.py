@@ -48,7 +48,7 @@ class FederationRemoteClockTests(FederationAdminUiFixture, unittest.TestCase):
             checkbox = BeautifulSoup(view.data, "html.parser").select_one("#fed-remote-clock-share")
             self.assertTrue(checkbox.has_attr("checked"))
             current = FederationStore(self.root).get_peer(self.peer)
-            self.assertEqual({"future": "keep", "send": True}, current["policy"]["remote_clock"])
+            self.assertEqual({"future": "keep", "send": True, "receive": False}, current["policy"]["remote_clock"])
             self.assertEqual({"send": False}, current["policy"]["chat"])
 
             policy = FederationPolicyStore(self.root)
