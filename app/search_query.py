@@ -24,6 +24,7 @@ class CompiledQuery:
     where: str
     parameters: tuple[str, ...]
     requires_sql: bool = False
+    excerpt_terms: tuple[tuple[str, bool, bool], ...] = ()
 
 
 class SearchQuery:
@@ -32,6 +33,7 @@ class SearchQuery:
         self.position = 0
         self.parameters: list[str] = []
         self.requires_sql = False
+        self.excerpt_terms: list[tuple[str, bool, bool]] = []
 
     def compile(self) -> CompiledQuery:
         if not self.tokens:
@@ -39,7 +41,10 @@ class SearchQuery:
         fts, sql = self._or_expression()
         if self.position != len(self.tokens):
             raise ValueError(f"Unerwarteter Ausdruck: {self.tokens[self.position][1]}")
-        return CompiledQuery(fts, sql, tuple(self.parameters), self.requires_sql)
+        # A match for a negative or exclusive branch is not positive text evidence.
+        positive = not any(kind in {"not", "nor", "xor"} for kind, _ in self.tokens)
+        terms = tuple(dict.fromkeys(self.excerpt_terms))[:8] if positive else ()
+        return CompiledQuery(fts, sql, tuple(self.parameters), self.requires_sql, terms)
 
     @staticmethod
     def _tokens(source: str) -> list[tuple[str, str]]:
@@ -170,6 +175,9 @@ class SearchQuery:
         if prefix: phrase = phrase[:-1]
         if not phrase or phrase == "*":
             raise ValueError("Ein alleinstehender Platzhalter ist nicht erlaubt.")
+        if not field or field == "content":
+            if 1 <= len(phrase) <= 120 and any(char.isalnum() for char in phrase):
+                self.excerpt_terms.append((phrase, prefix, contains))
         if contains:
             self.requires_sql = True
         escaped = phrase.replace('"', '""')

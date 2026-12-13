@@ -138,7 +138,7 @@ class DocumentStore(_DocumentStorePart1, _DocumentStorePart2, _DocumentStorePart
 
     def search_continuation_page(
         self, query: str, page: int = 1, page_size: int = 25,
-        after_rowid: int | None = None,
+        after_rowid: int | None = None, *, include_excerpt: bool = False,
     ) -> dict[str, Any]:
         """Return a visibility-filtered keyset page for authenticated search.
 
@@ -161,6 +161,10 @@ class DocumentStore(_DocumentStorePart1, _DocumentStorePart2, _DocumentStorePart
                 "has_next": False, "next_rowid": None,
             }
 
+        from .document_search_excerpt import current_text_excerpt, excerpt_pattern
+        from .search_query import compile_query
+
+        pattern = excerpt_pattern(compile_query(query).excerpt_terms) if include_excerpt else None
         self.initialize()
         results: list[dict[str, Any]] = []
         last_returned_rowid: int | None = None
@@ -180,6 +184,11 @@ class DocumentStore(_DocumentStorePart1, _DocumentStorePart2, _DocumentStorePart
                 if len(results) == page_size:
                     has_next = True
                     break
+                if include_excerpt:
+                    item["excerpt"] = current_text_excerpt(
+                        metadata, pattern, image=self._is_image_name(Path(path)),
+                        image_ocr_current=self._current_image_ocr(metadata),
+                    )
                 results.append(item)
                 last_returned_rowid = rowid
         return {

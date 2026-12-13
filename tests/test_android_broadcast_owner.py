@@ -10,8 +10,7 @@ from app import android_auth, auth, db
 from app.security_controls import protect_browser_mutation
 
 
-class BroadcastOwnerTest(unittest.TestCase):
-    route = "/auth/android/audio-owner"
+class _NativeOwnerFixture:
     root = "http://127.0.0.1:8765"
     native = {"X-SimpleOffice-Android-Token": "n" * 64}
 
@@ -42,6 +41,9 @@ class BroadcastOwnerTest(unittest.TestCase):
 
     def request_owner(self, client, headers, **options):
         return client.post(self.route, headers=headers, base_url=options.pop("base_url", self.root), **options)
+
+class BroadcastOwnerTest(_NativeOwnerFixture, unittest.TestCase):
+    route = "/auth/android/audio-owner"
 
     def test_owner_is_stable_across_native_relogin_but_generation_changes(self):
         first, second = self.app.test_client(), self.app.test_client()
@@ -75,3 +77,47 @@ class BroadcastOwnerTest(unittest.TestCase):
             connection.execute("UPDATE user SET is_admin = 0")
             connection.commit()
         self.assertEqual(403, self.request_owner(client, headers).status_code)
+
+
+class FolderImportOwnerTest(_NativeOwnerFixture, unittest.TestCase):
+    route = "/auth/android/folder-import-owner"
+
+    def test_cold_login_preserves_owner_without_preserving_csrf(self):
+        first, second = self.app.test_client(), self.app.test_client()
+        first_headers, second_headers = self.sign_in(first), self.sign_in(second)
+        self.assertNotEqual(first_headers["X-CSRF-Token"], second_headers["X-CSRF-Token"])
+        one = self.request_owner(first, first_headers)
+        two = self.request_owner(second, second_headers)
+        self.assertEqual((200, 200), (one.status_code, two.status_code))
+        self.assertEqual(one.json, two.json)
+        self.assertEqual({"owner"}, set(one.json))
+        self.assertEqual("private, no-store", one.headers["Cache-Control"])
+        self.assertEqual(403, self.request_owner(second, first_headers).status_code)
+
+    def test_foreign_or_revoked_session_gets_no_old_owner(self):
+        first = self.app.test_client()
+        headers = self.sign_in(first)
+        initial = self.request_owner(first, headers)
+        self.assertEqual(200, initial.status_code)
+        with patch.dict("os.environ", {"SIMPLEOFFICE_ANDROID_ACCOUNT": "different@example.test"}):
+            self.assertEqual(403, self.request_owner(first, headers).status_code)
+            second = self.app.test_client()
+            different = self.request_owner(second, self.sign_in(second))
+            self.assertEqual(200, different.status_code)
+            self.assertNotEqual(initial.json, different.json)
+        with self.app.app_context():
+            connection = db.get_db()
+            connection.execute("UPDATE user SET is_admin = 0, auth_version = auth_version + 1")
+            connection.commit()
+        self.assertNotEqual(200, self.request_owner(first, headers).status_code)
+        third = self.app.test_client()
+        renewed = self.request_owner(third, self.sign_in(third))
+        self.assertEqual(200, renewed.status_code)
+        self.assertNotEqual(initial.json, renewed.json)
+
+    def test_no_owner_without_direct_native_authentication(self):
+        client = self.app.test_client()
+        headers = self.sign_in(client)
+        self.assertEqual(403, self.request_owner(client, {"X-CSRF-Token": headers["X-CSRF-Token"]}).status_code)
+        self.assertEqual(403, self.request_owner(client, {**headers, "Forwarded": "for=127.0.0.1"}).status_code)
+        self.assertEqual(400, self.request_owner(client, headers, json={"owner": "self-selected"}).status_code)

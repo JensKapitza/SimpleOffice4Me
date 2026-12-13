@@ -218,7 +218,7 @@ def document_search():
         # runs independently in the launcher.  The existing index can answer
         # immediately and is extended as the background scan progresses.
         try:
-            result = search_link_page(store, query, page)
+            result = search_link_page(store, query, page, include_excerpt=True)
             for item in result["results"]:
                 store.record_access(item["document_id"], str(g.user["username"]), "found")
         except ValueError as exc:
@@ -226,7 +226,7 @@ def document_search():
     return render_template(
         "documents/search.html", query=query, error=error,
         index_status=index_search_availability(store.scan_status()), **result
-    )
+    ), {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
 
 
 @bp.get("/quick-search")

@@ -60,3 +60,19 @@ class PullRequestRuntimeMatrixTests(unittest.TestCase):
             "run:", ">-", "python", "-m", "unittest", "-v",
             "tests.test_osm_redirect_vendor", "tests.test_osm_resume_range", "tests.test_osm_resume_identity",
         ])
+
+    def test_library_catalog_import_regressions_run_on_both_runtimes(self):
+        step = re.search(
+            r"(?ms)^      - name: Verify library catalog import identity and confirmation\n"
+            r"(.*?)(?=^      - |\Z)", self.job)
+        self.assertIsNotNone(step, "Library catalog import regression step is missing")
+        self.assertEqual(step.group(1).split(), [
+            "run:", ">-", "python", "-m", "unittest", "-v",
+            "tests.test_library_catalog_json_preview",
+            "tests.test_library_catalog_json_preview_http",
+            "tests.test_library_catalog_json_preview_page",
+            "tests.test_library_catalog_json_confirm_service",
+            "tests.test_library_catalog_json_confirm_http",
+            "tests.test_library_import_identity_domains",
+            "tests.test_library_migration_csv",
+        ])

@@ -1,10 +1,11 @@
-"""Chromium integration with a real Web Audio graph and purely generated PCM.
+"""Browser integration with a real Web Audio graph and purely generated PCM.
 
 The fixture supplies its own generated MediaStream, never a physical microphone,
 child voice, or saved recording. The production analyser consumes the stream.
 """
 from __future__ import annotations
 
+import os
 import threading
 import unittest
 
@@ -26,6 +27,17 @@ SYNTHETIC_INPUT = r"""(() => {
   // disallows the nested eval used by Playwright's wait_for_function.
   const mark = (event) => document.documentElement.setAttribute('data-mic-fixture-' + event, '');
   const clear = (event) => document.documentElement.removeAttribute('data-mic-fixture-' + event);
+  // Start the generated signal source on the preceding trusted level click,
+  // not in parallel with the production context on the microphone click.
+  // This graph is confined to the synthetic fixture and never uses speakers.
+  document.addEventListener('click', event => {
+    if (!event.isTrusted || !event.target.closest?.('[data-syll-level="clap"]') || state.producer) return;
+    state.producer = new AudioContext();
+    state.producerReady = state.producer.resume().then(() => mark('producer-ready'), error => {
+      mark('producer-failed');
+      throw error;
+    });
+  }, {capture: true});
   const rawPlay = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function (...args) {
     if (state.current) {
@@ -37,14 +49,12 @@ SYNTHETIC_INPUT = r"""(() => {
   navigator.mediaDevices.getUserMedia = async (constraints) => {
     state.requests.push(constraints);
     if (state.deny) throw new DOMException('test denial', 'NotAllowedError');
-    const previous = state.current;
-    if (previous) void previous.context.close().catch(() => {});
-    const context = new AudioContext();
+    await state.producerReady;
+    const context = state.producer;
     const destination = context.createMediaStreamDestination();
     const track = destination.stream.getAudioTracks()[0];
     state.current = {context, destination, track};
     state.streams.push(track);
-    await context.resume();
     if (state.deferred) await new Promise(resolve => {
       state.release = () => {
         const check = () => {
@@ -91,7 +101,7 @@ SYNTHETIC_INPUT = r"""(() => {
 })();"""
 
 
-@unittest.skipIf(sync_playwright is None, "Playwright extra and Chromium required")
+@unittest.skipIf(sync_playwright is None, "Playwright extra and browser required")
 class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
     def setUp(self):
         super().setUp()
@@ -109,6 +119,15 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
         self.server.shutdown()
         self.thread.join(timeout=5)
         self.server.server_close()
+
+    @staticmethod
+    def _launch(playwright):
+        engine = os.getenv("SIMPLEOFFICE_SYLLABLE_BROWSER", "chromium")
+        if engine == "firefox":
+            return playwright.firefox.launch()
+        if engine == "chromium":
+            return playwright.chromium.launch(args=["--use-fake-device-for-media-stream"])
+        raise ValueError(f"Unknown test browser: {engine}")
 
     def _game(self, browser):
         context = browser.new_context(service_workers="block")
@@ -136,12 +155,13 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
           Math.random = () => .99;
         }""")
         page.locator('[data-syll-level="clap"]').click()
+        expect(page.locator("html[data-mic-fixture-producer-ready]")).to_be_attached()
         page.locator('[data-syll-mic] summary').click()
         self.assertEqual(page.evaluate("micFixture.requests.length"), 0)
         return context, page, outside
 
     def test_voiced_blocks_review_and_example_input_are_separate(self):
-        with sync_playwright() as pw, pw.chromium.launch(args=["--use-fake-device-for-media-stream"]) as browser:
+        with sync_playwright() as pw, self._launch(pw) as browser:
             context, page, outside = self._game(browser)
             try:
                 voice = page.locator('[data-syll-mic-mode="voice"]')
@@ -181,7 +201,7 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
                 context.close()
 
     def test_clap_impulses_noise_denial_and_late_grant_from_old_task(self):
-        with sync_playwright() as pw, pw.chromium.launch(args=["--use-fake-device-for-media-stream"]) as browser:
+        with sync_playwright() as pw, self._launch(pw) as browser:
             context, page, outside = self._game(browser)
             try:
                 clap = page.locator('[data-syll-mic-mode="clap"]')

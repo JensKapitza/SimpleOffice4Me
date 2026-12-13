@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from app import app
 from app import db as database
-from app.companion_agent import install, status
+from app.companion_agent import CompanionProcessProbeError, install, status
+from app.file_lock import exclusive_file_lock
 from app.linux_remote_presets import LinuxRemotePresets
 from app.password_security import hash_password
 from app.remote_app_catalog import RemoteAppCatalog
@@ -64,6 +65,55 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
             session["_csrf_token"] = self.csrf
             session["simpleoffice_language"] = "de"
         app.config["TEST_CSRF_PROTECTION"] = True
+
+    def test_busy_companion_lifecycle_returns_conflict_without_state_changes(self) -> None:
+        self._promote_test_admin()
+        install(self.root)
+        control = self.root / ".simpleoffice-meta"
+        state = control / "companion-agent.json"
+        before = state.read_bytes()
+        with exclusive_file_lock(control / ".companion-agent.lock"):
+            for action in ("install", "start", "stop"):
+                with self.subTest(action=action):
+                    response = self.client.post(
+                        f"/admin/remote/agent/{action}", data={"_csrf_token": self.csrf},
+                    )
+                    self.assertEqual(409, response.status_code)
+                    self.assertEqual(before, state.read_bytes())
+                    self.assertFalse((control / "companion-agent-stop.json").exists())
+            self.assertEqual(200, self.client.get("/admin/remote").status_code)
+        self.assertIn(self.client.post(
+            "/admin/remote/agent/install", data={"_csrf_token": self.csrf},
+        ).status_code, {302, 303})
+
+    def test_unavailable_companion_probe_does_not_clear_or_restart_agent(self) -> None:
+        self._promote_test_admin()
+        install(self.root)
+        control = self.root / ".simpleoffice-meta"
+        state = control / "companion-agent.json"
+        identity = {"version": 3, "installed": True, "pid": 12345, "instance_token": "synthetic-instance"}
+        state.write_text(json.dumps(identity), encoding="utf-8")
+        (control / "companion-agent-heartbeat.json").write_text(json.dumps({
+            **identity, "heartbeat_at": int(time.time()),
+        }), encoding="utf-8")
+        before = state.read_bytes()
+        with patch("app.companion_agent._pid_alive", side_effect=CompanionProcessProbeError("private probe detail")), patch(
+            "app.companion_agent.subprocess.Popen",
+        ) as spawn, patch("app.remote_admin.audit") as audit:
+            self.assertEqual(503, self.client.get("/admin/remote").status_code)
+            for action in ("start", "stop"):
+                with self.subTest(action=action):
+                    response = self.client.post(f"/admin/remote/agent/{action}", data={"_csrf_token": self.csrf})
+                    self.assertEqual(503, response.status_code)
+                    self.assertNotIn("private probe detail", response.get_data(as_text=True))
+                    self.assertEqual(before, state.read_bytes())
+                    self.assertFalse((control / "companion-agent-stop.json").exists())
+            self.assertEqual(200, self.client.get("/remote/apps").status_code)
+            spawn.assert_not_called()
+            audit.assert_called_once_with(
+                "remote_agent_started", "service", "companion-agent", outcome="failure",
+                detail={"error_type": "CompanionProcessProbeError"},
+            )
 
     def test_linux_admin_can_activate_and_disable_only_fixed_preset_ids(self) -> None:
         self._promote_test_admin()
@@ -277,6 +327,82 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                 self.assertNotIn("hidden-operational-start-time", body)
                 self.assertNotIn("private runtime probe details", body)
 
+    def test_local_services_without_windows_and_with_permission_revocation(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        agent = {"platform": "linux", "installed": False, "running": False, "stop_pending": False}
+        with patch("app.remote_apps.status", return_value=agent):
+            response = self.client.get("/remote/apps")
+            self.assertEqual(200, response.status_code)
+            markup = response.get_data(as_text=True)
+            self.assertIn("data-local-clock", markup)
+            self.assertIn('data-local-storage-status="available"', markup)
+            self.assertIn('data-smart-status="unavailable"', markup)
+            self.assertIn('data-local-service="documents"', markup)
+            self.assertNotIn("Remote applications require a Windows host.", markup)
+            self.assertTrue(response.cache_control.no_store)
+            with app.app_context():
+                db = database.get_db()
+                db.execute(
+                    "INSERT INTO user_permission(user_id,feature,enabled,updated_at) "
+                    "VALUES(?, 'documents', 0, CURRENT_TIMESTAMP)", (self.user_id,),
+                )
+                db.commit()
+            with patch("app.local_system_status.document_storage_usage", side_effect=AssertionError("denied probe")):
+                denied = self.client.get("/remote/apps")
+            self.assertEqual(200, denied.status_code)
+            body = denied.get_data(as_text=True)
+            self.assertIn("data-local-clock", body)
+            self.assertIn('data-local-storage-status="denied"', body)
+            self.assertNotIn('data-local-service="documents"', body)
+            self.assertEqual(403, self.client.get("/documents/").status_code)
+
+    def test_typed_local_catalog_uses_session_permissions_and_no_store(self) -> None:
+        endpoint = "/remote/apps/capabilities"
+        self.assertEqual(302, app.test_client().get(endpoint).status_code)
+        self.root.mkdir(parents=True, exist_ok=True)
+        response = self.client.get(endpoint, query_string={"agent": "local", "root": "/untrusted"})
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(response.cache_control.private)
+        self.assertTrue(response.cache_control.no_store)
+        payload = response.get_json()
+        self.assertEqual("local", payload["source"])
+        self.assertEqual(1, payload["version"])
+        entries = payload["capabilities"]
+        self.assertEqual("available", entries["storage"]["status"])
+        self.assertEqual("/documents/", entries["documents"]["href"])
+        self.assertNotIn(str(self.root), response.get_data(as_text=True))
+        self.assertNotIn("/untrusted", response.get_data(as_text=True))
+        self.assertEqual(405, self.client.post(endpoint).status_code)
+        with app.app_context():
+            db = database.get_db()
+            db.execute(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) "
+                "VALUES(?, 'documents', 0, CURRENT_TIMESTAMP)", (self.user_id,),
+            )
+            db.commit()
+        with patch("app.local_system_status.document_storage_usage", side_effect=AssertionError("denied probe")):
+            denied = self.client.get(endpoint, query_string={"user_id": self.user_id + 1, "is_admin": 1})
+        self.assertEqual(200, denied.status_code)
+        self.assertTrue(denied.cache_control.no_store)
+        entries = denied.get_json()["capabilities"]
+        self.assertEqual({"kind": "status", "status": "denied"}, entries["storage"])
+        self.assertEqual({"kind": "web", "status": "denied"}, entries["documents"])
+        self.assertEqual("available", entries["clock"]["status"])
+        self.assertEqual(403, self.client.get("/documents/").status_code)
+
+    def test_local_catalog_rejects_wrong_or_ambiguous_agent_before_probe(self) -> None:
+        endpoint = "/remote/apps/capabilities"
+        for query in ("agent=remote", "agent=", "agent=LOCAL", "agent=local&agent=remote",
+                      "agent=remote&agent=local", "agent=local&agent=local",
+                      "agent=..%2Fhost", "agent=https%3A%2F%2Fexample.invalid"):
+            with self.subTest(query=query), patch("app.remote_apps._local_catalog") as catalog:
+                response = self.client.get(endpoint + "?" + query)
+                self.assertEqual(404, response.status_code)
+                self.assertTrue(response.cache_control.no_store)
+                catalog.assert_not_called()
+        self.assertEqual(302, app.test_client().get(endpoint + "?agent=remote").status_code)
+        self.assertEqual("local", self.client.get(endpoint).get_json()["source"])
+
     def test_admin_catalog_and_user_view_preserve_distinct_scope(self) -> None:
         catalog = RemoteAppCatalog(self.root)
         catalog.publish(label="Administration only", executable=str(self.executable))
@@ -319,6 +445,25 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                     body = self.client.get("/remote/apps").get_data(as_text=True)
                     self.assertIn(f'data-agent-status="{expected}"', body)
                     self.assertNotIn("synthetic-instance", body)
+
+
+    def test_catalog_remains_available_with_malformed_agent_heartbeat(self) -> None:
+        control = self.root / ".simpleoffice-meta"
+        control.mkdir(parents=True, exist_ok=True)
+        state = {"installed": True, "pid": 12345, "instance_token": "synthetic-instance"}
+        (control / "companion-agent.json").write_text(json.dumps(state), encoding="utf-8")
+        heartbeat = {**state, "heartbeat_at": float("inf")}
+        (control / "companion-agent-heartbeat.json").write_text(json.dumps(heartbeat), encoding="utf-8")
+        with patch("app.companion_agent.platform_name", return_value="windows"), patch(
+            "app.companion_agent._pid_alive", side_effect=AssertionError("invalid heartbeat must not probe"),
+        ):
+            response = self.client.get("/remote/apps")
+        self.assertEqual(200, response.status_code)
+        body = response.get_data(as_text=True)
+        self.assertIn('data-agent-status="offline"', body)
+        self.assertIn("data-local-clock", body)
+        self.assertNotIn("synthetic-instance", body)
+
 
 
 if __name__ == "__main__":

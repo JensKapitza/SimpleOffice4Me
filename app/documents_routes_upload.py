@@ -7,6 +7,7 @@ from .documents_core import *  # noqa: F401,F403
 from .v3_inbox_web import begin_web_inbox_upload, complete_web_inbox_upload, fail_web_inbox_upload
 from .v2.contracts import ErrorCode, StorageLocation
 from .folder_import_batch_settings import FolderBatchSettings, bind_folder_batch_settings
+from .folder_import_batch_paths import FolderBatchPathConflict, reserve_folder_batch_paths
 from .folder_import_recovery import (
     FolderImportProvenanceError,
     existing_matching_folder_import,
@@ -216,6 +217,15 @@ def upload():
                             "error": "Importeinstellungen konnten nicht gesichert werden. Bitte erneut versuchen."}), 503
         retained_metadata = saved != batch
         batch = saved
+        try:
+            reserve_folder_batch_paths(current_app.config["DOCUMENT_ROOT"], import_id,
+                                       relative_paths, source_identities)
+        except FolderBatchPathConflict:
+            return failure("Datei- oder Ordnerpfad steht mit einem früheren Importstapel im Konflikt.", 409)
+        except (OSError, ValueError) as exc:
+            current_app.logger.warning("Folder batch paths unavailable (%s)", type(exc).__name__)
+            return jsonify({"ok": False, "stored": 0, "expected": len(files), "retryable": True,
+                            "error": "Importpfade konnten nicht gesichert werden. Bitte erneut versuchen."}), 503
     max_bytes = int(current_app.config["MAX_CONTENT_LENGTH"])
     document_store = _store()
     for item_index, item in enumerate(files):

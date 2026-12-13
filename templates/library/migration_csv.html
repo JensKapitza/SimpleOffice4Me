@@ -48,6 +48,7 @@
            ('series', 'Reihe', 'Series', 'Reihe|series'),
            ('series_number', 'Band', 'Volume', 'Band|series_number'),
            ('description', 'Beschreibung', 'Description', 'Beschreibung|description'),
+           ('page_count', 'Seitenzahl', 'Page count', 'Seitenzahl|Page count|page_count'),
            ('location', 'Standort', 'Location', 'Standort|place|location'),
            ('shelf_code', 'Regalcode', 'Shelf code', 'Regalcode|shelf_code')] %}
         <div class="col-sm-6 col-lg-4">
@@ -67,7 +68,7 @@
       <p data-csv-limit hidden>{{ 'The table shows the first records and a selection of rows with problems.' if english else 'Die Tabelle zeigt die ersten Datensätze und eine Auswahl problematischer Zeilen.' }}</p>
       <div class="table-responsive">
         <table class="table table-sm">
-          <thead><tr><th scope="col">{{ 'Row' if english else 'Zeile' }}</th><th scope="col">{{ 'Title' if english else 'Titel' }}</th><th scope="col">{{ 'Handwritten' if english else 'Handschriftlich' }}</th><th scope="col">ISBN</th><th scope="col">{{ 'Location / shelf code' if english else 'Standort / Regalcode' }}</th><th scope="col">{{ 'Result' if english else 'Ergebnis' }}</th></tr></thead>
+          <thead><tr><th scope="col">{{ 'Row' if english else 'Zeile' }}</th><th scope="col">{{ 'Title' if english else 'Titel' }}</th><th scope="col">{{ 'Handwritten' if english else 'Handschriftlich' }}</th><th scope="col">ISBN</th><th scope="col">{{ 'Page count' if english else 'Seitenzahl' }}</th><th scope="col">{{ 'Location / shelf code' if english else 'Standort / Regalcode' }}</th><th scope="col">{{ 'Result' if english else 'Ergebnis' }}</th></tr></thead>
           <tbody data-csv-rows></tbody>
         </table>
       </div>

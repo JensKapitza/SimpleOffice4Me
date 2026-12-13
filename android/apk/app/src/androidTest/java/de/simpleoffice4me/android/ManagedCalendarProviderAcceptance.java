@@ -2,11 +2,13 @@ package de.simpleoffice4me.android;
 
 import android.Manifest;
 import android.accounts.Account;
+import android.app.AppOpsManager;
 import android.app.UiAutomation;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.CancellationSignal;
@@ -39,14 +41,48 @@ final class ManagedCalendarProviderAcceptance {
 
     private ManagedCalendarProviderAcceptance() {}
 
+    // Android synchronizes runtime grants to AppOps asynchronously. A soft
+    // write denial can return calendar URI /0 without inserting a row.
+    // Wait for the real permission to become effective; never change AppOps
+    // or retry a provider insert. This helper is for the disposable APK test.
+    @SuppressWarnings("deprecation") // test APK can also run below API 29
+    private static String awaitCalendarPermission(Context context) {
+        AppOpsManager ops = context.getSystemService(AppOpsManager.class);
+        require(ops != null, "Calendar AppOps service unavailable");
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        int uid = context.getApplicationInfo().uid;
+        String state;
+        do {
+            boolean readGranted = context.checkSelfPermission(Manifest.permission.READ_CALENDAR)
+                    == PackageManager.PERMISSION_GRANTED;
+            boolean writeGranted = context.checkSelfPermission(Manifest.permission.WRITE_CALENDAR)
+                    == PackageManager.PERMISSION_GRANTED;
+            int readMode = ops.checkOpNoThrow(AppOpsManager.OPSTR_READ_CALENDAR, uid, context.getPackageName());
+            int writeMode = ops.checkOpNoThrow(AppOpsManager.OPSTR_WRITE_CALENDAR, uid, context.getPackageName());
+            state = "read-granted=" + readGranted + ", write-granted=" + writeGranted
+                    + ", read-op=" + readMode + ", write-op=" + writeMode;
+            if (readGranted && writeGranted && readMode == AppOpsManager.MODE_ALLOWED
+                    && writeMode == AppOpsManager.MODE_ALLOWED) return state;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Calendar runtime access did not converge | " + state);
+    }
+
     static void verify(Context context, UiAutomation shell) throws Exception {
         shell.grantRuntimePermission(context.getPackageName(), Manifest.permission.READ_CALENDAR);
         shell.grantRuntimePermission(context.getPackageName(), Manifest.permission.WRITE_CALENDAR);
+        String access = awaitCalendarPermission(context);
         ContentResolver resolver = context.getContentResolver();
         try (Cursor rows = resolver.query(Calendars.CONTENT_URI, new String[]{Calendars._ID}, null, null, null)) {
             require(rows != null && !rows.moveToFirst(), "Android calendar store is not empty");
         }
-        LocalFixture local = createUnrelatedEvent(resolver);
+        LocalFixture local;
+        try {
+            local = createUnrelatedEvent(resolver);
+        } catch (AssertionError fixtureFailure) {
+            // Fixed flags only; no provider rows, names or IDs.
+            throw new AssertionError(fixtureFailure.getMessage() + " | before-insert " + access, fixtureFailure);
+        }
         verifyLocalFixture(resolver, local, "before sync");
         Account account = AndroidManagedSyncAccount.require(context);
 

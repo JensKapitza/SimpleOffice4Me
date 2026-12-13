@@ -29,12 +29,13 @@ function setup() {
   const field = (name, aliases) => Object.assign(element(), {dataset: {csvField: name, csvAliases: aliases}});
   const title = Object.assign(field('title', 'Titel|printed_title'), {required: true});
   const id = field('copy_key', 'ID');
+  const pageCount = field('page_count', 'Page count|Seitenzahl|page_count');
   const file = {size: 65, name: 'books.csv'};
   form.dataset = {endpoint: '/library/import/books.csv', maxBytes: 1024};
   form.elements = {file: Object.assign(element(), {files: [file]}), delimiter: Object.assign(element(), {value: 'comma'}),
     source: Object.assign(element(), {value: 'books'}), _csrf_token: {value: 'authorized-test-session'}};
   form.querySelector = selector => find(selector.slice(10, -1));
-  find('mapping').querySelectorAll = () => [title, id];
+  find('mapping').querySelectorAll = () => [title, id, pageCount];
   const pending = [];
   runInNewContext(source, {
     document: {querySelector: () => form, createElement: element},
@@ -56,7 +57,7 @@ function setup() {
     assert.equal(title.value, 'printed_title');
     assert.equal(id.value, 'ID');
   }
-  return {form, find, title, id, pending, reply, headings};
+  return {form, find, title, id, pageCount, pending, reply, headings};
 }
 
 const book = {line: 5, state: 'new', values: {title: '<b>Buch</b>'}};
@@ -108,4 +109,17 @@ test('conflicting input requires explicit choice and mapping changes invalidate 
   assert.equal((await c.reply({error: 'preview_required'}, false)).get('valid_only'), '1');
   assert.match(c.find('status').textContent, /Vorschau.*abgelaufen/);
   assert.equal(c.find('review').hidden, true);
+});
+
+test('page count is mapped and shown as text in the preview', async () => {
+  const c = setup();
+  c.find('headers').click();
+  await c.reply({headers: ['printed_title', 'ID', 'Page count']});
+  assert.equal(c.pageCount.value, 'Page count');
+  c.find('preview').click();
+  const response = sample();
+  response.rows = [{...book, values: {...book.values, page_count: '<245>'}}];
+  const body = await c.reply(response);
+  assert.equal(JSON.parse(body.get('mapping')).page_count, 'Page count');
+  assert.equal(c.find('rows').children[0].children[4].textContent, '<245>');
 });

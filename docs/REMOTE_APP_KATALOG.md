@@ -15,8 +15,11 @@ Der Status oberhalb der Liste gibt an, ob der Windows-Host unterstützt wird
 und der Begleitagent eingerichtet, aktiv, inaktiv oder im Beenden begriffen
 ist. Wenn die Statusabfrage fehlschlägt, bleiben die zugewiesenen Anwendungen
 sichtbar. Für den Status zählt die letzte gültige Meldung des Begleitagenten
-innerhalb der vergangenen 15 Sekunden. Start und Fensterübertragung sind
-weitere Ausbaustufen.
+innerhalb der vergangenen 15 Sekunden. Prozess-ID und Zeitstempel müssen
+als ganze JSON-Zahlen vorliegen, die Prozess-ID im Plattformbereich und
+die Instanzkennung als Zeichenkette. Ungültige oder nicht endliche Werte
+werden als inaktiv behandelt, ohne Prozessabfrage. Start und
+Fensterübertragung sind weitere Ausbaustufen.
 
 ## Linux: feste Profile im Adminbereich
 
@@ -47,3 +50,54 @@ Hintergrund:
 [LibreOffice-Startparameter](https://help.libreoffice.org/latest/de/text/shared/guide/start_parameters.html),
 [GIMP-Instanzoptionen](https://www.gimp.org/man/gimp.html) und
 [Gio-Anwendungsinstanzen](https://docs.gtk.org/gio/class.Application.html).
+
+## Eigene Instanz (Teilumfang #1593)
+
+Die Remote-Anwendungsseite zeigt unabhängig vom Companion-Agent und dessen
+Betriebssystem die lokale Zeit der laufenden Instanz mit UTC-Offset und
+Zeitzonenbezeichnung. Bei Dokumentberechtigung sind die Kapazitätswerte
+des konfigurierten Dokument-Dateisystems und der bestehende Dokumentbrowser
+verfügbar; ein Entzug der Berechtigung sperrt die Werte und den Einstieg.
+Die bestehende Dokumentroute prüft ihre Berechtigungen weiterhin selbst.
+
+Es wird kein Host-Dateisystem durchsucht und kein SMART-Kommando ausgeführt.
+Im Container gelten die Messwerte für die Sicht der laufenden Instanz auf
+das konfigurierte Dateisystem, nicht für den gesamten physischen Host.
+Fehlende Speichermesswerte werden als nicht verfügbar angezeigt; SMART
+bleibt unbekannt. Die Zeit ist eine Momentaufnahme beim Seitenaufruf.
+Der bisherige Windows-Katalog bleibt separat und unverändert freigegeben.
+Externe Agenten, Befehlsausführung, GUI-Sitzungen und autorisierte SMART-
+Telemetrie sind nicht Bestandteil dieses Teilumfangs.
+
+### Typisierter lokaler Katalog
+
+Die angemeldete Benutzeransicht und `GET /remote/apps/capabilities` verwenden
+denselben Katalog. Die JSON-Antwort enthält `source: "local"`, `version: 1`
+und `capabilities` mit den festen IDs `clock`, `storage`, `smart` und
+`documents`. Jeder Eintrag besitzt `kind` (status oder web) und `status`
+(available, denied oder unavailable). Nur verfügbare Statuswerte enthalten
+`value` (Zeit und Zeitzone oder Speicherwerte in Bytes); nur der freigegebene
+Dokumentbrowser enthält `href`. SMART enthält noch keine Messwerte.
+Der lokale Katalog ist nicht die Identität eines gekoppelten Peers.
+
+Die Abfrage verwendet ausschließlich die aktuelle Sitzung und das konfigurierte
+Dokument-Dateisystem, ignoriert URL-Parameter zur Agenten-, Pfad- oder
+Benutzerauswahl und liefert private, nicht cachebare Antworten. Der bestehende
+Dokumentbrowser prüft das Recht beim tatsächlichen Zugriff erneut. Diese
+Schnittstelle führt keine Befehle aus und veröffentlicht keine Hostpfade,
+Tokens oder Windows-Startprofile.
+
+### Uhrzeit eines gekoppelten Peers / Paired peer clock
+
+Bei einer expliziten Uhrzeitabfrage prüft SimpleOffice die lokale Peer-Freigabe,
+Vertrauensstufe, Metadatenpolicy, HTTPS-Ziel und Zugangsdaten vor dem Abruf und
+erneut vor der Rückgabe. Wurde die Freigabe während des Abrufs entzogen oder
+das Ziel beziehungsweise der Token geändert, wird das erhaltene Ergebnis
+verworfen. Die zweite Prüfung ist eine lokale Momentaufnahme, keine
+verteilte Transaktion; sie sendet keine weitere Anfrage an den Peer.
+
+For an explicit peer clock request, SimpleOffice checks local peer permission,
+trust, metadata policy, HTTPS origin and credential again before returning the
+result. An in-flight result is discarded if authorization is withdrawn or the
+target or credential changes. This second check is a local snapshot, not a
+distributed transaction; it makes no additional peer request.

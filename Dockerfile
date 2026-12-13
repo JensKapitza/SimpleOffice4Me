@@ -33,6 +33,7 @@ RUN apt-get update \
         rsync \
         procps \
         util-linux \
+        zstd \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid "${SIMPLEOFFICE_GID}" simpleoffice \
     && useradd --uid "${SIMPLEOFFICE_UID}" --gid simpleoffice --home-dir /var/lib/simpleoffice4me --shell /usr/sbin/nologin simpleoffice

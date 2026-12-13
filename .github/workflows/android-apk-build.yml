@@ -9,6 +9,8 @@ on:
       - 'templates/android/device_sources.html'
       - 'static/js/android_managed_calendar_selection.js'
       - 'app/android_device_sources.py'
+      - 'app/federation_remote_clock*.py'
+      - 'app/remote_apps.py'
       - 'app/android_managed_snapshot.py'
       - 'app/android_sync_*.py'
       # This shared setup runs inside the APK WebView as well as on the server.
@@ -34,6 +36,14 @@ on:
       - 'static/js/inventory*.js'
       - 'templates/inventory/**'
       - 'tools/*android_nfc_fallback_acceptance*'
+      - 'tools/android_folder_picker_acceptance.py'
+      - 'tools/android_acoustic_media_acceptance.py'
+      - 'tools/acoustic_media_pcm_fixture.py'
+      - 'static/js/acoustic_media*.js'
+      - 'templates/quick_share/_acoustic_media.html'
+      - 'tests/test_android_folder_picker_acceptance.py'
+      - 'templates/documents/index.html'
+      - 'app/documents_routes_upload.py'
       - 'tools/android_device_source_dialog_acceptance.py'
       - 'tests/test_android_device_source_dialog_acceptance.py'
       - 'tools/android_contact_preview_acceptance.py'
@@ -44,6 +54,9 @@ on:
       - 'tools/*android_calendar_roundtrip*'
       - 'tests/test_android_calendar_roundtrip_acceptance.py'
       - 'tools/android_photo_ocr_acceptance.py'
+      - 'tools/android_pdf_reader_acceptance.py'
+      - 'static/js/document_reader.js'
+      - 'templates/reader/book.html'
       - 'tools/android_photo_capture_acceptance.py'
       - 'tools/prepare_android_ocr_models.py'
       - 'tools/check_android_photo_ocr_apk.py'
@@ -544,11 +557,26 @@ jobs:
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidPhotoCapture.java' \
             'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidPhotoCaptureTest.java' \
             'templates/inventory/capture.html' 'static/js/capture_inbox.js' 'tools/android_photo_capture_acceptance.py')"
+          pdf_reader_changed="$(git diff --name-only HEAD^1 HEAD -- \
+            'static/js/document_reader.js' 'templates/reader/book.html' 'templates/documents/detail.html' \
+            'android/apk/app/src/main/**/AndroidPdfRenderer.java' 'android/apk/app/src/main/**/PdfRasterGeometry.java' \
+            'tools/android_pdf_reader_acceptance.py' 'tools/android_nfc_fallback_acceptance.py')"
           pdf_ocr_changed="$(git diff --name-only HEAD^1 HEAD -- \
             'app/android_pdf_ocr.py' 'app/reader_speech_text.py' 'app/reader_routes.py' \
             'android/apk/app/src/main/**/AndroidPdf*' 'android/apk/app/src/main/**/PdfOcrRaster.java' \
+            'android/apk/app/src/main/**/PdfRasterGeometry.java' \
             'android/apk/app/src/androidTest/**/AndroidPdfOcrAcceptance.java' \
             'android/apk/app/build.gradle' 'tools/run_android_nfc_fallback_acceptance.sh')"
+          folder_picker="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidFolderImport*.java' \
+            'tools/android_folder_picker_acceptance.py' 'tests/test_android_folder_picker_acceptance.py' \
+            'tools/run_android_nfc_fallback_acceptance.sh' 'tools/android_nfc_fallback_acceptance.py' \
+            'templates/documents/index.html' 'app/documents_routes_upload.py')"
+          acoustic_media="$(git diff --name-only HEAD^1 HEAD -- \
+            'static/js/acoustic_media*.js' 'templates/quick_share/_acoustic_media.html' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidDownloadHandler.java' \
+            'tools/android_acoustic_media_acceptance.py' 'tools/acoustic_media_pcm_fixture.py')"
           device_dialogs="$(git diff --name-only HEAD^1 HEAD -- \
             'app/android_device_sources.py' 'templates/android/device_sources.html' \
             'app/android_sync_*.py' 'app/android_managed_snapshot.py' \
@@ -573,10 +601,13 @@ jobs:
           if [[ -n "$calendar_roundtrip" ]]; then echo 'calendar-roundtrip=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$contact_preview" ]]; then echo 'contact-preview=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$device_dialogs" ]]; then echo 'device-source-dialogs=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$folder_picker" ]]; then echo 'folder-picker=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$acoustic_media" ]]; then echo 'acoustic-media=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_capture_changed" ]]; then echo 'photo-capture=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_ocr_changed" ]]; then echo 'photo-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$pdf_ocr_changed" ]]; then echo 'pdf-ocr=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$pdf_ocr_changed" || -n "$device_dialogs" || -n "$contact_preview" ]]; then
+          if [[ -n "$pdf_reader_changed" ]]; then echo 'pdf-reader=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$pdf_ocr_changed" || -n "$pdf_reader_changed" || -n "$device_dialogs" || -n "$contact_preview" || -n "$folder_picker" || -n "$acoustic_media" ]]; then
             echo 'needed=true' >> "$GITHUB_OUTPUT"
           fi
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
@@ -607,9 +638,12 @@ jobs:
           MOTION_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.motion }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE: ${{ steps.nfc-fallback.outputs.photo-capture }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR: ${{ steps.nfc-fallback.outputs.photo-ocr }}
+          SIMPLEOFFICE_ANDROID_VERIFY_PDF_READER: ${{ steps.nfc-fallback.outputs.pdf-reader }}
           PDF_OCR_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.pdf-ocr }}
           CONTACT_PREVIEW_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.contact-preview }}
           SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS: ${{ steps.nfc-fallback.outputs.device-source-dialogs }}
+          SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER: ${{ steps.nfc-fallback.outputs.folder-picker }}
+          SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA: ${{ steps.nfc-fallback.outputs.acoustic-media }}
         run: |
           set -euo pipefail
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
@@ -619,6 +653,9 @@ jobs:
           if [[ "$CONTACT_PREVIEW_ACCEPTANCE" == true ]]; then
             python -m unittest -v tests.test_android_contact_preview_acceptance tests.test_android_contact_later_edit_acceptance
             export SIMPLEOFFICE_ANDROID_CONTACT_PREVIEW_TEST_APK="$RUNNER_TEMP/simpleoffice-contact-preview-test.apk"
+          fi
+          if [[ "$SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER" == true ]]; then
+            python -m unittest -v tests.test_android_folder_picker_acceptance
           fi
           args=()
           if [[ "$MOTION_ACCEPTANCE" == true ]]; then args=("" --motion); fi
@@ -726,7 +763,13 @@ jobs:
             'android/apk/app/src/main/java/**/FolderImportModifiedTimes.java' \
             'android/apk/app/src/androidTest/java/**/FolderImport*.java')"
           if [[ -n "$saf" ]]; then echo 'saf=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$audio_rtp" || -n "$audio_protected" || -n "$saf" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+          peer_clock="$(git diff --name-only HEAD^1 HEAD -- \
+            'app/federation_remote_clock*.py' 'app/remote_apps.py' \
+            'android/apk/app/src/androidTest/**/AndroidPeerClockAcceptance.java' \
+            'android/apk/app/src/androidTest/assets/peer_clock_acceptance.py' \
+            'tools/run_android_contacts_provider_acceptance.sh')"
+          if [[ -n "$peer_clock" ]]; then echo 'peer-clock=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$changed" || -n "$audio_rtp" || -n "$audio_protected" || -n "$saf" || -n "$peer_clock" ]]; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
 
       - name: Prepare disposable secure audio test identities
         id: prepare-protected-audio-identities
@@ -759,6 +802,17 @@ jobs:
         timeout-minutes: 22
         env:
           SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE: '1'
+        run: |
+          bash tools/run_android_contacts_provider_acceptance.sh \
+            android/apk/app/build/outputs/apk/debug/app-debug.apk \
+            android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+      - name: Verify the regular APK peer clock client and provider over HTTPS
+        if: ${{ !cancelled() && steps.build-contacts-test.outcome == 'success' && steps.contacts-acceptance.outputs.peer-clock == 'true' }}
+        timeout-minutes: 22
+        shell: bash
+        env:
+          SIMPLEOFFICE_ANDROID_PEER_CLOCK_ACCEPTANCE: '1'
         run: |
           bash tools/run_android_contacts_provider_acceptance.sh \
             android/apk/app/build/outputs/apk/debug/app-debug.apk \

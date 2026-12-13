@@ -42,6 +42,7 @@ PERSISTENCE_COVERAGE = {
     "inventory_lending": "pending-provider:loan records hold borrower personal data and have no principal-aware read API",
     "inventory_collections": "pending-provider:virtual collections have no principal-aware read API",
     "inventory_import": "excluded:short-lived single-use CSV staging with TTL is not a user-facing read model",
+    "folder_import_batch_paths": "excluded:local per-import path reservations are private control state, not an S3 read model",
     "contact_extensions": "pending-provider:CRM extensions use contact-scoped permissions",
     # Federation payload/state is withheld until each resource has an explicit
     # trust and directional visibility policy. Secrets are never exportable.

@@ -1,6 +1,8 @@
 """Browser coverage: live quick search, keyboard navigation, preview and recents."""
 from __future__ import annotations
 
+import io
+import os
 import re
 import shutil
 import tempfile
@@ -24,7 +26,7 @@ from app.password_security import hash_password
 class QuickSearchBrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if sync_playwright is None or not shutil.which("chromium"):
+        if sync_playwright is None or (not shutil.which("chromium") and not os.getenv("SIMPLEOFFICE_QUICK_REVEAL_BROWSER")):
             raise unittest.SkipTest("Playwright and system Chromium are required")
 
     def setUp(self):
@@ -78,6 +80,49 @@ class QuickSearchBrowserTests(unittest.TestCase):
             "value": self.cookie, "url": self.origin,
         }])
         return context
+
+    def test_saved_quick_search_document_reveals_id_only_in_desktop(self):
+        client = app.test_client()
+        client.set_cookie(app.config.get("SESSION_COOKIE_NAME", "session"), self.cookie)
+        upload = client.post("/documents/upload", data={
+            "files": (io.BytesIO(b"QuickRevealFixture synthetic original"), "QuickRevealFixture.txt"),
+            "batch_upload": "1",
+        })
+        self.assertEqual({"ok": True, "stored": 1}, upload.get_json())
+        response = client.get("/documents/quick-search/api?q=QuickRevealFixture&type=document")
+        hits = response.get_json()["matches"]
+        self.assertEqual(1, len(hits))
+        document_id = hits[0]["ref"]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=None if os.getenv("SIMPLEOFFICE_QUICK_REVEAL_BROWSER") else shutil.which("chromium"),
+                headless=True, args=["--no-sandbox"],
+            )
+            try:
+                for desktop in (False, True):
+                    with self.subTest(desktop=desktop):
+                        context = self._context(browser, viewport={"width": 1280, "height": 900})
+                        try:
+                            if desktop:
+                                context.add_init_script("""window.__revealIds = [];
+                                window.simpleOfficeDesktop = {desktop: true, revealDocument(id) {
+                                  window.__revealIds.push(id); return Promise.resolve({ok: true});
+                                }};""")
+                            page = context.new_page()
+                            page.goto(self.origin + "/documents/quick-search", wait_until="domcontentloaded")
+                            page.locator("#quick-search-query").fill("QuickRevealFixture")
+                            page.locator("[data-quick-preview-open]").first.click()
+                            preview = page.locator("[data-quick-preview]")
+                            expect(preview.get_by_role("link", name=re.compile("^(Öffnen|Open)$"))).to_be_visible()
+                            button = preview.get_by_role("button", name=re.compile("Im Dateimanager anzeigen|Show in file manager"))
+                            expect(button).to_have_count(int(desktop))
+                            if desktop:
+                                button.click()
+                                self.assertEqual([document_id], page.evaluate("window.__revealIds"))
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
 
     def test_live_search_keyboard_preview_and_recents(self):
         with sync_playwright() as playwright:

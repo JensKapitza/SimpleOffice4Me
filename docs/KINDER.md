@@ -44,14 +44,12 @@ vorzugsweise mit einer geräteeigenen Stimme und kennen weder Zeitdruck noch
 Bestrafung.
 
 Neu ist außerdem **„Sicher in der Küche – Herd ausschalten“** für 2- bis
-10-Jährige: Ein realistischer Elektroherd mit vier Platten, Knöpfen mit
-0-Stellung, Backofen und Topf wird Schritt für Schritt ausgeschaltet – mit
-2 bis 3 Jahren in einem Schritt, mit 8 bis 10 Jahren als kleine
-Küchenprüfung (Herd aus, Platte abkühlen lassen, Topfgriffe nach innen,
-Erwachsenen holen). Das Spiel kennt nur positives Feedback: Der richtige
-Schritt wird gelobt und leuchtet auf, jede andere Berührung führt freundlich
-zum nächsten Schritt. Fehler werden nicht hervorgehoben, nicht gezählt und
-nicht bestraft.
+10-Jährige. In jeder Altersstufe gilt zuerst: Abstand halten und einen
+Erwachsenen holen. Ist niemand da, bei einem vertrauten Nachbarn Hilfe holen
+oder einen bekannten Erwachsenen anrufen. Nur am Spielherd wird gemessen und
+geschaltet: Ein virtueller Fühler zeigt die Temperatur, der Knopfstrich wandert
+auf die Null und die Platte bleibt zunächst heiß. Nicht passende Berührungen
+lösen nur einen Hinweis aus; sie überspringen keinen Schritt und zählen nicht.
 
 Alle Kinderseiten laufen im **Kids-Modus**: Statt der vollständigen Navigation
 sehen Kinder nur Angebote für Kinder. Der Weg zurück für Erwachsene führt über

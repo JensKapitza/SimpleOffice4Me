@@ -83,8 +83,8 @@ A batch cannot use a file destination as an ancestor directory of another
 file. This is checked before inbox or storage operations, in either upload
 order, using the same case-insensitive, slash-normalized path identity as
 duplicate-path validation. Shared directories and similarly named siblings
-remain valid. This preflight covers a single multipart batch, not collisions
-with paths committed by an earlier batch.
+remain valid. This initial preflight covers a single multipart batch. Resumable uploads
+also reserve path identities across batches as described below.
 
 Folder-import paths with trailing Unicode whitespace in a segment are rejected
 before storage. The shared storage location strips surrounding whitespace;
@@ -99,7 +99,29 @@ storage can split the tree while case-insensitive storage merges it,
 and source-folder IDs can disagree. The existing Unicode casefold identity
 is reused; the batch is rejected before storage rather than silently
 renaming source directories. Distinct parent paths and consistently spelled
-shared directories remain valid. Cross-batch reconciliation is still open.
+shared directories remain valid. The browser now checks the entire selected
+folder before preview or upload, including paths in separate HTTP batches:
+duplicate destinations, differently spelled case-equivalent directories
+and file/directory ancestor collisions block the selection before any upload.
+The user must correct the source paths and reselect; no automatic renaming
+or source modification occurs. The browser approximates Unicode casefold; runtime Unicode versions may
+still differ. Server validation remains authoritative.
+
+For resumable uploads with a client import ID, the server now reserves
+casefolded path keys, exact spellings, file/directory roles and root source
+identities in a private per-import SQLite registry alongside the existing
+batch settings. Only SHA-256 path digests, roles and opaque source identities
+are recorded there. One transaction reserves the entire batch before any
+inbox or document write. A conflicting later batch receives HTTP 409 with
+zero stored files; unavailable control state returns a retryable HTTP 503.
+Exact path replays remain allowed and still require existing content and
+provenance checks. Reservations persist even after a failed upload; they
+are not proof of stored content. A changed selection may require a new
+import ID. Previously completed batches without registry entries are not
+retroactively indexed; existing document storage and source files remain
+untouched. Python Unicode version changes may affect casefold identities.
+The registry is import control state, not physical deduplication or an
+atomic transaction spanning multiple uploads. No change to read-only preview.
 
 The first successful storage operation is also checked against the exact
 requested destination and the catalog document ID, content SHA-256 and
@@ -199,7 +221,12 @@ geprüft werden: `POST /documents/upload/preview` validiert dieselben Manifeste
 wie der Import, hasht die Dateien im Stream und meldet je Datei Name, Pfad,
 Größe, Änderungszeit, SHA-256-Kürzel und Duplikatstatus (vollständiger Hash und Bytezahl bereits im
 gemeinsamen Bestand). Maximal 1000 Dateien je Vorschau; die Duplikatsuche ist
-auf 10.000 Indexeinträge begrenzt. Ein fehlender, inkonsistenter oder nicht
+auf 10.000 Indexeinträge begrenzt. Zusätzlich liest der Bestandsabgleich
+höchstens 4 MiB JSON-Metadaten je Dokument und 64 MiB je Vorschau (einschließlich
+privater Einträge). Bei Überschreitung werden auch bereits gesammelte Treffer
+verworfen; der Bestandsstatus ist unbekannt, die Duplikatprüfung innerhalb der
+Auswahl und der normale Import bleiben möglich. Metadaten werden weder gekürzt
+noch gelöscht. Ein fehlender, inkonsistenter oder nicht
 lesbarer Index meldet wie ein überschrittenes Limit „unbekannt“. Die Vorschau
 öffnet den vorhandenen SQLite-Index ausschließlich lesend; Initialisierung,
 Reparatur und Wiederherstellung bleiben dem normalen Speicherbetrieb vorbehalten.
@@ -240,3 +267,28 @@ oder Erfolgsbestätigung; die Auswahl kann erneut versucht werden. Die
 Diagnose protokolliert nur den Ausnahmetyp, keine Dateiinhalte oder
 Ausnahmetexte. Der Größenlimit-Fehler bleibt HTTP 400. Es werden weder
 Dokumente gespeichert noch Herkunftsdaten geändert.
+
+The browser checks that each selected file fits into an otherwise empty upload
+batch before creating a checkpoint or sending any request. This uses the same
+conservative multipart estimate as batch construction (including UTF-8 path
+bytes). It prevents a known oversized file later in the selection from causing
+a preventable partial import. Valid selections still split into batches; the
+server remains authoritative for actual request limits and partial failures.
+
+Zusätzlich begrenzt ein kooperatives Zeitbudget von drei Sekunden den
+lesenden Bestandsabgleich: SQLite prüft die Frist während der Abfrage, und
+die Anwendung prüft sie zwischen Metadatensätzen sowie vor der Rückgabe.
+Bei Ablauf sind alle Bestandstreffer unbekannt. Die Prüfung innerhalb der
+Auswahl und der Import bleiben davon unabhängig. Die Frist ist kein
+garantierter HTTP-Timeout: blockierende Dateisystemoperationen, SQLite-
+Sperrwartezeiten und einzelne JSON-Parseraufrufe können sie überschreiten.
+
+Resumable folder-batch metadata snapshots now accept at most 1 MiB of UTF-8
+JSON, on both first persistence and subsequent reads. Duplicate keys, non-integer
+schema versions, invalid UTF-8 strings and excessive JSON nesting are rejected
+rather than silently choosing a value. The existing retryable HTTP 503 path
+is used before any document or inbox write. Invalid existing control files are
+preserved for diagnosis; an administrator must inspect them before retrying.
+The limit also applies to unusually large configured default tags or states.
+Valid Unicode metadata, actor isolation and the first-batch snapshot remain
+unchanged. This is not a transaction spanning the document store and upload.

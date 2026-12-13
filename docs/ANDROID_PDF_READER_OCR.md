@@ -122,3 +122,63 @@ vorhanden, kann die App nur dann mit einer englischen Android-Offlinestimme
 vorlesen, wenn diese Betriebsart bzw. der Android-Ersatz bereits freigegeben
 ist. Sonst erscheint ein Hinweis. Erkannten Text kannst du unabhängig von
 einer Stimme anzeigen.
+
+## Android-PDF-Anzeige (Teilumfang #1594)
+
+Vor der nativen Bitmap-Allokation wird die PDF-Seite proportional in die
+angeforderte Breite (320 bis 2048 Pixel), maximal 4096 Pixel Höhe und insgesamt
+8 Millionen Pixel eingepasst. Bei extremen Seitenverhältnissen kann die
+Bildbreite deshalb unter 320 Pixel fallen. Die reine ARGB-Bitmap benötigt
+höchstens 32 MB; PDF-Parsing, JPEG und Base64 benötigen zusätzlichen Speicher.
+Ungültige Seitengrößen werden abgewiesen. Die bereits verwendete OCR-Rasterlogik
+nutzt dieselbe Geometrieberechnung, behält aber ihre eigenen 2200-Kanten- und
+4-Millionen-Pixel-Grenzen. Kein neuer Download- oder URL-Pfad.
+
+Der PDF-Reader lädt beim HTML-Aufbau kein rohes PDF-iframe mehr. In der APK wartet er bis zu fünf Sekunden auf die vorhandene native PDF-Bridge; frühe Ready-Ereignisse ohne PDF-API lösen keinen Download aus. Die native Engine erhält eine absolute lokale Vorschau-URL. Fehlt die Bridge oder schlägt das Rendern fehl, bleibt das iframe inaktiv und der Reader zeigt einen Fehler; nicht angezeigte Seiten werden nicht als neuer Lesestand gespeichert. Desktop-Web lädt das iframe weiterhin aus JavaScript.
+
+Die Android-Dokumentdetailseite bietet für PDFs zunächst einen direkten Einstieg in den bestehenden Reader und separat den Download. Das ist noch keine automatische eingebettete erste Seite. Andere Öffnungspfade, mobiles Web/PWA, echte APK-/Emulator-Abnahme und expliziter Download bleiben im Issue #1594 zu prüfen. Native URL-/ACL-Prüfungen, Renderengine und DownloadListener bleiben unverändert.
+
+## Lesestand und Anmerkungen während des nativen Seitenwechsels
+
+Solange eine angeforderte PDF-Seite noch nicht erfolgreich gerendert wurde,
+bleiben neue Anmerkungen und die Bestätigung eines neuen Lesestands gesperrt.
+Eine verspätete Antwort auf das Speichern der zuvor angezeigten Seite darf
+keinen Lesestand für eine noch nicht angezeigte Seite auslösen. Nach erfolgreicher
+Darstellung wird der vorhandene Speichervorgang fortgesetzt; bei Renderfehlern
+bleibt die Sperre bestehen. Der Desktop-iframe-Pfad bleibt unverändert.
+
+Die native JPEG-Antwort muss zusätzlich vom WebView-Bilddecoder erfolgreich
+verarbeitet werden. Bis dahin bleibt die Seite ausgeblendet und die Schreibsperre
+aktiv. Fehlerhafte Bilddaten werden wie ein Renderfehler behandelt; verspätete
+Decoderantworten älterer Seiten werden ignoriert. Das einzelne Seitenbild
+deklariert `loading="eager"` explizit: Die Vorlagenaufbereitung darf es nicht
+auf Lazy Loading zurücksetzen, sonst wartet die Dekodierung auf Sichtbarkeit.
+Das Bild hat initial keine Quelle. Keine zusätzliche PDF-Anfrage, kein
+iframe-Fallback in der APK.
+
+## Verzögerte Android-PDF-Bridge / Delayed Android PDF bridge
+
+Ist die native PDF-Bridge nach fünf Sekunden noch nicht verfügbar, zeigt der Reader einmal einen Hinweis. Ein späteres `simpleoffice:native-ready` mit verfügbarer Renderfunktion lädt die zuletzt gewählte Seite automatisch; doppelte Ereignisse starten keinen weiteren Renderauftrag. Bis zur erfolgreichen Bilddekodierung bleiben Lesestand und Anmerkungen gesperrt. Es gibt keinen Rückfall auf einen rohen PDF-iframe. / After five seconds the reader reports the delay once, but a subsequent ready event with a usable render function automatically opens the latest selected page. Duplicate events do not start extra renders; progress and notes remain gated on successful decoding. No raw PDF iframe fallback.
+
+## PDF-Seitenwahl / PDF page selection
+
+Leere, nicht ganzzahlige oder nicht sicher darstellbare Seiteneingaben werden
+verworfen; das Eingabefeld zeigt wieder die zuletzt gewählte Seite. Ein bereits
+laufender nativer Renderauftrag bleibt gültig. Ein ungültiger gespeicherter
+Seitenwert beginnt bei Seite 1; gültige ganzzahlige Eingaben werden wie bisher
+auf die Dokumentgrenzen begrenzt. So stimmen Anzeige, nativer Seitenindex und
+Lesestand überein. / Empty, fractional or unsafe page inputs are rejected
+without interrupting a pending native render. Invalid saved page numbers start
+on page 1; valid integers remain clamped to document bounds.
+
+## PDF-Suche: Position beim Weitersuchen / Keep the current position when searching more pages
+
+Die Suche öffnet höchstens den ersten gültigen Treffer pro Suchauftrag automatisch, auch wenn er erst in einem späteren Suchbereich gefunden wird. Wer inzwischen eine Seite oder einen Treffer öffnet, behält diese Position. Weitere Ergebnisse und Textausschnitte erscheinen trotzdem; ein Treffer lässt sich immer bewusst anklicken. / Search opens at most the first valid hit automatically, even if it is found in a later range. An explicit page or result selection takes precedence; later hits and excerpts remain available. This does not add native Android PDF text extraction.
+
+## Native PDF-Seitenbreite / Native PDF display zoom
+
+A− und A+ ändern im nativen Reader die dargestellte Breite in Zehn-Prozent-Schritten zwischen 70 und 180 Prozent. Der PDF-Bereich lässt sich bei Vergrößerung horizontal verschieben; die gewählte Breite bleibt beim Seitenwechsel erhalten. Die Rastergrenze bleibt unverändert (2048 Pixel Breite sowie die bestehenden Höhen- und Pixellimits). Bei maximaler Rasterauflösung kann weitere Vergrößerung daher unschärfer werden. / A− and A+ change native display width from 70 to 180 percent in ten-percentage-point steps. Enlarged pages scroll horizontally within the PDF region, and the selected width survives page changes. Existing raster limits remain; zoom beyond the raster resolution may appear less sharp. Desktop iframe and EPUB behavior are unchanged.
+
+## Wiederöffnen und Zoom / Reopening and zoom
+
+Ein bereits gespeicherter PDF-Lesestand wird beim Wiederöffnen oder bloßen Zoomen nicht erneut gespeichert. Notizen bleiben nach der Anzeige verfügbar; der erste Besuch und echte Seitenwechsel werden weiter erfasst. Die Regal-Reihenfolge „Zuletzt“ folgt weiterhin der letzten gespeicherten Position, nicht einem erneuten Öffnen derselben Seite. / Resuming a saved PDF page or changing its zoom does not write progress again. Notes remain available after rendering; first visits and actual page changes are still saved. The recent shelf order still follows the last saved position, rather than a reopen of that same page.

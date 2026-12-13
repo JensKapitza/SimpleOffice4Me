@@ -15,7 +15,9 @@
   let acceptingProgress = false;
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
   const saved = (() => { try { return JSON.parse(root.dataset.savedLocator || '{}'); } catch (_) { return {}; } })();
-  let current = format === 'pdf' ? Math.max(1, Number(saved.page || 1)) : Math.max(0, Number(saved.chapter_index || 0));
+  const savedPage = Number(saved.page);
+  let pdfNeedsSave = !Number.isSafeInteger(savedPage) || savedPage < 1;
+  let current = format === 'pdf' ? (Number.isSafeInteger(savedPage) ? Math.max(1, savedPage) : 1) : Math.max(0, Number(saved.chapter_index || 0));
   let currentChapterId = format === 'epub' ? String(saved.chapter || '') : '';
   let currentOffset = format === 'epub' ? Math.max(0, Number(saved.offset || 0)) : 0;
   let restoredOffset = false;
@@ -70,16 +72,35 @@
     locator: locator(), percent: percent(), document_version: version
   });
   const writeProgress = body => request(root.dataset.progressApi, {method: 'POST', body});
-  const scheduleSave = () => {
+  let progressWriteInFlight = false;
+  let progressWritePending = false;
+  const scheduleSave = ({persist = true} = {}) => {
     positionReady = true;
+    updateNoteAvailability();
     if (progressPaused) {
       if (saveNewProgress && !acceptingProgress) saveNewProgress.disabled = false;
       return;
     }
+    if (!persist) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
+      if (!positionReady || progressPaused || (format === 'pdf' && !pdfNeedsSave)) return;
+      if (progressWriteInFlight) {
+        progressWritePending = true;
+        return;
+      }
+      progressWriteInFlight = true;
+      if (format === 'pdf') pdfNeedsSave = false;
       try { await writeProgress(progressPayload()); }
       catch (error) { showError(error.message); }
+      finally {
+        progressWriteInFlight = false;
+        if (progressWritePending) {
+          progressWritePending = false;
+          // Coalesce intermediate positions; never save an unfinished native render.
+          if (positionReady && !progressPaused) scheduleSave();
+        }
+      }
     }, 350);
   };
   saveNewProgress?.addEventListener('click', async () => {
@@ -94,15 +115,16 @@
         throw new Error('Speichern konnte nicht bestätigt werden. Bitte lade den Reader neu.');
       }
       progressPaused = false;
+      if (format === 'pdf' && progressPayload() === body) pdfNeedsSave = false;
       const returnFocus = document.activeElement === saveNewProgress;
       staleProgress.hidden = true;
       if (returnFocus) position?.focus();
-      if (progressPayload() !== body) scheduleSave();
+      if (positionReady && progressPayload() !== body) scheduleSave();
     } catch (error) {
       saveNewStatus.textContent = error.message;
     } finally {
       acceptingProgress = false;
-      saveNewProgress.disabled = false;
+      saveNewProgress.disabled = !positionReady;
     }
   });
   const updateStatus = (total) => {
@@ -113,7 +135,11 @@
 
   const epubBody = root.querySelector('[data-reader-epub-body]');
   const addNote = root.querySelector('[data-reader-add-note]');
-  if (format === 'epub' && addNote) addNote.disabled = true;
+  let annotationPending = false;
+  const updateNoteAvailability = () => {
+    if (addNote) addNote.disabled = annotationPending || !positionReady;
+  };
+  updateNoteAvailability();
   const loadEpub = async (index) => {
     requestedEpub = Math.max(0, Math.min(chapterCount - 1, Math.trunc(Number(index) || 0)));
     const target = requestedEpub;
@@ -127,7 +153,6 @@
       currentChapterId = String(chapter.id || target);
       epubBody.innerHTML = chapter.html || '<p>(Leeres Kapitel)</p>';
       epubBody.style.fontSize = (1.05 * fontScale) + 'rem';
-      if (addNote) addNote.disabled = false;
       if (errorSource === 'epub') {
         errorBox?.classList.add('d-none');
         errorSource = undefined;
@@ -160,6 +185,9 @@
   const frame = root.querySelector('[data-reader-pdf-frame]');
   const nativeBox = root.querySelector('[data-reader-native-pdf]');
   const nativeImage = root.querySelector('[data-reader-pdf-image]');
+  const expectsNativePdf = () => Boolean(window.SimpleOfficeAndroid) ||
+    /\bSimpleOffice4Me-Android\//.test(window.navigator?.userAgent || '') ||
+    typeof window.SimpleOfficePdf?.render === 'function';
   const showPdfFramePage = () => {
     if (!frame) return;
     const url = new URL(root.dataset.pdfUrl, window.location.href);
@@ -168,50 +196,188 @@
     frame.classList.remove('d-none');
   };
   let pdfRequest = 0;
-  const loadPdf = async (page) => {
+  let bridgeTimer = null;
+  let waitingForPdfBridge = false;
+  let autoOpenPdfHit = false;
+  const loadPdf = async (page, {manual = false} = {}) => {
+    const target = Number(page);
+    if (!Number.isSafeInteger(target)) {
+      if (position) position.value = String(current);
+      return;
+    }
+    // Only an explicit, valid page selection supersedes search auto-navigation.
+    if (manual) autoOpenPdfHit = false;
     const requestId = ++pdfRequest;
+    clearTimeout(bridgeTimer);
+    waitingForPdfBridge = false;
     const previous = current;
-    current = Math.max(1, pageCount ? Math.min(pageCount, Number(page) || 1) : Number(page) || 1);
+    current = Math.max(1, pageCount ? Math.min(pageCount, target) : target);
     updateStatus(pageCount);
     if (current !== previous) {
+      pdfNeedsSave = true;
       root.dispatchEvent(new CustomEvent('reader:page-changed', {bubbles: true, detail: {page: current}}));
     }
-    if (window.SimpleOfficePdf && nativeBox && nativeImage) {
+    if (expectsNativePdf()) {
+      // WebView cannot display a raw PDF iframe. Never fall back to one,
+      // even while the native bridge is being injected or after a failure.
+      clearTimeout(saveTimer);
+      positionReady = false;
+      updateNoteAvailability();
+      if (saveNewProgress) saveNewProgress.disabled = true;
+      frame?.classList.add('d-none');
+      nativeBox?.classList.add('d-none');
+      if (errorSource === 'pdf') errorBox?.classList.add('d-none');
+      if (typeof window.SimpleOfficePdf?.render !== 'function') {
+        waitingForPdfBridge = true;
+        bridgeTimer = setTimeout(() => {
+          if (requestId !== pdfRequest) return;
+          // Report the delay once, but still accept a late native-ready event.
+          showError('PDF-Reader ist noch nicht bereit. Bitte warte oder lade die Ansicht neu.', 'pdf');
+        }, 5000);
+        return;
+      }
       try {
-        const rendered = await window.SimpleOfficePdf.render(root.dataset.pdfUrl, current - 1, Math.min(2048, Math.max(720, window.innerWidth * window.devicePixelRatio * fontScale)));
+        const url = new URL(root.dataset.pdfUrl, window.location.href);
+        const rendered = await window.SimpleOfficePdf.render(url.toString(), current - 1, Math.min(2048, Math.max(720, window.innerWidth * window.devicePixelRatio * fontScale)));
         if (requestId !== pdfRequest) return;
-        if (rendered && rendered.dataUrl) {
-          nativeImage.src = rendered.dataUrl;
-          nativeBox.classList.remove('d-none');
-          frame?.classList.add('d-none');
+        if (!nativeBox || !nativeImage || typeof rendered?.dataUrl !== 'string' ||
+            !rendered.dataUrl.startsWith('data:image/jpeg;base64,')) {
+          throw new Error('Invalid PDF render result');
         }
+        nativeImage.src = rendered.dataUrl;
+        await nativeImage.decode();
+        if (requestId !== pdfRequest) return;
+        // Raster resolution and displayed zoom are independent.
+        nativeImage.style.width = Math.round(fontScale * 100) + '%';
+        nativeBox.classList.remove('d-none');
       } catch (_) {
         if (requestId !== pdfRequest) return;
-        nativeBox.classList.add('d-none');
-        showPdfFramePage();
+        showError('PDF konnte nicht angezeigt werden. Bitte versuche es erneut oder lade die Ansicht neu.', 'pdf');
+        return;
       }
     } else {
       showPdfFramePage();
     }
-    scheduleSave();
+    // Rendering a resumed page or rerasterizing for zoom is not navigation.
+    scheduleSave({persist: pdfNeedsSave});
   };
+  window.addEventListener('simpleoffice:native-ready', () => {
+    // Android emits this event more than once, including before PDF is ready.
+    if (waitingForPdfBridge && typeof window.SimpleOfficePdf?.render === 'function') loadPdf(current);
+  });
 
-  root.querySelector('[data-reader-prev]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current - 1) : loadEpub(requestedEpub - 1));
-  root.querySelector('[data-reader-next]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current + 1) : loadEpub(requestedEpub + 1));
-  position?.addEventListener('change', () => format === 'pdf' ? loadPdf(Number(position.value)) : loadEpub(Number(position.value) - 1));
+  const findForm = root.querySelector('[data-reader-find]');
+  if (format === 'pdf' && findForm) {
+    const queryInput = findForm.querySelector('[data-reader-find-query]');
+    const startButton = findForm.querySelector('[data-reader-find-start]');
+    const moreButton = findForm.querySelector('[data-reader-find-next]');
+    const info = findForm.querySelector('[data-reader-find-status]');
+    const results = findForm.querySelector('[data-reader-find-results]');
+    const labels = findForm.dataset;
+    findForm.hidden = false;
+    let pending = 0, nextPage = null, activeQuery = '';
+    const clear = () => {
+      nextPage = null;
+      results.replaceChildren();
+      moreButton.hidden = true;
+    };
+    const isValidHit = hit => Number.isSafeInteger(hit.page) && hit.page > 0 && (!pageCount || hit.page <= pageCount);
+    const showHit = hit => {
+      if (!isValidHit(hit)) return;
+      const item = document.createElement('li');
+      item.className = 'list-group-item';
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'btn btn-sm btn-outline-primary me-2';
+      link.textContent = labels.pageLabel + ' ' + hit.page;
+      link.addEventListener('click', () => loadPdf(hit.page, {manual: true}));
+      const excerpt = document.createElement('span');
+      const match = document.createElement('mark');
+      match.textContent = hit.match;
+      excerpt.append(document.createTextNode(hit.before), match, document.createTextNode(hit.after));
+      item.append(link, excerpt);
+      results.append(item);
+    };
+    const search = async (startPage, query) => {
+      const serial = ++pending;
+      moreButton.disabled = true;
+      startButton.disabled = true;
+      info.textContent = labels.searching;
+      try {
+        const body = await request(findForm.action, {method: 'POST',
+          body: JSON.stringify({query, start_page: startPage, document_version: version})});
+        if (serial !== pending) return;
+        nextPage = body.next_page;
+        moreButton.hidden = nextPage === null;
+        body.hits.forEach(showHit);
+        const summary = body.hits.length ? labels.hitsLabel + ' ' + body.hits.length
+          : (body.has_text ? labels.noHits : labels.noText);
+        info.textContent = labels.rangeLabel + ' ' + body.first_page + '–' + body.last_page + ' / ' +
+          body.total_pages + '. ' + summary;
+        const firstHit = autoOpenPdfHit && body.hits.find(isValidHit);
+        if (firstHit) {
+          autoOpenPdfHit = false;
+          loadPdf(firstHit.page);
+        }
+      } catch (error) {
+        if (serial !== pending) return;
+        info.textContent = error.message === 'pdf_extractor_unavailable' ? labels.unavailable : labels.failed;
+      } finally {
+        if (serial === pending) {
+          startButton.disabled = false;
+          moreButton.disabled = false;
+        }
+      }
+    };
+    queryInput.addEventListener('input', () => {
+      pending += 1;
+      activeQuery = '';
+      autoOpenPdfHit = false;
+      clear();
+      info.textContent = '';
+      startButton.disabled = false;
+      moreButton.disabled = false;
+    });
+    findForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const query = queryInput.value.trim();
+      if (query.length < 2) return;
+      activeQuery = query;
+      autoOpenPdfHit = true;
+      clear();
+      search(1, activeQuery);
+    });
+    moreButton.addEventListener('click', () => {
+      if (!moreButton.disabled && Number.isSafeInteger(nextPage) && nextPage > 0 && activeQuery) {
+        search(nextPage, activeQuery);
+      }
+    });
+  }
+
+  root.querySelector('[data-reader-prev]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current - 1, {manual: true}) : loadEpub(requestedEpub - 1));
+  root.querySelector('[data-reader-next]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current + 1, {manual: true}) : loadEpub(requestedEpub + 1));
+  position?.addEventListener('change', () => format === 'pdf' ? loadPdf(position.value.trim() ? Number(position.value) : NaN, {manual: true}) : loadEpub(Number(position.value) - 1));
   root.querySelectorAll('[data-reader-chapter]').forEach(button => button.addEventListener('click', () => loadEpub(Number(button.dataset.readerChapter))));
 
   addNote?.addEventListener('click', async () => {
-    if (format === 'epub' && !displayedEpubRequest) return;
+    if (annotationPending || !positionReady) return;
     const input = root.querySelector('[data-reader-note]');
     const text = input?.value.trim() || '';
     if (!text) return;
+    annotationPending = true;
+    updateNoteAvailability();
     try {
       const kind = root.querySelector('[data-reader-note-kind]')?.value || 'note';
       const quote = String(window.getSelection?.().toString() || '').trim().slice(0, 4000);
       await request(root.dataset.annotationApi, {method:'POST', body:JSON.stringify({locator:locator(), text, kind, quote, document_version:version})});
-      window.location.reload();
-    } catch (error) { showError(error.message); }
+    } catch (error) {
+      annotationPending = false;
+      updateNoteAvailability();
+      showError(error.message);
+      return;
+    }
+    try { window.location.reload(); }
+    catch (error) { showError(error.message); }
   });
   root.querySelectorAll('[data-reader-delete-note]').forEach(button => button.addEventListener('click', async () => {
     try { await request(button.dataset.readerDeleteNote, {method:'POST', body:'{}'}); button.closest('[data-annotation-id]')?.remove(); }
@@ -230,7 +396,7 @@
   root.querySelectorAll('[data-reader-jump-note]').forEach(button => button.addEventListener('click', () => {
     try {
       const target = JSON.parse(button.dataset.readerJumpNote || '{}');
-      if (format === 'pdf') return loadPdf(Number(target.page || 1));
+      if (format === 'pdf') return loadPdf(Number(target.page || 1), {manual: true});
       const byId = [...root.querySelectorAll('[data-reader-chapter]')].find(
         item => String(item.dataset.readerChapterId || '') === String(target.chapter || '')
       );

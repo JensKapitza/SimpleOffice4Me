@@ -375,11 +375,13 @@ class DataLoggerWebTest(unittest.TestCase):
         row, = store.samples(channel)
         self.assertEqual((observed, recorded.isoformat(timespec="milliseconds"), "device_reported"),
                          (row["measured_at"], row["saved_at"], row["time_basis"]))
-        page = self.owner.get(f"/datalogger/channels/{channel}").get_data(as_text=True)
+        day = datetime.fromisoformat(observed).date().isoformat()
+        shown_range = {"start_day": day, "end_day": day}
+        page = self.owner.get(f"/datalogger/channels/{channel}", query_string=shown_range).get_data(as_text=True)
         self.assertIn("Android-Sensor (übermittelt)", page)
         self.assertIn("Gerätezeit · gespeichert:", page)
         report = self.owner.get(
-            f"/datalogger/channels/{channel}/data.json?start_day=2026-12-04&end_day=2026-12-04").json
+            f"/datalogger/channels/{channel}/data.json", query_string=shown_range).json
         decoded, = report["samples"]
         self.assertEqual((observed, "android_sensor", "Umgebungslicht"),
                          (decoded["measured_at"], decoded["source_kind"], decoded["source_metric"]))

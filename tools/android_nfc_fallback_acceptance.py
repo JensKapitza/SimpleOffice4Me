@@ -160,12 +160,22 @@ def apk_webview(serial):
         _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
 
 
+def verify_offline_photo_ocr(page):
+    from tools.android_photo_ocr_acceptance import verify as verify_photo_ocr
+
+    verify_photo_ocr(page)
+    print("simpleoffice_android_native_photo_ocr_offline=pass", flush=True)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--serial", required=True)
+    cli.add_argument("--pdf-reader", action="store_true", help="Verify the native PDF Reader and explicit download")
     cli.add_argument("--photo-ocr", action="store_true", help="Also verify bundled photo OCR offline")
     cli.add_argument("--photo-capture", action="store_true", help="Also verify native camera and gallery launches")
     cli.add_argument("--device-source-dialogs", action="store_true")
+    cli.add_argument("--folder-picker", action="store_true")
+    cli.add_argument("--acoustic-media", action="store_true")
     cli.add_argument("--contact-preview", action="store_true")
     cli.add_argument("--calendar-roundtrip-day", type=date.fromisoformat)
     args = cli.parse_args()
@@ -183,18 +193,26 @@ def main():
         if _adb("shell", "settings", "get", "global", "airplane_mode_on", serial=serial, timeout=15).strip() != "1":
             raise AssertionError("Android must be in airplane mode before first app launch")
     contact_identity = None
-    with apk_webview(serial) as page:
-        if args.photo_ocr:
-            from tools.android_photo_ocr_acceptance import verify as verify_photo_ocr
+    if args.acoustic_media:
+        from tools.android_acoustic_media_acceptance import verify_media
+    if args.pdf_reader:
+        from tools.android_pdf_reader_acceptance import verify as verify_pdf_reader
 
-            verify_photo_ocr(page)
-            print("simpleoffice_android_native_photo_ocr_offline=pass", flush=True)
+    with apk_webview(serial) as page:
+        if args.photo_ocr and not args.folder_picker:
+            verify_offline_photo_ocr(page)
         verify(page)
+        if args.pdf_reader and not args.folder_picker:
+            verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)
         if args.photo_capture:
             from tools.android_photo_capture_acceptance import verify as verify_photo_capture
 
             verify_photo_capture(page, serial)
             print("simpleoffice_android_native_capture_intents=pass", flush=True)
+        if args.folder_picker:
+            from tools.android_folder_picker_acceptance import verify_selection
+
+            verify_selection(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
         if args.device_source_dialogs:
             from tools.android_device_source_dialog_acceptance import verify_dialogs
 
@@ -211,6 +229,26 @@ def main():
 
             identity = CalendarRoundtrip(page, NativeSourceDevice("adb", serial), args.calendar_roundtrip_day).verify()
             print("simpleoffice_calendar_webview_write=pass", flush=True)
+
+        if args.acoustic_media and not args.folder_picker:
+            verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
+
+    if args.folder_picker:
+        from tools.android_folder_picker_acceptance import verify_restored_import
+
+        _adb("shell", "am", "force-stop", APP, serial=serial, timeout=15)
+        with apk_webview(serial) as page:
+            verify_restored_import(page, ORIGIN)
+            # Reuse the same authenticated WebView and its verified Documents view.
+            if args.pdf_reader:
+                verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)
+            if args.acoustic_media:
+                verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
+            # Photo OCR creates two real documents. The folder scenario asserts
+            # an initially empty catalog and its exact originals after restart.
+            # Keep both assertions: run OCR only after those checks finish.
+            if args.photo_ocr:
+                verify_offline_photo_ocr(page)
 
     if args.contact_preview:
         from tools.android_contact_later_edit_acceptance import resume_contact_roundtrip

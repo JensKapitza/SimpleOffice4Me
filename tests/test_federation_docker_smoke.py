@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from tools.federation_docker_peer import FIXTURE_ENV, PEERS, QUEUE_HTTP_TIMEOUT, SIZE, _guard_local_fixture, payload, run_queue
 from tools.smoke_federation_docker import (
-    Deployment, _events, _failure, create_tls, main, validate_download_counts,
+    Deployment, _engine_failure, _events, _failure, create_tls, main, validate_download_counts,
 )
 
 
@@ -81,6 +81,7 @@ class FederationDockerFixtureTests(unittest.TestCase):
             for args, limit in ((peer, 256), (client, 32)):
                 with self.subTest(limit=limit):
                     self.assertEqual("10001:10001", args[args.index("--user") + 1])
+                    self.assertIn("no-new-privileges=true", args)
                     mount = args[args.index("--tmpfs") + 1]
                     path, options = mount.split(":", 1)
                     self.assertEqual("/run/simpleoffice-federation-scratch", path)
@@ -90,6 +91,28 @@ class FederationDockerFixtureTests(unittest.TestCase):
             self.assertIn("--read-only", client)
             self.assertIn('"scratch_limit_mib": 32', (Path(directory) / "timeline.jsonl").read_text())
 
+    def test_rootless_podman_uses_owned_memory_mount_without_docker_uid_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            deployment = Deployment("image", directory, Path(directory), Path(directory), engine="podman")
+            deployment.fixture["addresses"] = dict(zip(PEERS, ("10.213.5.2", "10.213.5.3")))
+            peer = deployment._app_args(PEERS[0])
+            with patch.object(deployment, "command", return_value=SimpleNamespace(
+                returncode=0, stdout='{}',
+            )) as launch:
+                deployment.invoke("pair")
+            for args, limit in ((peer, 256), (launch.call_args.args, 32)):
+                with self.subTest(limit=limit):
+                    self.assertEqual("10001:10001", args[args.index("--user") + 1])
+                    self.assertNotIn("--tmpfs", args)
+                    mount = [value for value in args if value.startswith("type=tmpfs,")]
+                    self.assertEqual(len(mount), 1)
+                    self.assertEqual(set(mount[0].split(",")), {
+                        "type=tmpfs", "dst=/run/simpleoffice-federation-scratch", "rw", "nosuid",
+                        "nodev", "noexec", f"tmpfs-size={limit * 1024 * 1024}", "tmpfs-mode=0700",
+                        "U=true", "notmpcopyup",
+                    })
+            self.assertIn("--read-only", launch.call_args.args)
+
     def test_only_allowlisted_stage_names_and_peers_appear_in_failure_diagnostics(self):
         result = SimpleNamespace(returncode=1, stderr="fixture-progress uploaded deployment-b\n"
                                                   "fixture-progress queued deployment-a\n"
@@ -97,6 +120,16 @@ class FederationDockerFixtureTests(unittest.TestCase):
                                                   "TimeoutError: private diagnostic\n")
         self.assertEqual(_failure(result), {"exit": 1, "class": "TimeoutError",
                                            "peer": "deployment-a", "last_progress": "queued"})
+
+    def test_engine_errors_show_a_fixed_operation_and_reason_without_raw_stderr(self):
+        failed = SimpleNamespace(returncode=125, stderr="Error: catatonit missing at /tmp/never-export-me")
+        self.assertEqual(_engine_failure(("run", "--private-synthetic", "never-export-me"), failed), {
+            "exit": 125, "class": "command", "operation": "run", "reason": "init-helper",
+        })
+        failed.stderr = "Error: unknown runner problem private=https://localhost/?token=never-export-me"
+        self.assertEqual(_engine_failure(("start", "never-export-me"), failed), {
+            "exit": 125, "class": "command", "operation": "start",
+        })
 
     def test_scope_requires_actual_multiblock_diagnostic_evidence(self):
         job = {"job": "fixture-only"}
@@ -109,6 +142,20 @@ class FederationDockerFixtureTests(unittest.TestCase):
         snapshot["events"].append({**job, "kind": "scoped_content_blocks_reused",
                                    "network_blocks": 3, "network_bytes": SIZE})
         validate_download_counts(snapshot, job)
+
+    def test_engine_selection_uses_real_podman_and_never_switches_to_docker(self):
+        with patch("tools.smoke_federation_docker.subprocess.run", return_value=SimpleNamespace(
+            returncode=0,
+        )) as runner:
+            Deployment("image", None, None, None, engine="podman").command("info")
+            self.assertEqual(["podman", "info"], runner.call_args.args[0])
+        deployment = Deployment("image", None, None, None, engine="podman")
+        with patch.object(deployment, "command", return_value=SimpleNamespace(stdout="5.4.0 false\n")) as info:
+            with self.assertRaisesRegex(AssertionError, "Rootless Podman"):
+                deployment.prepare()
+            info.assert_called_once()
+        with self.assertRaisesRegex(AssertionError, "Unsupported container engine"):
+            Deployment("image", None, None, None, engine="not-podman")
 
     def test_missing_docker_is_failure_never_a_simulated_pass(self):
         with tempfile.TemporaryDirectory() as directory:

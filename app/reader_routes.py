@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import io
+import re
 import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from threading import BoundedSemaphore
 from typing import Any, BinaryIO, Iterator
 
 from flask import Blueprint, abort, current_app, flash, g, jsonify, make_response, redirect, render_template, request, send_file, url_for
@@ -25,6 +27,7 @@ from .reader_page_ocr import pdf_page_has_images, recognize_pdf_page, supplement
 from .reader_pdf_isbn import inspect_reader_pdf_isbn
 from .reader_speech_text import (
     MAX_READ_ALOUD_PDF_BYTES, MAX_READ_ALOUD_PDF_MIB, MAX_READ_ALOUD_TEXT_BYTES, copy_verified_reader_source, pdf_page_text,
+    MAX_PDF_INSPECT_PAGES, pdf_find_window,
     plain_text_sections, staged_speech_pdf, verified_speech_source,
 )
 from .reading_store import ReaderVersionChanged, ReadingStateStore, reader_version
@@ -34,6 +37,7 @@ from .v2.storage_runtime import storage_for
 bp = Blueprint("reader", __name__, url_prefix="/documents/reader")
 FORMATS = {".pdf": "pdf", ".epub": "epub"}
 MAX_BOOKS = 250
+_PDF_FIND_SLOT = BoundedSemaphore(1)
 MAX_READ_ALOUD_EPUB_MIB = 16
 MAX_READ_ALOUD_EPUB_BYTES = MAX_READ_ALOUD_EPUB_MIB * 1024 * 1024
 
@@ -385,6 +389,70 @@ def read_aloud_ocr(document_id: str):
 def pdf_ocr_text(document_id: str):
     """Show OCR for the selected page without audio or a saved derivative."""
     return _read_aloud(document_id, allow_ocr=True, text_only=True)
+
+
+@bp.post("/<document_id>/pdf/find")
+@login_required
+def find_pdf_text(document_id: str):
+    """Find literal text in this document's authorized, current PDF text layer."""
+    _require_documents()
+    if not request.is_json or request.content_length is None or request.content_length > 4096:
+        return read_aloud_error("invalid_request", 400)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {"query", "start_page", "document_version"}:
+        return read_aloud_error("invalid_request", 400)
+    query, start, version = data["query"], data["start_page"], data["document_version"]
+    if (not isinstance(query, str) or not 2 <= len(query) <= 120
+            or type(start) is not int or not 1 <= start <= MAX_PDF_INSPECT_PAGES
+            or not isinstance(version, str) or not 1 <= len(version) <= 256):
+        return read_aloud_error("invalid_request", 400)
+    query = " ".join(query.split())
+    if len(query) < 2:
+        return read_aloud_error("invalid_request", 400)
+    try:
+        document, suffix = _speech_document(document_id)
+        if suffix != ".pdf":
+            raise ReadAloudError("document_unavailable", 404)
+        storage = storage_for(current_app.config["DOCUMENT_ROOT"], _actor())
+        logical_id = LogicalObjectId(document_id)
+        if not storage.stat(logical_id).ok:
+            raise ReadAloudError("document_unavailable", 404)
+        if version != reader_version(document):
+            raise ReadAloudError("document_changed", 409)
+        if hasattr(sys, "getandroidapilevel"):
+            raise ReadAloudError("pdf_extractor_unavailable", 503)
+        if not _PDF_FIND_SLOT.acquire(blocking=False):
+            raise ReadAloudError("read_aloud_busy", 503)
+        try:
+            with staged_speech_pdf(storage, document, MAX_READ_ALOUD_PDF_BYTES) as source:
+                total, pages = pdf_find_window(source, start)
+        finally:
+            _PDF_FIND_SLOT.release()
+        current, current_suffix = _speech_document(document_id)
+        if current_suffix != ".pdf" or not storage.stat(logical_id).ok:
+            raise ReadAloudError("document_unavailable", 404)
+        if version != reader_version(current):
+            raise ReadAloudError("document_changed", 409)
+        pattern = re.compile(re.escape(query), re.IGNORECASE)
+        hits = []
+        has_text = False
+        for number, page in enumerate(pages, start=start):
+            text = " ".join(page.split())
+            has_text = has_text or bool(text)
+            match = pattern.search(text)
+            if match:
+                left, right = max(0, match.start() - 70), min(len(text), match.end() + 70)
+                hits.append({"page": number, "before": ("…" if left else "") + text[left:match.start()],
+                             "match": match.group(), "after": text[match.end():right] + ("…" if right < len(text) else "")})
+        last = start + len(pages) - 1
+        response = jsonify(hits=hits, first_page=start, last_page=last, total_pages=total,
+                           next_page=last + 1 if last < total else None, has_text=has_text)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+    except ReadAloudError as exc:
+        return read_aloud_error(exc.code, exc.status)
 
 
 @bp.post("/<document_id>/pdf/isbn")

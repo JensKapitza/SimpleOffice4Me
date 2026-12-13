@@ -237,3 +237,21 @@ directory is uploaded even on failure; a missing Docker capability is a
 failed acceptance run, not a simulated pass. Read the first failed stage
 and the corresponding peer status before deciding whether the issue is
 Docker startup, HTTPS, pairing/permissions or queue behavior.
+
+#### Rootless Podman
+
+The same acceptance test can use Podman, without enabling a service socket or
+running the engine as root. The host needs a working rootless runtime with
+subordinate IDs and a user-defined internal bridge. Use the same HTML fixture
+dependency directory as above, but build and select the Podman image explicitly:
+
+```sh
+podman build --format docker --tag simpleoffice4me:federation-deployment .
+python -m tools.smoke_federation_docker --engine podman \
+  --image simpleoffice4me:federation-deployment \
+  --html-deps "$scratch/html" --artifacts "$scratch/evidence-podman"
+```
+
+This selects one local engine for all commands. A failed/unavailable Podman
+run does not fall back to Docker. The test does not bind host ports, and is
+not a WLAN mesh or physical device test.

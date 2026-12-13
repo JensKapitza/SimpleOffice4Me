@@ -21,6 +21,7 @@ from typing import Any
 from flask import Blueprint, Response, abort, current_app, flash, g, jsonify, redirect, render_template, request, send_file, url_for
 
 from .auth import login_required
+from .local_system_status import document_storage_usage, local_time
 from .document_store import DocumentStore
 from .document_transfer_access import transferable
 from .contact_store import ContactStore
@@ -244,10 +245,8 @@ def _invoice_products() -> list[dict[str, str]]:
 
 def _system_overview() -> dict:
     root = _store().root
-    storage = shutil.disk_usage(root)
-    # Enumerating every OS mount can block login on unavailable SMB/NFS media.
-    # External archives remain available through their explicit discovery UI.
-    return {"time": datetime.now().astimezone(), "root": str(root), "storage": storage}
+    storage = document_storage_usage(root)
+    return {"time": local_time(), "root": str(root), "storage": storage}
 
 
 def _calendar_tags() -> list[dict[str, str]]:

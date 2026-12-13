@@ -12,8 +12,8 @@ final class AndroidBroadcastOwnerGate {
     private static final Pattern NATIVE_SECRET = Pattern.compile("(?:" + UUID_TEXT + "){2}");
     static final AndroidBroadcastOwnerGate PROCESS = new AndroidBroadcastOwnerGate();
 
-    @FunctionalInterface interface Lookup {
-        AndroidBroadcastOwnerClient.Owner current(String bootstrap, String cookie, String csrf) throws IOException;
+    @FunctionalInterface interface Lookup<T> {
+        T current(String bootstrap, String cookie, String csrf) throws IOException;
     }
     static final class Bootstrap {
         private Bootstrap() {}
@@ -60,8 +60,8 @@ final class AndroidBroadcastOwnerGate {
         return confirm(samePage, currentCookie, pageCsrf, AndroidBroadcastOwnerClient::lookup);
     }
 
-    AndroidBroadcastOwnerClient.Owner confirm(
-            BooleanSupplier samePage, Supplier<String> currentCookie, String pageCsrf, Lookup lookup
+    <T> T confirm(
+            BooleanSupplier samePage, Supplier<String> currentCookie, String pageCsrf, Lookup<T> lookup
     ) throws IOException {
         Credential started;
         synchronized (this) { started = ready; }
@@ -69,7 +69,7 @@ final class AndroidBroadcastOwnerGate {
         String cookie = currentCookie.get();
         var owner = lookup.current(started.bootstrap(), cookie, pageCsrf);
         // A server-side owner response from the previous page/session cannot
-        // approve native settings after navigation or a session-cookie replacement.
+        // authorize a native operation after navigation or a session-cookie replacement.
         if (owner == null || !samePage.getAsBoolean() || !Objects.equals(cookie, currentCookie.get())) throw denied();
         synchronized (this) {
             if (ready != started) throw denied();
@@ -78,6 +78,6 @@ final class AndroidBroadcastOwnerGate {
     }
 
     private static IOException denied() {
-        return new IOException("The current native audio session could not be verified");
+        return new IOException("The current native session could not be verified");
     }
 }

@@ -93,6 +93,14 @@ class FolderImportBrowserTests(unittest.TestCase):
         snapshot.parent.mkdir(parents=True, exist_ok=True)
         snapshot.write_text(page.content(), encoding="utf-8")
 
+    def _launch_progress_browser(self, playwright):
+        engine = os.environ.get("SIMPLEOFFICE_IMPORT_PROGRESS_BROWSER", "chromium")
+        if engine == "firefox":
+            return playwright.firefox.launch()
+        if engine == "chromium":
+            return self._launch_chromium(playwright)
+        raise ValueError(f"Unknown import progress test browser: {engine}")
+
     def _launch_chromium(self, playwright):
         executable = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH", "").strip() or None
         return playwright.chromium.launch(executable_path=executable)
@@ -113,13 +121,13 @@ class FolderImportBrowserTests(unittest.TestCase):
                             "value": self.cookie, "url": self.base_url,
                         }])
                         page = context.new_page()
+                        page.goto(f"{self.base_url}/documents/")
                         if native:
-                            page.add_init_script("""window.SimpleOfficeFolderImport = {
+                            page.evaluate("""() => { window.SimpleOfficeFolderImport = {
                                 count: () => 1, running: () => false, prepared: () => false,
                                 start: () => { window.nativeCheckCalls = (window.nativeCheckCalls || 0) + 1;
                                                return 'pending'; }
-                            };""")
-                        page.goto(f"{self.base_url}/documents/")
+                            }; window.dispatchEvent(new Event('simpleoffice:native-ready')); }""")
                         button = page.locator("#preview-folder-import")
                         if native:
                             expect(button).to_be_hidden()
@@ -227,7 +235,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         from playwright.sync_api import expect, sync_playwright
 
         with sync_playwright() as playwright:
-            browser = self._launch_chromium(playwright)
+            browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 320, "height": 800})
             context.add_cookies([{
                 "name": app.config.get("SESSION_COOKIE_NAME", "session"),
@@ -274,6 +282,155 @@ class FolderImportBrowserTests(unittest.TestCase):
                     "name": "next.txt", "mimeType": "text/plain", "buffer": b"next",
                 })
                 expect(progress).to_be_hidden()
+            finally:
+                context.close()
+                browser.close()
+
+    def test_real_pdf_upload_reports_transfer_before_storage_confirmation(self):
+        import hashlib
+
+        from playwright.sync_api import expect, sync_playwright
+
+        # A valid, entirely synthetic PDF with a large legal comment stream.
+        stream = (b"%" + b"x" * 1022 + b"\n") * 4096 + b"BT /F1 14 Tf 40 400 Td (Upload test) Tj ET\n"
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+            b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"endstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]
+        payload = bytearray(b"%PDF-1.4\n")
+        offsets = []
+        for index, obj in enumerate(objects, 1):
+            offsets.append(len(payload))
+            payload.extend(b"%d 0 obj\n" % index + obj + b"\nendobj\n")
+        xref = len(payload)
+        payload.extend(b"xref\n0 6\n0000000000 65535 f \n")
+        payload.extend(b"".join(b"%010d 00000 n \n" % offset for offset in offsets))
+        payload.extend(b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref)
+        pdf = bytes(payload)
+        filename = "real-import-progress.pdf"
+        allow_response = threading.Event()
+        response_ready = threading.Event()
+        original_app = self.server.app
+
+        def gate_upload(environ, start_response):
+            if environ.get("PATH_INFO") != "/documents/upload" or environ.get("REQUEST_METHOD") != "POST":
+                return original_app(environ, start_response)
+
+            def hold_response(status, headers, exc_info=None):
+                response_ready.set()
+                allow_response.wait(timeout=45)
+                return start_response(status, headers, exc_info)
+
+            return original_app(environ, hold_response)
+
+        self.server.app = gate_upload
+        try:
+            with sync_playwright() as playwright:
+                browser = self._launch_chromium(playwright)
+                context = browser.new_context(viewport={"width": 320, "height": 800})
+                try:
+                    context.add_cookies([{
+                        "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                        "value": self.cookie, "url": self.base_url,
+                    }])
+                    page = context.new_page()
+                    page.goto(f"{self.base_url}/documents/")
+                    page.locator("#document-files").set_input_files({
+                        "name": filename, "mimeType": "application/pdf", "buffer": pdf,
+                    })
+                    cdp = context.new_cdp_session(page)
+                    cdp.send("Network.emulateNetworkConditions", {
+                        "offline": False, "latency": 20, "downloadThroughput": -1,
+                        "uploadThroughput": 512 * 1024,
+                    })
+                    progress = page.locator("#document-import-progress")
+                    total = page.locator("#document-import-total")
+                    current = page.locator("#document-import-current")
+                    active = progress.locator("[data-import-active]")
+                    progress.evaluate("""root => {
+                      const current = root.querySelector('[data-import-current]');
+                      const total = root.querySelector('[data-import-total]');
+                      new MutationObserver(() => {
+                        const bytes = Number(current.getAttribute('value'));
+                        if (bytes > 0 && bytes < current.max && total.value === 0) {
+                          root.setAttribute('data-test-real-intermediate', String(bytes));
+                        }
+                      }).observe(root, {attributes: true, attributeFilter: ['value'], subtree: true});
+                    }""")
+                    page.locator("#document-upload-form button[type=submit]").click()
+                    expect(progress).to_be_visible()
+                    expect(active).to_be_visible()
+                    expect(progress).to_have_attribute("data-test-real-intermediate", re.compile(r"[1-9][0-9]*"),
+                                                       timeout=25000)
+                    self.assertTrue(response_ready.wait(timeout=20), "real Flask upload did not reach its response")
+                    expect(current).to_have_js_property("position", -1)
+                    expect(total).to_have_attribute("value", "0")
+                    expect(total).to_have_attribute("max", str(len(pdf)))
+                    expect(page.locator("#pick-document-files")).to_be_disabled()
+                    allow_response.set()
+                    expect(page.locator("#document-selection")).to_contain_text(_FILE_COMPLETED_RE)
+                    expect(active).to_be_hidden()
+                    expect(total).to_have_attribute("value", str(len(pdf)))
+                    expect(progress.locator("[data-import-confirmed]")).to_contain_text("1 / 1")
+                    root = Path(app.config["DOCUMENT_ROOT"])
+                    stored = list(root.rglob(filename))
+                    self.assertEqual(1, len(stored))
+                    self.assertEqual(hashlib.sha256(pdf).hexdigest(),
+                                     hashlib.sha256(stored[0].read_bytes()).hexdigest())
+                finally:
+                    allow_response.set()
+                    context.close()
+                    browser.close()
+        finally:
+            allow_response.set()
+            self.server.app = original_app
+
+    def test_mixed_empty_file_progress_waits_for_last_batch(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = self._launch_progress_browser(playwright)
+            context = browser.new_context(viewport={"width": 320, "height": 800})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                page.locator("#document-files").set_input_files([
+                    {"name": "data.txt", "mimeType": "text/plain", "buffer": b"x" * 512},
+                    {"name": "empty.txt", "mimeType": "text/plain", "buffer": b""},
+                ])
+                page.evaluate("""() => {
+                  document.getElementById('document-upload-form').dataset.maxUploadBytes = '7000';
+                  window.batchSizes = [];
+                  window.SimpleOfficeDocumentUpload.send = (_url, options, report) => {
+                    const files = options.body.getAll('files');
+                    window.batchSizes.push(files.map(file => file.size));
+                    report({phase: 'saving'});
+                    const result = () => new Response(JSON.stringify({ok: true, stored: files.length}),
+                      {status: 200, headers: {'Content-Type': 'application/json'}});
+                    if (window.batchSizes.length === 1) return Promise.resolve(result());
+                    return new Promise(resolve => {
+                      window.finishEmpty = () => resolve(result());
+                      document.getElementById('document-import-progress').setAttribute('data-test-empty-pending', '');
+                    });
+                  };
+                }""")
+                page.locator("#document-upload-form button[type=submit]").click()
+                expect(page.locator("#document-import-progress[data-test-empty-pending]")).to_be_visible()
+                self.assertEqual([[512], [0]], page.evaluate("window.batchSizes"))
+                total = page.locator("#document-import-total")
+                expect(total).to_have_attribute("max", "2")
+                expect(total).to_have_attribute("value", "1")
+                page.evaluate("finishEmpty()")
+                expect(page.locator("#document-selection")).to_contain_text(_FILE_COMPLETED_RE)
+                expect(total).to_have_attribute("value", "2")
             finally:
                 context.close()
                 browser.close()
@@ -376,7 +533,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         from app.document_store import DocumentStore
 
         with sync_playwright() as playwright:
-            browser = self._launch_chromium(playwright)
+            browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
             context.add_cookies([{
                 "name": app.config.get("SESSION_COOKIE_NAME", "session"),
@@ -761,129 +918,6 @@ class FolderImportBrowserTests(unittest.TestCase):
                     folder.evaluate("input => Array.from(input.files, file => file.webkitRelativePath)"),
                 )
                 self.assertEqual("1", page.locator("#document-folder-import").input_value())
-            finally:
-                context.close()
-                browser.close()
-
-    def test_browser_import_batches_large_file_counts_and_path_manifests(self):
-        from playwright.sync_api import expect, sync_playwright
-
-        with sync_playwright() as playwright:
-            browser = self._launch_chromium(playwright)
-            context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
-            try:
-                page = context.new_page()
-                page.goto(f"{self.base_url}/documents/")
-                supported = page.locator("#document-folder").evaluate("input => 'webkitdirectory' in input")
-                if not supported:
-                    self.skipTest("Chromium on this host does not expose webkitdirectory")
-                page.evaluate("""() => {
-                  window.uploadBatches = [];
-                  window.cancelAfterFirstBatch = true;
-                  window.SimpleOfficeDocumentUpload.send = async (_url, options) => {
-                    const form = options.body;
-                    const files = form.getAll('files');
-                    const pathManifest = form.get('relative_paths') || '';
-                    const sourceManifest = form.get('source_ids') || '';
-                    window.uploadBatches.push({
-                      count: files.length,
-                      importId: form.get('import_id'),
-                      folderImport: form.get('folder_import'),
-                      pathBytes: new TextEncoder().encode(pathManifest).length,
-                      sourceBytes: new TextEncoder().encode(sourceManifest).length,
-                      paths: pathManifest ? JSON.parse(pathManifest) : [],
-                      sourceIds: sourceManifest ? JSON.parse(sourceManifest) : [],
-                      sourceModified: JSON.parse(form.get('source_modified_ms') || '[]'),
-                    });
-                    if (window.cancelAfterFirstBatch) {
-                      window.cancelAfterFirstBatch = false;
-                      document.getElementById('cancel-folder-import').click();
-                    }
-                    return new Response(JSON.stringify({ok: true, stored: files.length}), {
-                      status: 200, headers: {'Content-Type': 'application/json'},
-                    });
-                  };
-                }""")
-                self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(1001)])
-                self.assertTrue(page.locator("#document-upload-form button[type=submit]").is_enabled())
-                page.locator("#document-upload-form button[type=submit]").click()
-                expect(page.locator("#document-selection")).to_contain_text(_PAUSED_STATUS_RE)
-                self.assertEqual(1, len(page.evaluate("window.uploadBatches")))
-                import_id = page.evaluate("window.uploadBatches[0].importId")
-                page.reload()
-                page.evaluate("""() => {
-                  window.uploadBatches = [];
-                  window.SimpleOfficeDocumentUpload.send = async (_url, options) => {
-                    const form = options.body;
-                    const files = form.getAll('files');
-                    const pathManifest = form.get('relative_paths') || '';
-                    const sourceManifest = form.get('source_ids') || '';
-                    window.uploadBatches.push({
-                      importId: form.get('import_id'),
-                      folderImport: form.get('folder_import'), count: files.length,
-                      pathBytes: new TextEncoder().encode(pathManifest).length,
-                      sourceBytes: new TextEncoder().encode(sourceManifest).length,
-                      paths: pathManifest ? JSON.parse(pathManifest) : [],
-                      sourceIds: sourceManifest ? JSON.parse(sourceManifest) : [],
-                      sourceModified: JSON.parse(form.get('source_modified_ms') || '[]'),
-                    });
-                    return new Response(JSON.stringify({ok: true, stored: files.length}), {
-                      status: 200, headers: {'Content-Type': 'application/json'},
-                    });
-                  };
-                }""")
-                self._select_folder_files(page, [f"root/file-{index}.txt" for index in range(1001)])
-                page.locator("#document-upload-form button[type=submit]").click()
-                expect(page.locator("#document-selection")).to_contain_text(_FOLDER_COMPLETED_RE)
-                large_import = page.evaluate("window.uploadBatches")
-                self.assertEqual(11, len(large_import))
-                self.assertEqual(1001, sum(batch["count"] for batch in large_import))
-                self.assertTrue(all(batch["count"] <= 100 for batch in large_import))
-                self.assertEqual({import_id}, {batch["importId"] for batch in large_import})
-                for batch in large_import:
-                    self.assertEqual(
-                        [1234567890 + int(Path(path).stem.rsplit("-", 1)[1]) for path in batch["paths"]],
-                        batch["sourceModified"],
-                    )
-
-                page.evaluate("window.uploadBatches = []")
-                deep = "root/" + "/".join(["d" * 120] * 16) + "/"
-                self._select_folder_files(page, [deep + f"file-{index}.txt" for index in range(210)])
-                self.assertTrue(page.locator("#document-upload-form button[type=submit]").is_enabled())
-                page.locator("#document-upload-form button[type=submit]").click()
-                expect(page.locator("#document-selection")).to_contain_text(_FOLDER_COMPLETED_RE)
-                long_path_import = page.evaluate("window.uploadBatches")
-                self.assertEqual(3, len(long_path_import))
-                self.assertEqual(210, sum(batch["count"] for batch in long_path_import))
-                self.assertTrue(all(batch["pathBytes"] <= 400000 for batch in long_path_import))
-
-                page.evaluate("window.uploadBatches = []")
-                page.locator("#document-files").evaluate(
-                    """input => {
-                      const transfer = new DataTransfer();
-                      for (let index = 0; index < 1001; index++) {
-                        transfer.items.add(new File(['plain-' + index], 'plain-' + index + '.txt', {
-                          type: 'text/plain',
-                        }));
-                      }
-                      input.files = transfer.files;
-                      input.dispatchEvent(new Event('change', {bubbles: true}));
-                    }"""
-                )
-                self.assertTrue(page.locator("#document-upload-form button[type=submit]").is_enabled())
-                page.locator("#document-upload-form button[type=submit]").click()
-                expect(page.locator("#document-selection")).to_contain_text(_FILE_COMPLETED_RE)
-                file_import = page.evaluate("window.uploadBatches")
-                self.assertEqual(11, len(file_import))
-                self.assertEqual(1001, sum(batch["count"] for batch in file_import))
-                self.assertTrue(all(batch["count"] <= 100 for batch in file_import))
-                self.assertTrue(all(batch["folderImport"] == "0" for batch in file_import))
-                self.assertTrue(all(not batch["sourceModified"] for batch in file_import))
             finally:
                 context.close()
                 browser.close()

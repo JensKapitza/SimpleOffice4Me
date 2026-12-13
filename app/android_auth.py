@@ -246,6 +246,35 @@ def audio_owner():
     return response
 
 
+@bp.post("/folder-import-owner")
+@login_required
+def folder_import_owner():
+    """Confirm ownership of a pending folder grant after native reauthentication."""
+    _require_native_request()
+    if not direct_loopback_request():
+        abort(403)
+    if request.content_length not in (0, None) or request.headers.get("Transfer-Encoding"):
+        abort(400)
+    account = _account_for_user(g.user["id"])
+    identity, _ = _identity_key()
+    version = g.user["auth_version"]
+    page_csrf = session.get("_csrf_token")
+    supplied_csrf = request.headers.get("X-CSRF-Token", "")
+    if (account is None or account["identity"] != identity or type(version) is not int
+            or session.get("auth_version") != version or current_app.secret_key is None
+            or not isinstance(page_csrf, str) or len(page_csrf) < 32 or not supplied_csrf.isascii()
+            or not secrets.compare_digest(page_csrf, supplied_csrf)):
+        abort(403)
+    key = current_app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    owner = hmac.new(key, f"android-folder-import-owner:v1:{g.user['id']}:{version}".encode(),
+                     "sha256").hexdigest()
+    response = jsonify(owner=owner)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @bp.post("/password")
 @login_required
 def password():

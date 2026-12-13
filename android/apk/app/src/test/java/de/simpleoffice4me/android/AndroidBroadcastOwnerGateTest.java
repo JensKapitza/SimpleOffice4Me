@@ -63,4 +63,21 @@ public class AndroidBroadcastOwnerGateTest {
             return OWNER;
         }));
     }
+
+    @Test public void folderOwnerRequiresLiveBootstrapAndRejectsLatePageReuse() throws Exception {
+        var gate = new AndroidBroadcastOwnerGate();
+        assertTrue(gate.activate(gate.begin(), secret()));
+        var page = new AtomicBoolean(true);
+        var owner = new AndroidBroadcastOwnerClient.FolderImportOwner("c".repeat(64));
+        var verified = gate.confirm(page::get, () -> "cookie", "csrf", (a, b, d) -> owner);
+        assertSame(owner, verified);
+        assertTrue(verified.matches("c".repeat(64)));
+        assertFalse(verified.matches("d".repeat(64)));
+        assertFalse(verified.matches(""));
+        assertThrows(IOException.class, () -> gate.confirm(page::get, () -> "cookie", "csrf", (a, b, d) -> {
+            page.set(false);
+            return owner;
+        }));
+    }
+
 }

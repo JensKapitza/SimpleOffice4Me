@@ -340,6 +340,8 @@
     {% set data_class_policy = peer_policy.get('data_classes', {}) if peer_policy else {} %}
     {% set mail_case_policy = data_class_policy.get('mail_cases', {}) if data_class_policy else {} %}
     {% set rendezvous_relay_policy = peer_policy.get('rendezvous_relay', {}) if peer_policy else {} %}
+    {% set clock_value = peer_policy.get('remote_clock') if peer_policy is mapping else none %}
+    {% set clock_policy = clock_value if clock_value is mapping else {} %}
     {% set network_diagnostics_policy = peer_policy.get('network_diagnostics', {}) if peer_policy else {} %}
     <div class="row g-4">
       <section class="col-xl-5" id="peer-form">
@@ -368,6 +370,7 @@
               <input type="hidden" name="_rendezvous_relay_policy_form" value="1">
               <input type="hidden" name="_network_diagnostics_policy_form" value="1">
               <input type="hidden" name="_inventory_policy_form" value="1">
+              <input type="hidden" name="_remote_clock_policy_form" value="1">
               <div class="col-md-6">
                 <label class="form-label" for="peer-id">Peer-ID</label>
                 <input class="form-control" id="peer-id" name="peer_id" value="{{ edit_peer.peer_id if edit_peer else '' }}" {% if edit_peer %}readonly{% endif %} required>
@@ -472,6 +475,17 @@
                 <input class="form-check-input" type="checkbox" name="network_diagnostics_share_status" value="1" id="fed-diagnostic-share" {% if network_diagnostics_policy.get('share_status_with_users', false) is sameas true %}checked{% endif %}>
                 <label class="form-check-label" for="fed-diagnostic-share">{{ 'Share aggregated diagnostic status with signed-in users' if g.language == 'en' else 'Aggregierten Diagnosestatus für angemeldete Nutzer freigeben' }}</label>
                 <div class="form-text">{{ 'Shares only peer name, direction and reachability status; no address, error details, latency or network route. Visible to administrators only by default.' if g.language == 'en' else 'Teilt nur Peer-Name, Richtung und Erreichbarkeitsstatus; keine Adresse, Fehlerdetails, Latenz oder Netzwerkroute. Standardmäßig nur für Administratoren sichtbar.' }}</div>
+              </div>
+
+              <div class="col-12 form-check ms-2">
+                <input class="form-check-input" type="checkbox" name="remote_clock_send" value="1" id="fed-remote-clock-share" {% if clock_policy.get('send') is sameas true %}checked{% endif %}>
+                <label class="form-check-label" for="fed-remote-clock-share">{{ 'Share the local clock with this peer' if g.language == 'en' else 'Lokale Uhrzeit für diesen Peer freigeben' }}</label>
+                <div class="form-text">{{ 'Off by default. Shares only the current time and time zone with the authenticated peer. Does not allow starting applications.' if g.language == 'en' else 'Standardmäßig aus. Teilt nur aktuelle Uhrzeit und Zeitzone mit dem authentifizierten Peer. Erlaubt keinen Anwendungsstart.' }}</div>
+              </div>
+
+              <div class="col-12 form-check ms-2">
+                <input class="form-check-input" type="checkbox" name="remote_clock_receive" value="1" id="fed-remote-clock-receive" {% if clock_policy.get('receive') is sameas true %}checked{% endif %}>
+                <label class="form-check-label" for="fed-remote-clock-receive">{{ 'Allow requesting the clock from this peer' if g.language == 'en' else 'Uhrzeit von diesem Peer abrufen erlauben' }}</label>
               </div>
 
               <div class="col-12">

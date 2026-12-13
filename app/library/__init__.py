@@ -16,6 +16,7 @@ from . import inventory_routes as _inventory_routes  # noqa: F401  # register in
 from . import sheet_routes as _sheet_routes  # noqa: F401  # register label-sheet routes
 from . import migration_routes as _migration_routes  # noqa: F401  # register mapped CSV import
 from . import catalog_export_routes as _catalog_export_routes  # noqa: F401  # register own catalog download
+from . import catalog_json_preview_routes as _catalog_json_preview_routes  # noqa: F401
 from . import move_routes as _move_routes  # noqa: F401  # register location-move routes
 from . import copy_routes as _copy_routes  # noqa: F401  # register generic copy routes
 from . import template_routes as _template_routes  # noqa: F401  # register location-template routes

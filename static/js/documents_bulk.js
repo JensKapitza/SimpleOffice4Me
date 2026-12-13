@@ -15,6 +15,23 @@
   const folder = find('folder');
   const tagApply = find('tags-apply');
   const moveApply = find('move-apply');
+  const phasegrid = find('phasegrid');
+  const english = bar.dataset.bulkLanguage === 'en';
+  const phasegridText = english ? {
+    range: 'Select 2–8 documents, up to 4 MiB total.',
+    running: 'Packing selected documents…', done: 'PhaseGrid archive downloaded.',
+    tooLarge: 'The selected files exceed 4 MiB in total.',
+    names: 'Archive names must be distinct and safe. Change the selection.',
+    unavailable: 'A selected document is no longer available.',
+    busy: 'PhaseGrid is busy. Please try again later.', failed: 'The archive could not be downloaded.',
+  } : {
+    range: '2–8 Dokumente mit insgesamt bis zu 4 MiB auswählen.',
+    running: 'Ausgewählte Dokumente werden gepackt…', done: 'PhaseGrid-Archiv heruntergeladen.',
+    tooLarge: 'Die ausgewählten Dateien sind zusammen größer als 4 MiB.',
+    names: 'Die Dateinamen müssen gültig und eindeutig sein. Ändere die Auswahl.',
+    unavailable: 'Ein ausgewähltes Dokument ist nicht mehr verfügbar.',
+    busy: 'PhaseGrid ist ausgelastet. Bitte später erneut versuchen.', failed: 'Das Archiv konnte nicht heruntergeladen werden.',
+  };
   const words = bar.dataset.bulkLanguage === 'en'
     ? {running: 'Processing…', updated: 'updated', failed: 'failed', unknown: 'unconfirmed',
       unsent: 'not sent', tagsRequired: 'Enter at least one tag.', folderRequired: 'Enter a target folder.',
@@ -23,6 +40,7 @@
       unsent: 'nicht gesendet', tagsRequired: 'Gib mindestens ein Tag ein.', folderRequired: 'Gib einen Zielordner ein.',
       review: 'Lade die Liste neu und prüfe das Ergebnis, bevor du es erneut versuchst.'};
   let locked = false;
+  let activeArchive = null;
 
   function selected() {
     return [...new Set(boxes().filter(box => box.checked).map(box => box.value))];
@@ -31,6 +49,10 @@
     const total = selected().length;
     bar.hidden = total === 0 && !locked;
     if (count) count.textContent = String(total);
+    if (phasegrid) {
+      phasegrid.disabled = locked || total < 2 || total > 8;
+      phasegrid.title = phasegridText.range;
+    }
   }
   boxes().forEach(box => {
     box.addEventListener('click', event => event.stopPropagation());
@@ -65,6 +87,7 @@
     if (!ids.length) return;
     // All buttons share this guard; even a second queued event cannot start another batch.
     locked = true;
+    if (phasegrid) phasegrid.disabled = true;
     [...boxes(), tags, folder, tagApply, moveApply].forEach(control => { control.disabled = true; });
     if (status) status.textContent = words.running;
     let sent = 0, updated = 0, failed = 0, unknown = 0;
@@ -104,6 +127,70 @@
       window.setTimeout(() => window.location.reload(), 800);
     }
   }
+
+  phasegrid?.addEventListener('click', async () => {
+    const ids = selected();
+    if (locked || ids.length < 2 || ids.length > 8) return;
+    locked = true;
+    const controls = [...boxes(), tags, folder, tagApply, moveApply].filter(Boolean);
+    const original = controls.map(control => control.disabled);
+    controls.forEach(control => { control.disabled = true; });
+    refresh();
+    status.textContent = phasegridText.running;
+    const controller = new AbortController();
+    const operation = {controller, restore() {
+      controls.forEach((control, index) => { control.disabled = original[index]; });
+      locked = false;
+      refresh();
+    }};
+    activeArchive = operation;
+    try {
+      const response = await fetch(bar.dataset.bulkPhasegridUrl, {
+        method: 'POST', redirect: 'error', signal: controller.signal,
+        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': bar.dataset.bulkPhasegridCsrf},
+        body: JSON.stringify({ids}),
+      });
+      if (activeArchive !== operation) return;
+      if (!response.ok) {
+        const message = {404:'unavailable', 409:'names', 413:'tooLarge', 503:'busy'}[response.status] || 'failed';
+        status.textContent = phasegridText[message];
+        return;
+      }
+      if (!response.headers.get('Content-Type')?.startsWith('application/vnd.simpleoffice.phasegrid-bundle')) {
+        throw new Error('Unexpected archive response');
+      }
+      const blob = await response.blob();
+      if (activeArchive !== operation) return;
+      const url = URL.createObjectURL(blob);
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = 'simpleoffice.phasegrid-bundle';
+      document.body.append(download);
+      try { download.click(); }
+      finally {
+        download.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      status.textContent = phasegridText.done;
+    } catch (error) {
+      if (activeArchive === operation) status.textContent = phasegridText.failed;
+    } finally {
+      if (activeArchive === operation) {
+        activeArchive = null;
+        operation.restore();
+      }
+    }
+  });
+
+  window.addEventListener('pagehide', () => {
+    const operation = activeArchive;
+    if (!operation) return;
+    // A cached page must not start a download or unlock a newer bulk action.
+    activeArchive = null;
+    operation.controller.abort();
+    operation.restore();
+    status.textContent = '';
+  });
 
   reload?.addEventListener('click', () => window.location.reload());
   function apply(url, field, key, isValid, message) {

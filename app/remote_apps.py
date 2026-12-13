@@ -1,10 +1,14 @@
-"""Read-only view of a signed-in user's RemoteApp grants."""
+"""Read-only local capabilities and a signed-in user's RemoteApp grants."""
 from __future__ import annotations
 
-from flask import Blueprint, current_app, g, render_template
+from flask import Blueprint, abort, current_app, g, jsonify, render_template, request, url_for
 
+from .access_control import has_feature, is_admin
 from .auth import login_required
+from .local_system_status import is_local_agent_selection, local_capability_catalog
 from .companion_agent import status
+from .federation_remote_clock_client import authorized_clock_peer, fetch_peer_clock
+from .federation_store import FederationStore, sanitize_peer_id
 from .remote_app_catalog import RemoteAppCatalog
 
 bp = Blueprint("remote_apps", __name__, url_prefix="/remote/apps")
@@ -35,10 +39,31 @@ def _private_catalog(response):
     return response
 
 
-@bp.get("")
+def _local_catalog(root: str) -> dict:
+    return local_capability_catalog(
+        root, documents_allowed=has_feature(g.user, "documents"),
+        document_browser_url=url_for("documents.index"),
+    )
+
+
+@bp.get("/capabilities")
 @login_required
-def index():
-    root = current_app.config["DOCUMENT_ROOT"]
+def capabilities():
+    # Never silently substitute the local instance for an explicitly requested peer.
+    if not is_local_agent_selection(request.args.getlist("agent")):
+        abort(404)
+    return jsonify(source="local", version=1, capabilities=_local_catalog(current_app.config["DOCUMENT_ROOT"]))
+
+
+def _render_catalog(root: str, *, peer_clock=None, peer_error=None, peer_selected=""):
+    peer_clocks = []
+    if is_admin():
+        for listed in FederationStore(root).list_peers():
+            try:
+                peer = authorized_clock_peer(root, listed["peer_id"])
+            except (PermissionError, ValueError):
+                continue
+            peer_clocks.append({"id": peer["peer_id"], "label": peer["label"]})
     grants = RemoteAppCatalog(root).visible_for(g.user["id"])
     apps = []
     for row in grants:
@@ -51,4 +76,41 @@ def index():
             "description": description if isinstance(description, str) else "",
             "favorite": row.get("favorite") is True,
         })
-    return render_template("remote/apps.html", apps=apps, availability=_availability(root))
+    local = _local_catalog(root)
+    return render_template(
+        "remote/apps.html", apps=apps, availability=_availability(root), local=local,
+        peer_clocks=peer_clocks, peer_clock=peer_clock, peer_error=peer_error, peer_selected=peer_selected,
+    )
+
+
+@bp.get("")
+@login_required
+def index():
+    return _render_catalog(current_app.config["DOCUMENT_ROOT"])
+
+
+@bp.post("/peer-clock")
+@login_required
+def peer_clock():
+    if not is_admin():
+        abort(403)
+    peer_ids = request.form.getlist("peer")
+    if set(request.form) != {"peer", "_csrf_token"} or len(request.form.getlist("_csrf_token")) != 1:
+        abort(400)
+    if len(peer_ids) != 1 or not peer_ids[0] or len(peer_ids[0]) > 120:
+        abort(400)
+    root = current_app.config["DOCUMENT_ROOT"]
+    selected = peer_ids[0]
+    try:
+        canonical = sanitize_peer_id(selected)
+    except ValueError:
+        abort(400)
+    if canonical != selected:
+        abort(400)
+    try:
+        value = fetch_peer_clock(root, selected)
+    except PermissionError:
+        return _render_catalog(root, peer_error="denied", peer_selected=selected), 403
+    except (ConnectionError, ValueError, TimeoutError):
+        return _render_catalog(root, peer_error="unavailable", peer_selected=selected), 502
+    return _render_catalog(root, peer_clock=value, peer_selected=selected)

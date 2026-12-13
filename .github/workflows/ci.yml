@@ -54,6 +54,8 @@ jobs:
         run: python -m unittest -v tests.test_ci_pr_runtime_matrix
       - name: Verify reviewed invoice draft exchange and embedded invoice XML
         run: python -m unittest -v tests.test_invoice_draft_exchange
+      - name: Verify native Android owner auth and folder reauthentication
+        run: python -m unittest -v tests.test_android_broadcast_owner
       - name: Run data logger regressions
         run: python -m unittest -v tests.test_datalogger tests.test_android_motion_fixture_http tests.test_android_sensor_contract
       - name: Verify Pico gateway startup and the two-node sensor flow
@@ -70,11 +72,61 @@ jobs:
           tests.test_osm_redirect_vendor
           tests.test_osm_resume_range
           tests.test_osm_resume_identity
+      - name: Verify library catalog import identity and confirmation
+        run: >-
+          python -m unittest -v
+          tests.test_library_catalog_json_preview
+          tests.test_library_catalog_json_preview_http
+          tests.test_library_catalog_json_preview_page
+          tests.test_library_catalog_json_confirm_service
+          tests.test_library_catalog_json_confirm_http
+          tests.test_library_import_identity_domains
+          tests.test_library_migration_csv
+      - name: Verify PhasePack, archive benchmarks and exact 7-Zip extraction
+        env:
+          SIMPLEOFFICE_REQUIRE_7Z: '1'
+        run: |
+          set -euo pipefail
+          if ! command -v 7zz >/dev/null && ! command -v 7z >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends 7zip
+          fi
+          seven_zip="$(command -v 7zz || command -v 7z)"
+          "$seven_zip" i
+          node --version
+          python -m unittest -v tests.test_simpleoffice_file_npy
+          python -m unittest -v tests.test_simpleoffice_file tests.test_simpleoffice_file_pdf \
+            tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv tests.test_simpleoffice_file_pcm \
+            tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff tests.test_simpleoffice_file_perf \
+            tests.test_simpleoffice_file_stl tests.test_simpleoffice_file_ply tests.test_simpleoffice_file_hybrid
+          python -m unittest -v tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger tests.test_phasegrid_canvas tests.test_phasegrid_canvas_offline
+          node --test tests/test_phasegrid_canvas_offline_lifecycle.cjs
+          node --test tests/documents_bulk_frontend.test.cjs
+          python -m unittest -v tests.test_simpleoffice_file_quantized
+          if ! command -v zstd >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
+          SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD=1 python -m unittest -v tests.test_simpleoffice_file_passes tests.test_simpleoffice_file_zstd
+          python -m tools.benchmark_simpleoffice_datalogger_archives
+          python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
+          python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
+          python -m tools.benchmark_simpleoffice_stl --require-7z
+          python -m tools.benchmark_simpleoffice_file_structures \
+            static/fontawesome-free-5.15.3-web/metadata/icons.json
+          python -m tools.benchmark_simpleoffice_file \
+            libs/jbig2enc/fcd14492.pdf \
+            static/fontawesome-free-5.15.3-web/metadata/icons.json
       - name: Test receipt matching, original export and real PDF printing
         run: |
           if ! command -v pdftoppm >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends poppler-utils
+            # This job is pinned to Ubuntu 24.04; Poppler comes from Ubuntu.
+            # Do not let an unused third-party runner repository block the test.
+            ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+            test -r "$ubuntu_sources"
+            apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_sources[@]}" -o APT::Get::List-Cleanup=0 update -qq
+            sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
           fi
           pdftoppm -v
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
@@ -207,6 +259,54 @@ jobs:
           tests.test_pwa_navigation_browser
           tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
+      - name: Verify browser folder conflicts before HTTP batching
+        run: |
+          python - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.loadTestsFromName(
+              "tests.test_folder_import_browser_conflicts"
+          )
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or not result.testsRun or result.skipped:
+              raise SystemExit("Required folder conflict browser acceptance did not pass")
+          PY
+      - name: Verify the downloaded PhasePack decoder in offline Chromium
+        env:
+          SIMPLEOFFICE_PHASEPACK_BROWSER: '1'
+          SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD: '1'
+        run: |
+          if ! command -v zstd >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
+          python -m unittest -v tests.test_simpleoffice_file.SimpleOfficeFileRouteTests.test_downloaded_tool_reconstructs_original_offline
+      - name: Verify PhaseGrid archives in offline Chromium
+        env:
+          SIMPLEOFFICE_PHASEGRID_BROWSER: '1'
+        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline
+      - name: Verify Quick Search desktop reveal and ordinary web fallback
+        env:
+          SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'
+        run: >-
+          python -m unittest -v
+          tests.test_quick_search_browser.QuickSearchBrowserTests.test_saved_quick_search_document_reveals_id_only_in_desktop
+      - name: Verify acoustic media protocol and mobile PNG round trip without uploads
+        run: >-
+          python -m unittest -v
+          tests.test_acoustic_protocol
+          tests.test_acoustic_share_browser.AcousticShareBrowserTests.test_mobile_media_receives_and_downloads_a_real_png_without_upload
+      - name: Install Firefox for document-import acceptance
+        timeout-minutes: 8
+        run: python -m playwright install --with-deps firefox
+      - name: Verify import progress and recovery in headless Firefox
+        env:
+          SIMPLEOFFICE_IMPORT_PROGRESS_BROWSER: firefox
+        run: >-
+          python -m unittest -v
+          tests.test_folder_import_browser.FolderImportBrowserTests.test_import_progress_distinguishes_transfer_from_confirmed_storage
+          tests.test_folder_import_browser.FolderImportBrowserTests.test_mixed_empty_file_progress_waits_for_last_batch
+          tests.test_folder_import_browser.FolderImportBrowserTests.test_reloaded_folder_reuses_metadata_from_the_first_server_batch
       - name: Verify the mobile Reader ISBN flow
         env:
           SIMPLEOFFICE_READER_ISBN_BROWSER: '1'
@@ -223,6 +323,10 @@ jobs:
         env:
           SIMPLEOFFICE_LIBRARY_CATALOG_BROWSER: '1'
         run: python -m unittest -v tests.test_library_catalog_export_browser
+      - name: Verify the mobile JSON book import and confirmation
+        env:
+          SIMPLEOFFICE_LIBRARY_CATALOG_BROWSER: '1'
+        run: python -m unittest -v tests.test_library_catalog_json_import_browser
       - name: Run Android contact acceptance harness regression tests
         run: |
           python -c "import playwright"

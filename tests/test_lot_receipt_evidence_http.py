@@ -206,7 +206,14 @@ class ReceiptEvidenceBrowserTests(movements.PublicHttpTestCase):
                 page.locator('[data-invoice-lot-position="1"]').press("Enter")
                 expect(page).to_have_url(origin + timeline + "#lot-chain-timeline")
                 try:
-                    page.locator("#open-receipt-financial-evidence").press("Enter")
+                    # Fragment navigation can still clear an early focus while
+                    # the new document finishes loading. Press the real key
+                    # only after the link has focus in the loaded document.
+                    page.wait_for_load_state("load")
+                    receipt_link = page.locator("#open-receipt-financial-evidence")
+                    receipt_link.focus()
+                    expect(receipt_link).to_be_focused()
+                    page.keyboard.press("Enter")
                     expect(page).to_have_url(origin + report)
                 except AssertionError as error:
                     trace = page.evaluate("window.__receiptKeyboardTrace?.() || null")

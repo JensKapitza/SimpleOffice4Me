@@ -127,7 +127,7 @@
       const details = row.values;
       const place = [details.location, details.shelf_code].filter(Boolean).join(' / ');
       const problem = problems[row.problem] || (english ? 'row error' : 'Zeilenfehler');
-      const values = [row.line, details.title, details.handwritten_title, details.isbn, place,
+      const values = [row.line, details.title, details.handwritten_title, details.isbn, details.page_count, place,
         states[row.state] + (row.problem ? `: ${problem}` : '')];
       for (const value of values) {
         const td = document.createElement('td');
