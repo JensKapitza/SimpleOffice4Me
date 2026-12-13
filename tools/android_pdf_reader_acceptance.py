@@ -146,6 +146,22 @@ def verify(page, device, origin):
     expect(image).to_be_visible()
     assert frame.get_attribute("src") is None
     assert_no_picker()
+
+    # Real WebView number input: a decimal must not replace the rendered page
+    # or start a second native request. Integer navigation above still works.
+    second = image.get_attribute("src")
+    position = page.locator("[data-reader-position]")
+    position.fill("1.5")
+    expect(position).to_have_value("1.5")
+    position.dispatch_event("change")
+    expect(position).to_have_value("2")
+    expect(image).to_be_visible()
+    assert image.get_attribute("src") == second
+    expect(note).to_be_enabled()
+    assert frame.get_attribute("src") is None
+    assert_no_picker()
+    print("simpleoffice_android_pdf_reader_integer_page_input=pass", flush=True)
+
     page.goto(detail, wait_until="domcontentloaded")
     expect(page.get_by_role("link", name=DOWNLOAD)).to_be_visible()
     page.get_by_role("link", name=DOWNLOAD).click()
