@@ -86,3 +86,17 @@ class PeerClockCatalogTests(FederationAdminUiFixture, unittest.TestCase):
         self.assertNotIn(b"data-peer-clock", response.data)
         self.assertNotIn(b"2026-12-13T04:30:01+05:30", response.data)
         read.assert_called_once()
+
+    def test_transport_setup_failure_renders_private_unavailable_response(self):
+        self.configure(True, token="fixture-clock-key")
+        for failure in (OSError("resolver failed"), PermissionError("resolver denied")):
+            with self.subTest(failure=failure), patch(
+                "app.federation_remote_clock_client.resolve_pinned_endpoint", side_effect=failure,
+            ) as resolve, patch("app.federation_remote_clock_client._connection_for") as factory:
+                response = self.client.post(self.path + "/peer-clock", data={"peer": self.peer, "_csrf_token": "fixture"})
+                self.assertEqual(502, response.status_code)
+                self.assertTrue(response.cache_control.no_store)
+                self.assertNotIn(b"data-peer-clock", response.data)
+                self.assertNotIn(str(failure).encode(), response.data)
+                resolve.assert_called_once()
+                factory.assert_not_called()

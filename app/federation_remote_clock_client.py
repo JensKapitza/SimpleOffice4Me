@@ -102,12 +102,17 @@ def _interrupt_io(sock):
         pass
 
 
+class _ClockNotShared(PermissionError):
+    """The peer explicitly denied or does not expose the requested service."""
+
+
 def _read_clock(origin: str, auth_headers: dict) -> bytes:
     deadline = time.monotonic() + _TIMEOUT_SECONDS
-    _, parsed, port, addresses = resolve_pinned_endpoint(origin, timeout=_remaining(deadline))
-    connection = _connection_for("https", addresses[0].compressed, port, parsed.hostname, _remaining(deadline))
+    connection = None
     timer = None
     try:
+        _, parsed, port, addresses = resolve_pinned_endpoint(origin, timeout=_remaining(deadline))
+        connection = _connection_for("https", addresses[0].compressed, port, parsed.hostname, _remaining(deadline))
         connection.connect()
         remaining = _remaining(deadline)
         # HTTPResponse may detach the socket from the connection on Connection: close.
@@ -125,20 +130,21 @@ def _read_clock(origin: str, auth_headers: dict) -> bytes:
         with connection.getresponse() as reply:
             _remaining(deadline)
             if reply.status in {401, 403, 404}:
-                raise PermissionError("clock not shared or unsupported")
+                raise _ClockNotShared("clock not shared or unsupported")
             if reply.status != 200 or reply.headers.get_content_type() != "application/json":
                 raise ValueError("invalid clock response")
             raw = reply.read(_MAX_RESPONSE + 1)
             _remaining(deadline)
             return raw
-    except PermissionError:
+    except _ClockNotShared:
         raise
     except (OSError, http.client.HTTPException) as exc:
         raise ConnectionError("clock peer unavailable") from exc
     finally:
         if timer is not None:
             timer.cancel()
-        connection.close()
+        if connection is not None:
+            connection.close()
 
 
 def _authorized_clock_target(root, selected_peer_id: str) -> tuple[str, str]:
