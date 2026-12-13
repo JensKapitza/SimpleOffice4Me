@@ -7,6 +7,7 @@ from werkzeug.datastructures import MultiDict
 
 from app import app
 from app.federation_trust_store import FederationTrustStore
+from app.v2.federation_policy import FederationPolicyStore
 from tests.federation_admin_ui_fixture import FederationAdminUiFixture
 
 
@@ -14,13 +15,15 @@ class PeerClockCatalogTests(FederationAdminUiFixture, unittest.TestCase):
     path = "/remote/apps"
     peer = "clock-reader-fixture"
 
-    def configure(self, receive):
+    def configure(self, receive, *, token=None):
         data = {
             "peer_id": self.peer, "label": "Fixture", "enabled": "1",
             "base_url": "https://clock-reader.example.test", "_remote_clock_policy_form": "1",
         }
         if receive:
             data["remote_clock_receive"] = "1"
+        if token is not None:
+            data["token"] = token
         self.assertEqual(self.client.post("/admin/federation/peers", data=data).status_code, 302)
         FederationTrustStore(self.root).set_trust(
             self.peer, trust_level="NORMAL", verification="VERIFIED_ADMIN",
@@ -68,3 +71,18 @@ class PeerClockCatalogTests(FederationAdminUiFixture, unittest.TestCase):
         }).status_code, 400)
         with patch("app.remote_apps.fetch_peer_clock", side_effect=AssertionError("non-admin")):
             self.assertEqual(user.post(self.path + "/peer-clock", data={"peer": self.peer, "_csrf_token": "fixture"}).status_code, 403)
+
+    def test_revocation_during_fetch_discards_reply_from_catalog(self):
+        self.configure(True, token="fixture-clock-key")
+
+        def revoke_during_read(_origin, _headers):
+            FederationPolicyStore(self.root).block(self.peer, scope="metadata")
+            return b'{"version":1,"kind":"clock","time":"2026-12-13T04:30:01+05:30","timezone":"IST"}'
+
+        with patch("app.federation_remote_clock_client._read_clock", side_effect=revoke_during_read) as read:
+            response = self.client.post(self.path + "/peer-clock", data={"peer": self.peer, "_csrf_token": "fixture"})
+        self.assertEqual(403, response.status_code)
+        self.assertTrue(response.cache_control.no_store)
+        self.assertNotIn(b"data-peer-clock", response.data)
+        self.assertNotIn(b"2026-12-13T04:30:01+05:30", response.data)
+        read.assert_called_once()
