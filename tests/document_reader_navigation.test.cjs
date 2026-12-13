@@ -33,6 +33,7 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false, andro
   const names = ['status', 'position', 'error', 'epub-body', 'pdf-frame', 'native-pdf', 'pdf-image', 'prev', 'next', 'note', 'add-note'];
   if (stale) names.push('stale-progress', 'save-new-progress', 'save-new-status');
   const elements = Object.fromEntries(names.map(name => [name, new Element()]));
+  elements['pdf-image'].decode = arguments[1]?.decode || (async () => {});
   if (stale) elements['save-new-progress'].disabled = true;
   const search = {};
   const findRequests = [];
@@ -375,11 +376,16 @@ test('Android missing bridge reports a bounded wait without opening the raw PDF'
   assert.deepEqual(r.writes, []);
 });
 
-test('PDF reader template never starts an iframe request before script initialization', () => {
+test('PDF reader template defers requests but starts decoding the hidden native page eagerly', () => {
   const markup = fs.readFileSync(path.join(__dirname, '../templates/reader/book.html'), 'utf8');
-  const tag = markup.match(/<iframe data-reader-pdf-frame[^>]*>/);
-  assert.ok(tag);
-  assert.doesNotMatch(tag[0], /\bsrc\s*=/);
+  const iframe = markup.match(/<iframe data-reader-pdf-frame[^>]*>/);
+  const image = markup.match(/<img data-reader-pdf-image[^>]*>/);
+  assert.ok(iframe);
+  assert.ok(image);
+  assert.doesNotMatch(iframe[0], /\bsrc\s*=/);
+  assert.doesNotMatch(image[0], /\bsrc(?:set)?\s*=/);
+  assert.match(image[0], /\bloading="eager"/);
+  assert.match(image[0], /\bfetchpriority="high"/);
 });
 
 test('native PDF save acknowledgement cannot save an unrendered next page', async () => {
@@ -435,4 +441,57 @@ test('native PDF notes require a successfully rendered current page', async () =
   assert.equal(r.elements['add-note'].disabled, false);
   await r.elements['add-note'].fire();
   assert.deepEqual(r.writes.map(x => [x.url, x.data.locator.page]), [['/notes', 3]]);
+});
+
+test('native PDF writes and display wait for image decoding, including failure and retry', async () => {
+  const decodes = [];
+  const r = reader({}, {format: 'pdf', android: true, bridge: {
+    render: async () => ({dataUrl: 'data:image/jpeg;base64,AAAA'}),
+  }, decode: () => new Promise((resolve, reject) => decodes.push({resolve, reject}))});
+  await r.tick();
+  assert.equal(r.elements['native-pdf'].classes.has('d-none'), true);
+  assert.equal(r.elements['add-note'].disabled, true);
+  await r.runTimers(350);
+  assert.deepEqual(r.writes, []);
+  decodes[0].reject(new Error('decode failed'));
+  await r.tick();
+  assert.equal(r.elements.error.classes.has('d-none'), false);
+  assert.equal(r.elements['native-pdf'].classes.has('d-none'), true);
+  assert.equal(r.elements['pdf-frame'].src, undefined);
+  assert.equal(r.elements['add-note'].disabled, true);
+  await r.runTimers(350);
+  assert.deepEqual(r.writes, []);
+  r.elements.next.fire();
+  await r.tick();
+  decodes[1].resolve();
+  await r.tick();
+  await r.runTimers(350);
+  assert.equal(r.elements['native-pdf'].classes.has('d-none'), false);
+  assert.equal(r.elements['add-note'].disabled, false);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [2]);
+});
+
+test('obsolete native image decode completions cannot expose or save the newer pending page', async () => {
+  const decodes = [];
+  const r = reader({}, {format: 'pdf', android: true, bridge: {
+    render: async () => ({dataUrl: 'data:image/jpeg;base64,AAAA'}),
+  }, decode: () => new Promise((resolve, reject) => decodes.push({resolve, reject}))});
+  await r.tick();
+  r.elements.next.fire();
+  await r.tick();
+  r.elements.next.fire();
+  await r.tick();
+  decodes[0].resolve();
+  decodes[1].reject(new Error('obsolete failure'));
+  await r.tick();
+  await r.runTimers(350);
+  assert.equal(r.elements['native-pdf'].classes.has('d-none'), true);
+  assert.equal(r.elements.error.classes.has('d-none'), true);
+  assert.equal(r.elements['add-note'].disabled, true);
+  assert.deepEqual(r.writes, []);
+  decodes[2].resolve();
+  await r.tick();
+  await r.runTimers(350);
+  assert.equal(r.elements['native-pdf'].classes.has('d-none'), false);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [3]);
 });

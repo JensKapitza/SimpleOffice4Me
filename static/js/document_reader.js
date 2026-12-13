@@ -211,6 +211,8 @@
           throw new Error('Invalid PDF render result');
         }
         nativeImage.src = rendered.dataUrl;
+        await nativeImage.decode();
+        if (requestId !== pdfRequest) return;
         nativeBox.classList.remove('d-none');
         if (addNote) addNote.disabled = false;
       } catch (_) {
