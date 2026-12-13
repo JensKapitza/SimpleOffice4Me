@@ -19,8 +19,35 @@ async function waitFor(probe, timeout, label) {
   throw new Error(`Timed out: ${label}`);
 }
 
+async function evaluateForStage(inspector, stage, expression) {
+  try {
+    return await inspector.evaluate(expression);
+  } catch (error) {
+    throw new Error(`${stage}: ${error.message}`, {cause: error});
+  }
+}
+
+async function withSmokeCleanup(run, cleanup, reportCleanupFailure) {
+  let failed = false;
+  try {
+    return await run();
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    try {
+      await cleanup();
+    } catch (error) {
+      if (!failed) throw error;
+      try { await reportCleanupFailure(); } catch {
+        // A secondary reporting failure must not replace the original smoke failure.
+      }
+    }
+  }
+}
+
 async function quitPackagedApp(inspector, getExit, isClosed, backendUrl, wait, probe) {
-  await inspector.evaluate('setTimeout(() => __miniSmokeElectron.app.quit(), 100); true');
+  await evaluateForStage(inspector, 'normal quit evaluation', 'setTimeout(() => __miniSmokeElectron.app.quit(), 100); true');
   inspector.close();
   const exit = await wait(getExit, 20000, 'normal Electron exit');
   await wait(isClosed, 5000, 'Electron stdout/stderr drained');
@@ -51,7 +78,7 @@ async function main() {
   for (const stream of [child.stdout, child.stderr]) {
     stream.on('data', chunk => { output = (output + chunk.toString()).slice(-65536); });
   }
-  try {
+  await withSmokeCleanup(async () => {
     const endpoint = await waitFor(() => {
       if (launchError) throw launchError;
       assert.ok(!exit, 'Packaged Electron quit before its inspector was ready');
@@ -88,7 +115,7 @@ async function main() {
     await socket.send('Debugger.resume');
     await waitFor(async () => {
       assert.ok(!exit, 'Packaged Electron quit during startup');
-      const info = await socket.evaluate(`(() => {
+      const info = await evaluateForStage(socket, 'window readiness evaluation', `(() => {
         const {app, BrowserWindow} = __miniSmokeElectron;
         return {executable: process.execPath, windows: app.isReady()
           ? BrowserWindow.getAllWindows().map(w => ({url: w.webContents.getURL(), loading: w.webContents.isLoading()}))
@@ -107,7 +134,7 @@ async function main() {
     await quitPackagedApp(socket, () => exit, () => closed, backendUrl, waitFor, listenerClosed);
     socket = null;
     console.log('Intel macOS DMG smoke: packaged window and bundled backend served the application over loopback and shut down normally');
-  } finally {
+  }, async () => {
     socket?.close();
     // Forced cleanup is only a fallback after a failed smoke test, never the success path.
     if (child.pid && !exit) {
@@ -119,8 +146,8 @@ async function main() {
     }
     if (child.pid && !closed) await waitFor(() => closed, 5000, 'cleanup stdout/stderr drained');
     fs.rmSync(root, {recursive: true, force: true});
-  }
+  }, () => console.error('Intel macOS DMG smoke: cleanup also failed'));
 }
 
-module.exports = {quitPackagedApp};
+module.exports = {evaluateForStage, quitPackagedApp, withSmokeCleanup};
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
