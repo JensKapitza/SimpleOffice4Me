@@ -197,8 +197,8 @@
         waitingForPdfBridge = true;
         bridgeTimer = setTimeout(() => {
           if (requestId !== pdfRequest) return;
-          waitingForPdfBridge = false;
-          showError('PDF-Reader ist nicht bereit. Bitte lade die Ansicht neu.', 'pdf');
+          // Report the delay once, but still accept a late native-ready event.
+          showError('PDF-Reader ist noch nicht bereit. Bitte warte oder lade die Ansicht neu.', 'pdf');
         }, 5000);
         return;
       }

@@ -155,3 +155,7 @@ deklariert `loading="eager"` explizit: Die Vorlagenaufbereitung darf es nicht
 auf Lazy Loading zurücksetzen, sonst wartet die Dekodierung auf Sichtbarkeit.
 Das Bild hat initial keine Quelle. Keine zusätzliche PDF-Anfrage, kein
 iframe-Fallback in der APK.
+
+## Verzögerte Android-PDF-Bridge / Delayed Android PDF bridge
+
+Ist die native PDF-Bridge nach fünf Sekunden noch nicht verfügbar, zeigt der Reader einmal einen Hinweis. Ein späteres `simpleoffice:native-ready` mit verfügbarer Renderfunktion lädt die zuletzt gewählte Seite automatisch; doppelte Ereignisse starten keinen weiteren Renderauftrag. Bis zur erfolgreichen Bilddekodierung bleiben Lesestand und Anmerkungen gesperrt. Es gibt keinen Rückfall auf einen rohen PDF-iframe. / After five seconds the reader reports the delay once, but a subsequent ready event with a usable render function automatically opens the latest selected page. Duplicate events do not start extra renders; progress and notes remain gated on successful decoding. No raw PDF iframe fallback.

@@ -495,3 +495,55 @@ test('obsolete native image decode completions cannot expose or save the newer p
   assert.equal(r.elements['native-pdf'].classes.has('d-none'), false);
   assert.deepEqual(r.writes.map(x => x.data.locator.page), [3]);
 });
+
+test('Android late PDF bridge readiness recovers the selected page without an implicit download', async () => {
+  const r = reader({}, {format: 'pdf', android: true});
+  r.elements.next.fire();
+  await r.runTimers(5000);
+  assert.match(r.elements.error.textContent, /nicht bereit/);
+  await r.runTimers(350);
+  assert.deepEqual(r.writes, []);
+  const calls = [];
+  r.win.SimpleOfficePdf = {render: async (...args) => {
+    calls.push(args);
+    return {dataUrl: 'data:image/jpeg;base64,AAAA'};
+  }};
+  r.win.fire('simpleoffice:native-ready');
+  r.win.fire('simpleoffice:native-ready');
+  await r.tick();
+  await r.runTimers(350);
+  assert.deepEqual(calls, [['http://localhost/book.pdf', 1, 800]]);
+  assert.equal(r.elements.error.classes.has('d-none'), true);
+  assert.equal(r.elements['native-pdf'].classes.has('d-none'), false);
+  assert.equal(r.elements['pdf-frame'].src, undefined);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [2]);
+});
+
+test('Android navigation after a bridge timeout supersedes the older selected page', async () => {
+  const r = reader({}, {format: 'pdf', android: true});
+  await r.runTimers(5000);
+  r.elements.next.fire();
+  r.elements.next.fire();
+  await r.runTimers(5000);
+  r.win.fire('simpleoffice:native-ready');
+  await r.runTimers(350);
+  assert.deepEqual(r.writes, []);
+  const calls = [];
+  let finish;
+  r.win.SimpleOfficePdf = {render: (...args) => {
+    calls.push(args);
+    return new Promise(resolve => { finish = resolve; });
+  }};
+  r.win.fire('simpleoffice:native-ready');
+  r.win.fire('simpleoffice:native-ready');
+  await r.tick();
+  assert.deepEqual(calls, [['http://localhost/book.pdf', 2, 800]]);
+  assert.equal(r.elements['add-note'].disabled, true);
+  await r.runTimers(350);
+  assert.deepEqual(r.writes, []);
+  finish({dataUrl: 'data:image/jpeg;base64,AAAA'});
+  await r.tick();
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [3]);
+  assert.equal(r.elements['pdf-frame'].src, undefined);
+});
