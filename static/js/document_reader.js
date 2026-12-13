@@ -75,6 +75,7 @@
   let progressWritePending = false;
   const scheduleSave = () => {
     positionReady = true;
+    updateNoteAvailability();
     if (progressPaused) {
       if (saveNewProgress && !acceptingProgress) saveNewProgress.disabled = false;
       return;
@@ -129,7 +130,11 @@
 
   const epubBody = root.querySelector('[data-reader-epub-body]');
   const addNote = root.querySelector('[data-reader-add-note]');
-  if (format === 'epub' && addNote) addNote.disabled = true;
+  let annotationPending = false;
+  const updateNoteAvailability = () => {
+    if (addNote) addNote.disabled = annotationPending || !positionReady;
+  };
+  updateNoteAvailability();
   const loadEpub = async (index) => {
     requestedEpub = Math.max(0, Math.min(chapterCount - 1, Math.trunc(Number(index) || 0)));
     const target = requestedEpub;
@@ -143,7 +148,6 @@
       currentChapterId = String(chapter.id || target);
       epubBody.innerHTML = chapter.html || '<p>(Leeres Kapitel)</p>';
       epubBody.style.fontSize = (1.05 * fontScale) + 'rem';
-      if (addNote) addNote.disabled = false;
       if (errorSource === 'epub') {
         errorBox?.classList.add('d-none');
         errorSource = undefined;
@@ -212,7 +216,7 @@
       // even while the native bridge is being injected or after a failure.
       clearTimeout(saveTimer);
       positionReady = false;
-      if (addNote) addNote.disabled = true;
+      updateNoteAvailability();
       if (saveNewProgress) saveNewProgress.disabled = true;
       frame?.classList.add('d-none');
       nativeBox?.classList.add('d-none');
@@ -240,8 +244,7 @@
         // Raster resolution and displayed zoom are independent.
         nativeImage.style.width = Math.round(fontScale * 100) + '%';
         nativeBox.classList.remove('d-none');
-        if (addNote) addNote.disabled = false;
-      } catch (_) {
+        } catch (_) {
         if (requestId !== pdfRequest) return;
         showError('PDF konnte nicht angezeigt werden. Bitte versuche es erneut oder lade die Ansicht neu.', 'pdf');
         return;
@@ -350,16 +353,24 @@
   root.querySelectorAll('[data-reader-chapter]').forEach(button => button.addEventListener('click', () => loadEpub(Number(button.dataset.readerChapter))));
 
   addNote?.addEventListener('click', async () => {
-    if ((format === 'epub' && !displayedEpubRequest) || (format === 'pdf' && !positionReady)) return;
+    if (annotationPending || !positionReady) return;
     const input = root.querySelector('[data-reader-note]');
     const text = input?.value.trim() || '';
     if (!text) return;
+    annotationPending = true;
+    updateNoteAvailability();
     try {
       const kind = root.querySelector('[data-reader-note-kind]')?.value || 'note';
       const quote = String(window.getSelection?.().toString() || '').trim().slice(0, 4000);
       await request(root.dataset.annotationApi, {method:'POST', body:JSON.stringify({locator:locator(), text, kind, quote, document_version:version})});
-      window.location.reload();
-    } catch (error) { showError(error.message); }
+    } catch (error) {
+      annotationPending = false;
+      updateNoteAvailability();
+      showError(error.message);
+      return;
+    }
+    try { window.location.reload(); }
+    catch (error) { showError(error.message); }
   });
   root.querySelectorAll('[data-reader-delete-note]').forEach(button => button.addEventListener('click', async () => {
     try { await request(button.dataset.readerDeleteNote, {method:'POST', body:'{}'}); button.closest('[data-annotation-id]')?.remove(); }
