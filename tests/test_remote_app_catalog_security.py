@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from app import app
 from app import db as database
-from app.companion_agent import install, status
+from app.companion_agent import CompanionProcessProbeError, install, status
 from app.file_lock import exclusive_file_lock
 from app.linux_remote_presets import LinuxRemotePresets
 from app.password_security import hash_password
@@ -85,6 +85,31 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
         self.assertIn(self.client.post(
             "/admin/remote/agent/install", data={"_csrf_token": self.csrf},
         ).status_code, {302, 303})
+
+    def test_unavailable_companion_probe_does_not_clear_or_restart_agent(self) -> None:
+        self._promote_test_admin()
+        install(self.root)
+        control = self.root / ".simpleoffice-meta"
+        state = control / "companion-agent.json"
+        identity = {"version": 3, "installed": True, "pid": 12345, "instance_token": "synthetic-instance"}
+        state.write_text(json.dumps(identity), encoding="utf-8")
+        (control / "companion-agent-heartbeat.json").write_text(json.dumps({
+            **identity, "heartbeat_at": int(time.time()),
+        }), encoding="utf-8")
+        before = state.read_bytes()
+        with patch("app.companion_agent._pid_alive", side_effect=CompanionProcessProbeError("private probe detail")), patch(
+            "app.companion_agent.subprocess.Popen",
+        ) as spawn:
+            self.assertEqual(503, self.client.get("/admin/remote").status_code)
+            for action in ("start", "stop"):
+                with self.subTest(action=action):
+                    response = self.client.post(f"/admin/remote/agent/{action}", data={"_csrf_token": self.csrf})
+                    self.assertEqual(503, response.status_code)
+                    self.assertNotIn("private probe detail", response.get_data(as_text=True))
+                    self.assertEqual(before, state.read_bytes())
+                    self.assertFalse((control / "companion-agent-stop.json").exists())
+            self.assertEqual(200, self.client.get("/remote/apps").status_code)
+            spawn.assert_not_called()
 
     def test_linux_admin_can_activate_and_disable_only_fixed_preset_ids(self) -> None:
         self._promote_test_admin()

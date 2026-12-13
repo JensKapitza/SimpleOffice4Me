@@ -7,7 +7,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 
 from .access_control import audit, is_admin
 from .auth import login_required
-from .companion_agent import CompanionLifecycleBusy, install, start, status, stop
+from .companion_agent import CompanionLifecycleBusy, CompanionProcessProbeError, install, start, status, stop
 from .db import get_db
 from .linux_remote_presets import LINUX_REMOTE_PRESETS, LinuxRemotePresets, LinuxRemotePresetStateError
 from .remote_app_catalog import RemoteAppCatalog
@@ -21,7 +21,10 @@ def admin_required(view):
     def wrapped_view(**kwargs):
         if not is_admin(g.user):
             abort(403)
-        return view(**kwargs)
+        try:
+            return view(**kwargs)
+        except CompanionProcessProbeError:
+            abort(503)
     wrapped_view.__name__ = view.__name__
     return wrapped_view
 
@@ -105,6 +108,8 @@ def start_agent():
         result = start(_root())
     except CompanionLifecycleBusy:
         abort(409)
+    except CompanionProcessProbeError:
+        raise
     except Exception as exc:
         audit("remote_agent_started", "service", "companion-agent", outcome="failure", detail={"error_type": type(exc).__name__})
         flash(translate(g.language, "remote.agent.start.failed").format(exc=exc))
