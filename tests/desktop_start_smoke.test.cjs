@@ -300,3 +300,34 @@ test('packaged Windows survives delayed extraction but still requires HTTP readi
   await assert.rejects(waitForApplicationBackend({...options, getBackend: () => ({exitCode: 1})}), /nicht gestartet/);
   assert.equal(elapsed, 0);
 });
+
+test('macOS smoke distinguishes readiness from quit inspector failures', async () => {
+  const {evaluateForStage} = require('../desktop/ci/smoke-macos.cjs');
+  const cause = new Error('Inspector timeout: Runtime.evaluate');
+  const inspector = {evaluate: async () => { throw cause; }};
+  await assert.rejects(evaluateForStage(inspector, 'window readiness evaluation', 'true'),
+    error => error.cause === cause && error.message === 'window readiness evaluation: ' + cause.message);
+  await assert.rejects(quitPackagedApp(inspector, () => assert.fail('unexpected exit check'),
+    () => assert.fail('unexpected stream check'), 'http://127.0.0.1:1/',
+    () => assert.fail('unexpected wait'), () => assert.fail('unexpected probe')),
+    error => error.cause === cause && error.message === 'normal quit evaluation: ' + cause.message);
+});
+
+test('macOS smoke preserves the primary failure if cleanup or reporting fails', async () => {
+  const {withSmokeCleanup} = require('../desktop/ci/smoke-macos.cjs');
+  const primary = new Error('startup failed'), cleanup = new Error('cleanup failed');
+  const run = async () => { throw primary; };
+  const dispose = async () => { throw cleanup; };
+  let reports = 0;
+  await assert.rejects(withSmokeCleanup(run, dispose, async () => {
+    reports++;
+    throw new Error('report failed');
+  }), error => error === primary);
+  assert.equal(reports, 1);
+  await assert.rejects(withSmokeCleanup(async () => true, dispose,
+    () => assert.fail('unexpected secondary report')), error => error === cleanup);
+  let cleaned = false;
+  assert.equal(await withSmokeCleanup(async () => 42, async () => { cleaned = true; },
+    () => assert.fail('unexpected secondary report')), 42);
+  assert.equal(cleaned, true);
+});
