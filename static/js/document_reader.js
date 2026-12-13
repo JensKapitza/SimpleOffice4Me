@@ -15,7 +15,8 @@
   let acceptingProgress = false;
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
   const saved = (() => { try { return JSON.parse(root.dataset.savedLocator || '{}'); } catch (_) { return {}; } })();
-  let current = format === 'pdf' ? Math.max(1, Number(saved.page || 1)) : Math.max(0, Number(saved.chapter_index || 0));
+  const savedPage = Number(saved.page);
+  let current = format === 'pdf' ? (Number.isSafeInteger(savedPage) ? Math.max(1, savedPage) : 1) : Math.max(0, Number(saved.chapter_index || 0));
   let currentChapterId = format === 'epub' ? String(saved.chapter || '') : '';
   let currentOffset = format === 'epub' ? Math.max(0, Number(saved.offset || 0)) : 0;
   let restoredOffset = false;
@@ -174,11 +175,16 @@
   let bridgeTimer = null;
   let waitingForPdfBridge = false;
   const loadPdf = async (page) => {
+    const target = Number(page);
+    if (!Number.isSafeInteger(target)) {
+      if (position) position.value = String(current);
+      return;
+    }
     const requestId = ++pdfRequest;
     clearTimeout(bridgeTimer);
     waitingForPdfBridge = false;
     const previous = current;
-    current = Math.max(1, pageCount ? Math.min(pageCount, Number(page) || 1) : Number(page) || 1);
+    current = Math.max(1, pageCount ? Math.min(pageCount, target) : target);
     updateStatus(pageCount);
     if (current !== previous) {
       root.dispatchEvent(new CustomEvent('reader:page-changed', {bubbles: true, detail: {page: current}}));
@@ -315,7 +321,7 @@
 
   root.querySelector('[data-reader-prev]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current - 1) : loadEpub(requestedEpub - 1));
   root.querySelector('[data-reader-next]')?.addEventListener('click', () => format === 'pdf' ? loadPdf(current + 1) : loadEpub(requestedEpub + 1));
-  position?.addEventListener('change', () => format === 'pdf' ? loadPdf(Number(position.value)) : loadEpub(Number(position.value) - 1));
+  position?.addEventListener('change', () => format === 'pdf' ? loadPdf(position.value.trim() ? Number(position.value) : NaN) : loadEpub(Number(position.value) - 1));
   root.querySelectorAll('[data-reader-chapter]').forEach(button => button.addEventListener('click', () => loadEpub(Number(button.dataset.readerChapter))));
 
   addNote?.addEventListener('click', async () => {

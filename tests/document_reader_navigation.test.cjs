@@ -547,3 +547,63 @@ test('Android navigation after a bridge timeout supersedes the older selected pa
   assert.deepEqual(r.writes.map(x => x.data.locator.page), [3]);
   assert.equal(r.elements['pdf-frame'].src, undefined);
 });
+
+test('invalid PDF page input preserves a pending native render and its integral locator', async () => {
+  const calls = [], renders = [];
+  const r = reader({}, {format: 'pdf', android: true, bridge: {
+    render: (_, page) => new Promise(resolve => { calls.push(page); renders.push(resolve); }),
+  }});
+  renders[0]({dataUrl: 'data:image/jpeg;base64,AAAA'});
+  await r.tick();
+  await r.runTimers(350);
+  r.elements.next.fire();
+  for (const value of ['2.5', '', 'Infinity', 'NaN', '9007199254740992']) {
+    r.elements.position.value = value;
+    r.elements.position.fire('change');
+    assert.equal(r.elements.position.value, '2');
+  }
+  assert.deepEqual(calls, [0, 1]);
+  assert.equal(r.elements['add-note'].disabled, true);
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [1]);
+  renders[1]({dataUrl: 'data:image/jpeg;base64,BBBB'});
+  await r.tick();
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [1, 2]);
+  assert.equal(r.elements['pdf-frame'].src, undefined);
+});
+
+test('invalid desktop PDF page input preserves the selected page and saves only integral pages', async () => {
+  const r = reader({page: 3}, {format: 'pdf'});
+  await r.runTimers(350);
+  for (const value of ['3.5', '', 'Infinity']) {
+    r.elements.position.value = value;
+    r.elements.position.fire('change');
+    assert.equal(r.elements.position.value, '3');
+    assert.equal(new URL(r.elements['pdf-frame'].src).hash, '#page=3');
+  }
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [3]);
+  r.elements.position.value = '99';
+  r.elements.position.fire('change');
+  await r.runTimers(350);
+  assert.equal(r.elements.position.value, '5');
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [3, 5]);
+});
+
+test('invalid saved PDF page opens page one; a valid saved integer still resumes', async () => {
+  for (const [page, expected] of [[2.5, 1], ['NaN', 1], ['Infinity', 1], [9007199254740992, 1], [4, 4]]) {
+    const calls = [];
+    const r = reader({page}, {format: 'pdf', android: true, bridge: {
+      render: async (_, index) => {
+        calls.push(index);
+        return {dataUrl: 'data:image/jpeg;base64,AAAA'};
+      },
+    }});
+    await r.tick();
+    await r.runTimers(350);
+    assert.deepEqual(calls, [expected - 1]);
+    assert.deepEqual(r.writes.map(x => x.data.locator.page), [expected]);
+    assert.equal(r.elements.position.value, String(expected));
+  }
+});
