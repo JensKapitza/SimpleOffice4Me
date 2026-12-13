@@ -244,7 +244,7 @@
         // Raster resolution and displayed zoom are independent.
         nativeImage.style.width = Math.round(fontScale * 100) + '%';
         nativeBox.classList.remove('d-none');
-        } catch (_) {
+      } catch (_) {
         if (requestId !== pdfRequest) return;
         showError('PDF konnte nicht angezeigt werden. Bitte versuche es erneut oder lade die Ansicht neu.', 'pdf');
         return;
