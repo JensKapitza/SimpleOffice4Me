@@ -42,6 +42,38 @@ def fixture_pdf() -> bytes:
     return out.getvalue()
 
 
+def verify_native_zoom(page):
+    box = page.locator("[data-reader-native-pdf]")
+
+    def wait_zoom(percent):
+        page.wait_for_function("""percent => {
+          const box = document.querySelector('[data-reader-native-pdf]');
+          const img = document.querySelector('[data-reader-pdf-image]');
+          if (!box || !img || box.classList.contains('d-none') ||
+              img.style.width !== `${percent}%` || !img.complete || !img.naturalWidth) return false;
+          const displayedWidth = img.getBoundingClientRect().width;
+          return box.clientWidth > 0 && img.naturalWidth <= 2048 &&
+            Math.abs(displayedWidth - box.clientWidth * percent / 100) <= 2;
+        }""", arg=percent, timeout=20000)
+
+    wait_zoom(100)
+    page.locator("[data-reader-font-plus]").click()
+    wait_zoom(110)
+    assert box.evaluate("""box => {
+      box.scrollLeft = box.scrollWidth;
+      return box.scrollWidth > box.clientWidth && box.scrollLeft > 0;
+    }"""), "Zoomed page must be horizontally scrollable"
+    page.locator("[data-reader-prev]").click()
+    expect(page.locator("[data-reader-position]")).to_have_value("1")
+    wait_zoom(110)
+    page.locator("[data-reader-font-minus]").click()
+    wait_zoom(100)
+    page.locator("[data-reader-font-minus]").click()
+    wait_zoom(90)
+    assert box.evaluate("box => box.scrollWidth <= box.clientWidth + 1"), "Reduced page must fit"
+    print("simpleoffice_android_pdf_reader_visual_zoom=pass", flush=True)
+
+
 def verify(page, device, origin):
     from tools.android_acoustic_media_acceptance import cancel_system_save, choose_downloads, saved_digest
     from tools.android_sms_download_acceptance import APP, DOCS_UI, system_save
@@ -161,6 +193,10 @@ def verify(page, device, origin):
     assert frame.get_attribute("src") is None
     assert_no_picker()
     print("simpleoffice_android_pdf_reader_integer_page_input=pass", flush=True)
+
+    verify_native_zoom(page)
+    assert frame.get_attribute("src") is None
+    assert_no_picker()
 
     page.goto(detail, wait_until="domcontentloaded")
     expect(page.get_by_role("link", name=DOWNLOAD)).to_be_visible()
