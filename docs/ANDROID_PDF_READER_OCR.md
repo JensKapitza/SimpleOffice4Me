@@ -178,3 +178,7 @@ Die Suche öffnet höchstens den ersten gültigen Treffer pro Suchauftrag automa
 ## Native PDF-Seitenbreite / Native PDF display zoom
 
 A− und A+ ändern im nativen Reader die dargestellte Breite in Zehn-Prozent-Schritten zwischen 70 und 180 Prozent. Der PDF-Bereich lässt sich bei Vergrößerung horizontal verschieben; die gewählte Breite bleibt beim Seitenwechsel erhalten. Die Rastergrenze bleibt unverändert (2048 Pixel Breite sowie die bestehenden Höhen- und Pixellimits). Bei maximaler Rasterauflösung kann weitere Vergrößerung daher unschärfer werden. / A− and A+ change native display width from 70 to 180 percent in ten-percentage-point steps. Enlarged pages scroll horizontally within the PDF region, and the selected width survives page changes. Existing raster limits remain; zoom beyond the raster resolution may appear less sharp. Desktop iframe and EPUB behavior are unchanged.
+
+## Wiederöffnen und Zoom / Reopening and zoom
+
+Ein bereits gespeicherter PDF-Lesestand wird beim Wiederöffnen oder bloßen Zoomen nicht erneut gespeichert. Notizen bleiben nach der Anzeige verfügbar; der erste Besuch und echte Seitenwechsel werden weiter erfasst. Die Regal-Reihenfolge „Zuletzt“ folgt weiterhin der letzten gespeicherten Position, nicht einem erneuten Öffnen derselben Seite. / Resuming a saved PDF page or changing its zoom does not write progress again. Notes remain available after rendering; first visits and actual page changes are still saved. The recent shelf order still follows the last saved position, rather than a reopen of that same page.
