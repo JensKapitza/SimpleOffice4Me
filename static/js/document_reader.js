@@ -16,6 +16,7 @@
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
   const saved = (() => { try { return JSON.parse(root.dataset.savedLocator || '{}'); } catch (_) { return {}; } })();
   const savedPage = Number(saved.page);
+  let pdfNeedsSave = !Number.isSafeInteger(savedPage) || savedPage < 1;
   let current = format === 'pdf' ? (Number.isSafeInteger(savedPage) ? Math.max(1, savedPage) : 1) : Math.max(0, Number(saved.chapter_index || 0));
   let currentChapterId = format === 'epub' ? String(saved.chapter || '') : '';
   let currentOffset = format === 'epub' ? Math.max(0, Number(saved.offset || 0)) : 0;
@@ -73,20 +74,23 @@
   const writeProgress = body => request(root.dataset.progressApi, {method: 'POST', body});
   let progressWriteInFlight = false;
   let progressWritePending = false;
-  const scheduleSave = () => {
+  const scheduleSave = ({persist = true} = {}) => {
     positionReady = true;
     updateNoteAvailability();
     if (progressPaused) {
       if (saveNewProgress && !acceptingProgress) saveNewProgress.disabled = false;
       return;
     }
+    if (!persist) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
+      if (!positionReady || progressPaused || (format === 'pdf' && !pdfNeedsSave)) return;
       if (progressWriteInFlight) {
         progressWritePending = true;
         return;
       }
       progressWriteInFlight = true;
+      if (format === 'pdf') pdfNeedsSave = false;
       try { await writeProgress(progressPayload()); }
       catch (error) { showError(error.message); }
       finally {
@@ -111,6 +115,7 @@
         throw new Error('Speichern konnte nicht bestätigt werden. Bitte lade den Reader neu.');
       }
       progressPaused = false;
+      if (format === 'pdf' && progressPayload() === body) pdfNeedsSave = false;
       const returnFocus = document.activeElement === saveNewProgress;
       staleProgress.hidden = true;
       if (returnFocus) position?.focus();
@@ -209,6 +214,7 @@
     current = Math.max(1, pageCount ? Math.min(pageCount, target) : target);
     updateStatus(pageCount);
     if (current !== previous) {
+      pdfNeedsSave = true;
       root.dispatchEvent(new CustomEvent('reader:page-changed', {bubbles: true, detail: {page: current}}));
     }
     if (expectsNativePdf()) {
@@ -252,7 +258,8 @@
     } else {
       showPdfFramePage();
     }
-    scheduleSave();
+    // Rendering a resumed page or rerasterizing for zoom is not navigation.
+    scheduleSave({persist: pdfNeedsSave});
   };
   window.addEventListener('simpleoffice:native-ready', () => {
     // Android emits this event more than once, including before PDF is ready.

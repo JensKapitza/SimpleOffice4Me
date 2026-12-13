@@ -584,12 +584,12 @@ test('invalid desktop PDF page input preserves the selected page and saves only 
     assert.equal(new URL(r.elements['pdf-frame'].src).hash, '#page=3');
   }
   await r.runTimers(350);
-  assert.deepEqual(r.writes.map(x => x.data.locator.page), [3]);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), []);
   r.elements.position.value = '99';
   r.elements.position.fire('change');
   await r.runTimers(350);
   assert.equal(r.elements.position.value, '5');
-  assert.deepEqual(r.writes.map(x => x.data.locator.page), [3, 5]);
+  assert.deepEqual(r.writes.map(x => x.data.locator.page), [5]);
 });
 
 test('invalid saved PDF page opens page one; a valid saved integer still resumes', async () => {
@@ -604,7 +604,7 @@ test('invalid saved PDF page opens page one; a valid saved integer still resumes
     await r.tick();
     await r.runTimers(350);
     assert.deepEqual(calls, [expected - 1]);
-    assert.deepEqual(r.writes.map(x => x.data.locator.page), [expected]);
+    assert.deepEqual(r.writes.map(x => x.data.locator.page), page === 4 ? [] : [expected]);
     assert.equal(r.elements.position.value, String(expected));
   }
 });
@@ -881,4 +881,67 @@ test('failed EPUB annotation restores the save control and preserves the draft',
   await r.elements['add-note'].fire();
   assert.equal(r.writes.length, 2);
   assert.deepEqual(r.writes[1].data.locator, locator('a', 0));
+});
+
+test('resuming or zooming a saved native page cannot overwrite another view', async () => {
+  const bridge = {render: async () => ({dataUrl: 'data:image/jpeg;base64,AAAA'})};
+  let finishOpening;
+  const opening = new Promise(resolve => { finishOpening = resolve; });
+  let first = true;
+  const a = reader({page: 2}, {format: 'pdf', android: true, bridge, decode: () => {
+    if (!first) return Promise.resolve();
+    first = false;
+    return opening;
+  }});
+  const b = reader({page: 2}, {format: 'pdf', android: true, bridge});
+  await b.tick();
+  b.elements.position.value = '5';
+  b.elements.position.fire('change');
+  await b.tick();
+  await b.runTimers(350);
+  assert.deepEqual(b.writes.map(w => w.data.locator.page), [5]);
+  finishOpening();
+  await a.tick();
+  await a.runTimers(350);
+  assert.equal(a.elements['add-note'].disabled, false);
+  assert.deepEqual(a.writes, []);
+  a.elements['font-plus'].fire();
+  await a.tick();
+  await a.runTimers(350);
+  assert.equal(a.elements['pdf-image'].style.width, '110%');
+  assert.deepEqual(a.writes, []);
+});
+
+test('native zoom during navigation preserves the write, and returning to the resume page still saves', async () => {
+  const bridge = {render: async () => ({dataUrl: 'data:image/jpeg;base64,AAAA'})};
+  const r = reader({page: 2}, {format:'pdf', android:true, bridge});
+  await r.tick();
+  let release;
+  r.progressReplies.push({defer: new Promise(resolve => { release = resolve; })});
+  r.elements.next.fire();
+  r.elements['font-plus'].fire();
+  await r.tick();
+  const write = r.runTimers(350);
+  await r.tick();
+  assert.deepEqual(r.writes.map(w => w.data.locator.page), [3]);
+  r.elements.prev.fire();
+  await r.tick();
+  await r.runTimers(350);
+  release();
+  await write;
+  await r.runTimers(350);
+  assert.deepEqual(r.writes.map(w => w.data.locator.page), [3, 2]);
+});
+
+test('zooming a settled resume page does not trigger a new progress request', async () => {
+  const bridge = {render: async () => ({dataUrl: 'data:image/jpeg;base64,AAAA'})};
+  const r = reader({page:2}, {format:'pdf', android:true, bridge});
+  await r.tick();
+  await r.runTimers(350);
+  r.writes.length = 0;
+  r.elements['font-plus'].fire();
+  await r.tick();
+  await r.runTimers(350);
+  assert.equal(r.elements['add-note'].disabled, false);
+  assert.deepEqual(r.writes, []);
 });
