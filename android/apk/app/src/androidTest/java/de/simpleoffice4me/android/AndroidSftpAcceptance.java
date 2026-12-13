@@ -147,7 +147,7 @@ final class AndroidSftpAcceptance {
         return status.length() <= 200 && status.matches("cleanup/" + pair + "(?:," + pair + "){0,4}");
     }
 
-    private static Activity startFromLauncher(Instrumentation test) {
+    static Activity startFromLauncher(Instrumentation test) {
         Context context = test.getTargetContext();
         // Exactly the first-run "lokal fortfahren" choice used by the other
         // disposable APK checks; BootstrapActivity still runs native auth.
@@ -178,7 +178,7 @@ final class AndroidSftpAcceptance {
         throw new AssertionError("Android SFTP did not receive the real Activity resume");
     }
 
-    private static void waitForBackend() throws Exception {
+    static void waitForBackend() throws Exception {
         long deadline = SystemClock.elapsedRealtime() + 55_000;
         while (SystemClock.elapsedRealtime() < deadline) {
             if (Python.isStarted()) {
