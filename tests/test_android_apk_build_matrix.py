@@ -173,6 +173,48 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
                     )
                     self.assertEqual(output.read_text(encoding="utf-8"), "needed=true\n" if should_run else "")
 
+    @unittest.skipUnless(shutil.which("git") and shutil.which("bash"), "needs git and bash")
+    def test_native_pdf_changes_select_required_emulator_acceptance(self):
+        from textwrap import dedent
+
+        workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
+        step = workflow.split("id: nfc-fallback\n", 1)[1].split("\n      -", 1)[0]
+        gate = dedent(step.split("        run: |\n", 1)[1])
+        java = "android/apk/app/src/main/java/de/simpleoffice4me/android/"
+        cases = {
+            java + "AndroidPdfRenderer.java": {"pdf-reader=true", "pdf-ocr=true", "needed=true"},
+            java + "PdfRasterGeometry.java": {"pdf-reader=true", "pdf-ocr=true", "needed=true"},
+            java + "PdfOcrRaster.java": {"pdf-ocr=true", "needed=true"},
+            "static/js/document_reader.js": {"pdf-reader=true", "needed=true"},
+            "docs/unrelated.md": set(),
+        }
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "github-output"
+
+            def git(*args):
+                subprocess.run(
+                    ["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=CI fixture",
+                     "-c", "user.email=ci@example.invalid", "-c", "commit.gpgsign=false", *args],
+                    cwd=root, check=True, capture_output=True, timeout=10,
+                )
+
+            git("init", "-q")
+            git("commit", "-q", "--allow-empty", "-m", "base")
+            for path, expected in cases.items():
+                with self.subTest(path=path):
+                    fixture = root / path
+                    fixture.parent.mkdir(parents=True, exist_ok=True)
+                    fixture.write_text("synthetic\n", encoding="utf-8")
+                    git("add", "--", path)
+                    git("commit", "-q", "-m", path)
+                    output.write_text("", encoding="utf-8")
+                    subprocess.run(
+                        ["bash", "-c", gate], env={**os.environ, "GITHUB_OUTPUT": str(output)},
+                        cwd=root, check=True, capture_output=True, timeout=10,
+                    )
+                    self.assertEqual(expected, set(output.read_text(encoding="utf-8").splitlines()))
+
     def test_native_camera_routing_changes_run_android_capture_acceptance(self):
         workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
         photo_gate = workflow.split('photo_capture_changed="$(git diff', 1)[1].split(')"', 1)[0]
