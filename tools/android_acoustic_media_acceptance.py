@@ -49,14 +49,14 @@ def cancel_system_save(device):
         raise
 
 
-def saved_digest(device, expected_size):
+def saved_digest(device, expected_size, *, remote_path=TARGET):
     with tempfile.TemporaryDirectory(prefix="simpleoffice-media-bytes-") as tmp:
         target = Path(tmp) / "fixture.png"
 
         def finished():
             try:
-                device.adb("shell", "test", "-s", TARGET)
-                device.adb("pull", TARGET, str(target))
+                device.adb("shell", "test", "-s", remote_path)
+                device.adb("pull", remote_path, str(target))
             except subprocess.CalledProcessError:
                 return None
             if target.stat().st_size != expected_size:

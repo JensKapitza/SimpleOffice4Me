@@ -1,6 +1,7 @@
 """Exercise the local PDF Reader on an already authenticated APK WebView."""
 from __future__ import annotations
 
+import hashlib
 import re
 from io import BytesIO
 from urllib.parse import urlsplit
@@ -8,6 +9,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect
 
 NAME = "android-reader-two-page-fixture.pdf"
+TARGET = f"/sdcard/Download/{NAME}"
 READER = re.compile(r"^(PDF im Reader anzeigen|Show PDF in Reader)$")
 DOWNLOAD = re.compile(r"^(PDF herunterladen|Download PDF)$")
 
@@ -40,9 +42,11 @@ def fixture_pdf() -> bytes:
 
 
 def verify(page, device, origin):
-    from tools.android_acoustic_media_acceptance import cancel_system_save
+    from tools.android_acoustic_media_acceptance import cancel_system_save, choose_downloads, saved_digest
     from tools.android_sms_download_acceptance import APP, DOCS_UI, system_save
 
+    device.adb("shell", "test", "!", "-e", TARGET)
+    fixture = fixture_pdf()
     picker_baseline = device.download_phases().count("picker-opened")
 
     def assert_no_picker():
@@ -70,7 +74,7 @@ def verify(page, device, origin):
       });
       if (!response.ok) throw new Error('PDF fixture upload failed: HTTP ' + response.status);
       return await response.json();
-    }""", {"name": NAME, "bytes": list(fixture_pdf())})
+    }""", {"name": NAME, "bytes": list(fixture)})
     assert result.get("ok") is True and result.get("stored") == 1, "PDF fixture was not stored"
 
     page.reload(wait_until="domcontentloaded")
@@ -111,4 +115,13 @@ def verify(page, device, origin):
     cancel_system_save(device)
     device.wait_node(lambda node: node.get("package") == APP, "return to SimpleOffice after canceling PDF download")
     page.wait_for_function("() => document.visibilityState === 'visible' && document.hasFocus()")
+    device.adb("shell", "test", "!", "-e", TARGET)
     print("simpleoffice_android_pdf_reader_no_implicit_download=pass", flush=True)
+
+    page.get_by_role("link", name=DOWNLOAD).click()
+    device.click(choose_downloads(device))
+    actual_digest = saved_digest(device, len(fixture), remote_path=TARGET)
+    assert actual_digest == hashlib.sha256(fixture).digest(), "Saved PDF differs from the uploaded bytes"
+    device.wait_node(lambda node: node.get("package") == APP, "return to SimpleOffice after saving PDF")
+    page.wait_for_function("() => document.visibilityState === 'visible' && document.hasFocus()")
+    print("simpleoffice_android_pdf_reader_explicit_save_bytes=pass", flush=True)
