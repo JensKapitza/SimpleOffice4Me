@@ -506,6 +506,12 @@ def save_peer():
                 request.form.get("network_diagnostics_share_status") == "1"
             )
             policy["network_diagnostics"] = diagnostics_policy
+        if request.form.get("_remote_clock_policy_form") == "1":
+            clock_policy = policy.get("remote_clock")
+            if not isinstance(clock_policy, dict):
+                clock_policy = {}
+            clock_policy["send"] = request.form.get("remote_clock_send") == "1"
+            policy["remote_clock"] = clock_policy
         _store().save_peer(peer_id, label, base_url, token, policy, request.form.get("enabled") == "1")
         flash(translate(g.language, "fed.peer.saved"))
     except (ValueError, json.JSONDecodeError) as exc:
