@@ -27,6 +27,34 @@
       <a class="btn btn-outline-primary" data-local-service="documents" href="{{ local.documents.href }}">{{ 'Open document browser' if english else 'Dokumentbrowser öffnen' }}</a>
     {% endif %}
   </section>
+  {% if peer_clocks or peer_error %}
+  <section class="mb-4" aria-labelledby="peer-clock-title">
+    <h2 id="peer-clock-title" class="h5">{{ 'Clock from a paired peer' if english else 'Uhrzeit eines gekoppelten Peers' }}</h2>
+    {% if peer_clocks %}
+    <form method="post" action="{{ url_for('remote_apps.peer_clock') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <label class="form-label" for="remote-clock-peer">{{ 'Peer' if english else 'Gegenstelle' }}</label>
+      <select class="form-select mb-2" id="remote-clock-peer" name="peer" required>
+        <option value="">{{ 'Choose a peer' if english else 'Gegenstelle wählen' }}</option>
+        {% for peer in peer_clocks %}
+        <option value="{{ peer.id }}" {% if peer.id == peer_selected %}selected{% endif %}>{{ peer.label }} ({{ peer.id }})</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-outline-primary" type="submit">{{ 'Request clock' if english else 'Uhrzeit abrufen' }}</button>
+    </form>
+    {% endif %}
+    {% if peer_clock %}
+      <p class="mt-2" role="status">{{ 'Peer' if english else 'Gegenstelle' }} {{ peer_selected }}:
+        <time data-peer-clock datetime="{{ peer_clock.time }}">{{ peer_clock.time }}</time> {{ peer_clock.timezone }}
+      </p>
+    {% elif peer_error %}
+      <p class="alert alert-warning mt-2" role="alert">
+        {% if peer_error == 'denied' %}{{ 'Peer clock is not shared or not supported.' if english else 'Die Peer-Uhr ist nicht freigegeben oder wird nicht unterstützt.' }}
+        {% else %}{{ 'Peer clock is unavailable or HTTPS could not be verified.' if english else 'Peer-Uhr derzeit nicht abrufbar oder HTTPS-Prüfung fehlgeschlagen.' }}{% endif %}
+      </p>
+    {% endif %}
+  </section>
+  {% endif %}
   <h2 class="h5">{{ 'Shared Windows applications' if english else 'Freigegebene Windows-Anwendungen' }}</h2>
   <p>{{ 'This catalog lists applications shared with your account. Starting applications from the browser is still pending.' if english else 'Hier findest du die Anwendungen, die für dein Konto freigegeben sind. Der Start aus dem Browser steht noch aus.' }}</p>
   <p class="alert {{ 'alert-success' if availability == 'active' else 'alert-secondary' }}" data-agent-status="{{ availability }}">

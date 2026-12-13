@@ -483,6 +483,11 @@
                 <div class="form-text">{{ 'Off by default. Shares only the current time and time zone with the authenticated peer. Does not allow starting applications.' if g.language == 'en' else 'Standardmäßig aus. Teilt nur aktuelle Uhrzeit und Zeitzone mit dem authentifizierten Peer. Erlaubt keinen Anwendungsstart.' }}</div>
               </div>
 
+              <div class="col-12 form-check ms-2">
+                <input class="form-check-input" type="checkbox" name="remote_clock_receive" value="1" id="fed-remote-clock-receive" {% if clock_policy.get('receive') is sameas true %}checked{% endif %}>
+                <label class="form-check-label" for="fed-remote-clock-receive">{{ 'Allow requesting the clock from this peer' if g.language == 'en' else 'Uhrzeit von diesem Peer abrufen erlauben' }}</label>
+              </div>
+
               <div class="col-12">
                 <details>
                   <summary class="fw-semibold">{{ 'Advanced policy' if g.language == 'en' else 'Erweiterte Policy' }}</summary>
