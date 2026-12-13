@@ -44,10 +44,7 @@ final class PdfOcrRaster {
         boolean swapped = rotation == 90 || rotation == 270;
         int width = swapped ? sourceHeight : sourceWidth;
         int height = swapped ? sourceWidth : sourceHeight;
-        double scale = Math.min(Math.min((double) MAX_EDGE / width, (double) MAX_EDGE / height),
-                Math.sqrt((double) MAX_PIXELS / ((double) width * height)));
-        return new int[]{Math.max(1, (int) Math.floor(width * scale)),
-                Math.max(1, (int) Math.floor(height * scale))};
+        return PdfRasterGeometry.fit(width, height, MAX_EDGE, MAX_EDGE, MAX_PIXELS);
     }
 
     static float[] destinationCorners(int width, int height, int rotation) {
