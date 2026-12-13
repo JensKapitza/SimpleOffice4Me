@@ -90,6 +90,7 @@ def verify(page, device, origin):
     reader.click()
     image = page.locator("[data-reader-pdf-image]")
     frame = page.locator("[data-reader-pdf-frame]")
+    expect(image).to_have_attribute("loading", "eager", timeout=20000)
     expect(image).to_be_visible(timeout=20000)
     image.evaluate("(img) => img.decode()")
     first = image.get_attribute("src")

@@ -137,3 +137,21 @@ nutzt dieselbe Geometrieberechnung, behält aber ihre eigenen 2200-Kanten- und
 Der PDF-Reader lädt beim HTML-Aufbau kein rohes PDF-iframe mehr. In der APK wartet er bis zu fünf Sekunden auf die vorhandene native PDF-Bridge; frühe Ready-Ereignisse ohne PDF-API lösen keinen Download aus. Die native Engine erhält eine absolute lokale Vorschau-URL. Fehlt die Bridge oder schlägt das Rendern fehl, bleibt das iframe inaktiv und der Reader zeigt einen Fehler; nicht angezeigte Seiten werden nicht als neuer Lesestand gespeichert. Desktop-Web lädt das iframe weiterhin aus JavaScript.
 
 Die Android-Dokumentdetailseite bietet für PDFs zunächst einen direkten Einstieg in den bestehenden Reader und separat den Download. Das ist noch keine automatische eingebettete erste Seite. Andere Öffnungspfade, mobiles Web/PWA, echte APK-/Emulator-Abnahme und expliziter Download bleiben im Issue #1594 zu prüfen. Native URL-/ACL-Prüfungen, Renderengine und DownloadListener bleiben unverändert.
+
+## Lesestand und Anmerkungen während des nativen Seitenwechsels
+
+Solange eine angeforderte PDF-Seite noch nicht erfolgreich gerendert wurde,
+bleiben neue Anmerkungen und die Bestätigung eines neuen Lesestands gesperrt.
+Eine verspätete Antwort auf das Speichern der zuvor angezeigten Seite darf
+keinen Lesestand für eine noch nicht angezeigte Seite auslösen. Nach erfolgreicher
+Darstellung wird der vorhandene Speichervorgang fortgesetzt; bei Renderfehlern
+bleibt die Sperre bestehen. Der Desktop-iframe-Pfad bleibt unverändert.
+
+Die native JPEG-Antwort muss zusätzlich vom WebView-Bilddecoder erfolgreich
+verarbeitet werden. Bis dahin bleibt die Seite ausgeblendet und die Schreibsperre
+aktiv. Fehlerhafte Bilddaten werden wie ein Renderfehler behandelt; verspätete
+Decoderantworten älterer Seiten werden ignoriert. Das einzelne Seitenbild
+deklariert `loading="eager"` explizit: Die Vorlagenaufbereitung darf es nicht
+auf Lazy Loading zurücksetzen, sonst wartet die Dekodierung auf Sichtbarkeit.
+Das Bild hat initial keine Quelle. Keine zusätzliche PDF-Anfrage, kein
+iframe-Fallback in der APK.

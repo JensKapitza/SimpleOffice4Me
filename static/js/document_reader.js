@@ -97,12 +97,12 @@
       const returnFocus = document.activeElement === saveNewProgress;
       staleProgress.hidden = true;
       if (returnFocus) position?.focus();
-      if (progressPayload() !== body) scheduleSave();
+      if (positionReady && progressPayload() !== body) scheduleSave();
     } catch (error) {
       saveNewStatus.textContent = error.message;
     } finally {
       acceptingProgress = false;
-      saveNewProgress.disabled = false;
+      saveNewProgress.disabled = !positionReady;
     }
   });
   const updateStatus = (total) => {
@@ -188,6 +188,7 @@
       // even while the native bridge is being injected or after a failure.
       clearTimeout(saveTimer);
       positionReady = false;
+      if (addNote) addNote.disabled = true;
       if (saveNewProgress) saveNewProgress.disabled = true;
       frame?.classList.add('d-none');
       nativeBox?.classList.add('d-none');
@@ -210,7 +211,10 @@
           throw new Error('Invalid PDF render result');
         }
         nativeImage.src = rendered.dataUrl;
+        await nativeImage.decode();
+        if (requestId !== pdfRequest) return;
         nativeBox.classList.remove('d-none');
+        if (addNote) addNote.disabled = false;
       } catch (_) {
         if (requestId !== pdfRequest) return;
         showError('PDF konnte nicht angezeigt werden. Bitte versuche es erneut oder lade die Ansicht neu.', 'pdf');
@@ -315,7 +319,7 @@
   root.querySelectorAll('[data-reader-chapter]').forEach(button => button.addEventListener('click', () => loadEpub(Number(button.dataset.readerChapter))));
 
   addNote?.addEventListener('click', async () => {
-    if (format === 'epub' && !displayedEpubRequest) return;
+    if ((format === 'epub' && !displayedEpubRequest) || (format === 'pdf' && !positionReady)) return;
     const input = root.querySelector('[data-reader-note]');
     const text = input?.value.trim() || '';
     if (!text) return;
