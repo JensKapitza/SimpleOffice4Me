@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
+import time
+from contextlib import contextmanager
 from datetime import datetime
+from threading import BoundedSemaphore, Timer
 from urllib.parse import urlsplit
 
 from .federation_discovery_endpoint import _connection_for, host_header, normalize_endpoint, resolve_pinned_endpoint
@@ -15,13 +19,15 @@ from .v2.federation_policy import FederationPolicyStore
 
 _PATH = "/federation/v1/remote/clock"
 _MAX_RESPONSE = 1024
-_TIMEOUT_SECONDS = 3
+_TIMEOUT_SECONDS = 4
+_REQUEST_SLOTS = BoundedSemaphore(4)
 _OBJECT_REF = "service:remote-clock"
 
 
 def _validated_reply(raw: bytes) -> dict:
     if len(raw) > _MAX_RESPONSE:
         raise ValueError("invalid clock response")
+
     def unique_fields(pairs):
         fields = {}
         for key, value in pairs:
@@ -72,6 +78,69 @@ def authorized_clock_peer(root, selected_peer_id: str) -> dict:
     return peer
 
 
+def _remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("peer clock deadline exceeded")
+    return remaining
+
+
+@contextmanager
+def _clock_request_slot():
+    if not _REQUEST_SLOTS.acquire(blocking=False):
+        raise ConnectionError("peer clock client busy")
+    try:
+        yield
+    finally:
+        _REQUEST_SLOTS.release()
+
+
+def _interrupt_io(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+def _read_clock(origin: str, auth_headers: dict) -> bytes:
+    deadline = time.monotonic() + _TIMEOUT_SECONDS
+    _, parsed, port, addresses = resolve_pinned_endpoint(origin, timeout=_remaining(deadline))
+    connection = _connection_for("https", addresses[0].compressed, port, parsed.hostname, _remaining(deadline))
+    timer = None
+    try:
+        connection.connect()
+        remaining = _remaining(deadline)
+        # HTTPResponse may detach the socket from the connection on Connection: close.
+        # Keep the actual socket so the deadline also covers blocked headers/body reads.
+        sock = connection.sock
+        sock.settimeout(remaining)
+        timer = Timer(remaining, _interrupt_io, args=(sock,))
+        timer.daemon = True
+        timer.start()
+        connection.request("GET", _PATH, headers={
+            **auth_headers,
+            "Accept": "application/json",
+            "Host": host_header(parsed.hostname, port, "https"),
+        })
+        with connection.getresponse() as reply:
+            _remaining(deadline)
+            if reply.status in {401, 403, 404}:
+                raise PermissionError("clock not shared or unsupported")
+            if reply.status != 200 or reply.headers.get_content_type() != "application/json":
+                raise ValueError("invalid clock response")
+            raw = reply.read(_MAX_RESPONSE + 1)
+            _remaining(deadline)
+            return raw
+    except PermissionError:
+        raise
+    except (OSError, http.client.HTTPException) as exc:
+        raise ConnectionError("clock peer unavailable") from exc
+    finally:
+        if timer is not None:
+            timer.cancel()
+        connection.close()
+
+
 def fetch_peer_clock(root, selected_peer_id: str) -> dict:
     """No fallback to local data or another endpoint."""
     peer = authorized_clock_peer(root, selected_peer_id)
@@ -82,24 +151,6 @@ def fetch_peer_clock(root, selected_peer_id: str) -> dict:
     token = FederationStore(root).peer_token(peer["peer_id"])
     if not token:
         raise PermissionError("clock peer credential missing")
-    _, parsed, port, addresses = resolve_pinned_endpoint(origin, timeout=_TIMEOUT_SECONDS)
-    connection = _connection_for("https", addresses[0].compressed, port, parsed.hostname, _TIMEOUT_SECONDS)
-    try:
-        connection.request("GET", _PATH, headers={
-            **headers(local_peer_id(), token, "GET", _PATH),
-            "Accept": "application/json",
-            "Host": host_header(parsed.hostname, port, "https"),
-        })
-        reply = connection.getresponse()
-        if reply.status in {401, 403, 404}:
-            raise PermissionError("clock not shared or unsupported")
-        if reply.status != 200 or reply.headers.get_content_type() != "application/json":
-            raise ValueError("invalid clock response")
-        raw = reply.read(_MAX_RESPONSE + 1)
-    except PermissionError:
-        raise
-    except (OSError, http.client.HTTPException) as exc:
-        raise ConnectionError("clock peer unavailable") from exc
-    finally:
-        connection.close()
+    with _clock_request_slot():
+        raw = _read_clock(origin, headers(local_peer_id(), token, "GET", _PATH))
     return _validated_reply(raw)
