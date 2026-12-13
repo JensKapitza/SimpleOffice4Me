@@ -86,3 +86,18 @@ Benutzerauswahl und liefert private, nicht cachebare Antworten. Der bestehende
 Dokumentbrowser prüft das Recht beim tatsächlichen Zugriff erneut. Diese
 Schnittstelle führt keine Befehle aus und veröffentlicht keine Hostpfade,
 Tokens oder Windows-Startprofile.
+
+### Uhrzeit eines gekoppelten Peers / Paired peer clock
+
+Bei einer expliziten Uhrzeitabfrage prüft SimpleOffice die lokale Peer-Freigabe,
+Vertrauensstufe, Metadatenpolicy, HTTPS-Ziel und Zugangsdaten vor dem Abruf und
+erneut vor der Rückgabe. Wurde die Freigabe während des Abrufs entzogen oder
+das Ziel beziehungsweise der Token geändert, wird das erhaltene Ergebnis
+verworfen. Die zweite Prüfung ist eine lokale Momentaufnahme, keine
+verteilte Transaktion; sie sendet keine weitere Anfrage an den Peer.
+
+For an explicit peer clock request, SimpleOffice checks local peer permission,
+trust, metadata policy, HTTPS origin and credential again before returning the
+result. An in-flight result is discarded if authorization is withdrawn or the
+target or credential changes. This second check is a local snapshot, not a
+distributed transaction; it makes no additional peer request.

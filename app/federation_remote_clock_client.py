@@ -141,8 +141,7 @@ def _read_clock(origin: str, auth_headers: dict) -> bytes:
         connection.close()
 
 
-def fetch_peer_clock(root, selected_peer_id: str) -> dict:
-    """No fallback to local data or another endpoint."""
+def _authorized_clock_target(root, selected_peer_id: str) -> tuple[str, str]:
     peer = authorized_clock_peer(root, selected_peer_id)
     origin = normalize_endpoint(peer["base_url"])
     address = urlsplit(origin)
@@ -151,6 +150,21 @@ def fetch_peer_clock(root, selected_peer_id: str) -> dict:
     token = FederationStore(root).peer_token(peer["peer_id"])
     if not token:
         raise PermissionError("clock peer credential missing")
+    return origin, token
+
+
+def fetch_peer_clock(root, selected_peer_id: str) -> dict:
+    """No fallback to local data or another endpoint."""
+    origin, token = _authorized_clock_target(root, selected_peer_id)
     with _clock_request_slot():
         raw = _read_clock(origin, headers(local_peer_id(), token, "GET", _PATH))
-    return _validated_reply(raw)
+    value = _validated_reply(raw)
+    # The request may have been in flight while an administrator revoked
+    # trust or replaced the peer configuration. Do not display that result.
+    try:
+        current = _authorized_clock_target(root, selected_peer_id)
+    except ValueError:
+        raise PermissionError("clock peer configuration changed") from None
+    if current != (origin, token):
+        raise PermissionError("clock peer configuration changed")
+    return value
