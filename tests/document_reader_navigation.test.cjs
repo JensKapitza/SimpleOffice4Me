@@ -376,11 +376,16 @@ test('Android missing bridge reports a bounded wait without opening the raw PDF'
   assert.deepEqual(r.writes, []);
 });
 
-test('PDF reader template never starts an iframe request before script initialization', () => {
+test('PDF reader template defers requests but starts decoding the hidden native page eagerly', () => {
   const markup = fs.readFileSync(path.join(__dirname, '../templates/reader/book.html'), 'utf8');
-  const tag = markup.match(/<iframe data-reader-pdf-frame[^>]*>/);
-  assert.ok(tag);
-  assert.doesNotMatch(tag[0], /\bsrc\s*=/);
+  const iframe = markup.match(/<iframe data-reader-pdf-frame[^>]*>/);
+  const image = markup.match(/<img data-reader-pdf-image[^>]*>/);
+  assert.ok(iframe);
+  assert.ok(image);
+  assert.doesNotMatch(iframe[0], /\bsrc\s*=/);
+  assert.doesNotMatch(image[0], /\bsrc(?:set)?\s*=/);
+  assert.match(image[0], /\bloading="eager"/);
+  assert.match(image[0], /\bfetchpriority="high"/);
 });
 
 test('native PDF save acknowledgement cannot save an unrendered next page', async () => {
