@@ -49,6 +49,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     private String calendarRoundtripStage;
     private String calendarRoundtripDate;
     private boolean sftpAcceptance;
+    private boolean peerClockAcceptance;
     private boolean verifyAudio;
     private boolean verifyProtectedAudio;
     private boolean verifySaf;
@@ -64,6 +65,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         calendarRoundtripStage = arguments.getString("calendar_roundtrip_stage");
         calendarRoundtripDate = arguments.getString("calendar_roundtrip_date");
         sftpAcceptance = "yes".equals(arguments.getString("sftp"));
+        peerClockAcceptance = "yes".equals(arguments.getString("peer_clock"));
         verifyAudio = "yes".equals(arguments.getString("audio_rtp"));
         verifyProtectedAudio = "yes".equals(arguments.getString("audio_protected"));
         verifySaf = "yes".equals(arguments.getString("saf"));
@@ -83,6 +85,12 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             if (contactRoundtripStage != null) {
                 verifyContactRoundtripFixture(getTargetContext(), contactRoundtripStage);
                 result.putString("simpleoffice_contacts_roundtrip_fixture", "pass");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (peerClockAcceptance) {
+                AndroidPeerClockAcceptance.verify(this, result);
+                result.putString("simpleoffice_peer_clock_apk", "pass");
                 finish(Activity.RESULT_OK, result);
                 return;
             }
@@ -123,6 +131,12 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             }
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
+            if (peerClockAcceptance) {
+                result.putString("simpleoffice_peer_clock_apk", "failed");
+                result.putString("failure_type", failure.getClass().getSimpleName());
+                finish(Activity.RESULT_CANCELED, result);
+                return;
+            }
             if (calendarRoundtripStage != null) {
                 result.putString("simpleoffice_calendar_roundtrip_diagnostic", calendarFixtureDiagnostic(failure));
                 finish(Activity.RESULT_CANCELED, result);

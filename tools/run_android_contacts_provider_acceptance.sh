@@ -7,12 +7,25 @@ apk=${1:?path to the debug APK required}
 test_apk=${2:?path to the instrumentation APK required}
 serial=${3:-}
 sftp_acceptance=${SIMPLEOFFICE_ANDROID_SFTP_ACCEPTANCE:-0}
+peer_clock_acceptance=${SIMPLEOFFICE_ANDROID_PEER_CLOCK_ACCEPTANCE:-0}
+if [[ "$sftp_acceptance" == 1 && "$peer_clock_acceptance" == 1 ]]; then
+  echo 'Choose only one independent APK scenario.' >&2
+  exit 2
+fi
 test -f "$apk"
 test -f "$test_apk"
 if [[ "$sftp_acceptance" == 1 ]]; then
   fixture="$(dirname -- "${BASH_SOURCE[0]}")/../tests/test_android_sftp_integration.py"
   if ! cmp -s "$fixture" <(unzip -p "$test_apk" assets/test_android_sftp_integration.py 2>/dev/null); then
     echo 'Instrumentation APK is missing the exact repository SFTP fixture.' >&2
+    exit 2
+  fi
+fi
+
+if [[ "$peer_clock_acceptance" == 1 ]]; then
+  fixture="$(dirname -- "${BASH_SOURCE[0]}")/../android/apk/app/src/androidTest/assets/peer_clock_acceptance.py"
+  if ! cmp -s "$fixture" <(unzip -p "$test_apk" assets/peer_clock_acceptance.py 2>/dev/null); then
+    echo 'Instrumentation APK is missing the exact repository peer clock fixture.' >&2
     exit 2
   fi
 fi
@@ -39,6 +52,10 @@ if [[ -z "$serial" ]]; then
     image='system-images;android-35;google_apis;x86_64'
     avd='simpleoffice-sftp-acceptance'
     serial=emulator-5566
+  elif [[ "$peer_clock_acceptance" == 1 ]]; then
+    image='system-images;android-35;google_apis;x86_64'
+    avd='simpleoffice-clock-acceptance'
+    serial=emulator-5568
   fi
   if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
     sudo chown "$(id -u):$(id -g)" /dev/kvm
@@ -85,9 +102,9 @@ done
 [[ "$booted" == true ]] || { echo 'Emulator did not complete Android boot' >&2; exit 2; }
 hardware="$(adb_for_test shell getprop ro.hardware | tr -d '\r')"
 [[ "$hardware" == ranchu || "$hardware" == goldfish ]] || { echo 'Not a disposable Android AVD' >&2; exit 2; }
-if [[ "$sftp_acceptance" == 1 && -n "${emulator_pid:-}" ]]; then
+if [[ ( "$sftp_acceptance" == 1 || "$peer_clock_acceptance" == 1 ) && -n "${emulator_pid:-}" ]]; then
   target="$(adb_for_test shell getprop ro.boot.qemu.avd_name | tr -d '\r')"
-  [[ "$target" == "$avd" ]] || { echo 'Not the newly created SFTP test AVD' >&2; exit 2; }
+  [[ "$target" == "$avd" ]] || { echo 'Not the newly created APK acceptance AVD' >&2; exit 2; }
 fi
 abis="$(adb_for_test shell getprop ro.product.cpu.abilist | tr -d '\r')"
 [[ ",$abis," == *,arm64-v8a,* ]] || { echo 'Emulator does not support the APK ARM64 ABI' >&2; exit 2; }
@@ -105,6 +122,14 @@ if [[ "$sftp_acceptance" == 1 ]]; then
   instrumentation_timeout=360
   adb_for_test shell input keyevent KEYCODE_WAKEUP
   adb_for_test shell wm dismiss-keyguard
+elif [[ "$peer_clock_acceptance" == 1 ]]; then
+  extra=(-e peer_clock yes)
+  instrumentation_timeout=330
+  adb_for_test shell input keyevent KEYCODE_WAKEUP
+  adb_for_test shell wm dismiss-keyguard
+  adb_for_test shell cmd connectivity airplane-mode enable
+  adb_for_test shell svc wifi disable
+  adb_for_test shell svc data disable
 else
   if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_AUDIO_RTP:-}" == true ]]; then
     extra+=(-e audio_rtp yes)
@@ -146,6 +171,14 @@ if [[ "$sftp_acceptance" == 1 ]]; then
   exit 1
 fi
 [[ "$instrumentation_status" == 0 ]] || exit "$instrumentation_status"
+if [[ "$peer_clock_acceptance" == 1 ]]; then
+  if grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_peer_clock_apk=pass' <<<"$result" &&
+      grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"; then
+    exit 0
+  fi
+  echo 'Missing peer clock APK acceptance result.' >&2
+  exit 1
+fi
 require_acceptance() {
   local required=$1
   if grep -Fxq "$required" <<<"$result"; then return 0; fi
