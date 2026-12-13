@@ -511,6 +511,7 @@ def save_peer():
             if not isinstance(clock_policy, dict):
                 clock_policy = {}
             clock_policy["send"] = request.form.get("remote_clock_send") == "1"
+            clock_policy["receive"] = request.form.get("remote_clock_receive") == "1"
             policy["remote_clock"] = clock_policy
         _store().save_peer(peer_id, label, base_url, token, policy, request.form.get("enabled") == "1")
         flash(translate(g.language, "fed.peer.saved"))
