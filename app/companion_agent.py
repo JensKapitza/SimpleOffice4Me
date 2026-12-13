@@ -223,8 +223,8 @@ def start(root: str | Path) -> dict[str, Any]:
         "tools.background_worker",
         "--root",
         str(root_path),
-        "--token",
-        instance_token,
+        # Bind the value even when token_urlsafe starts it with a dash.
+        f"--token={instance_token}",
     ]
     kwargs: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
@@ -253,15 +253,22 @@ def start(root: str | Path) -> dict[str, Any]:
         _write_state(root_path, state)
 
         deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                break
-            current = status(root_path)
-            if current["running"] and current["pid"] == process.pid and process.poll() is None:
-                started = True
-                return current
-            time.sleep(0.1)
-        raise RuntimeError("Companion-Agent konnte nicht gestartet werden")
+        while True:
+            returncode = process.poll()
+            if returncode is None:
+                current = status(root_path)
+                returncode = process.poll()
+                if returncode is None and current["running"] and current["pid"] == process.pid:
+                    started = True
+                    return current
+            if returncode is not None:
+                raise RuntimeError(f"Companion-Agent konnte nicht gestartet werden: Exit-Code {returncode}")
+            # Always probe once after the final sleep: a confirmed heartbeat
+            # may have arrived just before the scheduler resumed this thread.
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("Companion-Agent konnte nicht gestartet werden: kein bestätigter Heartbeat")
+            time.sleep(min(0.1, remaining))
     finally:
         if not started:
             # Reap only the child we launched, never a PID read from disk.
