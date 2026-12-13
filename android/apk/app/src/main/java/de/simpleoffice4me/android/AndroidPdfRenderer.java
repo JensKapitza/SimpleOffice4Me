@@ -18,8 +18,6 @@ import java.net.URL;
 /** Bounded native PDF rendering for authenticated loopback reader URLs. */
 final class AndroidPdfRenderer {
     private static final long MAX_PDF_BYTES = 1024L * 1024L * 1024L;
-    private static final int MAX_WIDTH = 2048;
-    private static final int MIN_WIDTH = 320;
 
     private AndroidPdfRenderer() {}
 
@@ -36,7 +34,6 @@ final class AndroidPdfRenderer {
         File target = File.createTempFile("simpleoffice-reader-", ".pdf", cacheDir);
         try {
             download(url, target);
-            int width = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, requestedWidth));
             try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(
                          target, ParcelFileDescriptor.MODE_READ_ONLY);
                  PdfRenderer renderer = new PdfRenderer(descriptor)) {
@@ -45,8 +42,10 @@ final class AndroidPdfRenderer {
                     throw new IllegalArgumentException("PDF page is outside the document");
                 }
                 try (PdfRenderer.Page page = renderer.openPage(pageIndex)) {
-                    int height = Math.max(1, Math.round(
-                            ((float) page.getHeight() / Math.max(1, page.getWidth())) * width));
+                    int[] dimensions = PdfRasterGeometry.readerDimensions(
+                            page.getWidth(), page.getHeight(), requestedWidth);
+                    int width = dimensions[0];
+                    int height = dimensions[1];
                     Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                     try {
                         bitmap.eraseColor(0xffffffff);
