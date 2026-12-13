@@ -1,4 +1,6 @@
 """Outbound peer clock transport limits and strict response contract."""
+import http.client
+import io
 import socket
 import unittest
 from email.message import Message
@@ -62,3 +64,48 @@ class PeerClockClientTests(unittest.TestCase):
         ):
             with self.subTest(payload=invalid), self.assertRaises(ValueError):
                 client._validated_reply(invalid)
+
+
+class PeerClockFramingTests(unittest.TestCase):
+    payload = b'{"version":1,"kind":"clock","time":"2026-12-13T04:30:01+05:30","timezone":"IST"}'
+
+    def read_response(self, framing, body):
+        origin = "https://clock.example.test"
+        sock = MagicMock()
+        sock.makefile.return_value = io.BytesIO(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+            + framing + b"\r\n" + body
+        )
+        reply = http.client.HTTPResponse(sock)
+        reply.begin()
+        connection = MagicMock()
+        connection.getresponse.return_value = reply
+        with patch.object(client, "resolve_pinned_endpoint", return_value=(
+            origin, urlsplit(origin), 443, [ip_address("192.0.2.1")],
+        )), patch.object(client, "_connection_for", return_value=connection), patch.object(
+            client, "host_header", return_value="clock.example.test",
+        ), patch.object(client, "Timer") as timer:
+            try:
+                return client._read_clock(origin, {})
+            finally:
+                timer.return_value.cancel.assert_called_once()
+                connection.close.assert_called_once()
+
+    def test_short_content_length_is_rejected_even_with_valid_json(self):
+        framing = f"Content-Length: {len(self.payload) + 10}\r\n".encode("ascii")
+        with self.assertRaisesRegex(ValueError, "invalid clock response"):
+            self.read_response(framing, self.payload)
+
+    def test_complete_content_length_is_accepted(self):
+        framing = f"Content-Length: {len(self.payload)}\r\n".encode("ascii")
+        self.assertEqual(self.payload, self.read_response(framing, self.payload))
+
+    def test_close_delimited_and_chunked_responses_are_accepted(self):
+        self.assertEqual(self.payload, self.read_response(b"", self.payload))
+        chunk = f"{len(self.payload):x}\r\n".encode("ascii") + self.payload + b"\r\n0\r\n\r\n"
+        self.assertEqual(self.payload, self.read_response(b"Transfer-Encoding: chunked\r\n", chunk))
+
+    def test_truncated_chunked_response_is_rejected(self):
+        chunk = f"{len(self.payload):x}\r\n".encode("ascii") + self.payload + b"\r\n"
+        with self.assertRaises(ConnectionError):
+            self.read_response(b"Transfer-Encoding: chunked\r\n", chunk)
