@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -83,3 +84,26 @@ class RemoteSmartStatusTests(unittest.TestCase):
                 os.mkfifo(path)
                 self.assertEqual(unavailable, self.catalog(True))
                 self.assertEqual('{"schema":1,"checked_at":200,"healthy":1}', target.read_text())
+
+    def test_descriptor_closed_for_directory_and_stream_setup_error(self):
+        with tempfile.TemporaryDirectory() as work:
+            regular = Path(work) / "report.json"
+            regular.write_text('{"schema":1,"checked_at":100,"healthy":1}')
+            unavailable = {"kind": "status", "status": "unavailable"}
+            for path, fail_stream in ((Path(work), False), (regular, True)):
+                with self.subTest(path=path.name, fail_stream=fail_stream):
+                    descriptor = os.open(path, os.O_RDONLY)
+                    try:
+                        with patch.dict(os.environ, {"SIMPLEOFFICE_SMART_STATUS_FILE": str(path)}), patch(
+                                "app.local_system_status.os.open", return_value=descriptor):
+                            if fail_stream:
+                                with patch("app.local_system_status.os.fdopen", side_effect=OSError("setup failed")):
+                                    self.assertEqual(unavailable, self.catalog(True))
+                            else:
+                                self.assertEqual(unavailable, self.catalog(True))
+                        with self.assertRaises(OSError):
+                            os.fstat(descriptor)
+                    finally:
+                        # Reclaim the leaked descriptor when running against the old implementation.
+                        with suppress(OSError):
+                            os.close(descriptor)

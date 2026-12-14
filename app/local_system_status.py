@@ -62,10 +62,14 @@ def _configured_smart_health() -> dict | None:
     try:
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
         descriptor = os.open(path, flags)
-        with os.fdopen(descriptor, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 return None
-            raw = stream.read(_SMART_REPORT_MAX_BYTES + 1)
+            # Keep ownership even if constructing the buffered stream fails.
+            with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                raw = stream.read(_SMART_REPORT_MAX_BYTES + 1)
+        finally:
+            os.close(descriptor)
         if len(raw) > _SMART_REPORT_MAX_BYTES:
             return None
         report = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
