@@ -1,0 +1,23 @@
+{% extends 'layout.html' %}
+{% block title %}Stempeluhr | SimpleOffice4Me{% endblock %}
+{% block workspace_export_toolbar %}{% endblock %}
+{% block workspace_navigation %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container py-4">
+  <div class="row justify-content-center">
+    <section class="col-12 col-sm-9 col-md-7 col-lg-5" aria-labelledby="clock-heading">
+      <h1 class="h2" id="clock-heading">Stempeluhr</h1>
+      {% for message in get_flashed_messages() %}
+        <p class="alert alert-info" role="status" aria-live="polite">{{ message }}</p>
+      {% endfor %}
+      {% if employee %}
+        {% if last_punch_time %}<p>Letzte Buchung: <time>{{ last_punch_time }}</time> Uhr</p>{% endif %}
+        {% include 'personnel/_punch_controls.html' %}
+      {% else %}
+        <p>Für dein Konto ist kein aktives Mitarbeiterprofil eingerichtet.</p>
+      {% endif %}
+      <a href="{{ url_for('home') }}">Zu SimpleOffice</a>
+    </section>
+  </div>
+</main>
+{% endblock %}
