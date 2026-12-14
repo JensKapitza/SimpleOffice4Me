@@ -12,6 +12,8 @@ on:
       - tools/screen_headless_viewer_smoke.py
       - tests/test_screen_headless_*.py
       - tools/screen_headless_source_smoke.py
+      - tools/screen_headless_gedit_smoke.py
+      - simpleoffice_linux_worker_profiles.py
       - tests/test_screen_headless_source.py
       - .github/workflows/screen-headless-source.yml
   workflow_dispatch:
@@ -23,17 +25,22 @@ jobs:
   x11-capture:
     name: Two real isolated virtual displays
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Install signed Ubuntu graphics packages
         run: |
+          bash tools/ci_prepare_ubuntu_browser_sources.sh
           sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::http::Timeout=15 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::http::Timeout=15 install -y --no-install-recommends xvfb ffmpeg x11-utils xfonts-base
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::http::Timeout=15 install -y --no-install-recommends xvfb ffmpeg x11-utils xfonts-base dbus-daemon gedit
       - name: Capture the fixed test windows without a desktop session
         run: python3 tools/screen_headless_source_smoke.py
+      - name: Capture the fixed Gedit window with its own D-Bus session
+        run: |
+          python3 -m unittest -v tests.test_screen_headless_gedit_smoke
+          python3 -m tools.screen_headless_gedit_smoke
 
 
   viewer-pipeline:
