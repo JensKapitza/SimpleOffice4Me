@@ -64,6 +64,35 @@ class PersonnelGuidedClockTest(unittest.TestCase):
         self.assertNotIn(b"/personnel/punch/break_end", page)
         self.assertNotIn(b"/personnel/punch/clock_out", page)
 
+    def test_focused_clock_punch_keeps_context_and_full_page_data(self):
+        page = self.client.get("/personnel?pwa=clock")
+        self.assertEqual(200, page.status_code)
+        self.assertIn(b'Stempeluhr', page.data)
+        self.assertIn(b'/personnel/punch/clock_in?pwa=clock', page.data)
+        self.assertNotIn(b'Arbeitszeiten-Kalender', page.data)
+        self.assertNotIn(b'Personalplanung</h1>', page.data)
+        response = self.client.post("/personnel/punch/clock_in?pwa=clock", follow_redirects=True)
+        self.assertIn(b'Arbeitszeit l\xc3\xa4uft', response.data)
+        self.assertIn(b'Letzte Buchung:', response.data)
+        self.assertIn(b'/personnel/punch/break_start?pwa=clock', response.data)
+        self.assertIn(b'Arbeitszeit l\xc3\xa4uft', self._page())
+        self.assertIn(b'/personnel/punch/break_start"', self._page())
+        self.client.post("/personnel/punch/clock_in?pwa=clock")
+        with app.app_context():
+            self.assertEqual(1, database.get_db().execute("SELECT COUNT(*) FROM employee_punch").fetchone()[0])
+
+    def test_focused_clock_returns_after_normal_sign_in_but_not_to_arbitrary_url(self):
+        with self.client.session_transaction() as session:
+            session.clear()
+        denied = self.client.get("/personnel?pwa=clock")
+        self.assertTrue(denied.location.endswith("/auth/login?view=clock"))
+        result = self.client.post(denied.location, data={"username": "jens", "password": "sicheres-passwort"})
+        self.assertTrue(result.location.endswith("/personnel?pwa=clock"))
+        result = self.client.post("/auth/login?view=https://example.invalid", data={
+            "username": "jens", "password": "sicheres-passwort",
+        })
+        self.assertEqual("/", result.location)
+
     def test_backend_rejects_an_action_that_is_not_the_next_valid_step(self):
         self._page()
         self.client.post("/personnel/punch/clock_in")

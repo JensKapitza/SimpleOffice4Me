@@ -262,6 +262,24 @@ def _require_hr():
 @bp.get("")
 @login_required
 def index():
+    if request.args.get("pwa") == "clock":
+        employee = _employee_for_user(int(g.user["id"]))
+        if employee is None:
+            return render_template("personnel/clock.html", employee=None), 403
+        now = _local_now()
+        today = now.date()
+        employee_id = int(employee["id"])
+        today_summary = _day_summary(employee_id, today, now)
+        last_event = today_summary["events"][-1] if today_summary["events"] else None
+        last_time = None
+        if last_event:
+            stamp = datetime.fromisoformat(last_event["occurred_at"].replace("Z", "+00:00"))
+            last_time = stamp.astimezone(_personnel_timezone()).strftime("%H:%M")
+        return render_template(
+            "personnel/clock.html", employee={"today": today_summary},
+            focused_clock=True, punch_state=today_summary["state"],
+            last_punch_time=last_time, month_locked=month_is_closed(employee_id, today.strftime("%Y-%m")),
+        )
     _ensure(); close_due_months(); db = get_db(); actor_row = _employee_for_user(int(g.user["id"])); contacts = _contacts(); today = _local_now().date()
     if actor_row is None and not g.user["is_admin"]: abort(403)
     is_hr = bool(g.user["is_admin"] or (actor_row and actor_row["can_approve"]))
@@ -383,6 +401,7 @@ def employee_settings(employee_id: int):
 @login_required
 def punch(action: str):
     if action not in PUNCH_ACTIONS: abort(404)
+    target = url_for("personnel.index", pwa="clock") if request.args.get("pwa") == "clock" else url_for("personnel.index")
     employee = _employee_for_user(int(g.user["id"]));
     if employee is None: abort(403)
     today = _local_now().date()
@@ -393,14 +412,14 @@ def punch(action: str):
     summary = _day_summary(int(employee["id"]), today)
     if summary["work_minutes"] >= 10 * 60 and state == "clock_in" and action != "clock_out":
         flash("Nach 10 Stunden ist nur noch Gehen zulässig.")
-        return redirect(url_for("personnel.index"))
+        return redirect(target)
     if action not in allowed.get(state, set()):
         flash("Diese Buchung passt nicht zum aktuellen Stempelstatus.")
-        return redirect(url_for("personnel.index"))
+        return redirect(target)
     get_db().execute("INSERT INTO employee_punch(employee_id,action,occurred_at,recorded_by) VALUES(?,?,?,?)", (employee["id"], action, utc_now(), g.user["id"]))
     if action == "clock_out": _update_flex_day(int(employee["id"]), today, json.loads(employee["schedule_json"] or "{}"))
     get_db().commit()
-    return redirect(url_for("personnel.index"))
+    return redirect(target)
 
 
 @bp.post("/self-service")

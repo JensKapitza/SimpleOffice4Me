@@ -240,6 +240,8 @@ def login():
             clear_login_failures(db, username, client_ip)
             _login_user(user)
             audit("login", "session", outcome="success", actor=user)
+            if request.args.get("view") == "clock":
+                return redirect(url_for("personnel.index", pwa="clock"))
             return redirect(url_for('home'))
 
         record_login_failure(db, username, client_ip)
@@ -431,6 +433,8 @@ def login_required(view):
     @functools.wraps(view)
     def wrapped_view(**kwargs):
         if g.user is None:
+            if request.endpoint == "personnel.index" and request.args.get("pwa") == "clock":
+                return redirect(url_for("auth.login", view="clock"))
             return redirect(url_for('auth.login'))
 
         return view(**kwargs)
