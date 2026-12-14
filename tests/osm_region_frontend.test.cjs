@@ -126,10 +126,10 @@ test('retry reset replaces stale download bytes with explicit zero', () => {
   const p = progressFixture();
   const status = {state: 'retrying', expected_bytes: 1000, expected_size: '1000 B'};
   p.update({...status, downloaded_bytes: 205, downloaded_size: '205 B'});
-  p.update({...status, downloaded_bytes: 0, downloaded_size: '0 B'});
+  p.update({...status, downloaded_bytes: 0, downloaded_size: 'unbekannt'});
   assert.equal(p.bar.value, 0);
   assert.equal(p.download.textContent, '0 B / 1000 B · 0%');
-  p.update({...status, expected_bytes: 0, downloaded_bytes: 0, downloaded_size: '0 B'});
+  p.update({...status, expected_bytes: 0, downloaded_bytes: 0, downloaded_size: 'unbekannt'});
   assert.equal(p.bar.value, null);
   assert.equal(p.download.textContent, '0 B');
 });
