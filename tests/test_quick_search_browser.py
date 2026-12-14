@@ -112,7 +112,7 @@ class QuickSearchBrowserTests(unittest.TestCase):
                             page.goto(self.origin + "/documents/quick-search", wait_until="domcontentloaded")
                             page.locator("#quick-search-query").fill("QuickRevealFixture")
                             page.locator("[data-quick-preview-open]").first.click()
-                            preview = page.locator("[data-quick-preview]")
+                            preview = page.locator("aside[data-quick-preview]")
                             expect(preview.get_by_role("link", name=re.compile("^(Öffnen|Open)$"))).to_be_visible()
                             button = preview.get_by_role("button", name=re.compile("Im Dateimanager anzeigen|Show in file manager"))
                             expect(button).to_have_count(int(desktop))
