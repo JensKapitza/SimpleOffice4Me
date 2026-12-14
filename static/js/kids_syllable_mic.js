@@ -2,6 +2,7 @@
 ((scope) => {
   'use strict';
   const IDLE_MS = 30000;
+  const RESUME_TIMEOUT_MS = 5000;
   const WINDOW_MS = 32;
 
   // A relative display scale, not a calibrated sound pressure measurement.
@@ -10,7 +11,8 @@
     return Math.max(0, Math.min(100, Math.round((20 * Math.log10(rms) + 60) * 100 / 60)));
   }
 
-  function createSampler({openStream, makeContext, schedule, cancel, clock, active, onState, onHit, detector, measure, onLevel = () => {}}) {
+  function createSampler({openStream, makeContext, schedule, cancel, clock, active, onState, onHit, detector, measure, onLevel = () => {},
+    scheduleTimeout = (callback, delay) => setTimeout(callback, delay), cancelTimeout = (id) => clearTimeout(id)}) {
     let generation = 0, owned = null;
     const stopTracks = (stream) => stream?.getTracks().forEach(track => track.stop());
     function stop(reason = 'paused') {
@@ -18,6 +20,8 @@
       const session = owned;
       owned = null;
       if (!session) return false;
+      session.cancelResume?.();
+      session.cancelResume = null;
       if (session.frame !== null) cancel(session.frame);
       stopTracks(session.stream);
       try { session.source?.disconnect(); } catch { /* closed */ }
@@ -45,10 +49,6 @@
         }});
         if (!fresh()) { stopTracks(stream); if (owned === session) stop(); return; }
         session.stream = stream;
-        if (!await resumed || !fresh() || context.state !== 'running') {
-          if (owned === session) stop('unavailable');
-          return;
-        }
         const tracks = stream.getAudioTracks();
         if (!tracks.length || stream.getVideoTracks().length || tracks.some(track => track.readyState !== 'live')) {
           stop('unavailable');
@@ -57,6 +57,22 @@
         for (const track of tracks) track.addEventListener('ended', () => {
           if (fresh()) stop('unavailable');
         }, {once: true});
+        // A granted stream must not stay live if AudioContext.resume() never settles.
+        const ready = await Promise.race([resumed, new Promise(resolve => {
+          const timer = scheduleTimeout(() => resolve(false), RESUME_TIMEOUT_MS);
+          session.cancelResume = () => { cancelTimeout(timer); resolve(false); };
+        })]);
+        session.cancelResume?.();
+        session.cancelResume = null;
+        if (!ready || !fresh() || context.state !== 'running') {
+          if (owned === session) stop('unavailable');
+          return;
+        }
+        // A track can end without an event (for example after stop()).
+        if (tracks.some(track => track.readyState !== 'live')) {
+          stop('unavailable');
+          return;
+        }
         const analyser = session.analyser = context.createAnalyser();
         analyser.fftSize = 2 ** Math.round(Math.log2(context.sampleRate * WINDOW_MS / 1000));
         const source = session.source = context.createMediaStreamSource(stream);
