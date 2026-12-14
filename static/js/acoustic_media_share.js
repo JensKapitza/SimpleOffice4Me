@@ -411,19 +411,26 @@
         const dir = await navigator.storage.getDirectory();
         const handle = await dir.getFileHandle(name + '.bin', {create: true});
         const writable = await handle.createWritable();
+        let settled = false;
         return {
           kind: 'opfs',
           async write(_index, bytes, offset) { await writable.write({type: 'write', position: offset, data: bytes}); },
           async verify(hash) {
-            await writable.close().catch(() => {});
+            settled = true;
+            await writable.close();
             const file = await handle.getFile(), sha = new fast.Sha256(), step = 1024 * 1024;
+            if (file.size !== meta.size) return false;
             for (let at = 0; at < file.size; at += step) {
               sha.update(new Uint8Array(await file.slice(at, Math.min(file.size, at + step)).arrayBuffer()));
             }
             return sha.digest().every((b, i) => b === hash[i]);
           },
           async toBlob(mime) { return new Blob([await handle.getFile()], {type: mime}); },
-          async close() { try { await writable.close(); } catch { /* Already closed. */ } },
+          async close() {
+            if (settled) return;
+            settled = true;
+            await writable.abort();
+          },
         };
       }
     } catch { /* Fall through to IndexedDB. */ }
