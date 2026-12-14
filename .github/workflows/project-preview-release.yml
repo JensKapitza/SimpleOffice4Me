@@ -186,6 +186,10 @@ jobs:
     needs: collect
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    # Serialize the public mutation across preview SHAs, not just reruns of one SHA.
+    concurrency:
+      group: simpleoffice4me-preview-publication
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: write
