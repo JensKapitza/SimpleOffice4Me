@@ -25,8 +25,11 @@ CATALOG = "/documents/objects?asset=software"
 
 
 @contextmanager
-def app_origin():
+def app_origin(*, drain_requests=False):
     server = make_server("127.0.0.1", 0, app, threaded=True)
+    if drain_requests:
+        # Werkzeug's daemon request threads otherwise outlive server_close().
+        server.daemon_threads = False
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
