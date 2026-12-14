@@ -41,6 +41,10 @@ jobs:
 
   release:
     name: APK release ARM64 (signed)
+    # A single lane assigns chronological version codes for this package ID.
+    concurrency:
+      group: simpleoffice4me-signed-android-build
+      cancel-in-progress: false
     if: github.ref == 'refs/heads/main' || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'create' && github.workflow == 'Project preview release' && startsWith(github.ref, 'refs/heads/preview-release/'))
     needs: [native-wheels, android-ssh-wheels]
     runs-on: ubuntu-24.04
@@ -151,8 +155,8 @@ jobs:
       - name: Set deterministic APK version identity
         shell: bash
         run: |
-          echo "SIMPLEOFFICE_BUILD_DATE=$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
-          echo "SIMPLEOFFICE_BUILD_SEQUENCE=${{ github.run_number }}" >> "$GITHUB_ENV"
+          set -euo pipefail
+          python3 -m tools.android_release_version >> "$GITHUB_ENV"
 
       - name: Restore release keystore from secrets
         shell: bash
@@ -219,6 +223,8 @@ jobs:
           fi
           AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
           test -n "$AAPT" && test -x "$AAPT"
+          "$AAPT" dump badging "$APK" > /tmp/release-apk-badging.txt
+          grep -Eq "^package: name='de\.simpleoffice4me\.android' versionCode='$SIMPLEOFFICE_ANDROID_SIGNED_VERSION_CODE' " /tmp/release-apk-badging.txt
           "$AAPT" dump permissions "$APK" > /tmp/release-apk-permissions.txt
           if grep -Eq 'android\.permission\.(WRITE_SMS|SEND_SMS|RECEIVE_SMS|RECEIVE_MMS)' /tmp/release-apk-permissions.txt; then
             echo "Unexpected SMS write, send, or receive permission." >&2

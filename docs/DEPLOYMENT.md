@@ -268,8 +268,13 @@ behält `latest` und die stabilen Versionstags unverändert. Fehlt ein Build,
 die Signatur oder ein Paket, wird kein unvollständiges Release veröffentlicht.
 Ein abgebrochener Upload kann einen unveröffentlichten GitHub-Entwurf
 hinterlassen; diesen prüfen, nicht still ersetzen. Die App-ID und der
-Android-Update-Schlüssel bleiben gleich. Eine APK mit niedrigerem
-`versionCode` kann Android trotzdem als Update ablehnen.
+Android-Update-Schlüssel bleiben gleich. Die gemeinsame Signaturstrecke
+für stabile APK und Vorschau berechnet den `versionCode` anhand derselben
+UTC-Uhr, nicht anhand zweier Workflow-Zähler. Reguläre Releases nach einer
+Vorschau müssen auf einem Main-Stand mit diesem Schema gebaut werden.
+Historische APKs lassen sich nicht als Downgrade darüber installieren.
+Vor der ersten Veröffentlichung die tatsächliche installierte Updatefolge
+mit Testdaten separat abnehmen.
 
 ## Sicherheitsgrenze
 

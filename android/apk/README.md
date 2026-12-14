@@ -120,6 +120,12 @@ CI debug APKs are development-only artifacts: every ephemeral runner signs with 
    verify the backward-compatible v1 scheme as well as v2; its default
    verification skips v1 when v2 is present and minSdk is 24 or newer.
 
+Public stable and preview signing uses `python3 -m tools.android_release_version`
+from the project root to export the shared UTC-based version fields. A manual
+release with the public update key must also use that helper and verify its
+`versionCode` is above the last public signed APK before distribution. The
+ordinary local/debug sequence is not in the public update series.
+
 Signature migration: if a device has a previously installed APK signed with a different certificate (for example a CI debug APK), Android requires uninstalling it once before the first release install — certificates cannot be migrated. Thereafter, the same release certificate plus a higher `versionCode` enables in-place updates.
 
 ## CI release builds (signed, update-stable)
