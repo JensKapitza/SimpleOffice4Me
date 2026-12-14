@@ -27,7 +27,9 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         self.assertIn('Android versionCode (aus signiertem APK-Manifest): %s', PREVIEW)
 
     def test_create_requires_pinned_preview_ref_and_main_ancestry(self):
-        self.assertIn("on:\n  create:", PREVIEW)
+        self.assertIn("on:\n  create:\n  workflow_dispatch:", PREVIEW)
+        self.assertIn("default: false", PREVIEW)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.publish == true", PREVIEW)
         self.assertIn('github.event.ref_type == \'branch\'', PREVIEW)
         self.assertIn('[[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]]', PREVIEW)
         self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main', PREVIEW)
@@ -120,7 +122,7 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         self.assertIn("release-files/SimpleOffice4Me-Preview-sbom.cdx.", section)
 
     def test_publishing_is_separate_and_requires_complete_preview(self):
-        collect, publish = PREVIEW.split("  publish:\n", 1)
+        collect, publish = PREVIEW.split("\n  publish:\n", 1)
         self.assertNotIn("contents: write", collect)
         self.assertIn("contents: write", publish)
         self.assertIn("group: simpleoffice4me-preview-publication", publish)
@@ -133,18 +135,69 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         self.assertLess(publish.index('[[ "$wanted" == "$actual" ]]'), publish.index("gh release edit"))
         self.assertIn("--draft=false --prerelease --latest=false", publish)
 
-    def test_main_guard_rejects_mismatched_ref(self):
-        guard = PREVIEW.split("      - name: Require an exact main commit", 1)[1]
-        import re
+    def test_source_and_publish_guards(self):
         import textwrap
-        inline = textwrap.dedent(guard.split("run: |\n", 1)[1].split("\n\n  signed-android:", 1)[0])
-        code = inline[: inline.index("git fetch")]
-        self.assertTrue(re.search(r"GITHUB_SHA", code))
+
+        source = PREVIEW.split("      - name: Require an exact main commit", 1)[1]
+        source_code = textwrap.dedent(source.split("run: |\n", 1)[1].split("git fetch", 1)[0])
+        publish = PREVIEW.split("      - name: Publish only a complete non-latest prerelease", 1)[1]
+        publish_code = textwrap.dedent(publish.split("run: |\n", 1)[1].split('          tag="preview-', 1)[0])
         sha = "a" * 40
-        for ref, expected in (("refs/heads/preview-release/" + sha, True),
-                              ("refs/heads/preview-release/" + "b" * 40, False),
-                              ("refs/tags/v3.0.0", False)):
-            with self.subTest(ref=ref):
-                result = subprocess.run(["bash", "-c", code], env={"GITHUB_SHA": sha, "GITHUB_REF": ref},
-                                        capture_output=True, timeout=5, check=False)
-                self.assertEqual(expected, result.returncode == 0)
+        main = "refs/heads/main"
+        pinned = "refs/heads/preview-release/" + sha
+        cases = (
+            ("create", pinned, sha, "", True, True),
+            ("create", "refs/heads/preview-release/" + "b" * 40, sha, "", False, False),
+            ("create", main, sha, "", False, False),
+            ("workflow_dispatch", main, sha, "false", True, False),
+            ("workflow_dispatch", main, sha, "true", True, True),
+            ("workflow_dispatch", main, sha, "", True, False),
+            ("workflow_dispatch", pinned, sha, "true", False, False),
+            ("workflow_dispatch", "refs/heads/feat/project-preview-release", sha, "true", False, False),
+            ("workflow_dispatch", "refs/tags/v1", sha, "true", False, False),
+            ("workflow_dispatch", main, "123", "true", False, False),
+            ("push", main, sha, "true", False, False),
+        )
+        for event, ref, commit, flag, verify_ok, publish_ok in cases:
+            env = {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_SHA": commit,
+                   "PREVIEW_PUBLISH": flag}
+            for code, expected in ((source_code, verify_ok), (publish_code, publish_ok)):
+                with self.subTest(event=event, ref=ref, sha=commit, publish=flag, expected=expected):
+                    result = subprocess.run(["bash", "-c", code], env=env, capture_output=True,
+                                            timeout=5, check=False)
+                    self.assertEqual(expected, result.returncode == 0, result.stderr)
+
+    def test_preview_never_selects_sms_import(self):
+        import textwrap
+
+        self.assertIn(
+            "SIMPLEOFFICE_ANDROID_DEVICE_SMS: ${{ github.workflow == 'Android APK release (signed)'"
+            " && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+            " && '1' || '0' }}",
+            SIGNED,
+        )
+        self.assertIn("env.SIMPLEOFFICE_ANDROID_DEVICE_SMS == '1' && 'simpleoffice4me-android-release-signed-sms-import'", SIGNED)
+        guard = SIGNED.split('          if [[ "$SIMPLEOFFICE_ANDROID_DEVICE_SMS" == 1 &&', 1)[1]
+        code = "set -euo pipefail\n" + textwrap.dedent(
+            '          if [[ "$SIMPLEOFFICE_ANDROID_DEVICE_SMS" == 1 &&' + guard.split("          git fetch", 1)[0]
+        )
+        main = "refs/heads/main"
+        pinned = "refs/heads/preview-release/" + "a" * 40
+        cases = (
+            ("workflow_dispatch", main, "Android APK release (signed)", "1", True),
+            ("workflow_dispatch", main, "Project preview release", "1", False),
+            ("workflow_dispatch", main, "Project preview release", "0", True),
+            ("create", pinned, "Project preview release", "0", True),
+            ("create", pinned, "Project preview release", "1", False),
+            ("workflow_dispatch", "refs/heads/feature", "Android APK release (signed)", "1", False),
+            ("push", main, "Android APK release (signed)", "1", False),
+        )
+        for event, ref, workflow, flag, expected in cases:
+            with self.subTest(event=event, ref=ref, workflow=workflow, sms=flag):
+                result = subprocess.run(
+                    ["bash", "-c", code],
+                    env={"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_WORKFLOW": workflow,
+                         "SIMPLEOFFICE_ANDROID_DEVICE_SMS": flag},
+                    capture_output=True, timeout=5, check=False,
+                )
+                self.assertEqual(expected, result.returncode == 0, result.stderr)

@@ -253,10 +253,19 @@ Danach im Webinterface Federation-Peers, Drucker und bei Nutzung der Mini Servic
 
 ### GitHub-Vorschau ohne stabiles Release
 
-Nur für einen vollständig gebauten, geprüften Commit aus `main` einen neuen
-Branch `preview-release/<vollständige Commit-SHA>` **auf genau diesem Commit**
-anlegen. Der Workflow `Project preview release` reagiert auf die Erstellung
-des Branches. Er sammelt freigegebene Windows-, Linux-, macOS-, Debian- und
+Nur für einen vollständig gebauten, geprüften Commit aus `main` starten.
+Unter **Actions → Project preview release → Run workflow** den Branch `main`
+wählen. Standardmäßig (`publish=false`) werden nur die geprüften Artefakte
+bereitgestellt; kein GitHub-Release oder Tag wird angelegt. Erst nach der
+Abnahme `publish=true` ausdrücklich auswählen. Der manuelle Start verwendet
+die SHA des ausgewählten `main`-Standes zum Startzeitpunkt; Feature-Branches
+und Tags werden abgelehnt.
+
+Alternativ einen neuen Branch `preview-release/<vollständige Commit-SHA>`
+**auf genau diesem Commit** anlegen. Diese explizite Branch-Erstellung löst
+weiterhin die Veröffentlichung nach erfolgreicher Prüfung aus. Ein normaler
+Feature-Branch wie `feat/project-preview-release` löst sie nicht aus. Der
+Workflow sammelt freigegebene Windows-, Linux-, macOS-, Debian- und
 OCI-Artefakte aus erfolgreichen Main-Builds desselben Commits, baut die
 regulär signierte ARM64-APK und prüft Signatur, App-ID, Prüfsumme und
 SMS-Berechtigungen vor der Veröffentlichung.

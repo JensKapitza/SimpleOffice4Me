@@ -2,6 +2,13 @@ name: Project preview release
 
 on:
   create:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish prerelease after acceptance (otherwise verify and stage only)'
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -12,7 +19,7 @@ concurrency:
 
 jobs:
   verify-source:
-    if: github.event.ref_type == 'branch' && startsWith(github.ref, 'refs/heads/preview-release/')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.ref, 'refs/heads/preview-release/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -25,7 +32,14 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]]
+          if [[ "$GITHUB_EVENT_NAME" == create ]]; then
+            [[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]] || { echo "Preview branch must match the full commit SHA." >&2; exit 1; }
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "Manual project previews must run from main." >&2; exit 1; }
+          else
+            echo "Unsupported project preview event." >&2
+            exit 1
+          fi
           git fetch --no-tags origin main:refs/remotes/origin/main
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
 
@@ -194,6 +208,7 @@ jobs:
 
   publish:
     needs: collect
+    if: github.event_name == 'create' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     # Serialize the public mutation across preview SHAs, not just reruns of one SHA.
@@ -206,6 +221,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      PREVIEW_PUBLISH: ${{ inputs.publish }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -216,7 +232,18 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]]
+          if [[ "$GITHUB_EVENT_NAME" == create ]]; then
+            [[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]] || { echo "Preview branch must match the full commit SHA." >&2; exit 1; }
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "Manual project previews must run from main." >&2; exit 1; }
+          else
+            echo "Unsupported project preview event." >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${PREVIEW_PUBLISH:-}" != true ]]; then
+            echo "Manual preview publication was not explicitly requested." >&2
+            exit 1
+          fi
           tag="preview-${GITHUB_SHA:0:12}"
           cd prepared/release-files
           sha256sum --strict --check SHA256SUMS
