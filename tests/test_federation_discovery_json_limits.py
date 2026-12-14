@@ -1,0 +1,59 @@
+"""Malformed peer JSON must stay within the discovery error contract."""
+import http.client
+import socket
+import unittest
+from unittest.mock import patch
+
+from app import federation_discovery_endpoint as endpoint
+
+
+class FederationDiscoveryJSONLimitsTests(unittest.TestCase):
+    def _fetch(self, body):
+        client, server = socket.socketpair()
+        self.addCleanup(client.close)
+        self.addCleanup(server.close)
+        client.settimeout(2)
+        server.settimeout(2)
+        server.sendall(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
+            + str(len(body)).encode("ascii") + b"\r\n\r\n" + body
+        )
+        server.shutdown(socket.SHUT_WR)
+        connection = http.client.HTTPConnection("127.0.0.1", timeout=2)
+        self.addCleanup(connection.close)
+        connection.sock = client
+        try:
+            with patch.object(endpoint, "_connection_for", return_value=connection):
+                return endpoint.fetch_discovery_profile(
+                    "http://127.0.0.1", timeout=2, allow_private=False, allow_loopback=True,
+                )
+        finally:
+            self.assertEqual(-1, client.fileno())
+
+    def test_excessive_json_nesting_is_a_controlled_discovery_error(self):
+        depth = 64
+        body = b'{"nested":' + b"[" * depth + b"0" + b"]" * depth + b"}"
+        with self.assertRaisesRegex(ValueError, "peer discovery response is nested too deeply"):
+            self._fetch(body)
+
+    def test_maximum_allowed_depth_remains_supported(self):
+        depth = 63
+        body = b'{"nested":' + b"[" * depth + b"0" + b"]" * depth + b"}"
+        value = self._fetch(body)["nested"]
+        for _ in range(depth):
+            self.assertEqual(1, len(value))
+            value = value[0]
+        self.assertEqual(0, value)
+
+    def test_normal_nested_profile_remains_supported(self):
+        self.assertEqual({"capabilities": {"versions": [1, 2]}},
+                         self._fetch(b'{"capabilities":{"versions":[1,2]}}'))
+
+    def test_invalid_json_remains_a_controlled_discovery_error(self):
+        with self.assertRaisesRegex(ValueError, "peer discovery response is not valid JSON"):
+            self._fetch(b'{"peer_id":')
+
+    def test_parser_recursion_error_is_normalized(self):
+        with patch.object(endpoint.json, "loads", side_effect=RecursionError):
+            with self.assertRaisesRegex(ValueError, "peer discovery response is not valid JSON"):
+                self._fetch(b'{"peer_id":"synthetic"}')

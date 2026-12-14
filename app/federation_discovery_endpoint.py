@@ -255,6 +255,21 @@ def _request_path(parsed):
     return base + _DISCOVERY_PATH
 
 
+def _validate_profile_depth(profile):
+    """Bound nested containers before passing peer data to other code."""
+    stack = [iter(profile.values())]
+    while stack:
+        try:
+            child = next(stack[-1])
+        except StopIteration:
+            stack.pop()
+            continue
+        if isinstance(child, (dict, list)):
+            if len(stack) >= 64:
+                raise ValueError("peer discovery response is nested too deeply")
+            stack.append(iter(child.values() if isinstance(child, dict) else child))
+
+
 def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopback=None):
     """Fetch the fixed discovery document through an IP-pinned connection."""
     _base_url, parsed, port, addresses = _validated_target(
@@ -298,10 +313,11 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
         connection.close()
     try:
         profile = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise ValueError("peer discovery response is not valid JSON") from exc
     if not isinstance(profile, dict):
         raise ValueError("peer discovery response must be a JSON object")
+    _validate_profile_depth(profile)
     return profile
 
 
