@@ -71,6 +71,8 @@ class PersonnelGuidedClockTest(unittest.TestCase):
     def test_focused_clock_punch_keeps_context_and_full_page_data(self):
         page = self.client.get("/personnel?pwa=clock")
         self.assertEqual(200, page.status_code)
+        self.assertTrue(page.cache_control.private)
+        self.assertTrue(page.cache_control.no_store)
         self.assertIn(b'Stempeluhr', page.data)
         self.assertIn(b'/personnel/punch/clock_in?pwa=clock', page.data)
         self.assertNotIn(b'Arbeitszeiten-Kalender', page.data)
@@ -146,6 +148,8 @@ class PersonnelGuidedClockTest(unittest.TestCase):
         newcomer.post("/auth/login", data={"username": "clockunlinked", "password": "sicheres-passwort"})
         denied = newcomer.get("/personnel?pwa=clock")
         self.assertEqual(403, denied.status_code)
+        self.assertTrue(denied.cache_control.private)
+        self.assertTrue(denied.cache_control.no_store)
         self.assertIn(b'kein aktives Mitarbeiterprofil', denied.data)
         for marker in (b'data-web-export-toolbar', b'data-mobile-bar', b'data-mobile-fab', b'/personnel/punch/'):
             self.assertNotIn(marker, denied.data)
@@ -175,6 +179,7 @@ class PersonnelGuidedClockTest(unittest.TestCase):
             session.clear()
         denied = self.client.get("/personnel?pwa=clock")
         self.assertTrue(denied.location.endswith("/auth/login?view=clock"))
+        self.assertTrue(denied.cache_control.no_store)
         result = self.client.post(denied.location, data={"username": "jens", "password": "sicheres-passwort"})
         self.assertTrue(result.location.endswith("/personnel?pwa=clock"))
         result = self.client.post("/auth/login?view=https://example.invalid", data={

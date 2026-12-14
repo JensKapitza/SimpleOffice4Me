@@ -259,6 +259,14 @@ def _require_hr():
     return employee
 
 
+@bp.after_request
+def _protect_focused_clock_response(response):
+    if request.endpoint == "personnel.index" and request.args.get("pwa") == "clock":
+        response.cache_control.private = True
+        response.cache_control.no_store = True
+    return response
+
+
 @bp.get("")
 @login_required
 def index():
