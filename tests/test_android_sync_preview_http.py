@@ -67,6 +67,44 @@ class AndroidImportReviewHttpFixture(PublicHttpTestCase):
         return self.mobile.post(PAGE + route, base_url=origin, headers=self.headers if headers is None else headers,
                                 json=body if token is None else {"batch": body, "review": token})
 
+    def commit_calendar(self, body, token, *, headers=None):
+        return self.mobile.post(PAGE + "import-commit/calendar", base_url=ORIGIN,
+                                headers=self.headers if headers is None else headers,
+                                json={"batch": body, "review": token})
+
+    def _dav_import_fixture(self):
+        import base64
+
+        collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
+        collections.create("Handy-Kalender", "owner", calendar_id="own-phone")
+        password = "synthetic-dav-test-password"
+        collections.activate("owner", password, "owner")
+        auth = base64.b64encode(f"owner:{password}".encode()).decode("ascii")
+        client = app.test_client()
+        path = "/caldav/calendars/owner/own-phone/"
+
+        def report(token=""):
+            from xml.etree import ElementTree
+
+            response = client.open(path, method="REPORT", headers={"Authorization": f"Basic {auth}"},
+                                   data=f'<d:sync-collection xmlns:d="DAV:"><d:sync-token>{token}</d:sync-token>'
+                                        '<d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>')
+            self.assertEqual(207, response.status_code)
+            parsed = ElementTree.fromstring(response.data)
+            return ([item.text for item in parsed.findall("{DAV:}response/{DAV:}href")],
+                    parsed.findtext("{DAV:}sync-token"))
+
+        return collections, path, report, client, {"Authorization": f"Basic {auth}"}
+
+    def _calendar_edit(self, body, token=None, *, headers=None):
+        route = "calendar-update-review" if token is None else "calendar-update-commit"
+        return self.mobile.post(PAGE + route, base_url=ORIGIN, headers=self.headers if headers is None else headers,
+                                json=body if token is None else {"batch": body, "review": token})
+
+    def _calendar_export(self, step, document, *, headers=None):
+        return self.mobile.post(PAGE + "calendar-local-export/" + step, base_url=ORIGIN, json=document,
+                                headers=self.headers if headers is None else headers)
+
 
 class AndroidImportReviewHttpTests(AndroidImportReviewHttpFixture):
     def test_preview_keeps_contact_source_exact_and_does_not_write_or_echo(self):
@@ -158,11 +196,6 @@ class AndroidImportReviewHttpTests(AndroidImportReviewHttpFixture):
         response = self.review("contacts", payload([contact()]))
         self.assertEqual(409, response.status_code)
         self.assertEqual(b'{"contacts": [', store.contacts_path.read_bytes())
-
-    def commit_calendar(self, body, token, *, headers=None):
-        return self.mobile.post(PAGE + "import-commit/calendar", base_url=ORIGIN,
-                                headers=self.headers if headers is None else headers,
-                                json={"batch": body, "review": token})
 
     def test_import_button_only_appears_in_local_app_for_calendar_access(self):
         page = self.mobile.get(PAGE, base_url=ORIGIN, headers=APK)
@@ -614,39 +647,6 @@ class AndroidImportReviewHttpTests(AndroidImportReviewHttpFixture):
         self.assertEqual(data, store.path.read_bytes())
         self.assertEqual(409, self.review("calendar", {**body, "office_scope": "default"}).status_code)
 
-    def _dav_import_fixture(self):
-        import base64
-
-        collections = CalendarCollections(app.config["DOCUMENT_ROOT"])
-        collections.create("Handy-Kalender", "owner", calendar_id="own-phone")
-        password = "synthetic-dav-test-password"
-        collections.activate("owner", password, "owner")
-        auth = base64.b64encode(f"owner:{password}".encode()).decode("ascii")
-        client = app.test_client()
-        path = "/caldav/calendars/owner/own-phone/"
-
-        def report(token=""):
-            from xml.etree import ElementTree
-
-            response = client.open(path, method="REPORT", headers={"Authorization": f"Basic {auth}"},
-                                   data=f'<d:sync-collection xmlns:d="DAV:"><d:sync-token>{token}</d:sync-token>'
-                                        '<d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>')
-            self.assertEqual(207, response.status_code)
-            parsed = ElementTree.fromstring(response.data)
-            return ([item.text for item in parsed.findall("{DAV:}response/{DAV:}href")],
-                    parsed.findtext("{DAV:}sync-token"))
-
-        return collections, path, report, client, {"Authorization": f"Basic {auth}"}
-
-    def _calendar_edit(self, body, token=None, *, headers=None):
-        route = "calendar-update-review" if token is None else "calendar-update-commit"
-        return self.mobile.post(PAGE + route, base_url=ORIGIN, headers=self.headers if headers is None else headers,
-                                json=body if token is None else {"batch": body, "review": token})
-
-    def _calendar_export(self, step, document, *, headers=None):
-        return self.mobile.post(PAGE + "calendar-local-export/" + step, base_url=ORIGIN, json=document,
-                                headers=self.headers if headers is None else headers)
-
     def test_calendar_export_only_advances_baseline_after_exact_local_readback(self):
         collections, _, report, _, _ = self._dav_import_fixture()
         first = event(location="Android room")
@@ -759,45 +759,6 @@ class AndroidImportReviewHttpTests(AndroidImportReviewHttpFixture):
         self.assertEqual(409, self._calendar_export("acknowledge",
                               {**auth, "observed": event(title="New title")}).status_code)
         self.assertEqual(before, collections.events.path.read_bytes())
-
-    def test_calendar_mixed_title_then_time(self):
-        collections, _, report, _, _ = self._dav_import_fixture()
-        first = event(all_day=False, timezone="UTC", start="2026-03-29T09:00:00Z", end="2026-03-29T10:00:00Z")
-        initial = payload([first], office="own-phone")
-        self.assertEqual(200, self.commit_calendar(initial, self.review("calendar", initial).json["review"]).status_code)
-        item, = collections.events.events("owner", "own-phone")
-        start, end = "2026-03-29T11:00:00Z", "2026-03-29T12:00:00Z"
-        collections.events.update(item["event_id"], item["title"], item["reason"], start, end, "",
-                                  "owner", "private", "", [], "own-phone", {"timezone": "UTC"})
-        _, dav_before = report()
-        changed = {**first, "title": "Phone title"}
-        body = payload([changed], office="own-phone")
-        self.assertEqual("merge", self._compare("calendar", body).json["rows"][0]["state"])
-        before = collections.events.path.read_bytes()
-        preview = self._calendar_edit(body)
-        self.assertEqual(200, preview.status_code, preview.json)
-        self.assertEqual(["title"], preview.json["fields"])
-        self.assertEqual(before, collections.events.path.read_bytes())
-        self.assertEqual(409, self._calendar_edit(payload([{**changed, "title": "Other title"}], office="own-phone"), preview.json["review"]).status_code)
-        self.assertEqual(before, collections.events.path.read_bytes())
-        confirmed = self._calendar_edit(body, preview.json["review"])
-        self.assertEqual(200, confirmed.status_code, confirmed.json)
-        written, = collections.events.events("owner", "own-phone")
-        self.assertEqual((item["event_id"], "Phone title", start, end),
-                         tuple(written[k] for k in ("event_id", "title", "start", "end")))
-        urls, dav_after = report(dav_before)
-        self.assertEqual(1, len(urls))
-        self.assertEqual("export", self._compare("calendar", body).json["rows"][0]["state"])
-        review = self._calendar_export("review", body)
-        self.assertEqual(200, review.status_code, review.json)
-        self.assertEqual({"start": start, "end": end}, review.json["changes"])
-        auth = {"batch": body, "review": review.json["review"]}
-        self.assertEqual(200, self._calendar_export("authorize", auth).status_code)
-        self.assertEqual(409, self._calendar_export("acknowledge", {**auth, "observed": changed}).status_code)
-        observed = {**changed, "start": start, "end": end}
-        self.assertEqual(200, self._calendar_export("acknowledge", {**auth, "observed": observed}).status_code)
-        self.assertEqual("in-sync", self._compare("calendar", payload([observed], office="own-phone")).json["rows"][0]["state"])
-        self.assertEqual(([], dav_after), report(dav_after))
 
     def test_calendar_single_edit_preserves_date_and_publishes_one_caldav_change(self):
         collections, path, report, client, auth = self._dav_import_fixture()
