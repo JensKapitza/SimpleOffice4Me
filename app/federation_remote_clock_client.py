@@ -115,7 +115,8 @@ def _validate_framing(reply: http.client.HTTPResponse) -> None:
         raise ValueError("invalid clock response")
     if lengths:
         length = lengths[0].strip(" \t")
-        if not length.isascii() or not length.isdecimal() or reply.length is None:
+        if (not length.isascii() or not length.isdecimal()
+                or reply.length is None or reply.length > _MAX_RESPONSE):
             raise ValueError("invalid clock response")
     if encodings and (encodings[0].lower() != "chunked" or not reply.chunked):
         raise ValueError("invalid clock response")
