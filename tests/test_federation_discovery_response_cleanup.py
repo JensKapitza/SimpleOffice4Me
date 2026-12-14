@@ -77,3 +77,35 @@ class FederationDiscoveryResponseCleanupTests(unittest.TestCase):
             b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
             b'17\r\n{"peer_id":"synthetic"}\r\n0\r\n\r\n',
         )
+
+    def test_truncated_chunked_profile_is_incomplete(self):
+        self._fetch(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+            b'17\r\n{"peer_id":"synthetic"}\r\n',
+            "peer discovery response is incomplete",
+        )
+
+    def test_truncated_https_chunked_profile_does_not_fall_back_to_http(self):
+        client, server = socket.socketpair()
+        self.addCleanup(client.close)
+        self.addCleanup(server.close)
+        client.settimeout(2)
+        server.settimeout(2)
+        server.sendall(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+            b'17\r\n{"peer_id":"synthetic"}\r\n',
+        )
+        server.shutdown(socket.SHUT_WR)
+        connection = http.client.HTTPConnection("127.0.0.1", timeout=2)
+        self.addCleanup(connection.close)
+        connection.sock = client
+        with patch.object(
+            endpoint, "_connection_for",
+            side_effect=[connection, AssertionError("unexpected HTTP fallback")],
+        ) as connect:
+            with self.assertRaisesRegex(ValueError, "peer discovery response is incomplete"):
+                endpoint.fetch_discovery_profile_auto(
+                    "127.0.0.1", timeout=2, allow_private=False, allow_loopback=True,
+                )
+            connect.assert_called_once_with("https", "127.0.0.1", 443, "127.0.0.1", 2)
+        self.assertEqual(-1, client.fileno())
