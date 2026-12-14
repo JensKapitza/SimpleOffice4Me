@@ -216,12 +216,17 @@
     const encoder = fast.createEncoder(session, profile);
     const startChunk = Math.max(0, Math.min(resumeChunk || 0, session.count - 1));
     const queue = [];
-    let nextChunk = startChunk, producing = true, sentBytes = 0, sentChunks = 0;
+    let nextChunk = startChunk, producing = false, sentBytes = 0, sentChunks = 0;
     const startedAt = Date.now();
     const baseBytes = startChunk === 0 ? 0 : startChunk * fast.CHUNK - fast.META_FAST;
-    const kickProduce = () => { produce().catch(error => { if (active === op) failure(op, error); }); };
+    function kickProduce() {
+      if (producing || active !== op || nextChunk >= session.count || queue.length >= 8) return;
+      producing = true;
+      produce().catch(error => { if (active === op) failure(op, error); })
+        .finally(() => { producing = false; });
+    }
     async function produce() {
-      while (producing && active === op && nextChunk < session.count && queue.length < 8) {
+      while (active === op && nextChunk < session.count && queue.length < 8) {
         const index = nextChunk++;
         const [start, len] = chunkFileRange(session, index);
         const bytes = new Uint8Array(await chosen.slice(start, start + len).arrayBuffer());
@@ -229,7 +234,6 @@
         const payload = fast.chunkPayload(session, index, (at, want) => bytes.subarray(at - start, at - start + want));
         queue.push(encoder.encode(payload));
       }
-      if (nextChunk >= session.count) producing = false;
     }
     function report() {
       const total = chosen.size - baseBytes, done = sentBytes;
@@ -246,10 +250,19 @@
     progress.value = baseBytes;
     status.textContent = msg('Datei wird per Ton gesendet …', 'Sending the file by sound …');
     kickProduce();
-    let nextAt = op.ctx.currentTime + .12, cursor = startChunk;
+    let nextAt = null, cursor = startChunk;
+    function interrupted() {
+      finish(op, msg('Audio wurde unterbrochen. Bitte App geöffnet lassen und erneut senden.',
+        'Audio was interrupted. Leave the app open and send again.'));
+    }
     function schedule() {
-      if (active !== op) return;
-      if (queue.length === 0 && cursor < session.count) { kickProduce(); return; }
+      if (active !== op || cursor >= session.count) return;
+      if (nextAt === null) {
+        // Prebuffer before anchoring the first frame to the live audio clock.
+        if (queue.length < Math.min(3, session.count - startChunk)) { kickProduce(); return; }
+        nextAt = op.ctx.currentTime + .12;
+      }
+      if (op.ctx.currentTime > nextAt) { interrupted(); return; }
       while (queue.length > 0 && nextAt < op.ctx.currentTime + 1.5) {
         const samples = queue.shift();
         const buffer = op.ctx.createBuffer(1, samples.length, profile.rate);
@@ -271,15 +284,19 @@
               `Sound sent (${sentChunks} blocks, ${minutes} min). Wait for the receiver to confirm the file was verified.`));
           }
         };
+        if (op.ctx.currentTime > nextAt) { interrupted(); return; }
         source.start(nextAt);
         nextAt += samples.length / profile.rate;
       }
-      if (producing) kickProduce();
+      kickProduce();
     }
-    op.clock = setInterval(schedule, 150);
+    function scheduleSafely() {
+      try { schedule(); } catch (error) { failure(op, error); }
+    }
+    op.clock = setInterval(scheduleSafely, 150);
     const totalSeconds = fast.duration(chosen.size, mode, profile.rate) + 600;
     op.deadline = setTimeout(() => failure(op), Math.ceil(totalSeconds * 1000));
-    schedule();
+    scheduleSafely();
   }
 
   send.addEventListener('click', async () => {
