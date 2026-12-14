@@ -109,6 +109,12 @@ class _ClockNotShared(PermissionError):
 def _validate_framing(reply: http.client.HTTPResponse) -> None:
     # http.client can silently fall back to EOF framing for malformed lengths
     # or unsupported transfer codings. Reject ambiguous framing before reading.
+    # The email-based HTTP parser can ignore malformed fields and interpret
+    # leading whitespace as a continuation of an unrelated header.
+    if reply.headers.defects or any("\r" in value or "\n" in value for _, value in reply.headers.raw_items()):
+        raise ValueError("invalid clock response")
+    if len(reply.headers.get_all("Content-Type", [])) != 1:
+        raise ValueError("invalid clock response")
     lengths = reply.headers.get_all("Content-Length", [])
     encodings = reply.headers.get_all("Transfer-Encoding", [])
     if len(lengths) > 1 or len(encodings) > 1 or (lengths and encodings):
