@@ -12,6 +12,7 @@ import json
 import re
 import socket
 import ssl
+import time
 import threading
 from urllib.parse import urlsplit, urlunsplit
 
@@ -207,14 +208,29 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         )
 
     def connect(self):
+        deadline = time.monotonic() + self.timeout if self.timeout is not None else None
         self.sock = self._create_connection(
             (self.host, self.port), self.timeout, self.source_address
         )
-        if self._tunnel_host:
-            self._tunnel()
-        self.sock = self._context.wrap_socket(
-            self.sock, server_hostname=self._server_hostname
-        )
+        try:
+            if self._tunnel_host:
+                self._tunnel()
+            # TCP and TLS must share the caller's connection budget. Otherwise
+            # a slow TCP connect grants the TLS handshake a second full timeout.
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("HTTPS connection deadline exceeded")
+                self.sock.settimeout(remaining)
+            self.sock = self._context.wrap_socket(
+                self.sock, server_hostname=self._server_hostname
+            )
+            if deadline is not None:
+                # Preserve the existing per-operation timeout for HTTP callers.
+                self.sock.settimeout(self.timeout)
+        except BaseException:
+            self.close()
+            raise
 
 
 def _connection_for(scheme, connect_host, port, server_hostname, timeout):
