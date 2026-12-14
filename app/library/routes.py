@@ -956,7 +956,7 @@ def optimize_ocr_image():
 def analyze_ocr_upload():
     """Recognize a local original image, prepared image, or selected PDF page."""
     from .image_preprocessing import MAX_UPLOAD
-    from .ocr_input import optimize_upload, recognize_library_page
+    from .ocr_input import library_book_suggestions, optimize_upload, recognize_library_page
 
     upload = request.files.get("image")
     if upload is None:
@@ -987,5 +987,6 @@ def analyze_ocr_upload():
     return jsonify({"status": "completed", "source_format": source_format,
                     "page": page + 1, "text": result.get("text", ""),
                     "suggested_tags": keywords, "engine": result.get("engine", ""),
+                    "book_suggestions": library_book_suggestions(result, source_format=source_format),
                     "engines": result.get("engines") or [],
                     "persisted": False})
