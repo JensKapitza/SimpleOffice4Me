@@ -6,6 +6,7 @@ worker or publish app access to other accounts.
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -14,6 +15,12 @@ from .document_store import atomic_json_write
 from .file_lock import exclusive_file_lock
 
 _MAX_STATE_BYTES = 4096
+
+
+def linux_preset_host() -> bool:
+    # Browser/PWA/APK clients may administer a Linux server, but an embedded
+    # Android Python server is not itself the Linux App Worker host.
+    return sys.platform.startswith("linux") and not hasattr(sys, "getandroidapilevel")
 
 
 @dataclass(frozen=True, slots=True)
