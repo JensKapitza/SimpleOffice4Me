@@ -255,6 +255,7 @@
     if (!select || !size) return;
     const current = ++serial;
     const region = select.value;
+    if (button) button.textContent = english ? 'Download + index' : 'Download + Index';
     if (!region) {
       size.textContent = english ? 'Select a region to determine download size.' : 'Region auswählen, um die Downloadgröße zu ermitteln.';
       return;

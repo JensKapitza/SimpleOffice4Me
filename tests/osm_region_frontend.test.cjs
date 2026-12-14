@@ -88,3 +88,36 @@ test('indexing progress uses parser bytes, not the finished download status', ()
   assert.equal(p.bar.value, 25);
   assert.equal(p.label.textContent, '25%');
 });
+
+test('changing region clears the previous size even if the new lookup fails', async () => {
+  let reject;
+  const context = createLookup(url => url.endsWith('germany')
+    ? Promise.resolve({ok: true, json: async () => ({region: {bytes: 1024, size: '1 KiB'}})})
+    : new Promise((resolve, fail) => {reject = fail;}));
+  context.select.value = 'germany';
+  await context.updateSize();
+  assert.equal(context.button.textContent, 'Download 1 KiB + Index');
+  context.select.value = 'europe';
+  const pending = context.updateSize();
+  const during = context.button.textContent;
+  reject(new Error('offline'));
+  await pending;
+  assert.equal(during, 'Download + Index');
+  assert.equal(context.button.textContent, 'Download + Index');
+});
+
+test('unknown size and deselection do not retain another region size', async () => {
+  const context = createLookup(async url => ({ok: true, json: async () => ({region: url.endsWith('germany') ? {bytes: 1024, size: '1 KiB'} : {bytes: 0}})}));
+  context.english = true;
+  context.select.value = 'germany';
+  await context.updateSize();
+  assert.equal(context.button.textContent, 'Download 1 KiB + index');
+  context.select.value = 'europe';
+  await context.updateSize();
+  assert.equal(context.button.textContent, 'Download + index');
+  context.select.value = 'germany';
+  await context.updateSize();
+  context.select.value = '';
+  await context.updateSize();
+  assert.equal(context.button.textContent, 'Download + index');
+});
