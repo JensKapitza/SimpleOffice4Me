@@ -96,11 +96,18 @@ Der vorhandene Offline-Konverter kann aus einer bereits erfassten smartctl-JSON-
 Ausgabe einen datensparsamen Gesundheitsbericht erzeugen:
 
 ```sh
-python -m tools.datalogger_smart_snapshot --health-report < smartctl.json > report.tmp
+python -m tools.datalogger_smart_snapshot --health-report --output /absolute/report.json < smartctl.json
 ```
 
-Der Betreiber muss bei Erfolg die temporäre Datei atomar in den vorgesehenen
-Berichtspfad umbenennen und die Ausgabe vor anderen Schreibzugriffen schützen.
+Der optionale CLI-Parameter `--output` ersetzt das ausdrücklich gewählte Ziel
+erst nach erfolgreicher Konvertierung atomar mit einer privaten temporären
+Datei im selben Verzeichnis (POSIX-Modus 0600). Das Verzeichnis muss bereits
+existieren und vor anderen Schreibzugriffen geschützt sein. Der lesende
+SimpleOffice-Prozess benötigt Zugriff auf die neue Datei, etwa über dieselbe
+UID. Ein vorhandener Symlink am Ziel wird ersetzt, nicht verfolgt. Bei einem
+Konvertierungs- oder Schreibfehler bleibt ein vorhandener Bericht unverändert
+und kann bis zu seiner ursprünglichen Ablauffrist sichtbar bleiben.
+Ohne `--output` bleibt die bisherige Ausgabe auf stdout erhalten.
 Nur das feste, absolute Ziel über `SIMPLEOFFICE_SMART_STATUS_FILE` angeben;
 in Docker/Podman ein separates Verzeichnis lesbar einbinden, keine Geräte,
 Hostdateien oder Sockets für den Webserver freigeben. Der Bericht enthält
