@@ -106,6 +106,21 @@ class _ClockNotShared(PermissionError):
     """The peer explicitly denied or does not expose the requested service."""
 
 
+def _validate_framing(reply: http.client.HTTPResponse) -> None:
+    # http.client can silently fall back to EOF framing for malformed lengths
+    # or unsupported transfer codings. Reject ambiguous framing before reading.
+    lengths = reply.headers.get_all("Content-Length", [])
+    encodings = reply.headers.get_all("Transfer-Encoding", [])
+    if len(lengths) > 1 or len(encodings) > 1 or (lengths and encodings):
+        raise ValueError("invalid clock response")
+    if lengths:
+        length = lengths[0].strip(" \t")
+        if not length.isascii() or not length.isdecimal() or reply.length is None:
+            raise ValueError("invalid clock response")
+    if encodings and (encodings[0].lower() != "chunked" or not reply.chunked):
+        raise ValueError("invalid clock response")
+
+
 def _read_clock(origin: str, auth_headers: dict) -> bytes:
     deadline = time.monotonic() + _TIMEOUT_SECONDS
     connection = None
@@ -133,6 +148,7 @@ def _read_clock(origin: str, auth_headers: dict) -> bytes:
                 raise _ClockNotShared("clock not shared or unsupported")
             if reply.status != 200 or reply.headers.get_content_type() != "application/json":
                 raise ValueError("invalid clock response")
+            _validate_framing(reply)
             raw = reply.read(_MAX_RESPONSE + 1)
             _remaining(deadline)
             # Bounded HTTPResponse.read() can return early at EOF without

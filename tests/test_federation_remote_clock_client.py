@@ -109,3 +109,26 @@ class PeerClockFramingTests(unittest.TestCase):
         chunk = f"{len(self.payload):x}\r\n".encode("ascii") + self.payload + b"\r\n"
         with self.assertRaises(ConnectionError):
             self.read_response(b"Transfer-Encoding: chunked\r\n", chunk)
+
+    def test_invalid_or_ambiguous_content_lengths_are_rejected(self):
+        size = len(self.payload)
+        for header in (
+            b"Content-Length: invalid\r\n",
+            b"Content-Length: -1\r\n",
+            f"Content-Length: +{size}\r\n".encode("ascii"),
+            f"Content-Length: {size}, {size + 1}\r\n".encode("ascii"),
+            f"Content-Length: {size}\r\nContent-Length: {size + 1}\r\n".encode("ascii"),
+        ):
+            with self.subTest(header=header), self.assertRaisesRegex(ValueError, "invalid clock response"):
+                self.read_response(header, self.payload)
+
+    def test_transfer_encoding_must_be_unambiguous_and_supported(self):
+        chunk = f"{len(self.payload):x}\r\n".encode("ascii") + self.payload + b"\r\n0\r\n\r\n"
+        for header, body in (
+            (b"Transfer-Encoding: gzip\r\n", self.payload),
+            (b"Transfer-Encoding: chunked, gzip\r\n", self.payload),
+            (b"Transfer-Encoding: chunked\r\nTransfer-Encoding: gzip\r\n", chunk),
+            (b"Transfer-Encoding: chunked\r\nContent-Length: 1\r\n", chunk),
+        ):
+            with self.subTest(header=header), self.assertRaisesRegex(ValueError, "invalid clock response"):
+                self.read_response(header, body)
