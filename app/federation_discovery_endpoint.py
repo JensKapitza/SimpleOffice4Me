@@ -273,11 +273,16 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
             },
         )
         response = connection.getresponse()
-        if response.status != 200:
-            raise ValueError("peer discovery returned an unexpected HTTP status")
-        raw = response.read(_MAX_DISCOVERY_RESPONSE + 1)
-        if len(raw) > _MAX_DISCOVERY_RESPONSE:
-            raise ValueError("peer discovery response is too large")
+        try:
+            if response.status != 200:
+                raise ValueError("peer discovery returned an unexpected HTTP status")
+            raw = response.read(_MAX_DISCOVERY_RESPONSE + 1)
+            if len(raw) > _MAX_DISCOVERY_RESPONSE:
+                raise ValueError("peer discovery response is too large")
+        finally:
+            # Connection: close can detach the response from HTTPConnection.
+            # Close its stream even when the response body was not consumed.
+            response.close()
     finally:
         connection.close()
     try:

@@ -1,0 +1,59 @@
+"""Discovery must release responses even when the server closes the connection."""
+import http.client
+import socket
+import unittest
+from unittest.mock import patch
+
+from app import federation_discovery_endpoint as endpoint
+
+
+class FederationDiscoveryResponseCleanupTests(unittest.TestCase):
+    def _fetch(self, wire_response, expected_error=None):
+        client, server = socket.socketpair()
+        self.addCleanup(client.close)
+        self.addCleanup(server.close)
+        client.settimeout(2)
+        server.settimeout(2)
+        server.sendall(wire_response)
+        connection = http.client.HTTPConnection("127.0.0.1", timeout=2)
+        self.addCleanup(connection.close)
+        connection.sock = client
+        original_getresponse = connection.getresponse
+        responses = []
+
+        def getresponse():
+            response = original_getresponse()
+            self.addCleanup(response.close)
+            responses.append(response)
+            return response
+
+        with patch.object(
+            connection, "getresponse", side_effect=getresponse,
+        ), patch.object(endpoint, "_connection_for", return_value=connection):
+            if expected_error is None:
+                profile = endpoint.fetch_discovery_profile(
+                    "http://127.0.0.1", timeout=2, allow_private=False, allow_loopback=True,
+                )
+                self.assertEqual({"peer_id": "synthetic"}, profile)
+            else:
+                with self.assertRaisesRegex(ValueError, expected_error):
+                    endpoint.fetch_discovery_profile(
+                        "http://127.0.0.1", timeout=2, allow_private=False, allow_loopback=True,
+                    )
+        self.assertEqual(1, len(responses))
+        self.assertTrue(responses[0].will_close)
+        self.assertIsNone(connection.sock)
+        self.assertTrue(responses[0].isclosed())
+        self.assertEqual(-1, client.fileno())
+
+    def test_non_success_status_closes_detached_response(self):
+        self._fetch(
+            b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 4\r\n\r\nbusy",
+            "unexpected HTTP status",
+        )
+
+    def test_successful_profile_closes_detached_response(self):
+        self._fetch(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 23\r\n\r\n"
+            b'{"peer_id":"synthetic"}',
+        )
