@@ -1,0 +1,57 @@
+"""Contracts for opt-in project previews (no actual publishing in tests)."""
+import subprocess
+import unittest
+from pathlib import Path
+
+WORKFLOWS = Path(".github/workflows")
+PREVIEW = (WORKFLOWS / "project-preview-release.yml").read_text(encoding="utf-8")
+SIGNED = (WORKFLOWS / "android-apk-release.yml").read_text(encoding="utf-8")
+
+
+class ProjectPreviewReleaseTests(unittest.TestCase):
+    def test_create_requires_pinned_preview_ref_and_main_ancestry(self):
+        self.assertIn("on:\n  create:", PREVIEW)
+        self.assertIn('github.event.ref_type == \'branch\'', PREVIEW)
+        self.assertIn('[[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]]', PREVIEW)
+        self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main', PREVIEW)
+        self.assertIn("needs: verify-source\n    uses: ./.github/workflows/android-apk-release.yml", PREVIEW)
+        self.assertIn('"$GITHUB_WORKFLOW" == "Project preview release"', SIGNED)
+        self.assertIn('"$GITHUB_REF_NAME" != "v$version"', SIGNED)
+
+    def test_all_platform_builds_must_succeed_on_same_sha(self):
+        self.assertIn("desktop-build android-apk-build server-deb-build docker-build", PREVIEW)
+        self.assertIn('.headSha == $sha and .status == "completed" and .conclusion == "success"', PREVIEW)
+        for platform in ("windows-installer", "linux-appimage-installable",
+                         "desktop-macos-x64", "desktop-macos-arm64", "server-deb-ci"):
+            self.assertIn(platform, PREVIEW)
+        self.assertIn("for arch in amd64 arm64", PREVIEW)
+        self.assertIn("tools.verify_project_release_apk", PREVIEW)
+        self.assertNotIn("simpleoffice4me-android-installable", PREVIEW)
+        self.assertNotIn("SMS-IMPORT.apk", PREVIEW)
+
+    def test_publishing_is_separate_and_requires_complete_preview(self):
+        collect, publish = PREVIEW.split("  publish:\n", 1)
+        self.assertNotIn("contents: write", collect)
+        self.assertIn("contents: write", publish)
+        self.assertNotIn("secrets.", publish)
+        self.assertIn("sha256sum --strict --check SHA256SUMS", publish)
+        self.assertIn("--verify-tag --draft --prerelease --latest=false", publish)
+        self.assertLess(publish.index("gh release upload"), publish.index('[[ "$wanted" == "$actual" ]]'))
+        self.assertLess(publish.index('[[ "$wanted" == "$actual" ]]'), publish.index("gh release edit"))
+        self.assertIn("--draft=false --prerelease --latest=false", publish)
+
+    def test_main_guard_rejects_mismatched_ref(self):
+        guard = PREVIEW.split("      - name: Require an exact main commit", 1)[1]
+        import re
+        import textwrap
+        inline = textwrap.dedent(guard.split("run: |\n", 1)[1].split("\n\n  signed-android:", 1)[0])
+        code = inline[: inline.index("git fetch")]
+        self.assertTrue(re.search(r"GITHUB_SHA", code))
+        sha = "a" * 40
+        for ref, expected in (("refs/heads/preview-release/" + sha, True),
+                              ("refs/heads/preview-release/" + "b" * 40, False),
+                              ("refs/tags/v3.0.0", False)):
+            with self.subTest(ref=ref):
+                result = subprocess.run(["bash", "-c", code], env={"GITHUB_SHA": sha, "GITHUB_REF": ref},
+                                        capture_output=True, timeout=5, check=False)
+                self.assertEqual(expected, result.returncode == 0)

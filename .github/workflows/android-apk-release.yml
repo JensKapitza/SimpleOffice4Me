@@ -11,6 +11,14 @@ name: Android APK release (signed)
 
 on:
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      ANDROID_RELEASE_KEYSTORE_BASE64:
+        required: true
+      ANDROID_RELEASE_KEYSTORE_PASSWORD:
+        required: true
+      ANDROID_RELEASE_KEY_PASSWORD:
+        required: true
 
 permissions:
   contents: read
@@ -33,7 +41,7 @@ jobs:
 
   release:
     name: APK release ARM64 (signed)
-    if: github.ref == 'refs/heads/main' || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))
+    if: github.ref == 'refs/heads/main' || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'create' && github.workflow == 'Project preview release' && startsWith(github.ref, 'refs/heads/preview-release/'))
     needs: [native-wheels, android-ssh-wheels]
     runs-on: ubuntu-24.04
     env:
@@ -53,8 +61,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" != "refs/heads/main" && "$GITHUB_REF" != refs/tags/v* ]]; then
-            echo "Signed release builds are allowed only from main or version tags." >&2
+          if [[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == create && "$GITHUB_WORKFLOW" == "Project preview release" ]]
+          elif [[ "$GITHUB_REF" != "refs/heads/main" && "$GITHUB_REF" != refs/tags/v* ]]; then
+            echo "Signed release ref is neither main, a version tag, nor the pinned preview ref." >&2
             exit 1
           fi
           if [[ "$SIMPLEOFFICE_ANDROID_DEVICE_SMS" == 1 && "$GITHUB_REF" != refs/heads/main ]]; then

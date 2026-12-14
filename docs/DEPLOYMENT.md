@@ -251,6 +251,25 @@ systemctl --no-pager --full status simpleoffice4me simpleoffice-mini-services
 
 Danach im Webinterface Federation-Peers, Drucker und bei Nutzung der Mini Services DHCP-/DNS-/TFTP-Status kontrollieren.
 
+### GitHub-Vorschau ohne stabiles Release
+
+Nur für einen vollständig gebauten, geprüften Commit aus `main` einen neuen
+Branch `preview-release/<vollständige Commit-SHA>` **auf genau diesem Commit**
+anlegen. Der Workflow `Project preview release` reagiert auf die Erstellung
+des Branches. Er sammelt freigegebene Windows-, Linux-, macOS-, Debian- und
+OCI-Artefakte aus erfolgreichen Main-Builds desselben Commits, baut die
+regulär signierte ARM64-APK und prüft Signatur, App-ID, Prüfsumme und
+SMS-Berechtigungen vor der Veröffentlichung.
+
+Das GitHub-Prerelease `preview-<12 Zeichen der Commit-SHA>` enthält
+Direktdownloads, Prüfsummen und den festen Container-Digest. Der Workflow
+behält `latest` und die stabilen Versionstags unverändert. Fehlt ein Build,
+die Signatur oder ein Paket, wird kein unvollständiges Release veröffentlicht.
+Ein abgebrochener Upload kann einen unveröffentlichten GitHub-Entwurf
+hinterlassen; diesen prüfen, nicht still ersetzen. Die App-ID und der
+Android-Update-Schlüssel bleiben gleich. Eine APK mit niedrigerem
+`versionCode` kann Android trotzdem als Update ablehnen.
+
 ## Sicherheitsgrenze
 
 Docker wird absichtlich nicht pauschal mit `--privileged` betrieben. Web/Federation benötigen diese Rechte nicht. Nur der getrennte Netzwerkworker erhält die dokumentierten Capabilities. Wer `--privileged` verwendet, erweitert Angriffsfläche und Verantwortung erheblich und verlässt die unterstützte Standardkonfiguration.
