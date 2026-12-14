@@ -1,4 +1,5 @@
 """Fixed Linux worker diagnostics: file freshness, not authorization."""
+import errno
 import json
 import os
 import stat
@@ -55,3 +56,37 @@ class LinuxWorkerReadinessTest(unittest.TestCase):
                 target.unlink()
                 os.mkfifo(target)
                 self.assertEqual(unavailable, configured_worker_readiness({"libreoffice"}, now=102))
+
+    def test_invalid_report_closes_descriptor_on_every_failure(self):
+        real_open = os.open
+        with tempfile.TemporaryDirectory() as work:
+            regular = Path(work) / "worker.json"
+            regular.write_text("{}")
+            for path, fail_stream in ((Path(work), False), (regular, True)):
+                with self.subTest(path=path.name, fail_stream=fail_stream):
+                    descriptors = []
+
+                    def record_open(*args, **kwargs):
+                        descriptor = real_open(*args, **kwargs)
+                        descriptors.append(descriptor)
+                        return descriptor
+
+                    try:
+                        with patch.dict(os.environ, {"SIMPLEOFFICE_LINUX_WORKER_STATUS_FILE": str(path)}), patch(
+                            "simpleoffice_linux_worker_readiness.os.open", side_effect=record_open,
+                        ), patch("simpleoffice_linux_worker_readiness.os.fdopen", wraps=os.fdopen) as fdopen:
+                            if fail_stream:
+                                fdopen.side_effect = OSError("synthetic stream construction failure")
+                            self.assertEqual({"gedit": "unavailable"}, configured_worker_readiness({"gedit"}, now=100))
+                        self.assertEqual(1, len(descriptors))
+                        with self.assertRaises(OSError) as closed:
+                            os.fstat(descriptors[0])
+                        self.assertEqual(errno.EBADF, closed.exception.errno)
+                    finally:
+                        # Keep a red regression run from leaking the test descriptor.
+                        for descriptor in descriptors:
+                            try:
+                                os.close(descriptor)
+                            except OSError as exc:
+                                if exc.errno != errno.EBADF:
+                                    raise
