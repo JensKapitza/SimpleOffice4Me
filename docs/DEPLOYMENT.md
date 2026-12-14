@@ -262,7 +262,8 @@ regulär signierte ARM64-APK und prüft Signatur, App-ID, Prüfsumme und
 SMS-Berechtigungen vor der Veröffentlichung.
 
 Das GitHub-Prerelease `preview-<12 Zeichen der Commit-SHA>` enthält
-Direktdownloads, Prüfsummen und den festen Container-Digest. Der Workflow
+Direktdownloads, Prüfsummen, das validierte Komponentenverzeichnis (SBOM)
+und den festen Container-Digest. Der Workflow
 behält `latest` und die stabilen Versionstags unverändert. Fehlt ein Build,
 die Signatur oder ein Paket, wird kein unvollständiges Release veröffentlicht.
 Ein abgebrochener Upload kann einen unveröffentlichten GitHub-Entwurf

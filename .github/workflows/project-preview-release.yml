@@ -124,6 +124,31 @@ jobs:
           [[ "${#apk[@]}" == 1 ]]
           cp -- "${apk[0]}" release-files/
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+
+      - name: Generate and validate the preview SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
+          python -m pip install --editable '.[security,sbom]'
+          python tools/generate_sbom.py --xml-output artifacts/sbom.cdx.xml
+          python -m json.tool artifacts/sbom.cdx.json >/dev/null
+          validator="$RUNNER_TEMP/cyclonedx"
+          curl --fail --location --retry 3 \
+            https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.33.1/cyclonedx-linux-x64 \
+            --output "$validator"
+          printf '%s  %s\n' 'bfc8b2538da86fe239bc53658bbb63c1c8c510a293c1e6891aa5bea5d3c58746' "$validator" | sha256sum --check --status
+          chmod 0755 "$validator"
+          for kind in json xml; do
+            test -s "artifacts/sbom.cdx.$kind"
+            "$validator" validate --input-file "artifacts/sbom.cdx.$kind" --input-format "$kind" \
+              --input-version v1_6 --fail-on-errors
+            cp "artifacts/sbom.cdx.$kind" "release-files/SimpleOffice4Me-Preview-sbom.cdx.$kind"
+          done
+
       - name: Record the immutable container digest and file checksums
         shell: bash
         run: |

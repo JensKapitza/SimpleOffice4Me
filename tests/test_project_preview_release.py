@@ -29,6 +29,16 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         self.assertNotIn("simpleoffice4me-android-installable", PREVIEW)
         self.assertNotIn("SMS-IMPORT.apk", PREVIEW)
 
+    def test_validated_sbom_is_included_before_the_release_checksums(self):
+        sbom = PREVIEW.index("Generate and validate the preview SBOM")
+        checksums = PREVIEW.index("Record the immutable container digest")
+        section = PREVIEW[sbom:checksums]
+        self.assertIn("tools/generate_sbom.py", section)
+        self.assertIn("for kind in json xml", section)
+        self.assertIn("sha256sum --check --status", section)
+        self.assertIn("--fail-on-errors", section)
+        self.assertIn("release-files/SimpleOffice4Me-Preview-sbom.cdx.", section)
+
     def test_publishing_is_separate_and_requires_complete_preview(self):
         collect, publish = PREVIEW.split("  publish:\n", 1)
         self.assertNotIn("contents: write", collect)
