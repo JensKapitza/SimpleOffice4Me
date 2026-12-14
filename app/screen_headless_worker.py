@@ -31,12 +31,13 @@ async def run_headless_view(
     """
     if not owner or not viewer or not 0 < lifetime_seconds <= 300:
         raise ValueError("A named owner, viewer and bounded timeout are required")
+    slot = screen_share.reserve_headless_view(owner, viewer)
+    if slot is None:
+        return "limit"
     timer = asyncio.timeout(lifetime_seconds)
     try:
         async with timer, open_peer() as peer:
-            view = screen_share.register_headless_view(owner, viewer, peer.offer)
-            if view is None:
-                return "limit"
+            view = screen_share.register_headless_view(owner, viewer, peer.offer, reservation=slot)
             session_id = view["session_id"]
             try:
                 on_created(view)
@@ -57,3 +58,5 @@ async def run_headless_view(
         if not timer.expired():
             raise
         return "expired"
+    finally:
+        screen_share.release_headless_reservation(slot)

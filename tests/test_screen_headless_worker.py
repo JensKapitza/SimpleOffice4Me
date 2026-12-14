@@ -78,9 +78,60 @@ class HeadlessWorkerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual({}, screen_share._sessions)
                 self.stopped.assert_called_once()
 
-    async def test_capacity_limit_disposes_peer_without_publishing(self):
+    async def test_capacity_limit_never_opens_peer(self):
         with patch.object(screen_share, "_MAX_SESSIONS", 0):
             self.assertEqual("limit", await run_headless_view(
                 "owner", "viewer", self.open_peer, self.created.put_nowait))
         self.assertTrue(self.created.empty())
-        self.stopped.assert_called_once()
+        self.stopped.assert_not_called()
+
+    async def test_pending_start_consumes_slot_and_releases_after_cancellation(self):
+        started = asyncio.Event()
+        open_count = 0
+
+        @asynccontextmanager
+        async def starting():
+            nonlocal open_count
+            open_count += 1
+            started.set()
+            await asyncio.Event().wait()
+            yield self.peer
+
+        with patch.object(screen_share, "_MAX_SESSIONS_PER_USER", 1):
+            first = asyncio.create_task(run_headless_view(
+                "owner", "viewer", starting, self.created.put_nowait))
+            try:
+                await asyncio.wait_for(started.wait(), 1)
+                self.assertEqual("limit", await run_headless_view(
+                    "owner", "other-viewer", starting, self.created.put_nowait))
+                self.assertEqual(1, open_count)
+                self.assertTrue(self.created.empty())
+                self.assertIsNone(screen_share._new_session("owner"))
+            finally:
+                first.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await first
+            self.assertEqual({}, screen_share._headless_reservations)
+            self.assertEqual("expired", await run_headless_view(
+                "owner", "viewer", self.open_peer, self.created.put_nowait, lifetime_seconds=.05))
+            self.stopped.assert_called_once()
+            self.assertEqual({}, screen_share._sessions)
+
+    async def test_failed_peer_start_releases_slot(self):
+        @asynccontextmanager
+        async def unavailable():
+            raise OSError("isolated test")
+            yield
+
+        with patch.object(screen_share, "_MAX_SESSIONS", 1):
+            with self.assertRaises(OSError):
+                await run_headless_view("owner", "viewer", unavailable, self.created.put_nowait)
+            self.assertEqual({}, screen_share._headless_reservations)
+            with self.assertRaises(ValueError):
+                invalid = screen_share.reserve_headless_view("owner", "viewer")
+                try:
+                    screen_share.register_headless_view("owner", "different", OFFER, reservation=invalid)
+                finally:
+                    screen_share.release_headless_reservation(invalid)
+            self.assertEqual({}, screen_share._sessions)
+            self.assertEqual({}, screen_share._headless_reservations)
