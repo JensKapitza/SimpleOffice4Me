@@ -109,3 +109,29 @@ class FederationDiscoveryResponseCleanupTests(unittest.TestCase):
                 )
             connect.assert_called_once_with("https", "127.0.0.1", 443, "127.0.0.1", 2)
         self.assertEqual(-1, client.fileno())
+
+    def test_https_body_timeout_does_not_fall_back_to_http(self):
+        client, server = socket.socketpair()
+        self.addCleanup(client.close)
+        self.addCleanup(server.close)
+        client.settimeout(0.1)
+        server.settimeout(2)
+        server.sendall(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 23\r\n\r\n"
+            b'{"peer_id":',
+        )
+        # Leave the server open: the HTTP response has begun, but the body stalls.
+        connection = http.client.HTTPConnection("127.0.0.1", timeout=0.1)
+        self.addCleanup(connection.close)
+        connection.sock = client
+        with patch.object(
+            endpoint, "_connection_for",
+            side_effect=[connection, AssertionError("unexpected HTTP fallback")],
+        ) as connect:
+            with self.assertRaisesRegex(ValueError, "peer discovery response could not be read") as failure:
+                endpoint.fetch_discovery_profile_auto(
+                    "127.0.0.1", timeout=0.1, allow_private=False, allow_loopback=True,
+                )
+            self.assertIsInstance(failure.exception.__cause__, TimeoutError)
+            connect.assert_called_once_with("https", "127.0.0.1", 443, "127.0.0.1", 0.1)
+        self.assertEqual(-1, client.fileno())

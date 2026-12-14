@@ -280,6 +280,10 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
                 raw = response.read(_MAX_DISCOVERY_RESPONSE + 1)
             except http.client.IncompleteRead as exc:
                 raise ValueError("peer discovery response is incomplete") from exc
+            except (OSError, http.client.HTTPException) as exc:
+                # A response has already arrived on this transport. Do not retry
+                # over HTTP just because its body could not be read.
+                raise ValueError("peer discovery response could not be read") from exc
             if len(raw) > _MAX_DISCOVERY_RESPONSE:
                 raise ValueError("peer discovery response is too large")
             # A bounded HTTPResponse.read can return at EOF without raising
