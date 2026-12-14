@@ -93,11 +93,11 @@ class WorkflowActionPinTests(unittest.TestCase):
     def test_ci_pip_bootstrap_is_hash_locked_in_consuming_workflows(self):
         root = Path(__file__).resolve().parents[1]
         lock_text = (root / "requirements-ci-pip.txt").read_text(encoding="utf-8")
-        self.assertIn("pip==26.3", lock_text)
+        self.assertIn("pip==26.3.1", lock_text)
         self.assertEqual(
             {
-                "6c36ae7da8695be67e3cd9f7d87919667ced53f57ce2ede75d89b5912ed2bc4c",
-                "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13",
+                "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb",
+                "ee241985dd691cdaad474d27452e5014a546fb24b174c8b6419f8b77792c6a79",
             },
             set(re.findall(r"--hash=sha256:([0-9a-f]{64})", lock_text)),
         )
@@ -360,9 +360,9 @@ class WorkflowActionPinTests(unittest.TestCase):
         apk_lock = (root / "requirements-ci-android-apk.txt").read_text(
             encoding="utf-8",
         )
-        self.assertIn("pip==26.3", wheel_lock)
+        self.assertIn("pip==26.3.1", wheel_lock)
         self.assertNotIn("pip==26.1.2", wheel_lock)
-        for package in ("pip==26.3", "cibuildwheel==4.3.5", "wheel==0.48.0"):
+        for package in ("pip==26.3.1", "cibuildwheel==4.4.0", "wheel==0.48.0"):
             with self.subTest(package=package):
                 lines = wheel_lock.splitlines()
                 start = next(
@@ -389,7 +389,7 @@ class WorkflowActionPinTests(unittest.TestCase):
         self.assertIn("--require-hashes", native_workflow)
         self.assertIn("requirements-ci-android-wheels.txt", native_workflow)
         self.assertNotIn("pip install --upgrade pip", native_workflow)
-        self.assertNotIn("pip install 'cibuildwheel==4.3.5'", native_workflow)
+        self.assertNotRegex(native_workflow, r"""pip install\s+['"]?cibuildwheel==""")
         self.assertIn("requirements-ci-android-apk.txt", apk_workflow)
         self.assertNotIn("pip install 'Pillow==13.0.0'", apk_workflow)
         self.assertNotIn("pip install 'wheel==0.48.0'", native_workflow)
