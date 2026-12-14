@@ -34,7 +34,7 @@ web-export = [
   "playwright==1.65.3",
 ]
 ocr = [
-  "rapidocr==3.10.0",
+  "rapidocr==3.10.1",
   "onnxruntime==1.32.0",
 ]
 security = [

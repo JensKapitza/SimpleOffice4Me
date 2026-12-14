@@ -49,7 +49,7 @@ class DesktopOcrDependenciesTests(unittest.TestCase):
 
     def test_rapidocr_remains_enabled(self):
         project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertIn("rapidocr==3.10.0", project["project"]["optional-dependencies"]["ocr"])
+        self.assertIn("rapidocr==3.10.1", project["project"]["optional-dependencies"]["ocr"])
 
     def test_electron_intel_macos_requires_native_installer_and_runtime_checks(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
