@@ -419,13 +419,17 @@ def find_pdf_text(document_id: str):
             raise ReadAloudError("document_unavailable", 404)
         if version != reader_version(document):
             raise ReadAloudError("document_changed", 409)
-        if hasattr(sys, "getandroidapilevel"):
+        embedded_android = hasattr(sys, "getandroidapilevel")
+        if embedded_android and not android_pdf_ocr.window_configured():
             raise ReadAloudError("pdf_extractor_unavailable", 503)
         if not _PDF_FIND_SLOT.acquire(blocking=False):
             raise ReadAloudError("read_aloud_busy", 503)
         try:
             with staged_speech_pdf(storage, document, MAX_READ_ALOUD_PDF_BYTES) as source:
-                total, pages = pdf_find_window(source, start)
+                if not embedded_android:
+                    total, pages = pdf_find_window(source, start)
+                else:
+                    total, pages = android_pdf_ocr.extract_window(source, start)
         finally:
             _PDF_FIND_SLOT.release()
         current, current_suffix = _speech_document(document_id)
