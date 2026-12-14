@@ -58,7 +58,7 @@ jobs:
         run: |
           bash tools/ci_prepare_ubuntu_browser_sources.sh
           sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::http::Timeout=15 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::http::Timeout=15 install -y --no-install-recommends xvfb ffmpeg x11-utils xfonts-base
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::http::Timeout=15 install -y --no-install-recommends xvfb ffmpeg x11-utils xfonts-base dbus-daemon gedit
       - name: Install locked media test tooling and Chromium
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci-browser.txt -r requirements-ci-headless-screen.txt
@@ -72,5 +72,6 @@ jobs:
           export SIMPLEOFFICE_DOCUMENT_ROOT="$SIMPLEOFFICE_STATE_DIR/documents"
           python -m unittest -v tests.test_screen_headless_source tests.test_screen_headless_peer tests.test_screen_headless_media tests.test_screen_headless_worker tests.test_screen_share tests.test_screen_headless_channel
           python -m tools.screen_headless_viewer_smoke
+          python -m tools.screen_headless_viewer_smoke --gedit
           python -m tools.screen_headless_viewer_smoke --worker-expires
           python -m tools.screen_headless_viewer_smoke --chromium-only --source-ends
