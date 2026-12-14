@@ -57,7 +57,9 @@ async function quitPackagedApp(inspector, getExit, isClosed, backendUrl, wait, p
 
 async function main() {
   assert.equal(process.platform, 'darwin');
-  assert.equal(process.arch, 'x64');
+  const expectedArch = process.argv[3] ?? 'x64';
+  assert.ok(['x64', 'arm64'].includes(expectedArch), 'Invalid macOS smoke architecture');
+  assert.equal(process.arch, expectedArch);
   const executable = fs.realpathSync(path.join(process.argv[2], 'Contents/MacOS/SimpleOffice4Me'));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'simpleoffice-macos-smoke-'));
   for (const name of ['userData', 'sessionData', 'documents']) fs.mkdirSync(path.join(root, name));
@@ -104,7 +106,7 @@ async function main() {
     assert.ok(frame, 'Packaged Electron never reached its real main entry');
     await socket.evaluate(`(() => {
       const electron = require('electron');
-      if (electron.app.isReady() || !electron.app.isPackaged || process.arch !== 'x64') throw Error('Wrong runtime');
+      if (electron.app.isReady() || !electron.app.isPackaged || process.arch !== ${JSON.stringify(expectedArch)}) throw Error('Wrong runtime');
       globalThis.__miniSmokeElectron = electron;
       const root = ${JSON.stringify(root)};
       for (const name of ['userData', 'sessionData', 'documents']) {
@@ -133,7 +135,7 @@ async function main() {
     }, 90000, 'native application window and bundled Python');
     await quitPackagedApp(socket, () => exit, () => closed, backendUrl, waitFor, listenerClosed);
     socket = null;
-    console.log('Intel macOS DMG smoke: packaged window and bundled backend served the application over loopback and shut down normally');
+    console.log('macOS DMG smoke: packaged window and bundled backend served the application over loopback and shut down normally');
   }, async () => {
     socket?.close();
     // Forced cleanup is only a fallback after a failed smoke test, never the success path.
@@ -146,7 +148,7 @@ async function main() {
     }
     if (child.pid && !closed) await waitFor(() => closed, 5000, 'cleanup stdout/stderr drained');
     fs.rmSync(root, {recursive: true, force: true});
-  }, () => console.error('Intel macOS DMG smoke: cleanup also failed'));
+  }, () => console.error('macOS DMG smoke: cleanup also failed'));
 }
 
 module.exports = {evaluateForStage, quitPackagedApp, withSmokeCleanup};
