@@ -1,4 +1,6 @@
+import os
 import tempfile
+from threading import Thread
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -89,6 +91,53 @@ class PersonnelGuidedClockTest(unittest.TestCase):
         self.client.post("/personnel/punch/clock_in?pwa=clock")
         with app.app_context():
             self.assertEqual(1, database.get_db().execute("SELECT COUNT(*) FROM employee_punch").fetchone()[0])
+
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_PERSONNEL_BROWSER") == "1", "Chromium personnel gate")
+    def test_focused_clock_at_mobile_width_returns_and_punches_by_keyboard(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        # Exercise the real session cookie and CSRF middleware, not a bypassed test POST.
+        app.config["TESTING"] = False
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                origin = f"http://127.0.0.1:{server.server_port}"
+                clock_path = f"{origin}/personnel?pwa=clock"
+                with sync_playwright() as runtime, runtime.chromium.launch() as browser:
+                    context = browser.new_context(
+                        viewport={"width": 360, "height": 740},
+                        locale="de-DE", is_mobile=True, has_touch=True, service_workers="block",
+                    )
+                    context.route("**/*", lambda route: route.continue_()
+                                  if route.request.url.startswith(origin + "/") else route.abort())
+                    page = context.new_page()
+                    page.goto(clock_path)
+                    expect(page).to_have_url(f"{origin}/auth/login?view=clock")
+                    page.locator("#username").fill("jens")
+                    page.locator("#password").fill("sicheres-passwort")
+                    page.locator('form').filter(has=page.locator("#password")).locator('button[type="submit"]').click()
+                    expect(page).to_have_url(clock_path)
+                    expect(page.get_by_role("heading", name="Stempeluhr")).to_be_visible()
+                    expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "/static/manifest-clock.webmanifest")
+                    for marker in ("data-web-export-toolbar", "data-mobile-bar", "data-mobile-fab", "data-v3-search-open"):
+                        expect(page.locator(f"[{marker}]")).to_have_count(0)
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+                    button = page.get_by_role("button", name="Kommen", exact=True)
+                    expect(button).to_be_in_viewport()
+                    button.press("Enter")
+                    expect(page.get_by_text("Arbeitszeit läuft", exact=True)).to_be_visible()
+                    expect(page).to_have_url(clock_path)
+                    page.goto(f"{origin}/personnel")
+                    expect(page.get_by_text("Arbeitszeit läuft", exact=True)).to_be_visible()
+                    expect(page.locator("[data-mobile-bar]")).to_have_count(1)
+                    with app.app_context():
+                        punches = database.get_db().execute("SELECT action FROM employee_punch").fetchall()
+                        self.assertEqual(["clock_in"], [row["action"] for row in punches])
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def test_account_without_employee_gets_only_the_clock_notice(self):
         self._page()
