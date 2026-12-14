@@ -132,3 +132,23 @@ class PeerClockFramingTests(unittest.TestCase):
         ):
             with self.subTest(header=header), self.assertRaisesRegex(ValueError, "invalid clock response"):
                 self.read_response(header, body)
+
+    def test_malformed_or_folded_headers_are_rejected(self):
+        for header in (
+            b"Bad header\r\nContent-Length: 1000\r\n",
+            b"Content-Length : 1000\r\n",
+            b" Content-Length: 1000\r\n",
+        ):
+            with self.subTest(header=header), self.assertRaisesRegex(ValueError, "invalid clock response"):
+                self.read_response(header, self.payload)
+
+    def test_duplicate_content_type_is_rejected(self):
+        for header in (b"Content-Type: text/html\r\n", b"Content-Type: application/json\r\n"):
+            with self.subTest(header=header), self.assertRaisesRegex(ValueError, "invalid clock response"):
+                self.read_response(header, self.payload)
+
+    def test_regular_headers_still_work(self):
+        self.assertEqual(self.payload, self.read_response(b"X-Trace: fixture\r\n", self.payload))
+        self.assertEqual(self.payload, self.read_response(f"Content-Length: {len(self.payload)}\r\n".encode(), self.payload))
+        chunk = f"{len(self.payload):x}\r\n".encode() + self.payload + b"\r\n0\r\n\r\n"
+        self.assertEqual(self.payload, self.read_response(b"Transfer-Encoding: chunked\r\n", chunk))
