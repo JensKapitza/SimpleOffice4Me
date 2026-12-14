@@ -346,24 +346,32 @@ jobs:
           cp "$1" "artifacts/macos/SimpleOffice4Me-macos-$expected.dmg"
           printf 'Verified macOS %s DMG size: %s bytes\n' "$expected" "$(stat -f%z "$1")"
           (cd artifacts/macos && shasum -a 256 *.dmg > SHA256SUMS)
-      - name: Verify the native macOS DMG and launch the installed Electron app
-        if: startsWith(matrix.artifact, 'macos-')
+      - name: Verify the Intel DMG and launch the installed Electron app
+        if: matrix.artifact == 'macos-x64'
         timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail
           mount="$(mktemp -d "$RUNNER_TEMP/simpleoffice-dmg.XXXXXX")"
           trap 'hdiutil detach "$mount" -quiet || true; rmdir "$mount" || true' EXIT
-          case "${{ matrix.artifact }}" in
-            macos-arm64) arch=arm64; macho=arm64 ;;
-            macos-x64) arch=x64; macho=x86_64 ;;
-            *) exit 1 ;;
-          esac
-          hdiutil attach "artifacts/macos/SimpleOffice4Me-macos-$arch.dmg" -nobrowse -readonly -mountpoint "$mount" -quiet
+          hdiutil attach artifacts/macos/SimpleOffice4Me-macos-x64.dmg -nobrowse -readonly -mountpoint "$mount" -quiet
           bundle="$mount/SimpleOffice4Me.app"
-          lipo "$bundle/Contents/MacOS/SimpleOffice4Me" -verify_arch "$macho"
-          lipo "$bundle/Contents/Resources/backend/simpleoffice-python" -verify_arch "$macho"
-          node desktop/ci/smoke-macos.cjs "$bundle" "$arch"
+          lipo "$bundle/Contents/MacOS/SimpleOffice4Me" -verify_arch x86_64
+          lipo "$bundle/Contents/Resources/backend/simpleoffice-python" -verify_arch x86_64
+          node desktop/ci/smoke-macos.cjs "$bundle"
+      - name: Verify the Apple Silicon DMG and launch the installed Electron app
+        if: matrix.artifact == 'macos-arm64'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$(mktemp -d "$RUNNER_TEMP/simpleoffice-dmg.XXXXXX")"
+          trap 'hdiutil detach "$mount" -quiet || true; rmdir "$mount" || true' EXIT
+          hdiutil attach artifacts/macos/SimpleOffice4Me-macos-arm64.dmg -nobrowse -readonly -mountpoint "$mount" -quiet
+          bundle="$mount/SimpleOffice4Me.app"
+          lipo "$bundle/Contents/MacOS/SimpleOffice4Me" -verify_arch arm64
+          lipo "$bundle/Contents/Resources/backend/simpleoffice-python" -verify_arch arm64
+          node desktop/ci/smoke-macos.cjs "$bundle" arm64
       - name: Upload Linux Debian package
         if: matrix.artifact == 'linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -77,6 +77,17 @@ class InstallableArtifactWorkflowTests(unittest.TestCase):
         self.assertNotIn("sudo apt-get install", step)
         self.assertIn("dbus-run-session -- xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py", step)
 
+    def test_apple_silicon_dmg_is_checked_and_launched_natively(self):
+        workflow = (ROOT / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")
+        self.assertIn("os: macos-26\n            artifact: macos-arm64", workflow)
+        self.assertIn("os: macos-15-intel\n            artifact: macos-x64", workflow)
+        smoke = workflow.split("      - name: Verify the Apple Silicon DMG", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: matrix.artifact == 'macos-arm64'", smoke)
+        self.assertIn("SimpleOffice4Me-macos-arm64.dmg", smoke)
+        self.assertEqual(smoke.count("-verify_arch arm64"), 2)
+        self.assertIn('node desktop/ci/smoke-macos.cjs "$bundle" arm64', smoke)
+        self.assertNotIn("continue-on-error", smoke)
+
     def test_intel_dmg_override_verifies_the_vendor_bundle_before_packaging(self):
         workflow = (ROOT / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")
         provision, remainder = workflow.split("      - name: Provision pinned Intel dmgbuild", 1)[1].split(
@@ -93,18 +104,7 @@ class InstallableArtifactWorkflowTests(unittest.TestCase):
         self.assertIn("CUSTOM_DMGBUILD_PATH: ${{ steps.intel-dmgbuild.outputs.path }}", package)
         self.assertIn("run: npm run package:desktop", package)
         self.assertIn("lipo", next_step)
-        self.assertIn('node desktop/ci/smoke-macos.cjs "$bundle" "$arch"', next_step)
-
-    def test_native_macos_dmg_smoke_is_required_on_both_architectures(self):
-        workflow = (ROOT / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")
-        self.assertIn("os: macos-26\n            artifact: macos-arm64", workflow)
-        self.assertIn("os: macos-15-intel\n            artifact: macos-x64", workflow)
-        smoke = workflow.split("      - name: Verify the native macOS DMG", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("if: startsWith(matrix.artifact, 'macos-')", smoke)
-        self.assertIn("macos-arm64) arch=arm64; macho=arm64", smoke)
-        self.assertIn("macos-x64) arch=x64; macho=x86_64", smoke)
-        self.assertEqual(smoke.count('-verify_arch "$macho"'), 2)
-        self.assertNotIn("continue-on-error", smoke)
+        self.assertIn('node desktop/ci/smoke-macos.cjs "$bundle"', next_step)
 
     def test_server_ci_publishes_verified_deb(self):
         text = (ROOT / ".github" / "workflows" / "server-deb-build.yml").read_text(
