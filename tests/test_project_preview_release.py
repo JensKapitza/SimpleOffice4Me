@@ -46,6 +46,69 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         self.assertNotIn("simpleoffice4me-android-installable", PREVIEW)
         self.assertNotIn("SMS-IMPORT.apk", PREVIEW)
 
+
+    def test_container_digest_requires_both_exact_source_configs(self):
+        import json
+        import os
+        import shutil
+        import tempfile
+        import textwrap
+
+        if shutil.which("jq") is None:
+            self.skipTest("jq required to exercise the exact release shell")
+        section = PREVIEW.split("      - name: Record the immutable container digest", 1)[1]
+        inline = textwrap.dedent(section.split("run: |\n", 1)[1].split("\n\n      - uses:", 1)[0])
+        code = inline[: inline.index("{\n")] + 'printf "%s\\n" "$digest"'
+        source = "e" * 40
+        index_digest = "sha256:" + "1" * 64
+        children = {"amd64": "sha256:" + "2" * 64, "arm64": "sha256:" + "3" * 64}
+        registry = "ghcr.io/example/project"
+        index = {"digest": index_digest, "manifests": [
+            {"digest": digest, "platform": {"os": "linux", "architecture": arch}}
+            for arch, digest in children.items()
+        ]}
+        expected = {
+            registry + ":sha-" + source[:7]: index,
+            **{registry + "@" + digest: {
+                "os": "linux", "architecture": arch,
+                "config": {"Labels": {"org.opencontainers.image.revision": source}},
+            } for arch, digest in children.items()},
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            fake = Path(temp, "docker")
+            fake.write_text(
+                "#!/usr/bin/env python3\nimport json, os, sys\n"
+                "print(json.dumps(json.loads(os.environ['FAKE_REGISTRY'])[sys.argv[-1]]))\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o700)
+            cases = (
+                ("both exact", None, True),
+                ("stale arm64", {"os": "linux", "architecture": "arm64", "config": {
+                    "Labels": {"org.opencontainers.image.revision": source[:7] + "f" * 33},
+                }}, False),
+                ("missing amd64 revision", {"os": "linux", "architecture": "amd64", "config": {}}, False),
+                ("ambiguous index", {"digest": index_digest, "manifests": [
+                    *index["manifests"], index["manifests"][0],
+                ]}, False),
+            )
+            for label, change, accepted in cases:
+                with self.subTest(case=label):
+                    responses = expected.copy()
+                    if label == "stale arm64":
+                        responses[registry + "@" + children["arm64"]] = change
+                    elif label == "missing amd64 revision":
+                        responses[registry + "@" + children["amd64"]] = change
+                    elif label == "ambiguous index":
+                        responses[registry + ":sha-" + source[:7]] = change
+                    env = {**os.environ, "PATH": temp + os.pathsep + os.environ["PATH"],
+                           "GH_REPO": "Example/Project", "GITHUB_SHA": source,
+                           "FAKE_REGISTRY": json.dumps(responses)}
+                    result = subprocess.run(["bash", "-c", code], env=env, timeout=10,
+                                            capture_output=True, text=True, check=False)
+                    self.assertEqual(accepted, result.returncode == 0, result.stderr)
+                    self.assertEqual(index_digest if accepted else "", result.stdout.strip())
+
     def test_validated_sbom_is_included_before_the_release_checksums(self):
         sbom = PREVIEW.index("Generate and validate the preview SBOM")
         checksums = PREVIEW.index("Record the immutable container digest")

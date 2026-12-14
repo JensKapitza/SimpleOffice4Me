@@ -158,8 +158,18 @@ jobs:
           image="ghcr.io/${GH_REPO,,}"
           manifest="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$image:sha-${GITHUB_SHA:0:7}")"
           digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$manifest")"
-          jq -e 'any(.manifests[]; .platform.os == "linux" and .platform.architecture == "amd64") and
-                 any(.manifests[]; .platform.os == "linux" and .platform.architecture == "arm64")' <<<"$manifest" >/dev/null
+          # The short tag is only a lookup. Verify the source on each immutable
+          # child referenced by that exact index before advertising its digest.
+          for arch in amd64 arm64; do
+            child="$(jq -er --arg arch "$arch" \
+              '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] |
+               if length == 1 then .[0].digest | select(test("^sha256:[0-9a-f]{64}$")) else error("Expected one Linux manifest per architecture") end' \
+              <<<"$manifest")"
+            config="$(docker buildx imagetools inspect --format '{{json .Image}}' "$image@$child")"
+            jq -e --arg sha "$GITHUB_SHA" --arg arch "$arch" \
+              '.os == "linux" and .architecture == $arch and .config.Labels["org.opencontainers.image.revision"] == $sha' \
+              <<<"$config" >/dev/null
+          done
           {
             printf 'SimpleOffice4Me Vorschau / Preview\n\nCommit: %s\n\n' "$GITHUB_SHA"
             printf 'Podman oder Docker: %s@%s\n' "$image" "$digest"
