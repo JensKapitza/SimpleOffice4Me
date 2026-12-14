@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+const start = source.indexOf('  function listenFast(op, profile) {');
+const end = source.indexOf('\n  async function startReceiving', start);
+assert.ok(start >= 0 && end > start);
+const receiver = source.slice(start, end);
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function deferred() {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return {promise, resolve};
+}
+function harness({opening, writing, verifying, size = 1800, mode = 'qpsk', metaMode = mode} = {}) {
+  const id = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
+  const meta = {id, size, count: Math.ceil((size + 56) / 1784), mode: metaMode, hash: new Uint8Array(32)};
+  const calls = {opens: 0, writes: [], closes: 0, verifies: 0, blobs: 0, results: 0, errors: []};
+  const sink = {
+    async write(index, bytes, offset) { calls.writes.push({index, size: bytes.length, offset}); await writing?.promise; },
+    async close() { calls.closes++; },
+    async verify() { calls.verifies++; return verifying ? await verifying.promise : true; },
+    async toBlob() { calls.blobs++; return {}; },
+  };
+  let emit, timer = 0;
+  const timers = new Set();
+  const node = () => ({connect() {}, gain: {value: 1}});
+  const op = {ctx: {createMediaStreamSource: node, createScriptProcessor: node, createGain: node}, stream: {}};
+  const progress = {hidden: true, value: 0};
+  const status = {textContent: ''};
+  const context = {
+    active: op, Uint8Array, progress, status, op, mode,
+    fast: {META_FAST: 56, CHUNK: 1784, Decoder: class { constructor(_profile, cb) { emit = cb; } },
+      parseMeta: () => ({...meta}), duration: () => 1, mediaType: () => null},
+    openSink: async () => { calls.opens++; await opening?.promise; return sink; },
+    setTimeout() { timers.add(++timer); return timer; },
+    clearTimeout(id) { timers.delete(id); },
+    msg: (_de, en) => en,
+    showFastResult() { calls.results++; },
+    failure(_op, error) { calls.errors.push(error); finish(); },
+    finish,
+  };
+  function finish() {
+    context.active = null;
+    timers.delete(op.deadline);
+    if (op.sink) op.sink.close();
+    status.textContent = 'stopped';
+  }
+  vm.runInNewContext(receiver + '\nlistenFast(op, {mode, rate: 48000});', context);
+  function frame(seq, overrides = {}) {
+    emit({seq, count: meta.count, key: id, mode: mode === 'qam16' ? 1 : 0, payload: new Uint8Array(1784), ...overrides});
+  }
+  return {calls, frame, finish, progress, status, timers};
+}
+
+test('foreign frame zero does not open a sink or poison the next valid session', async () => {
+  const h = harness();
+  h.frame(0, {key: new Uint8Array(8)});
+  await flush();
+  assert.equal(h.calls.opens, 0);
+  h.frame(0);
+  h.frame(1);
+  await flush();
+  assert.equal(h.calls.results, 1);
+});
+
+test('inconsistent frame zero count or mode cannot open a sink', async () => {
+  for (const bad of [{count: 3}, {mode: 1}]) {
+    const h = harness();
+    h.frame(0, bad);
+    await flush();
+    assert.equal(h.calls.opens, 0);
+  }
+});
+
+test('subsequent frames in the wrong mode do not count as received', async () => {
+  const h = harness();
+  h.frame(0);
+  h.frame(1, {mode: 1});
+  await flush();
+  assert.equal(h.calls.writes.length, 1);
+  assert.equal(h.calls.verifies, 0);
+  h.frame(1);
+  await flush();
+  assert.equal(h.calls.results, 1);
+});
+
+test('stop while storage is opening closes late sink without restarting reception', async () => {
+  const opening = deferred();
+  const h = harness({opening});
+  h.frame(0);
+  await flush();
+  h.finish();
+  opening.resolve();
+  await flush();
+  assert.equal(h.calls.closes, 1);
+  assert.equal(h.calls.writes.length, 0);
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.status.textContent, 'stopped');
+});
+
+test('stop while writing cannot update progress or start verification', async () => {
+  const writing = deferred();
+  const h = harness({writing, size: 20});
+  h.frame(0);
+  await flush();
+  assert.equal(h.calls.writes.length, 1);
+  h.finish();
+  writing.resolve();
+  await flush();
+  assert.equal(h.progress.value, 0);
+  assert.equal(h.calls.verifies, 0);
+  assert.equal(h.status.textContent, 'stopped');
+});
+
+test('stop while verifying cannot read the result blob', async () => {
+  const verifying = deferred();
+  const h = harness({verifying, size: 20});
+  h.frame(0);
+  await flush();
+  assert.equal(h.calls.verifies, 1);
+  h.finish();
+  verifying.resolve(true);
+  await flush();
+  assert.equal(h.calls.blobs, 0);
+  assert.equal(h.calls.results, 0);
+});
+
+test('valid transfer still writes exact lengths and publishes only after verification', async () => {
+  const h = harness();
+  h.frame(0);
+  h.frame(1);
+  await flush();
+  assert.deepEqual(h.calls.writes, [{index: 0, size: 1728, offset: 0}, {index: 1, size: 72, offset: 1728}]);
+  assert.equal(h.calls.verifies, 1);
+  assert.equal(h.calls.results, 1);
+  assert.equal(h.calls.errors.length, 0);
+});
+
+test('metadata mode must agree with the selected receiver profile', async () => {
+  const h = harness({metaMode: 'qam16'});
+  h.frame(0);
+  await flush();
+  assert.equal(h.calls.opens, 0);
+});
+
+test('valid QAM-16 transfer remains supported', async () => {
+  const h = harness({mode: 'qam16'});
+  h.frame(0);
+  h.frame(1);
+  await flush();
+  assert.equal(h.calls.results, 1);
+  assert.equal(h.calls.verifies, 1);
+});

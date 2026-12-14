@@ -478,17 +478,25 @@
   function listenFast(op, profile) {
     let meta = null, sink = null, received = new Set(), writeChain = Promise.resolve();
     let startedAt = Date.now(), receivedBytes = 0, firstBytes = null;
+    const expectedMode = profile.mode === 'qam16' ? 1 : 0;
+    const matchesSession = (frame, candidate) => frame.count === candidate.count
+      && frame.key.length === candidate.id.length && frame.key.every((b, i) => b === candidate.id[i]);
     const decoder = new fast.Decoder(profile, frame => {
       if (active !== op || op.finishing) return;
       writeChain = writeChain.then(() => onFastFrame(frame)).catch(error => failure(op, error));
     });
     async function onFastFrame(frame) {
-      if (active !== op || op.finishing) return;
+      if (active !== op || op.finishing || frame.mode !== expectedMode) return;
       if (frame.seq === 0 && !meta) {
-        try { meta = fast.parseMeta(frame.payload); } catch { return; }
-        firstBytes = frame.payload.slice(fast.META_FAST, fast.META_FAST + 16);
-        sink = await openSink(meta);
+        let candidate;
+        try { candidate = fast.parseMeta(frame.payload); } catch { return; }
+        if (candidate.mode !== profile.mode || !matchesSession(frame, candidate)) return;
+        const opened = await openSink(candidate);
+        if (active !== op) { await opened.close(); return; }
+        meta = candidate;
+        sink = opened;
         op.sink = sink;
+        firstBytes = frame.payload.slice(fast.META_FAST, fast.META_FAST + 16);
         clearTimeout(op.deadline);
         const seconds = fast.duration(meta.size, meta.mode, profile.rate) + 900;
         op.deadline = setTimeout(() => finish(op,
@@ -497,12 +505,13 @@
         progress.max = meta.size;
         status.textContent = msg('Datei wird empfangen …', 'Receiving the file …');
       }
-      if (!meta || !sink || !frame.key.every((b, i) => b === meta.id[i]) || frame.count !== meta.count) return;
+      if (!meta || !sink || !matchesSession(frame, meta)) return;
       if (received.has(frame.seq)) return;
       const fileOffset = frame.seq === 0 ? 0 : frame.seq * fast.CHUNK - fast.META_FAST;
       const bytes = frame.seq === 0 ? frame.payload.subarray(fast.META_FAST) : frame.payload;
       const len = Math.min(bytes.length, meta.size - fileOffset);
       await sink.write(frame.seq, bytes.subarray(0, len), fileOffset);
+      if (active !== op) return;
       received.add(frame.seq);
       receivedBytes += len;
       const elapsed = Math.max(1, (Date.now() - startedAt) / 1000);
@@ -517,6 +526,7 @@
       if (received.size === meta.count) {
         op.finishing = true;
         const ok = await sink.verify(meta.hash);
+        if (active !== op) return;
         if (!ok) { failure(op, Error('digest')); return; }
         const type = fast.mediaType(firstBytes || new Uint8Array(0));
         const mime = type?.[0] || 'application/octet-stream';
