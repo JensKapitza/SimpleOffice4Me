@@ -141,9 +141,9 @@ class StartScriptTests(unittest.TestCase):
         self.assertIn('"piper-tts==$PIPER_TTS_VERSION"', script)
         self.assertIn('"rapidocr==$RAPIDOCR_VERSION"', script)
         self.assertIn('"onnxruntime==$ONNXRUNTIME_VERSION"', script)
-        self.assertIn('RAPIDOCR_VERSION="3.10.0"', script)
+        self.assertIn('RAPIDOCR_VERSION="3.10.1"', script)
         self.assertIn('ONNXRUNTIME_VERSION="1.32.0"', script)
-        self.assertEqual(["rapidocr==3.10.0", "onnxruntime==1.32.0"], project["project"]["optional-dependencies"]["ocr"])
+        self.assertEqual(["rapidocr==3.10.1", "onnxruntime==1.32.0"], project["project"]["optional-dependencies"]["ocr"])
         self.assertIn("--only-binary=:all:", script)
         self.assertIn("SIMPLEOFFICE_PIPER_INSTALL:-1", script)
         self.assertIn("SIMPLEOFFICE_OCR_INSTALL:-1", script)
@@ -160,7 +160,7 @@ class StartScriptTests(unittest.TestCase):
     def test_windows_start_installs_missing_optional_ocr_and_piper_wheels(self):
         root = Path(__file__).resolve().parents[1]
         script = (root / "start.bat").read_text(encoding="utf-8")
-        self.assertIn('"rapidocr==3.10.0" "onnxruntime==1.32.0"', script)
+        self.assertIn('"rapidocr==3.10.1" "onnxruntime==1.32.0"', script)
         self.assertIn('"piper-tts==1.8.0"', script)
         self.assertIn("import rapidocr, onnxruntime", script)
         self.assertIn("SIMPLEOFFICE_OCR_INSTALL%\"==\"0", script)
