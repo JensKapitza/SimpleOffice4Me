@@ -115,6 +115,29 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                 detail={"error_type": "CompanionProcessProbeError"},
             )
 
+    def test_linux_worker_report_is_admin_only_and_expires(self) -> None:
+        import json
+        import time
+
+        self.assertEqual(403, self.client.get("/admin/remote").status_code)
+        self._promote_test_admin()
+        self.root.mkdir(parents=True, exist_ok=True)
+        report = self.root / "worker-test.json"
+        report.write_text(json.dumps({
+            "schema": 1, "checked_at": int(time.time()), "profiles": {"libreoffice": "missing_program"},
+        }), encoding="utf-8")
+        LinuxRemotePresets(self.root).change("libreoffice", enabled=True)
+        with patch("app.remote_admin._linux_preset_host", return_value=True), patch.dict(
+                os.environ, {"SIMPLEOFFICE_LINUX_WORKER_STATUS_FILE": str(report)}):
+            fresh = self.client.get("/admin/remote")
+            self.assertEqual(200, fresh.status_code)
+            self.assertIn(b'data-linux-worker-state="missing_program"', fresh.data)
+            self.assertNotIn(str(report).encode(), fresh.data)
+            report.write_text(json.dumps({
+                "schema": 1, "checked_at": 1, "profiles": {"libreoffice": "missing_program"},
+            }), encoding="utf-8")
+            self.assertIn(b'data-linux-worker-state="unavailable"', self.client.get("/admin/remote").data)
+
     def test_linux_admin_can_activate_and_disable_only_fixed_preset_ids(self) -> None:
         self._promote_test_admin()
         expected = "/admin/remote/linux-profiles/libreoffice"

@@ -5,7 +5,7 @@
   </div>
   <div class="card-body">
     <p>{{ 'Enable approved presets for this SimpleOffice installation. This does not install, start or share an application.' if english else 'Aktiviere feste Profile für diese SimpleOffice-Installation. Dabei wird nichts installiert, gestartet oder für andere Konten freigegeben.' }}</p>
-    <p class="small text-secondary">{{ 'Start service not connected yet. Actual availability must be checked on the Linux app service, not in the web container.' if english else 'Startdienst noch nicht angebunden. Ob ein Programm installiert ist, wird später am Linux-App-Dienst geprüft, nicht im Web-Container.' }}</p>
+    <p class="small text-secondary">{{ 'Start service not connected yet. The Linux app worker status only reports prerequisites.' if english else 'Startdienst noch nicht angebunden. Der Linux-Dienst meldet nur, ob die Voraussetzungen erfüllt sind.' }}</p>
     {% if linux_preset_error %}
     <p class="alert alert-warning" role="alert">{{ 'Profile configuration cannot be read. No settings have been changed.' if english else 'Profilkonfiguration ist nicht lesbar. Es wurde nichts geändert.' }}</p>
     {% endif %}
@@ -19,6 +19,18 @@
           <span class="badge {{ 'text-bg-success' if enabled else 'text-bg-secondary' }}">
             {{ ('Enabled' if enabled else 'Disabled') if english else ('Aktiviert' if enabled else 'Deaktiviert') }}
           </span>
+          {% endif %}
+          {% if enabled %}
+          {% set worker_labels = {
+            'prerequisites_present': ('Worker prerequisites detected', 'Voraussetzungen im Linux-Dienst erkannt'),
+            'missing_program': ('Program missing in the worker', 'Programm fehlt im Linux-Dienst'),
+            'missing_capture_support': ('Screen capture support missing', 'Bildschirmaufnahme fehlt im Linux-Dienst'),
+            'missing_private_session_bus': ('Private session service missing', 'Privater Sitzungsdienst fehlt')
+          } %}
+          {% set worker_state = linux_worker_readiness.get(preset.profile_id, 'unavailable') %}
+          <div class="small text-secondary" data-linux-worker-state="{{ worker_state }}">
+            {{ worker_labels.get(worker_state, ('No current worker status', 'Kein aktueller Status vom Linux-Dienst'))[0 if english else 1] }}
+          </div>
           {% endif %}
           <div class="small text-secondary">{{ preset.width }} × {{ preset.height }}</div>
           {% if preset.workspace_only %}
