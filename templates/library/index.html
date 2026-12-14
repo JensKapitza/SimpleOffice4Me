@@ -150,6 +150,8 @@
           {% if not pdf_available %}<p class="small text-secondary">PDF-Vorschau ist hier nicht verfügbar. Bitte eine Bilddatei auswählen.</p>{% endif %}
           {% if pdf_available and ocr_available and not prepared_ocr_available %}<p class="small text-secondary">PDF und bearbeitete Vorschau benötigen Tesseract. Die Originalfoto-Erkennung bleibt verfügbar.</p>{% endif %}
         </form>
+        <label class="form-label mt-2" for="library-ocr-book-suggestions">{{ 'Book details from OCR (suggestions, not saved)' if g.language == 'en' else 'Buchdaten aus OCR (Vorschläge, nicht gespeichert)' }}</label>
+        <textarea id="library-ocr-book-suggestions" class="form-control" rows="3" readonly></textarea>
         <div id="library-ocr-result" class="mt-2" role="status" aria-live="polite"></div><label class="form-label mt-2" for="library-ocr-text">Erkannter Text (zum Kopieren oder als Notiz)</label><textarea id="library-ocr-text" class="form-control" rows="5" readonly></textarea><label class="form-label mt-2" for="library-ocr-tags">Tag-Vorschläge (prüfen und übernehmen)</label><textarea id="library-ocr-tags" class="form-control" rows="2"></textarea>
         <img id="library-ocr-preview" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" class="img-fluid mt-2" alt="Optimierte Buchseite" loading="lazy" decoding="async" hidden>
         <a id="library-ocr-download" href="#" class="btn btn-outline-secondary mt-2" download="buchseite-optimiert.png" hidden>Optimiertes Bild speichern</a>
@@ -674,6 +676,7 @@
     ocrRevision += 1;
     document.getElementById('library-ocr-text').value = '';
     document.getElementById('library-ocr-tags').value = '';
+    document.getElementById('library-ocr-book-suggestions').value = '';
     document.getElementById('library-ocr-result').textContent = '';
   };
   const clearOcrResult = () => {
@@ -696,6 +699,7 @@
     data.set('brighten', form.elements.brighten.checked ? '1' : '0');
     const result = document.getElementById('library-ocr-result');
     const revision = ++ocrRevision;
+    document.getElementById('library-ocr-book-suggestions').value = '';
     result.textContent = 'Texterkennung läuft…';
     try {
       const response = await fetch(form.dataset.analyzeUrl, {method: 'POST', body: data, headers: {'Accept': 'application/json'}});
@@ -704,6 +708,16 @@
       if (!response.ok) throw new Error(payload.error || 'OCR fehlgeschlagen');
       document.getElementById('library-ocr-text').value = payload.text || '';
       document.getElementById('library-ocr-tags').value = (payload.suggested_tags || []).join(', ');
+      const bookEnglish = document.documentElement?.lang === 'en';
+      const bookLabels = bookEnglish
+        ? {isbn:'ISBN', title:'Title', subtitle:'Subtitle', authors:'Author', publisher:'Publisher', year:'Year'}
+        : {isbn:'ISBN', title:'Titel', subtitle:'Untertitel', authors:'Autor/in', publisher:'Verlag', year:'Jahr'};
+      const suggestions = payload.book_suggestions || {};
+      document.getElementById('library-ocr-book-suggestions').value = Object.entries(bookLabels)
+        .filter(([key]) => Array.isArray(suggestions[key]) && suggestions[key].length)
+        .map(([key, label]) => label + ': ' + suggestions[key].join(' · ')).join('\n')
+        || (bookEnglish ? 'No clear book details recognized. OCR text is still available.'
+          : 'Keine eindeutigen Buchdaten erkannt. Der OCR-Text bleibt verfügbar.');
       const names = {rapidocr: 'RapidOCR', tesseract: 'Tesseract'};
       const statuses = {completed: 'abgeschlossen', unavailable: 'nicht verfügbar', failed: 'fehlgeschlagen'};
       const engines = (payload.engines || []).filter(item => names[item.engine])
