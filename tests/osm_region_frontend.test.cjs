@@ -54,3 +54,37 @@ test('metadata failure keeps a usable page with a diagnostic hint', async () => 
   await context.updateSize();
   assert.equal(context.size.textContent, 'Downloadgröße konnte vorab nicht bestimmt werden.');
 });
+
+function progressFixture(english = false) {
+  const start = template.indexOf('  const setText =');
+  const end = template.indexOf('  async function updateSize()', start);
+  const bar = {value: 0, removeAttribute: name => { assert.equal(name, 'value'); bar.value = null; }};
+  const elements = {["osm-progress-bar"]: bar, ["osm-progress-label"]: {}, ["osm-download-status"]: {}};
+  const context = {
+    document: {getElementById: name => elements[name]}, english, locale: english ? 'en-US' : 'de-DE',
+  };
+  vm.createContext(context);
+  const update = vm.runInContext(template.slice(start, end) + '\nrenderStatus;', context);
+  return {update, bar, label: elements['osm-progress-label'], download: elements['osm-download-status']};
+}
+
+test('download without known size is indeterminate and keeps the byte counter', () => {
+  const p = progressFixture();
+  p.update({state: 'downloading', downloaded_bytes: 205, downloaded_size: '205 B', expected_bytes: 0, progress_percent: null});
+  assert.equal(p.bar.value, null);
+  assert.equal(p.label.textContent, 'Läuft …');
+  assert.equal(p.download.textContent, '205 B');
+  p.update({state: 'downloading', downloaded_bytes: 205, downloaded_size: '205 B', expected_bytes: 1000, expected_size: '1000 B'});
+  assert.equal(p.bar.value, 20.5);
+  assert.equal(p.download.textContent, '205 B / 1000 B · 20.5%');
+});
+
+test('indexing progress uses parser bytes, not the finished download status', () => {
+  const p = progressFixture(true);
+  p.update({state: 'indexing', downloaded_bytes: 500, expected_bytes: 500, progress_percent: 100, source_bytes: 0});
+  assert.equal(p.bar.value, null);
+  assert.equal(p.label.textContent, 'Working…');
+  p.update({state: 'indexing', downloaded_bytes: 500, expected_bytes: 500, source_bytes: 500, bytes_processed: 125});
+  assert.equal(p.bar.value, 25);
+  assert.equal(p.label.textContent, '25%');
+});

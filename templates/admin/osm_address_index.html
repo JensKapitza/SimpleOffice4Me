@@ -7,7 +7,10 @@
 {% set parser_percent = ((parser_bytes * 100 / source_bytes)|round(1)) if osm_status.state == 'indexing' and source_bytes else osm_status.progress_percent|default(0) %}
 {% set expected_bytes = osm_status.expected_bytes|default(0, true)|int %}
 {% set downloaded_bytes = osm_status.downloaded_bytes|default(0, true)|int %}
-{% set download_percent = ((downloaded_bytes * 100 / expected_bytes)|round(1)) if expected_bytes else 0 %}
+{% set download_percent = ((downloaded_bytes * 100 / expected_bytes)|round(1)) if expected_bytes else none %}
+{% set bar_percent = (parser_percent if source_bytes else none) if osm_status.state == 'indexing' else download_percent %}
+{% set bar_value = [[bar_percent, 0]|max, 100]|min if bar_percent is not none else none %}
+{% set bar_label = ('Working…' if g.language == 'en' else 'Läuft …') if bar_value is none else (bar_value|string) ~ '%' %}
 <main id="main-content" class="container-xl py-4">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
     <div>
@@ -62,7 +65,7 @@
 
             {% if osm_status.state == 'indexing' %}
               <dt class="col-5">{{ 'Indexing' if g.language == 'en' else 'Indexierung' }}</dt>
-              <dd class="col-7"><strong id="osm-index-progress">{{ parser_percent }}%</strong></dd>
+              <dd class="col-7"><strong id="osm-index-progress">{{ bar_label }}</strong></dd>
 
               <dt class="col-5">{{ 'OSM scanned' if g.language == 'en' else 'OSM geprüft' }}</dt>
               <dd class="col-7" id="osm-scanned">{{ osm_status.scanned|default(0) }}</dd>
@@ -97,9 +100,11 @@
             <dd class="col-7"><code>{{ osm_status.parser|default('python-pbf') }}</code> · {{ 'no osmium required' if g.language == 'en' else 'kein osmium erforderlich' }}</dd>
           </dl>
 
-          {% if busy and osm_status.progress_percent is defined %}
-            <div class="progress mt-2" id="osm-progress-wrap" role="progressbar" aria-label="OSM Progress" aria-valuenow="{{ parser_percent if osm_status.state == 'indexing' else osm_status.progress_percent|default(0) }}" aria-valuemin="0" aria-valuemax="100">
-              <div class="progress-bar" id="osm-progress-bar" style="width: {{ parser_percent if osm_status.state == 'indexing' else osm_status.progress_percent|default(0) }}%">{{ parser_percent if osm_status.state == 'indexing' else osm_status.progress_percent|default(0) }}%</div>
+          {% if busy %}
+            <label for="osm-progress-bar" class="small">{{ 'OSM progress' if g.language == 'en' else 'OSM-Fortschritt' }}</label>
+            <div class="d-flex align-items-center gap-2 mt-1">
+              <progress class="w-50" id="osm-progress-bar" max="100"{% if bar_percent is not none %} value="{{ bar_value }}"{% endif %}></progress>
+              <span class="small text-secondary" id="osm-progress-label">{{ bar_label }}</span>
             </div>
           {% endif %}
         </div>
@@ -206,16 +211,11 @@
 
   const number = value => Number(value || 0).toLocaleString(locale);
 
-  const parserProgress = status => {
-    if (status.state === 'indexing' && Number(status.source_bytes) > 0) {
-      return Math.min(100, Math.round((Number(status.bytes_processed || 0) * 1000) / Number(status.source_bytes)) / 10);
-    }
-    return Number(status.progress_percent || 0);
-  };
-
-  const downloadProgress = status => {
-    if (Number(status.expected_bytes) <= 0) return null;
-    return Math.min(100, Math.round((Number(status.downloaded_bytes || 0) * 1000) / Number(status.expected_bytes)) / 10);
+  const progressFor = (done, total) => {
+    const expected = Number(total);
+    const received = Number(done || 0);
+    if (!Number.isFinite(expected) || expected <= 0 || !Number.isFinite(received)) return null;
+    return Math.max(0, Math.min(100, Math.round(received * 1000 / expected) / 10));
   };
 
   const phaseText = status => {
@@ -225,26 +225,26 @@
   };
 
   const renderStatus = status => {
-    const progress = parserProgress(status);
+    const dProgress = progressFor(status.downloaded_bytes, status.expected_bytes);
+    const progress = status.state === 'indexing' ? progressFor(status.bytes_processed, status.source_bytes) : dProgress;
     setText('osm-state', status.state || '—');
     setText('osm-phase-text', phaseText(status));
     setText('osm-staging-count', number(status.stored ?? status.inserted));
-    setText('osm-index-progress', `${progress}%`);
+    const progressText = progress === null ? (english ? 'Working…' : 'Läuft …') : `${progress}%`;
+    setText('osm-index-progress', progressText);
     setText('osm-scanned', number(status.scanned));
     setText('osm-processed', number(status.processed));
     setText('osm-inserted', number(status.inserted));
     setText('osm-rejected', number(status.rejected));
     setText('osm-rate', number(status.objects_per_second));
 
-    const progressWrap = document.getElementById('osm-progress-wrap');
     const progressBar = document.getElementById('osm-progress-bar');
-    if (progressWrap && progressBar) {
-      progressWrap.setAttribute('aria-valuenow', String(progress));
-      progressBar.style.width = `${progress}%`;
-      progressBar.textContent = `${progress}%`;
+    if (progressBar) {
+      if (progress === null) progressBar.removeAttribute('value');
+      else progressBar.value = progress;
+      setText('osm-progress-label', progressText);
     }
 
-    const dProgress = downloadProgress(status);
     if (status.downloaded_bytes) {
       const sizes = status.expected_bytes ? `${status.downloaded_size || '—'} / ${status.expected_size || '—'}` : (status.downloaded_size || '—');
       setText('osm-download-status', dProgress === null ? sizes : `${sizes} · ${dProgress}%`);
