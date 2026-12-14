@@ -72,3 +72,29 @@ def original_photo_ocr_available() -> bool:
     from ..optional_ocr_runtime import host_available, managed_python
 
     return managed_python() is not None or host_available()
+
+
+def library_book_suggestions(result: dict, *, source_format: str) -> dict:
+    """Bounded, local candidates only: an OCR result is not book metadata."""
+    from ..capture_analysis import isbn_candidates_from_text, labelled_book_candidates, split_cover_hierarchy
+
+    text = str(result.get("text") or "")[:20_000]
+    other = result.get("source_texts")
+    samples = [text]
+    if isinstance(other, list):
+        samples.extend(value[:20_000] for value in other[:4] if isinstance(value, str))
+    samples = list(dict.fromkeys(samples))
+    labels = labelled_book_candidates(samples)
+    isbn = list(dict.fromkeys(
+        code for sample in samples for code in isbn_candidates_from_text(sample, limit=8)
+    ))[:8]
+    blocks = result.get("blocks")
+    cover = split_cover_hierarchy(blocks[:50]) if source_format == "image" and isinstance(blocks, list) else {}
+    if cover.get("title_confident"):
+        for field in ("title", "subtitle", "authors"):
+            value = cover.get(field)
+            candidates = ([value] if isinstance(value, str) else value) or []
+            merged = list(dict.fromkeys([*labels.get(field, []), *candidates]))[:8]
+            if merged:
+                labels[field] = merged
+    return {"isbn": isbn, **labels}

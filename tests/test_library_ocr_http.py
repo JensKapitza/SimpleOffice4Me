@@ -139,6 +139,25 @@ class LibraryOcrHttpContracts(unittest.TestCase):
         self.assertEqual(("pdf", 2, "Zweite Seite"),
                          (result.json["source_format"], result.json["page"], result.json["text"]))
 
+    def test_book_suggestions_use_all_local_results_without_saving_or_guessing_title(self):
+        stub = {
+            "status": "completed", "engine": "rapidocr",
+            "text": "Nur eine unbeschriftete Zeile\nISBN 9780306406158",
+            "source_texts": ["Autor: Ada Beispiel\nTitel: Wasser und Licht\nISBN 9780306406157",
+                             "Verlag: Demo\nISBN 978-0-306-40615-7\nISBN 9780131103627"],
+        }
+        with patch("app.library.ocr_input.recognize_library_page", return_value=stub):
+            result = self.post("/library/ocr/analyze", self.image)
+        self.assertEqual(200, result.status_code, result.get_data(as_text=True))
+        self.assertEqual({"isbn": ["9780306406157", "9780131103627"],
+                          "authors": ["Ada Beispiel"], "publisher": ["Demo"], "title": ["Wasser und Licht"]},
+                         result.json["book_suggestions"])
+        self.assertEqual(stub["text"], result.json["text"])
+        self.assertIn("no-store", result.headers.get("Cache-Control", ""))
+        self.assertEqual("nosniff", result.headers["X-Content-Type-Options"])
+        self.assertFalse(result.json["persisted"])
+        self.assertFalse(self.client.get("/library/find?q=Ada%20Beispiel").json["found"])
+
     def test_large_valid_image_has_bounded_preview_dimensions(self):
         """A 3200x800 photo becomes a 2000x500 preview, preserving its documented aspect ratio."""
         data = io.BytesIO()
