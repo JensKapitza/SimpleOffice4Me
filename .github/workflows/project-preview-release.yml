@@ -99,10 +99,26 @@ jobs:
             local directory="staged/$artifact"
             gh run download "$run" --name "$artifact" --dir "$directory"
             mapfile -d '' -t files < <(find "$directory" -type f -name "$glob" -print0)
-            [[ "${#files[@]}" == 1 && -s "${files[0]}" && ! -L "${files[0]}" ]]
-            name="$(basename "${files[0]}")"
-            [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,180}$ ]]
-            cp -- "${files[0]}" "release-files/$prefix$name"
+            if [[ "${#files[@]}" != 1 || ! -s "${files[0]}" || -L "${files[0]}" ]]; then
+              echo "Expected exactly one nonempty distribution file for $artifact." >&2
+              return 1
+            fi
+            local name destination
+            name="$(basename -- "${files[0]}")"
+            # Electron Builder inserts ASCII spaces in its NSIS installer name.
+            if [[ "$artifact" == simpleoffice4me-windows-installer ]]; then
+              name="${name// /-}"
+            fi
+            if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,180}$ ]]; then
+              echo "Invalid distribution filename for $artifact." >&2
+              return 1
+            fi
+            destination="release-files/$prefix$name"
+            if [[ -e "$destination" || -L "$destination" ]]; then
+              echo "Duplicate distribution filename for $artifact." >&2
+              return 1
+            fi
+            cp -- "${files[0]}" "$destination"
           }
           download_one "$desktop_build" simpleoffice4me-windows-installer '*.exe' ''
           download_one "$desktop_build" simpleoffice4me-windows-portable '*.exe' 'Portable-'

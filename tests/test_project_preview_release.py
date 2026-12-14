@@ -49,6 +49,53 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         self.assertNotIn("simpleoffice4me-android-installable", PREVIEW)
         self.assertNotIn("SMS-IMPORT.apk", PREVIEW)
 
+    def test_artifact_collection_handles_real_windows_installer_name(self):
+        import os
+        import tempfile
+        import textwrap
+
+        section = PREVIEW.split("      - name: Collect only known distribution artifacts", 1)[1]
+        shell = section.split("run: |\n", 1)[1].split('          download_one "$desktop_build"', 1)[0]
+        script = textwrap.dedent(shell) + '''
+gh() {
+  [[ "$1 $2" == "run download" && "$6" == "--dir" ]] || return 2
+  mkdir -p -- "$7"
+  printf sample > "$7/$TEST_FILENAME"
+  if [[ "${TEST_DUPLICATE_SOURCE-}" == 1 ]]; then
+    printf another > "$7/another.exe"
+  fi
+}
+download_one 123 "$TEST_ARTIFACT" "*.exe" ""
+'''
+        cases = (
+            ("simpleoffice4me-windows-installer", "SimpleOffice4Me Setup 3.0.0.exe", "",
+             "SimpleOffice4Me-Setup-3.0.0.exe", False),
+            ("simpleoffice4me-windows-portable", "SimpleOffice4Me-3.0.0.exe", "",
+             "SimpleOffice4Me-3.0.0.exe", False),
+            ("simpleoffice4me-windows-portable", "unexpected space.exe", "", "", False),
+            ("simpleoffice4me-windows-installer", "unsafe; name.exe", "", "", False),
+            ("simpleoffice4me-windows-installer", "unsafe\tname.exe", "", "", False),
+            ("simpleoffice4me-windows-installer", "SimpleOffice4Me Setup 3.0.0.exe", "1", "", False),
+            ("simpleoffice4me-windows-installer", "SimpleOffice4Me Setup 3.0.0.exe", "", "", True),
+        )
+        for artifact, filename, duplicates, expected, existing in cases:
+            with self.subTest(artifact=artifact, filename=filename, duplicates=duplicates, existing=existing):
+                with tempfile.TemporaryDirectory() as temp:
+                    output = Path(temp, "release-files")
+                    if existing:
+                        output.mkdir()
+                        Path(output, "SimpleOffice4Me-Setup-3.0.0.exe").write_bytes(b"keep")
+                    env = {**os.environ, "TEST_ARTIFACT": artifact, "TEST_FILENAME": filename,
+                           "TEST_DUPLICATE_SOURCE": duplicates}
+                    run = subprocess.run(["bash", "-c", script], cwd=temp, env=env, timeout=5,
+                                         capture_output=True, check=False)
+                    self.assertEqual(bool(expected), run.returncode == 0, run.stderr)
+                    if expected:
+                        self.assertEqual(b"sample", Path(output, expected).read_bytes())
+                    elif existing:
+                        self.assertEqual(b"keep", Path(output, "SimpleOffice4Me-Setup-3.0.0.exe").read_bytes())
+                    else:
+                        self.assertEqual([], list(output.iterdir()))
 
     def test_container_digest_requires_both_exact_source_configs(self):
         import json
