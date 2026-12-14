@@ -80,6 +80,17 @@ def check_release_apk(root: Path, run_id: str, apksigner: str, aapt: str, signer
     return apk
 
 
+def release_version_code(badging: str) -> int:
+    """Read the Android updater's numeric version from the verified APK."""
+    package_lines = re.findall(r"^package: [^\r\n]+", badging, re.MULTILINE)
+    if len(package_lines) != 1:
+        raise ValueError("Missing or ambiguous Android package information")
+    versions = re.findall(r"\bversionCode='([1-9][0-9]{0,9})'", package_lines[0])
+    if len(versions) != 1 or int(versions[0]) > 2_100_000_000:
+        raise ValueError("Missing or unsupported Android APK versionCode")
+    return int(versions[0])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -87,9 +98,13 @@ def main() -> None:
     parser.add_argument("--apksigner", required=True)
     parser.add_argument("--aapt", required=True)
     parser.add_argument("--fingerprint", required=True)
+    parser.add_argument("--version-code-only", action="store_true")
     args = parser.parse_args()
     try:
-        check_release_apk(args.root, args.run_id, args.apksigner, args.aapt, args.fingerprint)
+        apk = check_release_apk(args.root, args.run_id, args.apksigner, args.aapt, args.fingerprint)
+        if args.version_code_only:
+            print(release_version_code(run_tool([args.aapt, "dump", "badging", str(apk)])))
+            return
     except (ValueError, OSError) as exc:
         parser.exit(1, f"Android release validation failed: {exc}\n")
     print("Verified exactly one standard Android APK signed with the approved update certificate.")
