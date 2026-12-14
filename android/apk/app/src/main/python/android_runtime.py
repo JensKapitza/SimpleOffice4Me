@@ -174,6 +174,31 @@ def _extract_android_pdf_text(source_fd: int, page: int) -> tuple[str, str]:
     return (str(result[0]), str(result[1]))
 
 
+def _extract_android_pdf_window(source_fd: int, first_page: int) -> tuple[str, int, int, list[str]]:
+    from java import jclass
+
+    result = jclass("de.simpleoffice4me.android.AndroidPdfPageOcr").extractTextWindow(source_fd, first_page)
+    failed = ("failed", 0, 0, [])
+    if result is None or not 3 <= len(result) <= 35:
+        return failed
+    status, first, total = (str(result[index]) for index in range(3))
+    if any(not (1 <= len(value) <= 5 and value.isascii() and value.isdecimal()) for value in (first, total)):
+        return failed
+    if status != "ok":
+        if len(result) != 3 or status not in {
+            "invalid_page", "too_much_text", "busy", "timeout", "unavailable", "failed"
+        }:
+            return failed
+        return status, int(first), int(total), []
+    pages = []
+    for index in range(3, len(result)):
+        value = result[index]
+        if value is None:
+            return failed
+        pages.append(str(value))
+    return status, int(first), int(total), pages
+
+
 def _android_speech_class():
     from java import jclass
 
@@ -327,6 +352,10 @@ def start(
             android_image_ocr.register_renderer(_recognize_android_image)
             android_pdf_ocr.register_recognizer(_recognize_android_pdf)
             android_pdf_ocr.register_text_extractor(_extract_android_pdf_text)
+            from java import jclass
+
+            if jclass("de.simpleoffice4me.android.AndroidPdfPageOcr").supportsTextWindow():
+                android_pdf_ocr.register_window_extractor(_extract_android_pdf_window)
         _startup_stage(debug_startup, "routes-ready")
     except Exception as exc:
         raise RuntimeError(f"SimpleOffice4Me import failed: {type(exc).__name__}: {exc}") from exc
