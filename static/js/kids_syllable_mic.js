@@ -49,6 +49,14 @@
         }});
         if (!fresh()) { stopTracks(stream); if (owned === session) stop(); return; }
         session.stream = stream;
+        const tracks = stream.getAudioTracks();
+        if (!tracks.length || stream.getVideoTracks().length || tracks.some(track => track.readyState !== 'live')) {
+          stop('unavailable');
+          return;
+        }
+        for (const track of tracks) track.addEventListener('ended', () => {
+          if (fresh()) stop('unavailable');
+        }, {once: true});
         // A granted stream must not stay live if AudioContext.resume() never settles.
         const ready = await Promise.race([resumed, new Promise(resolve => {
           const timer = scheduleTimeout(() => resolve(false), RESUME_TIMEOUT_MS);
@@ -60,14 +68,11 @@
           if (owned === session) stop('unavailable');
           return;
         }
-        const tracks = stream.getAudioTracks();
-        if (!tracks.length || stream.getVideoTracks().length || tracks.some(track => track.readyState !== 'live')) {
+        // A track can end without an event (for example after stop()).
+        if (tracks.some(track => track.readyState !== 'live')) {
           stop('unavailable');
           return;
         }
-        for (const track of tracks) track.addEventListener('ended', () => {
-          if (fresh()) stop('unavailable');
-        }, {once: true});
         const analyser = session.analyser = context.createAnalyser();
         analyser.fftSize = 2 ** Math.round(Math.log2(context.sampleRate * WINDOW_MS / 1000));
         const source = session.source = context.createMediaStreamSource(stream);

@@ -58,6 +58,25 @@ class InstallableArtifactWorkflowTests(unittest.TestCase):
         self.assertIn("sha256sum", text)
         self.assertIn("npm run sync:version", text)
 
+    def test_linux_quick_search_uses_signed_ubuntu_sources_only(self):
+        workflow = (ROOT / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")
+        step = workflow.split(
+            "      - name: Verify packaged Linux Quick Search reveals an actual stored file", 1
+        )[1].split("      - name:", 1)[0]
+        self.assertIn("ubuntu_source=/etc/apt/sources.list.d/ubuntu.sources", step)
+        self.assertIn('test -r "$ubuntu_source"', step)
+        self.assertIn("Signed-By:", step)
+        self.assertIn("ubuntu-archive-keyring", step)
+        self.assertIn('apt_scope=(-o "Dir::Etc::sourcelist=$ubuntu_source" -o \'Dir::Etc::sourceparts=-\')', step)
+        self.assertIn('sudo apt-get "${apt_scope[@]}" update', step)
+        self.assertIn(
+            'sudo apt-get "${apt_scope[@]}" install -y --no-install-recommends dbus-x11 xvfb xauth xdotool thunar',
+            step,
+        )
+        self.assertNotIn("sudo apt-get update", step)
+        self.assertNotIn("sudo apt-get install", step)
+        self.assertIn("dbus-run-session -- xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py", step)
+
     def test_intel_dmg_override_verifies_the_vendor_bundle_before_packaging(self):
         workflow = (ROOT / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")
         provision, remainder = workflow.split("      - name: Provision pinned Intel dmgbuild", 1)[1].split(
