@@ -3,12 +3,29 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from tools.verify_project_release_apk import release_version_code
+
 WORKFLOWS = Path(".github/workflows")
 PREVIEW = (WORKFLOWS / "project-preview-release.yml").read_text(encoding="utf-8")
 SIGNED = (WORKFLOWS / "android-apk-release.yml").read_text(encoding="utf-8")
 
 
 class ProjectPreviewReleaseTests(unittest.TestCase):
+    def test_android_version_code_is_from_verified_artifact(self):
+        actual = "package: name='de.simpleoffice4me.android' versionCode='25390020' versionName='1.20261214.20'"
+        self.assertEqual(25390020, release_version_code(actual + "\n"))
+        for bad in (
+            actual.replace("25390020", "0"),
+            actual.replace("25390020", "2100000001"),
+            actual + "\n" + actual,
+            actual.replace("versionCode", "other"),
+            actual + " versionCode='25390021'",
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                release_version_code(bad)
+        self.assertIn("--version-code-only", PREVIEW)
+        self.assertIn('Android versionCode (aus signiertem APK-Manifest): %s', PREVIEW)
+
     def test_create_requires_pinned_preview_ref_and_main_ancestry(self):
         self.assertIn("on:\n  create:", PREVIEW)
         self.assertIn('github.event.ref_type == \'branch\'', PREVIEW)

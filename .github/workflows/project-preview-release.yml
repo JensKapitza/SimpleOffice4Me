@@ -117,9 +117,11 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           [[ -x "$APKSIGNER" ]]
-          python -m tools.verify_project_release_apk --root staged/android --run-id "$GITHUB_RUN_ID" \
-            --apksigner "$APKSIGNER" --aapt "$(dirname "$APKSIGNER")/aapt" \
-            --fingerprint "$SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256"
+          android_version_code="$(python -m tools.verify_project_release_apk --root staged/android \
+            --run-id "$GITHUB_RUN_ID" --apksigner "$APKSIGNER" --aapt "$(dirname "$APKSIGNER")/aapt" \
+            --fingerprint "$SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256" --version-code-only)"
+          [[ "$android_version_code" =~ ^[1-9][0-9]{0,9}$ ]]
+          printf 'android_version_code=%s\n' "$android_version_code" >> "$GITHUB_ENV"
           mapfile -d '' -t apk < <(find staged/android -type f -name '*.apk' -print0)
           [[ "${#apk[@]}" == 1 ]]
           cp -- "${apk[0]}" release-files/
@@ -162,6 +164,7 @@ jobs:
             printf 'SimpleOffice4Me Vorschau / Preview\n\nCommit: %s\n\n' "$GITHUB_SHA"
             printf 'Podman oder Docker: %s@%s\n' "$image" "$digest"
             printf 'Linux amd64 und arm64. Container-Archive sind zusätzlich beigefügt.\n\n'
+            printf 'Android versionCode (aus signiertem APK-Manifest): %s\n' "$android_version_code"
             printf 'Die Android-APK nutzt den regulären Update-Schlüssel und dieselbe App-ID. Kein SMS-Import.\n'
             printf 'Vor Installation vorhandene Daten sichern; kein erzwungenes Downgrade.\n'
             printf 'Build-Nachweise: Desktop %s, Android-Test %s, Android-Signatur %s, Debian %s, OCI %s.\n' \
