@@ -1,5 +1,6 @@
 """Convert an administrator-provided smartctl JSON snapshot into safe metrics."""
 
+import argparse
 import json
 import sys
 
@@ -38,12 +39,32 @@ def normalize(payload):
     return result
 
 
+def health_report(payload):
+    """Use the original measurement time, not the time of copying a snapshot."""
+    metrics = normalize(payload)
+    checked_at = _path(payload, "local_time", "time_t")
+    if "healthy" not in metrics or type(checked_at) is not int or checked_at < 1:
+        raise ValueError("SMART health or measurement time unavailable")
+    return {"schema": 1, "checked_at": checked_at, "healthy": metrics["healthy"]}
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate SMART snapshot field")
+    return fields
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--health-report", action="store_true", help="Output dated health-only report")
+    args = parser.parse_args()
     try:
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise ValueError("SMART snapshot too large")
-        result = normalize(json.loads(raw))
+        payload = json.loads(raw, object_pairs_hook=_unique_fields)
+        result = health_report(payload) if args.health_report else normalize(payload)
     except (ValueError, RecursionError):
         print("Keine verwertbaren SMART-Messwerte.", file=sys.stderr)
         return 1
