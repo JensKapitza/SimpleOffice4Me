@@ -31,7 +31,7 @@ _MAX_SIGNAL_BYTES = 128000
 _MAX_SESSION_SIGNAL_BYTES = 512000
 _sessions_lock = threading.RLock()
 _sessions: dict[str, dict[str, Any]] = {}
-_headless_reservations: dict[object, tuple[str, str]] = {}
+_headless_reservations: dict[object, tuple[str, str, str | None]] = {}
 
 
 def _system() -> str:
@@ -248,16 +248,18 @@ def action(action: str):
 
 
 def _screen_capacity_available(owner: str) -> bool:
-    # Called with the session lock held. Starts that have not produced an
-    # offer yet count just like published viewers.
-    return (len(_sessions) + len(_headless_reservations) < _MAX_SESSIONS
-            and sum(value["owner"] == owner for value in _sessions.values())
-            + sum(account == owner for account, _ in _headless_reservations.values())
+    # Count managed workers until their peer context exits, even after the
+    # signaling session is closed or purged. Never count a published view twice.
+    managed_ids = {session_id for _, _, session_id in _headless_reservations.values()}
+    standalone = [value for key, value in _sessions.items() if key not in managed_ids]
+    return (len(standalone) + len(_headless_reservations) < _MAX_SESSIONS
+            and sum(value["owner"] == owner for value in standalone)
+            + sum(account == owner for account, _, _ in _headless_reservations.values())
             < _MAX_SESSIONS_PER_USER)
 
 
 def reserve_headless_view(owner: str, viewer: str) -> object | None:
-    """Reserve a bounded internal start slot before opening the media worker."""
+    """Reserve a bounded internal slot for the full media worker lifetime."""
     if not owner or not viewer:
         raise ValueError("A headless view must have an explicit owner and viewer")
     with _sessions_lock:
@@ -265,7 +267,7 @@ def reserve_headless_view(owner: str, viewer: str) -> object | None:
         if not _screen_capacity_available(owner):
             return None
         slot = object()
-        _headless_reservations[slot] = (owner, viewer)
+        _headless_reservations[slot] = (owner, viewer, None)
         return slot
 
 
@@ -280,7 +282,7 @@ def _new_session(owner: str, *, headless_viewer: str | None = None, offer: str =
     with _sessions_lock:
         _purge_sessions()
         if reservation is not None:
-            if _headless_reservations.get(reservation) != (owner, headless_viewer):
+            if _headless_reservations.get(reservation) != (owner, headless_viewer, None):
                 raise ValueError("Headless reservation does not match the owner and viewer")
         elif not _screen_capacity_available(owner):
             return None
@@ -294,7 +296,7 @@ def _new_session(owner: str, *, headless_viewer: str | None = None, offer: str =
             })
         _sessions[session_id] = value
         if reservation is not None:
-            del _headless_reservations[reservation]
+            _headless_reservations[reservation] = (owner, headless_viewer, session_id)
         return _snapshot(session_id, value)
 
 

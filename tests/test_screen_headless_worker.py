@@ -135,3 +135,52 @@ class HeadlessWorkerTests(unittest.IsolatedAsyncioTestCase):
                     screen_share.release_headless_reservation(invalid)
             self.assertEqual({}, screen_share._sessions)
             self.assertEqual({}, screen_share._headless_reservations)
+
+
+class CapacityTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        screen_share._sessions.clear()
+        screen_share._headless_reservations.clear()
+        self.addCleanup(screen_share._sessions.clear)
+        self.addCleanup(screen_share._headless_reservations.clear)
+
+    async def test_closing_worker_keeps_capacity(self):
+        closing, finish = asyncio.Event(), asyncio.Event()
+        created = asyncio.Queue()
+        peer = Mock(offer=OFFER)
+
+        @asynccontextmanager
+        async def slow_close():
+            try:
+                yield peer
+            finally:
+                closing.set()
+                await finish.wait()
+
+        with patch.object(screen_share, "_MAX_SESSIONS_PER_USER", 1):
+            running = asyncio.create_task(run_headless_view("owner", "viewer", slow_close, created.put_nowait))
+            try:
+                view = await asyncio.wait_for(created.get(), 1)
+                self.assertIsNone(screen_share.reserve_headless_view("owner", "other"))
+                screen_share._sessions[view["session_id"]]["closed"] = True
+                await asyncio.wait_for(closing.wait(), 1)
+                self.assertIsNone(screen_share.reserve_headless_view("owner", "other"))
+                self.assertIsNone(screen_share._new_session("owner"))
+            finally:
+                finish.set()
+                await asyncio.wait_for(running, 1)
+            self.assertEqual({}, screen_share._headless_reservations)
+            self.assertIsNotNone(screen_share._new_session("owner"))
+
+    def test_published_worker_counts_once_and_slot_is_one_shot(self):
+        with patch.object(screen_share, "_MAX_SESSIONS", 2):
+            slot = screen_share.reserve_headless_view("owner", "viewer")
+            view = screen_share.register_headless_view("owner", "viewer", OFFER, reservation=slot)
+            self.assertIsNotNone(screen_share._new_session("other"))
+            self.assertIsNone(screen_share.reserve_headless_view("third", "viewer"))
+            screen_share.unregister_headless_view(view["session_id"])
+            self.assertIsNone(screen_share.reserve_headless_view("third", "viewer"))
+            with self.assertRaises(ValueError):
+                screen_share.register_headless_view("owner", "viewer", OFFER, reservation=slot)
+            screen_share.release_headless_reservation(slot)
+            self.assertIsNotNone(screen_share.reserve_headless_view("third", "viewer"))
