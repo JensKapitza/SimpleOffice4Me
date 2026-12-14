@@ -279,6 +279,10 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
             raw = response.read(_MAX_DISCOVERY_RESPONSE + 1)
             if len(raw) > _MAX_DISCOVERY_RESPONSE:
                 raise ValueError("peer discovery response is too large")
+            # A bounded HTTPResponse.read can return at EOF without raising
+            # IncompleteRead even when a declared Content-Length is unmet.
+            if isinstance(response.length, int) and response.length > 0:
+                raise ValueError("peer discovery response is incomplete")
         finally:
             # Connection: close can detach the response from HTTPConnection.
             # Close its stream even when the response body was not consumed.

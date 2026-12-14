@@ -15,6 +15,7 @@ class FederationDiscoveryResponseCleanupTests(unittest.TestCase):
         client.settimeout(2)
         server.settimeout(2)
         server.sendall(wire_response)
+        server.shutdown(socket.SHUT_WR)
         connection = http.client.HTTPConnection("127.0.0.1", timeout=2)
         self.addCleanup(connection.close)
         connection.sock = client
@@ -56,4 +57,23 @@ class FederationDiscoveryResponseCleanupTests(unittest.TestCase):
         self._fetch(
             b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 23\r\n\r\n"
             b'{"peer_id":"synthetic"}',
+        )
+
+    def test_truncated_content_length_rejects_even_valid_json(self):
+        self._fetch(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 24\r\n\r\n"
+            b'{"peer_id":"synthetic"}',
+            "peer discovery response is incomplete",
+        )
+
+    def test_close_delimited_profile_remains_supported(self):
+        self._fetch(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"
+            b'{"peer_id":"synthetic"}',
+        )
+
+    def test_chunked_profile_remains_supported(self):
+        self._fetch(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+            b'17\r\n{"peer_id":"synthetic"}\r\n0\r\n\r\n',
         )
