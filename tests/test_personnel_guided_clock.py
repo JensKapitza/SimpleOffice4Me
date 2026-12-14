@@ -73,6 +73,13 @@ class PersonnelGuidedClockTest(unittest.TestCase):
         self.assertIn(b'/personnel/punch/clock_in?pwa=clock', page.data)
         self.assertNotIn(b'Arbeitszeiten-Kalender', page.data)
         self.assertNotIn(b'Personalplanung</h1>', page.data)
+        for marker in (b'data-web-export-toolbar', b'data-mobile-bar', b'data-mobile-fab'):
+            self.assertNotIn(marker, page.data)
+            self.assertIn(marker, self._page())
+        self.assertNotIn(b'data-v3-search-open', page.data)
+        self.assertIn(b'id="network-offline-banner"', page.data)
+        self.assertIn(b'id="pwa-update-banner"', page.data)
+        self.assertIn(b'Zu SimpleOffice', page.data)
         response = self.client.post("/personnel/punch/clock_in?pwa=clock", follow_redirects=True)
         self.assertIn(b'Arbeitszeit l\xc3\xa4uft', response.data)
         self.assertIn(b'Letzte Buchung:', response.data)
@@ -82,6 +89,18 @@ class PersonnelGuidedClockTest(unittest.TestCase):
         self.client.post("/personnel/punch/clock_in?pwa=clock")
         with app.app_context():
             self.assertEqual(1, database.get_db().execute("SELECT COUNT(*) FROM employee_punch").fetchone()[0])
+
+    def test_account_without_employee_gets_only_the_clock_notice(self):
+        self._page()
+        newcomer = self.client
+        newcomer.post("/auth/register", data={"username": "clockunlinked", "password": "sicheres-passwort"})
+        newcomer.post("/auth/login", data={"username": "clockunlinked", "password": "sicheres-passwort"})
+        denied = newcomer.get("/personnel?pwa=clock")
+        self.assertEqual(403, denied.status_code)
+        self.assertIn(b'kein aktives Mitarbeiterprofil', denied.data)
+        for marker in (b'data-web-export-toolbar', b'data-mobile-bar', b'data-mobile-fab', b'/personnel/punch/'):
+            self.assertNotIn(marker, denied.data)
+        self.assertIn(b'Zu SimpleOffice', denied.data)
 
     def test_two_clock_views_share_one_concurrent_punch(self):
         second = app.test_client()
