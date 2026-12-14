@@ -9,6 +9,7 @@ import java.io.InputStream;
 final class PdfOcrRaster {
     static final int RENDER = 1;
     static final int EXTRACT_TEXT = 2;
+    static final int EXTRACT_TEXT_WINDOW = 3;
     static final String SOURCE = "source";
     static final String SINK = "sink";
     static final long MAX_PDF_BYTES = 64L * 1024 * 1024;

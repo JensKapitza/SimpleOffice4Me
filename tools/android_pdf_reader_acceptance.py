@@ -9,25 +9,41 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
-NAME = "android-reader-two-page-fixture.pdf"
+NAME = "android-reader-search-fixture.pdf"
 TARGET = f"/sdcard/Download/{NAME}"
 READER = re.compile(r"^(PDF im Reader anzeigen|Show PDF in Reader)$")
 DOWNLOAD = re.compile(r"^(PDF herunterladen|Download PDF)$")
 
 
-def fixture_pdf() -> bytes:
-    # Different page sizes and painted content distinguish the rendered pages.
-    streams = [b"0.9 0.1 0.1 rg 20 20 120 160 re f\n", b"0.1 0.1 0.9 rg 20 20 240 120 re f\n"]
+FIND_PHRASE = "Quokka search marker"
+
+
+def fixture_pdf(page_count: int = 2) -> bytes:
+    # Preserve the first two contrasting pages used by the navigation checks.
+    # Only the last page of the extended search fixture has selectable text.
+    if page_count not in (2, 33):
+        raise ValueError("unexpected PDF fixture size")
+    page_refs = " ".join(f"{4 + offset * 2} 0 R" for offset in range(page_count))
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << >> /Contents 5 0 R >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << >> /Contents 6 0 R >>",
+        f"<< /Type /Pages /Kids [{page_refs}] /Count {page_count} >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
-    objects.extend(
-        f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"endstream"
-        for stream in streams
-    )
+    for offset in range(page_count):
+        width, height = (300, 200) if offset == 1 else (200, 300)
+        if offset == 0:
+            stream = b"0.9 0.1 0.1 rg 20 20 120 160 re f\n"
+        elif offset == 1:
+            stream = b"0.1 0.1 0.9 rg 20 20 240 120 re f\n"
+        elif offset == 32:
+            stream = f"BT /F1 14 Tf 10 240 Td ({FIND_PHRASE}) Tj ET\n".encode()
+        else:
+            stream = b""
+        objects.append((
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + offset * 2} 0 R >>"
+        ).encode())
+        objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
     out = BytesIO(b"%PDF-1.4\n")
     out.seek(0, 2)
     offsets = []
@@ -74,12 +90,40 @@ def verify_native_zoom(page):
     print("simpleoffice_android_pdf_reader_visual_zoom=pass", flush=True)
 
 
+def verify_native_find(page):
+    image = page.locator("[data-reader-pdf-image]")
+    previous = image.get_attribute("src")
+    assert previous and previous.startswith("data:image/"), "Native PDF page is not ready"
+    query = page.locator("[data-reader-find-query]")
+    more = page.locator("[data-reader-find-next]")
+    results = page.locator("[data-reader-find-results]")
+    query.fill(FIND_PHRASE.lower())
+    page.locator("[data-reader-find-start]").click()
+    expect(more).to_be_visible(timeout=20000)
+    expect(more).to_be_enabled()
+    expect(results.locator("li")).to_have_count(0)
+    expect(page.locator("[data-reader-find-status]")).to_contain_text("1–32 / 33")
+    more.click()
+    expect(results.locator("mark")).to_have_text(FIND_PHRASE, timeout=20000)
+    expect(results.locator("li")).to_have_count(1)
+    expect(more).to_be_hidden()
+    expect(page.locator("[data-reader-position]")).to_have_value("33")
+    page.wait_for_function(
+        """previous => {
+          const img = document.querySelector("[data-reader-pdf-image]");
+          return img && img.src.startsWith("data:image/jpeg;base64,") && img.src !== previous
+            && img.complete && img.naturalWidth > 0;
+        }""", arg=previous, timeout=20000,
+    )
+    print("simpleoffice_android_pdf_reader_native_find=pass", flush=True)
+
+
 def verify(page, device, origin):
     from tools.android_acoustic_media_acceptance import cancel_system_save, choose_downloads, saved_digest
     from tools.android_sms_download_acceptance import APP, DOCS_UI, system_save
 
     device.adb("shell", "test", "!", "-e", TARGET)
-    fixture = fixture_pdf()
+    fixture = fixture_pdf(33)
     picker_baseline = device.download_phases().count("picker-opened")
 
     def assert_no_picker():
@@ -195,6 +239,7 @@ def verify(page, device, origin):
     print("simpleoffice_android_pdf_reader_integer_page_input=pass", flush=True)
 
     verify_native_zoom(page)
+    verify_native_find(page)
     assert frame.get_attribute("src") is None
     assert_no_picker()
 

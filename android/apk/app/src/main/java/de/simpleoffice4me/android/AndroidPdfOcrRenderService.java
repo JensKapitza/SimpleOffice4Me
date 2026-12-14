@@ -64,14 +64,19 @@ public final class AndroidPdfOcrRenderService extends Service {
         try (DataOutputStream stream = new DataOutputStream(new BufferedOutputStream(
                 new ParcelFileDescriptor.AutoCloseOutputStream(sink)))) {
             boolean textOnly = message.what == PdfOcrRaster.EXTRACT_TEXT;
-            if ((!textOnly && message.what != PdfOcrRaster.RENDER) || source == null
+            boolean textWindow = message.what == PdfOcrRaster.EXTRACT_TEXT_WINDOW;
+            if ((!textOnly && !textWindow && message.what != PdfOcrRaster.RENDER) || source == null
                     || !PdfOcrRaster.validRequest(message.arg1, message.arg2)) return true;
-            if (textOnly && (Build.VERSION.SDK_INT < 35 || message.arg2 != 0)) return true;
+            if ((textOnly || textWindow) && (Build.VERSION.SDK_INT < 35 || message.arg2 != 0)) return true;
             long size = source.getStatSize();
             if (size < 1 || size > PdfOcrRaster.MAX_PDF_BYTES) return true;
             PdfRenderer renderer = new PdfRenderer(source);
             source = null; // PdfRenderer now owns the received descriptor.
             try (PdfRenderer owned = renderer) {
+                if (textWindow) {
+                    NativeText.writeWindow(owned, message.arg1, stream);
+                    return true;
+                }
                 if (message.arg1 > owned.getPageCount()) {
                     if (textOnly) PdfTextFrame.write(stream, PdfTextFrame.INVALID_PAGE, "");
                     return true;
@@ -94,19 +99,47 @@ public final class AndroidPdfOcrRenderService extends Service {
     @TargetApi(35)
     private static final class NativeText {
         static void write(PdfRenderer.Page page, DataOutputStream stream) throws IOException {
+            String text = readPage(page);
+            PdfTextFrame.write(stream, text == null ? PdfTextFrame.TOO_LARGE : PdfTextFrame.OK,
+                    text == null ? "" : text);
+        }
+
+        static void writeWindow(PdfRenderer renderer, int first, DataOutputStream stream) throws IOException {
+            int total = renderer.getPageCount();
+            if (first > total) {
+                PdfTextWindowFrame.writeError(stream, PdfTextWindowFrame.INVALID_PAGE, first);
+                return;
+            }
+            if (total > PdfTextWindowFrame.MAX_PAGES) {
+                PdfTextWindowFrame.writeError(stream, PdfTextWindowFrame.TOO_LARGE, first);
+                return;
+            }
+            var window = new PdfTextWindowFrame.WindowWriter(first, total);
+            int last = Math.min(total, first + PdfTextWindowFrame.WINDOW - 1);
+            for (int current = first; current <= last; current++) {
+                try (PdfRenderer.Page page = renderer.openPage(current - 1)) {
+                    if (!window.add(readPage(page))) {
+                        PdfTextWindowFrame.writeError(stream, PdfTextWindowFrame.TOO_LARGE, first);
+                        return;
+                    }
+                }
+            }
+            window.write(stream);
+        }
+
+        private static String readPage(PdfRenderer.Page page) {
             StringBuilder text = new StringBuilder();
             for (android.graphics.pdf.content.PdfPageTextContent block : page.getTextContents()) {
                 String value = block.getText();
                 if (value.isEmpty()) continue;
                 int separator = text.length() != 0 && text.charAt(text.length() - 1) != '\n' ? 1 : 0;
                 if (value.length() > PdfTextFrame.MAX_BYTES - text.length() - separator) {
-                    PdfTextFrame.write(stream, PdfTextFrame.TOO_LARGE, "");
-                    return;
+                    return null;
                 }
                 if (separator != 0) text.append('\n');
                 text.append(value);
             }
-            PdfTextFrame.write(stream, PdfTextFrame.OK, text.toString());
+            return text.toString();
         }
     }
 

@@ -81,6 +81,36 @@ public final class AndroidPdfPageOcr {
         }
     }
 
+    public static boolean supportsTextWindow() {
+        return Build.VERSION.SDK_INT >= 35;
+    }
+
+    /** Read a single bounded window through the same isolated descriptor transport. */
+    public static String[] extractTextWindow(int sourceFd, int firstPage) {
+        if (sourceFd < 0 || !PdfOcrRaster.validRequest(firstPage, 0)
+                || Looper.myLooper() == Looper.getMainLooper()) return windowError("failed");
+        if (!supportsTextWindow()) return windowError("unavailable");
+        if (!SLOT.tryAcquire()) return windowError("busy");
+        try {
+            Context context = ((AndroidPlatform) Python.getPlatform()).getApplication();
+            return exchange(context, sourceFd, firstPage, 0, PdfOcrRaster.EXTRACT_TEXT_WINDOW,
+                    input -> PdfTextWindowFrame.read(input, firstPage).bridgeResult());
+        } catch (SocketTimeoutException expired) {
+            return windowError("timeout");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return windowError("timeout");
+        } catch (IOException | RemoteException | RuntimeException failed) {
+            return windowError("failed");
+        } finally {
+            SLOT.release();
+        }
+    }
+
+    private static String[] windowError(String status) {
+        return new String[]{status, "0", "0"};
+    }
+
     private static String[] result(String status, String text) {
         return new String[]{status, text};
     }

@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import io
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from reportlab.pdfgen import canvas
 
-from app import app
+from app import android_pdf_ocr, app
 from app import db as database
 from app.document_store import DocumentStore
 from app.reading_store import reader_version
@@ -108,3 +111,60 @@ class ReaderPdfFindTests(unittest.TestCase):
         self.assertEqual(200, second.status_code, second.data)
         self.assertEqual([(33, "Faraway literal")], [(hit["page"], hit["match"]) for hit in second.get_json()["hits"]])
         self.assertIsNone(second.get_json()["next_page"])
+
+    def test_android_find_keeps_page_boundaries_and_uses_one_descriptor_per_window(self):
+        doc = self.document("Native.pdf", self.pdf())
+        endpoint = f"/documents/reader/{doc['document_id']}/pdf/find"
+        headers = {"X-CSRF-Token": self.csrf}
+        body = {"query": "needle", "start_page": 1, "document_version": reader_version(doc)}
+        seen = []
+
+        def extract(fd, first):
+            self.assertEqual(os.read(fd, 5), b"%PDF-")
+            seen.append((fd, first))
+            pages = ["", "Needle on two"] + [""] * 30 if first == 1 else ["Needle on thirty-three"]
+            return ("ok", first, 33, pages)
+
+        with patch.object(sys, "getandroidapilevel", return_value=24, create=True), patch.object(
+            android_pdf_ocr, "_window_extractor", extract
+        ), patch("app.reader_routes.pdf_find_window", side_effect=AssertionError("desktop extractor used")):
+            first = self.client.post(endpoint, json=body, headers=headers)
+            self.assertEqual(200, first.status_code, first.data)
+            self.assertEqual([2], [hit["page"] for hit in first.get_json()["hits"]])
+            self.assertEqual(33, first.get_json()["next_page"])
+            self.assertEqual("private, no-store", first.headers["Cache-Control"])
+            second = self.client.post(endpoint, json={**body, "start_page": 33}, headers=headers)
+            self.assertEqual(200, second.status_code, second.data)
+            self.assertEqual([33], [hit["page"] for hit in second.get_json()["hits"]])
+            self.assertIsNone(second.get_json()["next_page"])
+            wrong_version = self.client.post(endpoint, json={**body, "document_version": "old"}, headers=headers)
+            self.assertEqual(409, wrong_version.status_code)
+            self.login("limited")
+            self.assertEqual(403, self.client.post(endpoint, json=body, headers=headers).status_code)
+        self.assertEqual([1, 33], [first for _, first in seen])
+        for fd, _ in seen:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+    def test_android_find_fails_closed_for_old_platform_and_incomplete_window(self):
+        doc = self.document("Native-limit.pdf", self.pdf())
+        endpoint = f"/documents/reader/{doc['document_id']}/pdf/find"
+        headers = {"X-CSRF-Token": self.csrf}
+        body = {"query": "needle", "start_page": 1, "document_version": reader_version(doc)}
+        with patch.object(sys, "getandroidapilevel", return_value=34, create=True), patch.object(
+            android_pdf_ocr, "_window_extractor", None
+        ):
+            self.assertEqual(503, self.client.post(endpoint, json=body, headers=headers).status_code)
+        with patch.object(sys, "getandroidapilevel", return_value=24, create=True):
+            for result, status in (
+                (("ok", 1, 2, ["needle"]), 422),
+                (("too_much_text", 1, 0, []), 413),
+                (("invalid_page", 1, 0, []), 404),
+                (("busy", 0, 0, []), 503),
+            ):
+                with self.subTest(result=result), patch.object(
+                    android_pdf_ocr, "_window_extractor", return_value=result
+                ):
+                    response = self.client.post(endpoint, json=body, headers=headers)
+                    self.assertEqual(status, response.status_code, response.data)
+                    self.assertNotIn("hits", response.get_json())
