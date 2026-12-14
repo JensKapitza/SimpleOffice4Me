@@ -7,9 +7,9 @@ from simpleoffice_linux_worker_profiles import LINUX_REMOTE_PRESETS
 from tools.screen_headless_source_smoke import _source
 
 
-def fixed_gedit_profile(source):
+def fixed_gedit_profile(profile_type):
     preset = LINUX_REMOTE_PRESETS["gedit"]
-    return source.LocalAppProfile(
+    return profile_type(
         ("/usr/bin/dbus-run-session", "--", "/usr/bin/gedit"),
         width=preset.width, height=preset.height, frames_per_second=5,
     )
@@ -29,15 +29,18 @@ def has_visible_window(raw: bytes, width: int, height: int) -> bool:
     return False
 
 
+async def wait_for_gedit_window(frames) -> None:
+    for _ in range(40):
+        if has_visible_window(await frames.read(), frames.width, frames.height):
+            return
+    raise AssertionError("The fixed Gedit window was not captured on its private display")
+
+
 async def smoke() -> None:
     source = _source()
-    profile = fixed_gedit_profile(source)
+    profile = fixed_gedit_profile(source.LocalAppProfile)
     async with source.private_x11_frames(profile) as frames:
-        for _ in range(40):
-            if has_visible_window(await frames.read(), frames.width, frames.height):
-                break
-        else:
-            raise AssertionError("The fixed Gedit window was not captured on its private display")
+        await wait_for_gedit_window(frames)
     print("screen_headless_fixed_gedit=pass", flush=True)
 
 

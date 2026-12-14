@@ -19,7 +19,9 @@ from app.screen_headless_channel import connect_private_channel, serve_private_c
 from app.screen_headless_peer import open_private_video_peer
 from app.screen_headless_source import LocalAppProfile, private_x11_frames
 from app.screen_headless_worker import run_headless_view
+from simpleoffice_linux_worker_profiles import LINUX_REMOTE_PRESETS
 from tests.browser.screen_support_smoke import fixture, TOKEN
+from tools.screen_headless_gedit_smoke import fixed_gedit_profile, wait_for_gedit_window
 
 
 class SyntheticFrames:
@@ -45,24 +47,30 @@ async def synthetic_frames(*, source_ends):
 
 
 @asynccontextmanager
-async def private_application_peer(reported, *, chromium_only: bool, source_ends: bool):
+async def private_application_peer(reported, *, chromium_only: bool, source_ends: bool, gedit: bool = False):
     profile = LocalAppProfile(
         ("/usr/bin/xmessage", "-geometry", "300x180+10+10", "-bg", "red", "Disposable SimpleOffice window"),
         width=320, height=240, frames_per_second=5,
     )
+    if gedit:
+        profile = fixed_gedit_profile(LocalAppProfile)
     source_factory = (partial(synthetic_frames, source_ends=source_ends) if chromium_only
                       else partial(private_x11_frames, profile))
     async with source_factory() as source:
+        if gedit:
+            await wait_for_gedit_window(source)
         async with open_private_video_peer(source, local_ip="127.0.0.1", viewer_ip="127.0.0.1") as peer:
             yield peer
         reported.append(peer._peer.connectionState)
 
 
 @asynccontextmanager
-async def separate_application_peer(reported, *, chromium_only: bool, worker_expires: bool, source_ends: bool):
+async def separate_application_peer(reported, *, chromium_only: bool, worker_expires: bool, source_ends: bool, gedit: bool = False):
     parent, child = socket.socketpair()
     with parent, child:
         command = [sys.executable, "-m", "tools.screen_headless_viewer_smoke", "--worker-fd", str(child.fileno())]
+        if gedit:
+            command.append("--gedit")
         if chromium_only:
             command.append("--chromium-only")
         if worker_expires:
@@ -82,13 +90,14 @@ async def separate_application_peer(reported, *, chromium_only: bool, worker_exp
                 await process.wait()
 
 
-async def _run_child(worker_fd: int, *, chromium_only: bool, worker_expires: bool, source_ends: bool):
+async def _run_child(worker_fd: int, *, chromium_only: bool, worker_expires: bool, source_ends: bool, gedit: bool = False):
     reported = []
     with socket.socket(fileno=worker_fd) as endpoint, patch(
         "aioice.ice.get_host_addresses", return_value=["127.0.0.1"]
     ):
         endpoint.set_inheritable(False)
-        opener = partial(private_application_peer, reported, chromium_only=chromium_only, source_ends=source_ends)
+        opener = partial(private_application_peer, reported, chromium_only=chromium_only,
+                         source_ends=source_ends, gedit=gedit)
         deadline = 20 if worker_expires else 40
         result = await serve_private_channel(endpoint, opener, lifetime_seconds=deadline)
         assert result == ("expired" if worker_expires else "closed"), result
@@ -110,8 +119,26 @@ _HAS_RED = """() => {
 }"""
 
 
+_HAS_GEDIT = """([width, height]) => {
+    const video = document.querySelector('#screen-remote-video');
+    if (!video || video.readyState < 2 || video.videoWidth !== width || video.videoHeight !== height) return false;
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const context = canvas.getContext('2d'); context.drawImage(video, 0, 0);
+    const pixels = context.getImageData(0, 0, width, height).data;
+    const lanes = Array(8).fill(0);
+    for (let i = 0; i < pixels.length; i += 116) {
+        const luminance = (pixels[i] * 54 + pixels[i + 1] * 183 + pixels[i + 2] * 19) >> 8;
+        lanes[luminance >> 5]++;
+    }
+    // A flat frame (including a black placeholder) or a uniform red frame cannot pass.
+    // Quantization tolerates codec changes to the exact GTK RGB values.
+    return lanes.filter(count => count >= 12).length >= 3;
+}"""
+
+
 @asynccontextmanager
-async def check_viewer(origin, view, executable):
+async def check_viewer(origin, view, executable, *, gedit=False):
     from playwright.async_api import async_playwright
 
     async with async_playwright() as pw:
@@ -123,7 +150,11 @@ async def check_viewer(origin, view, executable):
             path = "/screen/view/" + view["join_code"]
             response = await page.goto(origin + path)
             assert response.status == 200
-            await page.wait_for_function(_HAS_RED, timeout=16_000)
+            if gedit:
+                preset = LINUX_REMOTE_PRESETS["gedit"]
+                await page.wait_for_function(_HAS_GEDIT, arg=[preset.width, preset.height], timeout=16_000)
+            else:
+                await page.wait_for_function(_HAS_RED, timeout=16_000)
             assert await page.locator("#screen-support-panel").count() == 0
             yield page
         finally:
@@ -146,7 +177,7 @@ async def wait_view(published, managed):
                 await ready
 
 
-async def smoke(executable, *, chromium_only: bool, worker_expires: bool, source_ends: bool):
+async def smoke(executable, *, chromium_only: bool, worker_expires: bool, source_ends: bool, gedit: bool = False):
     # This fixture has no external interfaces, real accounts or access to a host desktop.
     with (tempfile.TemporaryDirectory() as state, patch.object(screen_share, "audit"),
           patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"])):
@@ -158,7 +189,7 @@ async def smoke(executable, *, chromium_only: bool, worker_expires: bool, source
         client = app.test_client()
         offered, closed = asyncio.Queue(), []
         opener = partial(separate_application_peer, closed, chromium_only=chromium_only,
-                         worker_expires=worker_expires, source_ends=source_ends)
+                         worker_expires=worker_expires, source_ends=source_ends, gedit=gedit)
         managed = asyncio.create_task(run_headless_view(
             "owner", "viewer", opener, offered.put_nowait, lifetime_seconds=35))
         try:
@@ -167,7 +198,7 @@ async def smoke(executable, *, chromium_only: bool, worker_expires: bool, source
             endpoint = "/screen/api/sessions/" + view["session_id"]
             for actor in ("owner", "uninvited"):
                 assert client.get(path, headers={"X-Test-Actor": actor}).status_code == 404
-            async with check_viewer(origin, view, executable) as page:
+            async with check_viewer(origin, view, executable, gedit=gedit) as page:
                 assert client.delete(endpoint, headers={"X-Test-Actor": "viewer", "X-CSRF-Token": TOKEN}).status_code == 403
                 if source_ends:
                     assert "worker-closed" == await asyncio.wait_for(managed, 8)
@@ -187,7 +218,8 @@ async def smoke(executable, *, chromium_only: bool, worker_expires: bool, source
             server.shutdown()
             thread.join(timeout=3)
             screen_share._sessions.clear()
-    print("screen_headless_" + ("synthetic" if chromium_only else "xvfb") + "_to_browser=pass", flush=True)
+    kind = "gedit" if gedit else ("synthetic" if chromium_only else "xvfb")
+    print(f"screen_headless_{kind}_to_browser=pass", flush=True)
     print("screen_headless_separate_worker=pass", flush=True)
     if worker_expires:
         print("screen_headless_worker_expiry_revokes_browser=pass", flush=True)
@@ -198,20 +230,23 @@ async def smoke(executable, *, chromium_only: bool, worker_expires: bool, source
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium-executable", type=lambda x: str(Path(x).resolve(strict=True)))
+    parser.add_argument("--gedit", action="store_true", help="Capture the fixed Gedit profile on private X11.")
     parser.add_argument("--chromium-only", action="store_true", help="Use synthetic frames, not a Linux app.")
     parser.add_argument("--worker-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--worker-expires", action="store_true", help="Verify receiver cleanup after worker expiry.")
     parser.add_argument("--source-ends", action="store_true", help="Stop the synthetic source after video is visible.")
     args = parser.parse_args()
+    if args.gedit and (args.chromium_only or args.source_ends):
+        parser.error("--gedit cannot be combined with synthetic source options")
     if args.source_ends and (not args.chromium_only or args.worker_expires):
         parser.error("--source-ends requires --chromium-only and cannot be combined with --worker-expires")
     if args.worker_fd is not None:
         asyncio.run(_run_child(args.worker_fd, chromium_only=args.chromium_only, worker_expires=args.worker_expires,
-                               source_ends=args.source_ends))
+                               source_ends=args.source_ends, gedit=args.gedit))
         return
     asyncio.run(asyncio.wait_for(smoke(
         args.chromium_executable, chromium_only=args.chromium_only, worker_expires=args.worker_expires,
-        source_ends=args.source_ends,
+        source_ends=args.source_ends, gedit=args.gedit,
     ), 52))
 
 
