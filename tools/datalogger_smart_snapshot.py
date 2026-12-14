@@ -2,7 +2,10 @@
 
 import argparse
 import json
+import os
 import sys
+import tempfile
+from pathlib import Path
 
 MAX_BYTES = 256 * 1024
 
@@ -55,10 +58,29 @@ def _unique_fields(pairs):
     return fields
 
 
+def _publish_report(path: Path, serialized: str) -> None:
+    """Publish a complete private report on the same filesystem."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".smart-report-", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(serialized + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--health-report", action="store_true", help="Output dated health-only report")
+    parser.add_argument("--output", type=Path, help="Atomically publish health report to an absolute path")
     args = parser.parse_args()
+    if args.output is not None and (not args.health_report or not args.output.is_absolute()):
+        parser.error("--output requires --health-report and an absolute path")
     try:
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
@@ -68,7 +90,15 @@ def main():
     except (ValueError, RecursionError):
         print("Keine verwertbaren SMART-Messwerte.", file=sys.stderr)
         return 1
-    print(json.dumps(result, allow_nan=False, sort_keys=True))
+    serialized = json.dumps(result, allow_nan=False, sort_keys=True)
+    if args.output is None:
+        print(serialized)
+    else:
+        try:
+            _publish_report(args.output, serialized)
+        except OSError:
+            print("SMART-Bericht konnte nicht gespeichert werden.", file=sys.stderr)
+            return 1
     return 0
 
 
