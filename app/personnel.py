@@ -405,20 +405,28 @@ def punch(action: str):
     employee = _employee_for_user(int(g.user["id"]));
     if employee is None: abort(403)
     today = _local_now().date()
-    if month_is_closed(int(employee["id"]), today.strftime("%Y-%m")):
-        abort(409, description="Dieser Arbeitszeitmonat ist festgeschrieben")
-    allowed = {"clock_out": {"clock_in"}, "clock_in": {"break_start", "clock_out"}, "break_start": {"break_end"}, "break_end": {"break_start", "clock_out"}}
-    state = _punch_state(int(employee["id"]), today)
-    summary = _day_summary(int(employee["id"]), today)
-    if summary["work_minutes"] >= 10 * 60 and state == "clock_in" and action != "clock_out":
-        flash("Nach 10 Stunden ist nur noch Gehen zulässig.")
-        return redirect(target)
-    if action not in allowed.get(state, set()):
-        flash("Diese Buchung passt nicht zum aktuellen Stempelstatus.")
-        return redirect(target)
-    get_db().execute("INSERT INTO employee_punch(employee_id,action,occurred_at,recorded_by) VALUES(?,?,?,?)", (employee["id"], action, utc_now(), g.user["id"]))
-    if action == "clock_out": _update_flex_day(int(employee["id"]), today, json.loads(employee["schedule_json"] or "{}"))
-    get_db().commit()
+    db = get_db()
+    # Read the current state and write the punch under the same writer lock.
+    # The focused and full clock may both be open on different devices.
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        if month_is_closed(int(employee["id"]), today.strftime("%Y-%m")):
+            abort(409, description="Dieser Arbeitszeitmonat ist festgeschrieben")
+        allowed = {"clock_out": {"clock_in"}, "clock_in": {"break_start", "clock_out"}, "break_start": {"break_end"}, "break_end": {"break_start", "clock_out"}}
+        state = _punch_state(int(employee["id"]), today)
+        summary = _day_summary(int(employee["id"]), today)
+        if summary["work_minutes"] >= 10 * 60 and state == "clock_in" and action != "clock_out":
+            flash("Nach 10 Stunden ist nur noch Gehen zulässig.")
+            return redirect(target)
+        if action not in allowed.get(state, set()):
+            flash("Diese Buchung passt nicht zum aktuellen Stempelstatus.")
+            return redirect(target)
+        db.execute("INSERT INTO employee_punch(employee_id,action,occurred_at,recorded_by) VALUES(?,?,?,?)", (employee["id"], action, utc_now(), g.user["id"]))
+        if action == "clock_out": _update_flex_day(int(employee["id"]), today, json.loads(employee["schedule_json"] or "{}"))
+        db.commit()
+    finally:
+        if db.in_transaction:
+            db.rollback()
     return redirect(target)
 
 

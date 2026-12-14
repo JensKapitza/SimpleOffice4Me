@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from pathlib import Path
 
 from app import app
@@ -80,6 +82,25 @@ class PersonnelGuidedClockTest(unittest.TestCase):
         self.client.post("/personnel/punch/clock_in?pwa=clock")
         with app.app_context():
             self.assertEqual(1, database.get_db().execute("SELECT COUNT(*) FROM employee_punch").fetchone()[0])
+
+    def test_two_clock_views_share_one_concurrent_punch(self):
+        second = app.test_client()
+        self.assertEqual(302, second.post("/auth/login", data={
+            "username": "jens", "password": "sicheres-passwort",
+        }).status_code)
+        ready = Barrier(2)
+
+        def post(client, route):
+            ready.wait(timeout=5)
+            return client.post(route).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            focused = pool.submit(post, self.client, "/personnel/punch/clock_in?pwa=clock")
+            full = pool.submit(post, second, "/personnel/punch/clock_in")
+            self.assertEqual([302, 302], [focused.result(timeout=15), full.result(timeout=15)])
+        with app.app_context():
+            punches = database.get_db().execute("SELECT action FROM employee_punch").fetchall()
+            self.assertEqual(["clock_in"], [row["action"] for row in punches])
 
     def test_focused_clock_returns_after_normal_sign_in_but_not_to_arbitrary_url(self):
         with self.client.session_transaction() as session:
