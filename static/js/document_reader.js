@@ -153,6 +153,7 @@
 
   const epubBody = root.querySelector('[data-reader-epub-body]');
   const addNote = root.querySelector('[data-reader-add-note]');
+  const noteStatus = root.querySelector('[data-reader-note-status]');
   let annotationPending = false;
   const updateNoteAvailability = () => {
     if (addNote) addNote.disabled = annotationPending || !positionReady;
@@ -415,12 +416,15 @@
   addNote?.addEventListener('click', async () => {
     if (annotationPending || !positionReady) return;
     const input = root.querySelector('[data-reader-note]');
-    const text = input?.value.trim() || '';
+    const kindInput = root.querySelector('[data-reader-note-kind]');
+    const draft = input?.value || '';
+    const text = draft.trim();
     if (!text) return;
+    const kind = kindInput?.value || 'note';
     annotationPending = true;
     updateNoteAvailability();
+    if (noteStatus) noteStatus.textContent = '';
     try {
-      const kind = root.querySelector('[data-reader-note-kind]')?.value || 'note';
       const quote = String(window.getSelection?.().toString() || '').trim().slice(0, 4000);
       const state = await request(root.dataset.annotationApi, {method:'POST', body:JSON.stringify({locator:locator(), text, kind, quote, document_version:version})});
       if (typeof state?.annotation_id !== 'string' || !state.annotation_id.trim() ||
@@ -431,6 +435,12 @@
       annotationPending = false;
       updateNoteAvailability();
       showError(error.message);
+      return;
+    }
+    if (input.value !== draft || (kindInput?.value || 'note') !== kind) {
+      annotationPending = false;
+      updateNoteAvailability();
+      if (noteStatus) noteStatus.textContent = 'Anmerkung gespeichert. Der neue Entwurf ist noch nicht gespeichert.';
       return;
     }
     try { window.location.reload(); }
