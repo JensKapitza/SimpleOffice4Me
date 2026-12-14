@@ -434,8 +434,12 @@
     } catch (error) {
       annotationPending = false;
       updateNoteAvailability();
-      showError(error.message);
+      showError(error.message, 'annotation');
       return;
+    }
+    if (errorSource === 'annotation') {
+      errorBox?.classList.add('d-none');
+      errorSource = undefined;
     }
     if (input.value !== draft || (kindInput?.value || 'note') !== kind) {
       annotationPending = false;

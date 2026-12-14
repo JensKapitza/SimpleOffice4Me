@@ -1024,3 +1024,34 @@ for (const field of ['note', 'note-kind']) {
     assert.equal(reloads, 1);
   });
 }
+
+for (const unrelated of [false, true]) {
+  test('confirmed note retry clears only its own previous error: ' + unrelated, async () => {
+    const r = reader({}, {format: 'pdf'});
+    let reloads = 0, complete;
+    r.win.location.reload = () => { reloads++; };
+    r.elements.note.value = 'First annotation';
+    r.noteReplies.push({ok: false, body: {error: 'note failed'}});
+    await r.elements['add-note'].fire();
+    assert.equal(r.elements.error.textContent, 'note failed');
+    assert.equal(r.elements.error.classes.has('d-none'), false);
+    const defer = new Promise(resolve => { complete = resolve; });
+    r.noteReplies.push({defer, ok: true, body: {annotation_id: 'note-1', document_version: 'version-1', stale: false}});
+    const retry = r.elements['add-note'].fire();
+    r.elements.note.value = 'New unsaved draft';
+    if (unrelated) {
+      r.progressReplies.push({ok: false, body: {error: 'progress failed'}});
+      await r.runTimers(350);
+      assert.equal(r.elements.error.textContent, 'progress failed');
+    }
+    complete();
+    await retry;
+    assert.equal(reloads, 0);
+    assert.equal(r.elements.note.value, 'New unsaved draft');
+    assert.equal(r.elements['add-note'].disabled, false);
+    assert.equal(r.elements.error.classes.has('d-none'), !unrelated);
+    if (unrelated) assert.equal(r.elements.error.textContent, 'progress failed');
+    assert.match(r.elements['note-status'].textContent, /noch nicht gespeichert/);
+    assert.equal(r.writes.filter(x => x.url === '/notes').length, 2);
+  });
+}
