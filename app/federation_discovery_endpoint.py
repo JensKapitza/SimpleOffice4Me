@@ -14,6 +14,7 @@ import socket
 import ssl
 import time
 import threading
+from itertools import chain
 from urllib.parse import urlsplit, urlunsplit
 
 from . import federation_network as _network
@@ -255,9 +256,9 @@ def _request_path(parsed):
     return base + _DISCOVERY_PATH
 
 
-def _validate_profile_depth(profile):
-    """Bound nested containers before passing peer data to other code."""
-    stack = [iter(profile.values())]
+def _validate_profile(profile):
+    """Bound nesting and require UTF-8-encodable profile keys and values."""
+    stack = [chain(profile, profile.values())]
     while stack:
         try:
             child = next(stack[-1])
@@ -267,7 +268,14 @@ def _validate_profile_depth(profile):
         if isinstance(child, (dict, list)):
             if len(stack) >= 64:
                 raise ValueError("peer discovery response is nested too deeply")
-            stack.append(iter(child.values() if isinstance(child, dict) else child))
+            stack.append(chain(child, child.values()) if isinstance(child, dict) else iter(child))
+        elif isinstance(child, str):
+            # json.loads accepts escaped lone surrogates, which SQLite and
+            # UTF-8 output cannot encode. Reject before any profile is saved.
+            try:
+                child.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("peer discovery response contains invalid Unicode") from None
 
 
 def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopback=None):
@@ -317,7 +325,7 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
         raise ValueError("peer discovery response is not valid JSON") from exc
     if not isinstance(profile, dict):
         raise ValueError("peer discovery response must be a JSON object")
-    _validate_profile_depth(profile)
+    _validate_profile(profile)
     return profile
 
 

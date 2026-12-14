@@ -57,3 +57,19 @@ class FederationDiscoveryJSONLimitsTests(unittest.TestCase):
         with patch.object(endpoint.json, "loads", side_effect=RecursionError):
             with self.assertRaisesRegex(ValueError, "peer discovery response is not valid JSON"):
                 self._fetch(b'{"peer_id":"synthetic"}')
+
+    def test_unpaired_surrogates_are_rejected_before_profile_persistence(self):
+        for body in (
+            br'{"label":"\ud800"}',
+            br'{"capabilities":{"\udfff":true}}',
+            br'{"capabilities":{"values":["\ud800x"]}}',
+        ):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(ValueError, "peer discovery response contains invalid Unicode"):
+                    self._fetch(body)
+
+    def test_valid_unicode_and_surrogate_pairs_remain_supported(self):
+        self.assertEqual(
+            {"label": "\u00e4\U0001f600", "capabilities": {"\U0001f680": ["\u65e5"]}},
+            self._fetch(br'{"label":"\u00e4\ud83d\ude00","capabilities":{"\ud83d\ude80":["\u65e5"]}}'),
+        )
