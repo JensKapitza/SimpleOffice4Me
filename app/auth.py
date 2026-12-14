@@ -240,6 +240,8 @@ def login():
             clear_login_failures(db, username, client_ip)
             _login_user(user)
             audit("login", "session", outcome="success", actor=user)
+            if request.args.get("view") == "clock":
+                return redirect(url_for("personnel.index", pwa="clock"))
             return redirect(url_for('home'))
 
         record_login_failure(db, username, client_ip)
@@ -256,12 +258,17 @@ def login():
 
 @bp.get('/google')
 def google_login():
+    # Keep a local destination option with the one-time OAuth state.
+    clock_return = request.args.get("view") == "clock"
+    session.pop("google_oauth_clock_return", None)
     config = _google_config()
     if config is None:
         flash(translate(_session_language(), "auth.error.google_missing"))
         return redirect(url_for('auth.login'))
     state = secrets.token_urlsafe(32)
     session['google_oauth_state'] = state
+    if clock_return:
+        session["google_oauth_clock_return"] = True
     parameters = {
         'client_id': config['client_id'], 'redirect_uri': config['redirect_uri'], 'response_type': 'code',
         'scope': 'openid email profile https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/calendar.readonly',
@@ -272,14 +279,18 @@ def google_login():
 
 @bp.get('/google/callback')
 def google_callback():
+    expected_state = session.pop('google_oauth_state', '')
+    clock_return = session.pop("google_oauth_clock_return", False) is True
+    received_state = request.args.get('state', '')
+    verified_state = bool(expected_state and secrets.compare_digest(expected_state, received_state))
     if request.args.get('error'):
         flash('Google-Anmeldung wurde abgebrochen.')
+        if verified_state and clock_return:
+            return redirect(url_for("auth.login", view="clock"))
         return redirect(url_for('auth.login'))
-    expected_state = session.pop('google_oauth_state', '')
-    received_state = request.args.get('state', '')
     code = request.args.get('code', '')
     config = _google_config()
-    if not config or not code or not expected_state or not secrets.compare_digest(expected_state, received_state):
+    if not config or not code or not verified_state:
         flash('Google-Anmeldung konnte nicht sicher geprüft werden.')
         return redirect(url_for('auth.login'))
     try:
@@ -352,6 +363,8 @@ def google_callback():
     _login_user(identity)
     audit("google_login", "session", outcome="success", actor=identity)
     flash('Konto mit Google erstellt und angemeldet.' if created else 'Mit Google angemeldet.')
+    if clock_return:
+        return redirect(url_for("personnel.index", pwa="clock"))
     return redirect(url_for('home'))
 
 @bp.before_app_request
@@ -431,6 +444,8 @@ def login_required(view):
     @functools.wraps(view)
     def wrapped_view(**kwargs):
         if g.user is None:
+            if request.endpoint == "personnel.index" and request.args.get("pwa") == "clock":
+                return redirect(url_for("auth.login", view="clock"))
             return redirect(url_for('auth.login'))
 
         return view(**kwargs)
