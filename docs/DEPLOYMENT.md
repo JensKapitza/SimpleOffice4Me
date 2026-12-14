@@ -255,15 +255,17 @@ Danach im Webinterface Federation-Peers, Drucker und bei Nutzung der Mini Servic
 
 Nur für einen vollständig gebauten, geprüften Commit aus `main` starten.
 Unter **Actions → Project preview release → Run workflow** den Branch `main`
-wählen. Standardmäßig (`publish=false`) werden nur die geprüften Artefakte
-bereitgestellt; kein GitHub-Release oder Tag wird angelegt. Erst nach der
-Abnahme `publish=true` ausdrücklich auswählen. Der manuelle Start verwendet
-die SHA des ausgewählten `main`-Standes zum Startzeitpunkt; Feature-Branches
-und Tags werden abgelehnt.
+wählen. Der manuelle Lauf hat keine Eingabeparameter und bereitet nur
+Prüfarbeitsartefakte vor; er legt weder ein GitHub-Release noch ein Tag an.
+Er verwendet die SHA des ausgewählten `main`-Standes zum Startzeitpunkt;
+Feature-Branches und Tags werden abgelehnt.
 
-Alternativ einen neuen Branch `preview-release/<vollständige Commit-SHA>`
-**auf genau diesem Commit** anlegen. Diese explizite Branch-Erstellung löst
-weiterhin die Veröffentlichung nach erfolgreicher Prüfung aus. Ein normaler
+Für eine Veröffentlichung einen neuen Branch
+`preview-release/<vollständige Commit-SHA>` **auf genau diesem Commit**
+anlegen. Diese explizite Branch-Erstellung löst die Veröffentlichung nach
+erfolgreicher Prüfung aus. Der manuelle Lauf ist eine Probe, keine Übernahme
+derselben APK: Der Veröffentlichungslauf signiert eine eigene Datei. APK-
+Abnahmen daher dem tatsächlichen Lauf und Datei-Hash zuordnen. Ein normaler
 Feature-Branch wie `feat/project-preview-release` löst sie nicht aus. Der
 Workflow sammelt freigegebene Windows-, Linux-, macOS-, Debian- und
 OCI-Artefakte aus erfolgreichen Main-Builds desselben Commits, baut die

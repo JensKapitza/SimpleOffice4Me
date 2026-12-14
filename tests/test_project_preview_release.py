@@ -28,8 +28,9 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
 
     def test_create_requires_pinned_preview_ref_and_main_ancestry(self):
         self.assertIn("on:\n  create:\n  workflow_dispatch:", PREVIEW)
-        self.assertIn("default: false", PREVIEW)
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.publish == true", PREVIEW)
+        trigger = PREVIEW.split("permissions:", 1)[0]
+        self.assertNotIn("inputs:", trigger)
+        self.assertNotIn("inputs.publish", PREVIEW)
         self.assertIn('github.event.ref_type == \'branch\'', PREVIEW)
         self.assertIn('[[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]]', PREVIEW)
         self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main', PREVIEW)
@@ -125,6 +126,8 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         collect, publish = PREVIEW.split("\n  publish:\n", 1)
         self.assertNotIn("contents: write", collect)
         self.assertIn("contents: write", publish)
+        self.assertIn("if: github.event_name == 'create' && github.event.ref_type == 'branch'", publish)
+        self.assertNotIn("workflow_dispatch", publish)
         self.assertIn("group: simpleoffice4me-preview-publication", publish)
         self.assertIn("cancel-in-progress: false", publish)
         self.assertNotIn("github.sha", publish.split("permissions:", 1)[0])
@@ -150,7 +153,7 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
             ("create", "refs/heads/preview-release/" + "b" * 40, sha, "", False, False),
             ("create", main, sha, "", False, False),
             ("workflow_dispatch", main, sha, "false", True, False),
-            ("workflow_dispatch", main, sha, "true", True, True),
+            ("workflow_dispatch", main, sha, "true", True, False),
             ("workflow_dispatch", main, sha, "", True, False),
             ("workflow_dispatch", pinned, sha, "true", False, False),
             ("workflow_dispatch", "refs/heads/feat/project-preview-release", sha, "true", False, False),
