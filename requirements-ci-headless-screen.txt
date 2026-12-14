@@ -4,9 +4,9 @@ aioice==0.15.1 \
     --hash=sha256:c585e0cfa66646a617153d5f111814a4ec47dfbe1ccfa4d7c1f6158866dee78f \
     --hash=sha256:f1830fde71051f2cd91405c8a306a263be55967c65da248495380f53c56aca55
     # via aiortc
-aiortc==1.14.0 \
-    --hash=sha256:4b244d7e482f4e1f67e685b3468269628eca1ec91fa5b329ab517738cfca086e \
-    --hash=sha256:adc8a67ace10a085721e588e06a00358ed8eaf5f6b62f0a95358ff45628dd762
+aiortc==1.17.2 \
+    --hash=sha256:905a300c98cd03b3f4c3996c8f00a1c0311df552a060a3caf08b87f935ecaa22 \
+    --hash=sha256:f452e235c49acb3dceaf264d58a6076699221dbcf973764ec180d527f3843291
     # via -r requirements-ci-headless-screen.in
 av==16.1.0 \
     --hash=sha256:05ad70933ac3b8ef896a820ea64b33b6cca91a5fac5259cb9ba7fa010435be15 \

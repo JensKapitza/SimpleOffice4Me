@@ -64,7 +64,7 @@ if not "%SIMPLEOFFICE_OCR_INSTALL%"=="0" (
   python -c "import rapidocr, onnxruntime" >nul 2>nul
   if errorlevel 1 (
     echo Installiere RapidOCR und ONNX Runtime in der Projekt-venv ...
-    python -m pip install --disable-pip-version-check --only-binary=:all: "rapidocr==3.10.0" "onnxruntime==1.32.0"
+    python -m pip install --disable-pip-version-check --only-binary=:all: "rapidocr==3.10.1" "onnxruntime==1.32.0"
     if errorlevel 1 echo WARNUNG: RapidOCR/ONNX Runtime konnten nicht installiert werden; Tesseract bleibt verfuegbar.
     python -c "import rapidocr, onnxruntime" >nul 2>nul
     if errorlevel 1 echo WARNUNG: RapidOCR/ONNX Runtime lassen sich in der Projekt-venv nicht importieren.
