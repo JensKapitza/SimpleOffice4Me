@@ -91,8 +91,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends openssl poppler-utils tesseract-ocr tesseract-ocr-eng
+          # This job only needs Ubuntu packages, not runner vendor feeds.
+          ubuntu_source=/etc/apt/sources.list.d/ubuntu.sources
+          test -r "$ubuntu_source"
+          grep -Eq '^Signed-By:[[:space:]]*/usr/share/keyrings/ubuntu-archive-keyring\.gpg[[:space:]]*$' "$ubuntu_source"
+          apt_scope=(-o "Dir::Etc::sourcelist=$ubuntu_source" -o 'Dir::Etc::sourceparts=-')
+          sudo apt-get "${apt_scope[@]}" update -q
+          sudo apt-get "${apt_scope[@]}" install -y --no-install-recommends openssl poppler-utils tesseract-ocr tesseract-ocr-eng
           command -v tesseract
           tesseract --list-langs | grep -Fx eng
           python -m pip install -e '.[test]'

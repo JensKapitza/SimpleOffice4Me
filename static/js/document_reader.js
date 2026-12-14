@@ -214,6 +214,8 @@
     frame.classList.remove('d-none');
   };
   let pdfRequest = 0;
+  let pdfRendersInFlight = 0;
+  let queuedPdfRequest = null;
   let bridgeTimer = null;
   let waitingForPdfBridge = false;
   let autoOpenPdfHit = false;
@@ -226,6 +228,7 @@
     // Only an explicit, valid page selection supersedes search auto-navigation.
     if (manual) autoOpenPdfHit = false;
     const requestId = ++pdfRequest;
+    queuedPdfRequest = null;
     clearTimeout(bridgeTimer);
     waitingForPdfBridge = false;
     const previous = current;
@@ -254,9 +257,22 @@
         }, 5000);
         return;
       }
+      // Android has two native render slots. Keep at most one latest selection
+      // waiting instead of submitting every intermediate page or zoom.
+      if (pdfRendersInFlight >= 2) {
+        queuedPdfRequest = requestId;
+        return;
+      }
       try {
         const url = new URL(root.dataset.pdfUrl, window.location.href);
-        const rendered = await window.SimpleOfficePdf.render(url.toString(), current - 1, Math.min(2048, Math.max(720, window.innerWidth * window.devicePixelRatio * fontScale)));
+        let rendered;
+        pdfRendersInFlight++;
+        try {
+          rendered = await window.SimpleOfficePdf.render(url.toString(), current - 1, Math.min(2048, Math.max(720, window.innerWidth * window.devicePixelRatio * fontScale)));
+        } finally {
+          pdfRendersInFlight--;
+          if (queuedPdfRequest === pdfRequest) loadPdf(current);
+        }
         if (requestId !== pdfRequest) return;
         if (!nativeBox || !nativeImage || typeof rendered?.dataUrl !== 'string' ||
             !rendered.dataUrl.startsWith('data:image/jpeg;base64,')) {
@@ -300,6 +316,24 @@
       moreButton.hidden = true;
     };
     const isValidHit = hit => Number.isSafeInteger(hit.page) && hit.page > 0 && (!pageCount || hit.page <= pageCount);
+    // Validate the entire window before changing the cursor or appending any hit.
+    const validWindow = (body, startPage) => {
+      if (!body || body.first_page !== startPage || !Number.isSafeInteger(body.last_page) ||
+          !Number.isSafeInteger(body.total_pages) || body.last_page < startPage ||
+          body.last_page > body.total_pages || body.total_pages > 10000 ||
+          (pageCount > 0 && body.total_pages > pageCount) || body.last_page - startPage >= 32 ||
+          body.next_page !== (body.last_page < body.total_pages ? body.last_page + 1 : null) ||
+          typeof body.has_text !== 'boolean' || !Array.isArray(body.hits) ||
+          (body.hits.length > 0 && !body.has_text)) return false;
+      let previous = startPage - 1;
+      for (const hit of body.hits) {
+        if (!hit || !isValidHit(hit) || hit.page <= previous || hit.page > body.last_page ||
+            typeof hit.before !== 'string' || typeof hit.match !== 'string' || !hit.match ||
+            typeof hit.after !== 'string') return false;
+        previous = hit.page;
+      }
+      return true;
+    };
     const showHit = hit => {
       if (!isValidHit(hit)) return;
       const item = document.createElement('li');
@@ -325,6 +359,7 @@
         const body = await request(findForm.action, {method: 'POST',
           body: JSON.stringify({query, start_page: startPage, document_version: version})});
         if (serial !== pending) return;
+        if (!validWindow(body, startPage)) throw new Error("Invalid PDF search response");
         nextPage = body.next_page;
         moreButton.hidden = nextPage === null;
         body.hits.forEach(showHit);
@@ -387,7 +422,11 @@
     try {
       const kind = root.querySelector('[data-reader-note-kind]')?.value || 'note';
       const quote = String(window.getSelection?.().toString() || '').trim().slice(0, 4000);
-      await request(root.dataset.annotationApi, {method:'POST', body:JSON.stringify({locator:locator(), text, kind, quote, document_version:version})});
+      const state = await request(root.dataset.annotationApi, {method:'POST', body:JSON.stringify({locator:locator(), text, kind, quote, document_version:version})});
+      if (typeof state?.annotation_id !== 'string' || !state.annotation_id.trim() ||
+          state.document_version !== version || state.stale !== false) {
+        throw new Error('Speichern der Anmerkung konnte nicht bestätigt werden. Bitte prüfe die Anmerkungen vor einem erneuten Versuch.');
+      }
     } catch (error) {
       annotationPending = false;
       updateNoteAvailability();
@@ -398,8 +437,18 @@
     catch (error) { showError(error.message); }
   });
   root.querySelectorAll('[data-reader-delete-note]').forEach(button => button.addEventListener('click', async () => {
-    try { await request(button.dataset.readerDeleteNote, {method:'POST', body:'{}'}); button.closest('[data-annotation-id]')?.remove(); }
-    catch (error) { showError(error.message); }
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const state = await request(button.dataset.readerDeleteNote, {method:'POST', body:'{}'});
+      if (state?.ok !== true) {
+        throw new Error('Löschen konnte nicht bestätigt werden. Bitte lade den Reader neu.');
+      }
+      button.closest('[data-annotation-id]')?.remove();
+    } catch (error) {
+      button.disabled = false;
+      showError(error.message);
+    }
   }));
   root.querySelector('[data-reader-font-plus]')?.addEventListener('click', () => {
     fontScale = Math.min(1.8, fontScale + .1);

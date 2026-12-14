@@ -70,7 +70,7 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false, andro
       writes.push({url, data: JSON.parse(options.body)});
       const next = url === '/progress' ? progressReplies.shift() : url === '/notes' ? noteReplies.shift() : undefined;
       if (next?.defer) return next.defer.then(() => response(next.body, next.ok));
-      return Promise.resolve(next ? response(next.body, next.ok) : response({document_version: 'version-1', stale: false}));
+      return Promise.resolve(next ? response(next.body, next.ok) : response({document_version: 'version-1', stale: false, ...(url === '/notes' ? {annotation_id: 'note-1'} : {})}));
     }
     return new Promise(resolve => gets.push({url, resolve}));
   };
@@ -310,7 +310,7 @@ test('PDF search opens the matching page, marks text safely and jumps to another
   r.search.query.value = 'literal';
   r.elements.find.fire('submit', {preventDefault() {}});
   assert.deepEqual(r.findRequests[0].data, {query: 'literal', start_page: 1, document_version: 'version-1'});
-  r.findRequests[0].resolve(r.response({first_page: 1, last_page: 5, total_pages: 5, next_page: null,
+  r.findRequests[0].resolve(r.response({first_page: 1, last_page: 5, total_pages: 5, next_page: null, has_text: true,
     hits: [{page: 2, before: '<img src=x>', match: 'literal', after: '&'}, {page: 4, before: '', match: 'Literal', after: ''}]}));
   await r.tick();
   assert.equal(new URL(r.elements['pdf-frame'].src).hash, '#page=2');
@@ -821,7 +821,7 @@ test('native PDF annotation stays locked across clicks and a completed page chan
   r.win.location.reload = () => { reloads++; };
   r.elements.note.value = 'Synthetic note';
   const defer = new Promise(resolve => { complete = resolve; });
-  r.noteReplies.push({defer, ok: true, body: {}});
+  r.noteReplies.push({defer, ok: true, body: {annotation_id: 'note-1', document_version: 'version-1', stale: false}});
   const first = r.elements['add-note'].fire();
   r.elements['add-note'].fire();
   r.elements.next.fire();
@@ -865,8 +865,10 @@ test('failed annotation releases the guard only when the current native PDF page
   assert.equal(r.elements['add-note'].disabled, true);
 });
 
-for (const reply of [{ok: false, body: {error: 'offline'}}, {ok: true, body: new SyntaxError('HTML')}])
-test('failed EPUB annotation restores the save control and preserves the draft (HTTP ok=' + reply.ok + ')', async () => {
+for (const reply of [{ok: false, body: {error: 'offline'}}, {ok: true, body: new SyntaxError('HTML')}, {ok: true, body: null},
+  {ok: true, body: {}}, {ok: true, body: {annotation_id: ' ', document_version: 'version-1', stale: false}}, {ok: true, body: {annotation_id: 1, document_version: 'version-1', stale: false}},
+  {ok: true, body: {annotation_id: 'note-1', document_version: 'version-2', stale: false}}, {ok: true, body: {annotation_id: 'note-1', document_version: 'version-1', stale: true}}, {ok: true, body: {annotation_id: 'note-1', document_version: 'version-1'}}])
+test('failed EPUB annotation restores the save control and preserves the draft: ' + JSON.stringify(reply), async () => {
   const r = reader();
   await r.finish(0, 'a');
   r.win.location.reload = () => {};
