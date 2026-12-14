@@ -9,6 +9,8 @@ correct before adopting a draft.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 
@@ -25,41 +27,55 @@ _MAX_MERGED_TAGS = 12
 _MAX_TITLE_LINES = 3
 
 
-def isbn_from_text(text: str) -> str:
-    """Return the first checksum-valid ISBN found in free text, else "".
-
-    ISBN-13 candidates (978/979, plain or with hyphens/spaces) win over
-    ISBN-10; every candidate is separator-stripped and validated with
-    the shared checksum rules.
-    """
-    cleaned = str(text or "")
-    for pattern in (_ISBN13_RE, _ISBN13_LOOSE_RE, _ISBN10_RE, _ISBN10_LOOSE_RE):
-        for match in pattern.finditer(cleaned):
-            try:
-                return normalize_isbn(_SEP_RE.sub("", match.group(1)))
-            except ValueError:
-                continue
-    return ""
-
-
-def isbn_candidates_from_text(text: str, limit: int = 8) -> list[str]:
-    """Collect valid visible ISBNs without mistaking an overlapping substring for another ISBN."""
-    candidates: list[str] = []
+def _visible_isbns(text: str) -> Iterator[str]:
+    """Prefer whole ISBN-13s and never interpret their suffixes as ISBN-10s."""
     accepted_spans: list[tuple[int, int]] = []
-    for pattern in (_ISBN13_RE, _ISBN13_LOOSE_RE, _ISBN10_RE, _ISBN10_LOOSE_RE):
-        for match in pattern.finditer(text[:20_000]):
-            start, end = match.span()
-            if any(start < previous_end and end > previous_start for previous_start, previous_end in accepted_spans):
+
+    def already_accepted(start: int, end: int) -> bool:
+        return any(start < prior_end and end > prior_start for prior_start, prior_end in accepted_spans)
+
+    for pattern in (_ISBN13_RE, _ISBN13_LOOSE_RE):
+        for match in pattern.finditer(text):
+            if already_accepted(*match.span()):
                 continue
             try:
                 code = normalize_isbn(_SEP_RE.sub("", match.group(1)))
             except ValueError:
                 continue
-            accepted_spans.append((start, end))
-            if code not in candidates:
-                candidates.append(code)
-            if len(candidates) >= limit:
-                return candidates
+            accepted_spans.append(match.span())
+            yield code
+
+    # A complete 978/979 token owns its span even if its checksum fails.
+    # Otherwise a separated suffix may look like an unrelated valid ISBN-10.
+    full_spans = [match.span() for match in _ISBN13_LOOSE_RE.finditer(text)]
+    starts = [start for start, _ in full_spans]
+    for pattern in (_ISBN10_RE, _ISBN10_LOOSE_RE):
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            prior = bisect_left(starts, end) - 1
+            if (prior >= 0 and start < full_spans[prior][1]) or already_accepted(start, end):
+                continue
+            try:
+                code = normalize_isbn(_SEP_RE.sub("", match.group(1)))
+            except ValueError:
+                continue
+            accepted_spans.append(match.span())
+            yield code
+
+
+def isbn_from_text(text: str) -> str:
+    """Return the first checksum-valid ISBN found in free text, else empty."""
+    return next(_visible_isbns(str(text or "")), "")
+
+
+def isbn_candidates_from_text(text: str, limit: int = 8) -> list[str]:
+    """Collect valid visible ISBNs without mistaking a suffix for another ISBN."""
+    candidates: list[str] = []
+    for code in _visible_isbns(text[:20_000]):
+        if code not in candidates:
+            candidates.append(code)
+        if len(candidates) >= limit:
+            break
     return candidates
 
 
