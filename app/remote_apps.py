@@ -43,7 +43,7 @@ def _private_catalog(response):
 def _local_catalog(root: str) -> dict:
     return local_capability_catalog(
         root, documents_allowed=has_feature(g.user, "documents"),
-        document_browser_url=url_for("documents.index"),
+        document_browser_url=url_for("documents.index"), smart_allowed=is_admin(),
     )
 
 

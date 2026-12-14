@@ -21,7 +21,15 @@
         {% else %}{{ 'Currently unavailable' if english else 'Derzeit nicht verfügbar' }}{% endif %}
       </dd>
       <dt class="col-sm-4">{{ 'Drive health (SMART)' if english else 'Laufwerkszustand (SMART)' }}</dt>
-      <dd class="col-sm-8" data-smart-status="{{ local.smart.status }}">{{ 'Unavailable: no verified SMART telemetry' if english else 'Nicht verfügbar: keine verifizierte SMART-Telemetrie' }}</dd>
+      <dd class="col-sm-8" data-smart-status="{{ local.smart.status }}">
+        {% if local.smart.status == 'available' %}
+          <span data-smart-health="{{ local.smart.value.healthy }}">
+            {% if local.smart.value.healthy == 1 %}{{ 'SMART reports passed' if english else 'SMART meldet bestanden' }}
+            {% else %}{{ 'SMART reports failure' if english else 'SMART meldet einen Fehler' }}{% endif %}
+          </span>
+          <span class="small text-secondary">{{ 'Operator-configured drive, measured less than 2 minutes ago; not a check of all drives.' if english else 'Vom Betreiber konfiguriertes Laufwerk, Messung vor weniger als 2 Minuten; keine Prüfung aller Laufwerke.' }}</span>
+        {% else %}{{ 'Unavailable: no verified SMART telemetry' if english else 'Nicht verfügbar: keine verifizierte SMART-Telemetrie' }}{% endif %}
+      </dd>
     </dl>
     {% if local.documents.status == 'available' %}
       <a class="btn btn-outline-primary" data-local-service="documents" href="{{ local.documents.href }}">{{ 'Open document browser' if english else 'Dokumentbrowser öffnen' }}</a>
