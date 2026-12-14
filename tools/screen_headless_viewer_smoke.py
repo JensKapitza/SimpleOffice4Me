@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from functools import partial
 from pathlib import Path
 import socket
@@ -29,8 +29,9 @@ class SyntheticFrames:
     height = 240
     frames_per_second = 5
 
-    def __init__(self, *, source_ends=False):
+    def __init__(self, *, source_ends=False, color="red"):
         self.remaining = 15 if source_ends else None
+        self.pixel = {"red": b"\xe6\x14\x28", "blue": b"\x28\x14\xe6"}[color]
 
     async def read(self):
         await asyncio.sleep(.2)
@@ -38,23 +39,23 @@ class SyntheticFrames:
             if self.remaining == 0:
                 raise EOFError("The synthetic source ended")
             self.remaining -= 1
-        return b"\xe6\x14\x28" * (self.width * self.height)
+        return self.pixel * (self.width * self.height)
 
 
 @asynccontextmanager
-async def synthetic_frames(*, source_ends):
-    yield SyntheticFrames(source_ends=source_ends)
+async def synthetic_frames(*, source_ends, color="red"):
+    yield SyntheticFrames(source_ends=source_ends, color=color)
 
 
 @asynccontextmanager
-async def private_application_peer(reported, *, chromium_only: bool, source_ends: bool, gedit: bool = False):
+async def private_application_peer(reported, *, chromium_only: bool, source_ends: bool, gedit: bool = False, fixture_color: str = 'red'):
     profile = LocalAppProfile(
         ("/usr/bin/xmessage", "-geometry", "300x180+10+10", "-bg", "red", "Disposable SimpleOffice window"),
         width=320, height=240, frames_per_second=5,
     )
     if gedit:
         profile = fixed_gedit_profile(LocalAppProfile)
-    source_factory = (partial(synthetic_frames, source_ends=source_ends) if chromium_only
+    source_factory = (partial(synthetic_frames, source_ends=source_ends, color=fixture_color) if chromium_only
                       else partial(private_x11_frames, profile))
     async with source_factory() as source:
         if gedit:
@@ -65,14 +66,14 @@ async def private_application_peer(reported, *, chromium_only: bool, source_ends
 
 
 @asynccontextmanager
-async def separate_application_peer(reported, *, chromium_only: bool, worker_expires: bool, source_ends: bool, gedit: bool = False):
+async def separate_application_peer(reported, *, chromium_only: bool, worker_expires: bool, source_ends: bool, gedit: bool = False, fixture_color: str = 'red'):
     parent, child = socket.socketpair()
     with parent, child:
         command = [sys.executable, "-m", "tools.screen_headless_viewer_smoke", "--worker-fd", str(child.fileno())]
         if gedit:
             command.append("--gedit")
         if chromium_only:
-            command.append("--chromium-only")
+            command.extend(["--chromium-only", "--fixture-color", fixture_color])
         if worker_expires:
             command.append("--worker-expires")
         if source_ends:
@@ -90,14 +91,14 @@ async def separate_application_peer(reported, *, chromium_only: bool, worker_exp
                 await process.wait()
 
 
-async def _run_child(worker_fd: int, *, chromium_only: bool, worker_expires: bool, source_ends: bool, gedit: bool = False):
+async def _run_child(worker_fd: int, *, chromium_only: bool, worker_expires: bool, source_ends: bool, gedit: bool = False, fixture_color: str = 'red'):
     reported = []
     with socket.socket(fileno=worker_fd) as endpoint, patch(
         "aioice.ice.get_host_addresses", return_value=["127.0.0.1"]
     ):
         endpoint.set_inheritable(False)
         opener = partial(private_application_peer, reported, chromium_only=chromium_only,
-                         source_ends=source_ends, gedit=gedit)
+                         source_ends=source_ends, gedit=gedit, fixture_color=fixture_color)
         deadline = 20 if worker_expires else 40
         result = await serve_private_channel(endpoint, opener, lifetime_seconds=deadline)
         assert result == ("expired" if worker_expires else "closed"), result
@@ -119,6 +120,9 @@ _HAS_RED = """() => {
 }"""
 
 
+_HAS_BLUE = _HAS_RED.replace("p[i] > 170", "p[i] < 80").replace("p[i+2] < 80", "p[i+2] > 170")
+
+
 _HAS_GEDIT = """([width, height]) => {
     const video = document.querySelector('#screen-remote-video');
     if (!video || video.readyState < 2 || video.videoWidth !== width || video.videoHeight !== height) return false;
@@ -138,7 +142,7 @@ _HAS_GEDIT = """([width, height]) => {
 
 
 @asynccontextmanager
-async def check_viewer(origin, view, executable, *, gedit=False):
+async def check_viewer(origin, view, executable, *, gedit=False, viewer="viewer", fixture_color="red"):
     from playwright.async_api import async_playwright
 
     async with async_playwright() as pw:
@@ -146,7 +150,7 @@ async def check_viewer(origin, view, executable, *, gedit=False):
             "--allow-loopback-in-peer-connection", "--disable-features=WebRtcHideLocalIpsWithMdns",
         ])
         try:
-            page = await browser.new_page(extra_http_headers={"X-Test-Actor": "viewer"})
+            page = await browser.new_page(extra_http_headers={"X-Test-Actor": viewer})
             path = "/screen/view/" + view["join_code"]
             response = await page.goto(origin + path)
             assert response.status == 200
@@ -154,7 +158,7 @@ async def check_viewer(origin, view, executable, *, gedit=False):
                 preset = LINUX_REMOTE_PRESETS["gedit"]
                 await page.wait_for_function(_HAS_GEDIT, arg=[preset.width, preset.height], timeout=16_000)
             else:
-                await page.wait_for_function(_HAS_RED, timeout=16_000)
+                await page.wait_for_function(_HAS_RED if fixture_color == "red" else _HAS_BLUE, timeout=16_000)
             assert await page.locator("#screen-support-panel").count() == 0
             yield page
         finally:
@@ -227,6 +231,66 @@ async def smoke(executable, *, chromium_only: bool, worker_expires: bool, source
         print("screen_headless_source_eof_revokes_browser=pass", flush=True)
 
 
+async def smoke_isolated_views(executable):
+    """Two independent loopback workers and two synthetic viewers."""
+    with (tempfile.TemporaryDirectory() as state, patch.object(screen_share, "audit"),
+          patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"])):
+        app = fixture(state)
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            origin = f"http://127.0.0.1:{server.server_port}"
+            client = app.test_client()
+            offered = [asyncio.Queue(), asyncio.Queue()]
+            closed = [[], []]
+            colors = ("red", "blue")
+            viewers = ("viewer-first", "viewer-second")
+            workers = [
+                asyncio.create_task(run_headless_view(
+                    "owner", viewer, partial(separate_application_peer, finished, chromium_only=True,
+                                             worker_expires=False, source_ends=False, fixture_color=color),
+                    queue.put_nowait, lifetime_seconds=35,
+                ))
+                for viewer, finished, color, queue in zip(viewers, closed, colors, offered, strict=True)
+            ]
+
+            def route(view, viewer):
+                return client.get("/screen/view/" + view["join_code"], headers={"X-Test-Actor": viewer})
+
+            def close(view):
+                return client.delete("/screen/api/sessions/" + view["session_id"],
+                                     headers={"X-Test-Actor": "owner", "X-CSRF-Token": TOKEN})
+
+            try:
+                first, second = await asyncio.gather(*(wait_view(q, w) for q, w in zip(offered, workers, strict=True)))
+                assert first["session_id"] != second["session_id"]
+                assert route(first, viewers[1]).status_code == route(second, viewers[0]).status_code == 404
+                async with AsyncExitStack() as stack:
+                    page_a = await stack.enter_async_context(check_viewer(origin, first, executable, viewer=viewers[0]))
+                    page_b = await stack.enter_async_context(check_viewer(
+                        origin, second, executable, viewer=viewers[1], fixture_color="blue",
+                    ))
+                    assert not await page_a.evaluate(_HAS_BLUE)
+                    assert not await page_b.evaluate(_HAS_RED)
+                    assert close(first).status_code == 200
+                    assert await asyncio.wait_for(workers[0], 5) == "closed"
+                    await page_a.wait_for_function("document.querySelector('#screen-remote-video').srcObject === null")
+                    assert not workers[1].done()
+                    assert route(second, viewers[1]).status_code == 200
+                    assert await page_b.evaluate(_HAS_BLUE)
+                    assert close(second).status_code == 200
+                    assert await asyncio.wait_for(workers[1], 5) == "closed"
+                    assert closed == [["closed"], ["closed"]]
+            finally:
+                for task in workers:
+                    task.cancel()
+                await asyncio.gather(*workers, return_exceptions=True)
+                server.shutdown()
+                thread.join(timeout=3)
+                screen_share._sessions.clear()
+    print("screen_headless_two_viewers_isolated=pass", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium-executable", type=lambda x: str(Path(x).resolve(strict=True)))
@@ -235,14 +299,21 @@ def main():
     parser.add_argument("--worker-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--worker-expires", action="store_true", help="Verify receiver cleanup after worker expiry.")
     parser.add_argument("--source-ends", action="store_true", help="Stop the synthetic source after video is visible.")
+    parser.add_argument("--two-views", action="store_true", help="Test two isolated synthetic browser viewers.")
+    parser.add_argument("--fixture-color", choices=("red", "blue"), default="red", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.gedit and (args.chromium_only or args.source_ends):
         parser.error("--gedit cannot be combined with synthetic source options")
     if args.source_ends and (not args.chromium_only or args.worker_expires):
         parser.error("--source-ends requires --chromium-only and cannot be combined with --worker-expires")
+    if args.two_views:
+        if not args.chromium_only or args.gedit or args.worker_fd is not None or args.worker_expires or args.source_ends:
+            parser.error("--two-views requires only the --chromium-only mode")
+        asyncio.run(asyncio.wait_for(smoke_isolated_views(args.chromium_executable), 52))
+        return
     if args.worker_fd is not None:
         asyncio.run(_run_child(args.worker_fd, chromium_only=args.chromium_only, worker_expires=args.worker_expires,
-                               source_ends=args.source_ends, gedit=args.gedit))
+                               source_ends=args.source_ends, gedit=args.gedit, fixture_color=args.fixture_color))
         return
     asyncio.run(asyncio.wait_for(smoke(
         args.chromium_executable, chromium_only=args.chromium_only, worker_expires=args.worker_expires,
