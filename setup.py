@@ -71,6 +71,8 @@ setup(
         "simpleoffice_network_boot_dhcp",
         "simpleoffice_network_gateway",
         "simpleoffice_network_gateway_runtime",
+        "simpleoffice_linux_worker_profiles",
+        "simpleoffice_linux_worker_readiness",
         "simpleoffice_gateway_rule_content",
         "simpleoffice_mini_control",
         "simpleoffice_firewall",
