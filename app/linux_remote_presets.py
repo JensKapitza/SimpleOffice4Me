@@ -6,43 +6,18 @@ worker or publish app access to other accounts.
 from __future__ import annotations
 
 import json
-import sys
-from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
+
+from simpleoffice_linux_worker_profiles import (
+    LINUX_REMOTE_PRESETS as LINUX_REMOTE_PRESETS,
+    LinuxRemotePreset as LinuxRemotePreset,
+    linux_preset_host as linux_preset_host,
+)
 
 from .document_store import atomic_json_write
 from .file_lock import exclusive_file_lock
 
 _MAX_STATE_BYTES = 4096
-
-
-def linux_preset_host() -> bool:
-    # Browser/PWA/APK clients may administer a Linux server, but an embedded
-    # Android Python server is not itself the Linux App Worker host.
-    return sys.platform.startswith("linux") and not hasattr(sys, "getandroidapilevel")
-
-
-@dataclass(frozen=True, slots=True)
-class LinuxRemotePreset:
-    profile_id: str
-    label: str
-    binaries: tuple[str, ...]
-    width: int
-    height: int
-    private_session_bus: bool = False
-    workspace_only: bool = False
-
-
-_PRESET_ROWS = (
-    LinuxRemotePreset("libreoffice", "LibreOffice", ("libreoffice", "soffice"), 1280, 800),
-    LinuxRemotePreset("nautilus", "Nautilus", ("nautilus",), 1024, 720, True, True),
-    LinuxRemotePreset("gimp", "GIMP", ("gimp",), 1280, 900),
-    LinuxRemotePreset("gedit", "Gedit", ("gedit",), 1024, 720, True),
-    LinuxRemotePreset("evince", "Evince", ("evince",), 1024, 800, True),
-    LinuxRemotePreset("inkscape", "Inkscape", ("inkscape",), 1280, 900),
-)
-LINUX_REMOTE_PRESETS = MappingProxyType({preset.profile_id: preset for preset in _PRESET_ROWS})
 
 
 class LinuxRemotePresetStateError(ValueError):
