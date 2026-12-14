@@ -91,7 +91,7 @@
 
             <dt class="col-5">Download</dt>
             <dd class="col-7" id="osm-download-status">
-              {% if osm_status.downloaded_bytes %}
+              {% if osm_status.downloaded_bytes is defined and osm_status.downloaded_bytes is not none %}
                 {{ osm_status.downloaded_size|default('—') }}{% if osm_status.expected_bytes %} / {{ osm_status.expected_size|default('—') }} · {{ download_percent }}%{% endif %}
               {% else %}—{% endif %}
             </dd>
@@ -245,9 +245,11 @@
       setText('osm-progress-label', progressText);
     }
 
-    if (status.downloaded_bytes) {
+    if (status.downloaded_bytes != null) {
       const sizes = status.expected_bytes ? `${status.downloaded_size || '—'} / ${status.expected_size || '—'}` : (status.downloaded_size || '—');
       setText('osm-download-status', dProgress === null ? sizes : `${sizes} · ${dProgress}%`);
+    } else {
+      setText('osm-download-status', '—');
     }
   };
 

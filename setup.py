@@ -91,7 +91,7 @@ setup(
         "sbom": ["packaging>=26.3,<27"],
         "quality": ["ruff==0.17.6"],
         "ocr": [
-            "rapidocr==3.10.0",
+            "rapidocr==3.10.1",
             "onnxruntime==1.32.0",
         ],
         "sftp": ["paramiko>=3.5,<6"],

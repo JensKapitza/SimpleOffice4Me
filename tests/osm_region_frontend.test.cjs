@@ -121,3 +121,22 @@ test('unknown size and deselection do not retain another region size', async () 
   await context.updateSize();
   assert.equal(context.button.textContent, 'Download + index');
 });
+
+test('retry reset replaces stale download bytes with explicit zero', () => {
+  const p = progressFixture();
+  const status = {state: 'retrying', expected_bytes: 1000, expected_size: '1000 B'};
+  p.update({...status, downloaded_bytes: 205, downloaded_size: '205 B'});
+  p.update({...status, downloaded_bytes: 0, downloaded_size: '0 B'});
+  assert.equal(p.bar.value, 0);
+  assert.equal(p.download.textContent, '0 B / 1000 B · 0%');
+  p.update({...status, expected_bytes: 0, downloaded_bytes: 0, downloaded_size: '0 B'});
+  assert.equal(p.bar.value, null);
+  assert.equal(p.download.textContent, '0 B');
+});
+
+test('missing download count clears an old byte label', () => {
+  const p = progressFixture(true);
+  p.update({state: 'retrying', downloaded_bytes: 205, downloaded_size: '205 B'});
+  p.update({state: 'retrying'});
+  assert.equal(p.download.textContent, '—');
+});
