@@ -89,6 +89,12 @@ Tokens oder Windows-Startprofile.
 
 ### Uhrzeit eines gekoppelten Peers / Paired peer clock
 
+TCP-Verbindungsaufbau und TLS-Handshake verwenden gemeinsam das verbleibende
+Verbindungszeitbudget. Bei ausgeschöpftem Budget oder fehlgeschlagenem TLS
+wird der Socket geschlossen; Zertifikatsprüfung und geprüfter Hostname
+bleiben verpflichtend. / TCP connect and TLS handshake share the remaining
+connection budget; failure closes the socket without weakening verification.
+
 Bei einer expliziten Uhrzeitabfrage prüft SimpleOffice die lokale Peer-Freigabe,
 Vertrauensstufe, Metadatenpolicy, HTTPS-Ziel und Zugangsdaten vor dem Abruf und
 erneut vor der Rückgabe. Wurde die Freigabe während des Abrufs entzogen oder
