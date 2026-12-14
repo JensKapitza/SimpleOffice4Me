@@ -214,6 +214,8 @@
     frame.classList.remove('d-none');
   };
   let pdfRequest = 0;
+  let pdfRendersInFlight = 0;
+  let queuedPdfRequest = null;
   let bridgeTimer = null;
   let waitingForPdfBridge = false;
   let autoOpenPdfHit = false;
@@ -226,6 +228,7 @@
     // Only an explicit, valid page selection supersedes search auto-navigation.
     if (manual) autoOpenPdfHit = false;
     const requestId = ++pdfRequest;
+    queuedPdfRequest = null;
     clearTimeout(bridgeTimer);
     waitingForPdfBridge = false;
     const previous = current;
@@ -254,9 +257,22 @@
         }, 5000);
         return;
       }
+      // Android has two native render slots. Keep at most one latest selection
+      // waiting instead of submitting every intermediate page or zoom.
+      if (pdfRendersInFlight >= 2) {
+        queuedPdfRequest = requestId;
+        return;
+      }
       try {
         const url = new URL(root.dataset.pdfUrl, window.location.href);
-        const rendered = await window.SimpleOfficePdf.render(url.toString(), current - 1, Math.min(2048, Math.max(720, window.innerWidth * window.devicePixelRatio * fontScale)));
+        let rendered;
+        pdfRendersInFlight++;
+        try {
+          rendered = await window.SimpleOfficePdf.render(url.toString(), current - 1, Math.min(2048, Math.max(720, window.innerWidth * window.devicePixelRatio * fontScale)));
+        } finally {
+          pdfRendersInFlight--;
+          if (queuedPdfRequest === pdfRequest) loadPdf(current);
+        }
         if (requestId !== pdfRequest) return;
         if (!nativeBox || !nativeImage || typeof rendered?.dataUrl !== 'string' ||
             !rendered.dataUrl.startsWith('data:image/jpeg;base64,')) {
