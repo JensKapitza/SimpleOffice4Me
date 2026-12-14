@@ -50,6 +50,51 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         self.assertNotIn("SMS-IMPORT.apk", PREVIEW)
 
 
+    def test_distribution_collection_accepts_electron_windows_names(self):
+        import os
+        import tempfile
+        import textwrap
+
+        section = PREVIEW.split("      - name: Collect only known distribution artifacts", 1)[1]
+        code = textwrap.dedent(section.split("run: |\n", 1)[1].split(
+            '          download_one "$desktop_build"', 1
+        )[0])
+        code += """
+gh() {
+  mkdir -p "$7"
+  printf payload > "$7/$INPUT_NAME"
+  if [[ "$EXTRA" == 1 ]]; then printf extra > "$7/extra.exe"; fi
+}
+download_one 123 "$ARTIFACT" "$GLOB" "$PREFIX"
+"""
+        cases = (
+            ("windows-installer", "SimpleOffice4Me Setup 3.0.0.exe", "*.exe", "", "0",
+             "SimpleOffice4Me-Setup-3.0.0.exe"),
+            ("windows-portable", "SimpleOffice4Me 3.0.0.exe", "*.exe", "Portable-", "0",
+             "Portable-SimpleOffice4Me-3.0.0.exe"),
+            ("windows-installer", "SimpleOffice4Me-Setup-3.0.0.exe", "*.exe", "", "0",
+             "SimpleOffice4Me-Setup-3.0.0.exe"),
+            ("desktop-macos-x64", "SimpleOffice4Me-macos-x64.dmg", "*.dmg", "Intel-", "0",
+             "Intel-SimpleOffice4Me-macos-x64.dmg"),
+            ("windows-installer", "Other Setup 3.0.0.exe", "*.exe", "", "0", None),
+            ("windows-installer", "SimpleOffice4Me Setup 3.0.0;bad.exe", "*.exe", "", "0", None),
+            ("windows-portable", "SimpleOffice4Me Setup 3.0.0.exe", "*.exe", "Portable-", "0", None),
+            ("windows-installer", "SimpleOffice4Me Setup 3.0.0.exe", "*.exe", "", "1", None),
+            ("desktop-macos-x64", "bad name.dmg", "*.dmg", "Intel-", "0", None),
+            ("windows-installer", "SimpleOffice4Me Setup 3.0.0" + "a" * 180 + ".exe", "*.exe", "", "0", None),
+        )
+        for artifact, name, glob, prefix, extra, expected in cases:
+            with self.subTest(artifact=artifact, name=name, extra=extra), tempfile.TemporaryDirectory() as temp:
+                env = {**os.environ, "ARTIFACT": "simpleoffice4me-" + artifact,
+                       "INPUT_NAME": name, "GLOB": glob, "PREFIX": prefix, "EXTRA": extra}
+                result = subprocess.run(["bash", "-c", code], cwd=temp, env=env,
+                                        capture_output=True, timeout=5, check=False)
+                self.assertEqual(expected is not None, result.returncode == 0, result.stderr)
+                files = list(Path(temp, "release-files").iterdir())
+                self.assertEqual([expected] if expected else [], [p.name for p in files])
+                if expected:
+                    self.assertEqual(b"payload", files[0].read_bytes())
+
     def test_container_digest_requires_both_exact_source_configs(self):
         import json
         import os

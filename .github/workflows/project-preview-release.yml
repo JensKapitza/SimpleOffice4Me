@@ -101,7 +101,20 @@ jobs:
             mapfile -d '' -t files < <(find "$directory" -type f -name "$glob" -print0)
             [[ "${#files[@]}" == 1 && -s "${files[0]}" && ! -L "${files[0]}" ]]
             name="$(basename "${files[0]}")"
-            [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,180}$ ]]
+            case "$artifact" in
+              simpleoffice4me-windows-installer)
+                if [[ "$name" =~ ^SimpleOffice4Me\ Setup\ [0-9][A-Za-z0-9.+-]*\.exe$ ]]; then
+                  name="${name// /-}"
+                fi ;;
+              simpleoffice4me-windows-portable)
+                if [[ "$name" =~ ^SimpleOffice4Me\ [0-9][A-Za-z0-9.+-]*\.exe$ ]]; then
+                  name="${name// /-}"
+                fi ;;
+            esac
+            [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,180}$ ]] || {
+              printf 'Invalid distribution filename for %s.\n' "$artifact" >&2
+              exit 1
+            }
             cp -- "${files[0]}" "release-files/$prefix$name"
           }
           download_one "$desktop_build" simpleoffice4me-windows-installer '*.exe' ''
