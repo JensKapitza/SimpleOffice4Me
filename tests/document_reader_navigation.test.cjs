@@ -30,7 +30,7 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false, andro
   const root = new Element({format, documentVersion: 'version-1',
     savedLocator: JSON.stringify(saved), epubUrl: '/chapters', progressApi: '/progress',
     annotationApi: '/notes', pdfUrl: '/book.pdf', pageCount: '5'});
-  const names = ['status', 'position', 'error', 'epub-body', 'pdf-frame', 'native-pdf', 'pdf-image', 'prev', 'next', 'note', 'add-note', 'font-plus', 'font-minus'];
+  const names = ['status', 'position', 'error', 'epub-body', 'pdf-frame', 'native-pdf', 'pdf-image', 'prev', 'next', 'note', 'note-kind', 'note-status', 'add-note', 'font-plus', 'font-minus'];
   if (stale) names.push('stale-progress', 'save-new-progress', 'save-new-status');
   const elements = Object.fromEntries(names.map(name => [name, new Element()]));
   elements['pdf-image'].decode = arguments[1]?.decode || (async () => {});
@@ -996,3 +996,62 @@ test('failed PDF progress does not save an unfinished page and clears its error 
   assert.deepEqual(r.writes.map(w => w.data.locator.page), [1, 2]);
   assert.equal(r.elements.error.classes.has('d-none'), true);
 });
+
+for (const field of ['note', 'note-kind']) {
+  test('confirmed PDF annotation preserves an edit made during its request: ' + field, async () => {
+    const r = reader({page: 1}, {format: 'pdf'});
+    let reloads = 0, complete;
+    r.win.location.reload = () => { reloads++; };
+    r.elements.note.value = 'First annotation';
+    r.elements['note-kind'].value = 'note';
+    const defer = new Promise(resolve => { complete = resolve; });
+    r.noteReplies.push({defer, ok: true, body: {annotation_id: 'note-1', document_version: 'version-1', stale: false}});
+    const first = r.elements['add-note'].fire();
+    r.elements[field].value = field === 'note' ? 'Second annotation' : 'question';
+    await r.elements['add-note'].fire();
+    assert.equal(r.writes.filter(x => x.url === '/notes').length, 1);
+    complete();
+    await first;
+    assert.equal(reloads, 0);
+    assert.equal(r.elements['add-note'].disabled, false);
+    assert.equal(r.elements[field].value, field === 'note' ? 'Second annotation' : 'question');
+    assert.match(r.elements['note-status'].textContent, /noch nicht gespeichert/);
+    await r.elements['add-note'].fire();
+    const notes = r.writes.filter(x => x.url === '/notes');
+    assert.equal(notes.length, 2);
+    assert.equal(notes[1].data.text, field === 'note' ? 'Second annotation' : 'First annotation');
+    assert.equal(notes[1].data.kind, field === 'note-kind' ? 'question' : 'note');
+    assert.equal(reloads, 1);
+  });
+}
+
+for (const unrelated of [false, true]) {
+  test('confirmed note retry clears only its own previous error: ' + unrelated, async () => {
+    const r = reader({}, {format: 'pdf'});
+    let reloads = 0, complete;
+    r.win.location.reload = () => { reloads++; };
+    r.elements.note.value = 'First annotation';
+    r.noteReplies.push({ok: false, body: {error: 'note failed'}});
+    await r.elements['add-note'].fire();
+    assert.equal(r.elements.error.textContent, 'note failed');
+    assert.equal(r.elements.error.classes.has('d-none'), false);
+    const defer = new Promise(resolve => { complete = resolve; });
+    r.noteReplies.push({defer, ok: true, body: {annotation_id: 'note-1', document_version: 'version-1', stale: false}});
+    const retry = r.elements['add-note'].fire();
+    r.elements.note.value = 'New unsaved draft';
+    if (unrelated) {
+      r.progressReplies.push({ok: false, body: {error: 'progress failed'}});
+      await r.runTimers(350);
+      assert.equal(r.elements.error.textContent, 'progress failed');
+    }
+    complete();
+    await retry;
+    assert.equal(reloads, 0);
+    assert.equal(r.elements.note.value, 'New unsaved draft');
+    assert.equal(r.elements['add-note'].disabled, false);
+    assert.equal(r.elements.error.classes.has('d-none'), !unrelated);
+    if (unrelated) assert.equal(r.elements.error.textContent, 'progress failed');
+    assert.match(r.elements['note-status'].textContent, /noch nicht gespeichert/);
+    assert.equal(r.writes.filter(x => x.url === '/notes').length, 2);
+  });
+}
