@@ -10,6 +10,7 @@ from .companion_agent import status
 from .federation_remote_clock_client import authorized_clock_peer, fetch_peer_clock
 from .federation_store import FederationStore, sanitize_peer_id
 from .remote_app_catalog import RemoteAppCatalog
+from .linux_remote_presets import linux_preset_host
 
 bp = Blueprint("remote_apps", __name__, url_prefix="/remote/apps")
 
@@ -80,6 +81,7 @@ def _render_catalog(root: str, *, peer_clock=None, peer_error=None, peer_selecte
     return render_template(
         "remote/apps.html", apps=apps, availability=_availability(root), local=local,
         peer_clocks=peer_clocks, peer_clock=peer_clock, peer_error=peer_error, peer_selected=peer_selected,
+        show_linux_profiles=is_admin() and linux_preset_host(),
     )
 
 

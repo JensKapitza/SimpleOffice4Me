@@ -55,6 +55,13 @@
     {% endif %}
   </section>
   {% endif %}
+  {% if show_linux_profiles %}
+  <section class="mb-4" aria-labelledby="linux-profile-configuration">
+    <h2 id="linux-profile-configuration" class="h5">{{ 'Linux application profiles' if english else 'Linux-App-Profile' }}</h2>
+    <p class="text-secondary">{{ 'Configure fixed profiles for this Linux installation. This does not install, launch or share an application.' if english else 'Feste Profile für diese Linux-Installation konfigurieren. Dabei wird nichts installiert, gestartet oder freigegeben.' }}</p>
+    <a class="btn btn-outline-primary" data-linux-profile-settings href="{{ url_for('remote_admin.index', _anchor='linux-profiles') }}">{{ 'Configure Linux app profiles' if english else 'Linux-App-Profile konfigurieren' }}</a>
+  </section>
+  {% endif %}
   <h2 class="h5">{{ 'Shared Windows applications' if english else 'Freigegebene Windows-Anwendungen' }}</h2>
   <p>{{ 'This catalog lists applications shared with your account. Starting applications from the browser is still pending.' if english else 'Hier findest du die Anwendungen, die für dein Konto freigegeben sind. Der Start aus dem Browser steht noch aus.' }}</p>
   <p class="alert {{ 'alert-success' if availability == 'active' else 'alert-secondary' }}" data-agent-status="{{ availability }}">

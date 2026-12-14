@@ -29,6 +29,22 @@ class PeerClockCatalogTests(FederationAdminUiFixture, unittest.TestCase):
             self.peer, trust_level="NORMAL", verification="VERIFIED_ADMIN",
         )
 
+    def test_linux_profile_link_only_for_admin_on_linux_server(self):
+        user = app.test_client()
+        self.assertLess(user.post("/auth/login", data={
+            "username": "federation-ui-user", "password": "federation-user-password",
+        }).status_code, 400)
+        with patch("app.remote_apps.linux_preset_host", return_value=True):
+            admin_page = self.client.get(self.path)
+            self.assertEqual(admin_page.status_code, 200)
+            link = BeautifulSoup(admin_page.data, "html.parser").select_one("[data-linux-profile-settings]")
+            self.assertIsNotNone(link)
+            self.assertEqual(link["href"], "/admin/remote#linux-profiles")
+            self.assertNotIn(b"data-linux-profile-settings", user.get(self.path).data)
+            self.assertEqual(user.get("/admin/remote").status_code, 403)
+        with patch("app.remote_apps.linux_preset_host", return_value=False):
+            self.assertNotIn(b"data-linux-profile-settings", self.client.get(self.path).data)
+
     def test_explicit_clock_request_is_separate_from_local_clock(self):
         self.configure(True)
         with patch("app.remote_apps.fetch_peer_clock", return_value={
