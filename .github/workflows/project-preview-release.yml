@@ -105,8 +105,8 @@ jobs:
             fi
             local name destination
             name="$(basename -- "${files[0]}")"
-            # Electron Builder inserts ASCII spaces in its NSIS installer name.
-            if [[ "$artifact" == simpleoffice4me-windows-installer ]]; then
+            # Electron Builder inserts ASCII spaces in its Windows filenames.
+            if [[ "$artifact" == simpleoffice4me-windows-installer || "$artifact" == simpleoffice4me-windows-portable ]]; then
               name="${name// /-}"
             fi
             if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,180}$ ]]; then

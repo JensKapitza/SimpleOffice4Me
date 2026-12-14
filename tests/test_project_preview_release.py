@@ -70,9 +70,9 @@ download_one 123 "$TEST_ARTIFACT" "*.exe" ""
         cases = (
             ("simpleoffice4me-windows-installer", "SimpleOffice4Me Setup 3.0.0.exe", "",
              "SimpleOffice4Me-Setup-3.0.0.exe", False),
-            ("simpleoffice4me-windows-portable", "SimpleOffice4Me-3.0.0.exe", "",
+            ("simpleoffice4me-windows-portable", "SimpleOffice4Me 3.0.0.exe", "",
              "SimpleOffice4Me-3.0.0.exe", False),
-            ("simpleoffice4me-windows-portable", "unexpected space.exe", "", "", False),
+            ("simpleoffice4me-linux-appimage-installable", "unexpected space.exe", "", "", False),
             ("simpleoffice4me-windows-installer", "unsafe; name.exe", "", "", False),
             ("simpleoffice4me-windows-installer", "unsafe\tname.exe", "", "", False),
             ("simpleoffice4me-windows-installer", "SimpleOffice4Me Setup 3.0.0.exe", "1", "", False),
