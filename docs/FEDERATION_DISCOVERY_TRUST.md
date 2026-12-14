@@ -250,6 +250,7 @@ Damit bleibt Discovery/Trust von konkreten Datei-Rechten getrennt, während der 
 - Neue Discovery-Peers sind deaktiviert.
 - LAN-Discovery ist benutzerinitiiert. Automatisch werden nur lokale RFC1918-`/24` gescannt; ausdrücklich angegebene RFC1918/RFC6598-Netze sind auf vier Netze, mindestens `/22` und 1024 Hosts begrenzt.
 - Direkte Discovery rekonstruiert eine kanonische Server-Basis-URL mit optionalem sicheren Reverse-Proxy-Basispfad und ruft ausschließlich den festen Well-Known-Pfad darunter ab.
+- Der Profilabruf begrenzt DNS je Transportversuch mit dem vorhandenen Resolver (0,1–30 s, standardmäßig 8 s, höchstens 16 gleichzeitig laufende begrenzte DNS-Abfragen pro Prozess). Bei Zeitüberschreitung wird keine Verbindung zu einer verspäteten DNS-Antwort aufgebaut. Ein bereits laufender OS-Resolver kann erst bei seiner Rückkehr einen Platz freigeben. Dies ist kein Gesamtzeitlimit für DNS, TCP/TLS, HTTP und einen optionalen zweiten Transportversuch.
 - Loopback, Link-Local, Multicast, unspezifizierte und reservierte Netzwerkziele sind standardmäßig gesperrt; Link-Local-Ziele wie Cloud-Metadata-Endpunkte bleiben auch beim WLAN-Scan gesperrt.
 - Private RFC1918-/ULA-Ziele sind für manuelle direkte Discovery nur nach explizitem serverseitigem Opt-in zugelassen.
 - `DIRECT_ONLY` wird nie als Trust-Claim exportiert.

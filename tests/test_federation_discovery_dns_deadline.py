@@ -1,0 +1,65 @@
+"""Direct discovery uses bounded DNS without weakening target validation."""
+import socket
+import threading
+import unittest
+from unittest.mock import patch
+
+from app import federation_discovery_endpoint as endpoint
+
+
+def dns_row(address):
+    return (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, 443))
+
+
+class FederationDiscoveryDNSDeadlineTests(unittest.TestCase):
+    def test_slow_dns_aborts_before_opening_connection(self):
+        release = threading.Event()
+        finished = threading.Event()
+
+        def resolve(*args, **kwargs):
+            try:
+                release.wait(2)
+                return [dns_row("8.8.8.8")]
+            finally:
+                finished.set()
+
+        with patch.object(endpoint.socket, "getaddrinfo", side_effect=resolve), patch.object(
+            endpoint, "_connection_for",
+        ) as connect:
+            connect.return_value.getresponse.return_value.status = 200
+            connect.return_value.getresponse.return_value.read.return_value = b"{}"
+            try:
+                with self.assertRaisesRegex(TimeoutError, "DNS resolution timed out"):
+                    endpoint.fetch_discovery_profile(
+                        "https://peer.example.test", timeout=0.1, allow_private=False, allow_loopback=False,
+                    )
+                connect.assert_not_called()
+            finally:
+                release.set()
+                self.assertTrue(finished.wait(3))
+
+    def test_successful_dns_pins_connection_to_validated_address(self):
+        with patch.object(endpoint.socket, "getaddrinfo", return_value=[dns_row("8.8.8.8")]) as dns, patch.object(
+            endpoint, "_connection_for",
+        ) as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"peer_id":"synthetic"}'
+            result = endpoint.fetch_discovery_profile(
+                "https://peer.example.test", timeout=2, allow_private=False, allow_loopback=False,
+            )
+        self.assertEqual({"peer_id": "synthetic"}, result)
+        dns.assert_called_once_with("peer.example.test", 443, type=socket.SOCK_STREAM)
+        connect.assert_called_once_with("https", "8.8.8.8", 443, "peer.example.test", 2)
+        connect.return_value.close.assert_called_once()
+
+    def test_any_forbidden_dns_answer_prevents_connection(self):
+        answers = [dns_row("8.8.8.8"), dns_row("169.254.169.254")]
+        with patch.object(endpoint.socket, "getaddrinfo", return_value=answers), patch.object(
+            endpoint, "_connection_for",
+        ) as connect:
+            with self.assertRaisesRegex(ValueError, "forbidden network address"):
+                endpoint.fetch_discovery_profile(
+                    "https://peer.example.test", timeout=2, allow_private=True, allow_loopback=False,
+                )
+        connect.assert_not_called()

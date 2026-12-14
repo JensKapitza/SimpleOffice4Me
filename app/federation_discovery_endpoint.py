@@ -258,7 +258,7 @@ def _request_path(parsed):
 def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopback=None):
     """Fetch the fixed discovery document through an IP-pinned connection."""
     _base_url, parsed, port, addresses = _validated_target(
-        value, allow_private=allow_private, allow_loopback=allow_loopback
+        value, allow_private=allow_private, allow_loopback=allow_loopback, dns_timeout=timeout
     )
     connect_host = addresses[0].compressed
     connection = _connection_for(parsed.scheme, connect_host, port, parsed.hostname, timeout)
