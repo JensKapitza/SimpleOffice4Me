@@ -1,15 +1,13 @@
 """Administrator UI for the optional SimpleOffice Remote companion features."""
 from __future__ import annotations
 
-import sys
-
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 
 from .access_control import audit, is_admin
 from .auth import login_required
 from .companion_agent import CompanionLifecycleBusy, CompanionProcessProbeError, install, start, status, stop
 from .db import get_db
-from .linux_remote_presets import LINUX_REMOTE_PRESETS, LinuxRemotePresets, LinuxRemotePresetStateError
+from .linux_remote_presets import LINUX_REMOTE_PRESETS, LinuxRemotePresets, LinuxRemotePresetStateError, linux_preset_host as _linux_preset_host
 from .remote_app_catalog import RemoteAppCatalog
 from .translations import translate
 
@@ -39,12 +37,6 @@ def _catalog() -> RemoteAppCatalog:
 
 def _redirect():
     return redirect(url_for("remote_admin.index"))
-
-
-def _linux_preset_host() -> bool:
-    # Browser/PWA/APK clients may administer a Linux server, but an embedded
-    # Android Python server is not itself the Linux App Worker host.
-    return sys.platform.startswith("linux") and not hasattr(sys, "getandroidapilevel")
 
 
 @bp.get("")
