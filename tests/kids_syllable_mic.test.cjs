@@ -260,3 +260,114 @@ test('level reports weak input without a hit, decays, ignores DC and resets on s
   f.drive(700);
   assert.equal(levels.length, count);
 });
+
+test('granted microphone is released when AudioContext resume hangs', async () => {
+  const grant = pending(), resume = pending(), stream = audioStream();
+  const timers = new Map(), events = [];
+  const f = samplerFixture({
+    openStream: () => grant.promise,
+    makeContext: () => ({state: 'suspended', resume: () => resume.promise,
+      close: async () => events.push('closed')}),
+    scheduleTimeout: (callback, delay) => {
+      assert.equal(delay, 5000);
+      timers.set(0, callback);
+      return 0;
+    },
+    cancelTimeout: id => timers.delete(id),
+  });
+  const starting = f.sampler.start('voice');
+  assert.equal(timers.size, 0, 'permission prompt is not timed out');
+  grant.resolve(stream);
+  await Promise.resolve();
+  assert.equal(timers.size, 1, 'granted stream has a bounded startup wait');
+  timers.get(0)();
+  await starting;
+  assert.deepEqual(stream.calls, ['stop']);
+  assert.deepEqual(events, ['closed']);
+  assert.equal(timers.size, 0);
+  assert.equal(f.sampler.running(), false);
+  assert.equal(f.events.at(-1), 'unavailable');
+  resume.resolve();
+  await Promise.resolve();
+  assert.ok(!f.events.includes('calibrating'));
+});
+
+test('stop settles a pending resume and cancels its timeout', async () => {
+  const resume = pending(), stream = audioStream(), timers = new Map();
+  const f = samplerFixture({
+    openStream: () => Promise.resolve(stream),
+    makeContext: () => ({state: 'suspended', resume: () => resume.promise, close: async () => {}}),
+    scheduleTimeout: callback => { timers.set(0, callback); return 0; },
+    cancelTimeout: id => timers.delete(id),
+  });
+  const starting = f.sampler.start('voice');
+  await Promise.resolve();
+  assert.equal(timers.size, 1);
+  const staleTimeout = timers.get(0);
+  assert.equal(f.sampler.stop('audio'), true);
+  await starting;
+  assert.deepEqual(stream.calls, ['stop']);
+  assert.equal(timers.size, 0);
+  staleTimeout();
+  resume.resolve();
+  await Promise.resolve();
+  assert.equal(f.events.at(-1), 'audio');
+  assert.equal(f.sampler.running(), false);
+});
+
+test('successful resume cancels startup timeout and preserves sampling', async () => {
+  const timers = new Map();
+  let scheduled = 0;
+  const f = samplerFixture({
+    scheduleTimeout: callback => { scheduled++; timers.set(0, callback); return 0; },
+    cancelTimeout: id => timers.delete(id),
+  });
+  await f.sampler.start('voice');
+  assert.equal(scheduled, 1);
+  assert.equal(timers.size, 0);
+  assert.equal(f.sampler.running(), true);
+  f.drive(16);
+  assert.ok(f.events.includes('hit'));
+  f.sampler.stop();
+});
+
+for (const failure of ['ended', 'missing', 'video', 'disconnect', 'silent-end']) {
+  test('invalid or lost microphone during startup: ' + failure, async () => {
+    const resume = pending(), stream = audioStream(), timers = new Map(), closed = [];
+    if (failure === 'ended') stream.track.readyState = 'ended';
+    if (failure === 'missing') stream.getAudioTracks = () => [];
+    if (failure === 'video') stream.getVideoTracks = () => [stream.track];
+    const context = {state: 'running', resume: () => resume.promise, close: async () => closed.push(true)};
+    const f = samplerFixture({openStream: () => Promise.resolve(stream), makeContext: () => context,
+      scheduleTimeout: callback => { timers.set(0, callback); return 0; },
+      cancelTimeout: id => timers.delete(id)});
+    const starting = f.sampler.start('voice');
+    try {
+      await Promise.resolve();
+      if (failure === 'disconnect' || failure === 'silent-end') {
+        assert.equal(timers.size, 1);
+        stream.track.readyState = 'ended';
+        if (failure === 'disconnect') stream.track.onEnd?.();
+        else { resume.resolve(); await starting; }
+      }
+      assert.equal(f.sampler.running(), false);
+      await starting;
+      assert.deepEqual(stream.calls, ['stop']);
+      assert.deepEqual(closed, [true]);
+      assert.equal(timers.size, 0);
+      assert.equal(f.events.at(-1), 'unavailable');
+      resume.resolve();
+      await Promise.resolve();
+      assert.ok(!f.events.includes('calibrating'));
+    } finally { f.sampler.stop(); await starting; }
+  });
+}
+
+test('valid stream still starts and samples', async () => {
+  const f = samplerFixture();
+  await f.sampler.start('voice');
+  assert.equal(f.sampler.running(), true);
+  f.drive(16);
+  assert.ok(f.events.includes('hit'));
+  f.sampler.stop();
+});
