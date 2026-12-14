@@ -434,3 +434,7 @@ Rollen und Übergaben (Muse ↔ Dot):
 
 - Muse führt Produktentwicklung und Architektur. Dot übernimmt DevOps und OS-Integration: CI/CD, reproduzierbare Builds und Pakete, Linux nativ, Docker und rootless Podman, Debian ARM/x64 und Android, soweit betroffen. Dazu gehören die Implementierung von Infrastruktur-/Diagnoseoptionen und echte Peer-to-Peer-Abnahmen: Kopplung, beidseitige Übertragung, Neustart und Wiederanlauf. Container-, Protokoll- und Hardware-/WLAN-Nachweise werden sauber getrennt. Das erste gemeinsame Beispiel ist PR #1532.
 - Übergabe als Text im betroffenen PR: `Dot: <Aufgabe>` für einen konkreten DevOps-, OS- oder Peer-Test, möglichst mit betroffenem Check/Commit und erwartetem Ergebnis; umgekehrt `Muse: <Frage oder Aufgabe>` für Produkt- oder Architekturfragen. Keine erfundene GitHub-Adresse und keine Annahme, dass GitHub damit eine Benachrichtigung zustellt. Ergebnis und Testbeleg bleiben im jeweiligen PR; den Branch des anderen nicht unabgesprochen ändern. Eine bloße Erwähnung erweitert weder Freigaben noch Merge-Rechte.
+
+## 26. Produktabteilungen im rotierenden Takt
+
+Die [Rollenprofile unter `.agents`](.agents/AGENTS.md) ergänzen die bestehenden Agentenregeln. Der separate Produktlauf wählt pro Ausführung genau eine Rolle und dokumentiert ihre Arbeit im Projekt. Die bestehende Freigabe- und Merge-Zuständigkeit bleibt unverändert.
