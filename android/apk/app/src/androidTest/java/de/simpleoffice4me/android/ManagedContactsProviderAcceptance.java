@@ -53,6 +53,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     private boolean verifyAudio;
     private boolean verifyProtectedAudio;
     private boolean verifySaf;
+    private boolean ffmpegAcceptance;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
@@ -69,12 +70,19 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         verifyAudio = "yes".equals(arguments.getString("audio_rtp"));
         verifyProtectedAudio = "yes".equals(arguments.getString("audio_protected"));
         verifySaf = "yes".equals(arguments.getString("saf"));
+        ffmpegAcceptance = "yes".equals(arguments.getString("ffmpeg"));
         start();
     }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (ffmpegAcceptance) {
+                AndroidFfmpegAcceptance.verify(getTargetContext(), result);
+                result.putString("simpleoffice_ffmpeg_apk", "pass");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (calendarRoundtripStage != null) {
                 AndroidCalendarRoundtripFixture.run(getTargetContext(), getUiAutomation(),
                         calendarRoundtripStage, calendarRoundtripDate);
@@ -131,6 +139,12 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             }
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
+            if (ffmpegAcceptance) {
+                result.putString("simpleoffice_ffmpeg_apk", "failed");
+                result.putString("failure_type", failure.getClass().getSimpleName());
+                finish(Activity.RESULT_CANCELED, result);
+                return;
+            }
             if (peerClockAcceptance) {
                 result.putString("simpleoffice_peer_clock_apk", "failed");
                 result.putString("failure_type", failure.getClass().getSimpleName());

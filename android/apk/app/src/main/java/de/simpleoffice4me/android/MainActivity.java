@@ -2220,7 +2220,9 @@ public class MainActivity extends Activity {
                     BuildConfig.ERROR_REPORT_URL,
                     "",
                     "",
-                    AndroidLanNetwork.localIpv4Addresses());
+                    AndroidLanNetwork.localIpv4Addresses(),
+                    false,
+                    getApplicationInfo().nativeLibraryDir);
             showStatus("Lokales Backend wird geprüft …", true);
             waitForBackend();
             mainHandler.post(() -> {
