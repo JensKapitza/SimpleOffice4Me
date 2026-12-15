@@ -187,10 +187,19 @@ def managed_command(name: str, document_root: str | Path | None = None) -> str |
     return _managed_executable(name, document_root)
 
 
+def uses_apk_media_tools() -> bool:
+    """The embedded APK provides local-only tools, not desktop codecs or protocols."""
+    return os.environ.get("SIMPLEOFFICE_ANDROID") == "1"
+
+
 def resolve_command(name: str, document_root: str | Path | None = None) -> str | None:
     """Prefer a working host installation, then a regular managed app-data binary."""
     if name not in _EXECUTABLES:
         raise ValueError("unknown optional executable")
+    if name in {"ffmpeg", "ffprobe", "ffplay"} and uses_apk_media_tools():
+        from .android_ffmpeg_tools import resolve_apk_tool
+
+        return resolve_apk_tool(name)
     system = shutil.which(name)
     if system:
         return system

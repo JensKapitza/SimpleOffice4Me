@@ -287,6 +287,7 @@ def start(
     bootstrap_token: str = "",
     lan_addresses: str = "",
     debug_startup: bool = False,
+    native_library_dir: str = "",
 ) -> bool:
     """Import the app and bind the local server before returning.
 
@@ -347,7 +348,9 @@ def start(
         # Desktop tooling can exercise this module without an Android JVM.
         # Do not install a process-wide photo renderer in that environment.
         if hasattr(sys, "getandroidapilevel"):
-            from app import android_image_ocr, android_pdf_ocr
+            from app import android_ffmpeg_tools, android_image_ocr, android_pdf_ocr
+
+            android_ffmpeg_tools.register_apk_directory(native_library_dir)
 
             android_image_ocr.register_renderer(_recognize_android_image)
             android_pdf_ocr.register_recognizer(_recognize_android_pdf)
