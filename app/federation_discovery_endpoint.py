@@ -98,7 +98,11 @@ def _format_host(host):
     return f"[{address.compressed}]" if address.version == 6 else address.compressed
 
 
-class _DNSCapacityError(TimeoutError):
+class _DNSResolutionTimeout(TimeoutError):
+    """DNS did not complete; no HTTP transport has been attempted."""
+
+
+class _DNSCapacityError(_DNSResolutionTimeout):
     """Local resolver saturation, not a failure of either transport."""
 
 
@@ -125,7 +129,7 @@ def _getaddrinfo_bounded(host, port, timeout):
         # A local worker failure is not a reason to retry over HTTP.
         raise ValueError("DNS resolver worker unavailable") from exc
     if not completed.wait(max(0.1, min(float(timeout), 30.0))):
-        raise TimeoutError("DNS resolution timed out")
+        raise _DNSResolutionTimeout("DNS resolution timed out")
     if "error" in result:
         raise result["error"]
     return result.get("rows", [])
@@ -397,8 +401,8 @@ def fetch_discovery_profile_auto(value, timeout=8, *, allow_private=None, allow_
             # optional reverse-proxy base path.
             result["base_url"] = normalize_endpoint(candidate)
             return result
-        except _DNSCapacityError:
-            # A local capacity rejection must not trigger an HTTP downgrade.
+        except _DNSResolutionTimeout:
+            # DNS failure is independent of the selected HTTP transport.
             raise
         except ssl.SSLCertVerificationError as exc:
             raise ConnectionError("TLS certificate verification failed") from exc

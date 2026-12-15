@@ -118,3 +118,58 @@ class FederationDiscoveryDNSDeadlineTests(unittest.TestCase):
             self.assertEqual("https://peer.example.test", result["base_url"])
             dns.assert_called_once_with("peer.example.test", 443, type=socket.SOCK_STREAM)
             connect.assert_called_once_with("https", "8.8.8.8", 443, "peer.example.test", 2)
+
+    def test_dns_deadline_does_not_trigger_http_fallback(self):
+        release = threading.Event()
+        finished = threading.Event()
+
+        def resolve(host, port, **kwargs):
+            if port == 443:
+                try:
+                    release.wait(5)
+                finally:
+                    finished.set()
+            return [dns_row("8.8.8.8")]
+
+        with patch.object(endpoint.socket, "getaddrinfo", side_effect=resolve) as dns, patch.object(
+            endpoint, "_connection_for",
+        ) as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.headers = http.client.HTTPMessage()
+            response.getheader.return_value = None
+            response.length = None
+            response.read.return_value = b'{"peer_id":"synthetic"}'
+            try:
+                with self.assertRaisesRegex(TimeoutError, "DNS resolution timed out"):
+                    endpoint.fetch_discovery_profile_auto(
+                        "peer.example.test", timeout=0.1, allow_private=False, allow_loopback=False,
+                    )
+                dns.assert_called_once_with("peer.example.test", 443, type=socket.SOCK_STREAM)
+                connect.assert_not_called()
+            finally:
+                release.set()
+                self.assertTrue(finished.wait(3))
+            result = endpoint.fetch_discovery_profile_auto(
+                "peer.example.test", timeout=1, allow_private=False, allow_loopback=False,
+            )
+            self.assertEqual("https://peer.example.test", result["base_url"])
+            connect.assert_called_once_with("https", "8.8.8.8", 443, "peer.example.test", 1)
+
+    def test_connection_timeout_still_allows_transport_fallback(self):
+        with patch.object(endpoint, "_connection_for") as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.headers = http.client.HTTPMessage()
+            response.getheader.return_value = None
+            response.length = None
+            response.read.return_value = b'{"peer_id":"synthetic"}'
+            connect.side_effect = [TimeoutError("synthetic TCP timeout"), connect.return_value]
+            result = endpoint.fetch_discovery_profile_auto(
+                "8.8.8.8", timeout=1, allow_private=False, allow_loopback=False,
+            )
+        self.assertEqual("http://8.8.8.8", result["base_url"])
+        self.assertEqual(
+            [("https", "8.8.8.8", 443, "8.8.8.8", 1), ("http", "8.8.8.8", 80, "8.8.8.8", 1)],
+            [call.args for call in connect.call_args_list],
+        )
