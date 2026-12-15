@@ -827,6 +827,25 @@ class ReaderReadAloudTests(unittest.TestCase):
             recognized.assert_called_once()
         self.assertEqual(original, (self.root / doc["last_path"]).read_bytes())
 
+    def test_pdf_ocr_text_can_offer_isbn_without_rerendering_or_saving(self):
+        doc = self.document("ocr-isbn-preview.pdf", self.pdf())
+        url = self.route(doc).removesuffix("/read-aloud") + "/pdf/ocr-text"
+        locator = {"page": 2, "document_version": reader_version(doc)}
+        headers = {"Accept": "application/json", "X-CSRF-Token": self.csrf}
+        text = "ISBN 978-3-16-148410-0\nUngültig 978-3-16-148410-1"
+        with patch("app.reader_routes.android_pdf_ocr.configured", return_value=True), \
+                patch("app.reader_routes.android_pdf_ocr.recognize", return_value=text) as recognized:
+            result = self.client.post(url, json=locator, headers=headers)
+            self.assertEqual(200, result.status_code)
+            self.assertEqual("private, no-store", result.headers["Cache-Control"])
+            payload = result.get_json()
+            self.assertIn(text, payload["text"])
+            self.assertEqual(["9783161484100"], payload["isbns"])
+            recognized.assert_called_once()
+            self.login("limited")
+            self.assertEqual(403, self.client.post(url, json=locator, headers=headers).status_code)
+            recognized.assert_called_once()
+
     def test_local_ocr_tools_and_deadline_have_fixed_private_errors(self):
         document = self.document("ordinary.pdf", self.pdf(False))
         with patch("app.reader_routes.pdf_page_text", return_value=""), patch(self.speech_patch) as piper:

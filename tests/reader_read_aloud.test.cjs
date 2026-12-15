@@ -38,7 +38,7 @@ function response(bytes = wav(), type = 'audio/wav', status = 200) {
 
 function fixture({
   url = endpoint, ocrUrl, token = 'fixture-csrf', page = '4', hasAudio = true, playResults = [], pageCount,
-  epub = false, textUrl,
+  epub = false, textUrl, isbnPreview = false,
 } = {}) {
   const root = new Element();
   root.dataset = {
@@ -70,6 +70,11 @@ function fixture({
   if (textUrl !== undefined) {
     for (const key of ['ocr-text', 'ocr-result', 'ocr-output', 'ocr-select']) controls[key] = new Element();
     controls['ocr-result'].hidden = true;
+    if (isbnPreview) {
+      controls['ocr-isbn'] = new Element();
+      controls['ocr-isbn'].hidden = true;
+      controls['ocr-isbn-values'] = new Element();
+    }
     controls['ocr-output'].select = () => { controls['ocr-output'].selected = true; };
     controls['ocr-output'].focus = () => { controls['ocr-output'].focused = true; };
   }
@@ -853,4 +858,27 @@ test('continuous playback keeps the explicitly selected voice for its whole run'
   await respond(f, next);
   f.stop.fire('click');
   assert.equal(f.language.disabled, false);
+});
+
+test('OCR ISBN suggestions are bounded, optional and cleared with the old page', async () => {
+  const f = fixture({textUrl:'/reader/book/pdf/ocr-text', isbnPreview: true});
+  const first = f['ocr-text'].fire('click');
+  assert.equal(f.requests[0].opts.headers.Accept, 'application/json');
+  f.requests.shift().resolve(response(JSON.stringify({text: 'Book scan', isbns: ['9783161484100']}), 'application/json'));
+  await first;
+  assert.equal(f['ocr-isbn'].hidden, false);
+  assert.equal(f['ocr-isbn-values'].textContent, '9783161484100');
+  f.goTo(5);
+  assert.equal(f['ocr-isbn'].hidden, true);
+  assert.equal(f['ocr-isbn-values'].textContent, '');
+  const second = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response(JSON.stringify({text: 'Still visible', isbns: ['<tag>']}), 'application/json'));
+  await second;
+  assert.equal(f['ocr-output'].value, 'Still visible');
+  assert.equal(f['ocr-isbn'].hidden, true);
+  const oldServer = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response('Legacy OCR', 'text/plain'));
+  await oldServer;
+  assert.equal(f['ocr-output'].value, 'Legacy OCR');
+  assert.equal(f['ocr-isbn'].hidden, true);
 });

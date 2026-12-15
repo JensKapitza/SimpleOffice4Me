@@ -217,6 +217,12 @@ def private_ocr_text_response(load_text: Callable[[], str]) -> Response:
         if len(text) > MAX_SPEECH_CHARS:
             raise ReadAloudError("too_much_text", 413)
         payload = text.encode("utf-8", errors="strict")
+        if request.headers.get("Accept") == "application/json":
+            from .capture_analysis import isbn_candidates_from_text
+
+            result = json.dumps({"text": text, "isbns": isbn_candidates_from_text(text, limit=8)},
+                                ensure_ascii=False, separators=(",", ":"))
+            return _private(Response(result, content_type="application/json; charset=utf-8"))
         return _private(Response(payload, content_type="text/plain; charset=utf-8"))
     except ReadAloudError as exc:
         return read_aloud_error(exc.code, exc.status)

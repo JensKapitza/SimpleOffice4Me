@@ -5,6 +5,7 @@
   const maxWavBytes = 8 * 1024 * 1024;
   const maxOcrTextCharacters = 5000; // Same Unicode code-point limit as the server.
   const maxOcrTextBytes = maxOcrTextCharacters * 4;
+  const maxOcrJsonBytes = maxOcrTextCharacters * 6 + 512;
   const maxProblemBytes = 4096; // Only a small application error code is expected.
   const maxPagesPerRun = 5;
 
@@ -55,10 +56,17 @@
   }
 
   async function readOcrText(response) {
-    const bytes = await readBoundedBytes(response, maxOcrTextBytes);
-    const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
-    if (!text.trim() || Array.from(text).length > maxOcrTextCharacters) throw new Error('Invalid OCR text');
-    return text;
+    const type = response.headers.get('Content-Type')?.split(';', 1)[0].toLowerCase();
+    if (type !== 'text/plain' && type !== 'application/json') throw new Error('Unexpected OCR response');
+    const bytes = await readBoundedBytes(response, type === 'application/json' ? maxOcrJsonBytes : maxOcrTextBytes);
+    const decoded = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+    const {text, isbns} = type === 'application/json' ? (JSON.parse(decoded) || {}) : {text: decoded, isbns: []};
+    if (typeof text !== 'string' || !text.trim() || Array.from(text).length > maxOcrTextCharacters)
+      throw new Error('Invalid OCR text');
+    if (!Array.isArray(isbns) || isbns.length > 8 ||
+        !isbns.every(value => typeof value === 'string' && /^(?:[0-9]{9}[0-9X]|[0-9]{13})$/.test(value)))
+      return {text, isbns: []};
+    return {text, isbns};
   }
 
   async function readProblem(response) {
@@ -77,6 +85,8 @@
     const ocrText = root.querySelector('[data-speech-ocr-text]');
     const ocrResult = root.querySelector('[data-speech-ocr-result]');
     const ocrOutput = root.querySelector('[data-speech-ocr-output]');
+    const ocrIsbn = root.querySelector('[data-speech-ocr-isbn]');
+    const ocrIsbnValues = root.querySelector('[data-speech-ocr-isbn-values]');
     const ocrSelect = root.querySelector('[data-speech-ocr-select]');
     const ocrDismiss = root.querySelector('[data-speech-ocr-dismiss]');
     const continuous = root.querySelector('[data-speech-continuous]');
@@ -159,6 +169,8 @@
 
     function clearOcrText() {
       if (ocrOutput) ocrOutput.value = '';
+      if (ocrIsbnValues) ocrIsbnValues.textContent = '';
+      if (ocrIsbn) ocrIsbn.hidden = true;
       if (ocrResult) ocrResult.hidden = true;
     }
 
@@ -333,7 +345,7 @@
       try {
         const response = await fetch(request.endpoint, {
           method: 'POST',
-          headers: {'Content-Type': 'application/json', Accept: request.textOnly ? 'text/plain' : wavMime, 'X-CSRF-Token': token},
+          headers: {'Content-Type': 'application/json', Accept: request.textOnly ? (ocrIsbn && ocrIsbnValues ? 'application/json' : 'text/plain') : wavMime, 'X-CSRF-Token': token},
           credentials: 'same-origin',
           cache: 'no-store',
           redirect: 'error',
@@ -346,13 +358,14 @@
           return;
         }
         if (request.textOnly) {
-          if (response.headers.get('Content-Type')?.split(';', 1)[0].toLowerCase() !== 'text/plain') {
-            throw new Error('Unexpected OCR response');
-          }
-          const text = await readOcrText(response);
+          const {text, isbns} = await readOcrText(response);
           if (!isCurrent(request)) return;
           release('idle', forPage('speechOcrTextReady', 'Recognized text on page {page}.', request.page));
           ocrOutput.value = text;
+          if (isbns.length && ocrIsbn && ocrIsbnValues) {
+            ocrIsbnValues.textContent = isbns.join(', ');
+            ocrIsbn.hidden = false;
+          }
           ocrResult.hidden = false;
           return;
         }
