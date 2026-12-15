@@ -9,6 +9,15 @@
     for (const url of urls) URL.revokeObjectURL(url);
     urls = [];
   }
+  // Match the bundle decoder's normalized comparison without changing originals.
+  const nameKey = name => name.normalize('NFC').toLowerCase();
+  function metadataName(name, used) {
+    const base = name + '.metadata';
+    let candidate = base, suffix = 2;
+    while (used.has(nameKey(candidate))) candidate = base + '-' + suffix++;
+    used.add(nameKey(candidate));
+    return candidate;
+  }
   function link(label, name, bytes, className) {
     const a = document.createElement('a');
     const url = URL.createObjectURL(new Blob([bytes], {type:'application/octet-stream'}));
@@ -32,11 +41,12 @@
       if (current !== revision) return;
       const entries = await SimpleOfficePhaseGridCanvas.unpack(bytes);
       if (current !== revision) return;
+      const usedNames = new Set(entries.map(entry => nameKey(entry.name)));
       for (const entry of entries) {
         const li = document.createElement('li');
         li.append(link(entry.name, entry.name, entry.content, 'canvas-file'));
         if (entry.metadata.length) {
-          li.append(' · ', link('Metadaten speichern', entry.name + '.metadata', entry.metadata, 'canvas-meta'));
+          li.append(' · ', link('Metadaten speichern', metadataName(entry.name, usedNames), entry.metadata, 'canvas-meta'));
         }
         results.append(li);
       }

@@ -12,7 +12,7 @@ const deferred = () => {
 };
 const entry = name => ({name, content: Uint8Array.of(1), metadata: Uint8Array.of(2)});
 function harness(unpack) {
-  const handlers = {}, live = new Set(), revoked = [];
+  const handlers = {}, live = new Set(), revoked = [], blobs = new Map();
   let next = 0;
   const input = {files: [], disabled: false, value: 'selected', addEventListener: (n, fn) => { handlers[n] = fn; }};
   const element = () => ({children: [], append(...items) { this.children.push(...items); },
@@ -22,11 +22,11 @@ function harness(unpack) {
   runInNewContext(source, {
     document: {querySelector: id => elements[id], createElement: element},
     window: {addEventListener: (n, fn) => { handlers[n] = fn; }},
-    URL: {createObjectURL: () => { const url = 'blob:' + ++next; live.add(url); return url; },
-      revokeObjectURL: url => { live.delete(url); revoked.push(url); }},
+    URL: {createObjectURL: blob => { const url = 'blob:' + ++next; live.add(url); blobs.set(url, blob); return url; },
+      revokeObjectURL: url => { live.delete(url); blobs.delete(url); revoked.push(url); }},
     Blob, Uint8Array, SimpleOfficePhaseGridCanvas: {unpack},
   });
-  return {input, results, status, live, revoked, hide: handlers.pagehide,
+  return {input, results, status, live, revoked, blobs, hide: handlers.pagehide,
     select(read = Promise.resolve(new ArrayBuffer(1))) {
       input.files = [{size: 1, arrayBuffer: () => read}];
       input.value = 'selected';
@@ -82,3 +82,33 @@ for (const rejects of [false, true]) {
     assert.equal(h.status.textContent, '');
   });
 }
+
+
+test('metadata download names cannot collide with original filenames', async () => {
+  const originalNames = ['Messgröße', 'Messgro\u0308ße.metadata', 'MESSGRÖẞE.metadata-2'];
+  // Use two distinct colliding forms: case and Unicode normalization.
+  const entries = [
+    entry(originalNames[0]),
+    entry(originalNames[1]),
+    entry(originalNames[2]),
+    {...entry('ohne'), metadata: new Uint8Array(0)},
+  ];
+  const h = harness(async () => entries);
+  await h.select();
+  const links = h.results.children.map(li => li.children.filter(child => child.download));
+  assert.deepEqual(links.map(links => links[0].download), entries.map(item => item.name));
+  const names = links.flat().map(a => a.download);
+  assert.equal(links[0][1].download, 'Messgröße.metadata-3');
+  assert.equal(new Set(names.map(n => n.normalize('NFC').toLowerCase())).size, names.length);
+  assert.equal(links[3].length, 1);
+  assert.deepEqual(new Uint8Array(await h.blobs.get(links[0][0].href).arrayBuffer()), entries[0].content);
+  assert.deepEqual(new Uint8Array(await h.blobs.get(links[0][1].href).arrayBuffer()), entries[0].metadata);
+  h.hide();
+  assert.equal(h.blobs.size, 0);
+});
+
+test('metadata retains the usual suffix when available', async () => {
+  const h = harness(async () => [entry('Messung.csv')]);
+  await h.select();
+  assert.equal(h.results.children[0].children[2].download, 'Messung.csv.metadata');
+});

@@ -242,7 +242,11 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         with patch("app.documents_routes_transfer.VirtualFileSystem.allows",
                    side_effect=lambda user, logical, acl: "No.txt" not in logical):
             with patch("app.documents_routes_phasegrid._read_original") as copy:
-                self.assertEqual(404, self.client.post(url, json={"ids": [good, bad]}).status_code)
+                with self.client.post(url, json={"ids": [good, bad]}) as denied:
+                    self.assertEqual(404, denied.status_code)
+                    self.assertNotIn("X-PhaseGrid-Mode", denied.headers)
+                    self.assertNotIn("X-PhaseGrid-Original-Bytes", denied.headers)
+                    self.assertNotIn("Content-Disposition", denied.headers)
                 copy.assert_not_called()
         for ids in ([good], [good, good], [good, "../path"], [good] * 9):
             self.assertEqual(400, self.client.post(url, json={"ids": ids}).status_code)
