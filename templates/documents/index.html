@@ -555,6 +555,7 @@
               value <= 253402300799999 ? value : null;
           })));
         }
+        if (!isFolder) data.set('refresh_documents', '1');
         batch.forEach((file) => data.append('files', file, file.name));
         status.textContent = importLabel + STR.preparedMid1 + checkpoint.nextIndex + STR.preparedMid2 + totalFiles +
           STR.preparedSuffix;

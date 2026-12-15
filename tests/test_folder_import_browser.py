@@ -817,6 +817,45 @@ class FolderImportBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_direct_import_keeps_page_when_later_batch_is_rejected(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = self._launch_progress_browser(playwright)
+            context = browser.new_context(viewport={"width": 360, "height": 800})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                page.evaluate("""() => {
+                  document.getElementById('document-upload-form').dataset.maxUploadBytes = '7000';
+                  window.fixtureImportBatches = [];
+                  window.SimpleOfficeDocumentUpload.send = async (url, options) => {
+                    const files = options.body.getAll('files');
+                    window.fixtureImportBatches.push([
+                      options.body.get('refresh_documents'), files.length,
+                    ]);
+                    const first = window.fixtureImportBatches.length === 1;
+                    return new Response(JSON.stringify(first
+                      ? {ok: true, stored: files.length, refresh_documents: true}
+                      : {ok: false, stored: 0, error: 'Second batch rejected'}),
+                      {status: first ? 200 : 409, headers: {'Content-Type': 'application/json'}});
+                  };
+                }""")
+                page.locator("#document-files").set_input_files([
+                    {"name": name, "mimeType": "text/plain", "buffer": b"a" * 4000}
+                    for name in ("first.txt", "second.txt")
+                ])
+                page.locator("#document-upload-form button[type=submit]").click()
+                expect(page.locator("#document-selection")).to_contain_text("Second batch rejected")
+                self.assertEqual([["1", 1], ["1", 1]], page.evaluate("window.fixtureImportBatches"))
+            finally:
+                context.close()
+                browser.close()
+
     def test_browser_source_profile_reuses_opaque_identity_without_uploading_label(self):
         from playwright.sync_api import expect, sync_playwright
 
