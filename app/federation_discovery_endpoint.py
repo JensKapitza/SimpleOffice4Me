@@ -68,15 +68,24 @@ def _base_path(value):
 def normalize_endpoint(value):
     """Return a canonical federation server base URL, optionally with base path."""
     value = str(value or "").strip()
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        raise ValueError("invalid whitespace or control character in peer endpoint")
     if "://" not in value:
         value = "https://" + value
     parsed = urlsplit(value)
     if parsed.scheme not in {"https", "http"} or not parsed.hostname:
         raise ValueError("invalid peer endpoint")
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise ValueError("credentials are not allowed in peer endpoint")
     if parsed.query or parsed.fragment:
         raise ValueError("peer endpoint must not contain query or fragment")
+    # urlsplit is a parser, not an authority validator. In particular older
+    # runtimes accept text after a closing bracket and IPvFuture host literals.
+    if "[" in parsed.netloc or "]" in parsed.netloc:
+        if not re.fullmatch(r"\[[0-9A-Fa-f:.]+\](?::[0-9]+)?", parsed.netloc):
+            raise ValueError("invalid peer endpoint IPv6 authority")
+    if parsed.netloc.endswith(":"):
+        raise ValueError("invalid peer endpoint port")
     try:
         port = parsed.port
     except ValueError as exc:
