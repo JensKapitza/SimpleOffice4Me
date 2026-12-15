@@ -22,7 +22,7 @@ from typing import Any, Iterable
 
 from defusedxml import ElementTree as ET
 
-from .finance_schema import currency, incoming_duplicate_sender, normalize_iban, text, transaction_fingerprint
+from .finance_schema import currency, normalize_iban, text
 from .finance_store import FinanceStore
 from .settings_store import MAX_FINANCE_IMPORT_LIMIT_BYTES
 
@@ -540,31 +540,6 @@ class FinanceStatementImporter:
             return self.store.account_by_iban(statement.account_iban, actor)
         return None
 
-    @staticmethod
-    def _classify(rows: list[dict[str, Any]], account_id: str, transaction: dict[str, Any]) -> str:
-        bank_id = text(transaction.get("bank_transaction_id"), 300)
-        if bank_id and any(text(row.get("bank_transaction_id"), 300) == bank_id for row in rows):
-            return "existing"
-        probe = dict(transaction)
-        probe["account_id"] = account_id
-        fingerprint = transaction_fingerprint(probe)
-        if any(str(row.get("fingerprint", "")) == fingerprint for row in rows):
-            return "possible_duplicate"
-        amount = int(transaction.get("amount_cents", 0))
-        booking = str(transaction.get("booking_date", ""))
-        sender = incoming_duplicate_sender(transaction)
-        references = [(field, value) for field in ("end_to_end_id", "mandate_id")
-                      if (value := text(transaction.get(field), 300))]
-        if references and any(
-            int(row.get("amount_cents", 0)) == amount
-            and str(row.get("booking_date", "")) == booking
-            and (not sender or not row.get("counterparty_iban") or row["counterparty_iban"] == sender)
-            and any(text(row.get(field), 300) == value for field, value in references)
-            for row in rows
-        ):
-            return "possible_duplicate"
-        return "new"
-
     def preview(self, data: bytes, filename: str, actor: str, *, account_id: str = "") -> dict[str, Any]:
         raw = _checked_bytes(data)
         digest = hashlib.sha256(raw).hexdigest()
@@ -573,10 +548,10 @@ class FinanceStatementImporter:
         totals = {"new": 0, "existing": 0, "possible_duplicate": 0, "unmatched_account": 0}
         for index, statement in enumerate(statements):
             account = self._match_account(statement, actor, account_id)
-            existing_rows = self.store.bank_transactions(account["account_id"], actor, limit=5000) if account else []
+            states = (self.store.preview_bank_transaction_states(account["account_id"], actor, statement.transactions)
+                      if account else ["unmatched_account"] * len(statement.transactions))
             transaction_rows: list[dict[str, Any]] = []
-            for transaction in statement.transactions:
-                state = self._classify(existing_rows, account["account_id"], transaction) if account else "unmatched_account"
+            for transaction, state in zip(statement.transactions, states, strict=True):
                 totals[state] += 1
                 transaction_rows.append({**transaction, "preview_state": state})
             result.append({
