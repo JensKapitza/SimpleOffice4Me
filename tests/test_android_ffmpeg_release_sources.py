@@ -1,5 +1,6 @@
 from __future__ import annotations
 import io
+import shutil
 import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,11 +28,15 @@ class Tests(unittest.TestCase):
                 archive.writestr(ZIP_NOTICE + name, (self.source / name).read_bytes())
         self.out = self.root / "dist"
         self.out.mkdir()
+        self.checkout = self.root / "trusted-checkout"
+        (self.checkout / "tools").mkdir(parents=True)
+        for name in ("build_android_ffmpeg.sh", "stage_android_ffmpeg_jnilibs.sh"):
+            shutil.copyfile(self.source / name, self.checkout / "tools" / name)
 
     def test_packages_only_known_inputs_and_checks_both_files(self):
         (self.source / "not-for-release").write_bytes(b"not an input")
         paths = stage(self.apk, self.source, self.out)
-        self.assertEqual(paths, verify(self.apk, self.out))
+        self.assertEqual(paths, verify(self.apk, self.out, trusted_checkout=self.checkout))
         with tarfile.open(paths[0]) as archive:
             self.assertEqual(set(archive.getnames()), set((*FIXED_FILES, self.upstream.name, self.upstream.name + ".asc")))
 
@@ -57,7 +62,7 @@ class Tests(unittest.TestCase):
         stage(self.apk, self.source, self.out)
         (self.out / BUNDLE).write_bytes(b"not this archive")
         with self.assertRaises(ValueError):
-            verify(self.apk, self.out)
+            verify(self.apk, self.out, trusted_checkout=self.checkout)
 
     def test_different_apk_digest_is_rejected(self):
         stage(self.apk, self.source, self.out)
@@ -65,7 +70,7 @@ class Tests(unittest.TestCase):
         with other.open("ab") as stream:
             stream.write(b"altered")
         with self.assertRaises(ValueError):
-            verify(other, self.out)
+            verify(other, self.out, trusted_checkout=self.checkout)
 
     def test_existing_receipt_is_not_overwritten(self):
         existing = self.out / RECEIPT
@@ -101,4 +106,19 @@ class Tests(unittest.TestCase):
                 archive.addfile(member, io.BytesIO(raw))
         receipt.write_text(f"{digest(self.apk)}  {self.apk.name}\n{digest(bundle)}  {bundle.name}\n", encoding="ascii")
         with self.assertRaisesRegex(ValueError, "Archived FFmpeg source differs"):
-            verify(self.apk, self.out)
+            verify(self.apk, self.out, trusted_checkout=self.checkout)
+
+    def test_collector_requires_recipes_from_the_trusted_build(self):
+        for name in ("build_android_ffmpeg.sh", "stage_android_ffmpeg_jnilibs.sh"):
+            with self.subTest(recipe=name):
+                output = self.root / name
+                output.mkdir()
+                source_recipe = self.source / name
+                normal = source_recipe.read_bytes()
+                source_recipe.write_bytes(b"recipe from a different build")
+                try:
+                    stage(self.apk, self.source, output)
+                finally:
+                    source_recipe.write_bytes(normal)
+                with self.assertRaisesRegex(ValueError, "recipe differs from the trusted checkout"):
+                    verify(self.apk, output, trusted_checkout=self.checkout)

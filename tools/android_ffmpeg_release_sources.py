@@ -11,10 +11,8 @@ from tempfile import TemporaryDirectory
 import zipfile
 
 
-FIXED_FILES = (
-    "COPYING.LGPLv2.1", "LICENSE.md", "SHA256SUMS", "signer.asc",
-    "build_android_ffmpeg.sh", "stage_android_ffmpeg_jnilibs.sh",
-)
+RECIPES = ("build_android_ffmpeg.sh", "stage_android_ffmpeg_jnilibs.sh")
+FIXED_FILES = ("COPYING.LGPLv2.1", "LICENSE.md", "SHA256SUMS", "signer.asc", *RECIPES)
 RECEIPT = "SimpleOffice4Me-Android-FFmpeg-source.SHA256SUMS"
 BUNDLE = "SimpleOffice4Me-Android-FFmpeg-source.tar"
 ZIP_NOTICE = "assets/android-ffmpeg/"
@@ -83,7 +81,7 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
     return bundle, receipt
 
 
-def verify_archive_contents(apk: Path, bundle: Path) -> None:
+def verify_archive_contents(apk: Path, bundle: Path, trusted_checkout: Path) -> None:
     """Compare the archived native source with the notice embedded in the verified APK."""
     with zipfile.ZipFile(apk) as packaged:
         record_name = ZIP_NOTICE + "SHA256SUMS"
@@ -113,15 +111,20 @@ def verify_archive_contents(apk: Path, bundle: Path) -> None:
             with archive.extractfile(members[upstream]) as stream:
                 if hashlib.file_digest(stream, "sha256").hexdigest() != record[1].decode("ascii"):
                     raise ValueError("Archived FFmpeg source differs from the APK's recorded SHA-256")
+            for name in RECIPES:
+                trusted = regular(trusted_checkout / "tools" / name, 1024**2)
+                with archive.extractfile(members[name]) as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != digest(trusted):
+                        raise ValueError(f"Archived FFmpeg recipe differs from the trusted checkout: {name}")
 
 
-def verify(apk: Path, directory: Path) -> tuple[Path, Path]:
+def verify(apk: Path, directory: Path, *, trusted_checkout: Path) -> tuple[Path, Path]:
     bundle = regular(directory / BUNDLE, 140 * 1024**2)
     receipt = regular(directory / RECEIPT, 512)
     expected = f"{digest(regular(apk, 2 * 1024**3 - 1))}  {apk.name}\n{digest(bundle)}  {bundle.name}\n"
     if receipt.read_text(encoding="ascii") != expected:
         raise ValueError("FFmpeg source receipt does not match the APK and source bundle")
-    verify_archive_contents(apk, bundle)
+    verify_archive_contents(apk, bundle, trusted_checkout)
     return bundle, receipt
 
 def main() -> None:
@@ -133,12 +136,13 @@ def main() -> None:
         command.add_argument("apk", type=Path)
         command.add_argument("directory", type=Path)
     pack.add_argument("source", type=Path)
+    check.add_argument("--trusted-checkout", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.action == "stage":
             stage(args.apk, args.source, args.directory)
         else:
-            verify(args.apk, args.directory)
+            verify(args.apk, args.directory, trusted_checkout=args.trusted_checkout)
     except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as exc:
         parser.exit(1, f"Android FFmpeg source validation failed: {exc}\n")
 
