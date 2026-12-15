@@ -290,6 +290,20 @@ def _validate_profile(profile):
                 raise ValueError("peer discovery response contains invalid Unicode") from None
 
 
+def _validate_response_framing(response):
+    """Reject ambiguous or unsupported HTTP message framing before reading."""
+    length = response.getheader("Content-Length")
+    transfer = response.getheader("Transfer-Encoding")
+    if transfer is not None:
+        if length is not None or transfer.lower() != "chunked" or not response.chunked:
+            raise ValueError("peer discovery response has invalid HTTP framing")
+    elif length is not None and (
+        not re.fullmatch(r"[0-9]+", length.strip(" \t"))
+        or response.length is None
+    ):
+        raise ValueError("peer discovery response has invalid HTTP framing")
+
+
 def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopback=None):
     """Fetch the fixed discovery document through an IP-pinned connection."""
     _base_url, parsed, port, addresses = _validated_target(
@@ -311,6 +325,7 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
         try:
             if response.status != 200:
                 raise ValueError("peer discovery returned an unexpected HTTP status")
+            _validate_response_framing(response)
             if isinstance(response.length, int) and response.length > _MAX_DISCOVERY_RESPONSE:
                 raise ValueError("peer discovery response is too large")
             try:

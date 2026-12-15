@@ -181,3 +181,21 @@ class FederationDiscoveryResponseCleanupTests(unittest.TestCase):
                 "http://127.0.0.1", timeout=0.1, allow_private=False, allow_loopback=True,
             ))
         self.assertEqual(-1, client.fileno())
+
+    def test_invalid_http_framing_is_rejected(self):
+        body = b'{"peer_id":"synthetic"}'
+        chunked = b'17\r\n' + body + b'\r\n0\r\n\r\n'
+        for headers, payload in (
+            (b"Content-Length: -1\r\n", body),
+            (b"Content-Length: +23\r\n", body),
+            (b"Content-Length: 23\r\nContent-Length: 24\r\n", body),
+            (b"Content-Length: 23, 23\r\n", body),
+            (b"Transfer-Encoding: gzip\r\n", body),
+            (b"Transfer-Encoding: chunked\r\nTransfer-Encoding: gzip\r\n", chunked),
+            (b"Transfer-Encoding: chunked\r\nContent-Length: 23\r\n", chunked),
+        ):
+            with self.subTest(headers=headers):
+                self._fetch(
+                    b"HTTP/1.1 200 OK\r\nConnection: close\r\n" + headers + b"\r\n" + payload,
+                    "invalid HTTP framing",
+                )

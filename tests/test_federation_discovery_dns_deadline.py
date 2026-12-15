@@ -44,6 +44,8 @@ class FederationDiscoveryDNSDeadlineTests(unittest.TestCase):
         ) as connect:
             response = connect.return_value.getresponse.return_value
             response.status = 200
+            response.getheader.return_value = None
+            response.length = None
             response.read.return_value = b'{"peer_id":"synthetic"}'
             result = endpoint.fetch_discovery_profile(
                 "https://peer.example.test", timeout=2, allow_private=False, allow_loopback=False,
