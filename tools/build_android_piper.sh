@@ -115,3 +115,15 @@ tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
     -C "$work/espeak-host" -cf - espeak-ng-data | gzip -n > "$piper_assets/espeak-data-v1.tar.gz"
 printf '%s\n' "Piper v1.8.0, eSpeak NG 212928b394a96e8fd2096616bfd54e17845c48f6, ONNX Runtime $ort_version" \
     > "$piper_assets/licenses/versions.txt"
+
+# Corresponding GPL source for the APK objects, including the ONNX Runtime
+# hardening edit above and our exact Android build configuration.
+source="$work/source/python-app"
+mkdir -p "$source/upstream" "$source/android/apk/app/src/main/cpp" "$source/tools"
+cp -R "$work/piper" "$source/upstream/piper1-gpl"
+cp -R "$work/espeak" "$source/upstream/espeak-ng"
+cp -R "$root/android/apk/app/src/main/cpp/piper" "$source/android/apk/app/src/main/cpp/"
+cp "$root/tools/build_android_piper.sh" "$source/tools/"
+cp -R "$piper_assets/licenses" "$source/licenses"
+tar --exclude=.git --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    -C "$work/source" -cf - python-app | gzip -n > "$out/piper-corresponding-source.tar.gz"

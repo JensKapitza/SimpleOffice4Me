@@ -887,6 +887,28 @@ jobs:
           fi
           unzip -Z1 "$test_apk" | grep -Fx 'assets/de_DE-thorsten_scratch-medium.onnx'
           bash tools/run_android_piper_acceptance.sh "$apk" "$test_apk"
+          out="$RUNNER_TEMP/simpleoffice-piper-tested"
+          mkdir -p "$out"
+          cp "$apk" "$out/SimpleOffice4Me-Android-Piper-arm64-debug-tested.apk"
+          cp "$SIMPLEOFFICE_ANDROID_PIPER_STAGE/piper-corresponding-source.tar.gz" "$out"
+          printf '%s\n' \
+            'Development APK, debug signer. Not the stable/Preview release or an in-place update for it.' \
+            "Tested checkout: $GITHUB_SHA" \
+            'API 35 disposable emulator; ARM64 packaged libraries; two non-silent German WAVs and no network.' \
+            'Voice is not bundled. German test model: Thorsten-Voice / Piper-Scratch, CC0 1.0.' \
+            'Attribution: https://huggingface.co/Thorsten-Voice/Piper-Scratch' \
+            'Native dependencies and license notices are in piper-corresponding-source.tar.gz.' \
+            > "$out/README.txt"
+          (cd "$out" && sha256sum ./*.apk ./*.tar.gz > SHA256SUMS)
+
+      - name: Upload the tested Android ARM64 Piper debug APK and corresponding source
+        if: steps.piper-acceptance.outputs.needed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simpleoffice4me-android-piper-arm64-debug-tested
+          path: ${{ runner.temp }}/simpleoffice-piper-tested/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Build optional SMS APK for the isolated emulator
         if: steps.device-sms.outputs.needed == 'true'

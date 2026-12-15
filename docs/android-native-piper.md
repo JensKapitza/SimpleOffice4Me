@@ -26,7 +26,10 @@ Termux and Android's own system TTS never substitute for this provider.
   already been collected. The CC0 voice fixture resides only in the distinct
   instrumentation APK. The check runs the installed app's verified model
   manager and normal render function under its UID; it does not claim UI
-  playback or use or change any signing secrets.
+  playback or use or change any signing secrets. If and only if that test
+  passes, the workflow uploads the exact tested debug-signed APK with SHA-256,
+  attribution and corresponding GPL source. The German model is not bundled.
+  The CI APK is not an in-place update for an officially signed app.
 * Before opted-in public distribution, review all corresponding-source and
   notice obligations, build/install the ordinary signed APK, verify the
   ordinary setup/Reader/Kids flow and confirm behavior on a physical Android
