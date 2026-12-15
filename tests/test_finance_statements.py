@@ -211,5 +211,39 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual(8, len(self.store.bank_transactions(self.account["account_id"], "jens")))
 
 
+    def test_preview_finds_older_matches_beyond_transaction_list_limit(self):
+        own = self.account["iban"]
+        sender, other = "DE12500105170648489890", "DE44500105175407324931"
+        heading = ("Buchungsdatum;Betrag;Auftraggeber-IBAN;Empfänger-IBAN;"
+                   "Verwendungszweck;Transaktions-ID;EndToEndId;Mandatsreferenz\n")
+        prefix = f"IBAN: {own}\n" + heading
+        original = (prefix + f"2025-01-01;119,00;{sender};{own};Original;BANK-OLD;REF;MANDATE\n").encode()
+        self.assertEqual(1, self.importer.commit(original, "old.csv", "jens")["created"])
+        account_id = self.account["account_id"]
+        # Populate the newer listing window without thousands of separate imports.
+        with self.store._db() as db:
+            db.executemany(
+                "INSERT INTO finance_bank_transaction(transaction_id,account_id,booking_date,amount_cents,"
+                "fingerprint,created_at) VALUES(?,?,?,?,?,?)",
+                [(f"fixture-{i}", account_id, "2026-01-01", 100, f"fixture-{i}", 1) for i in range(5000)],
+            )
+        raw = (prefix
+               + f"2025-01-01;119,00;{sender};{own};Changed;BANK-OLD;;\n"
+               + f"2025-01-01;119,00;{sender};{own};Changed;;REF;\n"
+               + f"2025-01-01;119,00;{other};{own};Changed;;REF;\n"
+               + f"2025-01-01;119,00;{sender};{own};Changed;;;MANDATE\n"
+               + f"2025-01-01;119,00;{sender};{own};Original;;;\n").encode()
+        preview = self.importer.preview(raw, "older.csv", "jens")
+        self.assertEqual(["existing", "possible_duplicate", "new", "possible_duplicate", "possible_duplicate"],
+                         [row["preview_state"] for row in preview["statements"][0]["transactions"]])
+        with self.store._db() as db:
+            self.assertEqual(5001, db.execute("SELECT COUNT(*) FROM finance_bank_transaction WHERE account_id=?",
+                                             (account_id,)).fetchone()[0])
+        with self.assertRaisesRegex(ValueError, "account not found"):
+            self.store.preview_bank_transaction_states(account_id, "other-user", [])
+        committed = self.importer.commit(raw, "older.csv", "jens")
+        self.assertEqual((1, 1, 3), (committed["created"], committed["existing"], committed["possible_duplicates"]))
+
+
 if __name__ == "__main__":
     unittest.main()
