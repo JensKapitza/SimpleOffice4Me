@@ -1,4 +1,5 @@
 """Advisory space check for a Geofabrik download with known size."""
+import errno
 from pathlib import Path
 import shutil
 
@@ -14,3 +15,15 @@ def check_download_space(directory: Path, total: int, resume_from: int, has_part
         return  # The actual write still enforces space.
     if required > available:
         raise ValueError(f"Not enough disk space for OSM download: {required} bytes needed, {available} bytes free")
+
+def disk_exhausted(exc: Exception) -> bool:
+    return isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
+
+
+def write_download_failure_status(write_status, **values) -> None:
+    """A full destination must not mask the error that stopped the download."""
+    try:
+        write_status(**values)
+    except OSError as exc:
+        if not disk_exhausted(exc):
+            raise
