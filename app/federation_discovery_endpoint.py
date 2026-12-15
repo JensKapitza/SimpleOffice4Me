@@ -311,6 +311,8 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
         try:
             if response.status != 200:
                 raise ValueError("peer discovery returned an unexpected HTTP status")
+            if isinstance(response.length, int) and response.length > _MAX_DISCOVERY_RESPONSE:
+                raise ValueError("peer discovery response is too large")
             try:
                 raw = response.read(_MAX_DISCOVERY_RESPONSE + 1)
             except http.client.IncompleteRead as exc:

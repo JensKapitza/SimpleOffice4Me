@@ -135,3 +135,49 @@ class FederationDiscoveryResponseCleanupTests(unittest.TestCase):
             self.assertIsInstance(failure.exception.__cause__, TimeoutError)
             connect.assert_called_once_with("https", "127.0.0.1", 443, "127.0.0.1", 0.1)
         self.assertEqual(-1, client.fileno())
+
+    def test_declared_oversized_profile_is_rejected_before_body_read(self):
+        client, server = socket.socketpair()
+        self.addCleanup(client.close)
+        self.addCleanup(server.close)
+        client.settimeout(0.1)
+        server.settimeout(2)
+        server.sendall(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
+            + str(endpoint._MAX_DISCOVERY_RESPONSE + 1).encode("ascii") + b"\r\n\r\n"
+        )
+        # The server deliberately leaves its write side open without a body.
+        connection = http.client.HTTPConnection("127.0.0.1", timeout=0.1)
+        self.addCleanup(connection.close)
+        connection.sock = client
+        with patch.object(endpoint, "_connection_for", return_value=connection), patch.object(
+            http.client.HTTPResponse, "read", autospec=True, side_effect=AssertionError("body must not be read"),
+        ) as read:
+            with self.assertRaisesRegex(ValueError, "peer discovery response is too large"):
+                endpoint.fetch_discovery_profile(
+                    "https://127.0.0.1", timeout=0.1, allow_private=False, allow_loopback=True,
+                )
+            read.assert_not_called()
+        self.assertEqual(-1, client.fileno())
+
+    def test_exact_limit_remains_supported(self):
+        client, server = socket.socketpair()
+        self.addCleanup(client.close)
+        self.addCleanup(server.close)
+        client.settimeout(0.1)
+        server.settimeout(2)
+        body = b'{}'
+        server.sendall(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\n" + body
+        )
+        server.shutdown(socket.SHUT_WR)
+        connection = http.client.HTTPConnection("127.0.0.1", timeout=0.1)
+        self.addCleanup(connection.close)
+        connection.sock = client
+        with patch.object(endpoint, "_MAX_DISCOVERY_RESPONSE", 2), patch.object(
+            endpoint, "_connection_for", return_value=connection,
+        ):
+            self.assertEqual({}, endpoint.fetch_discovery_profile(
+                "http://127.0.0.1", timeout=0.1, allow_private=False, allow_loopback=True,
+            ))
+        self.assertEqual(-1, client.fileno())
