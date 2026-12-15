@@ -51,8 +51,20 @@ make -j "$(nproc)"
 make install
 for executable in ffmpeg ffprobe; do
   source="$work/install/bin/$executable"
-  "$bin/llvm-readelf" -h "$source" | grep -Eq "Machine:.*$machine"
-  "$bin/llvm-readelf" -l "$source" | grep -F 'Requesting program interpreter: /system/bin/linker64'
+  # Drain llvm-readelf before testing a match; grep -q can close the pipe
+  # early and make llvm-readelf fail under pipefail even for the right ABI.
+  [[ -f "$source" ]] || { printf 'Missing Android executable: %s\n' "$source" >&2; exit 1; }
+  header=$("$bin/llvm-readelf" -h "$source") || { printf 'Cannot inspect Android ELF header: %s\n' "$source" >&2; exit 1; }
+  if ! grep -Eq "Machine:.*$machine" <<< "$header"; then
+    printf 'Unexpected Android executable ABI for %s:\n%s\n' "$source" "$header" >&2
+    exit 1
+  fi
+  program_headers=$("$bin/llvm-readelf" -l "$source") || { printf 'Cannot inspect Android program headers: %s\n' "$source" >&2; exit 1; }
+  if ! grep -Eq 'Requesting program interpreter: /system/bin/linker64\]?[[:space:]]*$' <<< "$program_headers"; then
+    printf 'Unexpected Android interpreter for %s:\n%s\n' "$source" "$program_headers" >&2
+    exit 1
+  fi
+  printf 'Verified Android executable: %s (%s)\n' "$executable" "$machine"
   install -m 0755 "$source" "$work/stage/$executable"
 done
 # FFmpeg's Android configure branch installs literal libav*.so filenames and
