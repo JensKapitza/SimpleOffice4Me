@@ -236,8 +236,13 @@ class PurePythonPbfTests(unittest.TestCase):
             self.assertEqual(data, source.read_bytes())
 
     def test_full_status_volume_after_promotion_warns_but_latest_addresses_are_searchable(self):
-        for method, marker in (("_write_build_status", "completed_at"), ("_write_status", "indexed_at")):
-            with self.subTest(method=method), tempfile.TemporaryDirectory() as root:
+        cases = (
+            ("_write_build_status", "completed_at", errno.ENOSPC),
+            ("_write_build_status", "completed_at", getattr(errno, "EDQUOT", errno.ENOSPC)),
+            ("_write_status", "indexed_at", errno.ENOSPC),
+        )
+        for method, marker, error in cases:
+            with self.subTest(method=method, error=error), tempfile.TemporaryDirectory() as root:
                 index = PurePythonAddressIndex(Path(root))
                 index.data_dir.mkdir(parents=True)
                 source = index.data_dir / "test-latest.osm.pbf"
@@ -249,13 +254,18 @@ class PurePythonPbfTests(unittest.TestCase):
 
                 def fail_completed(**fields):
                     if fields.get(marker):
-                        raise OSError(errno.ENOSPC, "status volume")
+                        raise OSError(error, "status volume")
                     return actual(**fields)
 
                 with patch.object(index, method, side_effect=fail_completed), self.assertLogs("app.osm_pbf", "WARNING") as logs:
                     stats = index.build(source)
                 self.assertIn("Kein neuer Download nötig", " ".join(logs.output))
                 self.assertEqual(2, stats["stored"])
+                if method == "_write_build_status":
+                    status = index.status()
+                    self.assertEqual("ready", status["state"])
+                    self.assertTrue(status["ready"])
+                    self.assertEqual(2, status["count"])
                 self.assertEqual([], index.search("Teststr. 101 47137 Duisburg"))
                 self.assertEqual(["102"], [row["osm_id"] for row in index.search("Teststr. 102 47137 Duisburg")])
                 self.assertEqual(["103"], [row["osm_id"] for row in index.search("Teststr. 103 47137 Duisburg")])
