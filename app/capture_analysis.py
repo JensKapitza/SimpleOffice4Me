@@ -44,6 +44,10 @@ def _visible_isbns(text: str, *, max_end: int | None = None) -> Iterator[str]:
                 break
             if already_accepted(*match.span()):
                 continue
+            # The normalizer strips non-ASCII digits, potentially changing
+            # a 13-digit match into a different, valid ISBN-10.
+            if not match.group(1).isascii():
+                continue
             try:
                 code = normalize_isbn(_SEP_RE.sub("", match.group(1)))
             except ValueError:

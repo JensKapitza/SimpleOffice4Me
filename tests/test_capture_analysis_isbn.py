@@ -55,3 +55,20 @@ class CaptureAnalysisIsbnTests(unittest.TestCase):
                 text = "a" * (20_000 - len(prefix)) + prefix + "\n9780131103627"
                 self.assertEqual([expected], isbn_candidates_from_text(text))
         self.assertEqual([], isbn_candidates_from_text("a" * 20_000 + "9780306406157"))
+
+    def test_non_ascii_digits_cannot_shrink_isbn13_to_valid_isbn10(self):
+        for digits in ("\u0661\u0662\u0663", "\uff11\uff12\uff13"):
+            for separator in ("", "-", " "):
+                text = separator.join(("978", digits, "0000003"))
+                with self.subTest(text=text):
+                    self.assertEqual("", isbn_from_text(text))
+                    self.assertEqual([], isbn_candidates_from_text(text))
+                    other = text + "\nISBN 0-8044-2957-X"
+                    self.assertEqual("9780804429573", isbn_from_text(other))
+                    self.assertEqual(["9780804429573"], isbn_candidates_from_text(other))
+
+    def test_unicode_digits_still_reserve_token_boundaries(self):
+        text = "978-\u0661-306-40615-2\nISBN 9780306406157"
+        self.assertEqual(["9780306406157"], isbn_candidates_from_text(text))
+        for text in ("\u06619780306406157", "9780306406157\uff11"):
+            self.assertEqual([], isbn_candidates_from_text(text))
