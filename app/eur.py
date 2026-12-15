@@ -66,8 +66,9 @@ def _receipt_matches(root: Path, rows: list[dict]) -> list[dict]:
 
 
 def _period_selection(store: EurReceiptStore, period: ReceiptPeriod, *,
-                      include_matches: bool = True) -> tuple[list[dict], list[dict]]:
-    rows = store.list(_actor(), is_admin=_is_admin())
+                      include_matches: bool = True,
+                      visible_rows: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
+    rows = store.list(_actor(), is_admin=_is_admin()) if visible_rows is None else visible_rows
     if period.basis != "booking":
         rows = period.select(rows)
         return rows, _receipt_matches(store.root, rows) if include_matches else []
@@ -141,12 +142,13 @@ def receipts():
 
     root, period = _root(), _period()
     store = EurReceiptStore(root)
-    rows, selected_matches = _period_selection(store, period)
+    visible_rows = store.list(_actor(), is_admin=_is_admin())
+    rows, selected_matches = _period_selection(store, period, visible_rows=visible_rows)
     receipt_date_query = None
     if not rows and period.basis != "receipt":
         receipt_period = ReceiptPeriod(period.year, period.month, period.quarter, "receipt")
-        receipt_rows, _ = _period_selection(store, receipt_period, include_matches=False)
-        if receipt_rows:
+        start, end = receipt_period.date_range()
+        if any(start <= row.get("receipt_date", "") <= end for row in visible_rows):
             receipt_date_query = receipt_period.query()
     matches: dict[str, list[dict]] = {}
     for match in selected_matches:

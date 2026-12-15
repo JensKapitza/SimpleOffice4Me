@@ -3,6 +3,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from werkzeug.security import generate_password_hash
 
@@ -78,7 +79,9 @@ class EurReceiptsTest(unittest.TestCase):
         marker = "data-eur-receipt-date-link"
         for basis in ("payment", "booking"):
             with self.subTest(basis=basis):
-                response = self.client.get(f"{route}?year=2026&quarter=3&basis={basis}")
+                with patch.object(EurReceiptStore, "list", autospec=True, side_effect=EurReceiptStore.list) as reads:
+                    response = self.client.get(f"{route}?year=2026&quarter=3&basis={basis}")
+                reads.assert_called_once()
                 self.assertEqual(200, response.status_code)
                 page = response.get_data(as_text=True)
                 self.assertIn(f'{marker} href="{route}?year=2026&amp;quarter=3"', page)
