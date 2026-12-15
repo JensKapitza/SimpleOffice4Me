@@ -325,7 +325,14 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
                 "User-Agent": _USER_AGENT,
             },
         )
-        response = connection.getresponse()
+        try:
+            response = connection.getresponse()
+        except http.client.RemoteDisconnected:
+            # An empty connection is still a transport failure.
+            raise
+        except http.client.HTTPException as exc:
+            # A malformed HTTP response is not a reason to downgrade HTTPS.
+            raise ValueError("peer discovery returned an invalid HTTP response") from exc
         try:
             if response.status != 200:
                 raise ValueError("peer discovery returned an unexpected HTTP status")
