@@ -1,0 +1,114 @@
+"""Assemble an APK-bound corresponding-source archive for Android FFmpeg."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import tarfile
+from tempfile import TemporaryDirectory
+import zipfile
+
+
+FIXED_FILES = (
+    "COPYING.LGPLv2.1", "LICENSE.md", "SHA256SUMS", "signer.asc",
+    "build_android_ffmpeg.sh", "stage_android_ffmpeg_jnilibs.sh",
+)
+RECEIPT = "SimpleOffice4Me-Android-FFmpeg-source.SHA256SUMS"
+BUNDLE = "SimpleOffice4Me-Android-FFmpeg-source.tar"
+ZIP_NOTICE = "assets/android-ffmpeg/"
+RECORD = re.compile(rb"([0-9a-f]{64})  (ffmpeg-[0-9]+\.[0-9]+(?:\.[0-9]+)?\.tar\.xz)\n")
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def regular(path: Path, limit: int) -> Path:
+    if path.is_symlink() or not path.is_file() or not 1 <= path.stat().st_size <= limit:
+        raise ValueError(f"Missing, invalid or oversized FFmpeg release file: {path.name}")
+    return path
+
+
+def require_notice(archive: zipfile.ZipFile, name: str, expected: bytes) -> None:
+    entries = [item for item in archive.infolist() if item.filename == ZIP_NOTICE + name]
+    if len(entries) != 1 or entries[0].file_size != len(expected) or archive.read(entries[0]) != expected:
+        raise ValueError(f"Signed APK is not bound to the staged FFmpeg notice: {name}")
+
+
+def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
+    """Pair only the known, complete pinned source material with this APK."""
+    if source.is_symlink() or not source.is_dir() or output.is_symlink() or not output.is_dir():
+        raise ValueError("Invalid source or output directory")
+    regular(apk, 2 * 1024**3 - 1)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,180}\.apk", apk.name):
+        raise ValueError("Invalid APK basename for source receipt")
+    checksum = regular(source / "SHA256SUMS", 256).read_bytes()
+    record = RECORD.fullmatch(checksum)
+    if not record:
+        raise ValueError("Invalid corresponding-source record")
+    tar_name = record[2].decode("ascii")
+    upstream = regular(source / tar_name, 128 * 1024**2)
+    if digest(upstream) != record[1].decode("ascii"):
+        raise ValueError("FFmpeg source archive does not match the recorded SHA-256")
+    inputs = [regular(source / name, 1024**2) for name in (*FIXED_FILES, tar_name + ".asc")]
+    original_apk = digest(apk)
+    with zipfile.ZipFile(apk) as archive:
+        for name in ("SHA256SUMS", "COPYING.LGPLv2.1", "LICENSE.md"):
+            require_notice(archive, name, regular(source / name, 1024**2).read_bytes())
+    bundle, receipt = output / BUNDLE, output / RECEIPT
+    if any(path.exists() or path.is_symlink() for path in (bundle, receipt)):
+        raise ValueError("FFmpeg release artifacts already exist")
+    with TemporaryDirectory(prefix=".android-ffmpeg-source-", dir=output) as temp:
+        stage_root = Path(temp)
+        candidate = stage_root / BUNDLE
+        check = stage_root / RECEIPT
+        with tarfile.open(candidate, "x", format=tarfile.USTAR_FORMAT) as archive:
+            for member in sorted([*inputs, upstream]):
+                with member.open("rb") as stream:
+                    info = tarfile.TarInfo(member.name)
+                    info.size, info.mode = member.stat().st_size, 0o644
+                    archive.addfile(info, stream)
+        if digest(apk) != original_apk:
+            raise ValueError("APK changed while preparing the source bundle")
+        check.write_text(f"{original_apk}  {apk.name}\n{digest(candidate)}  {bundle.name}\n", encoding="ascii")
+        os.link(candidate, bundle)
+        try:
+            os.link(check, receipt)
+        except OSError:
+            bundle.unlink()
+            raise
+    return bundle, receipt
+
+
+def verify(apk: Path, directory: Path) -> tuple[Path, Path]:
+    bundle = regular(directory / BUNDLE, 140 * 1024**2)
+    receipt = regular(directory / RECEIPT, 512)
+    expected = f"{digest(regular(apk, 2 * 1024**3 - 1))}  {apk.name}\n{digest(bundle)}  {bundle.name}\n"
+    if receipt.read_text(encoding="ascii") != expected:
+        raise ValueError("FFmpeg source receipt does not match the APK and source bundle")
+    return bundle, receipt
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    pack = commands.add_parser("stage")
+    check = commands.add_parser("verify")
+    for command in (pack, check):
+        command.add_argument("apk", type=Path)
+        command.add_argument("directory", type=Path)
+    pack.add_argument("source", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.action == "stage":
+            stage(args.apk, args.source, args.directory)
+        else:
+            verify(args.apk, args.directory)
+    except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as exc:
+        parser.exit(1, f"Android FFmpeg source validation failed: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()
