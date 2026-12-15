@@ -142,7 +142,7 @@ class LibraryOcrHttpContracts(unittest.TestCase):
     def test_book_suggestions_use_all_local_results_without_saving_or_guessing_title(self):
         stub = {
             "status": "completed", "engine": "rapidocr",
-            "text": "Nur eine unbeschriftete Zeile\nISBN 9780306406158",
+            "text": "Nur eine unbeschriftete Zeile\nISBN 9780306406158\nISBN 979-0-201-63361-2",
             "source_texts": ["Autor: Ada Beispiel\nTitel: Wasser und Licht\nISBN 9780306406157",
                              "Verlag: Demo\nISBN 978-0-306-40615-7\nISBN 9780131103627"],
         }
