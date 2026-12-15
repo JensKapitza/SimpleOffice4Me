@@ -73,3 +73,42 @@ class FederationDiscoveryProtocolFailureTests(unittest.TestCase):
             self.assertEqual(["https", "http"], [call.args[0] for call in connect.call_args_list])
         self.assertEqual(-1, first_client.fileno())
         self.assertEqual(-1, second_client.fileno())
+
+    def test_response_header_timeout_does_not_fall_back(self):
+        for prefix in (b"", b"HTTP/1.1 200 OK\r\nContent-Length: 23\r\n"):
+            with self.subTest(prefix=prefix), patch.object(endpoint, "_connection_for") as connect:
+                client, server = socket.socketpair()
+                with client, server:
+                    client.settimeout(0.1)
+                    server.sendall(prefix)
+                    connection = http.client.HTTPConnection("127.0.0.1", timeout=0.1)
+                    connection.sock = client
+                    connect.side_effect = [connection, AssertionError("unexpected HTTP fallback")]
+                    try:
+                        with self.assertRaisesRegex(ValueError, "response headers timed out"):
+                            endpoint.fetch_discovery_profile_auto(
+                                "127.0.0.1", timeout=0.1, allow_private=False, allow_loopback=True,
+                            )
+                        connect.assert_called_once_with("https", "127.0.0.1", 443, "127.0.0.1", 0.1)
+                        self.assertEqual(-1, client.fileno())
+                    finally:
+                        connection.close()
+
+    def test_connect_timeout_before_request_retains_transport_fallback(self):
+        first = http.client.HTTPConnection("127.0.0.1", timeout=0.1)
+        self.addCleanup(first.close)
+        second, second_client = self._connection(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 23\r\n\r\n"
+            b'{"peer_id":"synthetic"}',
+        )
+        with patch.object(first, "connect", side_effect=TimeoutError("synthetic connect timeout")), patch.object(
+            endpoint, "_connection_for", side_effect=[first, second],
+        ) as connect:
+            self.assertEqual(
+                {"peer_id": "synthetic", "base_url": "http://127.0.0.1"},
+                endpoint.fetch_discovery_profile_auto(
+                    "127.0.0.1", timeout=0.1, allow_private=False, allow_loopback=True,
+                ),
+            )
+            self.assertEqual(["https", "http"], [call.args[0] for call in connect.call_args_list])
+        self.assertEqual(-1, second_client.fileno())

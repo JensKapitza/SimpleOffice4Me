@@ -360,6 +360,9 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
         except http.client.RemoteDisconnected:
             # An empty connection is still a transport failure.
             raise
+        except TimeoutError as exc:
+            # The request was sent; a stalled response is not a connect failure.
+            raise ValueError("peer discovery response headers timed out") from exc
         except http.client.HTTPException as exc:
             # A malformed HTTP response is not a reason to downgrade HTTPS.
             raise ValueError("peer discovery returned an invalid HTTP response") from exc
