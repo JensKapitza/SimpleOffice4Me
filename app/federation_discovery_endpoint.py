@@ -146,7 +146,11 @@ def _resolve_addresses(host, port, timeout=None):
             if timeout is not None
             else socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         )
-    except socket.gaierror as exc:
+    except _DNSResolutionTimeout:
+        raise
+    except TimeoutError as exc:
+        raise _DNSResolutionTimeout("DNS resolution timed out") from exc
+    except OSError as exc:
         raise ValueError("peer endpoint cannot be resolved") from exc
     addresses = []
     for row in rows:

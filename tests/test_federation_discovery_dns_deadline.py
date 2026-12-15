@@ -173,3 +173,30 @@ class FederationDiscoveryDNSDeadlineTests(unittest.TestCase):
             [("https", "8.8.8.8", 443, "8.8.8.8", 1), ("http", "8.8.8.8", 80, "8.8.8.8", 1)],
             [call.args for call in connect.call_args_list],
         )
+
+    def test_resolver_os_errors_do_not_trigger_transport_fallback(self):
+        for error, expected, message in (
+            (OSError("synthetic resolver failure"), ValueError, "cannot be resolved"),
+            (socket.gaierror("synthetic DNS failure"), ValueError, "cannot be resolved"),
+            (TimeoutError("synthetic resolver timeout"), TimeoutError, "DNS resolution timed out"),
+        ):
+            with self.subTest(error=type(error).__name__), patch.object(
+                endpoint.socket, "getaddrinfo", side_effect=[error, [dns_row("8.8.8.8")]],
+            ) as dns, patch.object(endpoint, "_connection_for") as connect:
+                response = connect.return_value.getresponse.return_value
+                response.status = 200
+                response.headers = http.client.HTTPMessage()
+                response.getheader.return_value = None
+                response.length = None
+                response.read.return_value = b'{"peer_id":"synthetic"}'
+                with self.assertRaisesRegex(expected, message):
+                    endpoint.fetch_discovery_profile_auto(
+                        "peer.example.test", timeout=1, allow_private=False, allow_loopback=False,
+                    )
+                dns.assert_called_once_with("peer.example.test", 443, type=socket.SOCK_STREAM)
+                connect.assert_not_called()
+                result = endpoint.fetch_discovery_profile_auto(
+                    "peer.example.test", timeout=1, allow_private=False, allow_loopback=False,
+                )
+                self.assertEqual("https://peer.example.test", result["base_url"])
+                connect.assert_called_once_with("https", "8.8.8.8", 443, "peer.example.test", 1)
