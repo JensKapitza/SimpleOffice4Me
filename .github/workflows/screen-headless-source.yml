@@ -75,3 +75,4 @@ jobs:
           python -m tools.screen_headless_viewer_smoke --gedit
           python -m tools.screen_headless_viewer_smoke --worker-expires
           python -m tools.screen_headless_viewer_smoke --chromium-only --source-ends
+          python -m tools.screen_headless_viewer_smoke --chromium-only --two-views
