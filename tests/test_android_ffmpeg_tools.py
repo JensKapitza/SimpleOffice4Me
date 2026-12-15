@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from app import android_ffmpeg_tools
+from app.audio_dependencies import audio_dependencies
 from app.component_runtime import resolve_command
 
 
@@ -30,6 +31,16 @@ class AndroidFfmpegToolsTests(unittest.TestCase):
             binary.chmod(0o755)
             self.assertEqual(str(binary), resolve_command(name, self.root))
         self.assertIsNone(resolve_command("ffplay", self.root))
+
+    def test_apk_ffmpeg_does_not_claim_desktop_audio_streaming(self):
+        binary = self.native / "libffmpeg_tool.so"
+        binary.write_bytes(b"\x7fELFfixture")
+        binary.chmod(0o755)
+        self.assertEqual(str(binary), resolve_command("ffmpeg", self.root))
+        for service in ("sender", "receiver", "output"):
+            row = next(item for item in audio_dependencies(service, {}, self.root)
+                       if item["programs"] == ["ffmpeg"])
+            self.assertFalse(row["available"])
 
     def test_missing_unsafe_and_unexecutable_files_do_not_use_host_or_managed_path(self):
         binary = self.native / "libffmpeg_tool.so"
