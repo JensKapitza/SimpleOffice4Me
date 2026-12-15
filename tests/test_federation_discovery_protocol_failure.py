@@ -1,6 +1,7 @@
 """Malformed discovery HTTP responses must not trigger transport fallback."""
 import http.client
 import socket
+import ssl
 import unittest
 from unittest.mock import patch
 
@@ -38,6 +39,23 @@ class FederationDiscoveryProtocolFailureTests(unittest.TestCase):
                         )
                     connect.assert_called_once_with("https", "127.0.0.1", 443, "127.0.0.1", 2)
                 self.assertEqual(-1, client.fileno())
+
+    def test_local_tls_context_error_does_not_fall_back(self):
+        for error in (
+            OSError("synthetic local configuration failure"),
+            ssl.SSLError("synthetic context failure"),
+        ):
+            with self.subTest(error=type(error).__name__), patch.object(
+                endpoint.ssl, "create_default_context", side_effect=error,
+            ), patch.object(
+                endpoint.http.client, "HTTPConnection",
+                side_effect=AssertionError("unexpected HTTP fallback"),
+            ) as plain:
+                with self.assertRaisesRegex(ConnectionError, "TLS context initialization failed"):
+                    endpoint.fetch_discovery_profile_auto(
+                        "8.8.8.8", timeout=1, allow_private=False, allow_loopback=False,
+                    )
+                plain.assert_not_called()
 
     def test_disconnect_before_response_retains_transport_fallback(self):
         first, first_client = self._connection(b"")

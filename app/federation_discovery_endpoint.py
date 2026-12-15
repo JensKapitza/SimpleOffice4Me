@@ -210,16 +210,24 @@ def resolve_pinned_endpoint(value, *, timeout=5):
     return _validated_target(value, dns_timeout=timeout)
 
 
+class _TLSContextError(OSError):
+    """Local TLS setup failure, before any connection was attempted."""
+
+
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """HTTPS connection to a checked IP while verifying TLS for the original host."""
 
     def __init__(self, connect_host, port, server_hostname, timeout):
         self._server_hostname = server_hostname
+        try:
+            context = ssl.create_default_context()
+        except OSError as exc:
+            raise _TLSContextError("TLS context initialization failed") from exc
         super().__init__(
             connect_host,
             port=port,
             timeout=timeout,
-            context=ssl.create_default_context(),
+            context=context,
         )
 
     def connect(self):
@@ -408,6 +416,8 @@ def fetch_discovery_profile_auto(value, timeout=8, *, allow_private=None, allow_
         except _DNSResolutionTimeout:
             # DNS failure is independent of the selected HTTP transport.
             raise
+        except _TLSContextError as exc:
+            raise ConnectionError("TLS context initialization failed") from exc
         except ssl.SSLCertVerificationError as exc:
             raise ConnectionError("TLS certificate verification failed") from exc
         except (OSError, http.client.HTTPException) as exc:
