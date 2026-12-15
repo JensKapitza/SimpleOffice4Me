@@ -167,6 +167,10 @@ jobs:
           test -x "$SDK_MANAGER"
           "$SDK_MANAGER" --sdk_root="$SDK_ROOT" 'ndk;30.0.16248370' 'cmake;3.22.1'
 
+      - name: Run debug unit tests before signing
+        working-directory: android/apk
+        run: gradle --no-daemon testDebugUnitTest
+
       - name: Restore release keystore from secrets
         shell: bash
         env:
@@ -191,7 +195,7 @@ jobs:
           SIMPLEOFFICE_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
           SIMPLEOFFICE_RELEASE_KEY_ALIAS: simpleoffice-release
           SIMPLEOFFICE_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
-        run: gradle --no-daemon testDebugUnitTest assembleRelease
+        run: gradle --no-daemon assembleRelease
 
       - name: Scrub release keystore from the runner
         if: always()
