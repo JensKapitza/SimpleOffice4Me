@@ -227,6 +227,9 @@ class PhaseGridDocumentsTests(unittest.TestCase):
             self.assertEqual(200, bundle.status_code)
             self.assertEqual("private, no-store", bundle.headers["Cache-Control"])
             self.assertIn("simpleoffice.phasegrid-bundle", bundle.headers["Content-Disposition"])
+            self.assertEqual(str(sum(len(raw) for _, raw in docs)), bundle.headers["X-PhaseGrid-Original-Bytes"])
+            self.assertIn(bundle.headers["X-PhaseGrid-Mode"], {"raw", "per-file", "clipped", "overlap", "chain"})
+            self.assertEqual(len(bundle.data), int(bundle.headers["Content-Length"]))
             self.assertEqual([(n, raw, b"") for n, raw in docs], unpack_bundle(bundle.data))
             self.assertFalse(list(self.fixture.root.rglob("*.phasegrid-bundle")))
             self.assertEqual([raw for _, raw in docs], [(self.fixture.root / name).read_bytes() for name, _ in docs])
@@ -239,7 +242,11 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         with patch("app.documents_routes_transfer.VirtualFileSystem.allows",
                    side_effect=lambda user, logical, acl: "No.txt" not in logical):
             with patch("app.documents_routes_phasegrid._read_original") as copy:
-                self.assertEqual(404, self.client.post(url, json={"ids": [good, bad]}).status_code)
+                with self.client.post(url, json={"ids": [good, bad]}) as denied:
+                    self.assertEqual(404, denied.status_code)
+                    self.assertNotIn("X-PhaseGrid-Mode", denied.headers)
+                    self.assertNotIn("X-PhaseGrid-Original-Bytes", denied.headers)
+                    self.assertNotIn("Content-Disposition", denied.headers)
                 copy.assert_not_called()
         for ids in ([good], [good, good], [good, "../path"], [good] * 9):
             self.assertEqual(400, self.client.post(url, json={"ids": ids}).status_code)
