@@ -1,4 +1,5 @@
 """Run the real Piper acceptance result gate against disposable adb output."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -48,3 +49,41 @@ class AndroidPiperAcceptanceRunnerTests(unittest.TestCase):
     def test_payload_and_transport_failure_are_both_rejected(self):
         self.assertNotEqual(0, self._gate("INSTRUMENTATION_CODE: -1\n").returncode)
         self.assertNotEqual(0, self._gate(f"{_MARKER}\nINSTRUMENTATION_CODE: -1\n", status=2).returncode)
+
+    def test_pinned_onnx_download_retries_both_files_and_rejects_changed_bytes(self):
+        recipe = (_RUNNER.parent / "build_android_piper.sh").read_text(encoding="utf-8")
+        recipe = recipe[recipe.index("ort_version="):recipe.index('mkdir -p "$work/ort"')]
+        artifact = b"synthetic AAR fixture"
+        import re
+        recipe, pins = re.subn(r"^ort_sha=[0-9a-f]{64}$", "ort_sha=" + hashlib.sha256(artifact).hexdigest(),
+                               recipe, flags=re.MULTILINE)
+        self.assertEqual(1, pins)
+        with tempfile.TemporaryDirectory() as name:
+            stub = Path(name) / "curl"
+            stub.write_text(
+                '#!/bin/sh\n'
+                'case " $* " in *" --retry 4 --retry-delay 15 --retry-max-time 120 "*) ;; *) exit 52;; esac\n'
+                'for arg do case "$arg" in -o) output_next=1;; https://*) url=$arg;; *) '
+                'if [ "${output_next:-0}" = 1 ]; then output=$arg; output_next=0; fi;; esac; done\n'
+                'case "$url" in '
+                'https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/*.aar) '
+                'printf "%s" "$PAYLOAD" > "$output";; '
+                'https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/*.aar.sha1) '
+                'printf "%s" "$PUBLISHER" > "$output";; *) exit 53;; esac\n',
+                encoding="utf-8",
+            )
+            stub.chmod(0o700)
+            digest = hashlib.sha1(artifact).hexdigest()
+            for payload, publisher, valid in (
+                (artifact.decode(), digest, True),
+                ("changed artifact", digest, False),
+                (artifact.decode(), "0" * 40, False),
+            ):
+                with self.subTest(payload=payload, publisher=publisher):
+                    result = subprocess.run(
+                        ["bash", "-c", 'set -euo pipefail\nwork="$ONNX_FIXTURE_DIR"\n' + recipe],
+                        env={**os.environ, "PATH": name + os.pathsep + os.environ["PATH"],
+                             "ONNX_FIXTURE_DIR": name, "PAYLOAD": payload, "PUBLISHER": publisher},
+                        capture_output=True, text=True, timeout=5, check=False,
+                    )
+                    self.assertEqual(valid, result.returncode == 0, result.stderr)

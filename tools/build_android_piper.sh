@@ -35,14 +35,19 @@ checkout espeak espeak-ng/espeak-ng 212928b394a96e8fd2096616bfd54e17845c48f6 # u
 ort_version=1.30.0
 ort_name="onnxruntime-android-$ort_version.aar"
 ort_sha=e7fb945e402205f6db858d65bb78d2bdb0812317b383976c9e3bceb4862c73f1
+ort_maven="https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$ort_version"
+# Leave longer gaps after upstream throttling. Bound retries and retain both
+# digest checks before any native asset can be extracted or packaged.
+ort_retry=(--retry 4 --retry-delay 15 --retry-max-time 120)
+printf 'Fetching pinned ONNX Runtime %s AAR from Maven Central\n' "$ort_version"
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --retry 2 --max-time 180 -o "$work/$ort_name" \
-    "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$ort_version/$ort_name"
+    "${ort_retry[@]}" --max-time 180 -o "$work/$ort_name" "$ort_maven/$ort_name"
 echo "$ort_sha  $work/$ort_name" | sha256sum --strict --check
 # Cross-check the independently pinned SHA-256 with Maven Central's publisher
 # checksum. A missing or malformed checksum is not a successful build.
-curl --fail --silent --show-error --proto '=https' --max-time 60 -o "$work/ort.sha1" \
-    "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$ort_version/$ort_name.sha1"
+printf 'Fetching publisher ONNX Runtime %s checksum from Maven Central\n' "$ort_version"
+curl --fail --silent --show-error --proto '=https' "${ort_retry[@]}" \
+    --max-time 60 -o "$work/ort.sha1" "$ort_maven/$ort_name.sha1"
 official_sha1=$(tr -d '[:space:]' < "$work/ort.sha1")
 [[ "$official_sha1" =~ ^[0-9a-f]{40}$ ]]
 echo "$official_sha1  $work/$ort_name" | sha1sum --strict --check
