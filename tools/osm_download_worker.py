@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from app.osm_address import GEOFABRIK_REGIONS, LocalAddressIndex
-from app.osm_download_space import write_download_failure_status
+from app.osm_download_space import disk_exhausted
 from tools.index_worker import lower_process_priority
 from tools.osm_index_worker import run_osm_index
 
@@ -24,12 +24,16 @@ def run_osm_download(root: str | Path, region: str) -> int:
         source = index.download_region(region)
     except Exception as exc:
         print(f"OSM-Download fehlgeschlagen: {exc}", file=sys.stderr, flush=True)
-        write_download_failure_status(
-            index._write_status, state="error",
-            ready=index.status().get("ready", False),
-            resumable=True,
-            error=str(exc)[:500],
-        )
+        try:
+            index._write_status(
+                state="error", ready=index.status().get("ready", False),
+                resumable=True, error=str(exc)[:500],
+            )
+        except OSError as status_error:
+            if not disk_exhausted(status_error):
+                raise
+            print("OSM-Status konnte nicht gespeichert werden: Speicherplatz oder Quote erschöpft.",
+                  file=sys.stderr, flush=True)
         return 1
     print(f"OSM-Download abgeschlossen: {source}", flush=True)
     return run_osm_index(root, force=True)

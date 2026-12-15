@@ -37,7 +37,53 @@ class OsmDownloadWorkerTest(unittest.TestCase):
             scanner._write_status.side_effect = OSError(errno.ENOSPC, "status path exhausted")
             self.assertEqual(1, run_osm_download(root, "germany"))
         self.assertIn("Not enough disk space", stderr.getvalue())
+        self.assertIn("Status konnte nicht gespeichert werden", stderr.getvalue())
         build.assert_not_called()
+
+    def test_status_read_failure_preserves_download_error(self):
+        for number in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+            with self.subTest(errno=number), tempfile.TemporaryDirectory() as root, patch(
+                "tools.osm_download_worker.lower_process_priority"
+            ), patch("tools.osm_download_worker.LocalAddressIndex") as factory, patch(
+                "tools.osm_download_worker.run_osm_index"
+            ) as build, redirect_stderr(io.StringIO()) as stderr:
+                scanner = factory.return_value
+                scanner.download_region.side_effect = ValueError("synthetic download failure")
+                scanner.status.side_effect = OSError(number, "status volume exhausted")
+                self.assertEqual(1, run_osm_download(root, "germany"))
+                self.assertIn("synthetic download failure", stderr.getvalue())
+                self.assertIn("Status konnte nicht gespeichert werden", stderr.getvalue())
+                scanner._write_status.assert_not_called()
+                build.assert_not_called()
+
+    def test_writable_failure_status_preserves_readiness_and_resume(self):
+        with tempfile.TemporaryDirectory() as root, patch(
+            "tools.osm_download_worker.lower_process_priority"
+        ), patch("tools.osm_download_worker.LocalAddressIndex") as factory, patch(
+            "tools.osm_download_worker.run_osm_index"
+        ) as build, redirect_stderr(io.StringIO()):
+            scanner = factory.return_value
+            scanner.download_region.side_effect = ValueError("synthetic download failure")
+            scanner.status.return_value = {"ready": True}
+            self.assertEqual(1, run_osm_download(root, "germany"))
+            scanner._write_status.assert_called_once_with(
+                state="error", ready=True, resumable=True, error="synthetic download failure",
+            )
+            build.assert_not_called()
+
+    def test_other_status_errors_are_not_silently_ignored(self):
+        for method in ("status", "_write_status"):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as root, patch(
+                "tools.osm_download_worker.lower_process_priority"
+            ), patch("tools.osm_download_worker.LocalAddressIndex") as factory, patch(
+                "tools.osm_download_worker.run_osm_index"
+            ) as build, redirect_stderr(io.StringIO()):
+                scanner = factory.return_value
+                scanner.download_region.side_effect = ValueError("synthetic download failure")
+                getattr(scanner, method).side_effect = PermissionError(errno.EACCES, "status path")
+                with self.assertRaises(PermissionError):
+                    run_osm_download(root, "germany")
+                build.assert_not_called()
 
 
 if __name__ == "__main__":
