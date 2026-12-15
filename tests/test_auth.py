@@ -207,6 +207,34 @@ class AuthTest(unittest.TestCase):
         self.assertTrue(oauth_token["access_token"].startswith("enc:v1:"))
         self.assertNotIn("access", oauth_token["access_token"])
 
+    def test_google_clock_return_is_scoped_to_the_verified_login_attempt(self):
+        login = self.client.get("/auth/login?view=clock")
+        self.assertIn(b'/auth/google?view=clock', login.data)
+        self.client.get("/auth/google?view=clock")
+        with self.client.session_transaction() as session:
+            state = session["google_oauth_state"]
+        profile = {"sub": "clock-subject", "email": "clock@example.test", "name": "Clock",
+                   "email_verified": True}
+        def mock_exchange(url, **kwargs):
+            if url == auth.GOOGLE_TOKEN_URL:
+                return {"access_token": "fixture-token", "expires_in": 3600}
+            return profile
+        with patch.object(auth, "_google_json_request", side_effect=mock_exchange) as exchange, patch.object(
+            auth, "sync_google_account", return_value={"contacts": 0, "events": 0, "calendars": 0},
+        ):
+            result = self.client.get(f"/auth/google/callback?code=fixture&state={state}")
+            self.assertEqual("/personnel?pwa=clock", result.location)
+            self.assertEqual(2, exchange.call_count)
+        with self.client.session_transaction() as session:
+            self.assertNotIn("google_oauth_clock_return", session)
+        self.client.get("/auth/google?view=clock")
+        with patch.object(auth, "_google_json_request") as exchange:
+            invalid = self.client.get("/auth/google/callback?code=fixture&state=invalid")
+        self.assertEqual("/auth/login", invalid.location)
+        exchange.assert_not_called()
+        with self.client.session_transaction() as session:
+            self.assertNotIn("google_oauth_clock_return", session)
+
     def test_registration_requires_twelve_character_password(self):
         with self.client.session_transaction() as session:
             session["simpleoffice_language"] = "de"
