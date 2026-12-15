@@ -6,6 +6,7 @@ from pathlib import Path
 
 from flask import abort, current_app, flash, redirect, render_template, request, send_file, url_for
 
+from .component_runtime import uses_apk_media_tools
 from .access_control import audit, is_admin
 from .documents_core import *  # noqa: F401,F403
 from .preview_service import PreviewService, VIDEO_SUFFIXES, detect_preview_tools, media_mimetype
@@ -89,7 +90,7 @@ def video_player(document_id: str):
         mime=media_mimetype(str(document.get("last_path", ""))) or "video/mp4",
         thumbnail_url=thumbnail_url,
         download_url=download_url,
-        ffmpeg_available=bool(detect_preview_tools(_store().root)["commands"].get("ffmpeg")),
+        ffmpeg_available=not uses_apk_media_tools() and bool(detect_preview_tools(_store().root)["commands"].get("ffmpeg")),
         video_preview_frame_count=video_preview_frame_count(_store().root),
         can_manage_video=is_admin(g.user),
     )

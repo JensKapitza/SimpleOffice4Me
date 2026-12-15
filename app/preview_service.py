@@ -16,7 +16,7 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageOps
 
 from .archive_preview import ARCHIVE_SUFFIXES, archive_preview
-from .component_runtime import resolve_command
+from .component_runtime import resolve_command, uses_apk_media_tools
 from .settings_store import SettingsStore
 
 
@@ -496,6 +496,8 @@ class PreviewService:
         profile = str(profile or "").strip().lower()
         if profile not in VIDEO_TRANSCODE_PROFILES:
             raise ValueError("Unbekanntes Video-Profil")
+        if uses_apk_media_tools():
+            raise ValueError("Die H.264-Neukodierung benötigt den Desktop-FFmpeg mit libx264.")
         source = source.resolve(strict=True)
         source.relative_to(self.root)
         if source.suffix.lower() not in VIDEO_SUFFIXES or source.is_symlink():
