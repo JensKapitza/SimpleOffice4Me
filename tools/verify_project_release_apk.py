@@ -11,7 +11,7 @@ import subprocess
 SIGNED_ARTIFACT = "simpleoffice4me-android-release-signed"
 RELEASE_NAME = re.compile(r"SimpleOffice4Me-Android-arm64-RELEASE-[0-9]{8}-[0-9]+\.apk")
 PACKAGE = "de.simpleoffice4me.android"
-SIGNER_LINE = r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})\s*$"
+SIGNER_LINE = re.compile(r"(?:Signer #[0-9]+|V2 Signer:) certificate SHA-256 digest: ([0-9a-f]{64})", re.IGNORECASE)
 BLOCKED_PERMISSION = re.compile(r"android\.permission\.[A-Z_]*(?:SMS|MMS|WAP_PUSH)\b")
 
 
@@ -22,6 +22,21 @@ def run_tool(args: list[str]) -> str:
         ).stdout
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError("Android SDK could not verify the release APK") from exc
+
+
+def verify_signer_output(proof: str, expected_fingerprint: str) -> None:
+    """Check both schemes and the sole signer across SDK 36/37 output formats."""
+    lines = proof.splitlines()
+    signer_counts = [line for line in lines if line.startswith("Number of signers:")]
+    cert_lines = [line.strip() for line in lines if " certificate sha-256 digest:" in line.lower()]
+    signer = SIGNER_LINE.fullmatch(cert_lines[0]) if len(cert_lines) == 1 else None
+    if ("Verified using v1 scheme (JAR signing): true" not in lines
+            or "Verified using v2 scheme (APK Signature Scheme v2): true" not in lines):
+        raise ValueError("Prepared Android APK must verify using both v1 and v2 signatures")
+    if signer_counts != ["Number of signers: 1"] or signer is None:
+        raise ValueError("Android SDK did not report exactly one APK release signer")
+    if not hmac.compare_digest(signer[1].lower(), expected_fingerprint):
+        raise ValueError("Prepared Android APK is not signed with the approved update certificate")
 
 
 def check_release_apk(root: Path, run_id: str, apksigner: str, aapt: str, signer: str) -> Path:
@@ -65,11 +80,7 @@ def check_release_apk(root: Path, run_id: str, apksigner: str, aapt: str, signer
     # Match the producer's v1/v2 verification contract, including API 23
     # so apksigner actually exercises the v1 signature of this minSdk 24 APK.
     proof = run_tool([apksigner, "verify", "--verbose", "--print-certs", "--min-sdk-version", "23", str(apk)])
-    fingerprints = re.findall(SIGNER_LINE, proof, re.MULTILINE | re.IGNORECASE)
-    if (len(fingerprints) != 1 or not hmac.compare_digest(fingerprints[0].lower(), expected_fingerprint)
-            or "Verified using v1 scheme (JAR signing): true" not in proof.splitlines()
-            or "Verified using v2 scheme (APK Signature Scheme v2): true" not in proof.splitlines()):
-        raise ValueError("Prepared Android APK is not signed with the approved update certificate")
+    verify_signer_output(proof, expected_fingerprint)
     badging = run_tool([aapt, "dump", "badging", str(apk)])
     identity = re.findall(r"^package: name='([^']+)'", badging, re.MULTILINE)
     if identity != [PACKAGE] or re.search(r"^application-debuggable\b", badging, re.MULTILINE):
