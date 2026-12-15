@@ -235,6 +235,15 @@ class AndroidReleaseSigningTest(unittest.TestCase):
             verify_step,
         )
 
+    def test_provisioning_precedes_keystore_and_validation_follows_cleanup(self) -> None:
+        steps = [line.strip().removeprefix("- name: ") for line in RELEASE_WORKFLOW.splitlines()
+                 if line.strip().startswith("- name: ")]
+        restore = steps.index("Restore release keystore from secrets")
+        self.assertLess(steps.index("Install pinned Android OCR native build tools"), restore)
+        self.assertEqual(["Restore release keystore from secrets", "Build signed release APK",
+                          "Scrub release keystore from the runner"], steps[restore:restore + 3])
+        self.assertLess(restore + 2, steps.index("Verify release signature, fingerprint and ABI"))
+
     def test_project_release_collects_signed_android_artifact(self) -> None:
         self.assertIn("android-apk-release.yml", PROJECT_RELEASE_WORKFLOW)
         self.assertIn("steps.runs.outputs.android_apk_release", PROJECT_RELEASE_WORKFLOW)

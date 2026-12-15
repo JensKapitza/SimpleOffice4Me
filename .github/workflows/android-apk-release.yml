@@ -158,6 +158,15 @@ jobs:
           set -euo pipefail
           python3 -m tools.android_release_version >> "$GITHUB_ENV"
 
+      - name: Install pinned Android OCR native build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"
+          SDK_MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDK_MANAGER"
+          "$SDK_MANAGER" --sdk_root="$SDK_ROOT" 'ndk;30.0.16248370' 'cmake;3.22.1'
+
       - name: Restore release keystore from secrets
         shell: bash
         env:
@@ -175,15 +184,6 @@ jobs:
           chmod 600 "$keystore"
           test -s "$keystore"
 
-      - name: Install pinned Android OCR native build tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"
-          SDK_MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$SDK_MANAGER"
-          "$SDK_MANAGER" --sdk_root="$SDK_ROOT" 'ndk;30.0.16248370' 'cmake;3.22.1'
-
       - name: Build signed release APK
         working-directory: android/apk
         env:
@@ -192,6 +192,11 @@ jobs:
           SIMPLEOFFICE_RELEASE_KEY_ALIAS: simpleoffice-release
           SIMPLEOFFICE_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: gradle --no-daemon testDebugUnitTest assembleRelease
+
+      - name: Scrub release keystore from the runner
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/android-release"
 
       - name: Verify packaged native Tesseract, language models and licenses
         run: python -m tools.check_android_photo_ocr_apk android/apk/app/build/outputs/apk/release/app-release.apk
@@ -243,11 +248,6 @@ jobs:
           fi
           cp "$APK" "artifacts/android/${VERSIONED_OUTPUT}"
           sha256sum "artifacts/android/${VERSIONED_OUTPUT}" > "artifacts/android/${VERSIONED_OUTPUT}.sha256"
-
-      - name: Scrub release keystore from the runner
-        if: always()
-        shell: bash
-        run: rm -rf "$RUNNER_TEMP/android-release"
 
       - name: Upload signed release APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
