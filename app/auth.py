@@ -197,7 +197,7 @@ def set_session_language():
     language = str(request.form.get("language", "en") or "en").strip().lower()
     if language in ("de", "en"):
         session["simpleoffice_language"] = language
-    return redirect(url_for('auth.login'))
+    return redirect(url_for('auth.login', view="clock" if request.args.get("view") == "clock" else None))
 
 
 @bp.route('/login', methods=('GET', 'POST'))
