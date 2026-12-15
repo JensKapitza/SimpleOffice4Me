@@ -348,6 +348,28 @@ class VideoPreviewHttpTests(unittest.TestCase):
         self.assertEqual(404, response.status_code)
 
 
+    def test_android_player_distinguishes_preview_tools_from_transcoding(self):
+        target = f"/documents/{self.document['document_id']}/video"
+        for ready, expected in (
+            (True, "FFmpeg and FFprobe are included in this APK"),
+            (False, "This APK lacks FFmpeg or FFprobe"),
+        ):
+            with self.subTest(ready=ready), patch(
+                "app.documents_routes_video.uses_apk_media_tools", return_value=True,
+            ), patch("app.documents_routes_video.detect_preview_tools", return_value={
+                "commands": {"ffmpeg": True, "ffprobe": ready},
+                "supported": {"video_timeline": ready},
+            }), patch("app.documents_routes_video.is_admin", return_value=True):
+                response = self.client.get(target)
+                self.addCleanup(response.close)
+                self.assertEqual(200, response.status_code)
+                html = response.get_data(as_text=True)
+                self.assertIn(expected, html)
+                self.assertIn("requires a SimpleOffice server with libx264", html)
+                self.assertNotIn("ffmpeg is unavailable; transcoding is disabled", html)
+                self.assertNotIn(f'action="{target}/transcode"', html)
+
+
 class ShadowVideoPreviewHttpTests(VideoPreviewHttpTests):
     mode = "shadow"
 
