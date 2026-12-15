@@ -9,6 +9,7 @@ on:
       - 'tools/*android_piper*.sh'
       - 'tools/check_android_piper_apk.py'
       - 'tests/test_check_android_piper_apk.py'
+      - 'tests/test_android_piper_acceptance_runner.py'
       - 'tests/android-piper-smoke/**'
   workflow_dispatch:
 
@@ -56,6 +57,6 @@ jobs:
           # Root project name may determine the single APK filename.
           apk=$(find "$(dirname "$apk")" -maxdepth 1 -name '*.apk' -print -quit)
           test -f "$apk"
-          python -m unittest -v tests.test_check_android_piper_apk
+          python -m unittest -v tests.test_check_android_piper_apk tests.test_android_piper_acceptance_runner
           python tools/check_android_piper_apk.py "$apk" "$SIMPLEOFFICE_ANDROID_PIPER_STAGE" --smoke
           bash tools/run_android_piper_acceptance.sh "$apk"

@@ -19,6 +19,34 @@ def androidRuntimeProfiles = [
     'arm64-v8a': '3.14',
 ]
 def expectedPythonVersion = androidRuntimeProfiles[androidAbi]
+// Build jobs may stage source-verified Android FFmpeg libraries here. Never load a CLI from writable app data.
+def ffmpegJniPath = (System.getenv('SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS') ?: '').trim()
+def ffmpegJniRoot = ffmpegJniPath ? file(ffmpegJniPath) : null
+def ffmpegNoticePath = (System.getenv('SIMPLEOFFICE_ANDROID_FFMPEG_NOTICE') ?: '').trim()
+def ffmpegNoticeRoot = ffmpegNoticePath ? file(ffmpegNoticePath) : null
+if ((ffmpegJniRoot != null) != (ffmpegNoticeRoot != null)) {
+    throw new GradleException('Staged APK FFmpeg requires its matching license and source digest')
+}
+if (ffmpegJniRoot) {
+    def noticeFiles = new File(ffmpegNoticeRoot, 'android-ffmpeg').listFiles()
+    if (!new File(ffmpegNoticePath).isAbsolute()
+            || noticeFiles == null
+            || (noticeFiles.collect { it.name } as Set) != (['COPYING.LGPLv2.1', 'LICENSE.md', 'SHA256SUMS'] as Set)
+            || noticeFiles.any { !it.isFile() || java.nio.file.Files.isSymbolicLink(it.toPath()) || it.length() == 0 }) {
+        throw new GradleException('Missing bundled APK FFmpeg license or matching source checksum')
+    }
+    def expectedFfmpeg = ['libffmpeg_tool.so', 'libffprobe_tool.so'] as Set
+    expectedFfmpeg.addAll(['avcodec', 'avfilter', 'avformat', 'avutil', 'swresample', 'swscale'].collect {
+        "libsoffmpeg_${it}.so".toString()
+    })
+    def abiFiles = new File(ffmpegJniRoot, androidAbi).listFiles()
+    if (!new File(ffmpegJniPath).isAbsolute()
+            || abiFiles == null
+            || (abiFiles.collect { it.name } as Set) != expectedFfmpeg
+            || abiFiles.any { !it.isFile() || java.nio.file.Files.isSymbolicLink(it.toPath()) || it.length() <= 4 }) {
+        throw new GradleException('Staged APK FFmpeg must contain exactly the verified Android ABI files')
+    }
+}
 def androidWheelDirectory = (System.getenv('SIMPLEOFFICE_ANDROID_WHEEL_DIR') ?: '').trim()
 def localCffiWheel = null
 def localArgon2BindingsWheel = null
@@ -235,6 +263,16 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    if (ffmpegJniRoot) {
+        packaging {
+            jniLibs {
+                // Android's package manager extracts these bundled PIE executables to nativeLibraryDir.
+                useLegacyPackaging = true
+                keepDebugSymbols += ['**/libffmpeg_tool.so', '**/libffprobe_tool.so', '**/libsoffmpeg_*.so']
+            }
+        }
+    }
+
     sourceSets {
         if (deviceSmsImport) {
             debug.manifest.srcFile 'src/deviceSms/AndroidManifest.xml'
@@ -243,6 +281,10 @@ android {
         main {
             assets.srcDir "$buildDir/generated/simpleofficeAssets"
             assets.srcDir "$buildDir/generated/simpleofficeOcrAssets"
+            if (ffmpegJniRoot) {
+                jniLibs.srcDir ffmpegJniRoot
+                assets.srcDir ffmpegNoticeRoot
+            }
             res.srcDir "$buildDir/generated/simpleofficeLogoRes"
         }
     }

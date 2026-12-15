@@ -50,6 +50,19 @@ else
 fi
 a shell input keyevent KEYCODE_WAKEUP
 a shell wm dismiss-keyguard
-timeout 360 "$adb" -s "$serial" shell am instrument -w "$component" | tee "$ANDROID_USER_HOME/acceptance.log"
-grep -q 'PIPER_NATIVE_OFFLINE_ACCEPTANCE_OK' "$ANDROID_USER_HOME/acceptance.log"
-grep -q 'INSTRUMENTATION_CODE: -1' "$ANDROID_USER_HOME/acceptance.log"
+# -r is required: the human formatter prints stream output but can omit the
+# final instrumentation code. Keep both independent checks in raw output.
+timeout 360 "$adb" -s "$serial" shell am instrument -w -r "$component" |
+    tr -d '\r' | tee "$ANDROID_USER_HOME/acceptance.log"
+if ! grep -Fxq 'INSTRUMENTATION_RESULT: stream=PIPER_NATIVE_OFFLINE_ACCEPTANCE_OK' \
+    "$ANDROID_USER_HOME/acceptance.log"; then
+    echo 'Android Piper instrumentation did not return the offline success marker' >&2
+    exit 1
+fi
+if ! awk '
+    /^INSTRUMENTATION_CODE: / { codes++; result = $2 }
+    END { exit !(codes == 1 && result == "-1") }
+' "$ANDROID_USER_HOME/acceptance.log"; then
+    echo 'Android Piper instrumentation did not finish with a single success code' >&2
+    exit 1
+fi
