@@ -75,6 +75,32 @@ class PiperRuntimeManifestTests(unittest.TestCase):
                 self.assertFalse(runtime.managed_launcher_usable(wrapper, components))
             self.assertEqual(before, wrapper.read_bytes())
 
+    def test_x64_managed_launcher_is_not_advertised_on_an_arm64_volume_move(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "documents"
+            components = root / ".simpleoffice-meta" / "components"
+            old = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            (old / "bin").mkdir(parents=True)
+            for name in ("python", "piper"):
+                (old / "bin" / name).write_text("fixture", encoding="utf-8")
+            wrapper = components / "bin" / "piper"
+            runtime._write_manifest(components, wrapper, old)
+            before = {p: p.read_bytes() for p in (wrapper, components / "installed.json", old / "bin" / "piper")}
+            with (
+                patch.object(runtime.platform, "system", return_value="Linux"),
+                patch.object(runtime.platform, "libc_ver", return_value=("glibc", "2.36")),
+                patch.object(runtime.sys, "version_info", (3, 14)),
+                patch.object(runtime.sysconfig, "get_config_var", return_value=0),
+                patch("app.component_runtime.shutil.which", return_value=None),
+                patch.object(runtime.platform, "machine", return_value="x86_64") as architecture,
+            ):
+                self.assertEqual(str(wrapper), resolve_command("piper", root))
+                architecture.return_value = "aarch64"
+                self.assertIsNone(resolve_command("piper", root))
+                architecture.return_value = "x86_64"
+                self.assertEqual(str(wrapper), resolve_command("piper", root))
+            self.assertEqual(before, {p: p.read_bytes() for p in before})
+
     def test_installer_refuses_unsupported_windows_runtime(self):
         with patch.object(runtime.platform, "system", return_value="Windows"):
             self.assertFalse(runtime.install_supported())
@@ -297,7 +323,11 @@ class ManagedPiperCommandTests(unittest.TestCase):
             runtime._write_manifest(components, wrapper, runtime_dir)
             new_root = Path(temporary) / "moved-documents"
             shutil.move(str(original), str(new_root))
-            with patch("app.component_runtime.shutil.which", return_value=None):
+            with (
+                patch("app.component_runtime.shutil.which", return_value=None),
+                patch.object(runtime, "install_supported", return_value=True),
+                patch.object(runtime, "_runtime_tag", return_value="cp312"),
+            ):
                 resolved = resolve_command("piper", new_root)
                 output = subprocess.check_output([resolved, "--version"], text=True)
             self.assertIn(str(runtime_dir.name), output)
