@@ -142,6 +142,12 @@ def receipts():
     root, period = _root(), _period()
     store = EurReceiptStore(root)
     rows, selected_matches = _period_selection(store, period)
+    receipt_date_query = None
+    if not rows and period.basis != "receipt":
+        receipt_period = ReceiptPeriod(period.year, period.month, period.quarter, "receipt")
+        receipt_rows, _ = _period_selection(store, receipt_period, include_matches=False)
+        if receipt_rows:
+            receipt_date_query = receipt_period.query()
     matches: dict[str, list[dict]] = {}
     for match in selected_matches:
         matches.setdefault(match["source_id"], []).append(match)
@@ -150,6 +156,7 @@ def receipts():
         "documents/eur_receipts.html", rows=rows, summary=store.summary(rows), year=period.year,
         today=date.today().isoformat(), period=period, period_query=period.query(),
         journal_period_query={**period.query(), "basis": "booking"},
+        receipt_date_query=receipt_date_query,
         bank_matches=matches, bank_match_summary=(
             {} if period.basis == "booking" else _bank_match_summary(rows, matches, _actor())
         ),
