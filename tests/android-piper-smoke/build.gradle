@@ -5,6 +5,21 @@ plugins {
 }
 
 def stage = file(System.getenv('SIMPLEOFFICE_ANDROID_PIPER_STAGE') ?: 'missing-piper-stage')
+def piperAssets = layout.buildDirectory.dir('generated/piperAcceptanceAssets')
+def syncPiperAssets = tasks.register('syncPiperAcceptanceAssets', Sync) {
+    into piperAssets
+    from(new File(stage, 'assets'))
+    from(new File(stage, 'fixture'))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    doFirst {
+        if (!new File(stage, 'assets/android-piper/espeak-data-v1.tar.gz').isFile()) {
+            throw new GradleException('Missing eSpeak data in the Android Piper build stage')
+        }
+        if (!new File(stage, 'fixture/de_DE-thorsten_scratch-medium.onnx').isFile()) {
+            throw new GradleException('Missing verified German voice in the Piper test stage')
+        }
+    }
+}
 def pythonSources = layout.buildDirectory.dir('generated/piperAcceptancePython')
 def copyProvider = tasks.register('copyPiperAcceptanceProvider', Sync) {
     into pythonSources.map { it.dir('app') }
@@ -24,8 +39,7 @@ android {
     sourceSets {
         main {
             jniLibs.srcDir new File(stage, 'jni')
-            assets.srcDir new File(stage, 'assets')
-            assets.srcDir new File(stage, 'fixture')
+            assets.srcDir piperAssets
         }
     }
     packaging.jniLibs.useLegacyPackaging = true
@@ -38,7 +52,8 @@ chaquopy {
     }
     sourceSets { main { srcDir pythonSources.get().asFile } }
 }
-preBuild.dependsOn copyProvider
+preBuild.dependsOn copyProvider, syncPiperAssets
+tasks.matching { it.name == 'mergeDebugAssets' }.configureEach { dependsOn syncPiperAssets }
 tasks.matching { it.name.contains('Python') && it.name != 'copyPiperAcceptanceProvider' }.configureEach {
     if (it.name.startsWith('merge')) dependsOn copyProvider
 }

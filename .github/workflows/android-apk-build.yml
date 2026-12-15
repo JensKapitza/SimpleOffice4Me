@@ -16,6 +16,10 @@ on:
       # This shared setup runs inside the APK WebView as well as on the server.
       - 'app/optional_local_setup.py'
       - 'app/optional_setup_routes.py'
+      - 'app/android_piper_*.py'
+      - 'tools/*android_piper*.sh'
+      - 'tools/check_android_piper_apk.py'
+      - 'tests/test_check_android_piper_apk.py'
       - 'app/sms_archive_routes.py'
       - 'app/sms_archive_store.py'
       - 'templates/sms_archive/**'
@@ -857,7 +861,7 @@ jobs:
         run: |
           set -euo pipefail
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '(^app/android_piper_.*\.py$|^android/apk/app/piper-native\.gradle$|^android/apk/app/src/(main/cpp/piper/|androidTest/.*[Pp]iper)|^tools/.*android_piper.*\.sh$)' <<<"$changed"; then
+          if grep -Eq '(^app/android_piper_.*\.py$|^android/apk/app/piper-native\.gradle$|^android/apk/app/src/(main/cpp/piper/|androidTest/.*[Pp]iper)|^tools/.*android_piper.*\.(sh|py)$|^tests/test_check_android_piper_apk\.py$)' <<<"$changed"; then
             echo "needed=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -876,16 +880,7 @@ jobs:
             assembleDebug assembleDebugAndroidTest)
           apk=android/apk/app/build/outputs/apk/debug/app-debug.apk
           test_apk=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          entries=$(unzip -Z1 "$apk")
-          for item in lib/arm64-v8a/{libsimpleoffice_piper,libonnxruntime}.so \
-              assets/android-piper/espeak-data-v1.tar.gz; do
-            grep -Fx "$item" <<<"$entries"
-          done
-          if grep -E '\.onnx(\.json)?$' <<<"$entries" | grep -F 'thorsten_scratch'; then
-            echo 'The voice fixture must exist only in the test APK' >&2
-            exit 1
-          fi
-          unzip -Z1 "$test_apk" | grep -Fx 'assets/de_DE-thorsten_scratch-medium.onnx'
+          python tools/check_android_piper_apk.py "$apk" "$SIMPLEOFFICE_ANDROID_PIPER_STAGE" --test-apk "$test_apk"
           bash tools/run_android_piper_acceptance.sh "$apk" "$test_apk"
           out="$RUNNER_TEMP/simpleoffice-piper-tested"
           mkdir -p "$out"

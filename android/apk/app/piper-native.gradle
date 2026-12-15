@@ -13,7 +13,16 @@ if (piperStageDirectory) {
         throw new GradleException('Unexpected native Piper staging tree')
     }
     android.sourceSets.main.jniLibs.srcDir(new File(stage, 'jni'))
-    android.sourceSets.main.assets.srcDir(new File(stage, 'assets'))
+    def piperAssets = layout.buildDirectory.dir('generated/simpleofficePiperAssets')
+    def syncPiperAssets = tasks.register('syncSimpleOfficePiperAssets', Sync) {
+        from(new File(stage, 'assets'))
+        into piperAssets
+        duplicatesStrategy = DuplicatesStrategy.FAIL
+    }
+    android.sourceSets.main.assets.srcDir(piperAssets)
+    tasks.matching { it.name == 'preBuild' || it.name ==~ /merge.*Assets/ }.configureEach {
+        dependsOn syncPiperAssets
+    }
     // ctypes receives an Android package-owned filesystem path, never a
     // writable application-data copy or an executable fetched at runtime.
     android.packaging.jniLibs.useLegacyPackaging = true
