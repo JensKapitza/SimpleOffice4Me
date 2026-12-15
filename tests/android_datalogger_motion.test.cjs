@@ -53,6 +53,9 @@ function fixture(screenBridge = {}) {
   let immediate = true;
   let saveStatus = 204;
   let slowChannelBody = false;
+  let stallWrite = false;
+  let releaseWrite;
+  let writeSignal;
   const window = node({
     setTimeout(callback, ms) { const key = ++timerId; timers.set(key, [callback, now + ms]); return key; },
     clearTimeout(key) { timers.delete(key); },
@@ -75,7 +78,10 @@ function fixture(screenBridge = {}) {
           });
           return {channel_id: id, name: 'Umgebungslicht', unit: 'lx'};
         }}
-        : {status: saveStatus};
+        : stallWrite ? new Promise(resolve => {
+          writeSignal = options.signal;
+          releaseWrite = () => resolve({status: saveStatus});
+        }) : {status: saveStatus};
     },
   });
   window.SimpleOfficeAndroidMotion.bind('token', 'nonce', false, false, ['light']);
@@ -91,6 +97,9 @@ function fixture(screenBridge = {}) {
     delayReading() { immediate = false; },
     failWrites() { saveStatus = 403; },
     stallChannelBody() { slowChannelBody = true; },
+    stallWrite() { stallWrite = true; },
+    writeSignal() { return writeSignal; },
+    finishWrite() { stallWrite = false; releaseWrite(); },
   };
 }
 
@@ -297,4 +306,33 @@ test('a stale display callback cannot change the status of the next recording', 
   assert.match(f.element('[data-motion-awake-status]').textContent, /angefragt/);
   f.window.SimpleOfficeAndroidMotion.screenState('nonce', 2, false);
   assert.match(f.element('[data-motion-awake-status]').textContent, /wieder ausgehen/);
+});
+
+test('backgrounding aborts a pending sample response; a late receipt cannot restart recording', async () => {
+  const f = fixture();
+  f.button.fire('click');
+  await f.element('[data-motion-create]').fire('click');
+  f.stallWrite();
+  f.element('[data-motion-run]').fire('click');
+  await f.drain();
+  assert.equal(f.sent.length, 2, 'one channel plus one reading');
+  assert.equal(f.writeSignal().aborted, false);
+  f.document.hidden = true;
+  f.document.fire('visibilitychange');
+  assert.equal(f.writeSignal().aborted, true);
+  f.finishWrite(); // Simulate a server that completed the write just before disconnection.
+  await f.drain();
+  f.document.hidden = false;
+  f.document.fire('visibilitychange');
+  f.window.SimpleOfficeAndroidMotion.bind('token-new', 'nonce-new', false, false, ['light']);
+  await f.advance(60_000);
+  assert.equal(f.sent.length, 2, 'no replay and no automatic restart');
+  assert.match(f.element('[data-motion-series-status]').textContent, /gestoppt/);
+  f.button.fire('click');
+  f.channel.value = id;
+  f.channel.fire('change');
+  f.element('[data-motion-run]').fire('click');
+  await f.drain();
+  assert.equal(f.sent.length, 3, 'explicit restart writes one fresh sample');
+  assert.equal(f.sent[2].fields.captured_at_ms, String(stamp + 60_000));
 });
