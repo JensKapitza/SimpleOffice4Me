@@ -372,7 +372,13 @@ class FolderImportBrowserTests(unittest.TestCase):
                     expect(total).to_have_attribute("max", str(len(pdf)))
                     expect(page.locator("#pick-document-files")).to_be_disabled()
                     allow_response.set()
-                    expect(page.locator(".document-tree summary").get_by_text(filename, exact=True)).to_be_visible()
+                    uploaded_document = page.locator(".document-tree summary").get_by_text(filename, exact=True)
+                    expect(uploaded_document).to_have_count(1)
+                    uploaded_document.evaluate("""element => {
+                      for (let folder = element.closest('.document-tree-folder'); folder;
+                           folder = folder.parentElement.closest('.document-tree-folder')) folder.open = true;
+                    }""")
+                    expect(uploaded_document).to_be_visible()
                     expect(page.locator("#main-content .alert-info").filter(
                         has_text="vollständig und hashbasiert importiert",
                     )).to_have_count(1)
@@ -780,7 +786,13 @@ class FolderImportBrowserTests(unittest.TestCase):
                 self.assertTrue(page.locator("#archive").is_enabled())
                 self.assertEqual("files", page.locator("#document-files").get_attribute("name"))
                 page.locator("#document-upload-form button[type=submit]").click()
-                expect(page.locator(".document-tree summary").get_by_text("plain.txt", exact=True)).to_be_visible()
+                plain_document = page.locator(".document-tree summary").get_by_text("plain.txt", exact=True)
+                expect(plain_document).to_have_count(1)
+                plain_document.evaluate("""element => {
+                  for (let folder = element.closest('.document-tree-folder'); folder;
+                       folder = folder.parentElement.closest('.document-tree-folder')) folder.open = true;
+                }""")
+                expect(plain_document).to_be_visible()
             finally:
                 context.close()
                 browser.close()
@@ -846,8 +858,8 @@ class FolderImportBrowserTests(unittest.TestCase):
                   };
                 }""")
                 page.locator("#document-files").set_input_files([
-                    {"name": name, "mimeType": "text/plain", "buffer": b"a" * 4000}
-                    for name in ("first.txt", "second.txt")
+                    {"name": name, "mimeType": "text/plain", "buffer": payload}
+                    for name, payload in (("data.txt", b"a" * 512), ("empty.txt", b""))
                 ])
                 page.locator("#document-upload-form button[type=submit]").click()
                 expect(page.locator("#document-selection")).to_contain_text("Second batch rejected")

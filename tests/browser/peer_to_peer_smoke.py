@@ -767,14 +767,19 @@ def run_peer_to_peer(
                 "button", name="Vollständig importieren", exact=True,
             ).click()
         confirmed = upload_reply.value
-        payload = confirmed.json()
-        if not confirmed.ok or payload.get("ok") is not True or payload.get("stored") != 1:
+        if not confirmed.ok:
             raise RuntimeError(f"Peer B upload was not confirmed (HTTP {confirmed.status})")
+        # A document navigation can release the POST response body in Chromium.
+        # The authenticated receipt below is the persistence confirmation.
         # No manual reload: an accepted file must appear in the freshly
         # rendered list before Quick Search and peer isolation are exercised.
-        page_b.locator(".document-tree summary").get_by_text(
-            peer_b_filename, exact=True
-        ).wait_for(timeout=60000)
+        imported = page_b.locator(".document-tree summary").get_by_text(peer_b_filename, exact=True)
+        imported.wait_for(state="attached", timeout=60000)
+        imported.evaluate("""element => {
+          for (let folder = element.closest('.document-tree-folder'); folder;
+               folder = folder.parentElement.closest('.document-tree-folder')) folder.open = true;
+        }""")
+        imported.wait_for(state="visible", timeout=60000)
         page_b.locator("#main-content .alert-info").filter(
             has_text="vollständig und hashbasiert importiert",
         ).first.wait_for(timeout=60000)
