@@ -151,6 +151,7 @@ class PersonnelGuidedClockTest(unittest.TestCase):
         self.assertTrue(denied.cache_control.private)
         self.assertTrue(denied.cache_control.no_store)
         self.assertIn(b'kein aktives Mitarbeiterprofil', denied.data)
+        self.assertIn('Bitte deine Personalverwaltung, das Mitarbeiterprofil zu prüfen.'.encode(), denied.data)
         for marker in (b'data-web-export-toolbar', b'data-mobile-bar', b'data-mobile-fab', b'/personnel/punch/'):
             self.assertNotIn(marker, denied.data)
         self.assertIn(b'Zu SimpleOffice', denied.data)
