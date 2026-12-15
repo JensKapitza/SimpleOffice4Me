@@ -155,6 +155,46 @@ class PersonnelGuidedClockTest(unittest.TestCase):
             self.assertNotIn(marker, denied.data)
         self.assertIn(b'Zu SimpleOffice', denied.data)
 
+    def test_existing_clock_session_cannot_punch_after_employee_deactivation(self):
+        self._page()  # Initialize Personnel using the original fixture admin.
+        employee_client = app.test_client()
+        credentials = {"username": "clockemployee", "password": "clock-employee-test-only"}
+        from app.password_security import hash_password
+        with app.app_context():
+            db = database.get_db()
+            stamp = "2026-01-01T00:00:00Z"
+            db.execute(
+                "INSERT INTO user(username,password,created_at,updated_at) VALUES(?,?,?,?)",
+                (credentials["username"], hash_password(credentials["password"]), stamp, stamp),
+            )
+            user = db.execute("SELECT id,is_admin FROM user WHERE username=?", (credentials["username"],)).fetchone()
+            self.assertIsNotNone(user)
+            self.assertFalse(user["is_admin"])  # Admins have a separate auto-provisioning policy.
+            cursor = db.execute(
+                "INSERT INTO employee(contact_id,user_id,created_at,updated_at) VALUES(?,?,?,?)",
+                ("clock-employee-fixture", user["id"], stamp, stamp),
+            )
+            employee_id = cursor.lastrowid
+            db.commit()
+        self.assertEqual(302, employee_client.post("/auth/login", data=credentials).status_code)
+        self.assertEqual(200, employee_client.get('/personnel?pwa=clock').status_code)
+        self.assertEqual(302, employee_client.post('/personnel/punch/clock_in?pwa=clock').status_code)
+        with app.app_context():
+            db = database.get_db()
+            db.execute('UPDATE employee SET active=0 WHERE id=?', (employee_id,))
+            db.commit()
+
+        denied = employee_client.get('/personnel?pwa=clock')
+        self.assertEqual(403, denied.status_code)
+        self.assertTrue(denied.cache_control.no_store)
+        for path in ('/personnel/punch/clock_out?pwa=clock', '/personnel/punch/clock_out'):
+            with self.subTest(path=path):
+                self.assertEqual(403, employee_client.post(path).status_code)
+
+        with app.app_context():
+            rows = database.get_db().execute('SELECT action FROM employee_punch ORDER BY id').fetchall()
+        self.assertEqual(['clock_in'], [row['action'] for row in rows])
+
     def test_two_clock_views_share_one_concurrent_punch(self):
         second = app.test_client()
         self.assertEqual(302, second.post("/auth/login", data={
