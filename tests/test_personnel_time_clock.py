@@ -63,6 +63,23 @@ class PersonnelTimeClockTest(unittest.TestCase):
             ).fetchone()
             self.assertEqual("clock_in", row["action"])
 
+    @patch("app.personnel._local_now", lambda: datetime(2026, 12, 15, 7, 30, tzinfo=ZoneInfo("Europe/Berlin")))
+    @patch("app.personnel.utc_now", lambda: "2026-12-15T06:30:00+00:00")
+    def test_focused_clock_shows_an_explicit_empty_today_before_first_punch(self):
+        path = "/personnel?pwa=clock"
+        with self.client.get("/personnel") as setup:
+            self.assertEqual(200, setup.status_code)
+        with self.client.get(path) as empty:
+            self.assertEqual(200, empty.status_code)
+            self.assertTrue(empty.cache_control.private and empty.cache_control.no_store)
+            self.assertIn(b"Letzte Buchung: heute keine", empty.data)
+        with self.client.post("/personnel/punch/clock_in?pwa=clock") as punch:
+            self.assertEqual(302, punch.status_code)
+        with self.client.get(path) as filled:
+            self.assertEqual(200, filled.status_code)
+            self.assertRegex(filled.data, rb"Letzte Buchung: <time>\d{2}:\d{2}</time> Uhr")
+            self.assertNotIn(b"Letzte Buchung: heute keine", filled.data)
+
     def test_self_service_guides_user_through_only_valid_next_punches(self):
         response = self.client.get("/personnel")
         self.assertEqual(200, response.status_code)
