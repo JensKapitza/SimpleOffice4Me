@@ -1,3 +1,4 @@
+import errno
 import tempfile
 import unittest
 import zlib
@@ -209,6 +210,56 @@ class PurePythonPbfTests(unittest.TestCase):
             status = index.status()
             self.assertTrue(status["resumed"])
             self.assertGreater(status["resume_bytes"], 0)
+
+    def test_promotion_failure_keeps_previous_addresses_and_source(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = PurePythonAddressIndex(Path(root))
+            index.data_dir.mkdir(parents=True)
+            source = index.data_dir / "test-latest.osm.pbf"
+            _write_pbf(source, [[self._node(101)]])
+            index.build(source)
+            _write_pbf(source, [[self._node(102), self._node(103)]])
+            data = source.read_bytes()
+            promote = index._promote_staging_index
+
+            def write_transaction(count):
+                with patch.object(index, "_create_search_indexes", side_effect=OSError(errno.ENOSPC, "disk")):
+                    return promote(count)
+
+            with patch.object(index, "_promote_staging_index", side_effect=write_transaction):
+                with self.assertRaises(OSError) as exc:
+                    index.build(source)
+            self.assertEqual(errno.ENOSPC, exc.exception.errno)
+            self.assertEqual(["101"], [row["osm_id"] for row in index.search("Teststr. 101 47137 Duisburg")])
+            self.assertEqual([], index.search("Teststr. 102 47137 Duisburg"))
+            self.assertTrue(index.staging_db_path.exists())
+            self.assertEqual(data, source.read_bytes())
+
+    def test_full_status_volume_after_promotion_warns_but_latest_addresses_are_searchable(self):
+        for method, marker in (("_write_build_status", "completed_at"), ("_write_status", "indexed_at")):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as root:
+                index = PurePythonAddressIndex(Path(root))
+                index.data_dir.mkdir(parents=True)
+                source = index.data_dir / "test-latest.osm.pbf"
+                _write_pbf(source, [[self._node(101)]])
+                index.build(source)
+                _write_pbf(source, [[self._node(102), self._node(103)]])
+                data = source.read_bytes()
+                actual = getattr(index, method)
+
+                def fail_completed(**fields):
+                    if fields.get(marker):
+                        raise OSError(errno.ENOSPC, "status volume")
+                    return actual(**fields)
+
+                with patch.object(index, method, side_effect=fail_completed), self.assertLogs("app.osm_pbf", "WARNING") as logs:
+                    stats = index.build(source)
+                self.assertIn("Kein neuer Download nötig", " ".join(logs.output))
+                self.assertEqual(2, stats["stored"])
+                self.assertEqual([], index.search("Teststr. 101 47137 Duisburg"))
+                self.assertEqual(["102"], [row["osm_id"] for row in index.search("Teststr. 102 47137 Duisburg")])
+                self.assertEqual(["103"], [row["osm_id"] for row in index.search("Teststr. 103 47137 Duisburg")])
+                self.assertEqual(data, source.read_bytes())
 
     def test_corrupt_zlib_blob_is_rejected(self):
         with tempfile.TemporaryDirectory() as root:

@@ -7,8 +7,10 @@ time and never materializes a complete Geofabrik extract in memory.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import logging
 import sqlite3
 import time
 import zlib
@@ -19,6 +21,8 @@ from typing import Any, Callable, Iterator
 from .document_store import utc_now
 from .osm_address import LocalAddressIndex, human_bytes
 
+
+logger = logging.getLogger(__name__)
 
 PARSER_VERSION = "python-pbf-v1"
 MAX_BLOB_HEADER = 64 * 1024
@@ -742,39 +746,47 @@ class PurePythonAddressIndex(LocalAddressIndex):
             Path(str(self.staging_db_path) + "-wal").unlink(missing_ok=True)
             Path(str(self.staging_db_path) + "-shm").unlink(missing_ok=True)
             elapsed = round(time.monotonic() - started, 1)
-            self._write_build_status(
-                source_fingerprint=fingerprint,
-                source_file=str(source),
-                city=city,
-                parser="python-pbf",
-                parser_version=PARSER_VERSION,
-                parse_complete=True,
-                completed_at=utc_now(),
-                imported_processed=current["processed"],
-                imported_scanned=current["scanned"],
-                imported_stored=current["stored"],
-            )
-            self._write_status(
-                state="ready",
-                phase="completed",
-                ready=True,
-                parser="python-pbf",
-                parser_version=PARSER_VERSION,
-                osmium_required=False,
-                count=current["stored"],
-                indexed_at=utc_now(),
-                error="",
-                city=city,
-                source_bytes=source_size,
-                source_size=human_bytes(source_size),
-                bytes_processed=source_size,
-                progress_percent=100,
-                elapsed_seconds=elapsed,
-                resumed=resume_position > 0,
-                resume_processed=resume_position,
-                staging_database="",
-                **current,
-            )
+            # The live SQLite transaction has committed. A full status volume
+            # cannot undo the published addresses or make the source invalid.
+            try:
+                self._write_build_status(
+                    source_fingerprint=fingerprint,
+                    source_file=str(source),
+                    city=city,
+                    parser="python-pbf",
+                    parser_version=PARSER_VERSION,
+                    parse_complete=True,
+                    completed_at=utc_now(),
+                    imported_processed=current["processed"],
+                    imported_scanned=current["scanned"],
+                    imported_stored=current["stored"],
+                )
+                self._write_status(
+                    state="ready",
+                    phase="completed",
+                    ready=True,
+                    parser="python-pbf",
+                    parser_version=PARSER_VERSION,
+                    osmium_required=False,
+                    count=current["stored"],
+                    indexed_at=utc_now(),
+                    error="",
+                    city=city,
+                    source_bytes=source_size,
+                    source_size=human_bytes(source_size),
+                    bytes_processed=source_size,
+                    progress_percent=100,
+                    elapsed_seconds=elapsed,
+                    resumed=resume_position > 0,
+                    resume_processed=resume_position,
+                    staging_database="",
+                    **current,
+                )
+            except OSError as exc:
+                if exc.errno not in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+                    raise
+                logger.warning("OSM-Adressen sind gespeichert; Abschlussstatus konnte nicht gespeichert werden. "
+                               "Kein neuer Download nötig.")
             return current
 
         if (
