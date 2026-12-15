@@ -67,6 +67,13 @@ class FolderImportBrowserTests(unittest.TestCase):
         app.config.update(self.saved)
         self.temp.cleanup()
 
+    def _authenticate_context(self, context):
+        context.add_cookies([{
+            "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+            "value": self.cookie,
+            "url": self.base_url,
+        }])
+
     def _select_folder_files(self, page, paths):
         page.locator("#document-folder").evaluate(
             """(input, paths) => {
@@ -116,10 +123,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                     if native:
                         args["user_agent"] = "Mozilla/5.0 SimpleOffice4Me-Android/test"
                     with browser.new_context(**args) as context:
-                        context.add_cookies([{
-                            "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                            "value": self.cookie, "url": self.base_url,
-                        }])
+                        self._authenticate_context(context)
                         page = context.new_page()
                         page.goto(f"{self.base_url}/documents/")
                         if native:
@@ -155,10 +159,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -237,10 +238,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 320, "height": 800})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -333,10 +331,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                 browser = self._launch_chromium(playwright)
                 context = browser.new_context(viewport={"width": 320, "height": 800})
                 try:
-                    context.add_cookies([{
-                        "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                        "value": self.cookie, "url": self.base_url,
-                    }])
+                    self._authenticate_context(context)
                     page = context.new_page()
                     page.goto(f"{self.base_url}/documents/")
                     page.locator("#document-files").set_input_files({
@@ -401,10 +396,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 320, "height": 800})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -447,10 +439,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -487,10 +476,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -541,10 +527,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -613,10 +596,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -687,10 +667,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 360, "height": 800})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 self.assertEqual(200, context.request.post(
                     f"{self.base_url}/documents/upload", multipart=manifest,
@@ -718,11 +695,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 360, "height": 800})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -803,11 +776,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -835,10 +804,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 360, "height": 800})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -874,11 +840,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -932,11 +894,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -980,11 +938,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = playwright.webkit.launch()
             context = browser.new_context(**playwright.devices["iPhone 14"])
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
