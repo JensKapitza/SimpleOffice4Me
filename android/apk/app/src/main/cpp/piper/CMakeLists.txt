@@ -21,9 +21,14 @@ add_library(simpleoffice_piper SHARED
     android_piper.cpp
     "${PIPER_DIR}/libpiper/src/piper.cpp"
     "${PIPER_DIR}/libpiper/src/chinese_phonemizer.cpp")
-target_include_directories(simpleoffice_piper PRIVATE "${PIPER_DIR}/libpiper/include")
+target_include_directories(simpleoffice_piper PRIVATE
+    "${PIPER_DIR}/libpiper/include" "${ESPEAK_DIR}/src/include")
 target_compile_definitions(simpleoffice_piper PRIVATE PIPER_VERSION="1.8.0")
-target_link_libraries(simpleoffice_piper PRIVATE piper_onnx espeak-ng)
+# eSpeak's private compatibility headers must not shadow the NDK's C headers
+# while compiling Piper. Keep the configured eSpeak target and its link deps.
+add_library(piper_espeak_link INTERFACE)
+target_link_libraries(piper_espeak_link INTERFACE "$<LINK_ONLY:espeak-ng>")
+target_link_libraries(simpleoffice_piper PRIVATE piper_onnx piper_espeak_link)
 set_target_properties(simpleoffice_piper PROPERTIES CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN TRUE)
 target_link_options(simpleoffice_piper PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,-z,max-page-size=16384")
