@@ -1,5 +1,8 @@
 """Regression coverage for validating OSM resumed downloads before publication."""
+import errno
 import json
+from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -95,6 +98,61 @@ class OsmResumeRangeTests(unittest.TestCase):
                 self.assertEqual("bytes=1024-", open_source.call_args.args[0].get_header("Range"))
                 self.assertEqual(expected, target.read_bytes())
                 self.assertFalse(partial.exists())
+
+    def test_validated_resume_stops_before_body_when_remaining_bytes_do_not_fit(self):
+        for free in (1023, 1024):
+            with self.subTest(free=free), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(root)
+                index.data_dir.mkdir(parents=True)
+                target = index.data_dir / "germany-latest.osm.pbf"
+                target.write_bytes(b"published")
+                partial = index.data_dir / "germany-latest.osm.pbf.part"
+                _seed_partial(partial)
+                response = self._response(206, {"Content-Range": "bytes 1024-2047/2048"}, b"b" * 1024)
+                with patch.object(index, "region_info", return_value={"bytes": 4096}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ) as open_source, patch("app.osm_download_space.shutil.disk_usage",
+                                        return_value=SimpleNamespace(free=free)) as disk:
+                    if free == 1023:
+                        with self.assertRaisesRegex(ValueError, "1024 bytes needed, 1023 bytes free"):
+                            index.download_region("germany")
+                        response.read.assert_not_called()
+                        self.assertEqual(b"published", target.read_bytes())
+                        self.assertEqual(b"a" * 1024, partial.read_bytes())
+                        self.assertTrue(partial.with_suffix(".snapshot.json").exists())
+                        self.assertEqual("error", index._stored_status()["state"])
+                    else:
+                        self.assertEqual(target, index.download_region("germany"))
+                        self.assertEqual(b"a" * 1024 + b"b" * 1024, target.read_bytes())
+                    disk.assert_called_once_with(index.data_dir)
+                    open_source.assert_called_once()
+
+    def test_unknown_size_skips_preflight_but_full_disk_does_not_retry(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(root)
+            index.data_dir.mkdir(parents=True)
+            target = index.data_dir / "germany-latest.osm.pbf"
+            target.write_bytes(b"published")
+            partial = index.data_dir / "germany-latest.osm.pbf.part"
+            response = self._response(200, {}, b"b" * 2048)
+            real_open = Path.open
+
+            def disk_full(path, mode="r", *args, **kwargs):
+                if path == partial and mode == "wb":
+                    raise OSError(errno.ENOSPC, "simulated full volume")
+                return real_open(path, mode, *args, **kwargs)
+
+            with patch.object(index, "region_info", return_value={"bytes": 0}), patch(
+                "app.osm_address_storage._open_geofabrik", return_value=response
+            ) as open_source, patch("app.osm_download_space.shutil.disk_usage") as disk, patch(
+                "app.osm_address_storage.Path.open", new=disk_full
+            ):
+                with self.assertRaisesRegex(ValueError, "Not enough disk space"):
+                    index.download_region("germany")
+            open_source.assert_called_once()
+            disk.assert_not_called()
+            self.assertEqual(b"published", target.read_bytes())
+            self.assertEqual("error", index._stored_status()["state"])
 
     def test_oversized_range_body_is_not_published_or_appended(self):
         with tempfile.TemporaryDirectory() as root:

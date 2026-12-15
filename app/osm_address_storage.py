@@ -7,6 +7,7 @@ using the local ``osmium`` command line utility.
 
 from __future__ import annotations
 
+import errno
 import json
 import hashlib
 import os
@@ -26,6 +27,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .document_store import CONTROL_DIR, utc_now
 from .file_lock import exclusive_file_lock
+from .osm_download_space import check_download_space
 from .osm_download_snapshot import load_snapshot_identity, save_snapshot_identity
 from .settings_store import SettingsStore
 
@@ -545,6 +547,7 @@ class LocalAddressIndex:
                             expected = response_total
                         if expected > max_bytes:
                             raise ValueError("OSM download exceeds configured size limit")
+                        check_download_space(self.data_dir, response_total, resume_from, partial.exists())
                         mode = "ab" if can_resume else "wb"
                         next_status = total + 8 * 1024 * 1024
                         if not can_resume:
@@ -597,18 +600,20 @@ class LocalAddressIndex:
                     )
                     return target
                 except (TimeoutError, OSError) as exc:
-                    last_error = exc
+                    disk_full = isinstance(exc, OSError) and exc.errno == errno.ENOSPC
+                    last_error = ValueError("Not enough disk space to continue the OSM download") if disk_full else exc
+                    retry = not disk_full and attempt < max_attempts
                     total = partial.stat().st_size if partial.is_file() else 0
                     self._write_status(
-                        state="retrying" if attempt < max_attempts else "error",
+                        state="retrying" if retry else "error",
                         downloaded_bytes=total,
                         expected_bytes=expected,
                         progress_percent=min(100, round(total * 100 / expected, 1)) if expected else None,
                         download_attempt=attempt,
                         download_attempts=max_attempts,
-                        error=str(exc)[:500],
+                        error=str(last_error)[:500],
                     )
-                    if attempt >= max_attempts:
+                    if not retry:
                         break
                     time.sleep(min(2 ** (attempt - 1), 10))
                 except Exception as exc:
