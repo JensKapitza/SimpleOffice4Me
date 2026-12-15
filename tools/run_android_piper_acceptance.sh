@@ -4,6 +4,8 @@
 set -euo pipefail
 
 apk="${1:?acceptance APK is required}"
+test_apk="${2:-}"
+if [[ -n "$test_apk" ]]; then test -f "$test_apk"; fi
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 test -n "$sdk"
 test -f "$apk"
@@ -40,7 +42,14 @@ a shell cmd connectivity airplane-mode enable
 a shell svc wifi disable
 a shell svc data disable
 a install "$apk"
-timeout 360 "$adb" -s "$serial" shell am instrument -w \
-    de.simpleoffice4me.pipersmoke/.PiperAcceptance | tee "$ANDROID_USER_HOME/acceptance.log"
+if [[ -n "$test_apk" ]]; then
+    a install -t "$test_apk"
+    component=de.simpleoffice4me.android.test/de.simpleoffice4me.android.AndroidPiperAcceptance
+else
+    component=de.simpleoffice4me.pipersmoke/.PiperAcceptance
+fi
+a shell input keyevent KEYCODE_WAKEUP
+a shell wm dismiss-keyguard
+timeout 360 "$adb" -s "$serial" shell am instrument -w "$component" | tee "$ANDROID_USER_HOME/acceptance.log"
 grep -q 'PIPER_NATIVE_OFFLINE_ACCEPTANCE_OK' "$ANDROID_USER_HOME/acceptance.log"
 grep -q 'INSTRUMENTATION_CODE: -1' "$ANDROID_USER_HOME/acceptance.log"

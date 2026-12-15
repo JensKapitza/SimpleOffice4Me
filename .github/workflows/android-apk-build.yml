@@ -850,6 +850,44 @@ jobs:
         shell: bash
         run: cp android/apk/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/sms-ordinary-debug.apk"
 
+      - name: Detect edits to the Android Piper draft
+        if: github.event_name == 'pull_request'
+        id: piper-acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          if grep -Eq '(^app/android_piper_.*\.py$|^android/apk/app/piper-native\.gradle$|^android/apk/app/src/(main/cpp/piper/|androidTest/.*[Pp]iper)|^tools/.*android_piper.*\.sh$)' <<<"$changed"; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and verify staged Piper in installed ordinary debug APK
+        if: steps.piper-acceptance.outputs.needed == 'true'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never export this stage to earlier installable artifacts, other
+          # regression builds or to a signed preview/release workflow.
+          export SIMPLEOFFICE_ANDROID_PIPER_STAGE="$RUNNER_TEMP/simpleoffice-piper-ordinary"
+          bash tools/build_android_piper.sh "$SIMPLEOFFICE_ANDROID_PIPER_STAGE" arm64-v8a
+          bash tools/stage_android_piper_test_voice.sh "$SIMPLEOFFICE_ANDROID_PIPER_STAGE/fixture"
+          (cd android/apk && gradle --no-daemon -PsimpleofficeAndroidPiperAcceptance=true \
+            assembleDebug assembleDebugAndroidTest)
+          apk=android/apk/app/build/outputs/apk/debug/app-debug.apk
+          test_apk=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          entries=$(unzip -Z1 "$apk")
+          for item in lib/arm64-v8a/{libsimpleoffice_piper,libonnxruntime}.so \
+              assets/android-piper/espeak-data-v1.tar.gz; do
+            grep -Fx "$item" <<<"$entries"
+          done
+          if grep -E '\.onnx(\.json)?$' <<<"$entries" | grep -F 'thorsten_scratch'; then
+            echo 'The voice fixture must exist only in the test APK' >&2
+            exit 1
+          fi
+          unzip -Z1 "$test_apk" | grep -Fx 'assets/de_DE-thorsten_scratch-medium.onnx'
+          bash tools/run_android_piper_acceptance.sh "$apk" "$test_apk"
+
       - name: Build optional SMS APK for the isolated emulator
         if: steps.device-sms.outputs.needed == 'true'
         working-directory: android/apk

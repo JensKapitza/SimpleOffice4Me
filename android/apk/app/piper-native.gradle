@@ -18,3 +18,13 @@ if (piperStageDirectory) {
     // writable application-data copy or an executable fetched at runtime.
     android.packaging.jniLibs.useLegacyPackaging = true
 }
+
+if (project.findProperty('simpleofficeAndroidPiperAcceptance') == 'true') {
+    if (!piperStageDirectory) throw new GradleException('Piper acceptance requires the Android native stage')
+    def fixture = new File(file(piperStageDirectory), 'fixture')
+    if (!new File(fixture, 'de_DE-thorsten_scratch-medium.onnx').isFile()) {
+        throw new GradleException('Piper acceptance requires the verified German test fixture')
+    }
+    android.defaultConfig.testInstrumentationRunner 'de.simpleoffice4me.android.AndroidPiperAcceptance'
+    android.sourceSets.androidTest.assets.srcDir fixture
+}

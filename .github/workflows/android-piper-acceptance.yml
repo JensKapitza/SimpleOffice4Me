@@ -45,17 +45,7 @@ jobs:
           bash tools/build_android_piper.sh "$RUNNER_TEMP/simpleoffice-piper" arm64-v8a
       - name: Fetch existing CC0 German voice fixture and verify exact pins
         run: |
-          fixture="$SIMPLEOFFICE_ANDROID_PIPER_STAGE/fixture"
-          mkdir -p "$fixture"
-          echo '96704e8b515096e84662182599e6c955eb3c5a10341b15619c18eff92ef83f75  de_DE-thorsten_scratch-medium.onnx' > "$fixture/checksums"
-          echo 'd5909431612ff35daa899ed89c26fffa0de037a64559a9e4aecd80c7fddb9c41  de_DE-thorsten_scratch-medium.onnx.json' >> "$fixture/checksums"
-          while read -r digest file; do
-            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-              --max-time 180 --output "$fixture/$file" \
-              "https://huggingface.co/Thorsten-Voice/Piper-Scratch/resolve/d3a970797980dbc61b50bba8852a1728426d46bc/$file"
-          done < "$fixture/checksums"
-          (cd "$fixture" && sha256sum --strict --check checksums)
-          rm "$fixture/checksums"
+          bash tools/stage_android_piper_test_voice.sh "$SIMPLEOFFICE_ANDROID_PIPER_STAGE/fixture"
       - name: Build debug-signed isolated acceptance app
         run: gradle -p tests/android-piper-smoke --no-daemon assembleDebug
       - name: Check packaged ARM64 libraries and run real speech offline

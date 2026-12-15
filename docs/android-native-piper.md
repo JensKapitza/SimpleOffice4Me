@@ -21,6 +21,12 @@ Termux and Android's own system TTS never substitute for this provider.
 * The FFmpeg and OCR drafts also edit Android runtime/setup surfaces. Keep the
   separate stage/feature checks when rebasing; resolve shared-context conflicts
   without replacing their branches' capability inventory entries.
+* The ordinary Android PR job also rebuilds the same app with the native stage
+  and installs it on a fresh offline emulator, after the stock artifact has
+  already been collected. The CC0 voice fixture resides only in the distinct
+  instrumentation APK. The check runs the installed app's verified model
+  manager and normal render function under its UID; it does not claim UI
+  playback or use or change any signing secrets.
 * Before opted-in public distribution, review all corresponding-source and
   notice obligations, build/install the ordinary signed APK, verify the
   ordinary setup/Reader/Kids flow and confirm behavior on a physical Android
