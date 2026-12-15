@@ -229,12 +229,15 @@ class QueuedSignalLifecycleTests(unittest.IsolatedAsyncioTestCase):
                     screen_share._sessions[session_id]["closed"] = True
             elif ending == "removed":
                 screen_share.unregister_headless_view(session_id)
+            elif ending == "expired":
+                with screen_share._sessions_lock:
+                    screen_share._sessions[session_id]["updated_at"] -= screen_share._SESSION_TTL_SECONDS + 1
             elif ending == "peer":
                 peer.closed = True
             resume.set()
             result = await asyncio.wait_for(running, 1)
             self.assertEqual([2, 3] if ending == "open" else [2], received)
-            self.assertEqual("closed" if ending in {"closed", "removed"} else "worker-closed", result)
+            self.assertEqual("closed" if ending in {"closed", "removed", "expired"} else "worker-closed", result)
             self.assertNotIn(session_id, screen_share._sessions)
             self.assertEqual({}, screen_share._headless_reservations)
         finally:
@@ -254,3 +257,21 @@ class QueuedSignalLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_open_session_processes_queued_receiver_signals_in_order(self):
         await self._run_queued_signals("open")
+
+    async def test_expired_session_discards_queued_receiver_signal(self):
+        await self._run_queued_signals("expired")
+
+    def test_expired_inbox_is_not_read_without_http_purge(self):
+        view = screen_share.register_headless_view("owner", "viewer", OFFER)
+        session_id = view["session_id"]
+        with screen_share._sessions_lock:
+            session = screen_share._sessions[session_id]
+            session["updated_at"] = 100
+            session["messages"].append({"seq": 2, "from": "receiver", "type": "ready", "payload": None})
+        with patch.object(screen_share.time, "time", return_value=100 + screen_share._SESSION_TTL_SECONDS):
+            self.assertTrue(screen_share.headless_view_is_open(session_id))
+            self.assertEqual([2], [signal["seq"] for signal in screen_share.headless_receiver_signals(session_id, 0)])
+        with patch.object(screen_share.time, "time", return_value=101 + screen_share._SESSION_TTL_SECONDS):
+            self.assertIsNone(screen_share.headless_receiver_signals(session_id, 0))
+            self.assertFalse(screen_share.headless_view_is_open(session_id))
+        self.assertIn(session_id, screen_share._sessions)

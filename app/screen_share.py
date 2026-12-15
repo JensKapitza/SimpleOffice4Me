@@ -313,18 +313,25 @@ def register_headless_view(owner: str, viewer: str, offer: str, *, reservation: 
     return _new_session(owner, headless_viewer=viewer, offer=offer, reservation=reservation)
 
 
+def _headless_session_is_open(value: dict[str, Any] | None) -> bool:
+    # Apply the same expiry boundary as HTTP without purging unrelated sessions
+    # or invoking their support-history hooks from the media worker.
+    return (value is not None and not value.get("closed") and "headless_viewer" in value
+            and time.time() - float(value["updated_at"]) <= _SESSION_TTL_SECONDS)
+
+
 def headless_view_is_open(session_id: str) -> bool:
     """Check the managed session again between awaited media operations."""
     with _sessions_lock:
         value = _sessions.get(session_id)
-        return value is not None and not value.get("closed") and "headless_viewer" in value
+        return _headless_session_is_open(value)
 
 
 def headless_receiver_signals(session_id: str, after: int):
     """The trusted internal worker may only drain its managed session's inbox."""
     with _sessions_lock:
         value = _sessions.get(session_id)
-        if value is None or value.get("closed") or "headless_viewer" not in value:
+        if not _headless_session_is_open(value):
             return None
         return [item for item in value["messages"] if item["from"] == "receiver" and item["seq"] > after]
 
