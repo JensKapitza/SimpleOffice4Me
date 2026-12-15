@@ -48,6 +48,10 @@
         </div>
         {% endfor %}
       </div>
+      {% elif android_video_tools_ready %}
+      <p class="text-secondary mb-0">{{ 'FFmpeg and FFprobe are included in this APK. The index service can generate preview images for supported videos.' if g.language == 'en' else 'FFmpeg und FFprobe sind in dieser APK enthalten. Der Indexdienst kann für unterstützte Videos Vorschaubilder erzeugen.' }}</p>
+      {% elif android_media_tools %}
+      <p class="text-secondary mb-0">{{ 'This APK lacks FFmpeg or FFprobe for generating new preview images.' if g.language == 'en' else 'Dieser APK fehlt FFmpeg oder FFprobe zum Erzeugen neuer Vorschaubilder.' }}</p>
       {% else %}
       <p class="text-secondary mb-0">{{ 'The image series is not available yet. The index service generates it automatically once ffmpeg is available.' if g.language == 'en' else 'Die Bildserie ist noch nicht verfügbar. Der Indexdienst erzeugt sie automatisch, sobald ffmpeg verfügbar ist.' }}</p>
       {% endif %}
@@ -86,6 +90,7 @@
         <input type="hidden" name="profile" value="h264-720p">
         <button type="submit" class="btn btn-outline-primary"><i class="fas fa-film me-1" aria-hidden="true"></i>{{ 'Render MP4 H.264/AAC up to 720p' if g.language == 'en' else 'MP4 H.264/AAC bis 720p erzeugen' }}</button>
       </form>
+      {% elif can_manage_video and android_media_tools %}<p class="small text-secondary mb-0">{{ 'Creating H.264 playback variants requires a SimpleOffice server with libx264. The Android APK does not create these variants.' if g.language == 'en' else 'Zum Erzeugen von H.264-Wiedergabevarianten ist ein SimpleOffice-Server mit libx264 nötig. Die Android-APK erzeugt diese Varianten nicht.' }}</p>
       {% elif can_manage_video %}<div class="alert alert-warning mb-0">{{ 'ffmpeg is unavailable; transcoding is disabled.' if g.language == 'en' else 'ffmpeg ist nicht verfügbar; Transkodierung ist deshalb deaktiviert.' }}</div>
       {% else %}<p class="small text-secondary mb-0">{{ 'Only administrators can create new playback variants.' if g.language == 'en' else 'Neue Wiedergabevarianten können nur von Administratoren erzeugt werden.' }}</p>{% endif %}
     </div>
