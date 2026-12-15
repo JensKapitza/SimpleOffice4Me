@@ -22,7 +22,7 @@ from typing import Any, Iterable
 
 from defusedxml import ElementTree as ET
 
-from .finance_schema import currency, normalize_iban, text, transaction_fingerprint
+from .finance_schema import currency, incoming_duplicate_sender, normalize_iban, text, transaction_fingerprint
 from .finance_store import FinanceStore
 from .settings_store import MAX_FINANCE_IMPORT_LIMIT_BYTES
 
@@ -550,19 +550,16 @@ class FinanceStatementImporter:
         fingerprint = transaction_fingerprint(probe)
         if any(str(row.get("fingerprint", "")) == fingerprint for row in rows):
             return "possible_duplicate"
-        end_to_end = text(transaction.get("end_to_end_id"), 300)
-        if end_to_end and any(
-            text(row.get("end_to_end_id"), 300) == end_to_end
-            and int(row.get("amount_cents", 0)) == int(transaction.get("amount_cents", 0))
-            and str(row.get("booking_date", "")) == str(transaction.get("booking_date", ""))
-            for row in rows
-        ):
-            return "possible_duplicate"
-        mandate = text(transaction.get("mandate_id"), 300)
-        if mandate and any(
-            text(row.get("mandate_id"), 300) == mandate
-            and int(row.get("amount_cents", 0)) == int(transaction.get("amount_cents", 0))
-            and str(row.get("booking_date", "")) == str(transaction.get("booking_date", ""))
+        amount = int(transaction.get("amount_cents", 0))
+        booking = str(transaction.get("booking_date", ""))
+        sender = incoming_duplicate_sender(transaction)
+        references = [(field, value) for field in ("end_to_end_id", "mandate_id")
+                      if (value := text(transaction.get(field), 300))]
+        if references and any(
+            int(row.get("amount_cents", 0)) == amount
+            and str(row.get("booking_date", "")) == booking
+            and (not sender or not row.get("counterparty_iban") or row["counterparty_iban"] == sender)
+            and any(text(row.get(field), 300) == value for field, value in references)
             for row in rows
         ):
             return "possible_duplicate"
