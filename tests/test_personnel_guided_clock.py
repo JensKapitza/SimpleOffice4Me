@@ -116,10 +116,17 @@ class PersonnelGuidedClockTest(unittest.TestCase):
                                   if route.request.url.startswith(origin + "/") else route.abort())
                     page = context.new_page()
                     page.goto(clock_path)
-                    expect(page).to_have_url(f"{origin}/auth/login?view=clock")
+                    login_url = f"{origin}/auth/login?view=clock"
+                    expect(page).to_have_url(login_url)
+                    for language in ("en", "de"):
+                        if page.locator("html").get_attribute("lang") == language:
+                            continue
+                        page.locator(f'button[name="language"][value="{language}"]').press("Enter")
+                        expect(page).to_have_url(login_url)
+                        expect(page.locator("html")).to_have_attribute("lang", language)
                     page.locator("#username").fill("jens")
                     page.locator("#password").fill("sicheres-passwort")
-                    page.locator('form').filter(has=page.locator("#password")).locator('button[type="submit"]').click()
+                    page.locator('form').filter(has=page.locator("#password")).locator('button[type="submit"]').press("Enter")
                     expect(page).to_have_url(clock_path)
                     expect(page.get_by_role("heading", name="Stempeluhr")).to_be_visible()
                     expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "/static/manifest-clock.webmanifest")
