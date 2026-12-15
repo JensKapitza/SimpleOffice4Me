@@ -6,14 +6,14 @@ The dedicated prerequisite workflow builds FFmpeg and ffprobe from the upstream 
 
 On a **fresh disposable Android 35 x86_64 emulator** the workflow checks a synthetic MPEG-4 MP4 using FFmpeg and ffprobe; it seeks and decodes a PNG frame, verifies exact dimensions, and generates/probes a local PCM WAV. The ARM64 build checks ELF architecture and Android dynamic interpreter; this is not physical-device acceptance. The staging step produces `libffmpeg_tool.so`, `libffprobe_tool.so`, and six private `libsoffmpeg_*.so` dynamic libraries with matching SONAME/NEEDED entries, an origin-local RUNPATH, and verified 16 KiB ELF load alignment. The emulator test runs these staged names without setting `LD_LIBRARY_PATH`. No binaries are published by this workflow.
 
-This prerequisite does not make FFmpeg available in the APK yet. Before enabling setup or consumers, place the staged directory into the APK's jniLibs/<ABI>, enable verified immutable native-library extraction, carry the FFmpeg license/source information, and exercise the same workflow through the installed app UID (not adb shell). Android 10+ prevents execution from the app's writable home. A successful emulator tool smoke is not proof of APK startup, permissions, video playback, or a full supported codec list.
+The prerequisite workflow alone does not make FFmpeg available in an APK. Android 10+ prevents execution from the app's writable home. A successful x86_64 emulator tool smoke is not proof of ARM64 APK startup, permissions, video playback, or a full supported codec list.
 
 ## APK integration
 
 The ordinary CI build stages the exact verified Android files with
 `SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS` and passes the accompanying license/digest
 assets through `SIMPLEOFFICE_ANDROID_FFMPEG_NOTICE`. It checks the staged bytes
-against both generated APKs and includes the matching source archive, signatures
+against both generated APKs and rejects any non-AArch64 or 32-bit ELF stored under `lib/arm64-v8a/`, even if it matches the staged file. The ARM64 build uses `--target-os=android --arch=aarch64` with NDK `aarch64-linux-android24-clang`, and the Android app CI selects `arm64-v8a`. The x86_64 prerequisite does not supply files to the ARM64 APK. The ordinary CI build also includes the matching source archive, signatures
 and build recipes in the installable APK artifact. An offline test calls the
 tools as the installed APK UID. Without these files, the Android runtime reports
 the engines as absent and never falls back to a desktop binary or a writable
