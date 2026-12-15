@@ -98,9 +98,13 @@ def _format_host(host):
     return f"[{address.compressed}]" if address.version == 6 else address.compressed
 
 
+class _DNSCapacityError(TimeoutError):
+    """Local resolver saturation, not a failure of either transport."""
+
+
 def _getaddrinfo_bounded(host, port, timeout):
     if not _DNS_LOOKUP_SLOTS.acquire(blocking=False):
-        raise TimeoutError("DNS lookup capacity exhausted")
+        raise _DNSCapacityError("DNS lookup capacity exhausted")
     result = {}
     completed = threading.Event()
 
@@ -393,6 +397,9 @@ def fetch_discovery_profile_auto(value, timeout=8, *, allow_private=None, allow_
             # optional reverse-proxy base path.
             result["base_url"] = normalize_endpoint(candidate)
             return result
+        except _DNSCapacityError:
+            # A local capacity rejection must not trigger an HTTP downgrade.
+            raise
         except ssl.SSLCertVerificationError as exc:
             raise ConnectionError("TLS certificate verification failed") from exc
         except (OSError, http.client.HTTPException) as exc:

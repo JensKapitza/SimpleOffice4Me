@@ -80,3 +80,41 @@ class FederationDiscoveryDNSDeadlineTests(unittest.TestCase):
                 dns.assert_not_called()
                 self.assertEqual(answers, endpoint._getaddrinfo_bounded("peer.example.test", 443, 1))
                 dns.assert_called_once_with("peer.example.test", 443, type=socket.SOCK_STREAM)
+
+    def test_capacity_exhaustion_does_not_downgrade_when_slot_becomes_free(self):
+        slots = threading.BoundedSemaphore(1)
+        self.assertTrue(slots.acquire(blocking=False))
+        acquire = slots.acquire
+
+        def release_after_rejection(*args, **kwargs):
+            acquired = acquire(*args, **kwargs)
+            if not acquired:
+                # Simulate another resolver finishing immediately after rejection.
+                slots.release()
+            return acquired
+
+        with patch.object(endpoint, "_DNS_LOOKUP_SLOTS", slots), patch.object(
+            slots, "acquire", side_effect=release_after_rejection,
+        ) as attempts, patch.object(
+            endpoint.socket, "getaddrinfo", return_value=[dns_row("8.8.8.8")],
+        ) as dns, patch.object(endpoint, "_connection_for") as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.headers = http.client.HTTPMessage()
+            response.getheader.return_value = None
+            response.length = None
+            response.read.return_value = b'{"peer_id":"synthetic"}'
+            with self.assertRaisesRegex(TimeoutError, "DNS lookup capacity exhausted"):
+                endpoint.fetch_discovery_profile_auto(
+                    "peer.example.test", timeout=2, allow_private=False, allow_loopback=False,
+                )
+            attempts.assert_called_once_with(blocking=False)
+            dns.assert_not_called()
+            connect.assert_not_called()
+            # A new user request can still recover on HTTPS after capacity frees.
+            result = endpoint.fetch_discovery_profile_auto(
+                "peer.example.test", timeout=2, allow_private=False, allow_loopback=False,
+            )
+            self.assertEqual("https://peer.example.test", result["base_url"])
+            dns.assert_called_once_with("peer.example.test", 443, type=socket.SOCK_STREAM)
+            connect.assert_called_once_with("https", "8.8.8.8", 443, "peer.example.test", 2)
