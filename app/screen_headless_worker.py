@@ -47,6 +47,12 @@ async def run_headless_view(
                     if signals is None:
                         return "closed"
                     for signal in signals:
+                        # A previous awaited media operation may have outlived
+                        # the signaling session. Do not apply its queued tail.
+                        if not screen_share.headless_view_is_open(session_id):
+                            return "closed"
+                        if getattr(peer, "closed", False) is True:
+                            return "worker-closed"
                         if signal["type"] in {"answer", "ice"}:
                             await peer.accept_receiver_signal(signal)
                         after = signal["seq"]

@@ -184,3 +184,73 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
                 screen_share.register_headless_view("owner", "viewer", OFFER, reservation=slot)
             screen_share.release_headless_reservation(slot)
             self.assertIsNotNone(screen_share.reserve_headless_view("third", "viewer"))
+
+
+class QueuedSignalLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        screen_share._sessions.clear()
+        screen_share._headless_reservations.clear()
+        self.addCleanup(screen_share._sessions.clear)
+        self.addCleanup(screen_share._headless_reservations.clear)
+
+    async def _run_queued_signals(self, ending):
+        created = asyncio.Queue()
+        started, resume = asyncio.Event(), asyncio.Event()
+        received = []
+        peer = Mock(offer=OFFER, closed=False)
+
+        async def accept_signal(signal):
+            received.append(signal["seq"])
+            if len(received) == 1:
+                started.set()
+                await resume.wait()
+            else:
+                peer.closed = True
+
+        peer.accept_receiver_signal = accept_signal
+
+        @asynccontextmanager
+        async def open_peer():
+            yield peer
+
+        running = asyncio.create_task(run_headless_view(
+            "owner", "viewer", open_peer, created.put_nowait, lifetime_seconds=3))
+        try:
+            view = await asyncio.wait_for(created.get(), 1)
+            session_id = view["session_id"]
+            with screen_share._sessions_lock:
+                screen_share._sessions[session_id]["messages"].extend([
+                    {"seq": 2, "from": "receiver", "type": "answer", "payload": {"type": "answer", "sdp": "v=0\r\n"}},
+                    {"seq": 3, "from": "receiver", "type": "ice", "payload": {"candidate": "synthetic"}},
+                ])
+            await asyncio.wait_for(started.wait(), 1)
+            if ending == "closed":
+                with screen_share._sessions_lock:
+                    screen_share._sessions[session_id]["closed"] = True
+            elif ending == "removed":
+                screen_share.unregister_headless_view(session_id)
+            elif ending == "peer":
+                peer.closed = True
+            resume.set()
+            result = await asyncio.wait_for(running, 1)
+            self.assertEqual([2, 3] if ending == "open" else [2], received)
+            self.assertEqual("closed" if ending in {"closed", "removed"} else "worker-closed", result)
+            self.assertNotIn(session_id, screen_share._sessions)
+            self.assertEqual({}, screen_share._headless_reservations)
+        finally:
+            resume.set()
+            if not running.done():
+                running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+    async def test_close_discards_queued_receiver_signal(self):
+        await self._run_queued_signals("closed")
+
+    async def test_removed_session_discards_queued_receiver_signal(self):
+        await self._run_queued_signals("removed")
+
+    async def test_closed_media_peer_discards_queued_receiver_signal(self):
+        await self._run_queued_signals("peer")
+
+    async def test_open_session_processes_queued_receiver_signals_in_order(self):
+        await self._run_queued_signals("open")

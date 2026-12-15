@@ -313,6 +313,13 @@ def register_headless_view(owner: str, viewer: str, offer: str, *, reservation: 
     return _new_session(owner, headless_viewer=viewer, offer=offer, reservation=reservation)
 
 
+def headless_view_is_open(session_id: str) -> bool:
+    """Check the managed session again between awaited media operations."""
+    with _sessions_lock:
+        value = _sessions.get(session_id)
+        return value is not None and not value.get("closed") and "headless_viewer" in value
+
+
 def headless_receiver_signals(session_id: str, after: int):
     """The trusted internal worker may only drain its managed session's inbox."""
     with _sessions_lock:
