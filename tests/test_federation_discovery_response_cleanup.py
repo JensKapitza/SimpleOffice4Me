@@ -199,3 +199,21 @@ class FederationDiscoveryResponseCleanupTests(unittest.TestCase):
                     b"HTTP/1.1 200 OK\r\nConnection: close\r\n" + headers + b"\r\n" + payload,
                     "invalid HTTP framing",
                 )
+
+    def test_malformed_header_block_cannot_hide_response_length(self):
+        for headers in (
+            b"Broken header\r\nContent-Length: 24\r\n",
+            b"Content-Length : 24\r\n",
+        ):
+            with self.subTest(headers=headers):
+                self._fetch(
+                    b"HTTP/1.1 200 OK\r\nConnection: close\r\n" + headers + b"\r\n"
+                    b'{"peer_id":"synthetic"}',
+                    "invalid HTTP framing",
+                )
+
+    def test_well_formed_extension_headers_remain_supported(self):
+        self._fetch(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nX-Example: valid\r\nContent-Length: 23\r\n\r\n"
+            b'{"peer_id":"synthetic"}',
+        )

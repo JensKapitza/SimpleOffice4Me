@@ -292,6 +292,10 @@ def _validate_profile(profile):
 
 def _validate_response_framing(response):
     """Reject ambiguous or unsupported HTTP message framing before reading."""
+    # The standard header parser may stop at a malformed field and silently
+    # ignore a subsequent framing header. Do not treat that as EOF framing.
+    if response.headers.defects:
+        raise ValueError("peer discovery response has invalid HTTP framing")
     length = response.getheader("Content-Length")
     transfer = response.getheader("Transfer-Encoding")
     if transfer is not None:

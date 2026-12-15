@@ -1,4 +1,5 @@
 """Direct discovery uses bounded DNS without weakening target validation."""
+import http.client
 import socket
 import threading
 import unittest
@@ -44,6 +45,7 @@ class FederationDiscoveryDNSDeadlineTests(unittest.TestCase):
         ) as connect:
             response = connect.return_value.getresponse.return_value
             response.status = 200
+            response.headers = http.client.HTTPMessage()
             response.getheader.return_value = None
             response.length = None
             response.read.return_value = b'{"peer_id":"synthetic"}'
