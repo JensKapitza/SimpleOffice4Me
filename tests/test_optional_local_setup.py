@@ -749,6 +749,22 @@ class OptionalLocalSetupTests(PublicHttpTestCase):
                 patch.object(ocr_runtime, "install_supported", return_value=False):
             self.assertEqual("ready", optional.queue(self.root, "ocr-runtime"))
 
+    def test_android_inventory_shows_native_ocr_without_offering_linux_installer(self):
+        for photo, pdf, expected in ((True, True, "configured"), (False, True, "partial"), (False, False, "missing")):
+            with self.subTest(photo=photo, pdf=pdf), patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}), \
+                    patch.object(optional.android_image_ocr, "configured", return_value=photo), \
+                    patch.object(optional.android_pdf_ocr, "configured", return_value=pdf), \
+                    patch.object(ocr_runtime, "install_supported", return_value=True):
+                inventory = optional.component_inventory(self.root)
+                items = {row["id"]: row for row in inventory["components"]}
+                self.assertEqual(expected, items["android-ocr"]["status"])
+                self.assertNotIn("rapidocr-onnx", items)
+                self.assertNotIn(optional.OCR_RUNTIME, inventory["supported_install_features"])
+                self.assertEqual("unsupported", optional.queue(self.root, optional.OCR_RUNTIME))
+                card = document(self.client.get(SETUP)).select_one("#ocr-runtime")
+                self.assertIn("Tesseract", card.get_text(" ", strip=True))
+                self.assertIsNone(card.select_one("form"))
+
     def test_ocr_inventory_offers_managed_runtime_when_host_models_are_missing(self):
         with patch.object(optional, "resolve_command", return_value=None), \
                 patch.object(optional.importlib.util, "find_spec", return_value=object()), \

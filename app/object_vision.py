@@ -13,6 +13,7 @@ import json
 import os
 import selectors
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -47,6 +48,9 @@ TESSERACT_INSTALL_HINT = (
 
 def ocr_availability() -> dict[str, bool]:
     """Report local OCR backend availability without running inference."""
+    from . import android_image_ocr
+    if android_image_ocr.configured():
+        return {"rapidocr": False, "tesseract": True}
     from .optional_ocr_runtime import host_available
 
     available = host_available()
@@ -407,9 +411,34 @@ def _combined_photo_ocr(*results: dict[str, Any]) -> dict[str, Any]:
     return combined
 
 
+def _run_android_ocr(path: Path) -> dict[str, Any]:
+    """Run the APK's bounded raster bridge without invoking desktop packages."""
+    from . import android_image_ocr
+
+    result: dict[str, Any] = {"engine": "android-tesseract", "text": "", "characters": 0,
+                              "confidence": None, "blocks": []}
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("APK OCR expects a regular image file")
+            with os.fdopen(fd, "rb", closefd=False) as source:
+                recognized = android_image_ocr.recognize(source)
+        finally:
+            os.close(fd)
+    except (OSError, RuntimeError, ValueError):
+        return {**result, "status": "failed", "error": "Lokale Android-OCR konnte das Bild nicht lesen."}
+    text = recognized[:MAX_OCR_TEXT]
+    return {**result, "status": "completed", "text": text, "characters": len(text)}
+
+
 def analyze_ocr(path: Path, *, fallback_tesseract: bool = True, tesseract_timeout: int = 90,
                 collect_all: bool = False) -> dict[str, Any]:
-    """Run local ML OCR, optionally falling back to Tesseract."""
+    """Use the APK bridge when registered, otherwise keep desktop OCR selection."""
+    from . import android_image_ocr
+
+    if android_image_ocr.configured():
+        return _run_android_ocr(path)
     ml_result = _run_rapidocr(path)
     if collect_all and fallback_tesseract:
         classic = _run_tesseract(path) if tesseract_timeout == 90 else _run_tesseract(path, timeout=tesseract_timeout)

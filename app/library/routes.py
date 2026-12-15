@@ -36,6 +36,7 @@ from .label_pdf import book_labels_pdf
 from .location_codes import LocationLabelReason, LocationLabelUnavailable, location_label_conflict_message
 from .location_templates import template_catalog
 from .ocr_input import original_photo_ocr_available
+from .. import android_image_ocr
 from .store import LibraryStore
 
 bp = Blueprint("library", __name__, url_prefix="/library")
@@ -297,7 +298,7 @@ def index():
         duplicate_suggestions=suggest_library_duplicates(books),
         events=_store().recent_events(25),
         ocr_available=bool(shutil.which("tesseract")) or original_photo_ocr_available(),
-        prepared_ocr_available=bool(shutil.which("tesseract")),
+        prepared_ocr_available=android_image_ocr.configured() or bool(shutil.which("tesseract")),
         pdf_available=bool(shutil.which("pdftoppm")),
         location_templates=template_catalog(),
         holds=_store().temporary_holds(),

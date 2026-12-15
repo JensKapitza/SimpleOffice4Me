@@ -59,6 +59,44 @@ class RasterTests(unittest.TestCase):
                 renderer.assert_not_called()
 
 
+    def test_shared_photo_ocr_and_prepared_book_use_native_bridge_only(self):
+        from app import object_vision
+        from app.library.ocr_input import original_photo_ocr_available, recognize_library_page
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "cover.png")
+            with Image.new("RGB", (20, 15), "white") as image:
+                image.save(path)
+            raw = path.read_bytes()
+            with patch.object(android_image_ocr, "_renderer", return_value="ISBN 9780306406157") as renderer, \
+                    patch.object(object_vision, "_run_rapidocr") as rapid, \
+                    patch.object(object_vision, "_run_tesseract") as external:
+                self.assertTrue(original_photo_ocr_available())
+                result = object_vision.analyze_ocr(path, collect_all=True)
+                self.assertEqual(("android-tesseract", "completed", "ISBN 9780306406157"),
+                                 (result["engine"], result["status"], result["text"]))
+                self.assertEqual(result, recognize_library_page(raw, raw, source_format="image", mode="prepared"))
+                self.assertEqual(2, renderer.call_count)
+                rapid.assert_not_called()
+                external.assert_not_called()
+
+    def test_android_bridge_error_does_not_fall_back_to_desktop_cli(self):
+        from app import object_vision
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "broken.png")
+            path.write_bytes(b"not an image")
+            with patch.object(android_image_ocr, "_renderer") as renderer, \
+                    patch.object(object_vision, "_run_rapidocr") as rapid, \
+                    patch.object(object_vision, "_run_tesseract") as external:
+                result = object_vision.analyze_ocr(path)
+                self.assertEqual(("android-tesseract", "failed", ""),
+                                 (result["engine"], result["status"], result["text"]))
+                renderer.assert_not_called()
+                rapid.assert_not_called()
+                external.assert_not_called()
+
+
 class AndroidImageOcrHttpTests(PublicHttpTestCase):
     def test_android_renderer_does_not_open_external_symlink_targets(self):
         with tempfile.TemporaryDirectory() as directory:

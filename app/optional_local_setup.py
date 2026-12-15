@@ -15,7 +15,7 @@ import time
 from uuid import uuid4
 
 from . import (
-    english_voice_assets, kids_hand_assets, kids_piper_assets, optional_hand_game_install, optional_piper_runtime,
+    android_image_ocr, android_pdf_ocr, english_voice_assets, kids_hand_assets, kids_piper_assets, optional_hand_game_install, optional_piper_runtime,
     optional_ffmpeg_runtime, optional_ocr_runtime,
 )
 from .document_store_core import CONTROL_DIR, atomic_json_write
@@ -276,6 +276,8 @@ def queue(root: str | Path, feature: str, *, manual_hand_directory: str = "") ->
         return "unsupported"
     if feature == FFMPEG_RUNTIME and not optional_ffmpeg_runtime.install_supported():
         return "unsupported"
+    if feature == OCR_RUNTIME and bundled_android_runtime():
+        return "unsupported"
     if feature == OCR_RUNTIME and optional_ocr_runtime.host_available():
         return "ready"
     if feature == OCR_RUNTIME and not optional_ocr_runtime.install_supported():
@@ -528,7 +530,12 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
          "download_bytes": optional_hand_game_install.RUNTIME_MAX_BYTES + kids_hand_assets.ASSETS[
              optional_hand_game_install.MODEL_NAME
          ][1], "required_bytes": _HAND_INSTALL_SPACE},
-        {"id": "rapidocr-onnx", "status": "installed" if system_ocr or managed_ocr else
+        ({"id": "android-ocr", "status": "configured" if android_image_ocr.configured()
+          and android_pdf_ocr.configured() else
+          "partial" if android_image_ocr.configured() or android_pdf_ocr.configured() else "missing",
+          "managed": False, "photo": android_image_ocr.configured(), "pdf": android_pdf_ocr.configured()}
+         if runtime == "android-apk" else
+         {"id": "rapidocr-onnx", "status": "installed" if system_ocr or managed_ocr else
          "failed" if ocr_job == "failed" else
          ocr_job if ocr_job in _ACTIVE or ocr_job == "cancelled" else
          "partial" if rapidocr_present or onnx_present else
@@ -546,7 +553,7 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
          "artifact": optional_ocr_runtime.artifact(),
          "detail": "app-managed" if managed_ocr else "server-python" if system_ocr else
          "rapidocr-present" if rapidocr_present else "rapidocr-missing",
-         "onnx": "installed" if onnx_present else "missing"},
+         "onnx": "installed" if onnx_present else "missing"}),
         {"id": "osm-data", "status": "separate-workflow", "managed": False},
     ]
     python_runtime = f"{platform.python_implementation()} {platform.python_version()}"
@@ -557,4 +564,4 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
                                            if voice_download_supported else ["kids-hand"])
             + ([PIPER_ENGINE] if optional_piper_runtime.install_supported() else [])
             + ([FFMPEG_RUNTIME] if optional_ffmpeg_runtime.install_supported() else [])
-            + ([OCR_RUNTIME] if optional_ocr_runtime.install_supported() else [])}
+            + ([OCR_RUNTIME] if runtime != "android-apk" and optional_ocr_runtime.install_supported() else [])}
