@@ -112,7 +112,11 @@ if (daysSinceEpoch < 0 || daysSinceEpoch > 200000) {
 // Android versionCode must increase for upgrades and fit into a signed int.
 // Sequence is the GitHub workflow run number (or a local UTC time slot
 // when unset), not an issue number or commit hash.
-def calculatedVersionCode = daysSinceEpoch * 10000L + buildSequence
+def signedVersionCode = (System.getenv('SIMPLEOFFICE_ANDROID_SIGNED_VERSION_CODE') ?: '').trim()
+if (signedVersionCode && !(signedVersionCode ==~ /[1-9]\d{8,9}/)) {
+    throw new GradleException('SIMPLEOFFICE_ANDROID_SIGNED_VERSION_CODE must be a public Android versionCode')
+}
+def calculatedVersionCode = signedVersionCode ? signedVersionCode.toLong() : daysSinceEpoch * 10000L + buildSequence
 if (calculatedVersionCode <= 0 || calculatedVersionCode > 2_100_000_000L) {
     throw new GradleException("Android versionCode is outside the supported range: ${calculatedVersionCode}")
 }
