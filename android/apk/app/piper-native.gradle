@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Explicit development bundle; never infer that a release contains Piper.
+def piperStageDirectory = (System.getenv('SIMPLEOFFICE_ANDROID_PIPER_STAGE') ?: '').trim()
+if (piperStageDirectory) {
+    def stage = file(piperStageDirectory)
+    def libraries = fileTree(new File(stage, 'jni'))
+    ['libsimpleoffice_piper.so', 'libonnxruntime.so'].each { name ->
+        if (!new File(stage, "jni/arm64-v8a/${name}").isFile()) {
+            throw new GradleException("Incomplete native Piper stage: ${name}")
+        }
+    }
+    if (libraries.files.size() != 2 || !new File(stage, 'assets/android-piper/espeak-data-v1.tar.gz').isFile()) {
+        throw new GradleException('Unexpected native Piper staging tree')
+    }
+    android.sourceSets.main.jniLibs.srcDir(new File(stage, 'jni'))
+    android.sourceSets.main.assets.srcDir(new File(stage, 'assets'))
+    // ctypes receives an Android package-owned filesystem path, never a
+    // writable application-data copy or an executable fetched at runtime.
+    android.packaging.jniLibs.useLegacyPackaging = true
+}

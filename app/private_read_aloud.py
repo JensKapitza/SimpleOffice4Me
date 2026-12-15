@@ -1,6 +1,7 @@
 """Short, private audio responses using a configured local speech engine."""
 from __future__ import annotations
 
+import sys
 import json
 import tempfile
 import threading
@@ -11,6 +12,7 @@ from typing import Callable
 from flask import Response, current_app, jsonify, request
 
 from . import android_speech_settings
+from . import android_piper_backend
 from .audio_output_engine import render_tts
 from .component_runtime import resolve_command
 from .kids_piper_assets import installed_model
@@ -191,7 +193,9 @@ def _speech_choice(scope, language, piper_model):
     if engine == "android":
         return None, settings
     if engine == "automatic" and settings[scope + "_fallback"]:
-        if not resolve_command("piper"):
+        piper_available = (android_piper_backend.available() if hasattr(sys, "getandroidapilevel")
+                           else bool(resolve_command("piper")))
+        if not piper_available:
             return None, settings
         try:
             model = piper_model(language)

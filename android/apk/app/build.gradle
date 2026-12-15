@@ -438,3 +438,5 @@ tasks.register('generateSimpleOfficeLauncherIcons') {
     }
 }
 preBuild.dependsOn generateSimpleOfficeLauncherIcons
+
+apply from: "piper-native.gradle"

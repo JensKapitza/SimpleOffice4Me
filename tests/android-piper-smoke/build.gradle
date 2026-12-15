@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+plugins {
+    id 'com.android.application' version '8.13.2'
+    id 'com.chaquo.python' version '17.1.0'
+}
+
+def stage = file(System.getenv('SIMPLEOFFICE_ANDROID_PIPER_STAGE') ?: 'missing-piper-stage')
+def pythonSources = layout.buildDirectory.dir('generated/piperAcceptancePython')
+def copyProvider = tasks.register('copyPiperAcceptanceProvider', Sync) {
+    into pythonSources.map { it.dir('app') }
+    from('../../app') {
+        include 'android_piper_backend.py', 'android_piper_loader.py'
+    }
+}
+android {
+    namespace 'de.simpleoffice4me.pipersmoke'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'de.simpleoffice4me.pipersmoke'
+        minSdk 26
+        targetSdk 35
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets {
+        main {
+            jniLibs.srcDir new File(stage, 'jni')
+            assets.srcDir new File(stage, 'assets')
+            assets.srcDir new File(stage, 'fixture')
+        }
+    }
+    packaging.jniLibs.useLegacyPackaging = true
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.14'
+        buildPython(System.getenv('CHAQUOPY_BUILD_PYTHON'))
+    }
+    sourceSets { main { srcDir pythonSources.get().asFile } }
+}
+preBuild.dependsOn copyProvider
+tasks.matching { it.name.contains('Python') && it.name != 'copyPiperAcceptanceProvider' }.configureEach {
+    if (it.name.startsWith('merge')) dependsOn copyProvider
+}
