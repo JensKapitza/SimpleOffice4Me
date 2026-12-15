@@ -272,14 +272,31 @@ async def smoke_isolated_views(executable):
                     ))
                     assert not await page_a.evaluate(_HAS_BLUE)
                     assert not await page_b.evaluate(_HAS_RED)
-                    assert close(first).status_code == 200
-                    assert await asyncio.wait_for(workers[0], 5) == "closed"
-                    await page_a.wait_for_function("document.querySelector('#screen-remote-video').srcObject === null")
+                    async def stop_view(view, viewer, page, worker):
+                        # DELETE is idempotent even for a missing session. Confirm
+                        # the owner is closing a still-live viewer before calling it.
+                        assert not worker.done()
+                        assert route(view, viewer).status_code == 200
+                        assert close(view).status_code == 200
+                        # Chromium reacts to revoked signaling by closing its peer.
+                        # Either side may observe that shutdown first.
+                        reason = await asyncio.wait_for(worker, 5)
+                        assert reason in {"closed", "worker-closed"}, reason
+                        await page.wait_for_function(
+                            "document.querySelector('#screen-remote-video').srcObject === null"
+                        )
+                        assert route(view, viewer).status_code == 404
+
+                    await stop_view(first, viewers[0], page_a, workers[0])
+                    assert closed == [["closed"], []]
                     assert not workers[1].done()
                     assert route(second, viewers[1]).status_code == 200
+                    playback = "document.querySelector('#screen-remote-video').getVideoPlaybackQuality().totalVideoFrames"
+                    previous_frame = await page_b.evaluate(playback)
+                    await page_b.wait_for_function(f"() => ({playback}) > {previous_frame}", timeout=5_000)
                     assert await page_b.evaluate(_HAS_BLUE)
-                    assert close(second).status_code == 200
-                    assert await asyncio.wait_for(workers[1], 5) == "closed"
+                    assert not await page_b.evaluate(_HAS_RED)
+                    await stop_view(second, viewers[1], page_b, workers[1])
                     assert closed == [["closed"], ["closed"]]
             finally:
                 for task in workers:
