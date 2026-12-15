@@ -90,3 +90,35 @@ class LinuxWorkerReadinessTest(unittest.TestCase):
                             except OSError as exc:
                                 if exc.errno != errno.EBADF:
                                     raise
+
+    def test_metadata_failure_closes_descriptor_without_opening_stream(self):
+        real_open = os.open
+        descriptors = []
+
+        def record_open(*args, **kwargs):
+            descriptor = real_open(*args, **kwargs)
+            descriptors.append(descriptor)
+            return descriptor
+
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work) / "worker.json"
+            target.write_text("{}")
+            try:
+                with patch.dict(os.environ, {"SIMPLEOFFICE_LINUX_WORKER_STATUS_FILE": str(target)}), patch(
+                    "simpleoffice_linux_worker_readiness.os.open", side_effect=record_open,
+                ), patch("simpleoffice_linux_worker_readiness.os.fstat", side_effect=OSError(errno.EIO, "metadata")), patch(
+                    "simpleoffice_linux_worker_readiness.os.fdopen", wraps=os.fdopen,
+                ) as fdopen:
+                    self.assertEqual({"gedit": "unavailable"}, configured_worker_readiness({"gedit"}, now=100))
+                    fdopen.assert_not_called()
+                self.assertEqual(1, len(descriptors))
+                with self.assertRaises(OSError) as closed:
+                    os.fstat(descriptors[0])
+                self.assertEqual(errno.EBADF, closed.exception.errno)
+            finally:
+                for descriptor in descriptors:
+                    try:
+                        os.close(descriptor)
+                    except OSError as exc:
+                        if exc.errno != errno.EBADF:
+                            raise
