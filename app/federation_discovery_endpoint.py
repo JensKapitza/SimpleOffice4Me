@@ -113,12 +113,13 @@ def _getaddrinfo_bounded(host, port, timeout):
             _DNS_LOOKUP_SLOTS.release()
             completed.set()
 
-    worker = threading.Thread(target=resolve, name="federation-diagnostic-dns", daemon=True)
     try:
+        worker = threading.Thread(target=resolve, name="federation-diagnostic-dns", daemon=True)
         worker.start()
-    except RuntimeError:
+    except (RuntimeError, OSError) as exc:
         _DNS_LOOKUP_SLOTS.release()
-        raise
+        # A local worker failure is not a reason to retry over HTTP.
+        raise ValueError("DNS resolver worker unavailable") from exc
     if not completed.wait(max(0.1, min(float(timeout), 30.0))):
         raise TimeoutError("DNS resolution timed out")
     if "error" in result:

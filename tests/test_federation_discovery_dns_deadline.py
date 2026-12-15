@@ -67,3 +67,16 @@ class FederationDiscoveryDNSDeadlineTests(unittest.TestCase):
                     "https://peer.example.test", timeout=2, allow_private=True, allow_loopback=False,
                 )
         connect.assert_not_called()
+
+    def test_worker_creation_failure_releases_slot_and_reports_local_error(self):
+        answers = [dns_row("8.8.8.8")]
+        for owner, attribute in ((threading, "Thread"), (threading.Thread, "start")):
+            with self.subTest(stage=attribute), patch.object(
+                endpoint, "_DNS_LOOKUP_SLOTS", threading.BoundedSemaphore(1),
+            ), patch.object(endpoint.socket, "getaddrinfo", return_value=answers) as dns:
+                with patch.object(owner, attribute, side_effect=RuntimeError("cannot start worker")):
+                    with self.assertRaisesRegex(ValueError, "DNS resolver worker unavailable"):
+                        endpoint._getaddrinfo_bounded("peer.example.test", 443, 1)
+                dns.assert_not_called()
+                self.assertEqual(answers, endpoint._getaddrinfo_bounded("peer.example.test", 443, 1))
+                dns.assert_called_once_with("peer.example.test", 443, type=socket.SOCK_STREAM)
