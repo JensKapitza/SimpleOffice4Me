@@ -13,6 +13,13 @@ if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true || "${SIMPLEOFFIC
     echo "Native Files fixtures require a newly provisioned disposable CI emulator." >&2; exit 2;
   }
 fi
+ffmpeg_apk=${SIMPLEOFFICE_ANDROID_FFMPEG_TEST_APK:-}
+if [[ -n "$ffmpeg_apk" ]]; then
+  test -f "$ffmpeg_apk"
+  [[ -z "$serial" && "${GITHUB_ACTIONS:-}" == true ]] || {
+    echo 'FFmpeg needs a newly provisioned disposable CI emulator.' >&2; exit 2;
+  }
+fi
 pdf_ocr_apk=${SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK:-}
 if [[ -n "$pdf_ocr_apk" ]]; then test -f "$pdf_ocr_apk"; fi
 contact_preview_apk=${SIMPLEOFFICE_ANDROID_CONTACT_PREVIEW_TEST_APK:-}
@@ -165,5 +172,18 @@ if [[ -n "$pdf_ocr_apk" ]]; then
     "$pdf_runner" | tr -d '\r')"
   printf '%s\n' "$result"
   grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_pdf_ocr_android=pass' <<<"$result"
+  grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"
+fi
+
+if [[ -n "$ffmpeg_apk" ]]; then
+  runner=de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance
+  tadb install -t "$ffmpeg_apk"
+  tadb shell cmd connectivity airplane-mode enable
+  tadb shell svc wifi disable
+  tadb shell svc data disable
+  result="$(timeout 110 adb -s "$serial" shell am instrument -w -r -e disposable yes -e ffmpeg yes \
+    "$runner" | tr -d '\r')"
+  printf '%s\n' "$result"
+  grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_ffmpeg_apk=pass' <<<"$result"
   grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"
 fi
