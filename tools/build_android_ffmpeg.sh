@@ -45,8 +45,16 @@ cd "ffmpeg-$version"
   --enable-cross-compile --cc="$cc" --ld="$cc" \
   --ar="$bin/llvm-ar" --nm="$bin/llvm-nm" --ranlib="$bin/llvm-ranlib" --strip="$bin/llvm-strip" \
   --disable-autodetect --disable-gpl --disable-nonfree --disable-version3 --disable-network --disable-protocols --enable-protocol=file,pipe \
+  --enable-zlib --enable-encoder=png \
   --disable-doc --disable-debug --disable-asm --disable-ffplay --disable-avdevice \
   --enable-shared --disable-static --enable-pic --extra-ldflags='-Wl,-z,max-page-size=16384'
+# The video preview extracts PNG frames. With autodetection disabled, a build
+# without the NDK's libz can otherwise compile and only fail after installation.
+if ! grep -Fxq '#define CONFIG_ZLIB 1' config.h ||
+   ! grep -Fxq '#define CONFIG_PNG_ENCODER 1' config_components.h; then
+  echo 'Android FFmpeg requires NDK zlib and the PNG encoder for video previews.' >&2
+  exit 1
+fi
 make -j "$(nproc)"
 make install
 for executable in ffmpeg ffprobe; do

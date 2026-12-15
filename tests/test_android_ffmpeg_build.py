@@ -13,6 +13,41 @@ _BUILD = Path(__file__).resolve().parents[1] / "tools" / "build_android_ffmpeg.s
 @unittest.skipUnless(os.name == "posix" and all(shutil.which(x) for x in ("bash", "yes", "head")),
                      "POSIX build-tool fixture required")
 class AndroidFfmpegBuildTests(unittest.TestCase):
+    def _configure_preview(self, has_zlib=True, has_png=True):
+        source = _BUILD.read_text(encoding="utf-8")
+        configure = source[source.index("./configure --prefix="):source.index('make -j "$(nproc)"')]
+        with tempfile.TemporaryDirectory() as name:
+            configure_stub = Path(name) / "configure"
+            configure_stub.write_text(
+                "#!/usr/bin/env bash\nset -eu\n"
+                "flags=\" $* \"\n"
+                "[[ $flags == *' --disable-autodetect '* ]]\n"
+                "[[ $flags == *' --enable-zlib '* ]] || exit 71\n"
+                "[[ $flags == *' --enable-encoder=png '* ]] || exit 72\n"
+                "printf '#define CONFIG_ZLIB %s\\n' \"$FIXTURE_ZLIB\" > config.h\n"
+                "printf '#define CONFIG_PNG_ENCODER %s\\n' \"$FIXTURE_PNG\" > config_components.h\n",
+                encoding="utf-8",
+            )
+            configure_stub.chmod(0o700)
+            return subprocess.run(
+                ["bash", "-c", 'set -euo pipefail\nwork="$PWD"\narch=aarch64\ncc=fake-clang\n'
+                 'bin="$PWD"\n' + configure],
+                cwd=name,
+                env={**os.environ, "FIXTURE_ZLIB": str(int(has_zlib)), "FIXTURE_PNG": str(int(has_png))},
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+
+    def test_requires_zlib_and_png_even_with_host_autodetect_disabled(self):
+        result = self._configure_preview()
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_abort_if_configuration_did_not_enable_either_preview_dependency(self):
+        for has_zlib, has_png in ((False, True), (True, False)):
+            with self.subTest(has_zlib=has_zlib, has_png=has_png):
+                result = self._configure_preview(has_zlib, has_png)
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn("requires NDK zlib and the PNG encoder", result.stderr)
+
     def _verify(self, machine="X86-64", linker="/system/bin/linker64"):
         source = _BUILD.read_text(encoding="utf-8")
         loop = source[source.index("for executable in ffmpeg ffprobe; do"):
