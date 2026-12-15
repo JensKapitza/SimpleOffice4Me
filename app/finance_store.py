@@ -261,16 +261,20 @@ class FinanceStore:
                 if existing: return dict(existing), "existing"
             likely = None
             sender = incoming_duplicate_sender(row)
-            # Field names are fixed here, never supplied by a statement.
-            for field in ("end_to_end_id", "mandate_id"):
+            reference_queries = (
+                ("end_to_end_id", "SELECT transaction_id FROM finance_bank_transaction "
+                 "WHERE account_id=? AND end_to_end_id=? AND amount_cents=? AND booking_date=? "
+                 "AND (?='' OR counterparty_iban IN ('', ?)) LIMIT 1"),
+                ("mandate_id", "SELECT transaction_id FROM finance_bank_transaction "
+                 "WHERE account_id=? AND mandate_id=? AND amount_cents=? AND booking_date=? "
+                 "AND (?='' OR counterparty_iban IN ('', ?)) LIMIT 1"),
+            )
+            for field, query in reference_queries:
                 if not row[field]:
                     continue
-                likely = db.execute(
-                    "SELECT transaction_id FROM finance_bank_transaction "
-                    f"WHERE account_id=? AND {field}=? AND amount_cents=? AND booking_date=? "
-                    "AND (?='' OR counterparty_iban IN ('', ?)) LIMIT 1",
-                    (account_id, row[field], row["amount_cents"], row["booking_date"], sender, sender),
-                ).fetchone()
+                likely = db.execute(query, (
+                    account_id, row[field], row["amount_cents"], row["booking_date"], sender, sender,
+                )).fetchone()
                 if likely:
                     break
             possible = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND fingerprint=? LIMIT 1", (account_id, row["fingerprint"])).fetchone()
