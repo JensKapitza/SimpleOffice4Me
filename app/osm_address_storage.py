@@ -7,7 +7,6 @@ using the local ``osmium`` command line utility.
 
 from __future__ import annotations
 
-import errno
 import json
 import hashlib
 import os
@@ -27,7 +26,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .document_store import CONTROL_DIR, utc_now
 from .file_lock import exclusive_file_lock
-from .osm_download_space import check_download_space
+from .osm_download_space import check_download_space, disk_exhausted, write_download_failure_status
 from .osm_download_snapshot import load_snapshot_identity, save_snapshot_identity
 from .settings_store import SettingsStore
 
@@ -600,12 +599,12 @@ class LocalAddressIndex:
                     )
                     return target
                 except (TimeoutError, OSError) as exc:
-                    disk_full = isinstance(exc, OSError) and exc.errno == errno.ENOSPC
+                    disk_full = disk_exhausted(exc)
                     last_error = ValueError("Not enough disk space to continue the OSM download") if disk_full else exc
                     retry = not disk_full and attempt < max_attempts
                     total = partial.stat().st_size if partial.is_file() else 0
-                    self._write_status(
-                        state="retrying" if retry else "error",
+                    write_download_failure_status(
+                        self._write_status, state="retrying" if retry else "error",
                         downloaded_bytes=total,
                         expected_bytes=expected,
                         progress_percent=min(100, round(total * 100 / expected, 1)) if expected else None,
@@ -618,8 +617,8 @@ class LocalAddressIndex:
                     time.sleep(min(2 ** (attempt - 1), 10))
                 except Exception as exc:
                     total = partial.stat().st_size if partial.is_file() else 0
-                    self._write_status(
-                        state="error",
+                    write_download_failure_status(
+                        self._write_status, state="error",
                         downloaded_bytes=total,
                         expected_bytes=expected,
                         progress_percent=min(100, round(total * 100 / expected, 1)) if expected else None,

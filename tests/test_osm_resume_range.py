@@ -154,6 +154,30 @@ class OsmResumeRangeTests(unittest.TestCase):
             self.assertEqual(b"published", target.read_bytes())
             self.assertEqual("error", index._stored_status()["state"])
 
+    def test_full_destination_does_not_mask_download_error_when_progress_cannot_be_written(self):
+        for error_number in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+            with self.subTest(errno=error_number), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(root)
+                index.data_dir.mkdir(parents=True)
+                target = index.data_dir / "germany-latest.osm.pbf"
+                target.write_bytes(b"published")
+                response = self._response(200, {}, b"b" * 2048)
+                response.read.side_effect = OSError(error_number, "download destination exhausted")
+                actual_status = index._write_status
+
+                def fail_error_status(**kwargs):
+                    if kwargs["state"] in {"error", "retrying"}:
+                        raise OSError(error_number, "status path exhausted")
+                    return actual_status(**kwargs)
+
+                with patch.object(index, "region_info", return_value={"bytes": 0}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ) as open_source, patch.object(index, "_write_status", side_effect=fail_error_status):
+                    with self.assertRaisesRegex(ValueError, "Not enough disk space"):
+                        index.download_region("germany")
+                open_source.assert_called_once()
+                self.assertEqual(b"published", target.read_bytes())
+
     def test_oversized_range_body_is_not_published_or_appended(self):
         with tempfile.TemporaryDirectory() as root:
             index = LocalAddressIndex(root)

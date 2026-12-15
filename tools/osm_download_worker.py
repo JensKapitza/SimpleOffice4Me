@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from app.osm_address import GEOFABRIK_REGIONS, LocalAddressIndex
+from app.osm_download_space import write_download_failure_status
 from tools.index_worker import lower_process_priority
 from tools.osm_index_worker import run_osm_index
 
@@ -22,13 +23,13 @@ def run_osm_download(root: str | Path, region: str) -> int:
     try:
         source = index.download_region(region)
     except Exception as exc:
-        index._write_status(
-            state="error",
+        print(f"OSM-Download fehlgeschlagen: {exc}", file=sys.stderr, flush=True)
+        write_download_failure_status(
+            index._write_status, state="error",
             ready=index.status().get("ready", False),
             resumable=True,
             error=str(exc)[:500],
         )
-        print(f"OSM-Download fehlgeschlagen: {exc}", file=sys.stderr, flush=True)
         return 1
     print(f"OSM-Download abgeschlossen: {source}", flush=True)
     return run_osm_index(root, force=True)
