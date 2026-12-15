@@ -123,6 +123,31 @@ class SmsArchiveRoutesTests(PublicHttpTestCase):
                 self.assertIn("Nur hier:", response.get_data(as_text=True))
                 self.assertNotIn("Private counterpart", response.get_data(as_text=True))
 
+    def test_search_dates_can_open_all_message_backup_preview_without_forwarding_filters(self):
+        from bs4 import BeautifulSoup
+        days = {"date_from": "2025-06-15", "date_to": "2025-06-15"}
+        data = {"query": "Privat", "direction": "inbox", **days}
+        result = self.client.post(self.base, data=data, headers=self.csrf)
+        self.assertEqual(200, result.status_code)
+        page = BeautifulSoup(result.data, "html.parser")
+        self.assertEqual(1, len(page.select('input[name="selected"]')))
+        button_form = page.select_one("form[data-sms-search-range-preview]")
+        self.assertIsNotNone(button_form)
+        self.assertEqual(self.base + "/backup-range", button_form["action"])
+        values = {field["name"]: field["value"] for field in button_form.select("[name]")}
+        self.assertEqual({**days, "stage": "preview"}, {k: v for k, v in values.items() if k != "_csrf_token"})
+        result = self.client.post(button_form["action"], data=values)
+        self.assertEqual(200, result.status_code)
+        preview = BeautifulSoup(result.data, "html.parser")
+        self.assertEqual("2", preview.select_one("[data-sms-range-count]").get_text(strip=True))
+        self.assertNotIn("Content-Disposition", result.headers)
+        self.assertNotIn("Text</b>", result.get_data(as_text=True))
+        self.assertNotIn("Other synthetic message", result.get_data(as_text=True))
+        self.assertIn("no-store", result.headers["Cache-Control"])
+        for data in ({"date_from": days["date_from"]}, {**days, "date_from": "2025-02-29"}):
+            result = self.client.post(self.base, data=data, headers=self.csrf)
+            self.assertNotIn(b"data-sms-search-range-preview", result.data)
+
     def test_direction_date_and_text_filters_stay_private_and_keep_pagination(self):
         from bs4 import BeautifulSoup
         base = int(datetime(2025, 6, 15, tzinfo=timezone.utc).timestamp()) * 1000
