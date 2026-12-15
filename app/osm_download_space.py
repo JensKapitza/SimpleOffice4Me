@@ -1,5 +1,6 @@
 """Advisory space check for a Geofabrik download with known size."""
 import errno
+import logging
 from pathlib import Path
 import shutil
 
@@ -27,3 +28,15 @@ def write_download_failure_status(write_status, **values) -> None:
     except OSError as exc:
         if not disk_exhausted(exc):
             raise
+
+
+def write_download_completion_status(write_status, **values) -> None:
+    """The published PBF is valid even if the status volume is exhausted."""
+    try:
+        write_status(**values)
+    except OSError as exc:
+        if not disk_exhausted(exc):
+            raise
+        logging.getLogger(__name__).warning(
+            "OSM-Download abgeschlossen; Status konnte nicht gespeichert werden. Kein neuer Download nötig."
+        )

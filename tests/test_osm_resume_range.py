@@ -178,6 +178,35 @@ class OsmResumeRangeTests(unittest.TestCase):
                 open_source.assert_called_once()
                 self.assertEqual(b"published", target.read_bytes())
 
+    def test_published_download_survives_full_completion_status_volume(self):
+        for number in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+            with self.subTest(errno=number), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(root)
+                index.data_dir.mkdir(parents=True)
+                target = index.data_dir / "germany-latest.osm.pbf"
+                target.write_bytes(b"published")
+                partial = index.data_dir / "germany-latest.osm.pbf.part"
+                _seed_partial(partial)
+                response = self._response(206, {"Content-Range": "bytes 1024-2047/2048"}, b"b" * 1024)
+                actual_status = index._write_status
+
+                def fail_completed(**fields):
+                    if fields["state"] == "downloaded":
+                        raise OSError(number, "status volume exhausted")
+                    return actual_status(**fields)
+
+                with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ) as open_source, patch.object(index, "_write_status", side_effect=fail_completed), self.assertLogs(
+                    "app.osm_download_space", "WARNING"
+                ) as logs:
+                    self.assertEqual(target, index.download_region("germany"))
+                open_source.assert_called_once()
+                self.assertIn("Kein neuer Download", " ".join(logs.output))
+                self.assertEqual(b"a" * 1024 + b"b" * 1024, target.read_bytes())
+                self.assertFalse(partial.exists())
+                self.assertFalse(partial.with_suffix(".snapshot.json").exists())
+
     def test_oversized_range_body_is_not_published_or_appended(self):
         with tempfile.TemporaryDirectory() as root:
             index = LocalAddressIndex(root)
