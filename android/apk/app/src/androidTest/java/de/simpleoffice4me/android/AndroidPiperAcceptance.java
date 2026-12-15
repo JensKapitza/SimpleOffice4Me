@@ -47,7 +47,7 @@ public final class AndroidPiperAcceptance extends Instrumentation {
             output.putString("stream", "PIPER_NATIVE_OFFLINE_ACCEPTANCE_OK");
             result = Activity.RESULT_OK;
         } catch (Exception | LinkageError | AssertionError failure) {
-            output.putString("stream", "Installed Android Piper acceptance failed: " + failure);
+            output.putString("stream", "Installed Android Piper acceptance failed: " + android.util.Log.getStackTraceString(failure));
         } finally {
             if (activity != null) {
                 Activity launched = activity;

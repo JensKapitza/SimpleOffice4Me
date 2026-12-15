@@ -42,7 +42,7 @@ public final class PiperAcceptance extends Instrumentation {
             output.putString("stream", "PIPER_NATIVE_OFFLINE_ACCEPTANCE_OK");
             finish(Activity.RESULT_OK, output);
         } catch (Exception | LinkageError failure) {
-            output.putString("stream", "Piper acceptance failed: " + failure);
+            output.putString("stream", "Piper acceptance failed: " + android.util.Log.getStackTraceString(failure));
             finish(Activity.RESULT_CANCELED, output);
         }
     }
