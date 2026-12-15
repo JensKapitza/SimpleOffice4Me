@@ -8,22 +8,17 @@ output=$(realpath -m "$2")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 declare -A names=([ffmpeg]=libffmpeg_tool.so [ffprobe]=libffprobe_tool.so)
-shopt -s nullglob
-for path in "$input"/lib*.so.*; do
-  old=$(basename "$path")
-  [[ "$old" =~ ^lib(avcodec|avformat|avfilter|avutil|swresample|swscale)\.so\.[0-9]+$ ]]
-  names["$old"]="libsoffmpeg_${BASH_REMATCH[1]}.so"
-done
 for component in avcodec avformat avfilter avutil swresample swscale; do
-  candidates=("$input/lib$component.so."*)
-  [[ ${#candidates[@]} == 1 ]] || { echo 'Missing or duplicate FFmpeg component' >&2; exit 1; }
+  old="lib$component.so"
+  [[ -f "$input/$old" && ! -L "$input/$old" ]] || { echo "Missing FFmpeg component: $old" >&2; exit 1; }
+  names["$old"]="libsoffmpeg_$component.so"
 done
 for old in "${!names[@]}"; do
   path="$input/$old"
   target="$work/${names[$old]}"
   [[ -f "$path" && ! -L "$path" && ! -e "$target" ]]
   install -m 0755 "$path" "$target"
-  if [[ "$old" == lib*.so.* ]]; then
+  if [[ "$old" == lib*.so ]]; then
     [[ "$(patchelf --print-soname "$target")" == "$old" ]]
     patchelf --page-size 16384 --set-soname "${names[$old]}" "$target"
   fi

@@ -3,6 +3,7 @@
 set -euo pipefail
 
 [[ $# == 3 ]] || { echo "Usage: $0 NDK_ROOT {arm64-v8a|x86_64} OUTPUT_DIR" >&2; exit 64; }
+script_dir=$(dirname "$(realpath "$0")")
 ndk=$(realpath "$1")
 output=$(realpath -m "$3")
 case "$2" in
@@ -54,12 +55,23 @@ for executable in ffmpeg ffprobe; do
   "$bin/llvm-readelf" -l "$source" | grep -F 'Requesting program interpreter: /system/bin/linker64'
   install -m 0755 "$source" "$work/stage/$executable"
 done
-for source in "$work/install/lib/"lib*.so; do
-  [[ -f "$source" ]] || continue
-  soname=$("$bin/llvm-readelf" -d "$source" | sed -n 's/^.*Library soname: \[\(lib[a-z0-9_]*\.so\.[0-9]*\)\]$/\1/p')
-  [[ -n "$soname" ]]
-  install -m 0755 "$source" "$work/stage/$soname"
+# FFmpeg's Android configure branch installs literal libav*.so filenames and
+# assigns their unversioned names as SONAMEs (not Linux's libav*.so.MAJOR).
+for component in avcodec avformat avfilter avutil swresample swscale; do
+  name="lib$component.so"
+  source="$work/install/lib/$name"
+  [[ -f "$source" && ! -L "$source" ]]
+  soname=$("$bin/llvm-readelf" -d "$source" | sed -n 's/^.*Library soname: \[\(lib[a-z0-9_]*\.so\)\]$/\1/p')
+  [[ "$soname" == "$name" ]]
+  install -m 0755 "$source" "$work/stage/$name"
 done
-[[ -f "$work/stage/libavcodec.so.63" && -f "$work/stage/libavformat.so.63" ]]
+# This compliance bundle is separate from the ELF files used for jniLibs.
+# Any distribution must publish it plus applicable notices and SBOMs.
+mkdir -m 755 "$work/stage/source"
+install -m 0644 "$work/$archive" "$work/$archive.asc" "$work/signer.asc" \
+  "$work/ffmpeg-$version/COPYING.LGPLv2.1" "$work/ffmpeg-$version/LICENSE.md" \
+  "$script_dir/build_android_ffmpeg.sh" "$script_dir/stage_android_ffmpeg_jnilibs.sh" \
+  "$work/stage/source/"
+(cd "$work/stage/source" && sha256sum -- "$archive" > SHA256SUMS)
 mkdir -- "$output"
 cp -R "$work/stage/." "$output/"
