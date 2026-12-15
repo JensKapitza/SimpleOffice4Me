@@ -31,6 +31,7 @@ _MAX_SIGNAL_BYTES = 128000
 _MAX_SESSION_SIGNAL_BYTES = 512000
 _sessions_lock = threading.RLock()
 _sessions: dict[str, dict[str, Any]] = {}
+_headless_reservations: dict[object, tuple[str, str, str | None]] = {}
 
 
 def _system() -> str:
@@ -246,13 +247,44 @@ def action(action: str):
     return redirect(url_for("screen.index"))
 
 
-def _new_session(owner: str, *, headless_viewer: str | None = None, offer: str = ""):
+def _screen_capacity_available(owner: str) -> bool:
+    # Count managed workers until their peer context exits, even after the
+    # signaling session is closed or purged. Never count a published view twice.
+    managed_ids = {session_id for _, _, session_id in _headless_reservations.values()}
+    standalone = [value for key, value in _sessions.items() if key not in managed_ids]
+    return (len(standalone) + len(_headless_reservations) < _MAX_SESSIONS
+            and sum(value["owner"] == owner for value in standalone)
+            + sum(account == owner for account, _, _ in _headless_reservations.values())
+            < _MAX_SESSIONS_PER_USER)
+
+
+def reserve_headless_view(owner: str, viewer: str) -> object | None:
+    """Reserve a bounded internal slot for the full media worker lifetime."""
+    if not owner or not viewer:
+        raise ValueError("A headless view must have an explicit owner and viewer")
+    with _sessions_lock:
+        _purge_sessions()
+        if not _screen_capacity_available(owner):
+            return None
+        slot = object()
+        _headless_reservations[slot] = (owner, viewer, None)
+        return slot
+
+
+def release_headless_reservation(slot: object) -> None:
+    with _sessions_lock:
+        _headless_reservations.pop(slot, None)
+
+
+def _new_session(owner: str, *, headless_viewer: str | None = None, offer: str = "",
+                 reservation: object | None = None):
     now = time.time()
     with _sessions_lock:
         _purge_sessions()
-        if len(_sessions) >= _MAX_SESSIONS or sum(
-            value["owner"] == owner for value in _sessions.values()
-        ) >= _MAX_SESSIONS_PER_USER:
+        if reservation is not None:
+            if _headless_reservations.get(reservation) != (owner, headless_viewer, None):
+                raise ValueError("Headless reservation does not match the owner and viewer")
+        elif not _screen_capacity_available(owner):
             return None
         session_id = secrets.token_urlsafe(18)
         value = {"owner": owner, "join_code": _new_join_code(), "created_at": now, "updated_at": now,
@@ -263,10 +295,12 @@ def _new_session(owner: str, *, headless_viewer: str | None = None, offer: str =
                 "seq": 1, "from": "sender", "type": "offer", "payload": {"type": "offer", "sdp": offer},
             })
         _sessions[session_id] = value
+        if reservation is not None:
+            _headless_reservations[reservation] = (owner, headless_viewer, session_id)
         return _snapshot(session_id, value)
 
 
-def register_headless_view(owner: str, viewer: str, offer: str):
+def register_headless_view(owner: str, viewer: str, offer: str, *, reservation: object | None = None):
     """Internal handoff for an already authorized server worker, not a public launch endpoint."""
     if not owner or not viewer:
         raise ValueError("A headless view must have an explicit owner and viewer")
@@ -274,16 +308,39 @@ def register_headless_view(owner: str, viewer: str, offer: str):
         raise ValueError("Screen offer too large")
     lines = offer.splitlines()
     media = [line for line in lines if line.startswith("m=")]
-    if len(media) != 1 or not media[0].startswith("m=video ") or "a=sendonly" not in lines:
+    if len(media) != 1 or not media[0].startswith("m=video "):
         raise ValueError("Headless screen permits only a single send-only video track")
-    return _new_session(owner, headless_viewer=viewer, offer=offer)
+    # SDP media attributes override session defaults; an absent direction is
+    # sendrecv. Reject ambiguous declarations instead of trusting a substring.
+    directions = {"a=sendonly", "a=recvonly", "a=sendrecv", "a=inactive"}
+    media_start = lines.index(media[0])
+    session_directions = [line for line in lines[:media_start] if line in directions]
+    media_directions = [line for line in lines[media_start + 1:] if line in directions]
+    if (len(session_directions) > 1 or len(media_directions) > 1
+            or (media_directions or session_directions) != ["a=sendonly"]):
+        raise ValueError("Headless screen permits only a single send-only video track")
+    return _new_session(owner, headless_viewer=viewer, offer=offer, reservation=reservation)
+
+
+def _headless_session_is_open(value: dict[str, Any] | None) -> bool:
+    # Apply the same expiry boundary as HTTP without purging unrelated sessions
+    # or invoking their support-history hooks from the media worker.
+    return (value is not None and not value.get("closed") and "headless_viewer" in value
+            and time.time() - float(value["updated_at"]) <= _SESSION_TTL_SECONDS)
+
+
+def headless_view_is_open(session_id: str) -> bool:
+    """Check the managed session again between awaited media operations."""
+    with _sessions_lock:
+        value = _sessions.get(session_id)
+        return _headless_session_is_open(value)
 
 
 def headless_receiver_signals(session_id: str, after: int):
     """The trusted internal worker may only drain its managed session's inbox."""
     with _sessions_lock:
         value = _sessions.get(session_id)
-        if value is None or value.get("closed") or "headless_viewer" not in value:
+        if not _headless_session_is_open(value):
             return None
         return [item for item in value["messages"] if item["from"] == "receiver" and item["seq"] > after]
 

@@ -251,6 +251,42 @@ systemctl --no-pager --full status simpleoffice4me simpleoffice-mini-services
 
 Danach im Webinterface Federation-Peers, Drucker und bei Nutzung der Mini Services DHCP-/DNS-/TFTP-Status kontrollieren.
 
+### GitHub-Vorschau ohne stabiles Release
+
+Nur für einen vollständig gebauten, geprüften Commit aus `main` starten.
+Unter **Actions → Project preview release → Run workflow** den Branch `main`
+wählen. Der manuelle Lauf hat keine Eingabeparameter und bereitet nur
+Prüfarbeitsartefakte vor; er legt weder ein GitHub-Release noch ein Tag an.
+Er verwendet die SHA des ausgewählten `main`-Standes zum Startzeitpunkt;
+Feature-Branches und Tags werden abgelehnt.
+
+Für eine Veröffentlichung einen neuen Branch
+`preview-release/<vollständige Commit-SHA>` **auf genau diesem Commit**
+anlegen. Diese explizite Branch-Erstellung löst die Veröffentlichung nach
+erfolgreicher Prüfung aus. Der manuelle Lauf ist eine Probe, keine Übernahme
+derselben APK: Der Veröffentlichungslauf signiert eine eigene Datei. APK-
+Abnahmen daher dem tatsächlichen Lauf und Datei-Hash zuordnen. Ein normaler
+Feature-Branch wie `feat/project-preview-release` löst sie nicht aus. Der
+Workflow sammelt freigegebene Windows-, Linux-, macOS-, Debian- und
+OCI-Artefakte aus erfolgreichen Main-Builds desselben Commits, baut die
+regulär signierte ARM64-APK und prüft Signatur, App-ID, Prüfsumme und
+SMS-Berechtigungen vor der Veröffentlichung.
+
+Das GitHub-Prerelease `preview-<12 Zeichen der Commit-SHA>` enthält
+Direktdownloads, Prüfsummen, das validierte Komponentenverzeichnis (SBOM)
+und den festen Container-Digest. Der Workflow
+behält `latest` und die stabilen Versionstags unverändert. Fehlt ein Build,
+die Signatur oder ein Paket, wird kein unvollständiges Release veröffentlicht.
+Ein abgebrochener Upload kann einen unveröffentlichten GitHub-Entwurf
+hinterlassen; diesen prüfen, nicht still ersetzen. Die App-ID und der
+Android-Update-Schlüssel bleiben gleich. Die gemeinsame Signaturstrecke
+für stabile APK und Vorschau berechnet den `versionCode` anhand derselben
+UTC-Uhr, nicht anhand zweier Workflow-Zähler. Reguläre Releases nach einer
+Vorschau müssen auf einem Main-Stand mit diesem Schema gebaut werden.
+Historische APKs lassen sich nicht als Downgrade darüber installieren.
+Vor der ersten Veröffentlichung die tatsächliche installierte Updatefolge
+mit Testdaten separat abnehmen.
+
 ## Sicherheitsgrenze
 
 Docker wird absichtlich nicht pauschal mit `--privileged` betrieben. Web/Federation benötigen diese Rechte nicht. Nur der getrennte Netzwerkworker erhält die dokumentierten Capabilities. Wer `--privileged` verwendet, erweitert Angriffsfläche und Verantwortung erheblich und verlässt die unterstützte Standardkonfiguration.

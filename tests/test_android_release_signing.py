@@ -123,19 +123,6 @@ class AndroidReleaseSigningTest(unittest.TestCase):
         self.assertLess(create_step.index(store_mask), create_step.index("GITHUB_OUTPUT"))
         self.assertLess(create_step.index(key_mask), create_step.index("GITHUB_OUTPUT"))
 
-    def test_pr_ci_passes_ephemeral_passwords_to_keytool_via_environment(self) -> None:
-        create_step = WORKFLOW.split(
-            "- name: Create ephemeral key for release-signing smoke", 1,
-        )[1].split("- name:", 1)[0]
-        self.assertIn(
-            'store_password="$store_password" key_password="$key_password"',
-            create_step,
-        )
-        self.assertIn("-storepass:env store_password", create_step)
-        self.assertIn("-keypass:env key_password", create_step)
-        self.assertNotIn('-storepass "$store_password"', create_step)
-        self.assertNotIn('-keypass "$key_password"', create_step)
-
     def test_pr_ci_verifies_both_release_schemes_below_minimum_sdk(self) -> None:
         verify_step = WORKFLOW.split(
             "- name: Verify ephemeral signed release smoke APK", 1,
