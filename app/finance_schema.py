@@ -81,6 +81,13 @@ def normalize_iban(value: Any) -> str:
     return iban
 
 
+def incoming_duplicate_sender(values: dict[str, Any]) -> str:
+    """Known sender for a credit; outgoing or unknown keep heuristic behavior."""
+    if int(values.get("amount_cents", 0)) <= 0:
+        return ""
+    return normalize_iban(values.get("counterparty_iban"))
+
+
 def transaction_fingerprint(values: dict[str, Any]) -> str:
     """Heuristic fingerprint. It must never be used as a hard uniqueness key."""
     payload = {

@@ -22,7 +22,7 @@ from .document_store import CONTROL_DIR
 from .finance_schema import (
     ACCOUNT_KINDS, ALLOCATION_TARGETS, ENTRY_DIRECTIONS, ENTRY_STATUSES, SCHEMA,
     SOURCE_TYPES, TAG_RE, OBLIGATION_KINDS, RECURRENCE_UNITS, TAX_YEAR_STATUSES, BANK_CONNECTION_STATUSES, currency, iso_date, new_id, normalize_iban,
-    positive_cents, signed_cents, text, transaction_fingerprint,
+    incoming_duplicate_sender, positive_cents, signed_cents, text, transaction_fingerprint,
 )
 
 
@@ -260,8 +260,19 @@ class FinanceStore:
                 existing = db.execute("SELECT * FROM finance_bank_transaction WHERE account_id=? AND bank_transaction_id=? ORDER BY created_at LIMIT 1", (account_id, row["bank_transaction_id"])).fetchone()
                 if existing: return dict(existing), "existing"
             likely = None
-            if row["end_to_end_id"]: likely = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND end_to_end_id=? AND amount_cents=? AND booking_date=? LIMIT 1", (account_id, row["end_to_end_id"], row["amount_cents"], row["booking_date"])).fetchone()
-            if not likely and row["mandate_id"]: likely = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND mandate_id=? AND amount_cents=? AND booking_date=? LIMIT 1", (account_id, row["mandate_id"], row["amount_cents"], row["booking_date"])).fetchone()
+            sender = incoming_duplicate_sender(row)
+            # Field names are fixed here, never supplied by a statement.
+            for field in ("end_to_end_id", "mandate_id"):
+                if not row[field]:
+                    continue
+                likely = db.execute(
+                    "SELECT transaction_id FROM finance_bank_transaction "
+                    f"WHERE account_id=? AND {field}=? AND amount_cents=? AND booking_date=? "
+                    "AND (?='' OR counterparty_iban IN ('', ?)) LIMIT 1",
+                    (account_id, row[field], row["amount_cents"], row["booking_date"], sender, sender),
+                ).fetchone()
+                if likely:
+                    break
             possible = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND fingerprint=? LIMIT 1", (account_id, row["fingerprint"])).fetchone()
             if likely: row["duplicate_state"], result = "likely_duplicate", "possible_duplicate"
             elif possible: row["duplicate_state"], result = "possible_duplicate", "possible_duplicate"

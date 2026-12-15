@@ -173,6 +173,43 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual(1, preview["summary"]["existing"])
         self.assertEqual(1, len(self.store.bank_transactions(self.account["account_id"], "jens")))
 
+    def test_incoming_reference_collision_is_not_a_duplicate_with_different_known_senders(self):
+        own = self.account["iban"]
+        first_sender, other_sender = "DE12500105170648489890", "DE44500105175407324931"
+        heading = ("Buchungsdatum;Betrag;Auftraggeber-IBAN;Empfänger-IBAN;"
+                   "Verwendungszweck;Transaktions-ID;EndToEndId;Mandatsreferenz\n")
+
+        def statement(sender, purpose, bank_id, end_to_end, mandate, day):
+            return (f"IBAN: {own}\n" + heading +
+                    f"{day};119,00;{sender};{own};{purpose};{bank_id};{end_to_end};{mandate}\n").encode()
+
+        for kind, day, reference in (
+            ("EndToEndId", "2026-09-10", ("REUSED", "")),
+            ("Mandatsreferenz", "2026-09-11", ("", "REUSED")),
+        ):
+            with self.subTest(reference=kind):
+                first = statement(first_sender, "RECHNUNG 48.", "FIRST-" + kind, *reference, day)
+                different = statement(other_sender, "Rechnung 48", "", *reference, day)
+                same = statement("de12 5001 0517 0648 4898 90", "RECHNUNG 48", "", *reference, day)
+                unknown = statement("", "Rechnung 48 Ergänzung", "", *reference, day)
+                self.assertEqual(1, self.importer.commit(first, "one.csv", "jens")["created"])
+                self.assertEqual(1, self.importer.preview(different, "two.csv", "jens")["summary"]["new"])
+                second = self.importer.commit(different, "two.csv", "jens")
+                self.assertEqual((1, 0), (second["created"], second["possible_duplicates"]))
+                self.assertEqual("distinct", second["transactions"][0]["duplicate_state"])
+                # Different rows already exist; do not reject all possible matches
+                # merely because one stored sender differs.
+                for raw in (same, unknown):
+                    self.assertEqual(1, self.importer.preview(raw, "review.csv", "jens")["summary"]["possible_duplicate"])
+                    result = self.importer.commit(raw, "review.csv", "jens")
+                    self.assertEqual(1, result["possible_duplicates"])
+                    self.assertEqual("likely_duplicate", result["transactions"][0]["duplicate_state"])
+                replay = statement(first_sender, "Different export", "FIRST-" + kind, *reference, day)
+                self.assertEqual(1, self.importer.preview(replay, "again.csv", "jens")["summary"]["existing"])
+                self.assertEqual(1, self.importer.commit(replay, "again.csv", "jens")["existing"])
+
+        self.assertEqual(8, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
 
 if __name__ == "__main__":
     unittest.main()
