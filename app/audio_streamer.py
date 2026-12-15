@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .component_runtime import resolve_command
+from .component_runtime import resolve_command, uses_apk_media_tools
 from simpleoffice_service_lifecycle import ServiceState, error_detail
 from simpleoffice_sip_runtime import auto_sip_bind_host
 
@@ -97,6 +97,8 @@ def _rtp_target(host: str, port: int) -> str:
 
 def sender_command(*, source: str, backend: str, destinations: list[tuple[str, int]], bitrate_kbps: int = 64,
                    document_root: str | Path | None = None) -> list[str]:
+    if uses_apk_media_tools():
+        raise RuntimeError("Das FFmpeg der APK verarbeitet nur lokale Dateien, nicht Desktop-RTP.")
     ffmpeg = resolve_command("ffmpeg", document_root)
     if not ffmpeg:
         raise RuntimeError("ffmpeg ist nicht installiert")
@@ -139,6 +141,8 @@ def receiver_sdp(port: int) -> str:
 
 def decoder_command(sdp_path: str | Path, bind: str = "127.0.0.1",
                     document_root: str | Path | None = None) -> list[str]:
+    if uses_apk_media_tools():
+        raise RuntimeError("Das FFmpeg der APK verarbeitet nur lokale Dateien, nicht Desktop-RTP.")
     ffmpeg = resolve_command("ffmpeg", document_root)
     if not ffmpeg:
         raise RuntimeError("ffmpeg ist nicht installiert")
