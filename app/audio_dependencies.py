@@ -1,7 +1,7 @@
 """Read-only executable inventory; does not probe hardware or install packages."""
 import platform
 import shutil
-from .component_runtime import resolve_command
+from .component_runtime import resolve_command, uses_apk_media_tools
 
 
 def audio_dependencies(service, settings, document_root=None):
@@ -15,7 +15,8 @@ def audio_dependencies(service, settings, document_root=None):
     def add(programs, required, purpose):
         rows.append({"programs": programs, "required": required,
                      "available": any(
-                         resolve_command(name, document_root) if name in {"ffmpeg", "ffprobe", "ffplay", "piper"}
+                         (not uses_apk_media_tools() and resolve_command(name, document_root)) if name == "ffmpeg"
+                         else resolve_command(name, document_root) if name in {"ffprobe", "ffplay", "piper"}
                          else shutil.which(name) for name in programs
                      ),
                      "purpose": purpose, "scope": "executable-only"})

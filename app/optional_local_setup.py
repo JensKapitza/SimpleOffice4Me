@@ -451,10 +451,13 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
 
     piper = resolve_command("piper", root)
     voice_download_supported = not bundled_android_runtime() or bool(piper)
+    android_ffmpeg = runtime == "android-apk"
     ffmpeg = resolve_command("ffmpeg", root)
     ffprobe = resolve_command("ffprobe", root)
-    ffplay = resolve_command("ffplay", root)
-    ffmpeg_managed = any(
+    ffplay = None if android_ffmpeg else resolve_command("ffplay", root)
+    ffmpeg_ready = bool(ffmpeg and ffprobe and (android_ffmpeg or ffplay))
+    ffmpeg_install_supported = not android_ffmpeg and optional_ffmpeg_runtime.install_supported()
+    ffmpeg_managed = not android_ffmpeg and any(
         managed_command(name, root) for name in ("ffmpeg", "ffprobe", "ffplay")
     )
     try:
@@ -468,7 +471,7 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
         onnx_present = False
     readiness_state = readiness(root, manual_hand_directory=manual_hand_directory)
     piper_job = _job_state(_read(root).get(PIPER_ENGINE))
-    ffmpeg_job = _job_state(_read(root).get(FFMPEG_RUNTIME))
+    ffmpeg_job = None if android_ffmpeg else _job_state(_read(root).get(FFMPEG_RUNTIME))
     ocr_job = _job_state(_read(root).get(OCR_RUNTIME))
     managed_ocr = optional_ocr_runtime.ready(root)
     system_ocr = optional_ocr_runtime.host_available()
@@ -506,21 +509,19 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
          "required_bytes": _ENGLISH_VOICE_INSTALL_SPACE if voice_download_supported else 0,
          "detail": str(readiness_state["reader_english"])},
         {"id": "ffmpeg", "status": (ffmpeg_job if ffmpeg_job in _ACTIVE or ffmpeg_job == "cancelled" else
-         "installed" if ffmpeg and ffprobe and ffplay else "failed" if ffmpeg_job == "failed" else
+         "installed" if ffmpeg_ready else "failed" if ffmpeg_job == "failed" else
          "partial" if ffmpeg or ffprobe or ffplay else
-         "missing" if optional_ffmpeg_runtime.install_supported() else "unsupported"),
+         "missing" if ffmpeg_install_supported else "unsupported"),
          "managed": ffmpeg_managed,
-         "install_feature": FFMPEG_RUNTIME if not (ffmpeg and ffprobe and ffplay)
-         and optional_ffmpeg_runtime.install_supported() else None,
+         "install_feature": FFMPEG_RUNTIME if not ffmpeg_ready and ffmpeg_install_supported else None,
          "download_bytes": optional_ffmpeg_runtime.artifact()["size"]
-         if not (ffmpeg and ffprobe and ffplay) and optional_ffmpeg_runtime.install_supported() else 0,
-         "required_bytes": _FFMPEG_INSTALL_SPACE if not (ffmpeg and ffprobe and ffplay)
-         and optional_ffmpeg_runtime.install_supported() else 0,
-         "version": optional_ffmpeg_runtime.installed_version(root),
+         if not ffmpeg_ready and ffmpeg_install_supported else 0,
+         "required_bytes": _FFMPEG_INSTALL_SPACE if not ffmpeg_ready and ffmpeg_install_supported else 0,
+         "version": None if android_ffmpeg else optional_ffmpeg_runtime.installed_version(root),
          "license": optional_ffmpeg_runtime.LICENSE,
          "license_url": optional_ffmpeg_runtime.LICENSE_URL,
-         "artifact": optional_ffmpeg_runtime.artifact(),
-         "detail": "ffplay-available" if ffplay else "ffplay-missing"},
+         "artifact": None if android_ffmpeg else optional_ffmpeg_runtime.artifact(),
+         "detail": "android-system-playback" if android_ffmpeg else ("ffplay-available" if ffplay else "ffplay-missing")},
         {"id": "thorsten-scratch", "status": str(readiness_state["voice_package"]), "managed": True,
          "install_feature": VOICE_PACKAGE if voice_download_supported else None,
          "download_bytes": sum(item.size for item in kids_piper_assets.asset_manifest()) if voice_download_supported else 0,

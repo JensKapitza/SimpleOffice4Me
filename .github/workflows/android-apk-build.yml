@@ -62,6 +62,11 @@ on:
       - 'tools/check_android_photo_ocr_apk.py'
       - 'licenses/android-ocr/**'
       - 'licenses/TESSDATA-FAST-APACHE-2.0.txt'
+      - 'app/android_ffmpeg_tools.py'
+      - 'app/component_runtime.py'
+      - 'tools/build_android_ffmpeg.sh'
+      - 'tools/stage_android_ffmpeg_jnilibs.sh'
+      - 'tools/check_android_ffmpeg_apk.py'
       - 'app/android_image_ocr.py'
       - 'app/object_vision.py'
       - 'app/library/ocr_input.py'
@@ -274,6 +279,27 @@ jobs:
           test -x "$SDK_MANAGER"
           "$SDK_MANAGER" --sdk_root="$SDK_ROOT" 'ndk;30.0.16248370' 'cmake;3.22.1'
 
+      - name: Build and verify local-only Android FFmpeg from upstream source
+        if: matrix.abi == 'arm64-v8a' || matrix.abi == 'x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patchelf
+          native="$RUNNER_TEMP/simpleoffice-ffmpeg"
+          jni="$RUNNER_TEMP/simpleoffice-ffmpeg-jni"
+          notice="$RUNNER_TEMP/simpleoffice-ffmpeg-notice"
+          bash tools/build_android_ffmpeg.sh "$sdk/ndk/30.0.16248370" "$SIMPLEOFFICE_ANDROID_ABI" "$native"
+          mkdir -p "$jni"
+          bash tools/stage_android_ffmpeg_jnilibs.sh "$native" "$jni/$SIMPLEOFFICE_ANDROID_ABI"
+          (cd "$native/source" && sha256sum --strict -c SHA256SUMS)
+          mkdir -p "$notice/android-ffmpeg" artifacts/android/ffmpeg-source
+          cp "$native/source/"{COPYING.LGPLv2.1,LICENSE.md,SHA256SUMS} "$notice/android-ffmpeg/"
+          cp "$native/source/"* artifacts/android/ffmpeg-source/
+          echo "SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS=$jni" >> "$GITHUB_ENV"
+          echo "SIMPLEOFFICE_ANDROID_FFMPEG_NOTICE=$notice" >> "$GITHUB_ENV"
+
       - name: Build debug APK and ephemeral signed release smoke APK
         working-directory: android/apk
         env:
@@ -347,6 +373,24 @@ jobs:
         run: |
           python -m tools.check_android_photo_ocr_apk android/apk/app/build/outputs/apk/debug/app-debug.apk
           python -m tools.check_android_photo_ocr_apk android/apk/app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify exact FFmpeg APK libraries and source notice
+        if: env.SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS != ''
+        run: |
+          for apk in android/apk/app/build/outputs/apk/{debug/app-debug,release/app-release}.apk; do
+            python -m tools.check_android_ffmpeg_apk "$apk"
+          done
+
+      - name: Exercise packaged FFmpeg as the Android app UID, offline
+        if: env.SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS != ''
+        timeout-minutes: 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
+          (cd android/apk && gradle --no-daemon assembleDebugAndroidTest)
+          export SIMPLEOFFICE_ANDROID_FFMPEG_TEST_APK=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          bash tools/run_android_nfc_fallback_acceptance.sh android/apk/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Verify APK package date version and Android versionCode
         shell: bash
