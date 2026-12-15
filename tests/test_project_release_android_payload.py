@@ -19,6 +19,7 @@ SIGNER = "4a" * 32
 GOOD_APK = "SimpleOffice4Me-Android-arm64-RELEASE-20261205-42.apk"
 GOOD_PROOF = f"""Verified using v1 scheme (JAR signing): true
 Verified using v2 scheme (APK Signature Scheme v2): true
+Number of signers: 1
 Signer #1 certificate SHA-256 digest: {SIGNER}
 """
 APK_BADGING = f"package: name='{PACKAGE}' versionCode='42' versionName='20261205-42'\n"
@@ -64,11 +65,13 @@ class AndroidReleasePayloadTests(unittest.TestCase):
             self.verify(permissions="uses-permission: name='android.permission.READ_SMS'")
 
     def test_wrong_signer_and_multiple_signers_are_rejected(self):
-        bad_proofs = [GOOD_PROOF.replace(SIGNER, "5b" * 32),
-                      GOOD_PROOF.replace("true", "false"),
-                      GOOD_PROOF + f"Signer #2 certificate SHA-256 digest: {SIGNER}\n"]
-        for proof in bad_proofs:
-            with self.subTest(proof=proof), self.assertRaisesRegex(ValueError, "approved update certificate"):
+        bad_proofs = [
+            (GOOD_PROOF.replace(SIGNER, "5b" * 32), "approved update certificate"),
+            (GOOD_PROOF.replace("Number of signers: 1", "Number of signers: 2"), "exactly one"),
+            (GOOD_PROOF + f"Signer #2 certificate SHA-256 digest: {SIGNER}\n", "exactly one"),
+        ]
+        for proof, error in bad_proofs:
+            with self.subTest(proof=proof), self.assertRaisesRegex(ValueError, error):
                 self.verify(proof=proof)
 
     def test_wrong_app_or_debuggable_apk_is_rejected(self):
@@ -108,8 +111,10 @@ class AndroidReleasePayloadTests(unittest.TestCase):
 
     def test_both_signature_schemes_are_verified_at_publication(self):
         for proof in (GOOD_PROOF.replace("Verified using v1 scheme (JAR signing): true\n", ""),
-                      GOOD_PROOF.replace("v1 scheme (JAR signing): true", "v1 scheme (JAR signing): false")):
-            with self.subTest(proof=proof), self.assertRaisesRegex(ValueError, "approved update certificate"):
+                      GOOD_PROOF.replace("v1 scheme (JAR signing): true", "v1 scheme (JAR signing): false"),
+                      GOOD_PROOF.replace("v2 scheme (APK Signature Scheme v2): true",
+                                         "v2 scheme (APK Signature Scheme v2): false")):
+            with self.subTest(proof=proof), self.assertRaisesRegex(ValueError, "both v1 and v2 signatures"):
                 self.verify(proof=proof)
         with patch("tools.verify_project_release_apk.run_tool", side_effect=[GOOD_PROOF, APK_BADGING, ""]) as run:
             self.assertEqual(self.apk, check_release_apk(self.root, "22", "apksigner", "aapt", SIGNER))

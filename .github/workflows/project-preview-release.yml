@@ -1,0 +1,264 @@
+name: Project preview release
+
+on:
+  create:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  verify-source:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.ref, 'refs/heads/preview-release/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require an exact main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == create ]]; then
+            [[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]] || { echo "Preview branch must match the full commit SHA." >&2; exit 1; }
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "Manual project previews must run from main." >&2; exit 1; }
+          else
+            echo "Unsupported project preview event." >&2
+            exit 1
+          fi
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+
+  signed-android:
+    needs: verify-source
+    uses: ./.github/workflows/android-apk-release.yml
+    permissions:
+      contents: read
+    secrets:
+      ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+      ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+      ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+
+  collect:
+    needs: [verify-source, signed-android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256: 4A:53:91:1F:19:6F:8C:A6:C9:1A:6E:C9:26:DB:2C:55:5B:65:EB:8F:5F:58:F0:17:18:A3:0E:53:7F:8A:F4:4C
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Require successful main builds for the same SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 1800))
+          for workflow in desktop-build android-apk-build server-deb-build docker-build; do
+            run=
+            until [[ -n "$run" ]]; do
+              result="$(gh run list --workflow "$workflow.yml" --branch main --event push \
+                --commit "$GITHUB_SHA" --limit 20 --json databaseId,headSha,status,conclusion)"
+              run="$(jq -er --arg sha "$GITHUB_SHA" \
+                '[.[] | select(.headSha == $sha and .status == "completed" and .conclusion == "success")] | first | .databaseId // empty' \
+                <<<"$result" || true)"
+              if [[ -z "$run" ]]; then
+                if (( SECONDS >= deadline )); then
+                  echo "No successful main build for $workflow on the selected SHA." >&2
+                  exit 1
+                fi
+                sleep 20
+              fi
+            done
+            [[ "$run" =~ ^[1-9][0-9]*$ ]]
+            key="${workflow//-/_}"
+            printf '%s=%s\n' "$key" "$run" >> "$GITHUB_ENV"
+          done
+
+      - name: Collect only known distribution artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p staged release-files
+          download_one() {
+            local run="$1" artifact="$2" glob="$3" prefix="$4"
+            local directory="staged/$artifact"
+            gh run download "$run" --name "$artifact" --dir "$directory"
+            mapfile -d '' -t files < <(find "$directory" -type f -name "$glob" -print0)
+            if [[ "${#files[@]}" != 1 || ! -s "${files[0]}" || -L "${files[0]}" ]]; then
+              echo "Expected exactly one nonempty distribution file for $artifact." >&2
+              return 1
+            fi
+            local name destination
+            name="$(basename -- "${files[0]}")"
+            # Electron Builder inserts ASCII spaces in its Windows filenames.
+            if [[ "$artifact" == simpleoffice4me-windows-installer || "$artifact" == simpleoffice4me-windows-portable ]]; then
+              name="${name// /-}"
+            fi
+            if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,180}$ ]]; then
+              echo "Invalid distribution filename for $artifact." >&2
+              return 1
+            fi
+            destination="release-files/$prefix$name"
+            if [[ -e "$destination" || -L "$destination" ]]; then
+              echo "Duplicate distribution filename for $artifact." >&2
+              return 1
+            fi
+            cp -- "${files[0]}" "$destination"
+          }
+          download_one "$desktop_build" simpleoffice4me-windows-installer '*.exe' ''
+          download_one "$desktop_build" simpleoffice4me-windows-portable '*.exe' 'Portable-'
+          download_one "$desktop_build" simpleoffice4me-linux-appimage-installable '*.AppImage' ''
+          download_one "$desktop_build" simpleoffice4me-linux-deb-installable '*.deb' 'Desktop-'
+          download_one "$desktop_build" simpleoffice4me-desktop-macos-x64 '*.dmg' 'Intel-'
+          download_one "$desktop_build" simpleoffice4me-desktop-macos-arm64 '*.dmg' 'Apple-Silicon-'
+          download_one "$server_deb_build" simpleoffice4me-server-deb-ci '*.deb' 'Server-'
+
+          for arch in amd64 arm64; do
+            artifact="$(gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$docker_build/artifacts" |
+              jq -er --arg arch "$arch" \
+                '[.[].artifacts[] | select(.expired == false and (.name | test("^simpleoffice4me-docker-[0-9]+-[0-9]+-linux-" + $arch + "$"))) | .name] |
+                 if length == 1 then .[0] else error("Expected one OCI archive") end')"
+            download_one "$docker_build" "$artifact" "*.tar.gz" ''
+          done
+
+          artifact=simpleoffice4me-android-release-signed
+          gh run download "$GITHUB_RUN_ID" --name "$artifact" --dir "staged/android/run-$GITHUB_RUN_ID/$artifact"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          [[ -x "$APKSIGNER" ]]
+          android_version_code="$(python -m tools.verify_project_release_apk --root staged/android \
+            --run-id "$GITHUB_RUN_ID" --apksigner "$APKSIGNER" --aapt "$(dirname "$APKSIGNER")/aapt" \
+            --fingerprint "$SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256" --version-code-only)"
+          [[ "$android_version_code" =~ ^[1-9][0-9]{0,9}$ ]]
+          printf 'android_version_code=%s\n' "$android_version_code" >> "$GITHUB_ENV"
+          mapfile -d '' -t apk < <(find staged/android -type f -name '*.apk' -print0)
+          [[ "${#apk[@]}" == 1 ]]
+          cp -- "${apk[0]}" release-files/
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+
+      - name: Generate and validate the preview SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
+          python -m pip install --editable '.[security,sbom]'
+          python tools/generate_sbom.py --xml-output artifacts/sbom.cdx.xml
+          python -m json.tool artifacts/sbom.cdx.json >/dev/null
+          validator="$RUNNER_TEMP/cyclonedx"
+          curl --fail --location --retry 3 \
+            https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.33.1/cyclonedx-linux-x64 \
+            --output "$validator"
+          printf '%s  %s\n' 'bfc8b2538da86fe239bc53658bbb63c1c8c510a293c1e6891aa5bea5d3c58746' "$validator" | sha256sum --check --status
+          chmod 0755 "$validator"
+          for kind in json xml; do
+            test -s "artifacts/sbom.cdx.$kind"
+            "$validator" validate --input-file "artifacts/sbom.cdx.$kind" --input-format "$kind" \
+              --input-version v1_6 --fail-on-errors
+            cp "artifacts/sbom.cdx.$kind" "release-files/SimpleOffice4Me-Preview-sbom.cdx.$kind"
+          done
+
+      - name: Record the immutable container digest and file checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GH_REPO,,}"
+          manifest="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$image:sha-${GITHUB_SHA:0:7}")"
+          digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$manifest")"
+          # The short tag is only a lookup. Verify the source on each immutable
+          # child referenced by that exact index before advertising its digest.
+          for arch in amd64 arm64; do
+            child="$(jq -er --arg arch "$arch" \
+              '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] |
+               if length == 1 then .[0].digest | select(test("^sha256:[0-9a-f]{64}$")) else error("Expected one Linux manifest per architecture") end' \
+              <<<"$manifest")"
+            config="$(docker buildx imagetools inspect --format '{{json .Image}}' "$image@$child")"
+            jq -e --arg sha "$GITHUB_SHA" --arg arch "$arch" \
+              '.os == "linux" and .architecture == $arch and .config.Labels["org.opencontainers.image.revision"] == $sha' \
+              <<<"$config" >/dev/null
+          done
+          {
+            printf 'SimpleOffice4Me Vorschau / Preview\n\nCommit: %s\n\n' "$GITHUB_SHA"
+            printf 'Podman oder Docker: %s@%s\n' "$image" "$digest"
+            printf 'Linux amd64 und arm64. Container-Archive sind zusätzlich beigefügt.\n\n'
+            printf 'Android versionCode (aus signiertem APK-Manifest): %s\n' "$android_version_code"
+            printf 'Die Android-APK nutzt den regulären Update-Schlüssel und dieselbe App-ID. Kein SMS-Import.\n'
+            printf 'Vor Installation vorhandene Daten sichern; kein erzwungenes Downgrade.\n'
+            printf 'Build-Nachweise: Desktop %s, Android-Test %s, Android-Signatur %s, Debian %s, OCI %s.\n' \
+              "$desktop_build" "$android_apk_build" "$GITHUB_RUN_ID" "$server_deb_build" "$docker_build"
+          } > release-files/Preview.txt
+          (cd release-files && sha256sum -- * > SHA256SUMS)
+          cp release-files/Preview.txt preview-notes.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: simpleoffice4me-preview-verified
+          path: |
+            release-files/*
+            preview-notes.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: collect
+    if: github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.ref, 'refs/heads/preview-release/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    # Serialize the public mutation across preview SHAs, not just reruns of one SHA.
+    concurrency:
+      group: simpleoffice4me-preview-publication
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: simpleoffice4me-preview-verified
+          path: prepared
+      - name: Publish only a complete non-latest prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_EVENT_NAME" == create ]] || { echo "Manual preview runs only prepare artifacts." >&2; exit 1; }
+          [[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]] || { echo "Preview branch must match the full commit SHA." >&2; exit 1; }
+          tag="preview-${GITHUB_SHA:0:12}"
+          cd prepared/release-files
+          sha256sum --strict --check SHA256SUMS
+          target="$(gh api --paginate --slurp "repos/$GH_REPO/releases" |
+            jq -r --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length')"
+          [[ "$target" == 0 ]] || { echo "A release or draft already exists for $tag." >&2; exit 1; }
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+          gh release create "$tag" --verify-tag --draft --prerelease --latest=false \
+            --notes-file ../preview-notes.txt --title "SimpleOffice4Me Vorschau ${GITHUB_SHA:0:12}"
+          files=(*)
+          gh release upload "$tag" "${files[@]}"
+          wanted="$(printf '%s\n' "${files[@]}" | LC_ALL=C sort)"
+          result="$(gh release view "$tag" --json isDraft,isPrerelease,assets)"
+          jq -e '.isDraft and .isPrerelease and all(.assets[]; .size > 0)' <<<"$result" >/dev/null
+          actual="$(jq -r '.assets[].name' <<<"$result" | LC_ALL=C sort)"
+          [[ "$wanted" == "$actual" ]]
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          gh release view "$tag" --json isDraft,isPrerelease,url |
+            jq -er 'if (.isPrerelease and (.isDraft | not)) then .url else error("Not published as preview") end'
