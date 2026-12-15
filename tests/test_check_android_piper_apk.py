@@ -13,7 +13,7 @@ class AndroidPiperApkTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.stage = self.root / "stage"
-        self.data = "android-piper/espeak-data-v1.tar.gz"
+        self.data = "android-piper/espeak-data-v1.bundle"
         self.voice = "de_DE-thorsten_scratch-medium.onnx"
         self.assets = {
             f"assets/{self.data}": b"synthetic phonemes",
@@ -53,6 +53,12 @@ class AndroidPiperApkTests(unittest.TestCase):
     def test_missing_espeak_fails_even_with_both_native_libraries(self):
         del self.main_assets[f"assets/{self.data}"]
         with self.assertRaisesRegex(ValueError, "expected exactly one APK entry, found 0"):
+            verify(self._zip(self.main_assets | self.voice_assets), self.stage, smoke=True, test_apk=None)
+
+    def test_gzip_rewrite_path_is_diagnostic_and_not_a_fallback(self):
+        data = self.main_assets.pop(f"assets/{self.data}")
+        self.main_assets["assets/android-piper/espeak-data-v1.tar"] = data
+        with self.assertRaisesRegex(ValueError, "Piper asset entries:.*espeak-data-v1[.]tar"):
             verify(self._zip(self.main_assets | self.voice_assets), self.stage, smoke=True, test_apk=None)
 
     def test_modified_or_duplicate_espeak_fails(self):

@@ -12,7 +12,7 @@ def syncPiperAssets = tasks.register('syncPiperAcceptanceAssets', Sync) {
     from(new File(stage, 'fixture'))
     duplicatesStrategy = DuplicatesStrategy.FAIL
     doFirst {
-        if (!new File(stage, 'assets/android-piper/espeak-data-v1.tar.gz').isFile()) {
+        if (!new File(stage, 'assets/android-piper/espeak-data-v1.bundle').isFile()) {
             throw new GradleException('Missing eSpeak data in the Android Piper build stage')
         }
         if (!new File(stage, 'fixture/de_DE-thorsten_scratch-medium.onnx').isFile()) {

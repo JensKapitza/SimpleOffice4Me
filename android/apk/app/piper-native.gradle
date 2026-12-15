@@ -9,7 +9,7 @@ if (piperStageDirectory) {
             throw new GradleException("Incomplete native Piper stage: ${name}")
         }
     }
-    if (libraries.files.size() != 2 || !new File(stage, 'assets/android-piper/espeak-data-v1.tar.gz').isFile()) {
+    if (libraries.files.size() != 2 || !new File(stage, 'assets/android-piper/espeak-data-v1.bundle').isFile()) {
         throw new GradleException('Unexpected native Piper staging tree')
     }
     android.sourceSets.main.jniLibs.srcDir(new File(stage, 'jni'))

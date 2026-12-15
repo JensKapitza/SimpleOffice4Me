@@ -52,3 +52,8 @@ Dieser Entwurf nutzt eingebautes Piper statt Android-Stimme oder Linux-Wheel.
 Die normale APK bleibt zunächst unverändert. Der separate CI-Test prüft
 deutsche Spracherzeugung ohne Internet mit einer ARM64-Test-APK. Eine regulär
 signierte APK und ein echtes Handy sind weitere Abnahmen.
+
+The eSpeak data is a gzip-compressed tar stream stored under the fixed asset
+`android-piper/espeak-data-v1.bundle`. The opaque suffix makes packaging retain
+that name and the original gzip bytes; acceptance verifies both and does not
+fall back to altered or external resources.

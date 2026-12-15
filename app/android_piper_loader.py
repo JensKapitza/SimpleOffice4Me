@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from . import android_piper_backend
 
-_ASSET = "android-piper/espeak-data-v1.tar.gz"
+_ASSET = "android-piper/espeak-data-v1.bundle"
 _REQUIRED = {"phondata", "phonindex", "phontab", "intonations", "de_dict", "en_dict"}
 _PCM = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t)
 _STOP = ctypes.CFUNCTYPE(ctypes.c_int)

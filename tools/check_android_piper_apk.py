@@ -7,7 +7,7 @@ from pathlib import Path
 import zipfile
 
 
-_ESPEAK = "android-piper/espeak-data-v1.tar.gz"
+_ESPEAK = "android-piper/espeak-data-v1.bundle"
 _VOICE = "de_DE-thorsten_scratch-medium.onnx"
 _MAX_MEMBER = 128 * 1024 * 1024
 
@@ -15,7 +15,12 @@ _MAX_MEMBER = 128 * 1024 * 1024
 def _member(archive: zipfile.ZipFile, name: str) -> zipfile.ZipInfo:
     matches = [entry for entry in archive.infolist() if entry.filename == name]
     if len(matches) != 1:
-        raise ValueError(f"{name}: expected exactly one APK entry, found {len(matches)}")
+        similar = [
+            entry.filename[:160] for entry in archive.infolist()
+            if entry.filename.startswith("assets/android-piper/")
+        ][:12] if name.startswith("assets/android-piper/") else []
+        detail = f"; Piper asset entries: {similar!r}" if similar else ""
+        raise ValueError(f"{name}: expected exactly one APK entry, found {len(matches)}{detail}")
     entry = matches[0]
     if not 0 < entry.file_size <= _MAX_MEMBER:
         raise ValueError(f"{name}: invalid APK entry size")

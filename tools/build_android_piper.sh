@@ -110,9 +110,10 @@ for notice in LICENSE ThirdPartyNotices.txt; do
         -o "$piper_assets/licenses/ONNX-$notice"
     test -s "$piper_assets/licenses/ONNX-$notice"
 done
-# Preserve third-party voice-language/phoneme dependencies and notices.
+# Preserve deterministic gzip bytes under an opaque APK asset suffix.
+# Android packaging can interpret .gz assets instead of copying them verbatim.
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-    -C "$work/espeak-host" -cf - espeak-ng-data | gzip -n > "$piper_assets/espeak-data-v1.tar.gz"
+    -C "$work/espeak-host" -cf - espeak-ng-data | gzip -n > "$piper_assets/espeak-data-v1.bundle"
 printf '%s\n' "Piper v1.8.0, eSpeak NG 212928b394a96e8fd2096616bfd54e17845c48f6, ONNX Runtime $ort_version" \
     > "$piper_assets/licenses/versions.txt"
 

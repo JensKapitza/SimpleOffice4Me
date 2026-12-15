@@ -62,7 +62,7 @@ class AndroidPiperLoaderTests(unittest.TestCase):
             "app.kids_piper_assets": SimpleNamespace(installed_model=lambda _: "")
         }))
         self.assertTrue(loader.register_apk_provider(self.root, required=True))
-        self.asset.assert_called_once_with("android-piper/espeak-data-v1.tar.gz")
+        self.asset.assert_called_once_with("android-piper/espeak-data-v1.bundle")
         self.asset.return_value.close.assert_called_once_with()
         self.library.assert_called_once_with(str(self.package / "libsimpleoffice_piper.so"))
         register.assert_called_once()
