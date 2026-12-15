@@ -33,16 +33,28 @@ for ((i=0; i<120; i++)); do
 done
 [[ "$(d shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
 d push "$payload" /data/local/tmp/ffmpeg-ci
+python3 - "$scratch" <<'PY'
+import sys
+import wave
+from pathlib import Path
+out = Path(sys.argv[1])
+(out / "red.ppm").write_bytes(b"P6\n64 64\n255\n" + bytes((255, 0, 0)) * 4096)
+with wave.open(str(out / "input.wav"), "wb") as stream:
+    stream.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+    stream.writeframes(bytes(3200))
+PY
+d push "$scratch/red.ppm" /data/local/tmp/ffmpeg-ci/red.ppm
+d push "$scratch/input.wav" /data/local/tmp/ffmpeg-ci/input.wav
 d shell sh -s >"$scratch/probe.json" <<'ANDROID'
 set -eu
 cd /data/local/tmp/ffmpeg-ci
 chmod 700 libffmpeg_tool.so libffprobe_tool.so
 unset LD_LIBRARY_PATH
-./libffmpeg_tool.so -v error -nostdin -f lavfi -i color=red:s=64x64:r=10 -t 0.4 -an -c:v mpeg4 sample.mp4
+./libffmpeg_tool.so -v error -nostdin -loop 1 -framerate 10 -i red.ppm -t 0.4 -an -c:v mpeg4 sample.mp4
 ./libffprobe_tool.so -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of json sample.mp4
 ./libffmpeg_tool.so -v error -nostdin -ss 0.1 -i sample.mp4 -an -frames:v 1 still.png
 test -s still.png
-./libffmpeg_tool.so -v error -nostdin -f lavfi -i sine=frequency=440:sample_rate=16000 -t 0.1 -c:a pcm_s16le sample.wav
+./libffmpeg_tool.so -v error -nostdin -i input.wav -c:a pcm_s16le sample.wav
 ./libffprobe_tool.so -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate -of json sample.wav > audio.json
 ANDROID
 d pull /data/local/tmp/ffmpeg-ci/still.png "$scratch/still.png"
