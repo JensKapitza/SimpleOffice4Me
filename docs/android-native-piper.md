@@ -15,6 +15,12 @@ Termux and Android's own system TTS never substitute for this provider.
   loader and renderer, generates two different non-silent PCM WAVs from the
   project’s pinned German voice and checks cancellation. The test APK is not
   the ordinary SimpleOffice APK or a release artifact.
+* The Setup page separates bundled engine availability from the German voice.
+  The download and selection remain explicit, with no new English download
+  allowed in the embedded APK. Android system voice remains separately opted in.
+* The FFmpeg and OCR drafts also edit Android runtime/setup surfaces. Keep the
+  separate stage/feature checks when rebasing; resolve shared-context conflicts
+  without replacing their branches' capability inventory entries.
 * Before opted-in public distribution, review all corresponding-source and
   notice obligations, build/install the ordinary signed APK, verify the
   ordinary setup/Reader/Kids flow and confirm behavior on a physical Android

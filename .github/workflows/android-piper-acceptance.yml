@@ -56,7 +56,7 @@ jobs:
           done < "$fixture/checksums"
           (cd "$fixture" && sha256sum --strict --check checksums)
           rm "$fixture/checksums"
-      - name: Build unsigned isolated acceptance app
+      - name: Build debug-signed isolated acceptance app
         run: gradle -p tests/android-piper-smoke --no-daemon assembleDebug
       - name: Check packaged ARM64 libraries and run real speech offline
         run: |

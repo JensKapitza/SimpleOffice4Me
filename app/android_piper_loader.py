@@ -103,9 +103,12 @@ def register_apk_provider(document_root: Path) -> bool:
     # explicit download controls, not arbitrary local ONNX files.
     from .kids_piper_assets import installed_model as german_model
 
-    def render(text, model, config, emit, stopped):
+    def accepts(model: Path) -> bool:
         allowed = german_model(document_root)
-        if not allowed or Path(allowed) != model or stopped():
+        return bool(allowed and Path(allowed) == model)
+
+    def render(text, model, config, emit, stopped):
+        if not accepts(model) or stopped():
             return False
         callback_error = []
 
@@ -129,5 +132,5 @@ def register_apk_provider(document_root: Path) -> bool:
             raise callback_error[0]
         return rendered == 1
 
-    android_piper_backend.register_provider(render)
+    android_piper_backend.register_provider(render, accepts=accepts)
     return True

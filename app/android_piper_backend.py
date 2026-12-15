@@ -29,19 +29,25 @@ class _Provider(Protocol):
 
 
 _provider: _Provider | None = None
+_accepts_model: Callable[[Path], bool] | None = None
 _synthesis_slot = threading.Lock()
 
 
-def register_provider(provider: _Provider) -> None:
+def register_provider(provider: _Provider, *, accepts: Callable[[Path], bool] | None = None) -> None:
     """Register from platform startup only, never from an HTTP or WebView request."""
-    global _provider
+    global _provider, _accepts_model
     if not callable(provider):
         raise TypeError("Expected an Android Piper provider")
+    _accepts_model = accepts
     _provider = provider
 
 
 def available() -> bool:
     return _provider is not None
+
+
+def supports_model(model: str | Path) -> bool:
+    return available() and (_accepts_model is None or _accepts_model(Path(model)))
 
 
 def _check_file(path: Path, limit: int) -> None:
@@ -64,6 +70,8 @@ def render(text: str, model: str, output: Path, *, cancel_event=None) -> None:
     model_path = Path(model)
     if not model_path.is_absolute() or model_path.suffix.casefold() != ".onnx":
         raise ValueError("Invalid Piper model path")
+    if not supports_model(model_path):
+        raise RuntimeError("Bundled Android Piper does not support this voice")
     config_path = model_path.with_name(model_path.name + ".json")
     _check_file(model_path, MAX_MODEL_BYTES)
     _check_file(config_path, MAX_CONFIG_BYTES)

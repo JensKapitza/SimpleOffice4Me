@@ -15,7 +15,7 @@ import time
 from uuid import uuid4
 
 from . import (
-    english_voice_assets, kids_hand_assets, kids_piper_assets, optional_hand_game_install, optional_piper_runtime,
+    android_piper_backend, english_voice_assets, kids_hand_assets, kids_piper_assets, optional_hand_game_install, optional_piper_runtime,
     optional_ffmpeg_runtime, optional_ocr_runtime,
 )
 from .document_store_core import CONTROL_DIR, atomic_json_write
@@ -266,12 +266,20 @@ def _execute(root: Path, feature: str, job_id: str) -> None:
         _ADMISSION.release()
 
 
+def piper_engine_available(root: str | Path) -> bool:
+    if bundled_android_runtime():
+        return android_piper_backend.available()
+    return bool(resolve_command("piper", root))
+
+
 def queue(root: str | Path, feature: str, *, manual_hand_directory: str = "") -> str:
     if feature not in FEATURES:
         raise ValueError("unknown optional capability")
     root = Path(root).resolve()
     if feature == "kids-hand" and (manual_hand_directory or not optional_hand_game_install.install_supported()):
         return "manual"
+    if feature == PIPER_ENGINE and bundled_android_runtime():
+        return "ready" if piper_engine_available(root) else "unsupported"
     if feature == PIPER_ENGINE and not optional_piper_runtime.install_supported():
         return "unsupported"
     if feature == FFMPEG_RUNTIME and not optional_ffmpeg_runtime.install_supported():
@@ -285,6 +293,9 @@ def queue(root: str | Path, feature: str, *, manual_hand_directory: str = "") ->
         state = _job_state(data.get(feature))
         if state in _ACTIVE:
             return state
+        if bundled_android_runtime() and (feature == ENGLISH_VOICE_PACKAGE
+                or (feature == VOICE_PACKAGE and not piper_engine_available(root))):
+            return "unsupported"
         if ((feature == VOICE_PACKAGE and kids_piper_assets.installed_model(root))
                 or (feature == "kids-hand" and kids_hand_assets.ready(
                     optional_hand_game_install.asset_directory(root, "")))
@@ -294,9 +305,6 @@ def queue(root: str | Path, feature: str, *, manual_hand_directory: str = "") ->
                                                        for name in ("ffmpeg", "ffprobe", "ffplay")))
                 or (feature == OCR_RUNTIME and optional_ocr_runtime.ready(root))):
             return "ready"
-        if feature in {VOICE_PACKAGE, ENGLISH_VOICE_PACKAGE} and bundled_android_runtime() \
-                and not resolve_command("piper", root):
-            return "unsupported"
         required = {
             VOICE_PACKAGE: _VOICE_INSTALL_SPACE,
             "kids-hand": _HAND_INSTALL_SPACE,
@@ -351,13 +359,14 @@ def _voice_file_status(value: object) -> str:
 
 def reader_choice_available(root: str | Path) -> bool:
     """The optional Reader choice never downloads, launches, or repairs an engine."""
-    return bool(resolve_command("piper", root) and kids_piper_assets.installed_model(root))
+    return bool(piper_engine_available(root) and kids_piper_assets.installed_model(root))
 
 
 def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str, str | bool]:
     """Read configuration/verified manifests only; no subprocesses or network calls."""
     root = Path(root).resolve()
-    available = bool(resolve_command("piper", root))
+    available = piper_engine_available(root)
+    android = bundled_android_runtime()
     media = SettingsStore(root).settings()["media"]
     voice = _voice_file_status(media.get("piper_model"))
     english = _voice_file_status(media.get("piper_model_en"))
@@ -368,6 +377,14 @@ def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str,
     managed_english_path = english_voice_assets.installed_model(root)
     managed_english = bool(managed_english_path)
     managed_english_selected = bool(managed_english_path and media.get("piper_model_en") == managed_english_path)
+    if android:
+        # Keep prior desktop configuration, but Android cannot use arbitrary
+        # model paths or this desktop-managed English voice.
+        managed_english_selected = False
+        english = "unsupported"
+        configured = str(media.get("piper_model") or "").strip()
+        if configured and not android_piper_backend.supports_model(configured):
+            voice = "invalid"
     jobs = _read(root)
     voice_job = _job_state(jobs.get(VOICE_PACKAGE))
     if voice_job in _ACTIVE:
@@ -381,6 +398,8 @@ def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str,
     english_job = _job_state(jobs.get(ENGLISH_VOICE_PACKAGE))
     if english_job in _ACTIVE:
         english_package = english_job
+    elif android:
+        english_package = "unsupported"
     elif managed_english:
         english_package = "ready"
     elif english_job in {"failed", "ready"}:
@@ -447,8 +466,12 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
     elif system == "Darwin" and architecture == "arm64":
         architecture = "apple-silicon"
 
-    piper = resolve_command("piper", root)
-    voice_download_supported = not bundled_android_runtime() or bool(piper)
+    android = bundled_android_runtime()
+    native_piper = android and android_piper_backend.available()
+    can_install_piper = not android and optional_piper_runtime.install_supported()
+    piper = None if android else resolve_command("piper", root)
+    voice_download_supported = not android or native_piper
+    english_voice_download_supported = not android
     ffmpeg = resolve_command("ffmpeg", root)
     ffprobe = resolve_command("ffprobe", root)
     ffplay = resolve_command("ffplay", root)
@@ -476,32 +499,35 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
             piper_from_app = Path(piper).resolve().is_relative_to((root / CONTROL_DIR / "components").resolve())
         except (OSError, RuntimeError, ValueError):
             piper_from_app = False
-    if piper_job in _ACTIVE or piper_job == "cancelled":
+    if native_piper:
+        piper_status = "installed"
+    elif piper_job in _ACTIVE or piper_job == "cancelled":
         piper_status = piper_job
     elif piper:
         piper_status = "installed"
     elif piper_job == "failed":
         piper_status = "failed"
     else:
-        piper_status = "missing" if optional_piper_runtime.install_supported() else "unsupported"
+        piper_status = "missing" if can_install_piper else "unsupported"
     components = [
         {"id": PIPER_ENGINE, "status": piper_status, "managed": piper_from_app,
-         "install_feature": PIPER_ENGINE if not piper and optional_piper_runtime.install_supported() else None,
+         "install_feature": PIPER_ENGINE if not piper and can_install_piper else None,
          "download_bytes": (sum(item.size for item in optional_piper_runtime.manifest())
-                            if not piper and optional_piper_runtime.install_supported() else 0),
-         "required_bytes": _PIPER_ENGINE_INSTALL_SPACE if not piper and optional_piper_runtime.install_supported() else 0,
-         "version": optional_piper_runtime.installed_version(root),
+                            if not piper and can_install_piper else 0),
+         "required_bytes": _PIPER_ENGINE_INSTALL_SPACE if not piper and can_install_piper else 0,
+         "version": "1.8.0" if native_piper else optional_piper_runtime.installed_version(root),
          "license": optional_piper_runtime.LICENSE,
          "wheel_python": optional_piper_runtime.wheel_python_version(),
          "wheels": [{"name": item.filename, "size": item.size, "sha256": item.digest,
                      "url": item.url} for item in optional_piper_runtime.manifest()],
-         "detail": "app-managed" if piper_from_app else "host" if piper else
-         "available-here" if optional_piper_runtime.install_supported() else "not-installable-here"},
+         "detail": "android-bundled" if native_piper else "app-managed" if piper_from_app else "host" if piper else
+         "available-here" if can_install_piper else "not-installable-here"},
         {"id": "german-voice", "status": str(readiness_state["reader_default"]), "managed": False},
         {"id": "english-voice", "status": str(readiness_state["english_voice_package"]), "managed": True,
-         "install_feature": ENGLISH_VOICE_PACKAGE if voice_download_supported else None,
-         "download_bytes": sum(item.size for item in english_voice_assets.asset_manifest()) if voice_download_supported else 0,
-         "required_bytes": _ENGLISH_VOICE_INSTALL_SPACE if voice_download_supported else 0,
+         "install_feature": ENGLISH_VOICE_PACKAGE if english_voice_download_supported else None,
+         "download_bytes": sum(item.size for item in english_voice_assets.asset_manifest())
+         if english_voice_download_supported else 0,
+         "required_bytes": _ENGLISH_VOICE_INSTALL_SPACE if english_voice_download_supported else 0,
          "detail": str(readiness_state["reader_english"])},
         {"id": "ffmpeg", "status": (ffmpeg_job if ffmpeg_job in _ACTIVE or ffmpeg_job == "cancelled" else
          "installed" if ffmpeg and ffprobe and ffplay else "failed" if ffmpeg_job == "failed" else
@@ -553,8 +579,10 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
     return {"runtime": runtime, "architecture": architecture, "python_runtime": python_runtime,
             "components": components,
             "voice_download_supported": voice_download_supported,
-            "supported_install_features": ([VOICE_PACKAGE, "kids-hand", ENGLISH_VOICE_PACKAGE]
-                                           if voice_download_supported else ["kids-hand"])
-            + ([PIPER_ENGINE] if optional_piper_runtime.install_supported() else [])
+            "english_voice_download_supported": english_voice_download_supported,
+            "supported_install_features": ["kids-hand"]
+            + ([VOICE_PACKAGE] if voice_download_supported else [])
+            + ([ENGLISH_VOICE_PACKAGE] if english_voice_download_supported else [])
+            + ([PIPER_ENGINE] if can_install_piper else [])
             + ([FFMPEG_RUNTIME] if optional_ffmpeg_runtime.install_supported() else [])
             + ([OCR_RUNTIME] if optional_ocr_runtime.install_supported() else [])}

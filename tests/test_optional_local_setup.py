@@ -113,6 +113,24 @@ class OptionalLocalSetupTests(PublicHttpTestCase):
             self.assertIsNotNone(page.select_one('a[href="#kids-hand"]'))
             submit.assert_not_called()
 
+    def test_bundled_piper_offers_only_verified_german_model_and_never_linux_installer(self):
+        with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}), \
+                patch.object(optional.android_piper_backend, "available", return_value=True), \
+                patch.object(optional.kids_piper_assets, "installed_model", return_value=""), \
+                patch.object(optional._WORKERS, "submit") as submit:
+            inventory = optional.component_inventory(self.root)
+            row = next(item for item in inventory["components"] if item["id"] == "piper-engine")
+            self.assertEqual("android-bundled", row["detail"])
+            self.assertIsNone(row["install_feature"])
+            self.assertIn("voice-package", inventory["supported_install_features"])
+            self.assertNotIn("english-voice", inventory["supported_install_features"])
+            page = document(self.client.get(SETUP))
+            self.assertIsNotNone(page.select_one('#voice-package button[value="voice-package"]'))
+            self.assertIsNone(page.select_one('#english-voice button[value="english-voice"]'))
+            self.assertEqual("ready", optional.queue(self.root, "piper-engine"))
+            self.assertEqual("unsupported", optional.queue(self.root, "english-voice"))
+            submit.assert_not_called()
+
     def test_android_keeps_an_existing_model_job_cancellable_without_new_download(self):
         with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}), \
                 patch.object(optional, "resolve_command", return_value=None), \

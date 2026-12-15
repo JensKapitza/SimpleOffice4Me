@@ -1,8 +1,8 @@
 """Short, private audio responses using a configured local speech engine."""
 from __future__ import annotations
 
-import sys
 import json
+import sys
 import tempfile
 import threading
 import wave
@@ -199,7 +199,9 @@ def _speech_choice(scope, language, piper_model):
             return None, settings
         try:
             model = piper_model(language)
-            # A model alone is not runnable with the existing Piper CLI.
+            # Native Android accepts only verified voices for this bundle.
+            if hasattr(sys, "getandroidapilevel") and not android_piper_backend.supports_model(model):
+                return None, settings
             if not Path(str(model) + ".json").is_file():
                 return None, settings
             return model, None
