@@ -381,6 +381,8 @@ def upload():
             return jsonify({"ok": False, "stored": stored, "expected": len(files),
                             "retryable": retryable, "errors": errors}), 409
         result = {"ok": True, "stored": stored}
+        if stored and not folder_import:
+            result["refresh_documents"] = True
         if retained_metadata:
             result["retained_metadata"] = True
         return jsonify(result), 200

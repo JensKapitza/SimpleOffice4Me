@@ -372,10 +372,10 @@ class FolderImportBrowserTests(unittest.TestCase):
                     expect(total).to_have_attribute("max", str(len(pdf)))
                     expect(page.locator("#pick-document-files")).to_be_disabled()
                     allow_response.set()
-                    expect(page.locator("#document-selection")).to_contain_text(_FILE_COMPLETED_RE)
-                    expect(active).to_be_hidden()
-                    expect(total).to_have_attribute("value", str(len(pdf)))
-                    expect(progress.locator("[data-import-confirmed]")).to_contain_text("1 / 1")
+                    expect(page.locator(".document-tree summary").get_by_text(filename, exact=True)).to_be_visible()
+                    expect(page.locator("#main-content .alert-info").filter(
+                        has_text="vollständig und hashbasiert importiert",
+                    )).to_have_count(1)
                     root = Path(app.config["DOCUMENT_ROOT"])
                     stored = list(root.rglob(filename))
                     self.assertEqual(1, len(stored))
@@ -780,7 +780,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                 self.assertTrue(page.locator("#archive").is_enabled())
                 self.assertEqual("files", page.locator("#document-files").get_attribute("name"))
                 page.locator("#document-upload-form button[type=submit]").click()
-                expect(page.locator("#document-selection")).to_contain_text(_FILE_COMPLETED_RE)
+                expect(page.locator(".document-tree summary").get_by_text("plain.txt", exact=True)).to_be_visible()
             finally:
                 context.close()
                 browser.close()
@@ -799,17 +799,18 @@ class FolderImportBrowserTests(unittest.TestCase):
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
-                if not page.locator("#document-folder").evaluate("input => 'webkitdirectory' in input"):
-                    self.skipTest("Chromium on this host does not expose webkitdirectory")
                 page.evaluate("""() => {
                   window.SimpleOfficeDocumentUpload.send = async () => new Response(JSON.stringify({
                     ok: false,
                     stored: 0,
+                    refresh_documents: true,
                     expected: 1,
                     errors: ['read-only destination'],
                   }), {status: 409, headers: {'Content-Type': 'application/json'}});
                 }""")
-                self._select_folder_files(page, ["root/locked.txt"])
+                page.locator("#document-files").set_input_files({
+                    "name": "locked.txt", "mimeType": "text/plain", "buffer": b"fixture",
+                })
                 page.locator("#document-upload-form button[type=submit]").click()
                 expect(page.locator("#document-selection")).to_contain_text("read-only destination")
             finally:
