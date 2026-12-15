@@ -196,7 +196,8 @@ public final class BootstrapActivity extends Activity {
                         accountEmail == null ? "" : accountEmail,
                         bootstrapToken,
                         lanAddresses,
-                        BuildConfig.DEBUG);
+                        BuildConfig.DEBUG,
+                        getApplicationInfo().nativeLibraryDir);
                 showStatus("Lokales Benutzerkonto wird vorbereitet …", true);
                 startupStage("python-start-returned");
                 waitForBackend();

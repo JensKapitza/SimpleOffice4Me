@@ -1,0 +1,52 @@
+name: Android FFmpeg native preparation
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-ffmpeg-native.yml'
+      - 'tools/build_android_ffmpeg.sh'
+      - 'tools/test_android_ffmpeg_emulator.sh'
+      - 'tools/stage_android_ffmpeg_jnilibs.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ffmpeg-native-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  ffmpeg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    env:
+      ABI: ${{ matrix.abi }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install same NDK as the main Android APK
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;30.0.16248370'
+      - name: Verify upstream source and compile native FFmpeg and ffprobe
+        run: bash tools/build_android_ffmpeg.sh "$ANDROID_HOME/ndk/30.0.16248370" "$ABI" "$RUNNER_TEMP/simpleoffice-ffmpeg"
+      - name: Stage shared library names and verify Android ELF alignment
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patchelf
+          bash tools/stage_android_ffmpeg_jnilibs.sh "$RUNNER_TEMP/simpleoffice-ffmpeg" "$RUNNER_TEMP/simpleoffice-ffmpeg-jni"
+      - name: Enable KVM for this disposable emulator runner
+        if: matrix.abi == 'x86_64'
+        run: |
+          set -euo pipefail
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - name: Exercise local MP4, ffprobe and preview image on Android
+        if: matrix.abi == 'x86_64'
+        run: bash tools/test_android_ffmpeg_emulator.sh "$RUNNER_TEMP/simpleoffice-ffmpeg-jni"
