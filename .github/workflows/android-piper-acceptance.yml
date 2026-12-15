@@ -39,7 +39,16 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-disabled: true
+      - name: Reuse the pinned Piper ONNX download for this PR
+        if: github.event_name == 'pull_request'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/simpleoffice-piper-onnx-v1
+          key: piper-onnx-test-v1-${{ runner.os }}-${{ hashFiles('tools/fetch_android_piper_onnx.sh') }}
+
       - name: Pin Android NDK and generate native bundle
+        env:
+          SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE: ${{ github.event_name == 'pull_request' && format('{0}/simpleoffice-piper-onnx-v1', runner.temp) || '' }}
         run: |
           echo "CHAQUOPY_BUILD_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
           echo "SIMPLEOFFICE_ANDROID_PIPER_STAGE=$RUNNER_TEMP/simpleoffice-piper" >> "$GITHUB_ENV"

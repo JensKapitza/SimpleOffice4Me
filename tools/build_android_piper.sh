@@ -34,23 +34,8 @@ checkout espeak espeak-ng/espeak-ng 212928b394a96e8fd2096616bfd54e17845c48f6 # u
 # Never add this AAR's Java package, telemetry ContentProvider or manifest.
 ort_version=1.30.0
 ort_name="onnxruntime-android-$ort_version.aar"
-ort_sha=e7fb945e402205f6db858d65bb78d2bdb0812317b383976c9e3bceb4862c73f1
-ort_maven="https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$ort_version"
-# Leave longer gaps after upstream throttling. Bound retries and retain both
-# digest checks before any native asset can be extracted or packaged.
-ort_retry=(--retry 4 --retry-delay 15 --retry-max-time 120)
-printf 'Fetching pinned ONNX Runtime %s AAR from Maven Central\n' "$ort_version"
-curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    "${ort_retry[@]}" --max-time 180 -o "$work/$ort_name" "$ort_maven/$ort_name"
-echo "$ort_sha  $work/$ort_name" | sha256sum --strict --check
-# Cross-check the independently pinned SHA-256 with Maven Central's publisher
-# checksum. A missing or malformed checksum is not a successful build.
-printf 'Fetching publisher ONNX Runtime %s checksum from Maven Central\n' "$ort_version"
-curl --fail --silent --show-error --proto '=https' "${ort_retry[@]}" \
-    --max-time 60 -o "$work/ort.sha1" "$ort_maven/$ort_name.sha1"
-official_sha1=$(tr -d '[:space:]' < "$work/ort.sha1")
-[[ "$official_sha1" =~ ^[0-9a-f]{40}$ ]]
-echo "$official_sha1  $work/$ort_name" | sha1sum --strict --check
+# Accept only validated AAR bytes, regardless of transport.
+bash "$root/tools/fetch_android_piper_onnx.sh" "$work"
 mkdir -p "$work/ort"
 unzip -q "$work/$ort_name" "jni/$abi/libonnxruntime.so" 'headers/*.h' -d "$work/ort"
 
@@ -129,7 +114,7 @@ mkdir -p "$source/upstream" "$source/android/apk/app/src/main/cpp" "$source/tool
 cp -R "$work/piper" "$source/upstream/piper1-gpl"
 cp -R "$work/espeak" "$source/upstream/espeak-ng"
 cp -R "$root/android/apk/app/src/main/cpp/piper" "$source/android/apk/app/src/main/cpp/"
-cp "$root/tools/build_android_piper.sh" "$source/tools/"
+cp "$root/tools/build_android_piper.sh" "$root/tools/fetch_android_piper_onnx.sh" "$source/tools/"
 cp -R "$piper_assets/licenses" "$source/licenses"
 tar --exclude=.git --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
     -C "$work/source" -cf - python-app | gzip -n > "$out/piper-corresponding-source.tar.gz"

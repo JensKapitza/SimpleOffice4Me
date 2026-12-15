@@ -914,7 +914,16 @@ jobs:
             echo "needed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Reuse the pinned Piper ONNX download for this PR
+        if: steps.piper-acceptance.outputs.needed == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/simpleoffice-piper-onnx-v1
+          key: piper-onnx-test-v1-${{ runner.os }}-${{ hashFiles('tools/fetch_android_piper_onnx.sh') }}
+
       - name: Verify FFmpeg, photo OCR and Piper on the same staged ARM64 app
+        env:
+          SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE: ${{ github.event_name == 'pull_request' && format('{0}/simpleoffice-piper-onnx-v1', runner.temp) || '' }}
         if: steps.piper-acceptance.outputs.needed == 'true'
         timeout-minutes: 60
         shell: bash

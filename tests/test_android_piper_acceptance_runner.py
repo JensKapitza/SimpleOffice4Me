@@ -51,8 +51,7 @@ class AndroidPiperAcceptanceRunnerTests(unittest.TestCase):
         self.assertNotEqual(0, self._gate(f"{_MARKER}\nINSTRUMENTATION_CODE: -1\n", status=2).returncode)
 
     def test_pinned_onnx_download_retries_both_files_and_rejects_changed_bytes(self):
-        recipe = (_RUNNER.parent / "build_android_piper.sh").read_text(encoding="utf-8")
-        recipe = recipe[recipe.index("ort_version="):recipe.index('mkdir -p "$work/ort"')]
+        recipe = (_RUNNER.parent / "fetch_android_piper_onnx.sh").read_text(encoding="utf-8")
         artifact = b"synthetic AAR fixture"
         import re
         recipe, pins = re.subn(r"^ort_sha=[0-9a-f]{64}$", "ort_sha=" + hashlib.sha256(artifact).hexdigest(),
@@ -74,16 +73,54 @@ class AndroidPiperAcceptanceRunnerTests(unittest.TestCase):
             )
             stub.chmod(0o700)
             digest = hashlib.sha1(artifact).hexdigest()
+            base = Path(name)
+            recipe_path = base / "recipe.sh"
+            recipe_path.write_text(recipe, encoding="utf-8")
+            output = base / "output"
+            output.mkdir()
+            env = {**os.environ, "PATH": name + os.pathsep + os.environ["PATH"],
+                   "SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE": ""}
+
+            def fetch(**values):
+                return subprocess.run(
+                    ["bash", str(recipe_path), str(output)],
+                    env={**env, **values}, capture_output=True, text=True, timeout=5, check=False,
+                )
+
             for payload, publisher, valid in (
                 (artifact.decode(), digest, True),
                 ("changed artifact", digest, False),
                 (artifact.decode(), "0" * 40, False),
             ):
                 with self.subTest(payload=payload, publisher=publisher):
-                    result = subprocess.run(
-                        ["bash", "-c", 'set -euo pipefail\nwork="$ONNX_FIXTURE_DIR"\n' + recipe],
-                        env={**os.environ, "PATH": name + os.pathsep + os.environ["PATH"],
-                             "ONNX_FIXTURE_DIR": name, "PAYLOAD": payload, "PUBLISHER": publisher},
-                        capture_output=True, text=True, timeout=5, check=False,
-                    )
+                    result = fetch(PAYLOAD=payload, PUBLISHER=publisher)
                     self.assertEqual(valid, result.returncode == 0, result.stderr)
+
+            cache = base / "cache"
+            env["SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE"] = str(cache)
+            rejected = fetch(PAYLOAD="changed artifact", PUBLISHER=digest)
+            self.assertNotEqual(0, rejected.returncode)
+            self.assertFalse(cache.exists(), "must not cache a failed validation")
+            cold = fetch(PAYLOAD=artifact.decode(), PUBLISHER=digest)
+            self.assertEqual(0, cold.returncode, cold.stderr)
+            archive, = cache.glob("*.aar")
+            self.assertEqual(artifact, archive.read_bytes())
+            self.assertEqual(digest, (cache / "ort.sha1").read_text(encoding="ascii"))
+
+            stub.write_text('#!/bin/sh\nexit 52\n', encoding="utf-8")
+            for file in output.iterdir():
+                file.unlink()
+            warm = fetch()
+            self.assertEqual(0, warm.returncode, warm.stderr)
+            self.assertIn("Verified cached ONNX Runtime", warm.stdout)
+            self.assertEqual(artifact, (output / archive.name).read_bytes())
+            for path, invalid in ((archive, b"tampered"), (cache / "ort.sha1", b"0" * 40)):
+                with self.subTest(path=path.name):
+                    saved = path.read_bytes()
+                    path.write_bytes(invalid)
+                    checked = fetch()
+                    self.assertNotEqual(0, checked.returncode, checked.stderr)
+                    self.assertNotIn("Fetching", checked.stdout)
+                    path.write_bytes(saved)
+            (cache / "ort.sha1").unlink()
+            self.assertNotEqual(0, fetch().returncode, "partial cache must fail closed")
