@@ -1,4 +1,5 @@
 from __future__ import annotations
+import io
 import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -87,3 +88,17 @@ class Tests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 stage(self.apk, self.source, self.out)
         self.assertFalse(list(self.out.iterdir()))
+
+    def test_source_bundle_from_different_fixture_fails_even_with_current_file_hashes(self):
+        bundle, receipt = stage(self.apk, self.source, self.out)
+        with tarfile.open(bundle, "r:") as archive:
+            contents = {m.name: archive.extractfile(m).read() for m in archive}
+        contents[self.upstream.name] = b"corresponding source from another build fixture"
+        with tarfile.open(bundle, "w", format=tarfile.USTAR_FORMAT) as archive:
+            for name, raw in contents.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(raw)
+                archive.addfile(member, io.BytesIO(raw))
+        receipt.write_text(f"{digest(self.apk)}  {self.apk.name}\n{digest(bundle)}  {bundle.name}\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "Archived FFmpeg source differs"):
+            verify(self.apk, self.out)

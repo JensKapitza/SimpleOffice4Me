@@ -83,12 +83,45 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
     return bundle, receipt
 
 
+def verify_archive_contents(apk: Path, bundle: Path) -> None:
+    """Compare the archived native source with the notice embedded in the verified APK."""
+    with zipfile.ZipFile(apk) as packaged:
+        record_name = ZIP_NOTICE + "SHA256SUMS"
+        records = [item for item in packaged.infolist() if item.filename == record_name]
+        if len(records) != 1 or not 1 <= records[0].file_size <= 256:
+            raise ValueError("Invalid FFmpeg source record in APK")
+        checksum = packaged.read(records[0])
+        record = RECORD.fullmatch(checksum)
+        if not record:
+            raise ValueError("Invalid FFmpeg source record in APK")
+        upstream = record[2].decode("ascii")
+        names = {*FIXED_FILES, upstream, upstream + ".asc"}
+        with tarfile.open(bundle, "r:") as archive:
+            members = {}
+            for member in archive:
+                limit = 128 * 1024**2 if member.name == upstream else 1024**2
+                if (member.name not in names or member.name in members or
+                        member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or
+                        member.pax_headers or not 1 <= member.size <= limit):
+                    raise ValueError("Unexpected entry in Android FFmpeg source archive")
+                members[member.name] = member
+            if members.keys() != names:
+                raise ValueError("Android FFmpeg corresponding source is incomplete")
+            for name in ("SHA256SUMS", "COPYING.LGPLv2.1", "LICENSE.md"):
+                with archive.extractfile(members[name]) as stream:
+                    require_notice(packaged, name, stream.read())
+            with archive.extractfile(members[upstream]) as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != record[1].decode("ascii"):
+                    raise ValueError("Archived FFmpeg source differs from the APK's recorded SHA-256")
+
+
 def verify(apk: Path, directory: Path) -> tuple[Path, Path]:
     bundle = regular(directory / BUNDLE, 140 * 1024**2)
     receipt = regular(directory / RECEIPT, 512)
     expected = f"{digest(regular(apk, 2 * 1024**3 - 1))}  {apk.name}\n{digest(bundle)}  {bundle.name}\n"
     if receipt.read_text(encoding="ascii") != expected:
         raise ValueError("FFmpeg source receipt does not match the APK and source bundle")
+    verify_archive_contents(apk, bundle)
     return bundle, receipt
 
 def main() -> None:
