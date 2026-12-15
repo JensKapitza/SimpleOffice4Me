@@ -16,6 +16,7 @@
 !.github/workflows/tauri-build.yml
 !.github/workflows/docker-build.yml
 !.github/workflows/project-release.yml
+!.github/workflows/project-preview-release.yml
 !.github/workflows/server-deb-build.yml
 !.github/workflows/scorecard.yml
 !.github/workflows/security-quickwins.yml
