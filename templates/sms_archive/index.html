@@ -58,6 +58,15 @@
         {% if has_next %}<button class="btn btn-outline-secondary" name="page" value="{{ page + 1 }}" type="submit">{{ 'Next page' if en else 'Nächste Seite' }}</button>{% endif %}
       </div>
     </form>
+    {% if not search_error and search_filters.date_from and search_filters.date_to %}
+    <form method="post" action="{{ url_for('sms_archive.backup_range') }}" class="mt-2" data-sms-search-range-preview>
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="date_from" value="{{ search_filters.date_from }}">
+      <input type="hidden" name="date_to" value="{{ search_filters.date_to }}">
+      <p class="small mb-1">{{ 'Includes all archived messages in these dates, not only the search results. The preview does not download anything.' if en else 'Erfasst alle archivierten SMS in diesem Zeitraum, nicht nur die Suchtreffer. Die Vorschau lädt nichts herunter.' }}</p>
+      <button class="btn btn-outline-secondary" type="submit" name="stage" value="preview">{{ 'Preview backup for these dates' if en else 'Sicherungsvorschau für diesen Zeitraum' }}</button>
+    </form>
+    {% endif %}
     {% if messages %}
     {# A file response leaves this page alive, including after a canceled native picker. #}
     <form method="post" action="{{ url_for('sms_archive.export') }}" class="mt-3" data-allow-multiple-submit="true">
