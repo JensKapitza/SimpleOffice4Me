@@ -76,28 +76,40 @@ def _asset_dir(context, jclass) -> Path:
     return target
 
 
-def register_apk_provider(document_root: Path) -> bool:
-    """Return false in ordinary APKs built without the native Piper bundle."""
+def register_apk_provider(document_root: Path, *, required: bool = False) -> bool:
+    """Register from the installed package; ordinary APKs may omit Piper."""
     from java import jclass
 
     context = jclass("com.chaquo.python.Python").getPlatform().getApplication()
-    if "espeak-data-v1.tar.gz" not in list(context.getAssets().list("android-piper")):
-        return False
-
     # Load only the named package-installed ELF from Android's linker
     # namespace, never an executable copied into the writable app home.
     installed = Path(str(context.getApplicationInfo().nativeLibraryDir)) / "libsimpleoffice_piper.so"
-    if not installed.is_file():
+    if not installed.is_absolute() or not installed.is_file():
+        if required:
+            raise RuntimeError("piper_native_library_not_extracted")
         return False
-    library = ctypes.CDLL(str(installed))
-    library.simpleoffice_piper_abi.argtypes = []
-    library.simpleoffice_piper_abi.restype = ctypes.c_int
-    if library.simpleoffice_piper_abi() != 1:
-        return False
-    synth = library.simpleoffice_piper_render
+    # Open the fixed asset through AssetManager, rather than relying on how
+    # Chaquopy converts Java String[] entries during directory enumeration.
+    try:
+        context.getAssets().open(_ASSET).close()
+    except Exception as exc:
+        raise RuntimeError("piper_espeak_asset_unavailable") from exc
+    try:
+        library = ctypes.CDLL(str(installed))
+        library.simpleoffice_piper_abi.argtypes = []
+        library.simpleoffice_piper_abi.restype = ctypes.c_int
+        abi = library.simpleoffice_piper_abi()
+        synth = library.simpleoffice_piper_render
+    except (OSError, AttributeError) as exc:
+        raise RuntimeError("piper_native_linker_or_symbol_error") from exc
+    if abi != 1:
+        raise RuntimeError(f"piper_native_abi_mismatch:{abi}")
     synth.argtypes = [ctypes.c_char_p] * 4 + [_PCM, _STOP]
     synth.restype = ctypes.c_int
-    path = _asset_dir(context, jclass)
+    try:
+        path = _asset_dir(context, jclass)
+    except Exception as exc:
+        raise RuntimeError("piper_espeak_data_initialization_failed") from exc
 
     # Accept only models installed through the existing checksum-verified,
     # explicit download controls, not arbitrary local ONNX files.

@@ -13,7 +13,7 @@ from app.kids_piper_assets import installed_model
 def accept(directory):
     root = Path(directory)
     assert not backend.available(), "Provider was active before bootstrap"
-    assert register_apk_provider(root), "Provider registration did not succeed"
+    assert register_apk_provider(root, required=True), "Provider registration did not succeed"
     assert backend.available(), "Provider not active after registration"
     model = installed_model(root)
     assert model, "The installed voice or its configuration did not match the pinned digest"

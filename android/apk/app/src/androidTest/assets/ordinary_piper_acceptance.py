@@ -5,11 +5,15 @@ from pathlib import Path
 import tempfile
 import wave
 
-from app import android_piper_backend, kids_piper_assets, optional_local_setup
+from app import android_piper_backend, android_piper_loader, kids_piper_assets, optional_local_setup
 from app.audio_output_engine import render_tts
 
 root = Path(os.environ["SIMPLEOFFICE_DOCUMENT_ROOT"])
-assert android_piper_backend.available(), "Piper did not register in ordinary app startup"
+if not android_piper_backend.available():
+    # Diagnose the absent production registration without allowing this test
+    # to pass after any second or test-only attempt.
+    android_piper_loader.register_apk_provider(root, required=True)
+    raise AssertionError("Native Piper only registered on retry after ordinary app startup")
 fixture_dir = kids_piper_assets._voice_dir(root)
 fixture_dir.mkdir(parents=True, exist_ok=True)
 assert not any(fixture_dir.iterdir()), "Expected a new disposable app profile"
