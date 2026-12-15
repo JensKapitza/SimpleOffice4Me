@@ -61,9 +61,10 @@ function page(size, language = 'en') {
       requests[index].resolve({ok: true, json: async () => ({updated, failed})});
       await tick();
     },
-    async archive(index, statusCode) {
+    async archive(index, statusCode, fields = {}, size) {
       requests[index].resolve({ok: statusCode === 200, status: statusCode,
-        headers: {get: () => 'application/vnd.simpleoffice.phasegrid-bundle'}, blob: async () => ({})});
+        headers: {get: name => name === 'Content-Type' ? 'application/vnd.simpleoffice.phasegrid-bundle' : fields[name]},
+        blob: async () => ({size})});
       await tick();
     },
     async drop(index) {
@@ -226,3 +227,20 @@ test('late archive rejection after leaving cannot overwrite a new status', async
   assert.match(p.parts.status.textContent, /distinct and safe/);
   assert.equal(p.parts.phasegrid.disabled, false);
 });
+
+for (const [language, mode, bytes, size, expected] of [
+  ['de', 'chain', '1048576', 471, /Phase: Verkettet.*1\.048\.576 Byte.*471 Byte/],
+  ['en', 'raw', '39', 224, /Phase: Uncompressed.*39 bytes.*224 bytes/],
+  ['en', '__proto__', '39', 224, /^PhaseGrid archive download requested\.$/],
+  ['en', 'chain', '9999999', 224, /^PhaseGrid archive download requested\.$/],
+]) {
+  test(`PhaseGrid reports only measured, bounded metadata (${language}/${mode}/${bytes})`, async () => {
+    const p = page(2, language);
+    p.boxes.forEach(box => { box.checked = true; box.fire('change'); });
+    p.parts.phasegrid.fire();
+    await p.tick();
+    await p.archive(0, 200, {'X-PhaseGrid-Mode': mode, 'X-PhaseGrid-Original-Bytes': bytes}, size);
+    assert.deepEqual(p.downloads, ['simpleoffice.phasegrid-bundle']);
+    assert.match(p.parts.status.textContent, expected);
+  });
+}
