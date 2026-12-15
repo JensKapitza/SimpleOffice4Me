@@ -27,6 +27,8 @@ class SyllableMicrophoneRouteTests(PublicHttpTestCase):
                 self.assertIn("data-syll-mic-count", page.text)
                 self.assertIn("data-syll-mic-level-box hidden", page.text)
                 self.assertIn('id="syll-mic-level"', page.text)
+                self.assertIn("data-syll-mic-voice-hint hidden", page.text)
+                self.assertIn("Sound is coming through." if lang == "en" else "Ton kommt an.", page.text)
                 self.assertIn("Microphone level" if lang == "en" else "Mikrofonpegel", page.text)
                 self.assertIn("data-syll-mic-target", page.text)
                 self.assertIn("kids_syllable_signal.js", page.text)
