@@ -9,7 +9,6 @@ correct before adopting a draft.
 from __future__ import annotations
 
 import re
-from bisect import bisect_left
 from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
@@ -47,13 +46,16 @@ def _visible_isbns(text: str) -> Iterator[str]:
 
     # A complete 978/979 token owns its span even if its checksum fails.
     # Otherwise a separated suffix may look like an unrelated valid ISBN-10.
-    full_spans = [match.span() for match in _ISBN13_LOOSE_RE.finditer(text)]
-    starts = [start for start, _ in full_spans]
     for pattern in (_ISBN10_RE, _ISBN10_LOOSE_RE):
+        # Both iterators move forward through the source. Keep just the next
+        # possible overlap, not a list of every rejected ISBN-13 in OCR text.
+        full_matches = _ISBN13_LOOSE_RE.finditer(text)
+        full = next(full_matches, None)
         for match in pattern.finditer(text):
             start, end = match.span()
-            prior = bisect_left(starts, end) - 1
-            if (prior >= 0 and start < full_spans[prior][1]) or already_accepted(start, end):
+            while full is not None and full.end() <= start:
+                full = next(full_matches, None)
+            if (full is not None and full.start() < end) or already_accepted(start, end):
                 continue
             try:
                 code = normalize_isbn(_SEP_RE.sub("", match.group(1)))

@@ -18,6 +18,17 @@ class CaptureAnalysisIsbnTests(unittest.TestCase):
         self.assertEqual("9780804429573", isbn_from_text(text))
         self.assertEqual(["9780804429573"], isbn_candidates_from_text(text))
 
+    def test_separate_isbn10s_between_invalid_thirteen_digit_tokens_stay_visible(self):
+        chunks = [
+            "ISBN 978-0-306-40615-2",
+            "ISBN 0-8044-2957-X",
+            "ISBN 979-0-306-40615-2",
+            "ISBN 0-306-40615-2",
+        ]
+        text = "\n".join(chunks * 50)
+        self.assertEqual(["9780804429573", "9780306406157"], isbn_candidates_from_text(text))
+        self.assertEqual("9780804429573", isbn_from_text(text))
+
     def test_complete_checksum_valid_isbn13s_retain_priority(self):
         text = "ISBN-10 0-8044-2957-X\nISBN 979-0-306-40615-6\nISBN 978-0-306-40615-7"
         self.assertEqual("9790306406156", isbn_from_text(text))
