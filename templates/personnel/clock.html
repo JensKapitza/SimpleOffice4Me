@@ -11,7 +11,7 @@
         <p class="alert alert-info" role="status" aria-live="polite">{{ message }}</p>
       {% endfor %}
       {% if employee %}
-        {% if last_punch_time %}<p>Letzte Buchung: <time>{{ last_punch_time }}</time> Uhr</p>{% endif %}
+        <p>Letzte Buchung: {% if last_punch_time %}<time>{{ last_punch_time }}</time> Uhr{% else %}heute keine{% endif %}</p>
         {% include 'personnel/_punch_controls.html' %}
       {% else %}
         <p>Für dein Konto ist kein aktives Mitarbeiterprofil eingerichtet.</p>
