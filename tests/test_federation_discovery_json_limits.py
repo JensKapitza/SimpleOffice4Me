@@ -73,3 +73,25 @@ class FederationDiscoveryJSONLimitsTests(unittest.TestCase):
             {"label": "\u00e4\U0001f600", "capabilities": {"\U0001f680": ["\u65e5"]}},
             self._fetch(br'{"label":"\u00e4\ud83d\ude00","capabilities":{"\ud83d\ude80":["\u65e5"]}}'),
         )
+
+    def test_duplicate_profile_fields_are_rejected(self):
+        for body in (
+            b'{"peer_id":"first","peer_id":"second"}',
+            br'{"capabilities":{"x":1,"\u0078":2}}',
+            b'{"capabilities":{"x":1,"x":1}}',
+        ):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(ValueError, "peer discovery response is not valid JSON"):
+                    self._fetch(body)
+
+    def test_nonfinite_numbers_are_rejected(self):
+        for number in (b"NaN", b"Infinity", b"-Infinity", b"1e9999", b"-1e9999"):
+            with self.subTest(number=number):
+                with self.assertRaisesRegex(ValueError, "peer discovery response contains a non-finite number"):
+                    self._fetch(b'{"capabilities":{"values":[' + number + b']}}')
+
+    def test_finite_numbers_and_repeated_keys_in_separate_objects_are_supported(self):
+        self.assertEqual(
+            {"capabilities": [{"value": 1.25}, {"value": -1e20}, {"value": 0}]},
+            self._fetch(b'{"capabilities":[{"value":1.25},{"value":-1e20},{"value":0}]}'),
+        )

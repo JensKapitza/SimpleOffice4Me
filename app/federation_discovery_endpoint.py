@@ -9,6 +9,7 @@ validation and connect.
 import http.client
 import ipaddress
 import json
+import math
 import re
 import socket
 import ssl
@@ -256,8 +257,17 @@ def _request_path(parsed):
     return base + _DISCOVERY_PATH
 
 
+def _unique_profile_keys(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError("duplicate peer discovery field")
+        result[key] = value
+    return result
+
+
 def _validate_profile(profile):
-    """Bound nesting and require UTF-8-encodable profile keys and values."""
+    """Bound nesting and require UTF-8 strings and finite numbers."""
     stack = [chain(profile, profile.values())]
     while stack:
         try:
@@ -269,6 +279,8 @@ def _validate_profile(profile):
             if len(stack) >= 64:
                 raise ValueError("peer discovery response is nested too deeply")
             stack.append(chain(child, child.values()) if isinstance(child, dict) else iter(child))
+        elif isinstance(child, float) and not math.isfinite(child):
+            raise ValueError("peer discovery response contains a non-finite number")
         elif isinstance(child, str):
             # json.loads accepts escaped lone surrogates, which SQLite and
             # UTF-8 output cannot encode. Reject before any profile is saved.
@@ -320,7 +332,7 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
     finally:
         connection.close()
     try:
-        profile = json.loads(raw.decode("utf-8"))
+        profile = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_profile_keys)
     except (ValueError, RecursionError) as exc:
         raise ValueError("peer discovery response is not valid JSON") from exc
     if not isinstance(profile, dict):
