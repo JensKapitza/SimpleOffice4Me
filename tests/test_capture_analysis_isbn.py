@@ -34,3 +34,24 @@ class CaptureAnalysisIsbnTests(unittest.TestCase):
         self.assertEqual("9790306406156", isbn_from_text(text))
         self.assertEqual(["9790306406156", "9780306406157", "9780804429573"],
                          isbn_candidates_from_text(text))
+
+    def test_scan_boundary_does_not_turn_partial_isbn13_into_isbn10(self):
+        for prefix, rest in (("9780000003", "126"), ("978-0-00000-3", "-126")):
+            for tail in (rest, rest[:-1] + "5"):
+                with self.subTest(prefix=prefix, tail=tail):
+                    text = "a" * (20_000 - len(prefix)) + prefix + tail
+                    self.assertEqual([], isbn_candidates_from_text(text))
+
+    def test_scan_boundary_does_not_hide_trailing_digit(self):
+        for prefix in ("9780306406157", "0306406152"):
+            with self.subTest(prefix=prefix):
+                text = "a" * (20_000 - len(prefix)) + prefix + "9"
+                self.assertEqual([], isbn_candidates_from_text(text))
+
+    def test_scan_boundary_accepts_complete_tokens_but_not_lookahead_tokens(self):
+        for prefix, expected in (("9780306406157", "9780306406157"),
+                                 ("0-8044-2957-X", "9780804429573")):
+            with self.subTest(prefix=prefix):
+                text = "a" * (20_000 - len(prefix)) + prefix + "\n9780131103627"
+                self.assertEqual([expected], isbn_candidates_from_text(text))
+        self.assertEqual([], isbn_candidates_from_text("a" * 20_000 + "9780306406157"))

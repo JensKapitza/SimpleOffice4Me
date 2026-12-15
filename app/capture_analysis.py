@@ -20,14 +20,19 @@ _ISBN13_LOOSE_RE = re.compile(r"(?<!\d)(97[89](?:[\- ]?\d){10})(?!\d)")
 _ISBN10_RE = re.compile(r"(?<!\d)(\d{9}[0-9Xx])(?!\d)")
 _ISBN10_LOOSE_RE = re.compile(r"(?<!\d)(\d(?:[\- ]?\d){8}[\- ]?[0-9Xx])(?!\d)")
 _SEP_RE = re.compile(r"[\- ]")
+_ISBN_SCAN_LIMIT = 20_000
+# A loose ISBN-13 occupies at most 23 characters, plus one boundary character.
+_ISBN_RIGHT_CONTEXT = 24
 _YEAR_RE = re.compile(r"(?<!\d)((?:1[5-9]|20)\d{2})(?!\d)")
 _MAX_LINE = 120
 _MAX_MERGED_TAGS = 12
 _MAX_TITLE_LINES = 3
 
 
-def _visible_isbns(text: str) -> Iterator[str]:
+def _visible_isbns(text: str, *, max_end: int | None = None) -> Iterator[str]:
     """Prefer whole ISBN-13s and never interpret their suffixes as ISBN-10s."""
+    if max_end is None:
+        max_end = len(text)
     accepted_spans: list[tuple[int, int]] = []
 
     def already_accepted(start: int, end: int) -> bool:
@@ -35,6 +40,8 @@ def _visible_isbns(text: str) -> Iterator[str]:
 
     for pattern in (_ISBN13_RE, _ISBN13_LOOSE_RE):
         for match in pattern.finditer(text):
+            if match.end() > max_end:
+                break
             if already_accepted(*match.span()):
                 continue
             try:
@@ -53,6 +60,8 @@ def _visible_isbns(text: str) -> Iterator[str]:
         full = next(full_matches, None)
         for match in pattern.finditer(text):
             start, end = match.span()
+            if end > max_end:
+                break
             while full is not None and full.end() <= start:
                 full = next(full_matches, None)
             if (full is not None and full.start() < end) or already_accepted(start, end):
@@ -73,7 +82,9 @@ def isbn_from_text(text: str) -> str:
 def isbn_candidates_from_text(text: str, limit: int = 8) -> list[str]:
     """Collect valid visible ISBNs without mistaking a suffix for another ISBN."""
     candidates: list[str] = []
-    for code in _visible_isbns(text[:20_000]):
+    # Keep bounded right context for lookahead and ISBN-13 overlap detection,
+    # but never return a token extending beyond the original scan budget.
+    for code in _visible_isbns(text[:_ISBN_SCAN_LIMIT + _ISBN_RIGHT_CONTEXT], max_end=_ISBN_SCAN_LIMIT):
         if code not in candidates:
             candidates.append(code)
         if len(candidates) >= limit:
