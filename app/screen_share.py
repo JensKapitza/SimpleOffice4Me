@@ -308,7 +308,16 @@ def register_headless_view(owner: str, viewer: str, offer: str, *, reservation: 
         raise ValueError("Screen offer too large")
     lines = offer.splitlines()
     media = [line for line in lines if line.startswith("m=")]
-    if len(media) != 1 or not media[0].startswith("m=video ") or "a=sendonly" not in lines:
+    if len(media) != 1 or not media[0].startswith("m=video "):
+        raise ValueError("Headless screen permits only a single send-only video track")
+    # SDP media attributes override session defaults; an absent direction is
+    # sendrecv. Reject ambiguous declarations instead of trusting a substring.
+    directions = {"a=sendonly", "a=recvonly", "a=sendrecv", "a=inactive"}
+    media_start = lines.index(media[0])
+    session_directions = [line for line in lines[:media_start] if line in directions]
+    media_directions = [line for line in lines[media_start + 1:] if line in directions]
+    if (len(session_directions) > 1 or len(media_directions) > 1
+            or (media_directions or session_directions) != ["a=sendonly"]):
         raise ValueError("Headless screen permits only a single send-only video track")
     return _new_session(owner, headless_viewer=viewer, offer=offer, reservation=reservation)
 

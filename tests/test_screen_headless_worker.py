@@ -275,3 +275,44 @@ class QueuedSignalLifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(screen_share.headless_receiver_signals(session_id, 0))
             self.assertFalse(screen_share.headless_view_is_open(session_id))
         self.assertIn(session_id, screen_share._sessions)
+
+
+class OfferDirectionTests(unittest.TestCase):
+    def setUp(self):
+        allocator = patch.object(screen_share, "_new_session", return_value={"view_only": True})
+        self.allocate = allocator.start()
+        self.addCleanup(allocator.stop)
+
+    def test_media_overrides_session_default(self):
+        offer = "v=0\r\na=sendonly\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendrecv\r\n"
+        with self.assertRaises(ValueError):
+            screen_share.register_headless_view("owner", "viewer", offer)
+        self.allocate.assert_not_called()
+
+    def test_conflicting_media_directions(self):
+        offer = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\na=recvonly\r\n"
+        with self.assertRaises(ValueError):
+            screen_share.register_headless_view("owner", "viewer", offer)
+        self.allocate.assert_not_called()
+
+    def test_inherited_sendonly(self):
+        offer = "v=0\r\na=sendonly\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+        self.assertTrue(screen_share.register_headless_view("owner", "viewer", offer)["view_only"])
+        self.allocate.assert_called_once()
+
+    def test_media_sendonly_overrides_session_sendrecv(self):
+        offer = "v=0\r\na=sendrecv\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n"
+        self.assertTrue(screen_share.register_headless_view("owner", "viewer", offer)["view_only"])
+        self.allocate.assert_called_once()
+
+    def test_default_sendrecv_rejected(self):
+        offer = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+        with self.assertRaises(ValueError):
+            screen_share.register_headless_view("owner", "viewer", offer)
+        self.allocate.assert_not_called()
+
+    def test_ambiguous_session_direction(self):
+        offer = "v=0\r\na=sendonly\r\na=sendrecv\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+        with self.assertRaises(ValueError):
+            screen_share.register_headless_view("owner", "viewer", offer)
+        self.allocate.assert_not_called()
