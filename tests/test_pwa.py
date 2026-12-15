@@ -30,6 +30,26 @@ class PwaTestCase(unittest.TestCase):
             identities.add(manifest["id"])
         self.assertEqual(3, len(identities))
 
+    def test_clock_has_its_own_served_maskable_icon_without_changing_other_apps(self):
+        static = Path(app.static_folder)
+        clock = json.loads((static / "manifest-clock.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual("/pwa/clock", clock["id"])
+        self.assertEqual("/personnel?pwa=clock", clock["start_url"])
+        self.assertEqual(1, len(clock["icons"]))
+        icon = clock["icons"][0]
+        self.assertEqual("/static/icons/stempeluhr.svg", icon["src"])
+        self.assertIn("maskable", icon["purpose"].split())
+        for name in ("manifest.webmanifest", "manifest-files.webmanifest", "manifest-slideshow.webmanifest"):
+            manifest = json.loads((static / name).read_text(encoding="utf-8"))
+            self.assertNotIn(icon["src"], [entry["src"] for entry in manifest["icons"]])
+        response = app.test_client().get(icon["src"])
+        try:
+            self.assertEqual(200, response.status_code)
+            self.assertEqual("image/svg+xml", response.mimetype)
+            self.assertIn(b'viewBox="0 0 512 512"', response.data)
+        finally:
+            response.close()
+
     def test_service_worker_is_served_at_origin_root_without_long_cache(self):
         client = app.test_client()
         response = client.get("/service-worker.js")
