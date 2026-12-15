@@ -74,7 +74,10 @@ def video_player(document_id: str):
         })
     raw_url = url_for("documents.image_preview", document_id=document_id, raw=1)
     download_url = url_for("documents.image_preview", document_id=document_id, download=1)
-    preview_service = PreviewService(_store().root)
+    root = _store().root
+    media_tools = detect_preview_tools(root)
+    android_media_tools = uses_apk_media_tools()
+    preview_service = PreviewService(root, media_tools)
     thumbnail_url = (
         url_for("documents.document_thumbnail", document_id=document_id)
         if preview_service.cached_path(document, "thumbnail") is not None
@@ -90,7 +93,9 @@ def video_player(document_id: str):
         mime=media_mimetype(str(document.get("last_path", ""))) or "video/mp4",
         thumbnail_url=thumbnail_url,
         download_url=download_url,
-        ffmpeg_available=not uses_apk_media_tools() and bool(detect_preview_tools(_store().root)["commands"].get("ffmpeg")),
+        android_media_tools=android_media_tools,
+        android_video_tools_ready=android_media_tools and media_tools["supported"]["video_timeline"],
+        ffmpeg_available=not android_media_tools and media_tools["commands"]["ffmpeg"],
         video_preview_frame_count=video_preview_frame_count(_store().root),
         can_manage_video=is_admin(g.user),
     )
