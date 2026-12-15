@@ -297,8 +297,10 @@ def index():
         books=books,
         duplicate_suggestions=suggest_library_duplicates(books),
         events=_store().recent_events(25),
-        ocr_available=bool(shutil.which("tesseract")) or original_photo_ocr_available(),
-        prepared_ocr_available=android_image_ocr.configured() or bool(shutil.which("tesseract")),
+        ocr_available=(android_image_ocr.configured() if android_image_ocr.native_only()
+                       else bool(shutil.which("tesseract")) or original_photo_ocr_available()),
+        prepared_ocr_available=(android_image_ocr.configured() if android_image_ocr.native_only()
+                                else bool(shutil.which("tesseract"))),
         pdf_available=bool(shutil.which("pdftoppm")),
         location_templates=template_catalog(),
         holds=_store().temporary_holds(),

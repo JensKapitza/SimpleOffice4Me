@@ -49,8 +49,8 @@ TESSERACT_INSTALL_HINT = (
 def ocr_availability() -> dict[str, bool]:
     """Report local OCR backend availability without running inference."""
     from . import android_image_ocr
-    if android_image_ocr.configured():
-        return {"rapidocr": False, "tesseract": True}
+    if android_image_ocr.native_only():
+        return {"rapidocr": False, "tesseract": android_image_ocr.configured()}
     from .optional_ocr_runtime import host_available
 
     available = host_available()
@@ -434,11 +434,15 @@ def _run_android_ocr(path: Path) -> dict[str, Any]:
 
 def analyze_ocr(path: Path, *, fallback_tesseract: bool = True, tesseract_timeout: int = 90,
                 collect_all: bool = False) -> dict[str, Any]:
-    """Use the APK bridge when registered, otherwise keep desktop OCR selection."""
+    """Use native OCR in the APK and keep desktop selection elsewhere."""
     from . import android_image_ocr
 
     if android_image_ocr.configured():
         return _run_android_ocr(path)
+    if android_image_ocr.native_only():
+        return {"engine": "android-tesseract", "status": "unavailable", "text": "",
+                "characters": 0, "confidence": None, "blocks": [],
+                "error": "Lokale Android-OCR ist in dieser Sitzung nicht verfügbar."}
     ml_result = _run_rapidocr(path)
     if collect_all and fallback_tesseract:
         classic = _run_tesseract(path) if tesseract_timeout == 90 else _run_tesseract(path, timeout=tesseract_timeout)

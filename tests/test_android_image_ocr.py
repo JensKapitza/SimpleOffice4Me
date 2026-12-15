@@ -80,6 +80,20 @@ class RasterTests(unittest.TestCase):
                 rapid.assert_not_called()
                 external.assert_not_called()
 
+    def test_native_book_ocr_suppresses_invalid_isbn13_suffix_without_altering_text(self):
+        from app.library.ocr_input import library_book_suggestions, recognize_library_page
+        import io
+
+        png = io.BytesIO()
+        with Image.new("RGB", (20, 15), "white") as image:
+            image.save(png, format="PNG")
+        raw = png.getvalue()
+        text = "ISBN 978-0-306-40615-2\\nAndere Ausgabe: ISBN-10 0-8044-2957-X"
+        with patch.object(android_image_ocr, "_renderer", return_value=text):
+            result = recognize_library_page(raw, raw, source_format="image", mode="prepared")
+        self.assertEqual(text, result["text"])
+        self.assertEqual(["9780804429573"], library_book_suggestions(result, source_format="image")["isbn"])
+
     def test_android_bridge_error_does_not_fall_back_to_desktop_cli(self):
         from app import object_vision
 
@@ -95,6 +109,36 @@ class RasterTests(unittest.TestCase):
                 renderer.assert_not_called()
                 rapid.assert_not_called()
                 external.assert_not_called()
+
+
+    def test_apk_without_registration_reports_unavailable_without_desktop_tools(self):
+        from app import object_vision
+        from app.library.ocr_input import original_photo_ocr_available, recognize_library_page
+        import io
+
+        png = io.BytesIO()
+        with Image.new("RGB", (20, 15), "white") as image:
+            image.save(png, format="PNG")
+        raw = png.getvalue()
+        with (
+            patch.dict("os.environ", {"SIMPLEOFFICE_ANDROID": "1"}),
+            patch.object(android_image_ocr, "_renderer", None),
+            patch("shutil.which", return_value="/synthetic/desktop-tesseract") as desktop_probe,
+            patch.object(object_vision, "_run_rapidocr") as rapid,
+            patch.object(object_vision, "_run_tesseract") as external,
+        ):
+            self.assertEqual({"rapidocr": False, "tesseract": False}, object_vision.ocr_availability())
+            self.assertFalse(original_photo_ocr_available())
+            result = object_vision.analyze_ocr(Path("not-opened.png"), collect_all=True)
+            self.assertEqual(("android-tesseract", "unavailable", ""),
+                             (result["engine"], result["status"], result["text"]))
+            self.assertEqual(result, recognize_library_page(raw, raw, source_format="image", mode="prepared"))
+            original = recognize_library_page(raw, raw, source_format="image", mode="original")
+            self.assertEqual(("android-tesseract", "unavailable", ""),
+                             (original["engine"], original["status"], original["text"]))
+            desktop_probe.assert_not_called()
+            rapid.assert_not_called()
+            external.assert_not_called()
 
 
 class AndroidImageOcrHttpTests(PublicHttpTestCase):

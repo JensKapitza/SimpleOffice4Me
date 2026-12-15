@@ -66,16 +66,18 @@ def recognize_library_page(data: bytes, prepared: bytes, *, source_format: str,
     with tempfile.TemporaryDirectory(prefix="library-ocr-") as directory:
         path = Path(directory) / "page.png"
         path.write_bytes(prepared)
-        if android_image_ocr.configured():
+        if android_image_ocr.native_only():
             return analyze_ocr(path)
         return {**_run_tesseract(path, timeout=15), "engine": "tesseract"}
 
 
 def original_photo_ocr_available() -> bool:
     from .. import android_image_ocr
+    if android_image_ocr.native_only():
+        return android_image_ocr.configured()
     from ..optional_ocr_runtime import host_available, managed_python
 
-    return android_image_ocr.configured() or managed_python() is not None or host_available()
+    return managed_python() is not None or host_available()
 
 
 def library_book_suggestions(result: dict, *, source_format: str) -> dict:
