@@ -1,0 +1,62 @@
+name: Android native Piper draft acceptance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-piper-acceptance.yml'
+      - 'app/android_piper_*.py'
+      - 'android/apk/app/src/main/cpp/piper/**'
+      - 'android/apk/app/src/main/python/android_runtime.py'
+      - 'tools/*android_piper*.sh'
+      - 'tools/check_android_piper_apk.py'
+      - 'tests/test_check_android_piper_apk.py'
+      - 'tests/test_android_piper_acceptance_runner.py'
+      - 'tests/android-piper-smoke/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-piper-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm64-offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: '8.13'
+          cache-disabled: true
+      - name: Pin Android NDK and generate native bundle
+        run: |
+          echo "CHAQUOPY_BUILD_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+          echo "SIMPLEOFFICE_ANDROID_PIPER_STAGE=$RUNNER_TEMP/simpleoffice-piper" >> "$GITHUB_ENV"
+          timeout 480 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'ndk;30.0.16248370' 'cmake;3.22.1'
+          bash tools/build_android_piper.sh "$RUNNER_TEMP/simpleoffice-piper" arm64-v8a
+      - name: Fetch existing CC0 German voice fixture and verify exact pins
+        run: |
+          bash tools/stage_android_piper_test_voice.sh "$SIMPLEOFFICE_ANDROID_PIPER_STAGE/fixture"
+      - name: Build debug-signed isolated acceptance app
+        run: gradle -p tests/android-piper-smoke --no-daemon assembleDebug
+      - name: Check packaged ARM64 libraries and run real speech offline
+        run: |
+          apk=tests/android-piper-smoke/build/outputs/apk/debug/android-piper-smoke-debug.apk
+          # Root project name may determine the single APK filename.
+          apk=$(find "$(dirname "$apk")" -maxdepth 1 -name '*.apk' -print -quit)
+          test -f "$apk"
+          python -m unittest -v tests.test_check_android_piper_apk tests.test_android_piper_acceptance_runner
+          python tools/check_android_piper_apk.py "$apk" "$SIMPLEOFFICE_ANDROID_PIPER_STAGE" --smoke
+          bash tools/run_android_piper_acceptance.sh "$apk"
