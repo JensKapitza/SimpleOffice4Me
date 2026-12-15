@@ -1,0 +1,253 @@
+"""Contracts for opt-in project previews (no actual publishing in tests)."""
+import subprocess
+import unittest
+from pathlib import Path
+
+from tools.verify_project_release_apk import release_version_code
+
+WORKFLOWS = Path(".github/workflows")
+PREVIEW = (WORKFLOWS / "project-preview-release.yml").read_text(encoding="utf-8")
+SIGNED = (WORKFLOWS / "android-apk-release.yml").read_text(encoding="utf-8")
+
+
+class ProjectPreviewReleaseTests(unittest.TestCase):
+    def test_android_version_code_is_from_verified_artifact(self):
+        actual = "package: name='de.simpleoffice4me.android' versionCode='25390020' versionName='1.20261214.20'"
+        self.assertEqual(25390020, release_version_code(actual + "\n"))
+        for bad in (
+            actual.replace("25390020", "0"),
+            actual.replace("25390020", "2100000001"),
+            actual + "\n" + actual,
+            actual.replace("versionCode", "other"),
+            actual + " versionCode='25390021'",
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                release_version_code(bad)
+        self.assertIn("--version-code-only", PREVIEW)
+        self.assertIn('Android versionCode (aus signiertem APK-Manifest): %s', PREVIEW)
+
+    def test_create_requires_pinned_preview_ref_and_main_ancestry(self):
+        self.assertIn("on:\n  create:\n  workflow_dispatch:", PREVIEW)
+        trigger = PREVIEW.split("permissions:", 1)[0]
+        self.assertNotIn("inputs:", trigger)
+        self.assertNotIn("inputs.publish", PREVIEW)
+        self.assertIn('github.event.ref_type == \'branch\'', PREVIEW)
+        self.assertIn('[[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]]', PREVIEW)
+        self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main', PREVIEW)
+        self.assertIn("needs: verify-source\n    uses: ./.github/workflows/android-apk-release.yml", PREVIEW)
+        self.assertIn('"$GITHUB_WORKFLOW" == "Project preview release"', SIGNED)
+        self.assertIn('"$GITHUB_REF_NAME" != "v$version"', SIGNED)
+
+    def test_all_platform_builds_must_succeed_on_same_sha(self):
+        self.assertIn("desktop-build android-apk-build server-deb-build docker-build", PREVIEW)
+        self.assertIn('.headSha == $sha and .status == "completed" and .conclusion == "success"', PREVIEW)
+        for platform in ("windows-installer", "linux-appimage-installable",
+                         "desktop-macos-x64", "desktop-macos-arm64", "server-deb-ci"):
+            self.assertIn(platform, PREVIEW)
+        self.assertIn("for arch in amd64 arm64", PREVIEW)
+        self.assertIn("tools.verify_project_release_apk", PREVIEW)
+        self.assertNotIn("simpleoffice4me-android-installable", PREVIEW)
+        self.assertNotIn("SMS-IMPORT.apk", PREVIEW)
+
+    def test_artifact_collection_handles_real_windows_installer_name(self):
+        import os
+        import tempfile
+        import textwrap
+
+        section = PREVIEW.split("      - name: Collect only known distribution artifacts", 1)[1]
+        shell = section.split("run: |\n", 1)[1].split('          download_one "$desktop_build"', 1)[0]
+        script = textwrap.dedent(shell) + '''
+gh() {
+  [[ "$1 $2" == "run download" && "$6" == "--dir" ]] || return 2
+  mkdir -p -- "$7"
+  printf sample > "$7/$TEST_FILENAME"
+  if [[ "${TEST_DUPLICATE_SOURCE-}" == 1 ]]; then
+    printf another > "$7/another.exe"
+  fi
+}
+download_one 123 "$TEST_ARTIFACT" "*.exe" ""
+'''
+        cases = (
+            ("simpleoffice4me-windows-installer", "SimpleOffice4Me Setup 3.0.0.exe", "",
+             "SimpleOffice4Me-Setup-3.0.0.exe", False),
+            ("simpleoffice4me-windows-portable", "SimpleOffice4Me 3.0.0.exe", "",
+             "SimpleOffice4Me-3.0.0.exe", False),
+            ("simpleoffice4me-linux-appimage-installable", "unexpected space.exe", "", "", False),
+            ("simpleoffice4me-windows-installer", "unsafe; name.exe", "", "", False),
+            ("simpleoffice4me-windows-installer", "unsafe\tname.exe", "", "", False),
+            ("simpleoffice4me-windows-installer", "SimpleOffice4Me Setup 3.0.0.exe", "1", "", False),
+            ("simpleoffice4me-windows-installer", "SimpleOffice4Me Setup 3.0.0.exe", "", "", True),
+        )
+        for artifact, filename, duplicates, expected, existing in cases:
+            with self.subTest(artifact=artifact, filename=filename, duplicates=duplicates, existing=existing):
+                with tempfile.TemporaryDirectory() as temp:
+                    output = Path(temp, "release-files")
+                    if existing:
+                        output.mkdir()
+                        Path(output, "SimpleOffice4Me-Setup-3.0.0.exe").write_bytes(b"keep")
+                    env = {**os.environ, "TEST_ARTIFACT": artifact, "TEST_FILENAME": filename,
+                           "TEST_DUPLICATE_SOURCE": duplicates}
+                    run = subprocess.run(["bash", "-c", script], cwd=temp, env=env, timeout=5,
+                                         capture_output=True, check=False)
+                    self.assertEqual(bool(expected), run.returncode == 0, run.stderr)
+                    if expected:
+                        self.assertEqual(b"sample", Path(output, expected).read_bytes())
+                    elif existing:
+                        self.assertEqual(b"keep", Path(output, "SimpleOffice4Me-Setup-3.0.0.exe").read_bytes())
+                    else:
+                        self.assertEqual([], list(output.iterdir()))
+
+    def test_container_digest_requires_both_exact_source_configs(self):
+        import json
+        import os
+        import shutil
+        import tempfile
+        import textwrap
+
+        if shutil.which("jq") is None:
+            self.skipTest("jq required to exercise the exact release shell")
+        section = PREVIEW.split("      - name: Record the immutable container digest", 1)[1]
+        inline = textwrap.dedent(section.split("run: |\n", 1)[1].split("\n\n      - uses:", 1)[0])
+        code = inline[: inline.index("{\n")] + 'printf "%s\\n" "$digest"'
+        source = "e" * 40
+        index_digest = "sha256:" + "1" * 64
+        children = {"amd64": "sha256:" + "2" * 64, "arm64": "sha256:" + "3" * 64}
+        registry = "ghcr.io/example/project"
+        index = {"digest": index_digest, "manifests": [
+            {"digest": digest, "platform": {"os": "linux", "architecture": arch}}
+            for arch, digest in children.items()
+        ]}
+        expected = {
+            registry + ":sha-" + source[:7]: index,
+            **{registry + "@" + digest: {
+                "os": "linux", "architecture": arch,
+                "config": {"Labels": {"org.opencontainers.image.revision": source}},
+            } for arch, digest in children.items()},
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            fake = Path(temp, "docker")
+            fake.write_text(
+                "#!/usr/bin/env python3\nimport json, os, sys\n"
+                "print(json.dumps(json.loads(os.environ['FAKE_REGISTRY'])[sys.argv[-1]]))\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o700)
+            cases = (
+                ("both exact", None, True),
+                ("stale arm64", {"os": "linux", "architecture": "arm64", "config": {
+                    "Labels": {"org.opencontainers.image.revision": source[:7] + "f" * 33},
+                }}, False),
+                ("missing amd64 revision", {"os": "linux", "architecture": "amd64", "config": {}}, False),
+                ("ambiguous index", {"digest": index_digest, "manifests": [
+                    *index["manifests"], index["manifests"][0],
+                ]}, False),
+            )
+            for label, change, accepted in cases:
+                with self.subTest(case=label):
+                    responses = expected.copy()
+                    if label == "stale arm64":
+                        responses[registry + "@" + children["arm64"]] = change
+                    elif label == "missing amd64 revision":
+                        responses[registry + "@" + children["amd64"]] = change
+                    elif label == "ambiguous index":
+                        responses[registry + ":sha-" + source[:7]] = change
+                    env = {**os.environ, "PATH": temp + os.pathsep + os.environ["PATH"],
+                           "GH_REPO": "Example/Project", "GITHUB_SHA": source,
+                           "FAKE_REGISTRY": json.dumps(responses)}
+                    result = subprocess.run(["bash", "-c", code], env=env, timeout=10,
+                                            capture_output=True, text=True, check=False)
+                    self.assertEqual(accepted, result.returncode == 0, result.stderr)
+                    self.assertEqual(index_digest if accepted else "", result.stdout.strip())
+
+    def test_validated_sbom_is_included_before_the_release_checksums(self):
+        sbom = PREVIEW.index("Generate and validate the preview SBOM")
+        checksums = PREVIEW.index("Record the immutable container digest")
+        section = PREVIEW[sbom:checksums]
+        self.assertIn("tools/generate_sbom.py", section)
+        self.assertIn("for kind in json xml", section)
+        self.assertIn("sha256sum --check --status", section)
+        self.assertIn("--fail-on-errors", section)
+        self.assertIn("release-files/SimpleOffice4Me-Preview-sbom.cdx.", section)
+
+    def test_publishing_is_separate_and_requires_complete_preview(self):
+        collect, publish = PREVIEW.split("\n  publish:\n", 1)
+        self.assertNotIn("contents: write", collect)
+        self.assertIn("contents: write", publish)
+        self.assertIn("if: github.event_name == 'create' && github.event.ref_type == 'branch'", publish)
+        self.assertNotIn("workflow_dispatch", publish)
+        self.assertIn("group: simpleoffice4me-preview-publication", publish)
+        self.assertIn("cancel-in-progress: false", publish)
+        self.assertNotIn("github.sha", publish.split("permissions:", 1)[0])
+        self.assertNotIn("secrets.", publish)
+        self.assertIn("sha256sum --strict --check SHA256SUMS", publish)
+        self.assertIn("--verify-tag --draft --prerelease --latest=false", publish)
+        self.assertLess(publish.index("gh release upload"), publish.index('[[ "$wanted" == "$actual" ]]'))
+        self.assertLess(publish.index('[[ "$wanted" == "$actual" ]]'), publish.index("gh release edit"))
+        self.assertIn("--draft=false --prerelease --latest=false", publish)
+
+    def test_source_and_publish_guards(self):
+        import textwrap
+
+        source = PREVIEW.split("      - name: Require an exact main commit", 1)[1]
+        source_code = textwrap.dedent(source.split("run: |\n", 1)[1].split("git fetch", 1)[0])
+        publish = PREVIEW.split("      - name: Publish only a complete non-latest prerelease", 1)[1]
+        publish_code = textwrap.dedent(publish.split("run: |\n", 1)[1].split('          tag="preview-', 1)[0])
+        sha = "a" * 40
+        main = "refs/heads/main"
+        pinned = "refs/heads/preview-release/" + sha
+        cases = (
+            ("create", pinned, sha, "", True, True),
+            ("create", "refs/heads/preview-release/" + "b" * 40, sha, "", False, False),
+            ("create", main, sha, "", False, False),
+            ("workflow_dispatch", main, sha, "false", True, False),
+            ("workflow_dispatch", main, sha, "true", True, False),
+            ("workflow_dispatch", main, sha, "", True, False),
+            ("workflow_dispatch", pinned, sha, "true", False, False),
+            ("workflow_dispatch", "refs/heads/feat/project-preview-release", sha, "true", False, False),
+            ("workflow_dispatch", "refs/tags/v1", sha, "true", False, False),
+            ("workflow_dispatch", main, "123", "true", False, False),
+            ("push", main, sha, "true", False, False),
+        )
+        for event, ref, commit, flag, verify_ok, publish_ok in cases:
+            env = {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_SHA": commit,
+                   "PREVIEW_PUBLISH": flag}
+            for code, expected in ((source_code, verify_ok), (publish_code, publish_ok)):
+                with self.subTest(event=event, ref=ref, sha=commit, publish=flag, expected=expected):
+                    result = subprocess.run(["bash", "-c", code], env=env, capture_output=True,
+                                            timeout=5, check=False)
+                    self.assertEqual(expected, result.returncode == 0, result.stderr)
+
+    def test_preview_never_selects_sms_import(self):
+        import textwrap
+
+        self.assertIn(
+            "SIMPLEOFFICE_ANDROID_DEVICE_SMS: ${{ github.workflow == 'Android APK release (signed)'"
+            " && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+            " && '1' || '0' }}",
+            SIGNED,
+        )
+        self.assertIn("env.SIMPLEOFFICE_ANDROID_DEVICE_SMS == '1' && 'simpleoffice4me-android-release-signed-sms-import'", SIGNED)
+        guard = SIGNED.split('          if [[ "$SIMPLEOFFICE_ANDROID_DEVICE_SMS" == 1 &&', 1)[1]
+        code = "set -euo pipefail\n" + textwrap.dedent(
+            '          if [[ "$SIMPLEOFFICE_ANDROID_DEVICE_SMS" == 1 &&' + guard.split("          git fetch", 1)[0]
+        )
+        main = "refs/heads/main"
+        pinned = "refs/heads/preview-release/" + "a" * 40
+        cases = (
+            ("workflow_dispatch", main, "Android APK release (signed)", "1", True),
+            ("workflow_dispatch", main, "Project preview release", "1", False),
+            ("workflow_dispatch", main, "Project preview release", "0", True),
+            ("create", pinned, "Project preview release", "0", True),
+            ("create", pinned, "Project preview release", "1", False),
+            ("workflow_dispatch", "refs/heads/feature", "Android APK release (signed)", "1", False),
+            ("push", main, "Android APK release (signed)", "1", False),
+        )
+        for event, ref, workflow, flag, expected in cases:
+            with self.subTest(event=event, ref=ref, workflow=workflow, sms=flag):
+                result = subprocess.run(
+                    ["bash", "-c", code],
+                    env={"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_WORKFLOW": workflow,
+                         "SIMPLEOFFICE_ANDROID_DEVICE_SMS": flag},
+                    capture_output=True, timeout=5, check=False,
+                )
+                self.assertEqual(expected, result.returncode == 0, result.stderr)

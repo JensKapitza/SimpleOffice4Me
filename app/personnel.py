@@ -62,8 +62,17 @@ def _ensure() -> None:
     """)
     columns = {row["name"] for row in db.execute("PRAGMA table_info(employee_absence)").fetchall()}
     if "deputy_employee_id" not in columns:
-        db.execute("ALTER TABLE employee_absence ADD COLUMN deputy_employee_id INTEGER")
-    db.commit()
+        # Two first requests can both see the old schema. Recheck only after
+        # SQLite has granted the writer lock, also across worker processes.
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(employee_absence)").fetchall()}
+            if "deputy_employee_id" not in columns:
+                db.execute("ALTER TABLE employee_absence ADD COLUMN deputy_employee_id INTEGER")
+            db.commit()
+        finally:
+            if db.in_transaction:
+                db.rollback()
 
 
 def _norm(value: str) -> str:
