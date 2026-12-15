@@ -14,6 +14,8 @@ on:
       - tools/screen_headless_source_smoke.py
       - tools/screen_headless_gedit_smoke.py
       - simpleoffice_linux_worker_profiles.py
+      - simpleoffice_linux_worker_readiness.py
+      - tests/test_linux_worker_readiness.py
       - tests/test_screen_headless_source.py
       - .github/workflows/screen-headless-source.yml
   workflow_dispatch:
@@ -30,6 +32,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Verify the local worker readiness report lifecycle
+        run: python3 -m unittest -v tests.test_linux_worker_readiness
       - name: Install signed Ubuntu graphics packages
         run: |
           bash tools/ci_prepare_ubuntu_browser_sources.sh
@@ -75,3 +79,4 @@ jobs:
           python -m tools.screen_headless_viewer_smoke --gedit
           python -m tools.screen_headless_viewer_smoke --worker-expires
           python -m tools.screen_headless_viewer_smoke --chromium-only --source-ends
+          python -m tools.screen_headless_viewer_smoke --chromium-only --two-views
