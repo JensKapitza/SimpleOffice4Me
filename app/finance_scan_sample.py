@@ -20,6 +20,17 @@ SCAN_SAMPLE_SLOT = BoundedSemaphore(1)
 _SAMPLE_MAX_EDGE = 1400
 
 
+def limit_scan_sample_request() -> None:
+    """Apply the sample cap before CSRF reads a multipart form."""
+    from flask import request
+
+    body_limit = SCAN_SAMPLE_LIMIT_BYTES + 64 * 1024
+    existing = request.max_content_length
+    request.max_content_length = min(existing, body_limit) if existing is not None else body_limit
+    request.max_form_parts = min(request.max_form_parts or 6, 6)
+    request.max_form_memory_size = min(request.max_form_memory_size or 64 * 1024, 64 * 1024)
+
+
 @dataclass(frozen=True)
 class ScanSample:
     page: int

@@ -60,6 +60,20 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
                 self.assertEqual(self.submit(b"%PDF-1.6").status_code, 503)
             sample.assert_not_called()
 
+    def test_entire_multipart_limited_before_pdf_extractor(self):
+        with patch("app.finance_scan_sample.SCAN_SAMPLE_LIMIT_BYTES", 128):
+            with patch("app.finance_scan_sample.render_scan_sample") as sample:
+                result = self.submit(b"%PDF-" + b"a" * (65 * 1024), csrf=False)
+                self.assertEqual(result.status_code, 413)
+                sample.assert_not_called()
+        with patch("app.finance_scan_sample.render_scan_sample") as sample:
+            response = self.client.post(self.url, data={
+                "_csrf_token": "m" * 40, "sample": (io.BytesIO(b"%PDF-1.6"), "file.pdf"),
+                **{f"extra{i}": "x" for i in range(7)},
+            })
+            self.assertEqual(response.status_code, 413)
+            sample.assert_not_called()
+
     @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local Poppler tools required")
     def test_real_sample_pdf_renders_regions_without_storing_or_booking(self):
         from reportlab.pdfgen import canvas
@@ -85,5 +99,8 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertIn('data:image/png;base64,', body)
         self.assertIn("Seitenmarke", body)
         self.assertIn("Mehrzeilig", body)
+        self.assertIn("data-scan-merge", body)
+        self.assertIn("data-scan-line", body)
+        self.assertIn("finance_scan_groups.js", body)
         self.assertNotIn("Testfirma", body)  # OCR text is not emitted into HTML.
         self.assertEqual(before, sorted(path.relative_to(self.root) for path in self.root.rglob("*")))

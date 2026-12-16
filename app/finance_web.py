@@ -510,8 +510,12 @@ def statement_scan_sample():
 
     if request.method == "GET":
         return show()
-    upload = request.files.get("sample")
-    page_value = request.form.get("page", "1")
+    files = request.files.getlist("sample")
+    pages = request.form.getlist("page")
+    if len(files) != 1 or len(pages) > 1 or set(request.files) != {"sample"}:
+        return show(error="invalid", status=400)
+    upload = files[0]
+    page_value = pages[0] if pages else "1"
     if upload is None or not upload.filename or not (
         page_value.isascii() and page_value.isdecimal() and len(page_value) <= 3
         and 1 <= int(page_value) <= 100

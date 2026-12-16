@@ -38,21 +38,46 @@
             {% set x1,y1,x2,y2 = region.bounds %}
             <rect x="{{ x1 * result.width }}" y="{{ y1 * result.height }}" width="{{ (x2-x1) * result.width }}" height="{{ (y2-y1) * result.height }}" fill="#2f906c" fill-opacity="0.13" stroke="#146751" stroke-width="2" />
           {% endfor %}
+          <g data-scan-selected-overlay aria-hidden="true"></g>
         </svg>
       </div>
       <section class="col-md-5" aria-labelledby="suggestions">
         <h2 class="h4" id="suggestions">{{ 'Suggested areas' if en else 'Bereichsvorschläge' }}</h2>
         <p>{{ 'Recognition method:' if en else 'Erkennung:' }} {{ ('Local OCR' if en else 'Lokale OCR') if 'local_ocr' in result.sources else ('PDF text layer' if en else 'PDF-Textschicht') }}</p>
+        <div data-scan-group-editor data-image-width="{{ result.width }}" data-image-height="{{ result.height }}"
+             data-group-label="{{ 'Group' if en else 'Gruppe' }}"
+             data-lines-label="{{ 'lines' if en else 'Zeilen' }}">
         <ol class="list-group list-group-numbered">
           {% for region in result.regions %}
           <li class="list-group-item"><strong>{{ labels[region.kind] }}</strong><br>
             {{ 'Page' if en else 'Seite' }} {{ region.page }} · {{ 'Rows' if en else 'Zeilen' }} {{ region.row_numbers | join(', ') }}
-            {% if region.kind == 'booking_group' and region.row_numbers | length > 1 %}<span class="badge text-bg-info">{{ 'Multiple lines' if en else 'Mehrzeilig' }}</span>{% endif %}
+            {% if region.kind == 'booking_group' %}
+              {% set group_index = loop.index %}
+              {% if region.row_numbers | length > 1 %}<span class="badge text-bg-info">{{ 'Multiple lines' if en else 'Mehrzeilig' }}</span>{% endif %}
+              {% for bounds in region.line_bounds %}
+                <div class="form-check">
+                  <input class="form-check-input" type="checkbox" id="scan-line-{{ group_index }}-{{ loop.index }}"
+                         data-scan-line data-bounds="{{ bounds | tojson | forceescape }}" disabled>
+                  <label class="form-check-label" for="scan-line-{{ group_index }}-{{ loop.index }}">
+                    {{ 'Select line' if en else 'Zeile auswählen' }} {{ region.row_numbers[loop.index0] }}
+                  </label>
+                </div>
+              {% endfor %}
+            {% endif %}
           </li>
           {% else %}<li class="list-group-item">{{ 'No reliable areas found.' if en else 'Keine verlässlichen Bereiche erkannt.' }}</li>{% endfor %}
         </ol>
+        <div class="d-flex flex-wrap gap-2 my-3">
+          <button type="button" class="btn btn-outline-primary" data-scan-merge disabled>{{ 'Group selected lines' if en else 'Ausgewählte Zeilen gruppieren' }}</button>
+          <button type="button" class="btn btn-outline-secondary" data-scan-undo disabled>{{ 'Undo last group' if en else 'Letzte Gruppe rückgängig' }}</button>
+          <button type="button" class="btn btn-outline-secondary" data-scan-export disabled>{{ 'Export groups' if en else 'Gruppen exportieren' }}</button>
+        </div>
+        <ul data-scan-confirmed aria-live="polite"></ul>
+        <p class="small text-secondary">{{ 'Export saves only layout coordinates, not bank data or a folder profile.' if en else 'Der Export enthält nur Lage und Gruppierung, keine Bankdaten und kein gespeichertes Ordnerprofil.' }}</p>
+        </div>
       </section>
     </div>
   {% endif %}
 </main>
+{% if result %}<script defer src="{{ url_for('static', filename='js/finance_scan_groups.js') }}"></script>{% endif %}
 {% endblock %}
