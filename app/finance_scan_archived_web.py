@@ -1,5 +1,6 @@
 """Authorized read-only preview of an already saved statement PDF."""
 from pathlib import Path
+import re
 
 from flask import abort, current_app, g, make_response, render_template, request
 
@@ -7,9 +8,24 @@ from .access_control import has_feature
 from .db import get_db
 from .documents_routes_transfer import _transfer_document
 from .finance_scan_archived_source import ScanSource, render_archived_statement_sample
+from .finance_scan_group_rules import apply_group_examples
+from .finance_scan_profiles import FolderScanProfiles
 from .finance_scan_sample import SCAN_SAMPLE_LIMIT_BYTES, SCAN_SAMPLE_SLOT
 from .private_read_aloud import ReadAloudError
 from .v2.storage_runtime import storage_for
+
+
+_PROFILE_SELECTION = re.compile(r"[0-9a-f]{32}:[1-9][0-9]?:[0-9a-f]{64}", re.ASCII)
+
+
+def _profile_options(store: FolderScanProfiles, owner: str):
+    choices = []
+    for target in store.targets(owner):
+        revision = store.read(owner, target.folder_id, target.folder_id)
+        if revision is not None:
+            selection = f"{target.folder_id}:{revision.version}:{revision.digest}"
+            choices.append((selection, target, revision))
+    return choices
 
 
 def preview_archived_statement(document_id: str, maximum: int, private_response):
@@ -26,16 +42,27 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
         abort(404)
     archive = {"document_id": document_id, "name": Path(document["last_path"]).name, "sha256": version.revision_sha256}
 
-    def show(*, result=None, error="", status=200):
+    profile_store = FolderScanProfiles(Path(current_app.config["DOCUMENT_ROOT"]))
+    owner = f"user:{int(g.user['id'])}"
+    archive_profiles = []
+
+    def show(*, result=None, error="", status=200, applied=None):
         return private_response(make_response(render_template(
-            "finance/scan_sample.html", result=result, error=error, folders=(), applied=None, archive=archive,
+            "finance/scan_sample.html", result=result, error=error, folders=(), applied=applied,
+            archive=archive, archive_profiles=archive_profiles,
         ), status))
 
     if stored.size > min(maximum, SCAN_SAMPLE_LIMIT_BYTES):
         return show(error="large", status=413)
+    try:
+        archive_profiles = _profile_options(profile_store, owner)
+    except (OSError, ValueError):
+        return show(error="profiles", status=503)
     if request.method == "GET":
         return show()
-    if request.mimetype != "application/x-www-form-urlencoded" or set(request.form) != {"page", "source_sha256", "_csrf_token"}:
+    required_fields = {"page", "source_sha256", "_csrf_token"}
+    if (request.mimetype != "application/x-www-form-urlencoded"
+            or not required_fields <= set(request.form) <= required_fields | {"archive_profile"}):
         return show(error="invalid", status=400)
     if any(len(request.form.getlist(key)) != 1 for key in request.form):
         return show(error="invalid", status=400)
@@ -44,6 +71,18 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
     page = request.form["page"]
     if not page.isascii() or not page.isdecimal() or len(page) > 3 or not 1 <= int(page) <= 100:
         return show(error="invalid", status=400)
+    selected = request.form.get("archive_profile", "")
+    comparison = None
+    if selected:
+        if not _PROFILE_SELECTION.fullmatch(selected):
+            return show(error="invalid", status=400)
+        comparison = next((choice for choice in archive_profiles if choice[0] == selected), None)
+        if comparison is None:
+            folder_id = selected.split(":", 1)[0]
+            is_known = any(choice[1].folder_id == folder_id for choice in archive_profiles)
+            return show(error="profile_changed" if is_known else "unknown_profile", status=409 if is_known else 404)
+
+    applied = None
     if not SCAN_SAMPLE_SLOT.acquire(blocking=False):
         return show(error="busy", status=503)
     try:
@@ -58,6 +97,15 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
         current, current_stored = _transfer_document(document_id)
         if current_stored != stored or current.get("sha256") != digest:
             return show(error="changed", status=409)
+        if comparison:
+            _, target, revision = comparison
+            try:
+                current_revision = profile_store.read(owner, target.folder_id, target.folder_id)
+            except (OSError, ValueError):
+                return show(error="profiles", status=503)
+            if current_revision != revision:
+                return show(error="profile_changed", status=409)
+            applied = (target.label, revision.version, apply_group_examples(revision.layout, sample.regions))
     except ReadAloudError as exc:
         labels = {409: "changed", 413: "large", 503: "busy"}
         return show(error=labels.get(exc.status, "unreadable"), status=exc.status)
@@ -65,4 +113,4 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
         return show(error="unreadable", status=422)
     finally:
         SCAN_SAMPLE_SLOT.release()
-    return show(result=sample)
+    return show(result=sample, applied=applied)

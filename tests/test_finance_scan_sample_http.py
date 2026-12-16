@@ -297,3 +297,51 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertEqual(403, revoked.status_code)
         self.assertNotIn(b"synthetic.pdf", revoked.data)
         self.assertNotIn(b"data:image/png", revoked.data)
+
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
+    def test_archived_statement_compares_only_the_displayed_owned_template_revision(self):
+        from app.document_store import DocumentStore
+        from app.finance_scan_profiles import FolderScanProfiles
+        from app.finance_scan_sample import render_scan_sample
+        from tests.finance_scan_fixtures import sample_pdf
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+        scope = f"user:{actor_id}"
+        profiles = FolderScanProfiles(self.root)
+        target = profiles.create_target(scope, "Fiktiver Eingang")
+        first = next(group for group in render_scan_sample(sample_pdf(), 1, language="de").regions
+                     if group.kind == "booking_group")
+        layout = {"version": 1, "groups": [{"kind": "booking_group", "bounds": list(first.bounds),
+                                            "lines": [list(line) for line in first.line_bounds]}]}
+        reference = profiles.save(scope, target.folder_id, target.folder_id, layout, expected_version=0)
+        key = f"{target.folder_id}:{reference.version}:{reference.digest}"
+        store = DocumentStore(self.root)
+        saved = store.import_upload(io.BytesIO(sample_pdf(shift=36)), "archiv-auszug.pdf", "scan-user")
+        url = f"{self.url}/from-document/{saved['document_id']}"
+        headers = {"X-CSRF-Token": "m" * 40}
+        data = {"page": "1", "_csrf_token": "m" * 40,
+                "source_sha256": saved["sha256"], "archive_profile": key}
+        self.assertIn(key, self.client.get(url).get_data(as_text=True))
+        response = self.client.post(url, data=data, headers=headers)
+        self.assertEqual(200, response.status_code)
+        self.assertIn("Fiktiver Eingang · v1", response.get_data(as_text=True))
+        self.assertIn("Erkannte Zeilen 4, 5", response.get_data(as_text=True))
+        self.assertEqual(reference, profiles.read(scope, target.folder_id, target.folder_id))
+        other = f"user:{actor_id + 1}"
+        foreign = profiles.create_target(other, "Fremder Musterordner")
+        foreign_revision = profiles.save(other, foreign.folder_id, foreign.folder_id, layout, expected_version=0)
+        foreign_key = f"{foreign.folder_id}:{foreign_revision.version}:{foreign_revision.digest}"
+        with patch("app.finance_scan_archived_web.render_archived_statement_sample") as render:
+            denied = self.client.post(url, data={**data, "archive_profile": foreign_key}, headers=headers)
+            self.assertEqual(404, denied.status_code)
+            self.assertNotIn("Fremder Musterordner", denied.get_data(as_text=True))
+            revised = profiles.save(scope, target.folder_id, target.folder_id, {
+                **layout, "regions": [{"kind": "folio", "bounds": [.02, .02, .2, .15]}],
+            }, expected_version=1)
+            self.assertEqual(2, revised.version)
+            stale = self.client.post(url, data=data, headers=headers)
+            self.assertEqual(409, stale.status_code)
+            self.assertNotIn("data:image/png", stale.get_data(as_text=True))
+            render.assert_not_called()
+        self.assertEqual(saved["sha256"], store.get_document(saved["document_id"])["sha256"])

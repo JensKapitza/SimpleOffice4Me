@@ -17,6 +17,7 @@
   {% if error %}
     {% set errors = {
       'profiles': 'Some templates could not be loaded.' if en else 'Einige Vorlagen konnten nicht geladen werden.',
+      'profile_changed': 'The folder template changed. Select its current version before analysing again.' if en else 'Die Ordnervorlage wurde geändert. Wähle die aktuelle Version für einen neuen Vergleich.',
       'unknown_profile': 'The folder template is unavailable.' if en else 'Die Ordnervorlage ist nicht verfügbar.',
       'busy': 'The local reader is busy or unavailable.' if en else 'Lokale Analyse gerade belegt oder nicht verfügbar.',
       'invalid': 'Choose a PDF and a page number from 1 to 100.' if en else 'Wähle ein PDF und eine Seitenzahl von 1 bis 100.',
@@ -35,7 +36,15 @@
     <div class="col-md-6"><label for="scan-sample" class="form-label">PDF</label><input id="scan-sample" name="sample" type="file" accept=".pdf,application/pdf" class="form-control" required></div>
     {% endif %}
     <div class="col-md-3"><label for="scan-page" class="form-label">{{ 'Physical page' if en else 'Physische Dateiseite' }}</label><input id="scan-page" name="page" type="number" min="1" max="100" value="{{ result.page if result else 1 }}" class="form-control" required></div>
-    {% if folders %}
+    {% if archive_profiles %}
+    <div class="col-md-12">
+      <label class="form-label" for="scan-archive-profile">{{ 'Compare with a saved folder template (optional)' if en else 'Mit gespeicherter Ordnervorlage vergleichen (optional)' }}</label>
+      <select class="form-select" name="archive_profile" id="scan-archive-profile">
+        <option value="">{{ 'No comparison' if en else 'Ohne Vergleich' }}</option>
+        {% for selection, folder, version in archive_profiles %}<option value="{{ selection }}">{{ folder.label }} · v{{ version.version }}</option>{% endfor %}
+      </select>
+    </div>
+    {% elif folders %}
     <div class="col-md-12">
       <label for="scan-compare-folder" class="form-label">{{ 'Compare with a saved folder template (optional)' if en else 'Mit gespeicherter Ordnervorlage vergleichen (optional)' }}</label>
       <select class="form-select" name="compare_folder" id="scan-compare-folder">
