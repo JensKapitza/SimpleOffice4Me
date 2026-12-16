@@ -360,9 +360,17 @@
         if (request.textOnly) {
           const {text, isbns} = await readOcrText(response);
           if (!isCurrent(request)) return;
-          release('idle', forPage('speechOcrTextReady', 'Recognized text on page {page}.', request.page));
+          const showIsbn = isbns.length && ocrIsbn && ocrIsbnValues;
+          let message = forPage('speechOcrTextReady', 'Recognized text on page {page}.', request.page);
+          if (showIsbn) {
+            const count = isbns.length === 1
+              ? label('speechOcrIsbnOne', '1 ISBN suggestion.')
+              : label('speechOcrIsbnMany', '{count} ISBN suggestions.').replace('{count}', String(isbns.length));
+            message += ' ' + count;
+          }
+          release('idle', message);
           ocrOutput.value = text;
-          if (isbns.length && ocrIsbn && ocrIsbnValues) {
+          if (showIsbn) {
             ocrIsbnValues.textContent = isbns.join(', ');
             ocrIsbn.hidden = false;
           }

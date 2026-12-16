@@ -43,6 +43,7 @@ function fixture({
   const root = new Element();
   root.dataset = {
     speechUrl: url, speechOcrUrl: ocrUrl, speechOcrTextUrl: textUrl, speechLoading: 'Lädt', speechPaused: 'Pausiert', speechPlaying: 'Liest',
+    speechOcrIsbnOne: '1 ISBN-Vorschlag.', speechOcrIsbnMany: '{count} ISBN-Vorschläge.',
     speechOcrLoading: 'OCR lädt', speechOcrUnavailable: 'OCR fehlt', speechOcrNoText: 'OCR leer',
     speechOcrTimeout: 'OCR Zeitlimit', speechPdfTextUnavailable: 'PDF nicht lesbar',
     speechUnavailable: 'Nicht verfügbar', speechPauseLabel: 'Pause', speechResumeLabel: 'Weiter',
@@ -903,4 +904,27 @@ test('late OCR ISBN output cannot overwrite the current page', async () => {
   assert.equal(f['ocr-output'].value, 'Current scan');
   assert.equal(f['ocr-isbn-values'].textContent, '9783161484100');
   assert.equal(f['ocr-isbn'].hidden, false);
+});
+
+test('OCR status reports the localized ISBN count without reading numbers or keeping stale results', async () => {
+  const f = fixture({textUrl: '/reader/book/pdf/ocr-text', isbnPreview: true});
+  const first = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response(JSON.stringify({text: 'Book', isbns: ['9783161484100']}), 'application/json'));
+  await first;
+  assert.equal(f.status.textContent, 'Recognized text on page 4. 1 ISBN-Vorschlag.');
+  f.goTo(5);
+  assert.equal(f.status.textContent, '');
+  const second = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response(JSON.stringify({text: 'Books', isbns: ['9783161484100', '9780131103627']}), 'application/json'));
+  await second;
+  assert.equal(f.status.textContent, 'Recognized text on page 5. 2 ISBN-Vorschläge.');
+  const failed = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response('{}', 'application/problem+json', 503));
+  await failed;
+  assert.doesNotMatch(f.status.textContent, /ISBN/);
+  assert.equal(f['ocr-isbn'].hidden, true);
+  const none = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response(JSON.stringify({text: 'No ISBN', isbns: []}), 'application/json'));
+  await none;
+  assert.equal(f.status.textContent, 'Recognized text on page 5.');
 });
