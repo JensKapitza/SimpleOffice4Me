@@ -7,11 +7,11 @@
   }
 
   function buildGroups(entries) {
-    if (!Array.isArray(entries) || entries.length > 200) return null;
+    if (!Array.isArray(entries) || entries.length > 40) return null;
     const groups = [];
     const used = new Set();
     for (const lines of entries) {
-      if (!Array.isArray(lines) || lines.length < 2 || lines.length > 50) return null;
+      if (!Array.isArray(lines) || lines.length < 2 || lines.length > 20) return null;
       const clean = [];
       for (const line of lines) {
         if (!validBounds(line)) return null;
@@ -57,7 +57,7 @@
     const assigned = new Set(groups.flat());
     for (const candidate of candidates) candidate.input.disabled = assigned.has(candidate);
     const available = activeLines().length;
-    selected.disabled = available < 2 || available > 50 || groups.length >= 200;
+    selected.disabled = available < 2 || available > 20 || groups.length >= 40;
     undo.disabled = groups.length === 0;
     download.disabled = groups.length === 0;
     list.replaceChildren();

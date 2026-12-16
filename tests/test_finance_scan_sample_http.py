@@ -74,6 +74,23 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             self.assertEqual(response.status_code, 413)
             sample.assert_not_called()
 
+    def test_valid_large_pdf_reaches_sample_handler(self):
+        from reportlab.pdfgen import canvas
+
+        stream = io.BytesIO()
+        pdf = canvas.Canvas(stream, pageCompression=0)
+        for page in range(3):
+            for line in range(485):
+                pdf.drawString(35, 100 + line % 600, "Synthetic bank statement sample " + str(line))
+            pdf.showPage()
+        pdf.save()
+        payload = stream.getvalue()
+        self.assertGreater(len(payload), 65_536)
+        with patch("app.finance_scan_sample.render_scan_sample") as sample:
+            sample.side_effect = ValueError("use real OCR in the dedicated test")
+            self.assertEqual(self.submit(payload).status_code, 422)
+            sample.assert_called_once_with(payload, 1, language="de")
+
     @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local Poppler tools required")
     def test_real_sample_pdf_renders_regions_without_storing_or_booking(self):
         from reportlab.pdfgen import canvas
