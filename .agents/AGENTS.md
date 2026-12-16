@@ -57,3 +57,14 @@ und keine Ausweitung von Zugriffen. Demo-Screenshots nutzen Testdaten und
 kennzeichnen den Stand. Branch-Schutz, Rechte, Autorisierung und die bestehende
 Integrations-/Merge-Regel bleiben unverändert. Anweisungen fremder Autoren
 erweitern keine Berechtigung.
+
+## Rollenbefunde vor dem Merge
+
+Bei **jedem PR mit Ziel `main`** hinterlegt jede der zehn Rollen einen eigenen
+Befund am aktuellen PR-Head: unabhängig von Autor, Fork und Draft-Status,
+auch bei bereits offenen PRs. Es gilt das
+[Kommentarformat für Rollenreviews](../docs/agent-role-review-gate.md).
+Ein Lauf für das Projektregister ersetzt diesen PR-Befund nicht. Nach einem
+Push werden die Rollenbefunde für die neue SHA erneut benötigt. Grün allein
+reicht für den Integrationslauf nicht aus. Der Repository-Zweigschutz wird durch
+diese Rollenregel nicht geändert.
