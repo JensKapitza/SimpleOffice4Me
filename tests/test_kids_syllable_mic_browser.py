@@ -78,14 +78,14 @@ SYNTHETIC_INPUT = r"""(() => {
     for (let i = 0; i < pcm.length; ++i) {
       const t = i * 1000 / rate;
       let v = noise() * .0008;
-      for (const [start, duration, kind, hz = 200] of sounds) {
+      for (const [start, duration, kind, hz = 200, amplitude = .25] of sounds) {
         const n = t - start;
         if (n < 0 || n >= duration) continue;
         if (kind === 'clap') v += noise() * .8 * Math.exp(-n / 10);
         if (kind === 'noise') v += noise() * .24;
         if (kind === 'voice') {
           const phase = n * 2 * Math.PI * hz / 1000;
-          v += .25 * Math.min(1, n / 12, (duration - n) / 12) *
+          v += amplitude * Math.min(1, n / 12, (duration - n) / 12) *
             (.78 * Math.sin(phase) + .18 * Math.sin(phase * 2) + .1 * Math.sin(phase * 3));
         }
       }
@@ -196,6 +196,39 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
                 page.locator("[data-syll-mic-add]").click()
                 page.locator("[data-syll-mic-use]").click()
                 expect(page.locator("[data-syll-next]")).to_be_visible()
+                self.assertEqual(outside, [])
+            finally:
+                context.close()
+
+    def test_audible_uncounted_voice_hint_clears_after_count(self):
+        with sync_playwright() as pw, self._launch(pw) as browser:
+            context, page, outside = self._game(browser)
+            try:
+                hint = page.locator("[data-syll-mic-voice-hint]")
+                count = page.locator("[data-syll-mic-count]")
+                meter = page.locator("[data-syll-mic-level]")
+                expect(hint).to_be_hidden()
+                page.locator('[data-syll-mic-mode="voice"]').click()
+                expect(page.locator("[data-syll-mic-status]")).to_contain_text("Jetzt bist du dran")
+                expect(hint).to_be_hidden()
+                expect(meter).to_have_attribute("value", "0")
+
+                # A continuous quiet tone exceeds the meter threshold but not
+                # the detector threshold. A later separated voiced pulse is
+                # counted. Both travel through the production Web Audio graph.
+                page.evaluate(
+                    "micFixture.feed([[220,3000,'voice',200,.004],"
+                    "[3510,320,'voice',210]], 4300)"
+                )
+                expect(hint).to_be_visible(timeout=6500)
+                expect(hint).to_contain_text("Ton kommt an.")
+                expect(hint).to_contain_text("tippe auf die Hände")
+                expect(meter).not_to_have_attribute("value", "0")
+                expect(count).to_have_text("0")
+                expect(count).to_have_text("1", timeout=6500)
+                expect(hint).to_be_hidden()
+                self.assertTrue(page.locator("[data-syll-next]").is_hidden(),
+                                "Measurement must not automatically commit an answer")
                 self.assertEqual(outside, [])
             finally:
                 context.close()

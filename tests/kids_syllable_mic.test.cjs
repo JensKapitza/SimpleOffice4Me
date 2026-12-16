@@ -371,3 +371,29 @@ test('valid stream still starts and samples', async () => {
   assert.ok(f.events.includes('hit'));
   f.sampler.stop();
 });
+
+test('voice hint waits for repeated audible uncounted input and clears after a hit', async () => {
+  const hints = [];
+  let amplitude = 0, state = 'calibrating', hit = false;
+  const f = samplerFixture({measure: frameFeatures, onVoiceHint: shown => hints.push(shown),
+    detector: () => ({process: () => ({state, hit})})},
+  samples => { for (let i = 0; i < samples.length; i++) samples[i] = amplitude * Math.sin(i / 8); });
+  await f.sampler.start('voice');
+  for (let now = 16; now <= 1600; now += 16) f.drive(now);
+  assert.deepEqual(hints, []);
+  state = 'listening';
+  for (let now = 1616; now <= 3200; now += 16) f.drive(now);
+  assert.deepEqual(hints, []);
+  amplitude = .004;
+  for (let now = 3216; now <= 4416; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true]);
+  assert.ok(!f.events.includes('hit'));
+  hit = true;
+  f.drive(4432);
+  assert.deepEqual(hints, [true, false]);
+  f.sampler.stop();
+  await f.sampler.start('clap');
+  hit = false;
+  for (let now = 4448; now <= 6400; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true, false]);
+});
