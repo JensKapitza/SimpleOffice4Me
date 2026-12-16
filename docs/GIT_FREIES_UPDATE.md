@@ -31,7 +31,22 @@ Die Architektur trennt deshalb jetzt klar:
 8. schreibt `.simpleoffice-release.json`,
 9. startet die Anwendung wieder, wenn sie vorher lief.
 
-Git wird dafür nicht benötigt.
+Git wird für diesen Archivpfad nicht benötigt.
+
+### Update in einer bestehenden Git-Arbeitskopie
+
+Die Skripte erkennen Klone und Git-Worktrees. Sie holen den konfigurierten Upstream
+und aktualisieren ausschließlich per Fast-Forward. Ein ZIP über einer Git-
+Arbeitskopie ist damit nicht mehr möglich. Es gibt keinen Reset, kein Clean und
+keinen automatischen Stash.
+
+Nur unversionierte reguläre Dateien, die ein neu hinzukommender Git-Pfad sonst
+überschreiben würde, kommen in einen neben dem Checkout angelegten Ordner
+`<Checkout>-update-backup-*`; der genaue Pfad erscheint im Terminal. Andere
+unversionierte Dateien bleiben liegen. Bei Änderungen an versionierten Dateien,
+abweichender Branch-Historie, geschützten Laufzeitpfaden oder Konflikten mit
+Verzeichnissen/Symlinks bricht das Skript ab. `git pull` selbst startet weder dieses
+Skript noch dessen Sicherung.
 
 ## Self-Deploy-Releaseformat
 
