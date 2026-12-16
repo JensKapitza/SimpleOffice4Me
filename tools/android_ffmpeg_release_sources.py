@@ -55,6 +55,17 @@ def _open_staging_source(path: str, flags: int) -> int:
     return fd
 
 
+def _read_staging_notice(path: Path, limit: int) -> bytes:
+    regular(path, limit)
+    with open(path, "rb", opener=_open_staging_source) as stream:
+        if not 1 <= os.fstat(stream.fileno()).st_size <= limit:
+            raise ValueError(f"Missing, invalid or oversized FFmpeg release file: {path.name}")
+        raw = stream.read(limit + 1)
+    if not 1 <= len(raw) <= limit:
+        raise ValueError(f"Missing, invalid or oversized FFmpeg release file: {path.name}")
+    return raw
+
+
 def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
     """Pair only the known, complete pinned source material with this APK."""
     if source.is_symlink() or not source.is_dir() or output.is_symlink() or not output.is_dir():
@@ -62,7 +73,7 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
     regular(apk, 2 * 1024**3 - 1)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,180}\.apk", apk.name):
         raise ValueError("Invalid APK basename for source receipt")
-    checksum = regular(source / "SHA256SUMS", 256).read_bytes()
+    checksum = _read_staging_notice(source / "SHA256SUMS", 256)
     record = RECORD.fullmatch(checksum)
     if not record:
         raise ValueError("Invalid corresponding-source record")
@@ -74,7 +85,7 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
     original_apk = digest(apk)
     notices = {"SHA256SUMS": checksum}
     for name in ("COPYING.LGPLv2.1", "LICENSE.md"):
-        notices[name] = regular(source / name, 1024**2).read_bytes()
+        notices[name] = _read_staging_notice(source / name, 1024**2)
     with zipfile.ZipFile(apk) as archive:
         for name, expected in notices.items():
             require_notice(archive, name, expected)

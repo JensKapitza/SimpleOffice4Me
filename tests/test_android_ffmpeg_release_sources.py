@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 import zipfile
+from tools import android_ffmpeg_release_sources as release_sources
 from tools.android_ffmpeg_release_sources import BUNDLE, FIXED_FILES, RECEIPT, ZIP_NOTICE, digest, stage, verify
 
 
@@ -327,3 +328,68 @@ sys.exit(1)
         stage(self.apk, self.source, self.out)
         with self.assertRaisesRegex(ValueError, "detached signature could not be verified"):
             verify(self.apk, self.out, trusted_checkout=self.checkout)
+
+    def test_stage_rejects_notice_growth_after_path_validation(self):
+        original_regular = release_sources.regular
+        for name, limit, read_call in (("SHA256SUMS", 256, 1), ("LICENSE.md", 1024**2, 2),
+                                       ("COPYING.LGPLv2.1", 1024**2, 2)):
+            with self.subTest(notice=name):
+                target = self.source / name
+                original = target.read_bytes()
+                calls = 0
+
+                def grow_after_check(path, maximum):
+                    nonlocal calls
+                    result = original_regular(path, maximum)
+                    if path == target:
+                        calls += 1
+                        if calls == read_call:
+                            with target.open("ab") as stream:
+                                stream.truncate(limit + 1)
+                    return result
+
+                try:
+                    with patch.object(release_sources, "regular", grow_after_check):
+                        with self.assertRaisesRegex(ValueError, "invalid or oversized"):
+                            stage(self.apk, self.source, self.out)
+                    self.assertFalse(list(self.out.iterdir()))
+                finally:
+                    target.write_bytes(original)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"), "POSIX FIFO required")
+    def test_stage_rejects_fifo_before_reading_checksum(self):
+        script = """
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+from tools import android_ffmpeg_release_sources as sources
+apk, source, output = map(Path, sys.argv[1:])
+regular = sources.regular
+
+def replace_after_check(path, limit):
+    result = regular(path, limit)
+    if path == source / "SHA256SUMS":
+        path.unlink()
+        os.mkfifo(path)
+    return result
+
+with patch.object(sources, "regular", replace_after_check):
+    try:
+        sources.stage(apk, source, output)
+    except (OSError, ValueError):
+        sys.exit(0 if not list(output.iterdir()) else 2)
+sys.exit(1)
+"""
+        result = subprocess.run([sys.executable, "-c", script, str(self.apk), str(self.source), str(self.out)],
+                                capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+
+    def test_stage_regular_notice_at_size_limit(self):
+        target = self.source / "LICENSE.md"
+        target.write_bytes(b"x" * (1024**2))
+        with zipfile.ZipFile(self.apk, "w") as archive:
+            for name in ("SHA256SUMS", "COPYING.LGPLv2.1", "LICENSE.md"):
+                archive.writestr(ZIP_NOTICE + name, (self.source / name).read_bytes())
+        self.assertEqual((self.out / BUNDLE, self.out / RECEIPT), stage(self.apk, self.source, self.out))
+        with tarfile.open(self.out / BUNDLE) as archive:
+            self.assertEqual(target.read_bytes(), archive.extractfile("LICENSE.md").read())
