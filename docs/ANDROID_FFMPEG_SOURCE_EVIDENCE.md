@@ -9,3 +9,5 @@ This tool prepares distribution evidence; it does not sign, publish, extract an 
 No release workflow has been wired to this helper yet. No published or debug APK was altered. Local test: `python -m unittest -v tests.test_android_ffmpeg_release_sources` using synthetic source inputs and an APK-shaped ZIP fixture.
 
 The collector recomputes both file hashes and checks the receipt again after the archive and signature checks against the initial expected values. This detects persistent changes during verification, including a rewritten matching receipt. Keep the artifact directory exclusively owned by the build/collection job until upload; the additional check does not lock files or guarantee immutability after verification.
+
+Before staging publishes either output, it checks the copied upstream bytes and all three APK-bound notices in the private candidate archive against the initially validated source record and notice bytes. A concurrent input change that affects the copied bytes fails without publishing the bundle or receipt. The collector still performs its independent signature and recipe checks; the staging check does not replace them.

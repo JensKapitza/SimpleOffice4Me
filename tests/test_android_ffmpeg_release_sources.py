@@ -61,6 +61,28 @@ class Tests(unittest.TestCase):
             stage(self.apk, self.source, self.out)
         self.assertFalse(list(self.out.iterdir()))
 
+    def test_stage_rejects_source_changes_during_copy(self):
+        addfile = tarfile.TarFile.addfile
+        for name in (self.upstream.name, "SHA256SUMS", "COPYING.LGPLv2.1", "LICENSE.md"):
+            with self.subTest(member=name):
+                path = self.source / name
+                original = path.read_bytes()
+
+                def change_during_copy(archive, info, stream):
+                    if info.name == name:
+                        path.write_bytes(b"X" * len(original))
+                    return addfile(archive, info, stream)
+
+                try:
+                    with patch.object(tarfile.TarFile, "addfile", change_during_copy):
+                        with self.assertRaisesRegex(ValueError, "changed while preparing"):
+                            stage(self.apk, self.source, self.out)
+                    self.assertFalse(list(self.out.iterdir()))
+                finally:
+                    path.write_bytes(original)
+                    for artifact in self.out.iterdir():
+                        artifact.unlink()
+
     def test_staged_archive_tamper_is_rejected(self):
         stage(self.apk, self.source, self.out)
         (self.out / BUNDLE).write_bytes(b"not this archive")

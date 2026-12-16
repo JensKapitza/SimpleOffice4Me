@@ -55,9 +55,12 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
         raise ValueError("FFmpeg source archive does not match the recorded SHA-256")
     inputs = [regular(source / name, 1024**2) for name in (*FIXED_FILES, tar_name + ".asc")]
     original_apk = digest(apk)
+    notices = {"SHA256SUMS": checksum}
+    for name in ("COPYING.LGPLv2.1", "LICENSE.md"):
+        notices[name] = regular(source / name, 1024**2).read_bytes()
     with zipfile.ZipFile(apk) as archive:
-        for name in ("SHA256SUMS", "COPYING.LGPLv2.1", "LICENSE.md"):
-            require_notice(archive, name, regular(source / name, 1024**2).read_bytes())
+        for name, expected in notices.items():
+            require_notice(archive, name, expected)
     bundle, receipt = output / BUNDLE, output / RECEIPT
     if any(path.exists() or path.is_symlink() for path in (bundle, receipt)):
         raise ValueError("FFmpeg release artifacts already exist")
@@ -71,6 +74,15 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
                     info = tarfile.TarInfo(member.name)
                     info.size, info.mode = member.stat().st_size, 0o644
                     archive.addfile(info, stream)
+        # Check the copied bytes, not the mutable inputs, before publishing.
+        with tarfile.open(candidate, "r:") as archive:
+            for name, expected in notices.items():
+                with archive.extractfile(name) as stream:
+                    if stream.read(len(expected) + 1) != expected:
+                        raise ValueError(f"FFmpeg notice changed while preparing the source bundle: {name}")
+            with archive.extractfile(tar_name) as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != record[1].decode("ascii"):
+                    raise ValueError("FFmpeg source changed while preparing the source bundle")
         if digest(apk) != original_apk:
             raise ValueError("APK changed while preparing the source bundle")
         check.write_text(f"{original_apk}  {apk.name}\n{digest(candidate)}  {bundle.name}\n", encoding="ascii")
