@@ -152,6 +152,14 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         self.assertEqual(advertised[1].decode(), hashlib.sha256(single.data).hexdigest())
         first_id = first.split("/")[-2]
         second_id = second.split("/")[-2]
+        from bs4 import BeautifulSoup
+        listing = self.client.get("/documents/", follow_redirects=True)
+        self.assertEqual(200, listing.status_code)
+        link = BeautifulSoup(listing.data, "html.parser").select_one(
+            "[data-bulk-bar] [data-bulk-phasegrid-decoder]"
+        )
+        self.assertIsNotNone(link)
+        self.assertEqual("/documents/phasegrid/download/unified-offline.html", link["href"])
         bundle = self.client.post("/documents/phasegrid/bundle/download",
                                   json={"ids": [first_id, second_id]},
                                   headers={"Accept": MIME, "X-CSRF-Token": token})
@@ -159,7 +167,7 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         self.assertEqual(MIME, bundle.mimetype)
         self.assertTrue(bundle.data.startswith(MAGIC))
         self.assertIn("simpleoffice.phasegrid", bundle.headers["Content-Disposition"])
-        helper = self.client.get("/documents/phasegrid/download/unified-offline.html")
+        helper = self.client.get(link["href"])
         self.assertEqual(200, helper.status_code)
         self.assertIn(b"SimpleOfficeArchive", helper.data)
         self.assertIn(b".simpleoffice-phasepack", helper.data)
@@ -418,12 +426,19 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         archive = self.client.get(url + "/archive")
         self.assertEqual(200, archive.status_code)
         self.assertEqual(b"SPG2", archive.data[:4])
+        extra = self.address("Extra.txt", b"second archived file")
+        bundle = self.client.post("/documents/phasegrid/bundle/download",
+                                  json={"ids": [url.split("/")[-2], extra.split("/")[-2]]},
+                                  headers={"Accept": "application/vnd.simpleoffice.phasegrid"})
+        self.assertEqual(200, bundle.status_code)
+        self.assertEqual(b"SPG2", bundle.data[:4])
         helper = self.client.get("/documents/phasegrid/download/unified-offline.html")
         self.assertEqual(200, helper.status_code)
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
             (root / "helper.html").write_bytes(helper.data)
             (root / "renamed.phasegrid").write_bytes(archive.data)
+            (root / "selected.phasegrid").write_bytes(bundle.data)
             (root / "old.simpleoffice-phasepack").write_bytes(legacy_pack(source, "Legacy.txt"))
             corrupt = bytearray(archive.data)
             corrupt[-1] ^= 1
@@ -444,6 +459,16 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                         links.first.click()
                     self.assertEqual(original, downloaded.value.suggested_filename)
                     self.assertEqual(source, downloaded.value.path().read_bytes())
+                picker.set_input_files(str(root / "selected.phasegrid"))
+                expect(links).to_have_count(2)
+                for pos, (original, contents) in enumerate((
+                        ("Original.txt", source), ("Extra.txt", b"second archived file"))):
+                    link = links.nth(pos)
+                    expect(link).to_have_text(original)
+                    with page.expect_download() as downloaded:
+                        link.click()
+                    self.assertEqual(original, downloaded.value.suggested_filename)
+                    self.assertEqual(contents, downloaded.value.path().read_bytes())
                 picker.set_input_files(str(root / "broken.phasegrid"))
                 expect(page.locator("#canvas-state")).to_contain_text("beschädigtes Archiv")
                 expect(links).to_have_count(0)
