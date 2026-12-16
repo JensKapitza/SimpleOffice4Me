@@ -9,6 +9,13 @@ from .v3_inbox import InboxStore
 
 bp=Blueprint("v3_inbox",__name__,url_prefix="/documents/inbox-v3")
 
+@bp.after_request
+def keep_inbox_responses_private(response):
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response
+
+
 @bp.app_context_processor
 def inbox_capability_context():
     return {"v3_inbox_enabled": enabled("v3.inbox")}
@@ -31,7 +38,12 @@ def index():
     store=InboxStore(current_app.config["DOCUMENT_ROOT"])
     source=request.args.get("source","").strip()
     status=request.args.get("status","").strip()
-    items=store.list(source=source,status=status)
+    items=store.list(
+        actor=str(g.user["username"]),
+        is_admin=bool(g.user["is_admin"]),
+        source=source,
+        status=status,
+    )
     return render_template(
         "documents/v3_inbox.html",
         enabled=True,
