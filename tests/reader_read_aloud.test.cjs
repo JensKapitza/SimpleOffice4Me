@@ -882,3 +882,25 @@ test('OCR ISBN suggestions are bounded, optional and cleared with the old page',
   assert.equal(f['ocr-output'].value, 'Legacy OCR');
   assert.equal(f['ocr-isbn'].hidden, true);
 });
+
+test('late OCR ISBN output cannot overwrite the current page', async () => {
+  const f = fixture({textUrl: '/reader/book/pdf/ocr-text', isbnPreview: true});
+  const old = f['ocr-text'].fire('click');
+  const oldRequest = f.requests.shift();
+  assert.equal(JSON.parse(oldRequest.opts.body).page, 4);
+
+  f.goTo(5);
+  assert.equal(oldRequest.opts.signal.aborted, true);
+  const current = f['ocr-text'].fire('click');
+  const currentRequest = f.requests.shift();
+  assert.equal(JSON.parse(currentRequest.opts.body).page, 5);
+  currentRequest.resolve(response(JSON.stringify({text: 'Current scan', isbns: ['9783161484100']}), 'application/json'));
+  await current;
+
+  // This fixture deliberately delivers a response despite aborting the request.
+  oldRequest.resolve(response(JSON.stringify({text: 'Old scan', isbns: ['9780131103627']}), 'application/json'));
+  await old;
+  assert.equal(f['ocr-output'].value, 'Current scan');
+  assert.equal(f['ocr-isbn-values'].textContent, '9783161484100');
+  assert.equal(f['ocr-isbn'].hidden, false);
+});
