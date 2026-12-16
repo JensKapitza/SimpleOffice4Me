@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {buildGroups} = require('../static/js/finance_scan_groups.js');
+const {buildGroups, buildLayout} = require('../static/js/finance_scan_groups.js');
 
 test('exports normalized geometric row members, with no sample text', () => {
   const a = [.1, .2, .4, .25];
@@ -20,4 +20,11 @@ test('rejects duplicate assignments and invalid coordinates or group sizes', () 
   assert.equal(buildGroups([[a, [0, NaN, 1, 1]]]), null);
   assert.equal(buildGroups([[a, [-1, 0, 1, 1]]]), null);
   assert.equal(buildGroups([[a, {text: 'not geometry'}]]), null);
+});
+
+test('template payload uses only recognized regions and no sample text', () => {
+  const regions = [{kind: 'folio', bounds: [.1,.2,.3,.4], originalText: 'private'}];
+  assert.deepEqual(buildLayout([], regions), {version:1,groups:[],regions:[{kind:'folio',bounds:[.1,.2,.3,.4]}]});
+  assert.equal(buildLayout([], [{kind:'unexpected',bounds:[.1,.2,.3,.4]}]), null);
+  assert.equal(buildLayout([], []), null);
 });

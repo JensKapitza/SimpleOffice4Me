@@ -6,11 +6,13 @@ import json
 import math
 from pathlib import Path
 import re
+import uuid
 
 from .document_store_core import CONTROL_DIR, atomic_json_write
 from .file_lock import exclusive_file_lock
 
 _MAX_VERSIONS = 32
+_MAX_TARGETS = 24
 _MAX_LEDGER_BYTES = 512 * 1024
 _ID = re.compile(r"[0-9a-f]{32,64}")
 _REGION_TYPES = frozenset({"folio", "identity", "balance", "booking_table"})
@@ -21,6 +23,12 @@ class FolderScanRevision:
     version: int
     digest: str
     layout: dict
+
+
+@dataclass(frozen=True)
+class FolderScanTarget:
+    folder_id: str
+    label: str
 
 
 class FolderScanProfileConflict(ValueError):
@@ -70,6 +78,21 @@ def clean_scan_layout(layout: object) -> dict:
     return {"version": 1, "groups": groups, "regions": regions}
 
 
+def _unique_pairs(pairs):
+    values = {}
+    for key, value in pairs:
+        if key in values:
+            raise ValueError("duplicate template field")
+        values[key] = value
+    return values
+
+
+def parse_scan_profile_json(raw: str) -> dict:
+    if len(raw.encode("utf-8")) > 64 * 1024:
+        raise ValueError("template payload is too large")
+    return clean_scan_layout(json.loads(raw, object_pairs_hook=_unique_pairs))
+
+
 def _encode(value) -> bytes:
     return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("ascii")
 
@@ -79,6 +102,43 @@ class FolderScanProfiles:
 
     def __init__(self, root: Path):
         self.directory = Path(root) / CONTROL_DIR / "finance-scan-profiles"
+
+    def _targets_path(self, owner: str) -> Path:
+        if not isinstance(owner, str) or not re.fullmatch(r"user:[1-9][0-9]{0,18}", owner):
+            raise ValueError("invalid authorized folder owner")
+        key = hashlib.sha256(_encode(owner)).hexdigest()
+        return self.directory / f"targets-{key}.json"
+
+    def targets(self, owner: str) -> tuple[FolderScanTarget, ...]:
+        """Named internal intake slots, never paths or filesystem bindings."""
+        records = self._load(self._targets_path(owner))
+        if len(records) > _MAX_TARGETS:
+            raise ValueError("too many scan intake folders")
+        result = []
+        for record in records:
+            if (not isinstance(record, dict) or set(record) != {"folder_id", "label"}
+                    or not isinstance(record["folder_id"], str)
+                    or not re.fullmatch(r"[a-f0-9]{32}", record["folder_id"])
+                    or not isinstance(record["label"], str) or not 1 <= len(record["label"]) <= 80):
+                raise ValueError("invalid scan intake folder")
+            result.append(FolderScanTarget(**record))
+        return tuple(result)
+
+    def create_target(self, owner: str, label: str) -> FolderScanTarget:
+        label = " ".join(label.split()) if isinstance(label, str) else ""
+        if (not 1 <= len(label) <= 80 or not all(c.isprintable() for c in label)
+                or "/" in label or "\\" in label):
+            raise ValueError("invalid scan intake folder name")
+        path = self._targets_path(owner)
+        with exclusive_file_lock(self.directory / ".lock"):
+            existing = self.targets(owner)
+            if len(existing) >= _MAX_TARGETS:
+                raise ValueError("too many scan intake folders")
+            if any(row.label.casefold() == label.casefold() for row in existing):
+                raise ValueError("a scan intake folder with that name exists")
+            created = FolderScanTarget(uuid.uuid4().hex, label)
+            atomic_json_write(path, [vars(row) for row in (*existing, created)])
+        return created
 
     def _path(self, owner: str, folder_id: str, profile_id: str) -> Path:
         if (not isinstance(owner, str) or not owner.strip() or len(owner) > 120
@@ -98,7 +158,7 @@ class FolderScanProfiles:
         if len(raw) > _MAX_LEDGER_BYTES:
             raise ValueError("template history exceeds size limit")
         try:
-            result = json.loads(raw)
+            result = json.loads(raw, object_pairs_hook=_unique_pairs)
         except (UnicodeError, RecursionError, ValueError):
             raise ValueError("invalid template history") from None
         if not isinstance(result, list) or len(result) > _MAX_VERSIONS:

@@ -12,9 +12,11 @@
 <main id="main-content" class="container-xl py-4">
   <a href="{{ url_for('.index') }}">{{ 'Back to Finances' if en else 'Zurück zu Finanzen' }}</a>
   <h1 class="h2 mt-3">{{ 'Analyse sample statement' if en else 'Kontoauszug-Muster analysieren' }}</h1>
-  <p>{{ 'Select one PDF page to suggest template areas. No transactions or templates are saved.' if en else 'Wähle eine PDF-Seite für Bereichsvorschläge. Buchungen und Vorlagen werden nicht gespeichert.' }}</p>
+  <p>{{ 'Select one PDF page to suggest template areas. No transactions are created.' if en else 'Wähle eine PDF-Seite für Bereichsvorschläge. Es werden keine Buchungen angelegt.' }}</p>
+  {% for message in get_flashed_messages() %}<div class="alert alert-success" role="status">{{ message }}</div>{% endfor %}
   {% if error %}
     {% set errors = {
+      'profiles': 'Some templates could not be loaded.' if en else 'Einige Vorlagen konnten nicht geladen werden.',
       'busy': 'The local reader is busy or unavailable.' if en else 'Lokale Analyse gerade belegt oder nicht verfügbar.',
       'invalid': 'Choose a PDF and a page number from 1 to 100.' if en else 'Wähle ein PDF und eine Seitenzahl von 1 bis 100.',
       'large': 'The PDF is too large.' if en else 'Das PDF überschreitet das Größenlimit.',
@@ -28,6 +30,14 @@
     <div class="col-md-3"><label for="scan-page" class="form-label">{{ 'Physical page' if en else 'Physische Dateiseite' }}</label><input id="scan-page" name="page" type="number" min="1" max="100" value="{{ result.page if result else 1 }}" class="form-control" required></div>
     <div class="col-md-3 align-self-end"><button class="btn btn-primary" type="submit">{{ 'Suggest areas' if en else 'Bereiche vorschlagen' }}</button></div>
   </form>
+  {% if folders and not result %}
+  <section class="mb-4" aria-labelledby="scan-profile-list">
+    <h2 class="h5" id="scan-profile-list">{{ 'Saved intake folder templates' if en else 'Gespeicherte Eingangsordner-Vorlagen' }}</h2>
+    <ul class="list-group">
+      {% for folder, version in folders %}<li class="list-group-item">{{ folder.label }}{% if version %} · v{{ version }}{% endif %}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   {% if result %}
     <div class="row g-4" id="scan-sample-result">
       <div class="col-md-7">
@@ -49,7 +59,7 @@
              data-lines-label="{{ 'lines' if en else 'Zeilen' }}">
         <ol class="list-group list-group-numbered">
           {% for region in result.regions %}
-          <li class="list-group-item"><strong>{{ labels[region.kind] }}</strong><br>
+          <li class="list-group-item"{% if region.kind != 'booking_group' %} data-scan-layout-region data-kind="{{ region.kind }}" data-bounds="{{ region.bounds | tojson | forceescape }}"{% endif %}><strong>{{ labels[region.kind] }}</strong><br>
             {{ 'Page' if en else 'Seite' }} {{ region.page }} · {{ 'Rows' if en else 'Zeilen' }} {{ region.row_numbers | join(', ') }}
             {% if region.kind == 'booking_group' %}
               {% set group_index = loop.index %}
@@ -73,7 +83,19 @@
           <button type="button" class="btn btn-outline-secondary" data-scan-export disabled>{{ 'Export groups' if en else 'Gruppen exportieren' }}</button>
         </div>
         <ul data-scan-confirmed aria-live="polite"></ul>
-        <p class="small text-secondary">{{ 'Export saves only layout coordinates, not bank data or a folder profile.' if en else 'Der Export enthält nur Lage und Gruppierung, keine Bankdaten und kein gespeichertes Ordnerprofil.' }}</p>
+        <p class="small text-secondary">{{ 'Export saves only coordinates, not bank data.' if en else 'Der Export enthält nur die Lage und Gruppierung, keine Bankdaten.' }}</p>
+        <form method="post" action="{{ url_for('.statement_scan_profile') }}" data-scan-save>
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="layout" value="">
+          <input type="hidden" name="expected_version" value="0">
+          <div class="mb-2"><label for="scan-saved-folder" class="form-label">{{ 'SimpleOffice intake folder' if en else 'Eingangsordner in SimpleOffice' }}</label>
+          <select class="form-select" name="folder_id" id="scan-saved-folder"><option value="">{{ 'Choose an existing folder' if en else 'Vorhandenen Ordner wählen' }}</option>
+            {% for folder, version in folders %}<option value="{{ folder.folder_id }}" data-version="{{ version }}">{{ folder.label }}{% if version %} (v{{ version }}){% endif %}</option>{% endfor %}
+          </select></div>
+          <div class="mb-2"><label for="scan-new-folder" class="form-label">{{ 'Or name a new intake folder' if en else 'Oder neuen Eingangsordner benennen' }}</label><input id="scan-new-folder" name="new_folder" class="form-control" maxlength="80"></div>
+          <button type="submit" class="btn btn-primary" disabled data-scan-save-button>{{ 'Save folder template' if en else 'Ordnervorlage speichern' }}</button>
+          <p class="small text-secondary mt-2">{{ 'This saves the areas only. It does not watch a disk folder, import a file, or create bookings.' if en else 'Gespeichert werden nur die Bereiche. Kein überwachter Festplattenordner, kein Dateiimport und keine Buchung.' }}</p>
+        </form>
         </div>
       </section>
     </div>

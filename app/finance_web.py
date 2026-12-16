@@ -504,8 +504,25 @@ def statement_scan_sample():
     from .private_read_aloud import ReadAloudError
 
     def show(*, result=None, error="", status=200):
+        from .finance_scan_profiles import FolderScanProfiles
+
+        folders = []
+        profiles = FolderScanProfiles(_root())
+        owner = _scan_profile_owner()
+        try:
+            targets = profiles.targets(owner)
+        except (OSError, ValueError):
+            targets = ()
+            error = error or "profiles"
+        for item in targets:
+            try:
+                current = profiles.read(owner, item.folder_id, item.folder_id)
+            except (OSError, ValueError):
+                error = error or "profiles"
+            else:
+                folders.append((item, current.version if current else 0))
         return _private_finance_response(make_response(
-            render_template("finance/scan_sample.html", result=result, error=error), status,
+            render_template("finance/scan_sample.html", result=result, error=error, folders=folders), status,
         ))
 
     if request.method == "GET":
@@ -538,6 +555,46 @@ def statement_scan_sample():
     finally:
         SCAN_SAMPLE_SLOT.release()
     return show(result=sample)
+
+
+def _scan_profile_owner() -> str:
+    return f"user:{int(g.user['id'])}"
+
+
+@bp.post("/statements/scan-profile")
+@login_required
+def statement_scan_profile():
+    from .finance_scan_profiles import FolderScanProfileConflict, FolderScanProfiles, parse_scan_profile_json
+
+    owner = _scan_profile_owner()
+    profiles = FolderScanProfiles(_root())
+    new_label = request.form.get("new_folder", "").strip()
+    folder_id = request.form.get("folder_id", "").strip()
+    expected = request.form.get("expected_version", "0").strip()
+    raw = request.form.get("layout", "")
+    if (bool(new_label) == bool(folder_id) or not raw or len(raw.encode("utf-8")) > 64 * 1024
+            or not expected.isascii() or not expected.isdecimal() or len(expected) > 2
+            or (new_label and expected != "0")):
+        abort(400)
+    try:
+        if folder_id and folder_id not in {item.folder_id for item in profiles.targets(owner)}:
+            abort(404)
+        # Validate layout before creating a destination.
+        layout = parse_scan_profile_json(raw)
+        if new_label:
+            folder_id = profiles.create_target(owner, new_label).folder_id
+        revision = profiles.save(owner, folder_id, folder_id, layout, expected_version=int(expected))
+    except FolderScanProfileConflict:
+        message = ("The folder template changed. Reopen the sample before saving again." if g.language == "en"
+                   else "Die Ordnervorlage wurde geändert. Öffne das Muster erneut, bevor du speicherst.")
+        return _private_finance_response(make_response(message, 409))
+    except (ValueError, RecursionError):
+        abort(400)
+    except OSError:
+        abort(503)
+    flash(f"Template revision {revision.version} saved." if g.language == "en"
+          else f"Ordnervorlage Version {revision.version} gespeichert.")
+    return redirect(url_for(".statement_scan_sample"), code=303)
 
 
 @bp.post("/statements/commit")

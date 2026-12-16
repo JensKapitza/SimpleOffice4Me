@@ -28,7 +28,19 @@
     return {version: 1, groups};
   }
 
-  if (typeof module !== 'undefined') module.exports = {buildGroups};
+  function buildLayout(entries, rawRegions) {
+    const data = buildGroups(entries);
+    const allowed = new Set(['folio', 'identity', 'balance', 'booking_table']);
+    if (!data || !Array.isArray(rawRegions) || rawRegions.length > 24) return null;
+    const regions = [];
+    for (const region of rawRegions) {
+      if (!region || !allowed.has(region.kind) || !validBounds(region.bounds)) return null;
+      regions.push({kind: region.kind, bounds: [...region.bounds]});
+    }
+    return regions.length || data.groups.length ? {...data, regions} : null;
+  }
+
+  if (typeof module !== 'undefined') module.exports = {buildGroups, buildLayout};
   if (typeof document === 'undefined') return;
   const editor = document.querySelector('[data-scan-group-editor]');
   if (!editor) return;
@@ -47,6 +59,15 @@
       return [];
     }
   });
+  const regions = [...editor.querySelectorAll('[data-scan-layout-region]')].flatMap(node => {
+    try {
+      return [{kind: node.dataset.kind, bounds: JSON.parse(node.dataset.bounds)}];
+    } catch (error) {
+      return [];
+    }
+  });
+  const form = editor.querySelector('[data-scan-save]');
+  const save = form?.querySelector('[data-scan-save-button]');
   const groups = [];
 
   function activeLines() {
@@ -60,6 +81,11 @@
     selected.disabled = available < 2 || available > 20 || groups.length >= 40;
     undo.disabled = groups.length === 0;
     download.disabled = groups.length === 0;
+    if (save && form) {
+      const existing = Boolean(form.elements.folder_id.value);
+      const create = Boolean(form.elements.new_folder.value.trim());
+      save.disabled = existing === create || !buildLayout(groups.map(group => group.map(line => line.bounds)), regions);
+    }
     list.replaceChildren();
     overlay.replaceChildren();
     groups.forEach((lines, index) => {
@@ -92,6 +118,18 @@
   });
   undo.addEventListener('click', () => {groups.pop(); refresh();});
   editor.addEventListener('change', refresh);
+  form?.elements.new_folder.addEventListener('input', refresh);
+  form?.addEventListener('submit', event => {
+    const payload = buildLayout(groups.map(group => group.map(line => line.bounds)), regions);
+    if (!save || save.disabled || !payload) {
+      event.preventDefault();
+      return;
+    }
+    const option = form.elements.folder_id.selectedOptions[0];
+    form.elements.expected_version.value = option?.dataset.version || '0';
+    form.elements.layout.value = JSON.stringify(payload);
+    save.disabled = true;
+  });
   download.addEventListener('click', () => {
     const payload = buildGroups(groups.map(group => group.map(line => line.bounds)));
     if (!payload || !payload.groups.length) return;

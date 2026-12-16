@@ -608,6 +608,10 @@ def verify_browser_request():
         from .finance_scan_sample import limit_scan_sample_request
 
         limit_scan_sample_request()
+    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.statement_scan_profile":
+        limit = 128 * 1024
+        existing = request.max_content_length
+        request.max_content_length = min(existing, limit) if existing is not None else limit
     if request.method == "POST" and request.endpoint in {
         "datalogger.android_motion", "datalogger.create_android_motion_channel",
     }:

@@ -1,5 +1,6 @@
 """Finance sample-only authorization, bounded upload and actual preview."""
 import io
+import json
 from pathlib import Path
 import shutil
 import tempfile
@@ -90,6 +91,72 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             sample.side_effect = ValueError("use real OCR in the dedicated test")
             self.assertEqual(self.submit(payload).status_code, 422)
             sample.assert_called_once_with(payload, 1, language="de")
+
+    def test_owner_can_save_versioned_internal_intake_template(self):
+        from app.finance_scan_profiles import FolderScanProfiles
+
+        endpoint = self.url.replace("scan-sample", "scan-profile")
+        raw = json.dumps({"version": 1, "regions": [{"kind": "folio", "bounds": [.71, .03, .90, .10]}]})
+        client_header = {"X-CSRF-Token": "m" * 40}
+        first = self.client.post(endpoint, data={"new_folder": "Kontoauszüge Nord", "layout": raw,
+                                                 "expected_version": "0"}, headers=client_header)
+        self.assertEqual(first.status_code, 303)
+        page = self.client.get(self.url)
+        self.assertIn("Kontoauszüge Nord · v1", page.get_data(as_text=True))
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username=?", ("scan-user",)).fetchone()[0]
+        scope = f"user:{actor_id}"
+        profiles = FolderScanProfiles(self.root)
+        folder, = profiles.targets(scope)
+        safe_data = {"folder_id": folder.folder_id, "layout": raw, "expected_version": "1"}
+        self.assertEqual(self.client.post(endpoint, data=safe_data, headers=client_header).status_code, 303)
+        self.assertEqual(profiles.read(scope, folder.folder_id, folder.folder_id).version, 1)
+        safe_data["layout"] = raw.replace(".71", ".72")
+        self.assertEqual(self.client.post(endpoint, data=safe_data, headers=client_header).status_code, 303)
+        self.assertEqual(profiles.read(scope, folder.folder_id, folder.folder_id).version, 2)
+        self.assertEqual(profiles.read(scope, folder.folder_id, folder.folder_id, version=1).layout["regions"][0]["bounds"][0], .71)
+        self.assertEqual(self.client.post(endpoint, data=safe_data, headers=client_header).status_code, 409)
+        self.assertEqual(self.client.post(endpoint, data=safe_data).status_code, 403)
+
+    def test_profile_owner_identity_survives_rename_but_other_user_is_denied(self):
+        from app.finance_scan_profiles import FolderScanProfiles
+
+        endpoint = self.url.replace("scan-sample", "scan-profile")
+        raw = json.dumps({"version": 1, "regions": [{"kind": "folio", "bounds": [.71, .03, .90, .10]}]})
+        headers = {"X-CSRF-Token": "m" * 40}
+        self.assertEqual(self.client.post(endpoint, data={"new_folder": "Konto A", "layout": raw},
+                                          headers=headers).status_code, 303)
+        with app.app_context():
+            dbc = db.get_db()
+            actor_id = dbc.execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+            dbc.execute("UPDATE user SET username=? WHERE id=?", ("renamed-user", actor_id))
+            dbc.execute("INSERT INTO user(username,password,is_admin,created_at,updated_at) VALUES(?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                        ("scan-user", generate_password_hash("other-password")))
+            dbc.commit()
+        self.assertIn("Konto A", self.client.get(self.url).get_data(as_text=True))
+        target, = FolderScanProfiles(self.root).targets(f"user:{actor_id}")
+        other = app.test_client()
+        app.config["TEST_CSRF_PROTECTION"] = False
+        try:
+            other.post("/auth/login", data={"username": "scan-user", "password": "other-password"})
+            with other.session_transaction() as session:
+                session["_csrf_token"] = "m" * 40
+        finally:
+            app.config["TEST_CSRF_PROTECTION"] = True
+        self.assertNotIn("Konto A", other.get(self.url).get_data(as_text=True))
+        self.assertEqual(other.post(endpoint, data={"folder_id": target.folder_id, "expected_version": "1",
+                                                   "layout": raw}, headers=headers).status_code, 404)
+
+    def test_sample_profile_rejects_unregistered_id_and_disk_path(self):
+        endpoint = self.url.replace("scan-sample", "scan-profile")
+        raw = json.dumps({"version": 1, "regions": [{"kind": "folio", "bounds": [.71, .03, .90, .10]}]})
+        headers = {"X-CSRF-Token": "m" * 40}
+        self.assertEqual(self.client.post(endpoint, data={"folder_id": "b" * 32, "layout": raw},
+                                          headers=headers).status_code, 404)
+        self.assertEqual(self.client.post(endpoint, data={"new_folder": "/private/source", "layout": raw},
+                                          headers=headers).status_code, 400)
+        self.assertEqual(self.client.post(endpoint, data={"new_folder": "Test", "layout": raw.replace('"folio"', '"raw_value"')},
+                                          headers=headers).status_code, 400)
 
     @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local Poppler tools required")
     def test_real_sample_pdf_renders_regions_without_storing_or_booking(self):
