@@ -71,8 +71,7 @@ done
 grep -Eq "^package: name='de[.]simpleoffice4me[.]android' " "$stage/badging.txt"
 if grep -q '^application-debuggable' "$stage/badging.txt"; then exit 1; fi
 "$aapt" dump permissions "$apk" > "$stage/permissions.txt"
-if grep -Eq 'android[.]permission[.](READ_SMS|WRITE_SMS|SEND_SMS|RECEIVE_SMS|RECEIVE_MMS)' "$stage/permissions.txt"; then exit 1; fi
-python -m tools.android_release_media_inventory "$apk" > "$stage/native-sha256.txt"
+python -m tools.android_release_media_inventory "$apk" --permissions "$stage/permissions.txt" > "$stage/native-sha256.txt"
 python -m tools.check_android_ffmpeg_apk "$apk"
 python -m tools.check_android_photo_ocr_apk "$apk"
 python tools/check_android_piper_apk.py "$apk" "$piper_stage" --test-apk "$stage/test-piper.apk"
