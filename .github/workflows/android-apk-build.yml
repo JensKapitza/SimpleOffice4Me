@@ -53,6 +53,11 @@ on:
       - 'tests/test_android_contact_later_edit_acceptance.py'
       - 'tools/*android_calendar_roundtrip*'
       - 'tests/test_android_calendar_roundtrip_acceptance.py'
+      - 'app/android_piper_*.py'
+      - 'tools/*android_piper*.sh'
+      - 'tools/check_android_piper_apk.py'
+      - 'tests/test_check_android_piper_apk.py'
+      - 'tools/run_android_joint_media_acceptance.sh'
       - 'tools/android_photo_ocr_acceptance.py'
       - 'tools/android_pdf_reader_acceptance.py'
       - 'static/js/document_reader.js'
@@ -68,6 +73,9 @@ on:
       - 'tools/stage_android_ffmpeg_jnilibs.sh'
       - 'tools/check_android_ffmpeg_apk.py'
       - 'app/android_image_ocr.py'
+      - 'app/object_vision.py'
+      - 'app/library/ocr_input.py'
+      - 'app/library/routes.py'
       - 'app/android_pdf_ocr.py'
       - 'app/reader_speech_text.py'
       - 'app/reader_routes.py'
@@ -592,6 +600,7 @@ jobs:
           photo_ocr_changed="$(git diff --name-only HEAD^1 HEAD -- \
             'app/android_image_ocr.py' 'app/document_store_part_4.py' 'app/document_store_part_5.py' 'app/ocr_preprocessing.py' 'app/photo_upload.py' \
             'app/documents_routes_content.py' 'app/documents_routes_workflows.py' 'templates/documents/detail.html' 'templates/documents/images.html' \
+            'app/object_vision.py' 'app/library/ocr_input.py' 'app/library/routes.py' \
             'android/apk/app/src/main/**/AndroidPhotoOcr*' 'android/apk/app/src/main/python/android_runtime.py' \
             'android/apk/app/build.gradle' 'android/apk/app/src/main/cpp/**' \
             'tools/android_photo_ocr_acceptance.py' 'tools/prepare_android_ocr_models.py' \
@@ -893,6 +902,75 @@ jobs:
         if: steps.device-sms.outputs.needed == 'true'
         shell: bash
         run: cp android/apk/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/sms-ordinary-debug.apk"
+
+      - name: Detect edits to the Android Piper draft
+        if: github.event_name == 'pull_request'
+        id: piper-acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          if grep -Eq '(^app/android_piper_.*\.py$|^android/apk/app/piper-native\.gradle$|^android/apk/app/src/(main/cpp/piper/|androidTest/.*[Pp]iper)|^tools/run_android_joint_media_acceptance\.sh$|^tools/.*android_piper.*\.(sh|py)$|^tests/test_check_android_piper_apk\.py$)' <<<"$changed"; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Reuse the pinned Piper ONNX download for this PR
+        if: steps.piper-acceptance.outputs.needed == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/simpleoffice-piper-onnx-v1
+          key: piper-onnx-test-v1-${{ runner.os }}-${{ hashFiles('tools/fetch_android_piper_onnx.sh') }}
+
+      - name: Verify FFmpeg, photo OCR and Piper on the same staged ARM64 app
+        env:
+          SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE: ${{ github.event_name == 'pull_request' && format('{0}/simpleoffice-piper-onnx-v1', runner.temp) || '' }}
+        if: steps.piper-acceptance.outputs.needed == 'true'
+        timeout-minutes: 60
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never export this stage to earlier installable artifacts, other
+          # regression builds or to a signed preview/release workflow.
+          export SIMPLEOFFICE_ANDROID_PIPER_STAGE="$RUNNER_TEMP/simpleoffice-piper-ordinary"
+          bash tools/build_android_piper.sh "$SIMPLEOFFICE_ANDROID_PIPER_STAGE" arm64-v8a
+          bash tools/stage_android_piper_test_voice.sh "$SIMPLEOFFICE_ANDROID_PIPER_STAGE/fixture"
+          (cd android/apk && gradle --no-daemon -PsimpleofficeAndroidPiperAcceptance=true \
+            assembleDebug assembleDebugAndroidTest)
+          apk=android/apk/app/build/outputs/apk/debug/app-debug.apk
+          test_apk=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          python tools/check_android_piper_apk.py "$apk" "$SIMPLEOFFICE_ANDROID_PIPER_STAGE" --test-apk "$test_apk"
+          test -d "${SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS:?ARM64 FFmpeg stage required}"
+          out="$RUNNER_TEMP/simpleoffice-piper-tested"
+          stage="$RUNNER_TEMP/simpleoffice-joint-acceptance"
+          mkdir -p "$out" "$stage"
+          cp "$apk" "$stage/app-debug.apk"
+          cp "$test_apk" "$stage/piper-androidTest.apk"
+          receipt=$(sha256sum -- "$stage/app-debug.apk")
+          chmod a-w "$stage/app-debug.apk" "$stage/piper-androidTest.apk"
+          (cd android/apk && gradle --no-daemon assembleDebugAndroidTest)
+          cp "$test_apk" "$stage/ffmpeg-androidTest.apk"
+          bash tools/run_android_joint_media_acceptance.sh "$stage/app-debug.apk" \
+            "$stage/ffmpeg-androidTest.apk" "$stage/piper-androidTest.apk" "${receipt%% *}"
+          cp "$stage/app-debug.apk" "$out/SimpleOffice4Me-Android-Piper-arm64-debug-tested.apk"
+          cp "$SIMPLEOFFICE_ANDROID_PIPER_STAGE/piper-corresponding-source.tar.gz" "$out"
+          printf '%s\n' \
+            'Development APK, debug signer. Not the stable/Preview release or an in-place update for it.' \
+            "Tested checkout: $GITHUB_SHA" \
+            'Disposable API 35 emulators; the same ARM64 APK passed FFmpeg, native photo OCR and German Piper.' \
+            'Voice is not bundled. German test model: Thorsten-Voice / Piper-Scratch, CC0 1.0.' \
+            'Attribution: https://huggingface.co/Thorsten-Voice/Piper-Scratch' \
+            'Native dependencies and license notices are in piper-corresponding-source.tar.gz.' \
+            > "$out/README.txt"
+          (cd "$out" && sha256sum ./*.apk ./*.tar.gz > SHA256SUMS)
+
+      - name: Upload the tested Android ARM64 Piper debug APK and corresponding source
+        if: steps.piper-acceptance.outputs.needed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simpleoffice4me-android-piper-arm64-debug-tested
+          path: ${{ runner.temp }}/simpleoffice-piper-tested/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Build optional SMS APK for the isolated emulator
         if: steps.device-sms.outputs.needed == 'true'

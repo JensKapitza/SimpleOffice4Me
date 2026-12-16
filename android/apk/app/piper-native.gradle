@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Explicit development bundle; never infer that a release contains Piper.
+def piperStageDirectory = (System.getenv('SIMPLEOFFICE_ANDROID_PIPER_STAGE') ?: '').trim()
+if (piperStageDirectory) {
+    def stage = file(piperStageDirectory)
+    def libraries = fileTree(new File(stage, 'jni'))
+    ['libsimpleoffice_piper.so', 'libonnxruntime.so'].each { name ->
+        if (!new File(stage, "jni/arm64-v8a/${name}").isFile()) {
+            throw new GradleException("Incomplete native Piper stage: ${name}")
+        }
+    }
+    if (libraries.files.size() != 2 || !new File(stage, 'assets/android-piper/espeak-data-v1.bundle').isFile()) {
+        throw new GradleException('Unexpected native Piper staging tree')
+    }
+    android.sourceSets.main.jniLibs.srcDir(new File(stage, 'jni'))
+    def piperAssets = layout.buildDirectory.dir('generated/simpleofficePiperAssets')
+    def syncPiperAssets = tasks.register('syncSimpleOfficePiperAssets', Sync) {
+        from(new File(stage, 'assets'))
+        into piperAssets
+        duplicatesStrategy = DuplicatesStrategy.FAIL
+    }
+    android.sourceSets.main.assets.srcDir(piperAssets)
+    tasks.matching { it.name == 'preBuild' || it.name ==~ /merge.*Assets/ }.configureEach {
+        dependsOn syncPiperAssets
+    }
+    // ctypes receives an Android package-owned filesystem path, never a
+    // writable application-data copy or an executable fetched at runtime.
+    android.packaging.jniLibs.useLegacyPackaging = true
+}
+
+if (project.findProperty('simpleofficeAndroidPiperAcceptance') == 'true') {
+    if (!piperStageDirectory) throw new GradleException('Piper acceptance requires the Android native stage')
+    def fixture = new File(file(piperStageDirectory), 'fixture')
+    if (!new File(fixture, 'de_DE-thorsten_scratch-medium.onnx').isFile()) {
+        throw new GradleException('Piper acceptance requires the verified German test fixture')
+    }
+    android.defaultConfig.testInstrumentationRunner 'de.simpleoffice4me.android.AndroidPiperAcceptance'
+    android.sourceSets.androidTest.assets.srcDir fixture
+}

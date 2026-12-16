@@ -1,8 +1,7 @@
 """Local audio renderer for SimpleOffice output nodes.
 
-TTS is generated through a locally installed Piper CLI. Common notification
-sounds are generated as WAV in Python so the feature does not depend on bundled
-binary assets.
+TTS uses the installed Piper CLI on desktop and a native in-process provider
+inside a supported Android APK. Common notification sounds are generated as WAV.
 """
 from __future__ import annotations
 
@@ -11,6 +10,7 @@ import math
 import os
 import shutil
 import struct
+import sys
 import subprocess
 import wave
 import tempfile
@@ -19,6 +19,7 @@ from pathlib import Path
 from contextlib import contextmanager
 from typing import Iterable
 
+from . import android_piper_backend
 from .component_runtime import resolve_command
 
 SAMPLE_RATE = 48_000
@@ -90,6 +91,20 @@ def render_tts(text: str, voice: str, cache_dir: str | Path, *, model: str | Non
     selected_model = str(model or _stored_piper_model(document_root)).strip()
     if not selected_model:
         raise RuntimeError("Piper-Modell fehlt: Modellpfad in den Medien-Einstellungen hinterlegen")
+    if hasattr(sys, "getandroidapilevel"):
+        # Never try a downloaded Linux executable in the APK. Keep old CLI WAVs
+        # out of the native provider's private cache namespace.
+        if not android_piper_backend.available():
+            raise RuntimeError("Piper-Engine ist nicht im Android-Paket verfügbar")
+        target = root / f"tts-{_cache_key(text, voice, selected_model, 'android-piper-v1')}.wav"
+        if target.exists():
+            return target
+        with tempfile.TemporaryDirectory(prefix="tts-render-", dir=root) as temporary:
+            output = Path(temporary) / "speech.wav"
+            android_piper_backend.render(text, selected_model, output, cancel_event=cancel_event)
+            os.replace(output, target)
+        return target
+
     piper = resolve_command("piper", document_root)
     if not piper:
         raise RuntimeError("Piper ist nicht installiert")
