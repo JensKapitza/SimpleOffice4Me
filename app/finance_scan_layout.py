@@ -66,7 +66,9 @@ def parse_word_layout(tsv: bytes, *, source: str) -> dict[int, tuple[LayoutRow, 
             raise ValueError("invalid layout page")
         x, y, width, height = _bounds(fields)
         if fields[0] == "1":
-            if page in pages or x or y or not width or not height:
+            # Poppler can repeat a word position in its Level 1 row after
+            # page one. Word boxes are already page-local; use only the size.
+            if page in pages or not width or not height or (source == "local_ocr" and (x or y)):
                 raise ValueError("invalid layout page bounds")
             pages[page] = (width, height, [])
             continue

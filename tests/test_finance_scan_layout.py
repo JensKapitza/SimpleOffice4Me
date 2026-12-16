@@ -27,6 +27,15 @@ class FinanceScanLayoutTests(unittest.TestCase):
         self.assertEqual([r.text for r in rows], ["01.12.2026 Änderung 12,00", "02.12.2026 -1,00"])
         self.assertAlmostEqual(rows[0].words[1].x, 140 / 600)
 
+    def test_poppler_second_page_marker_is_not_a_coordinate_origin(self):
+        second_marker = "1\t2\t0\t0\t0\t0\t415\t154.71\t600\t800\t-1\t###PAGE###"
+        raw = tsv(PAGE, second_marker, word("Müller", 40, 73, page=2))
+        parsed = parse_word_layout(raw, source="pdf_text")
+        self.assertAlmostEqual(parsed[2][0].words[0].x, 40 / 600)
+        self.assertAlmostEqual(parsed[2][0].words[0].y, 73 / 800)
+        with self.assertRaises(ValueError):
+            parse_word_layout(tsv(PAGE, second_marker, ocr=True), source="local_ocr")
+
     def test_tesseract_empty_page_and_source_page_retained(self):
         parsed = parse_word_layout(tsv(PAGE, PAGE2, word("Blatt 2 / 2", 40, 780, page=2), ocr=True),
                                    source="local_ocr")
