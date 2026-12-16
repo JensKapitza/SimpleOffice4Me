@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import struct
 import time
@@ -133,6 +134,14 @@ def recognize_pdf_page(source: Path, page: int, language: str, *, clockwise: int
     return text
 
 
+def bounded_ocr_environment() -> dict[str, str]:
+    """Pass only process and font/language settings to the scan helpers."""
+    keys = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
+            "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH",
+            "TESSDATA_PREFIX", "FONTCONFIG_PATH", "FONTCONFIG_FILE", "XDG_CACHE_HOME")
+    return {key: os.environ[key] for key in keys if key in os.environ} | {"OMP_THREAD_LIMIT": "1"}
+
+
 def recognize_pdf_page_words(source: Path, page: int, language: str) -> bytes:
     """Return bounded Tesseract TSV with local word coordinates."""
     return _recognize_pdf_page(source, page, language, clockwise=0, words=True)
@@ -144,7 +153,7 @@ def _recognize_pdf_page(
     poppler, tesseract = shutil.which("pdftoppm"), shutil.which("tesseract")
     if not poppler or not tesseract:
         raise ReadAloudError("ocr_unavailable", 503)
-    env = ocr_subprocess_environment()
+    env = bounded_ocr_environment() if words else ocr_subprocess_environment()
     env["OMP_THREAD_LIMIT"] = "1"
     deadline = time.monotonic() + _OCR_TIMEOUT_SECONDS
     pack = _language_pack(tesseract, language, env, deadline - time.monotonic())
@@ -153,7 +162,7 @@ def _recognize_pdf_page(
          "-singlefile", "-gray", "-png", str(source)],
         max_output=MAX_OCR_RASTER_BYTES, timeout=min(8, deadline - time.monotonic()),
         unavailable_code="ocr_unavailable", failure_code="ocr_render_failed", timeout_code="ocr_timeout",
-        overflow_code="ocr_raster_too_large",
+        overflow_code="ocr_raster_too_large", env=env if words else None,
     )
     _check_raster(raster)
     if clockwise:

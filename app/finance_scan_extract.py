@@ -8,7 +8,7 @@ import shutil
 from .finance_scan_layout import LayoutRow, parse_word_layout
 from .finance_statement_scan import MAX_PAGES
 from .private_read_aloud import ReadAloudError
-from .reader_page_ocr import recognize_pdf_page_words
+from .reader_page_ocr import bounded_ocr_environment, recognize_pdf_page_words
 from .reader_speech_text import MAX_PDF_STDOUT_BYTES, bounded_tool_output
 
 MAX_SCAN_PDF_BYTES = 16 * 1024 * 1024
@@ -36,7 +36,7 @@ def extract_statement_page(
                 [text, "-f", str(page), "-l", str(page), "-enc", "UTF-8", "-tsv", str(source), "-"],
                 max_output=MAX_PDF_STDOUT_BYTES, timeout=6,
                 unavailable_code="pdf_extractor_unavailable", failure_code="pdf_text_unavailable",
-                timeout_code="read_aloud_timeout",
+                timeout_code="read_aloud_timeout", env=bounded_ocr_environment(),
             )
         except ReadAloudError as exc:
             # Do not retry an overloaded or timed-out helper by rendering a

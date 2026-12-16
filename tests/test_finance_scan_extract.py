@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -5,7 +6,7 @@ from unittest.mock import patch
 
 from app.finance_scan_extract import extract_statement_page
 from app.private_read_aloud import ReadAloudError
-from app.reader_page_ocr import recognize_pdf_page
+from app.reader_page_ocr import bounded_ocr_environment, recognize_pdf_page
 
 PDF_HEADER = b"level\tpage_num\tpar_num\tblock_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
 OCR_HEADER = PDF_HEADER.replace(b"par_num\tblock_num", b"block_num\tpar_num")
@@ -24,6 +25,13 @@ class FinanceScanExtractTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.source = Path(directory.name) / "stage.pdf"
         self.source.write_bytes(b"%PDF-1.6\n")
+
+    def test_scan_helpers_do_not_inherit_application_secrets(self):
+        with patch.dict(os.environ, {"PATH": "/usr/bin", "DEMO_PRIVATE_TOKEN": "fixture"}):
+            env = bounded_ocr_environment()
+        self.assertEqual(env["PATH"], "/usr/bin")
+        self.assertEqual(env["OMP_THREAD_LIMIT"], "1")
+        self.assertNotIn("DEMO_PRIVATE_TOKEN", env)
 
     @patch("app.reader_page_ocr.ocr_subprocess_environment", return_value={})
     @patch("app.reader_page_ocr.shutil.which", side_effect=lambda name: name)

@@ -1,0 +1,58 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+{% set labels = {
+  'folio': 'Page marker' if en else 'Seitenmarke',
+  'identity': 'Account / statement identifier' if en else 'Konto / Auszugskennung',
+  'balance': 'Balance / carry-forward' if en else 'Saldo / Übertrag',
+  'booking_table': 'Transaction table' if en else 'Buchungstabelle',
+  'booking_group': 'Transaction / continuation group' if en else 'Buchung / Folgezeilen',
+} %}
+<main id="main-content" class="container-xl py-4">
+  <a href="{{ url_for('.index') }}">{{ 'Back to Finances' if en else 'Zurück zu Finanzen' }}</a>
+  <h1 class="h2 mt-3">{{ 'Analyse sample statement' if en else 'Kontoauszug-Muster analysieren' }}</h1>
+  <p>{{ 'Select one PDF page to suggest template areas. No transactions or templates are saved.' if en else 'Wähle eine PDF-Seite für Bereichsvorschläge. Buchungen und Vorlagen werden nicht gespeichert.' }}</p>
+  {% if error %}
+    {% set errors = {
+      'busy': 'The local reader is busy or unavailable.' if en else 'Lokale Analyse gerade belegt oder nicht verfügbar.',
+      'invalid': 'Choose a PDF and a page number from 1 to 100.' if en else 'Wähle ein PDF und eine Seitenzahl von 1 bis 100.',
+      'large': 'The PDF is too large.' if en else 'Das PDF überschreitet das Größenlimit.',
+      'unreadable': 'This page could not be analysed.' if en else 'Diese Seite konnte nicht analysiert werden.',
+    } %}
+    <div class="alert alert-warning" role="alert">{{ errors.get(error, errors.unreadable) }}</div>
+  {% endif %}
+  <form method="post" enctype="multipart/form-data" class="row g-3 mb-4">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="col-md-6"><label for="scan-sample" class="form-label">PDF</label><input id="scan-sample" name="sample" type="file" accept=".pdf,application/pdf" class="form-control" required></div>
+    <div class="col-md-3"><label for="scan-page" class="form-label">{{ 'Physical page' if en else 'Physische Dateiseite' }}</label><input id="scan-page" name="page" type="number" min="1" max="100" value="{{ result.page if result else 1 }}" class="form-control" required></div>
+    <div class="col-md-3 align-self-end"><button class="btn btn-primary" type="submit">{{ 'Suggest areas' if en else 'Bereiche vorschlagen' }}</button></div>
+  </form>
+  {% if result %}
+    <div class="row g-4" id="scan-sample-result">
+      <div class="col-md-7">
+        <svg class="img-fluid border" viewBox="0 0 {{ result.width }} {{ result.height }}" role="img" aria-labelledby="sample-graphic-title">
+          <title id="sample-graphic-title">{{ 'Suggested areas on this page' if en else 'Vorgeschlagene Bereiche auf dieser Seite' }}</title>
+          <image href="data:image/png;base64,{{ result.image }}" width="{{ result.width }}" height="{{ result.height }}" />
+          {% for region in result.regions if region.kind != 'booking_table' %}
+            {% set x1,y1,x2,y2 = region.bounds %}
+            <rect x="{{ x1 * result.width }}" y="{{ y1 * result.height }}" width="{{ (x2-x1) * result.width }}" height="{{ (y2-y1) * result.height }}" fill="#2f906c" fill-opacity="0.13" stroke="#146751" stroke-width="2" />
+          {% endfor %}
+        </svg>
+      </div>
+      <section class="col-md-5" aria-labelledby="suggestions">
+        <h2 class="h4" id="suggestions">{{ 'Suggested areas' if en else 'Bereichsvorschläge' }}</h2>
+        <p>{{ 'Recognition method:' if en else 'Erkennung:' }} {{ ('Local OCR' if en else 'Lokale OCR') if 'local_ocr' in result.sources else ('PDF text layer' if en else 'PDF-Textschicht') }}</p>
+        <ol class="list-group list-group-numbered">
+          {% for region in result.regions %}
+          <li class="list-group-item"><strong>{{ labels[region.kind] }}</strong><br>
+            {{ 'Page' if en else 'Seite' }} {{ region.page }} · {{ 'Rows' if en else 'Zeilen' }} {{ region.row_numbers | join(', ') }}
+            {% if region.kind == 'booking_group' and region.row_numbers | length > 1 %}<span class="badge text-bg-info">{{ 'Multiple lines' if en else 'Mehrzeilig' }}</span>{% endif %}
+          </li>
+          {% else %}<li class="list-group-item">{{ 'No reliable areas found.' if en else 'Keine verlässlichen Bereiche erkannt.' }}</li>{% endfor %}
+        </ol>
+      </section>
+    </div>
+  {% endif %}
+</main>
+{% endblock %}

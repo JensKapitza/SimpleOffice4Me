@@ -496,6 +496,46 @@ def statement_preview():
     )
 
 
+@bp.route("/statements/scan-sample", methods=("GET", "POST"))
+@login_required
+def statement_scan_sample():
+    from .finance_scan_sample import render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES
+    from .finance_scan_sample import SCAN_SAMPLE_SLOT
+    from .private_read_aloud import ReadAloudError
+
+    def show(*, result=None, error="", status=200):
+        return _private_finance_response(make_response(
+            render_template("finance/scan_sample.html", result=result, error=error), status,
+        ))
+
+    if request.method == "GET":
+        return show()
+    upload = request.files.get("sample")
+    page_value = request.form.get("page", "1")
+    if upload is None or not upload.filename or not (
+        page_value.isascii() and page_value.isdecimal() and len(page_value) <= 3
+        and 1 <= int(page_value) <= 100
+    ):
+        return show(error="invalid", status=400)
+    limit = min(_finance_controls()[0], SCAN_SAMPLE_LIMIT_BYTES)
+    payload = upload.stream.read(limit + 1)
+    if len(payload) > limit:
+        return show(error="large", status=413)
+    if not payload.startswith(b"%PDF-"):
+        return show(error="invalid", status=400)
+    if not SCAN_SAMPLE_SLOT.acquire(blocking=False):
+        return show(error="busy", status=503)
+    try:
+        sample = render_scan_sample(payload, int(page_value), language=g.language)
+    except ReadAloudError as exc:
+        return show(error="busy" if exc.status == 503 else "unreadable", status=exc.status)
+    except (OSError, ValueError):
+        return show(error="unreadable", status=422)
+    finally:
+        SCAN_SAMPLE_SLOT.release()
+    return show(result=sample)
+
+
 @bp.post("/statements/commit")
 @login_required
 def statement_commit():

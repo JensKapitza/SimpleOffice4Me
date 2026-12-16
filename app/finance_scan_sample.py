@@ -1,0 +1,63 @@
+"""Private, read-only rendering of one bank-statement sample page."""
+
+import base64
+from dataclasses import dataclass
+from pathlib import Path
+import shutil
+import struct
+from tempfile import TemporaryDirectory
+from threading import BoundedSemaphore
+
+from .finance_scan_extract import extract_statement_page
+from .finance_scan_layout import LayoutRow
+from .finance_scan_suggest import propose_statement_regions, RegionSuggestion
+from .private_read_aloud import ReadAloudError
+from .reader_page_ocr import bounded_ocr_environment
+from .reader_speech_text import bounded_tool_output
+
+SCAN_SAMPLE_LIMIT_BYTES = 16 * 1024 * 1024
+SCAN_SAMPLE_SLOT = BoundedSemaphore(1)
+_SAMPLE_MAX_EDGE = 1400
+
+
+@dataclass(frozen=True)
+class ScanSample:
+    page: int
+    image: str
+    width: int
+    height: int
+    regions: tuple[RegionSuggestion, ...]
+    sources: tuple[str, ...]
+
+
+def _has_bookings(rows: tuple[LayoutRow, ...]) -> bool:
+    return any(s.kind == "booking_group" for s in propose_statement_regions(rows))
+
+
+def render_scan_sample(payload: bytes, page: int, *, language: str) -> ScanSample:
+    if not payload.startswith(b"%PDF-") or len(payload) > SCAN_SAMPLE_LIMIT_BYTES:
+        raise ValueError("invalid statement sample")
+    if type(page) is not int or not 1 <= page <= 100:
+        raise ValueError("invalid statement sample page")
+    rasterizer = shutil.which("pdftoppm")
+    if not rasterizer:
+        raise ReadAloudError("ocr_unavailable", 503)
+    with TemporaryDirectory(prefix="simpleoffice-finance-sample-") as directory:
+        document = Path(directory) / "sample.pdf"
+        document.write_bytes(payload)
+        rows = extract_statement_page(document, page, language=language, usable=_has_bookings)
+        if not rows:
+            raise ValueError("scan sample contains no recognized words")
+        png = bounded_tool_output(
+            [rasterizer, "-f", str(page), "-l", str(page), "-scale-to", str(_SAMPLE_MAX_EDGE),
+             "-singlefile", "-gray", "-png", str(document)],
+            max_output=4 * 1024 * 1024, timeout=8, env=bounded_ocr_environment(),
+            unavailable_code="ocr_unavailable", failure_code="ocr_render_failed", timeout_code="ocr_timeout",
+        )
+    if len(png) < 33 or png[:16] != b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR":
+        raise ValueError("invalid sample raster")
+    width, height = struct.unpack(">II", png[16:24])
+    if not 1 <= min(width, height) <= max(width, height) <= _SAMPLE_MAX_EDGE:
+        raise ValueError("invalid sample raster dimensions")
+    return ScanSample(page, base64.b64encode(png).decode("ascii"), width, height,
+                      propose_statement_regions(rows), tuple(sorted({r.source for r in rows})))
