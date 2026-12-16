@@ -250,8 +250,12 @@ def phasegrid_bundle_download():
         # Keep names as displayed, but don't export internal paths or metadata.
         entries = [(name, _read_original(doc, stored)[1], b"")
                    for name, (doc, stored) in zip(names, resolved, strict=True)]
-        archive, _ = pack_bundle(entries)
+        archive, mode = pack_bundle(entries)
+        original_size = sum(len(raw) for _, raw, _ in entries)
     finally:
         _PHASEPACK_SLOT.release()
-    return _private(send_file(io.BytesIO(archive), mimetype="application/vnd.simpleoffice.phasegrid-bundle",
-                              as_attachment=True, download_name="simpleoffice.phasegrid-bundle"))
+    response = send_file(io.BytesIO(archive), mimetype="application/vnd.simpleoffice.phasegrid-bundle",
+                         as_attachment=True, download_name="simpleoffice.phasegrid-bundle")
+    response.headers["X-PhaseGrid-Mode"] = mode
+    response.headers["X-PhaseGrid-Original-Bytes"] = str(original_size)
+    return _private(response)
