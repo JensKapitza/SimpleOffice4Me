@@ -51,6 +51,111 @@ class AndroidPiperAcceptanceRunnerTests(unittest.TestCase):
         self.assertNotEqual(0, self._gate("INSTRUMENTATION_CODE: -1\n").returncode)
         self.assertNotEqual(0, self._gate(f"{_MARKER}\nINSTRUMENTATION_CODE: -1\n", status=2).returncode)
 
+    def _release_offline_gate(self, reports, *, airplane="1", expected_avd=True, modem_status="OK", phase="pdf"):
+        runner = _RUNNER.read_text(encoding="utf-8")
+        boundary = runner.index('a install "$apk"')
+        if "# Recheck release-media isolation" in runner:
+            gate = runner[runner.index("# Recheck release-media isolation"):boundary]
+            gate = gate[:gate.index('if [[ "$release_rehearsal" == true ]]')]
+            gate += 'prepare_release_media_offline "$PHASE"\n'
+        else:
+            gate = runner[runner.index("a shell cmd connectivity airplane-mode enable"):boundary]
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "trace").touch()
+            for index, report in enumerate(reports, 1):
+                (root / f"report-{index}").write_text(report, encoding="utf-8")
+            adb = root / "adb"
+            adb.write_text(
+                """#!/usr/bin/env bash
+set -eu
+[[ "$1" == -s && "$2" == emulator-5572 ]] || exit 52
+shift 2
+printf '%s\\n' "$*" >> "$FIXTURE/trace"
+case "$*" in
+    "shell getprop ro.boot.qemu.avd_name") printf '%s\\n' "$AVD_VALUE" ;;
+    "shell cmd connectivity airplane-mode enable"|"shell svc wifi disable"|"shell svc data disable") ;;
+    "emu gsm data unregistered") printf '%s\\n' "$MODEM_STATUS" ;;
+    "shell settings get global airplane_mode_on") printf '%s\\n' "$AIRPLANE_VALUE" ;;
+    "shell dumpsys -t 4 connectivity")
+        counter=0
+        if [[ -f "$FIXTURE/counter" ]]; then read -r counter < "$FIXTURE/counter"; fi
+        ((counter+=1))
+        printf '%s\\n' "$counter" > "$FIXTURE/counter"
+        if ((counter > REPORT_COUNT)); then counter=$REPORT_COUNT; fi
+        cat -- "$FIXTURE/report-$counter"
+        ;;
+    *) exit 53 ;;
+esac
+""", encoding="utf-8",
+            )
+            adb.chmod(0o700)
+            result = subprocess.run(
+                ["bash", "-c",
+                 'set -euo pipefail\nadb="$FIXTURE/adb"\nserial=emulator-5572\navd=disposable\n'
+                 'emulator_pid=$$\nsleep() { :; }\n'
+                 'a() { "$adb" -s "$serial" "$@"; }\nproperty() { a shell getprop "$1"; }\n'
+                 + gate + 'echo instrumentation_would_start\n'],
+                env={**os.environ, "FIXTURE": name, "REPORT_COUNT": str(len(reports)),
+                     "AIRPLANE_VALUE": airplane, "MODEM_STATUS": modem_status, "PHASE": phase,
+                     "AVD_VALUE": "disposable" if expected_avd else "unrelated"},
+                capture_output=True, text=True, timeout=8, check=False,
+            )
+            return result, (root / "trace").read_text(encoding="utf-8").splitlines()
+
+    def test_release_media_does_not_instrument_with_a_still_active_default(self):
+        report = ("Active default network: 123\n"
+                  "  NetworkAgentInfo{ network{123} nc{[ Transports: WIFI "
+                  "Capabilities: INTERNET SSID: never-log-this ]}}\n")
+        result, calls = self._release_offline_gate([report])
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn("instrumentation_would_start", result.stdout)
+        self.assertIn("airplane=on default=wifi", result.stderr)
+        self.assertNotIn("never-log-this", result.stderr)
+        self.assertIn("emu gsm data unregistered", calls)
+        self.assertEqual(12, calls.count("shell dumpsys -t 4 connectivity"))
+
+    def test_release_proves_two_consecutive_offline_reads_and_rechecks_each_stage(self):
+        none = "  Active default network: none\r\n"
+        transient = "Active default network: 456\n"
+        for phase in ("before-install", "piper", "ffmpeg", "pdf"):
+            with self.subTest(phase=phase):
+                result, calls = self._release_offline_gate([none, transient, none, none], phase=phase)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn(f"offline: {phase} airplane=on default=none", result.stdout)
+                self.assertIn("instrumentation_would_start", result.stdout)
+                self.assertEqual(4, calls.count("shell dumpsys -t 4 connectivity"))
+        script = _RUNNER.read_text(encoding="utf-8")
+        self.assertLess(script.index("prepare_release_media_offline piper"), script.index("am instrument -w -r"))
+        self.assertLess(script.index('prepare_release_media_offline "$stage"'), script.index("timeout 180"))
+        self.assertIn("'simpleoffice_ffmpeg_apk=pass' ffmpeg", script)
+        self.assertIn("'simpleoffice_pdf_ocr_android=pass' pdf", script)
+
+    def test_release_does_not_treat_missing_or_ambiguous_network_state_as_offline(self):
+        for report in ("", "Active default network: unknown\n", "Active default network: none\n" * 2):
+            with self.subTest(report=report):
+                result, _ = self._release_offline_gate([report])
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("airplane=on default=unknown", result.stderr)
+                self.assertNotIn("instrumentation_would_start", result.stdout)
+        result, calls = self._release_offline_gate(["Active default network: none\n"], airplane="0")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("airplane=off default=none", result.stderr)
+        self.assertIn("shell settings get global airplane_mode_on", calls)
+
+    def test_release_does_not_modify_an_unrelated_device_or_trust_console_alone(self):
+        none = "Active default network: none\n"
+        result, calls = self._release_offline_gate([none], expected_avd=False)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("require the disposable AVD", result.stderr)
+        self.assertEqual(["shell getprop ro.boot.qemu.avd_name"], calls)
+
+        result, calls = self._release_offline_gate([none, none], modem_status="KO: no modem available")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("modem unregister not confirmed", result.stderr)
+        self.assertNotIn("no modem available", result.stderr)
+        self.assertEqual(2, calls.count("shell dumpsys -t 4 connectivity"))
+
     def test_pinned_onnx_download_retries_both_files_and_rejects_changed_bytes(self):
         recipe = (_RUNNER.parent / "fetch_android_piper_onnx.sh").read_text(encoding="utf-8")
         artifact = b"synthetic AAR fixture"
