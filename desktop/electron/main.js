@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, session } = require('electron');
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, session, systemPreferences } = require('electron');
 const { spawn } = require('node:child_process');
 const {stopWindowsBackend, createBackendQuitHandler} = require('./backend_shutdown');
 const {waitForBackend} = require('./backend_startup');
@@ -233,6 +233,8 @@ function isLocalUrl(value) {
   }
 }
 
+const {installMediaPermissionPolicy} = require('./media_permissions');
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1320,
@@ -253,6 +255,9 @@ function createWindow() {
   });
 
   mainWindow.removeMenu();
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    console.error('SimpleOffice4Me renderer stopped:', details.reason, details.exitCode);
+  });
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isLocalUrl(url)) return { action: 'allow' };
@@ -290,11 +295,8 @@ app.whenReady().then(async () => {
   const window = createWindow();
   await window.loadFile(path.join(__dirname, 'loading.html'));
 
-  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
-    return isLocalUrl(requestingOrigin) && ['media', 'display-capture'].includes(permission);
-  });
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    callback(Boolean(webContents && isLocalUrl(webContents.getURL()) && ['media', 'display-capture'].includes(permission)));
+  installMediaPermissionPolicy(session.defaultSession, {
+    platform: process.platform, systemPreferences, isLocalUrl,
   });
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     if (!request.userGesture || !isLocalUrl(request.securityOrigin)) { callback({}); return; }

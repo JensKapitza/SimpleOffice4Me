@@ -30,6 +30,7 @@
     "asar": true,
     "files": [
       "main.js",
+      "media_permissions.js",
       "backend_shutdown.js",
       "backend_startup.js",
       "lan_proxy.js",
@@ -51,17 +52,30 @@
       "output": "dist"
     },
     "win": {
-      "target": ["nsis", "portable"]
+      "target": [
+        "nsis",
+        "portable"
+      ]
     },
     "linux": {
-      "target": ["AppImage", "deb"],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "category": "Office",
       "maintainer": "Jens Kapitza <j.kapitza@schwarze-allianz.de>",
       "synopsis": "SimpleOffice4Me desktop application"
     },
     "mac": {
-      "target": ["dmg", "zip"],
-      "category": "public.app-category.productivity"
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "SimpleOffice4Me uses the microphone only for audio features you start.",
+        "NSCameraUsageDescription": "SimpleOffice4Me uses the camera when you choose to scan or take a photo."
+      }
     },
     "nsis": {
       "oneClick": false,

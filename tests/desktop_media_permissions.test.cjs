@@ -1,0 +1,90 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {installMediaPermissionPolicy} = require('../desktop/electron/media_permissions');
+
+function fixture({platform = 'darwin', status = 'not-determined', ask = async () => true} = {}) {
+  const local = 'http://127.0.0.1:8123';
+  const calls = [];
+  let url = local;
+  let check, request;
+  const contents = {getURL: () => url, isDestroyed: () => false};
+  const details = {isMainFrame: true, requestingUrl: local, mediaTypes: ['audio']};
+  installMediaPermissionPolicy({
+    setPermissionCheckHandler: callback => { check = callback; },
+    setPermissionRequestHandler: callback => { request = callback; },
+  }, {
+    platform,
+    isLocalUrl: value => typeof value === 'string' && (value === local || value.startsWith(local + '/')),
+    systemPreferences: {
+      getMediaAccessStatus: () => status,
+      askForMediaAccess: type => { calls.push(type); return ask(type); },
+    },
+  });
+  return {calls, navigate: value => { url = value; }, check: (permission, type) =>
+    check(contents, permission, local, {...details, mediaType: type}),
+  request: (permission = 'media', overrides = {}) =>
+    new Promise(resolve => request(contents, permission, resolve, {...details, ...overrides}))};
+}
+
+test('first macOS microphone request reaches the OS without prompting at check time', async () => {
+  const f = fixture();
+  assert.equal(f.check('media', 'audio'), false);
+  assert.deepEqual(f.calls, []);
+  assert.equal(await f.request(), true);
+  assert.deepEqual(f.calls, ['microphone']);
+});
+
+test('macOS camera and combined media request only the respective devices', async () => {
+  const f = fixture();
+  assert.equal(await f.request('media', {mediaTypes: ['video']}), true);
+  assert.deepEqual(f.calls, ['camera']);
+  const both = fixture();
+  assert.equal(await both.request('media', {mediaTypes: ['audio', 'video', 'audio']}), true);
+  assert.deepEqual(both.calls, ['microphone', 'camera']);
+});
+
+test('denied, restricted and rejected macOS requests do not grant media', async () => {
+  for (const status of ['denied', 'restricted', 'unknown']) {
+    const f = fixture({status});
+    assert.equal(await f.request(), false);
+    assert.deepEqual(f.calls, []);
+  }
+  assert.equal(await fixture({ask: async () => false}).request(), false);
+  assert.equal(await fixture({ask: async () => { throw Error('OS API error'); }}).request(), false);
+});
+
+test('already authorized media needs no new prompt; display and other platforms keep separate paths', async () => {
+  const granted = fixture({status: 'granted'});
+  assert.equal(granted.check('media', 'audio'), true);
+  assert.equal(await granted.request(), true);
+  assert.deepEqual(granted.calls, []);
+  const mac = fixture();
+  assert.equal(await mac.request('display-capture'), true);
+  assert.deepEqual(mac.calls, []);
+  const linux = fixture({platform: 'linux'});
+  assert.equal(await linux.request(), true);
+  assert.deepEqual(linux.calls, []);
+});
+
+test('foreign frames, unsupported devices and unrelated permissions do not reach macOS', async () => {
+  const f = fixture();
+  assert.equal(await f.request('media', {requestingUrl: 'https://other.invalid'}), false);
+  assert.equal(await f.request('media', {isMainFrame: false}), false);
+  assert.equal(await f.request('media', {mediaTypes: ['unknown']}), false);
+  assert.equal(await f.request('notifications'), false);
+  assert.deepEqual(f.calls, []);
+});
+
+test('concurrent requests share one native dialog and navigation cannot receive a stale grant', async () => {
+  let allow;
+  const f = fixture({ask: () => new Promise(resolve => { allow = resolve; })});
+  const first = f.request();
+  const second = f.request();
+  await Promise.resolve();
+  assert.deepEqual(f.calls, ['microphone']);
+  f.navigate('https://other.invalid');
+  allow(true);
+  assert.deepEqual(await Promise.all([first, second]), [false, false]);
+});
