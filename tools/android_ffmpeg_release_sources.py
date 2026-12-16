@@ -39,6 +39,22 @@ def require_notice(archive: zipfile.ZipFile, name: str, expected: bytes) -> None
         raise ValueError(f"Signed APK is not bound to the staged FFmpeg notice: {name}")
 
 
+def _open_staging_source(path: str, flags: int) -> int:
+    # Reject symlinks and avoid waiting for a writer if a FIFO replaces a source.
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        opened = os.fstat(fd)
+        current = os.lstat(path)
+        if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(current.st_mode) or
+                not os.path.samestat(opened, current)):
+            raise ValueError(f"Invalid FFmpeg release file: {Path(path).name}")
+    except (OSError, ValueError):
+        os.close(fd)
+        raise
+    return fd
+
+
 def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
     """Pair only the known, complete pinned source material with this APK."""
     if source.is_symlink() or not source.is_dir() or output.is_symlink() or not output.is_dir():
@@ -71,7 +87,7 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
         check = stage_root / RECEIPT
         with tarfile.open(candidate, "x", format=tarfile.USTAR_FORMAT) as archive:
             for member in sorted([*inputs, upstream]):
-                with member.open("rb") as stream:
+                with open(member, "rb", opener=_open_staging_source) as stream:
                     opened = os.fstat(stream.fileno())
                     limit = 128 * 1024**2 if member == upstream else 1024**2
                     if not stat.S_ISREG(opened.st_mode) or not 1 <= opened.st_size <= limit:

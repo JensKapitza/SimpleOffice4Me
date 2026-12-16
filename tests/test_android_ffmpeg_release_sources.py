@@ -1,7 +1,9 @@
 from __future__ import annotations
 import io
+import os
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -86,17 +88,17 @@ class Tests(unittest.TestCase):
     def test_stage_rechecks_member_size_when_opened(self):
         target = self.source / "signer.asc"
         original = target.read_bytes()
-        open_path = Path.open
+        open_archive = tarfile.open
         for size in (0, 1024**2, 1024**2 + 1):
             with self.subTest(size=size):
-                def change_before_open(path, *args, **kwargs):
-                    if path == target and args == ("rb",):
-                        with open_path(path, "wb") as stream:
+                def change_before_copy(path, mode, **kwargs):
+                    if mode == "x":
+                        with target.open("wb") as stream:
                             stream.truncate(size)
-                    return open_path(path, *args, **kwargs)
+                    return open_archive(path, mode, **kwargs)
 
                 try:
-                    with patch.object(Path, "open", change_before_open):
+                    with patch.object(tarfile, "open", change_before_copy):
                         if size == 1024**2:
                             self.assertEqual((self.out / BUNDLE, self.out / RECEIPT),
                                              stage(self.apk, self.source, self.out))
@@ -108,6 +110,56 @@ class Tests(unittest.TestCase):
                     target.write_bytes(original)
                     for artifact in self.out.iterdir():
                         artifact.unlink()
+
+    def test_stage_rejects_replaced_symlink(self):
+        target = self.source / "signer.asc"
+        outside = self.root / "outside"
+        outside.write_bytes(b"not a staged file")
+        replacement = self.source / "replacement"
+        try:
+            replacement.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation unavailable")
+        open_archive = tarfile.open
+
+        def replace_before_copy(path, mode, **kwargs):
+            if mode == "x":
+                replacement.replace(target)
+            return open_archive(path, mode, **kwargs)
+
+        with patch.object(tarfile, "open", replace_before_copy):
+            with self.assertRaises((OSError, ValueError)):
+                stage(self.apk, self.source, self.out)
+        self.assertFalse(list(self.out.iterdir()))
+        self.assertEqual(outside.read_bytes(), b"not a staged file")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"), "POSIX FIFO required")
+    def test_stage_rejects_replaced_fifo_without_writer(self):
+        script = """
+import os, sys, tarfile
+from pathlib import Path
+from unittest.mock import patch
+from tools.android_ffmpeg_release_sources import stage
+apk, source, output = map(Path, sys.argv[1:])
+open_archive = tarfile.open
+
+def replace_before_copy(path, mode, **kwargs):
+    if mode == "x":
+        target = source / "signer.asc"
+        target.unlink()
+        os.mkfifo(target)
+    return open_archive(path, mode, **kwargs)
+
+with patch.object(tarfile, "open", replace_before_copy):
+    try:
+        stage(apk, source, output)
+    except (OSError, ValueError):
+        sys.exit(0 if not list(output.iterdir()) else 2)
+sys.exit(1)
+"""
+        result = subprocess.run([sys.executable, "-c", script, str(self.apk), str(self.source), str(self.out)],
+                                capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
 
     def test_staged_archive_tamper_is_rejected(self):
         stage(self.apk, self.source, self.out)
