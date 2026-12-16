@@ -48,6 +48,20 @@ abweichender Branch-Historie, geschützten Laufzeitpfaden oder Konflikten mit
 Verzeichnissen/Symlinks bricht das Skript ab. `git pull` selbst startet weder dieses
 Skript noch dessen Sicherung.
 
+Ein bereits mit dem alten Skript blockierter Klon darf nicht erneut über dessen
+altes `update.sh` aktualisiert werden. Stoppe zunächst die laufende App und
+kontrolliere Branch und Upstream. Verwende dann eine separate saubere Kopie,
+in der der korrigierte Updater bereits enthalten ist, ohne die alten lokalen
+Skripte vorab zu überschreiben:
+
+```sh
+python3 /pfad/zur/sauberen-kopie/tools/release_updater.py --root /pfad/zum/blockierten-klon
+```
+
+Das respektiert ebenfalls lokale Änderungen an versionierten Dateien und bricht
+bei Bedarf ab. Nach erfolgreicher Aktualisierung kann die App normal gestartet
+werden.
+
 ## Self-Deploy-Releaseformat
 
 Self-Deploy verwendet kein Git-Bundle mehr. Ein Release-ZIP enthält:

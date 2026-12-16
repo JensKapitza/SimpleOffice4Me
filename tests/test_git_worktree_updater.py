@@ -92,6 +92,30 @@ class GitWorktreeUpdaterTests(unittest.TestCase):
         update_git(self.local, PROTECTED_NAMES)
         self.assertEqual(self.backups(), [backup])
 
+    def test_recover_stuck_clone_using_updater_from_clean_separate_checkout(self):
+        old_launcher = b"old tracked launcher must not be used by bootstrap\n"
+        self.change_remote("update.sh", old_launcher)
+        self.change_remote("tools/release_updater.py", b"raise SystemExit('old updater must not run')\n")
+        self.git(self.local, "pull", "--ff-only")
+        self.change_remote("MANIFEST.in", b"updated manifest")
+        (self.local / "MANIFEST.in").write_bytes(b"old collision")
+        self.assertNotEqual(self.git(self.local, "pull", "--ff-only", check=False).returncode, 0)
+        self.assertEqual((self.local / "update.sh").read_bytes(), old_launcher)
+        separate = self.root / "reviewed" / "tools"
+        separate.mkdir(parents=True)
+        for name in ("release_updater.py", "git_worktree_updater.py"):
+            shutil.copy2(TOOLS / name, separate / name)
+        subprocess.run(
+            [sys.executable, str(separate / "release_updater.py"), "--root", str(self.local)],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual((self.local / "update.sh").read_bytes(), old_launcher)
+        self.assertEqual((self.local / "instance/data.sqlite").read_bytes(), b"untouched")
+        self.assertEqual((self.local / "MANIFEST.in").read_bytes(), b"updated manifest")
+        self.assertEqual((self.backups()[0] / "MANIFEST.in").read_bytes(), b"old collision")
+        self.assertEqual(self.git(self.local, "rev-parse", "HEAD").stdout,
+                         self.git(self.remote, "rev-parse", "HEAD").stdout)
+
     def test_dirty_tracked_worktree_stops_before_moving_local_files(self):
         self.change_remote("MANIFEST.in", b"upstream")
         (self.local / "tracked.txt").write_bytes(b"local edit")
