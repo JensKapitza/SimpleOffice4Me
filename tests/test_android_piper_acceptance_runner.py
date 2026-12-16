@@ -30,7 +30,8 @@ class AndroidPiperAcceptanceRunnerTests(unittest.TestCase):
             stub.chmod(0o700)
             return subprocess.run(
                 ["bash", "-c", 'set -euo pipefail\n'
-                 'adb="$ANDROID_USER_HOME/adb"\nserial=fixture\ncomponent=fixture/Runner\n' + footer],
+                 'adb="$ANDROID_USER_HOME/adb"\nserial=fixture\ncomponent=fixture/Runner\n'
+                 'ffmpeg_test_apk=\npdf_test_apk=\n' + footer],
                 env={**os.environ, "ANDROID_USER_HOME": name, "ADB_OUTPUT": lines, "ADB_STATUS": str(status)},
                 capture_output=True, text=True, timeout=5, check=False,
             )
