@@ -187,7 +187,7 @@ class FeatureIndexTest(unittest.TestCase):
         self.assertIsNotNone(self.read_index().select_one('a[href="/personnel/hr"]'))
 
     @unittest.skipUnless(os.getenv("SIMPLEOFFICE_FEATURE_INDEX_BROWSER") == "1", "Chromium feature index gate")
-    def test_mobile_dashboard_index_links_to_clock_and_blocks_disabled_document_access(self):
+    def test_mobile_dashboard_index_links_to_clock_terminal_and_blocks_disabled_document_access(self):
         from playwright.sync_api import expect, sync_playwright
         from werkzeug.serving import make_server
 
@@ -227,12 +227,21 @@ class FeatureIndexTest(unittest.TestCase):
                             ).click()
                             if username == "index-admin":
                                 page.goto(origin + "/documents/dashboard")
+                                self.assertGreater(page.locator("nav a").count(), 0)
+                                expect(page.locator('nav a[href="/datalogger/serial"]')).to_have_count(0)
                                 page.get_by_role("main").get_by_role("link", name="Alle Funktionen", exact=True).press("Enter")
                                 expect(page).to_have_url(origin + "/funktionen")
                                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
                                 page.get_by_role("main").get_by_role("link", name="Stempeluhr", exact=True).press("Enter")
                                 expect(page).to_have_url(origin + "/personnel?pwa=clock")
                                 expect(page.get_by_role("heading", name="Stempeluhr")).to_be_visible()
+                                page.goto(origin + "/documents/dashboard")
+                                page.get_by_role("main").get_by_role("link", name="Alle Funktionen", exact=True).press("Enter")
+                                terminal = page.get_by_role("main").get_by_role("link", name="Serielles Terminal", exact=True)
+                                expect(terminal).to_have_attribute("href", "/datalogger/serial")
+                                terminal.press("Enter")
+                                expect(page).to_have_url(origin + "/datalogger/serial")
+                                expect(page.get_by_role("heading", name="Serielles Terminal", exact=True)).to_be_visible()
                             else:
                                 page.goto(origin + "/funktionen")
                                 row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")
