@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -57,6 +58,14 @@ class FeatureIndexTest(unittest.TestCase):
                         target = _page_url(link)
                         self.assertIsNotNone(target)
                         self.assertEqual("", urlsplit(target).netloc)
+
+    def test_every_static_menu_page_has_a_catalogue_destination(self):
+        nav = (Path(__file__).resolve().parents[1] / "templates/documents/nav.html").read_text(encoding="utf-8")
+        menu_pages = set(re.findall(r"<a [^>]+href=\"{{ url_for\('([a-zA-Z0-9._]+)'", nav))
+        menu_pages.discard("feature_index.index")
+        catalogue = {link.endpoint for _, _, links in SECTIONS for link in links}
+        self.assertTrue(menu_pages, "main navigation must have page links")
+        self.assertEqual(set(), menu_pages - catalogue)
 
     def test_direct_links_include_exact_section_and_clock_view(self):
         self.login("index-admin")

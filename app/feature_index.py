@@ -19,11 +19,14 @@ class Link:
     endpoint: str
     gate: str
     arguments: tuple[tuple[str, str], ...] = ()
+    capability: str = ""
 
 
 SECTIONS = (
     ("Dokumente & Bibliothek", "Documents & library", (
         Link("Dokumente", "Documents", "documents.index", "documents"),
+        Link("Übersicht", "Overview", "documents.dashboard", "documents", ()),
+        Link("Inbox 3.0", "Inbox 3.0", "v3_inbox.index", "documents", (), "v3.inbox"),
         Link("Dokument erfassen", "Capture a document", "documents.index", "documents", (("_anchor", "capture-first"),)),
         Link("Bilder und Fotoeingang", "Images and photo inbox", "documents.images", "documents"),
         Link("Dokumentensuche", "Document search", "documents.document_search", "documents"),
@@ -37,6 +40,7 @@ SECTIONS = (
     )),
     ("Arbeit & Personal", "Work & staff", (
         Link("Projekte", "Projects", "documents.projects", "projects"),
+        Link("Büroengel", "Office angel", "contextflow.dashboard", "", (), "contextflow"),
         Link("Aufgaben", "Tasks", "tasks.board", "projects"),
         Link("Ortstermine", "Site visits", "site_visits.index", "projects"),
         Link("Notizen und Wiki", "Notes and wiki", "documents.notes_wiki", "documents"),
@@ -65,6 +69,7 @@ SECTIONS = (
         Link("SMS-Archiv", "SMS archive", "sms_archive.index", "mail"),
         Link("Mail: Spam und Dubletten", "Mail spam and duplicates", "mail_index.index", "mail"),
         Link("Android-Gerätequellen", "Android device sources", "android_device_sources.index", "android_device"),
+        Link("Automation 3.0", "Automation 3.0", "v3_automation.index", "", (), "v3.automation"),
     )),
     ("Werkzeuge & Dienste", "Tools & services", (
         Link("Datenlogger", "Data logger", "datalogger.index", "datalogger"),
@@ -77,6 +82,8 @@ SECTIONS = (
         Link("Lesezeichen", "Bookmarks", "browser_bookmarks.index", ""),
         Link("QR und Ton", "QR and sound", "quick_share.index", ""),
         Link("Repository-Arbeitszentrale", "Repository workspace", "repository_workspace.index", ""),
+        Link("MCP-Einstellungen", "MCP settings", "mcp.settings", "", ()),
+        Link("Android Offline", "Android offline", "v3_android_offline.index", "projects", (), "v3.android_offline"),
         Link("Passwort-Vault", "Password vault", "vault.index", ""),
         Link("Kinderbereich", "Kids area", "kids_matching.dashboard", ""),
         Link("E-Technik lernen", "Electrical learning", "electrical_learning.index", ""),
@@ -96,6 +103,17 @@ SECTIONS = (
         Link("Lizenzverwaltung", "Licensing", "licensing_admin.index", "admin"),
         Link("Federation verwalten", "Manage federation", "federation_admin.dashboard", "admin"),
         Link("Mini Services", "Mini services", "mini_services_admin.index", "admin"),
+        Link("Geteilter Federation-Status", "Shared federation status", "federation_status.shared_diagnostics", "", ()),
+        Link("Netzwerkdiagnose", "Network diagnostics", "federation_peer_admin.dashboard", "admin", (("_anchor", "network-scan"),)),
+        Link("Chat-Regeln", "Chat rules", "chat_policy_admin.index", "admin", ()),
+        Link("Systemstatus 3.0", "System health 3.0", "v3_health.index", "admin", ()),
+        Link("Funktionsschalter 3.0", "Capabilities 3.0", "v3_capabilities_admin.index", "admin", ()),
+        Link("Projekt-Repositories", "Project repositories", "project_repo_admin.index", "admin", ()),
+        Link("FinTS-Produkt", "FinTS product", "finance_admin.index", "admin", ()),
+        Link("Erweiterungen 3.0", "Extensions 3.0", "v3_extensions_admin.index", "admin", ()),
+        Link("S3-Overlay", "S3 overlay", "s3_overlay.manage", "admin", ()),
+        Link("Google Drive verwalten", "Manage Google Drive", "google_drive_admin.index", "admin", ()),
+        Link("Kontoanfragen", "Account requests", "account_requests.admin", "admin", ()),
     )),
 )
 
@@ -111,6 +129,18 @@ def _allowed(link: Link, user) -> bool:
 
         return _source_context()["show_android_device_sources"]
     return not link.gate or has_feature(user, link.gate)
+
+
+def _configured(link: Link) -> bool:
+    if link.capability == "contextflow":
+        from .contextflow.web import _enabled
+
+        return _enabled()
+    if link.capability:
+        from .v3_capabilities import enabled
+
+        return enabled(link.capability)
+    return True
 
 
 def _page_url(link: Link) -> str | None:
@@ -134,7 +164,7 @@ def index():
     for de, en, links in SECTIONS:
         entries = []
         for link in links:
-            if (href := _page_url(link)) is None:
+            if not _configured(link) or (href := _page_url(link)) is None:
                 continue
             entries.append((link.en if english else link.de, href if _allowed(link, user) else None))
         if entries:
