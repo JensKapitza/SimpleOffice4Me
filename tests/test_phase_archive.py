@@ -42,9 +42,19 @@ class UnifiedPhaseArchiveTests(unittest.TestCase):
         grid = phase_archive._grid_frame(grid_raw, "second.txt")
         group = phase_archive._frame(phase_archive.GROUP, b"\x02" + len(new).to_bytes(4, "big") + new
                                      + len(grid).to_bytes(4, "big") + grid)
+        # Repeated, non-periodic data strongly favors the mixed candidate.
+        # A decomposed member name must instead select the exact-name canvas.
+        mixed_entries = [("Cafe.txt", self.plain, b""), ("copy.bin", self.plain, b"")]
+        mixed_batch, _ = phase_archive.pack_bundle(mixed_entries)
+        self.assertEqual(mixed_batch[36], phase_archive.GROUP)
+        unicode_batch, _ = phase_archive.pack_bundle([
+            ("Cafe\u0301.txt", self.plain, b""), mixed_entries[1],
+        ])
+        self.assertEqual(unicode_batch[36], phase_archive.CANVAS)
         legacy_batch, _ = old_bundle(pairs)
         fixtures = {
             "new": new, "grid": grid, "batch": batch, "canvas": canvas_batch, "group": group,
+            "mixed-real": mixed_batch, "unicode": unicode_batch,
             "old-spp": simpleoffice_file.pack(self.plain, "repeat.bin"),
             "old-grid": grid_raw, "old-bundle": legacy_batch, "source": self.plain,
         }
@@ -74,6 +84,12 @@ class UnifiedPhaseArchiveTests(unittest.TestCase):
                     for (const name of ['grid', 'old-grid']) match(await decode(name, 'second.txt.phasegrid'), ['second.txt']);
                     for (const name of ['batch', 'group', 'canvas', 'old-bundle'])
                         match(await decode(name), ['repeat.bin', 'second.txt']);
+                    for (const [fixture, names] of [['mixed-real', ['Cafe.txt', 'copy.bin']],
+                        ['unicode', ['Cafe\u0301.txt', 'copy.bin']]]) {
+                        const entries = await decode(fixture);
+                        assert.deepEqual(entries.map(row => row.name), names);
+                        for (const row of entries) assert.deepEqual(Buffer.from(row.content), read('source'));
+                    }
                     assert.equal(Buffer.from((await decode('canvas'))[0].metadata).toString(), 'fixture only');
                     for (const name of ['new', 'grid', 'batch', 'group', 'canvas']) {
                         const broken = read(name);

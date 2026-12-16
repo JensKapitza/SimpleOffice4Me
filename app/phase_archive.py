@@ -66,7 +66,9 @@ def pack_bundle(entries: list[tuple[str, bytes, bytes]]) -> tuple[bytes, str]:
         raise ValueError("bundle filenames")
     canvas, mode = pack_canvas(entries)
     canvas_frame = _frame(CANVAS, canvas[4:])
-    if any(metadata for _, _, metadata in entries):
+    # Single-file frames normalize names. A bundle must preserve the exact
+    # accepted spelling; normalization is only for duplicate detection.
+    if any(metadata or simpleoffice_file.safe_filename(name) != name for name, _, metadata in entries):
         return canvas_frame, mode
     group = bytearray((len(entries),))
     for name, data, _ in entries:
