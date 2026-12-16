@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {execFileSync, spawn} = require('node:child_process');
+const {execFileSync, spawn, spawnSync} = require('node:child_process');
 const {setTimeout: delay} = require('node:timers/promises');
 const {Inspector} = require('./inspector.cjs');
 const {listenerClosed} = require('./smoke-windows.cjs'); // Portable loopback TCP probe.
@@ -66,6 +66,16 @@ async function main() {
   for (const key of ['NSMicrophoneUsageDescription', 'NSCameraUsageDescription']) {
     const purpose = execFileSync('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', info], {encoding: 'utf8'});
     assert.ok(purpose.trim(), `Packaged macOS app is missing ${key}`);
+  }
+  const codesign = spawnSync('/usr/bin/codesign', ['-d', '-vv', executable], {encoding: 'utf8'});
+  if (codesign.error) throw codesign.error;
+  if (codesign.status === 0 && /flags=.*\bruntime\b/.test(codesign.stderr)) {
+    const entitlements = execFileSync('/usr/bin/codesign', ['-d', '--entitlements', '-', '--xml', executable], {encoding: 'utf8'});
+    for (const device of ['camera', 'audio-input']) {
+      const expected = `<key>com.apple.security.device.${device}</key>`;
+      assert.ok(entitlements.split(expected)[1]?.trimStart().startsWith('<true/>'),
+        `Hardened macOS app lacks the ${device} entitlement`);
+    }
   }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'simpleoffice-macos-smoke-'));
   for (const name of ['userData', 'sessionData', 'documents']) fs.mkdirSync(path.join(root, name));

@@ -128,7 +128,8 @@ Diese Tests sind ausdrücklich kein Windows-Electron-Paketnachweis.
 
 Die App fragt macOS erst beim Start einer lokalen Aufnahme oder eines Scans
 nach dem jeweils benötigten Gerät. Bildschirmfreigabe bleibt separat. Das
-DMG-Smoke prüft die Zwecktexte in der installierbaren App, öffnet aber keinen
+DMG-Smoke prüft die Zwecktexte und bei aktivem Hardened Runtime die beiden
+Geräte-Entitlements in der installierbaren App, öffnet aber keinen
 Systemdialog und nutzt keine reale Kamera. Wurde der Zugriff abgelehnt,
 kannst du ihn unter Systemeinstellungen → Datenschutz & Sicherheit →
 Mikrofon bzw. Kamera für SimpleOffice4Me erlauben und die App neu starten.

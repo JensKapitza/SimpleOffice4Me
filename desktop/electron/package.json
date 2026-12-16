@@ -75,7 +75,8 @@
       "extendInfo": {
         "NSMicrophoneUsageDescription": "SimpleOffice4Me uses the microphone only for audio features you start.",
         "NSCameraUsageDescription": "SimpleOffice4Me uses the camera when you choose to scan or take a photo."
-      }
+      },
+      "entitlements": "build/entitlements.mac.plist"
     },
     "nsis": {
       "oneClick": false,

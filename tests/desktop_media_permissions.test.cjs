@@ -88,3 +88,19 @@ test('concurrent requests share one native dialog and navigation cannot receive 
   allow(true);
   assert.deepEqual(await Promise.all([first, second]), [false, false]);
 });
+
+test('macOS packaging names both devices and preserves the Electron signing baseline', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const base = path.join(__dirname, '../desktop/electron');
+  const pkg = require(path.join(base, 'package.json'));
+  for (const key of ['NSMicrophoneUsageDescription', 'NSCameraUsageDescription']) {
+    assert.ok(pkg.build.mac.extendInfo[key].trim());
+  }
+  const entitlements = fs.readFileSync(path.join(base, pkg.build.mac.entitlements), 'utf8');
+  assert.deepEqual([...entitlements.matchAll(/<key>([^<]+)<\/key>\s*<true\/>/g)].map(match => match[1]), [
+    'com.apple.security.cs.allow-jit', 'com.apple.security.cs.allow-unsigned-executable-memory',
+    'com.apple.security.cs.disable-library-validation', 'com.apple.security.device.audio-input',
+    'com.apple.security.device.camera',
+  ]);
+});
