@@ -126,6 +126,21 @@ def _turn_raster(raster: bytes, clockwise: int) -> bytes:
 
 def recognize_pdf_page(source: Path, page: int, language: str, *, clockwise: int = 0) -> str:
     """Render and recognize one page without storing an OCR copy or changing the source."""
+    raw = _recognize_pdf_page(source, page, language, clockwise=clockwise, words=False)
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        raise ReadAloudError("ocr_no_text", 422)
+    return text
+
+
+def recognize_pdf_page_words(source: Path, page: int, language: str) -> bytes:
+    """Return bounded Tesseract TSV with local word coordinates."""
+    return _recognize_pdf_page(source, page, language, clockwise=0, words=True)
+
+
+def _recognize_pdf_page(
+    source: Path, page: int, language: str, *, clockwise: int, words: bool,
+) -> bytes:
     poppler, tesseract = shutil.which("pdftoppm"), shutil.which("tesseract")
     if not poppler or not tesseract:
         raise ReadAloudError("ocr_unavailable", 503)
@@ -143,12 +158,10 @@ def recognize_pdf_page(source: Path, page: int, language: str, *, clockwise: int
     _check_raster(raster)
     if clockwise:
         raster = _turn_raster(raster, clockwise)
-    raw = bounded_tool_output(
-        [tesseract, "stdin", "stdout", "--dpi", "180", "-l", pack, "--psm", "3"],
-        payload=raster, max_output=MAX_PDF_STDOUT_BYTES, timeout=deadline - time.monotonic(),
+    command = [tesseract, "stdin", "stdout", "--dpi", "180", "-l", pack, "--psm", "6" if words else "3"]
+    if words:
+        command.append("tsv")
+    return bounded_tool_output(
+        command, payload=raster, max_output=MAX_PDF_STDOUT_BYTES, timeout=deadline - time.monotonic(),
         unavailable_code="ocr_unavailable", failure_code="ocr_failed", timeout_code="ocr_timeout", env=env,
     )
-    text = raw.decode("utf-8", errors="replace").strip()
-    if not text:
-        raise ReadAloudError("ocr_no_text", 422)
-    return text
