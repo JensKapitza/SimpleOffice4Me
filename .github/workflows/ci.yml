@@ -273,6 +273,23 @@ jobs:
           if not result.wasSuccessful() or not result.testsRun or result.skipped:
               raise SystemExit("Required folder conflict browser acceptance did not pass")
           PY
+      - name: Verify private scan template editing and folder save in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_FINANCE_SCAN_BROWSER: '1'
+        run: |
+          if ! command -v pdftotext >/dev/null || ! command -v pdftoppm >/dev/null; then
+            sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${sources[@]}" install -y --no-install-recommends poppler-utils
+          fi
+          python - <<'PYTHON'
+          import unittest
+
+          suite = unittest.defaultTestLoader.loadTestsFromName("tests.test_finance_scan_browser")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required scan template browser acceptance did not pass")
+          PYTHON
       - name: Verify the downloaded PhasePack decoder in offline Chromium
         env:
           SIMPLEOFFICE_PHASEPACK_BROWSER: '1'

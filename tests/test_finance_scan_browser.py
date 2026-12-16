@@ -1,0 +1,106 @@
+"""Hosted Chromium acceptance for configuring a private scan template."""
+import importlib.util
+import io
+import json
+import os
+import threading
+import unittest
+
+from werkzeug.serving import make_server
+
+from app import app
+from tests import http_api_fixture
+
+_SCAN = "/documents/business/bookkeeping/finances/statements/scan-sample"
+
+
+def _sample_pdf() -> bytes:
+    from reportlab.pdfgen import canvas
+
+    result = io.BytesIO()
+    page = canvas.Canvas(result)
+    page.drawString(40, 780, "Synthetic statement")
+    page.drawString(440, 780, "Seite 1 / 2")
+    page.drawString(40, 710, "Konto K-001")
+    page.drawString(40, 620, "03.11.2026")
+    page.drawString(160, 620, "Sensitive-looking synthetic text")
+    page.drawString(470, 620, "+125,00")
+    page.drawString(160, 604, "Continuation of synthetic entry")
+    page.drawString(40, 575, "04.11.2026")
+    page.drawString(160, 575, "Second counterparty")
+    page.drawString(470, 575, "-15,00")
+    page.save()
+    return result.getvalue()
+
+
+@unittest.skipUnless(os.environ.get("SIMPLEOFFICE_FINANCE_SCAN_BROWSER") == "1"
+                     and importlib.util.find_spec("playwright"), "run on the prepared Chromium runner")
+class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
+    def setUp(self):
+        super().setUp()
+        self.server = make_server("127.0.0.1", 0, app, threaded=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.stop_server)
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+        name = app.config.get("SESSION_COOKIE_NAME", "session")
+        cookie = self.client.get_cookie(name)
+        self.assertIsNotNone(cookie)
+        self.cookie = {"name": name, "value": cookie.value, "url": self.base}
+
+    def stop_server(self):
+        self.server.shutdown()
+        self.thread.join(timeout=5)
+        self.server.server_close()
+
+    def test_mobile_and_desktop_group_export_and_private_folder_save(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for width in (390, 1250):
+                    with self.subTest(width=width):
+                        context = browser.new_context(viewport={"width": width, "height": 850})
+                        try:
+                            context.add_cookies([self.cookie])
+                            page = context.new_page()
+                            page.goto(self.base + _SCAN)
+                            self._check_sample(page, width, expect)
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
+    def _check_sample(self, page, width, expect):
+        upload = page.locator("#scan-sample")
+        upload.set_input_files({"name": "sample.pdf", "mimeType": "application/pdf", "buffer": _sample_pdf()})
+        page.locator("form").filter(has=upload).locator("button[type=submit]").click()
+        result = page.locator("#scan-sample-result")
+        expect(result).to_be_visible(timeout=20_000)
+        expect(result.locator("svg image")).to_be_visible()
+        choices = result.locator("[data-scan-line]")
+        expect(choices).to_have_count(3)
+        merge = result.locator("[data-scan-merge]")
+        for index in range(2):
+            line = choices.nth(index)
+            line.focus()
+            line.press("Space")
+            expect(line).to_be_checked()
+        merge.click()
+        expect(result.locator("[data-scan-selected-overlay] rect")).to_have_count(2)
+        with page.expect_download() as downloaded:
+            result.locator("[data-scan-export]").click()
+        file = downloaded.value.path()
+        exported = json.loads(file.read_text())
+        self.assertEqual(len(exported["groups"]), 1)
+        self.assertEqual(len(exported["groups"][0]["lines"]), 2)
+        self.assertNotIn("Sensitive-looking", file.read_text())
+        result.locator("[data-scan-undo]").click()
+        expect(result.locator("[data-scan-selected-overlay] rect")).to_have_count(0)
+        expect(choices.first).to_be_enabled()
+        label = f"Synthetic intake {width}"
+        result.locator("#scan-new-folder").fill(label)
+        result.locator("[data-scan-save-button]").click()
+        expect(page.locator("main")).to_contain_text(label + " · v1")
