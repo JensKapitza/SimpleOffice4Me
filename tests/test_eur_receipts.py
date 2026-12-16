@@ -3,6 +3,9 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
+
+from werkzeug.security import generate_password_hash
 
 from app import app
 from app import db as database
@@ -69,6 +72,34 @@ class EurReceiptsTest(unittest.TestCase):
         }, follow_redirects=True)
         self.assertIn("Ready to check", response.get_data(as_text=True))
         self.assertEqual("ready", EurReceiptStore(self.root).get(row["receipt_id"], "jens")["status"])
+
+    def test_empty_bank_and_payment_views_link_only_to_visible_receipts_in_same_period(self):
+        self._create(payment_date="")
+        route = "/documents/accounting/receipts"
+        marker = "data-eur-receipt-date-link"
+        for basis in ("payment", "booking"):
+            with self.subTest(basis=basis):
+                with patch.object(EurReceiptStore, "list", autospec=True, side_effect=EurReceiptStore.list) as reads:
+                    response = self.client.get(f"{route}?year=2026&quarter=3&basis={basis}")
+                reads.assert_called_once()
+                self.assertEqual(200, response.status_code)
+                page = response.get_data(as_text=True)
+                self.assertIn(f'{marker} href="{route}?year=2026&amp;quarter=3"', page)
+                self.assertNotIn("Bürohandel GmbH", page)
+                self.assertEqual("private, no-store", response.headers.get("Cache-Control"))
+        self.assertIn("Bürohandel GmbH", self.client.get(f"{route}?year=2026&quarter=3").get_data(as_text=True))
+        self.assertNotIn(marker, self.client.get(f"{route}?year=2026&quarter=4&basis=booking").get_data(as_text=True))
+        other = app.test_client()
+        credentials = {"username": "other", "password": "anderes-passwort"}
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user (username, password, is_admin) VALUES (?, ?, 0)",
+                       (credentials["username"], generate_password_hash(credentials["password"])))
+            db.commit()
+        self.assertEqual(302, other.post("/auth/login", data=credentials).status_code)
+        other_page = other.get(f"{route}?year=2026&quarter=3&basis=booking")
+        self.assertEqual(200, other_page.status_code)
+        self.assertNotIn(marker, other_page.get_data(as_text=True))
 
     def test_exports_csv_and_original_receipts(self):
         self._create()

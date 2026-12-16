@@ -19,18 +19,33 @@
   const english = bar.dataset.bulkLanguage === 'en';
   const phasegridText = english ? {
     range: 'Select 2–8 documents, up to 4 MiB total.',
-    running: 'Packing selected documents…', done: 'PhaseGrid archive downloaded.',
+    running: 'Packing selected documents…', done: 'PhaseGrid archive download requested.',
     tooLarge: 'The selected files exceed 4 MiB in total.',
     names: 'Archive names must be distinct and safe. Change the selection.',
     unavailable: 'A selected document is no longer available.',
     busy: 'PhaseGrid is busy. Please try again later.', failed: 'The archive could not be downloaded.',
   } : {
     range: '2–8 Dokumente mit insgesamt bis zu 4 MiB auswählen.',
-    running: 'Ausgewählte Dokumente werden gepackt…', done: 'PhaseGrid-Archiv heruntergeladen.',
+    running: 'Ausgewählte Dokumente werden gepackt…', done: 'Download des PhaseGrid-Archivs angefordert.',
     tooLarge: 'Die ausgewählten Dateien sind zusammen größer als 4 MiB.',
     names: 'Die Dateinamen müssen gültig und eindeutig sein. Ändere die Auswahl.',
     unavailable: 'Ein ausgewähltes Dokument ist nicht mehr verfügbar.',
     busy: 'PhaseGrid ist ausgelastet. Bitte später erneut versuchen.', failed: 'Das Archiv konnte nicht heruntergeladen werden.',
+  };
+  const archivePhases = new Map(english
+    ? [['raw', 'Uncompressed'], ['per-file', 'Per file'], ['clipped', 'Block boundaries'],
+      ['overlap', 'Overlapping'], ['chain', 'Chained']]
+    : [['raw', 'Unkomprimiert'], ['per-file', 'Pro Datei'], ['clipped', 'Blockgrenzen'],
+      ['overlap', 'Überlappend'], ['chain', 'Verkettet']]);
+  const archiveResult = (headers, size) => {
+    const phase = archivePhases.get(headers.get('X-PhaseGrid-Mode'));
+    const bytes = headers.get('X-PhaseGrid-Original-Bytes');
+    if (!phase || typeof bytes !== 'string' || !/^\d{1,7}$/.test(bytes) ||
+        Number(bytes) > 4 * 1024 * 1024 || !Number.isSafeInteger(size) || size <= 0) return phasegridText.done;
+    const format = new Intl.NumberFormat(english ? 'en' : 'de');
+    return english
+      ? `${phasegridText.done} Phase: ${phase}. Original: ${format.format(Number(bytes))} bytes. Archive: ${format.format(size)} bytes.`
+      : `${phasegridText.done} Phase: ${phase}. Original: ${format.format(Number(bytes))} Byte. Archiv: ${format.format(size)} Byte.`;
   };
   const words = bar.dataset.bulkLanguage === 'en'
     ? {running: 'Processing…', updated: 'updated', failed: 'failed', unknown: 'unconfirmed',
@@ -171,7 +186,7 @@
         download.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
-      status.textContent = phasegridText.done;
+      status.textContent = archiveResult(response.headers, blob.size);
     } catch (error) {
       if (activeArchive === operation) status.textContent = phasegridText.failed;
     } finally {
