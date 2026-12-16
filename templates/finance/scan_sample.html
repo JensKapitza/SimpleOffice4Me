@@ -51,11 +51,13 @@
   {% if applied %}
     <section class="alert alert-info" aria-labelledby="scan-template-comparison" data-scan-template-comparison>
       {% set label, version, groups = applied %}
-      <h2 class="h6" id="scan-template-comparison">{{ label }} · v{{ version }}</h2>
+      <h2 class="h6" id="scan-template-comparison" tabindex="-1">{{ label }} · v{{ version }}</h2>
       <p>{{ 'Review-only suggestions from the new page. This does not save or book anything.' if en else 'Nur Vorschläge zur Prüfung aus der neuen Seite. Nichts wird gespeichert oder gebucht.' }}</p>
       {% if groups %}<ul>
       {% for group, examples in groups %}
-        <li>{{ 'Detected rows' if en else 'Erkannte Zeilen' }} {{ group.row_numbers | join(', ') }}{% if examples|length > 1 %} ({{ 'multiple examples match' if en else 'mehrere Muster passen' }}){% endif %}</li>
+        <li>{{ 'Physical page' if en else 'Physische Seite' }} {{ group.page }} · {{ 'Detected rows' if en else 'Erkannte Zeilen' }} {{ group.row_numbers | join(', ') }}{% if examples|length > 1 %} ({{ 'multiple examples match' if en else 'mehrere Muster passen' }}){% endif %}
+          <a href="#scan-page-preview" data-scan-show-match="{{ loop.index }}" data-scan-match-description="{{ ('Showing rows ' if en else 'Zeilen im Scan markiert: ') ~ (group.row_numbers | join(', ')) }}">{{ 'Show in scan' if en else 'Im Scan zeigen' }}</a>
+        </li>
       {% endfor %}
       </ul>{% else %}<p>{{ 'No matching multiline groups.' if en else 'Keine passenden Mehrzeilengruppen.' }}</p>{% endif %}
     </section>
@@ -63,6 +65,9 @@
   {% if result %}
     <div class="row g-4" id="scan-sample-result">
       <div class="col-md-7">
+        <h2 class="h5" id="scan-page-preview" tabindex="-1">{{ 'Page preview' if en else 'Seitenvorschau' }}</h2>
+        <p role="status" data-scan-match-status></p>
+        {% if applied and applied[2] %}<p><a href="#scan-template-comparison">{{ 'Back to matches' if en else 'Zurück zu den Treffern' }}</a></p>{% endif %}
         <svg class="img-fluid border" viewBox="0 0 {{ result.width }} {{ result.height }}" role="img" aria-labelledby="sample-graphic-title">
           <title id="sample-graphic-title">{{ 'Suggested areas on this page' if en else 'Vorgeschlagene Bereiche auf dieser Seite' }}</title>
           <image href="data:image/png;base64,{{ result.image }}" width="{{ result.width }}" height="{{ result.height }}" />
@@ -71,6 +76,16 @@
             <rect x="{{ x1 * result.width }}" y="{{ y1 * result.height }}" width="{{ (x2-x1) * result.width }}" height="{{ (y2-y1) * result.height }}" fill="#2f906c" fill-opacity="0.13" stroke="#146751" stroke-width="2" />
           {% endfor %}
           <g data-scan-selected-overlay aria-hidden="true"></g>
+          {% if applied %}
+            {% for group, examples in applied[2] %}
+              <g data-scan-match-overlay="{{ loop.index }}" display="none" aria-hidden="true">
+              {% for bounds in group.line_bounds %}
+                {% set x1,y1,x2,y2 = bounds %}
+                <rect x="{{ x1 * result.width }}" y="{{ y1 * result.height }}" width="{{ (x2-x1) * result.width }}" height="{{ (y2-y1) * result.height }}" fill="#ffd54f" fill-opacity="0.22" stroke="#262626" stroke-width="3" stroke-dasharray="7 4" vector-effect="non-scaling-stroke" />
+              {% endfor %}
+              </g>
+            {% endfor %}
+          {% endif %}
         </svg>
       </div>
       <section class="col-md-5" aria-labelledby="suggestions">

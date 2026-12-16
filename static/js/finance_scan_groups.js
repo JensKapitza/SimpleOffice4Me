@@ -69,6 +69,20 @@
   const form = editor.querySelector('[data-scan-save]');
   const save = form?.querySelector('[data-scan-save-button]');
   const groups = [];
+  const preview = document.getElementById('scan-page-preview');
+  const matchStatus = document.querySelector('[data-scan-match-status]');
+  const matchOverlays = [...document.querySelectorAll('[data-scan-match-overlay]')];
+  for (const link of document.querySelectorAll('[data-scan-show-match]')) {
+    link.addEventListener('click', event => {
+      const match = matchOverlays.find(layer => layer.dataset.scanMatchOverlay === link.dataset.scanShowMatch);
+      if (!match || !preview || !matchStatus) return;
+      event.preventDefault();
+      for (const layer of matchOverlays) layer.setAttribute('display', layer === match ? 'inline' : 'none');
+      matchStatus.textContent = link.dataset.scanMatchDescription;
+      preview.focus();
+      preview.scrollIntoView({block: 'start'});
+    });
+  }
 
   function activeLines() {
     return candidates.filter(({input}) => input.checked && !input.disabled);
