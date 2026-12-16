@@ -10,6 +10,8 @@ from urllib.parse import urljoin, urlsplit
 
 FILES_PACKAGES = {"com.android.documentsui", "com.google.android.documentsui"}
 TEST_DIRECTORY = "SimpleOffice-Test"
+SINGLE_NAME = "simpleoffice-single-picker-proof.txt"
+SINGLE_BYTES = b"SimpleOffice native single-file picker fixture\n" * 32
 FIXTURE_PATHS = {
     "eins/same.txt": b"SimpleOffice synthetic folder fixture A\n" * 1700,
     "zwei/same.txt": b"SimpleOffice synthetic folder fixture B distinct\n" * 1600,
@@ -66,8 +68,8 @@ def picker_step(device, predicate, label):
         raise
 
 
-def pick_fixture_folder(device, storage_label: str) -> None:
-    """Tap visible Files controls only; never supply an injected URI or result."""
+def enter_fixture_folder(device, storage_label: str, *, selected_name: str | None = None):
+    """Reach a visible test folder or a named file already on screen."""
     labels = {"internal storage", "interner speicher", storage_label.strip().casefold()} - {""}
 
     def folder(node):
@@ -80,11 +82,16 @@ def pick_fixture_folder(device, storage_label: str) -> None:
         return exact_text(node, labels)
 
     # A picker can open with its root drawer expanded or in the last visited directory.
-    choices = (folder, documents, storage, drawer_trigger)
+    def file(node):
+        return selected_name is not None and exact_text(node, {selected_name.casefold()})
+
+    choices = (file, folder, documents, storage, drawer_trigger)
     node = picker_step(device, lambda item: any(test(item) for test in choices),
                        "Files fixture, Documents, storage root or navigation")
     visible = [node, *device.nodes()]
     node = next(candidate for test in choices for candidate in visible if test(candidate))
+    if file(node):
+        return node
     if drawer_trigger(node):
         device.click(node)
         node = picker_step(device, storage, "emulator internal storage")
@@ -97,6 +104,12 @@ def pick_fixture_folder(device, storage_label: str) -> None:
     if not folder(node):
         raise AssertionError("Expected the named synthetic fixture folder")
     device.click(node)
+    return None
+
+
+def pick_fixture_folder(device, storage_label: str) -> None:
+    """Tap visible Files controls only; never supply an injected URI or result."""
+    enter_fixture_folder(device, storage_label)
     device.click(picker_step(device, use_folder, "Use this folder"))
     device.click(picker_step(device, confirm_folder, "Android folder permission confirmation"))
 
@@ -224,3 +237,51 @@ def verify_restored_import(page, origin: str) -> None:
     for path, href in rows:
         verify_original_bytes(page, origin, href, FIXTURE_PATHS[path])
     print("simpleoffice_android_folder_picker_reopen_import=pass", flush=True)
+
+def pick_fixture_file(device, storage_label: str) -> None:
+    node = enter_fixture_folder(device, storage_label, selected_name=SINGLE_NAME)
+    if node is None:
+        node = picker_step(device, lambda item: exact_text(item, {SINGLE_NAME.casefold()}),
+                           "synthetic single file in Android Files")
+    device.click(node)
+
+
+def verify_single_import(page, device, origin: str, serial: str) -> None:
+    from playwright.sync_api import expect
+
+    if not safe_emulator(serial, device.adb("shell", "getprop", "ro.hardware").strip()):
+        raise AssertionError("This test can only seed a disposable Android emulator")
+    base = f"/sdcard/Documents/{TEST_DIRECTORY}/{SINGLE_NAME}"
+    device.adb("shell", "test", "!", "-e", base)
+    with tempfile.TemporaryDirectory(prefix="simpleoffice-single-file-") as directory:
+        source = Path(directory) / SINGLE_NAME
+        source.write_bytes(SINGLE_BYTES)
+        device.adb("push", str(source), base)
+    model = device.adb("shell", "getprop", "ro.product.model").strip()
+    pick = page.locator("#pick-document-files")
+    submit = page.locator("#document-upload-form button[type=submit]")
+    rows = page.locator(".document-tree-document")
+    expect(rows).to_have_count(len(FIXTURE_PATHS))
+    pick.click()
+    device.wait_node(is_files_node, "actual Android Files picker")
+    device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    expect(page.locator("#document-files")).to_have_js_property("value", "")
+    expect(rows).to_have_count(len(FIXTURE_PATHS))
+
+    pick.click()
+    pick_fixture_file(device, model)
+    selected = page.locator("#document-files")
+    expect(selected).to_have_value(re.compile(re.escape(SINGLE_NAME) + "$"))
+    expect(rows).to_have_count(len(FIXTURE_PATHS))
+    documents = origin + "/documents"
+    with page.expect_event("framenavigated", predicate=lambda frame: (
+        frame == page.main_frame and frame.url in {documents, documents + "/"}
+    ), timeout=60000):
+        submit.click()
+    page.wait_for_load_state("domcontentloaded")
+    expect(rows).to_have_count(len(FIXTURE_PATHS) + 1)
+    matching = [href for path, href in imported_documents(page) if path == SINGLE_NAME]
+    if len(matching) != 1:
+        raise AssertionError("Expected one new original after explicit single-file import")
+    verify_original_bytes(page, origin, matching[0], SINGLE_BYTES)
+    print("simpleoffice_android_single_file_picker_import_refresh=pass", flush=True)

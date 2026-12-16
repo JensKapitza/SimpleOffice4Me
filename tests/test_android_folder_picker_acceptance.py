@@ -2,7 +2,8 @@ import unittest
 from unittest.mock import Mock
 
 from tools.android_folder_picker_acceptance import (
-    FIXTURE_PATHS, confirm_folder, drawer_trigger, pick_fixture_folder, safe_emulator, use_folder,
+    FIXTURE_PATHS, SINGLE_NAME, confirm_folder, drawer_trigger, pick_fixture_file, pick_fixture_folder,
+    safe_emulator, use_folder,
 )
 
 
@@ -43,6 +44,26 @@ class FolderPickerFixtureTests(unittest.TestCase):
 
                 device.wait_node.side_effect = wait
                 pick_fixture_folder(device, "sdk_gphone64_x86_64")
+                self.assertEqual(nodes, [call.args[0] for call in device.click.call_args_list])
+                device.adb.assert_not_called()
+
+    def test_single_file_picker_clicks_only_the_named_fixture(self):
+        for already_visible in (True, False):
+            with self.subTest(already_visible=already_visible):
+                file_node = self.device_node(text=SINGLE_NAME)
+                folder = self.device_node(text="SimpleOffice-Test")
+                nodes = [file_node] if already_visible else [folder, file_node]
+                device = Mock()
+                device.nodes.return_value = []
+
+                def wait(predicate, _label):
+                    node = nodes[device.click.call_count]
+                    self.assertTrue(predicate(node))
+                    self.assertFalse(predicate({**node, "package": "de.simpleoffice4me.android"}))
+                    return node
+
+                device.wait_node.side_effect = wait
+                pick_fixture_file(device, "")
                 self.assertEqual(nodes, [call.args[0] for call in device.click.call_args_list])
                 device.adb.assert_not_called()
 
