@@ -31,7 +31,12 @@ def index():
     store=InboxStore(current_app.config["DOCUMENT_ROOT"])
     source=request.args.get("source","").strip()
     status=request.args.get("status","").strip()
-    items=store.list(source=source,status=status)
+    items=store.list(
+        actor=str(g.user["username"]),
+        is_admin=bool(g.user["is_admin"]),
+        source=source,
+        status=status,
+    )
     return render_template(
         "documents/v3_inbox.html",
         enabled=True,

@@ -208,14 +208,15 @@ class InboxStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def list(self, *, source: str="", status: str="", limit: int=200) -> list[InboxItem]:
+    def list(self, *, actor: str, is_admin: bool=False, source: str="", status: str="", limit: int=200) -> list[InboxItem]:
+        """List rows this actor may see, applying ownership before the page limit."""
         size=max(1,min(500,int(limit)))
         with self._db() as db:
             rows=db.execute(
                 """SELECT * FROM v3_inbox_item
-                   WHERE (?='' OR source=?) AND (?='' OR status=?)
+                   WHERE (? OR actor=?) AND (?='' OR source=?) AND (?='' OR status=?)
                    ORDER BY received_at DESC,item_id DESC LIMIT ?""",
-                (source,source,status,status,size),
+                (is_admin,actor,source,source,status,status,size),
             ).fetchall()
             result=[]
             for row in rows:

@@ -5,6 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from werkzeug.security import generate_password_hash
+
+from app import app, db as database
 from app.attachment_security import QuarantineCapacityError
 from app.v3_inbox import InboxStore
 from app.v3_inbox_web import begin_web_inbox_upload
@@ -52,7 +55,7 @@ class V3InboxTests(unittest.TestCase):
     def test_filters_are_bounded(self):
         self.store.begin("web","1","a.txt","alice")
         self.store.begin("s3","2","b.txt","alice")
-        self.assertEqual(1,len(self.store.list(source="s3",limit=9999)))
+        self.assertEqual(1,len(self.store.list(actor="alice",source="s3",limit=9999)))
 
     def test_web_upload_scan_failures_report_service_unavailable(self):
         class Uploaded:
@@ -79,6 +82,76 @@ class V3InboxTests(unittest.TestCase):
                 self.assertTrue(result["error"])
                 saved = self.store.get(result["item"].item_id)
                 self.assertEqual("failed", saved.status)
+
+
+    def test_owner_scope_applies_before_limit(self):
+        own = self.store.begin("web", "own", "own.txt", "alice")
+        self.store.begin("web", "other", "other.txt", "bob")
+        with self.store._db() as db:
+            db.execute("UPDATE v3_inbox_item SET received_at=0 WHERE item_id=?", (own.item_id,))
+        found = self.store.list(actor="alice", source="web", status="received", limit=1)
+        self.assertEqual([own.item_id], [item.item_id for item in found])
+
+
+class V3InboxOverviewTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        saved = {key: app.config.get(key) for key in ("DATABASE", "DOCUMENT_ROOT", "TESTING")}
+        self.addCleanup(app.config.update, saved)
+        app.config.update(TESTING=True, DATABASE=str(root / "users.sqlite"), DOCUMENT_ROOT=str(root / "docs"))
+        with app.app_context():
+            database.ensure_auth_database()
+            db = database.get_db()
+            self.users = {}
+            for name in ("fixture-alice", "fixture-bob", "fixture-admin"):
+                self.users[name] = db.execute(
+                    "INSERT INTO user(username,password,is_admin,created_at,updated_at) "
+                    "VALUES (?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                    (name, generate_password_hash("synthetic-test-secret"), int(name == "fixture-admin")),
+                ).lastrowid
+            db.commit()
+        self.store = InboxStore(app.config["DOCUMENT_ROOT"])
+        self.rows = {
+            name: self.store.begin("web", name, name + ".txt", name)
+            for name in ("fixture-alice", "fixture-bob")
+        }
+        self.store.begin("s3", "other-source", "other-source.txt", "fixture-alice")
+        rejected = self.store.begin("web", "other-status", "other-status.txt", "fixture-alice")
+        self.store.transition(rejected.item_id, "failed", step="fixture")
+        self.client = app.test_client()
+
+    def overview(self, account):
+        with self.client.session_transaction() as state:
+            state.clear()
+            state["user_id"] = self.users[account]
+        with patch("app.v3_inbox_routes.enabled", return_value=True), patch(
+            "app.inbox_stuck_hints.suggest_inbox_attention", return_value=[],
+        ) as hints:
+            response = self.client.get("/documents/inbox-v3?source=web&status=received")
+        self.assertEqual(200, response.status_code)
+        hints.assert_called_once()
+        return response.get_data(as_text=True), {row.item_id for row in hints.call_args.args[0]}
+
+    def test_each_actor_sees_only_own_rows_and_hint_inputs(self):
+        owners = ("fixture-alice", "fixture-bob")
+        for owner, other in (owners, owners[::-1]):
+            with self.subTest(owner=owner):
+                html, hint_ids = self.overview(owner)
+                self.assertIn(owner + ".txt", html)
+                self.assertNotIn(other + ".txt", html)
+                self.assertNotIn("other-source.txt", html)
+                self.assertNotIn("other-status.txt", html)
+                self.assertEqual({self.rows[owner].item_id}, hint_ids)
+
+    def test_admin_still_sees_both_owners_and_keeps_filters(self):
+        html, hint_ids = self.overview("fixture-admin")
+        self.assertIn("fixture-alice.txt", html)
+        self.assertIn("fixture-bob.txt", html)
+        self.assertNotIn("other-source.txt", html)
+        self.assertNotIn("other-status.txt", html)
+        self.assertEqual({row.item_id for row in self.rows.values()}, hint_ids)
 
 
 if __name__=="__main__":
