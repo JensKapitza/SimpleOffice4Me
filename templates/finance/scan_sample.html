@@ -49,7 +49,7 @@
   </section>
   {% endif %}
   {% if applied %}
-    <section class="alert alert-info" aria-labelledby="scan-template-comparison" data-scan-template-comparison>
+    <section class="alert alert-info" role="status" aria-live="polite" aria-labelledby="scan-template-comparison" data-scan-template-comparison>
       {% set label, version, groups = applied %}
       <h2 class="h6" id="scan-template-comparison" tabindex="-1">{{ label }} · v{{ version }}</h2>
       <p>{{ 'Review-only suggestions from the new page. This does not save or book anything.' if en else 'Nur Vorschläge zur Prüfung aus der neuen Seite. Nichts wird gespeichert oder gebucht.' }}</p>
