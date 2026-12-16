@@ -127,6 +127,62 @@ class FolderPickerPayloadLinkTests(unittest.TestCase):
         page.request.get.assert_not_called()
 
 
+    def test_single_import_verifies_the_new_nested_original_not_an_old_same_name(self):
+        import sys
+        from types import ModuleType
+        from unittest.mock import MagicMock, patch
+        from tools.android_folder_picker_acceptance import SINGLE_BYTES, verify_single_import
+
+        origin = "http://127.0.0.1:8765"
+        page, device = MagicMock(url=origin + "/documents/"), Mock()
+        device.adb.side_effect = lambda *args: "ranchu" if args[-1] == "ro.hardware" else ""
+        old_href = "/documents/old/preview"
+        new_href = "/documents/new/preview"
+        before = [(f"fixture/{SINGLE_NAME}", old_href)]
+        after = [(f"inbox/{SINGLE_NAME}", new_href), *before]
+        navigated = False
+
+        def document_rows(page_arg):
+            self.assertIs(page_arg, page)
+            return after if navigated else before
+
+        def navigation_finished(*_):
+            nonlocal navigated
+            navigated = True
+
+        page.expect_event.return_value.__exit__.side_effect = navigation_finished
+        playwright = ModuleType("playwright")
+        sync_api = ModuleType("playwright.sync_api")
+        sync_api.expect = Mock()
+        with (
+            patch.dict(sys.modules, {"playwright": playwright, "playwright.sync_api": sync_api}),
+            patch("tools.android_folder_picker_acceptance.cancel_single_file_picker"),
+            patch("tools.android_folder_picker_acceptance.pick_fixture_file"),
+            patch("tools.android_folder_picker_acceptance.imported_documents", side_effect=document_rows),
+            patch("tools.android_folder_picker_acceptance.verify_original_bytes") as original_bytes,
+        ):
+            verify_single_import(page, device, origin, "emulator-5564")
+        original_bytes.assert_called_once_with(page, origin, new_href, SINGLE_BYTES)
+        page.reload.assert_not_called()
+
+    def test_single_import_requires_one_new_exact_name_and_keeps_old_linkage(self):
+        from tools.android_folder_picker_acceptance import find_new_original_href
+
+        before = [(f"fixture/{SINGLE_NAME}", "/documents/old/preview")]
+        new = (f"inbox/{SINGLE_NAME}", "/documents/new/preview")
+        cases = {
+            "no new href": before,
+            "wrong exact basename": [*before, (new[0] + ".copy", new[1])],
+            "ambiguous new hrefs": [*before, new, (new[0], "/documents/an-extra/preview")],
+            "previous row lost": [new],
+            "previous row changed": [("fixture/renamed.txt", before[0][1]), new],
+            "collision uses previous href": [*before, (new[0], before[0][1])],
+        }
+        for scenario, after in cases.items():
+            with self.subTest(scenario=scenario), self.assertRaises(AssertionError):
+                find_new_original_href(before, after, SINGLE_NAME)
+
+
 class FolderPickerNativeRefreshTests(unittest.TestCase):
     PICKER = "com.google.android.documentsui"
     APP = "de.simpleoffice4me.android"

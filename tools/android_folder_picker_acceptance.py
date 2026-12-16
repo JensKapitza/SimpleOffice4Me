@@ -178,6 +178,28 @@ def imported_documents(page):
     })""")
 
 
+def find_new_original_href(before, after, filename: str) -> str:
+    def by_href(rows):
+        result = {}
+        for path, href in rows:
+            if not isinstance(href, str) or not href or href in result:
+                raise AssertionError("Expected distinct original-file links for each document row")
+            result[href] = path
+        return result
+
+    previous, current = by_href(before), by_href(after)
+    if any(current.get(href) != path for href, path in previous.items()):
+        raise AssertionError("Previous originals did not survive the single-file import")
+    added = current.keys() - previous.keys()
+    if len(added) == 1:
+        href, = added
+        # Single imports are nested (normally inbox/name, or archive/hash/name).
+        # Folder assertions still use parent/name; only this check needs the base name.
+        if current[href].rsplit("/", 1)[-1] == filename:
+            return href
+    raise AssertionError("Expected one new original with the exact selected filename")
+
+
 def same_origin_document_url(origin, raw_href):
     path = urlsplit(raw_href)
     if path.scheme or path.netloc or not path.path.startswith("/documents/"):
@@ -323,12 +345,16 @@ def verify_single_import(page, device, origin: str, serial: str) -> None:
     submit = page.locator("#document-upload-form button[type=submit]")
     rows = page.locator(".document-tree-document")
     expect(rows).to_have_count(len(FIXTURE_PATHS))
+    before_import = imported_documents(page)
     expected_documents_url = page.url
     pick.click()
     cancel_single_file_picker(page, device)
     expect(page).to_have_url(expected_documents_url)
     expect(page.locator("#document-files")).to_have_js_property("value", "")
     expect(rows).to_have_count(len(FIXTURE_PATHS))
+    if set(map(tuple, imported_documents(page))) != set(map(tuple, before_import)):
+        raise AssertionError("Cancelling the file picker changed the original document rows")
+    print("simpleoffice_android_single_file_picker_cancel=pass", flush=True)
 
     pick.click()
     pick_fixture_file(device, model)
@@ -342,8 +368,6 @@ def verify_single_import(page, device, origin: str, serial: str) -> None:
         submit.click()
     page.wait_for_load_state("domcontentloaded")
     expect(rows).to_have_count(len(FIXTURE_PATHS) + 1)
-    matching = [href for path, href in imported_documents(page) if path == SINGLE_NAME]
-    if len(matching) != 1:
-        raise AssertionError("Expected one new original after explicit single-file import")
-    verify_original_bytes(page, origin, matching[0], SINGLE_BYTES)
+    new_href = find_new_original_href(before_import, imported_documents(page), SINGLE_NAME)
+    verify_original_bytes(page, origin, new_href, SINGLE_BYTES)
     print("simpleoffice_android_single_file_picker_import_refresh=pass", flush=True)
