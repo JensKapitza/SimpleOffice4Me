@@ -101,10 +101,14 @@ def configured_worker_readiness(enabled: set[str], *, now: int) -> dict[str, str
         # Fixed deployment mount; no network I/O, no FIFO blocking or symlink target.
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
         descriptor = os.open(path, flags)
-        with os.fdopen(descriptor, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise ValueError("Worker report is not a regular file")
-            raw = stream.read(4097)
+            # Keep ownership even when constructing the stream fails.
+            with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                raw = stream.read(4097)
+        finally:
+            os.close(descriptor)
         if len(raw) > 4096:
             raise ValueError("Worker report exceeds its size limit")
         report = json.loads(raw, object_pairs_hook=_unique_keys)
