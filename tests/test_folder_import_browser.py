@@ -785,6 +785,91 @@ class FolderImportBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_flat_upload_conflict_leaves_no_confirmation_and_allows_new_file(self):
+        from unittest.mock import patch
+
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.v3_inbox_web import begin_web_inbox_upload
+
+        failed_name = "neutral-conflict.txt"
+        next_name = "different-file.txt"
+        next_bytes = b"synthetic successful document"
+        message = "Eingang konnte nicht eindeutig zugeordnet werden."
+        root = Path(app.config["DOCUMENT_ROOT"])
+        attempts = []
+
+        def begin_inbox(config, item, actor, source_key):
+            attempts.append(item.filename)
+            if item.filename == failed_name:
+                # Model only the adapter's neutral outcome. Use the actual HTTP
+                # upload route, and do not create or inspect any other account.
+                return {"item": None, "malware_status": "not_configured",
+                        "error": message, "error_status": 409}
+            return begin_web_inbox_upload(config, item, actor, source_key)
+
+        with patch.dict(app.config, {"TEST_CSRF_PROTECTION": True}), patch(
+            "app.documents_routes_upload.begin_web_inbox_upload", side_effect=begin_inbox,
+        ), sync_playwright() as playwright:
+            browser = self._launch_chromium(playwright)
+            context = browser.new_context(viewport={"width": 390, "height": 844})
+            try:
+                context.add_cookies([{
+                    "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                    "value": self.cookie, "url": self.base_url,
+                }])
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                attempts_to_navigate = []
+
+                def record_navigation(frame):
+                    if frame == page.main_frame:
+                        attempts_to_navigate.append(frame.url)
+
+                page.on("framenavigated", record_navigation)
+                pick = page.locator("#pick-document-files")
+                submit = page.locator("#document-upload-form button[type=submit]")
+                status = page.locator("#document-selection")
+                total = page.locator("#document-import-total")
+                confirmed = page.locator("#document-import-confirmed")
+
+                def upload(name, payload):
+                    with page.expect_file_chooser() as picker:
+                        pick.click()
+                    picker.value.set_files({"name": name, "mimeType": "text/plain", "buffer": payload})
+                    with page.expect_response(
+                        lambda response: response.url == f"{self.base_url}/documents/upload"
+                        and response.request.method == "POST"
+                    ) as pending:
+                        submit.click()
+                    return pending.value
+
+                rejected = upload(failed_name, b"synthetic neutral conflict")
+                self.assertEqual(409, rejected.status)
+                self.assertEqual(0, rejected.json()["stored"])
+                expect(status).to_be_visible()
+                expect(status).to_have_attribute("role", "alert")
+                expect(status).to_contain_text(message)
+                expect(total).to_have_attribute("value", "0")
+                expect(confirmed).to_contain_text("0 / 1")
+                expect(pick).to_be_enabled()
+                self.assertEqual([], attempts_to_navigate)
+                self.assertEqual([failed_name], attempts)
+                self.assertEqual([], list(root.rglob(failed_name)))
+
+                accepted = upload(next_name, next_bytes)
+                self.assertEqual(200, accepted.status)
+                self.assertEqual(1, accepted.json()["stored"])
+                expect(status).to_contain_text(_FILE_COMPLETED_RE)
+                expect(confirmed).to_contain_text("1 / 1")
+                stored = list(root.rglob(next_name))
+                self.assertEqual([failed_name, next_name], attempts)
+                self.assertEqual(1, len(stored))
+                self.assertEqual(next_bytes, stored[0].read_bytes())
+            finally:
+                context.close()
+                browser.close()
+
     def test_browser_batch_upload_displays_server_error_details(self):
         from playwright.sync_api import expect, sync_playwright
 
