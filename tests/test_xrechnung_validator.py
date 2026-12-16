@@ -1,4 +1,5 @@
 import hashlib
+import http.client
 import io
 import os
 import tempfile
@@ -130,6 +131,57 @@ class XRechnungInstallerTests(unittest.TestCase):
                 self.assertEqual(f"XRechnung-Konfiguration: HTTP {codes[-1]}", str(found.exception))
                 self.assertEqual(len(codes), opener.call_count)
                 self.assertEqual(len(codes) - 1, pause.call_count)
+
+
+    @staticmethod
+    def _http_response(body=b"jar", declared="3", *, failure=None, url=installer.JAR_URL):
+        wrapper = mock.MagicMock()
+        stream = wrapper.__enter__.return_value
+        stream.geturl.return_value = url
+        stream.headers = {} if declared is None else {"Content-Length": declared}
+        stream.read.return_value = body
+        stream.read.side_effect = failure
+        return wrapper
+
+    def test_partial_body_retries_once(self):
+        for broken in (self._http_response(b"ja"),
+                       self._http_response(declared=None, failure=http.client.IncompleteRead(b"ja"))):
+            with self.subTest(broken=broken), mock.patch.object(
+                installer._OPENER, "open", side_effect=[broken, self._http_response()]
+            ) as opener, mock.patch.object(installer.time, "sleep") as pause:
+                self.assertEqual(b"jar", installer._download(installer.JAR_URL, max_bytes=8))
+                self.assertEqual(2, opener.call_count)
+                self.assertIs(opener.call_args_list[0].args[0], opener.call_args_list[1].args[0])
+                pause.assert_called_once_with(2)
+                broken.__exit__.assert_called_once()
+
+    def test_status_and_partial_share_retry_budget(self):
+        def error():
+            return HTTPError("https://example.invalid/signed?fixture=secret", 503, "", {}, io.BytesIO())
+
+        for failures in ([error(), self._http_response(b"ja")],
+                         [self._http_response(b"ja"), error()],
+                         [self._http_response(b"ja"), self._http_response(b"j")]):
+            with self.subTest(failures=failures), mock.patch.object(
+                installer._OPENER, "open", side_effect=failures
+            ) as opener, mock.patch.object(installer.time, "sleep") as pause:
+                with self.assertRaises(installer.ValidatorDownloadError) as found:
+                    installer._download(installer.JAR_URL, max_bytes=8)
+                self.assertNotIn("secret", str(found.exception))
+                self.assertEqual(2, opener.call_count)
+                pause.assert_called_once_with(2)
+
+    def test_invalid_length_and_redirect_do_not_retry(self):
+        for broken in (self._http_response(declared="-1"), self._http_response(declared="bogus"),
+                       self._http_response(declared="9"), self._http_response(declared="2"),
+                       self._http_response(url="http://github.com/path")):
+            with self.subTest(broken=broken), mock.patch.object(
+                installer._OPENER, "open", return_value=broken
+            ) as opener, mock.patch.object(installer.time, "sleep") as pause:
+                with self.assertRaises(RuntimeError):
+                    installer._download(installer.JAR_URL, max_bytes=8)
+                opener.assert_called_once()
+                pause.assert_not_called()
 
 
 class XRechnungValidationTests(unittest.TestCase):

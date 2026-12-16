@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -89,18 +90,32 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _open_pinned_response(request: urllib.request.Request):
-    component = "KoSIT-JAR" if request.full_url == JAR_URL else "XRechnung-Konfiguration"
-    for attempt in range(2):
-        try:
-            return _OPENER.open(request, timeout=90)
-        except urllib.error.HTTPError as error:
-            status = error.code
-            error.close()
-            if attempt or status not in _RETRYABLE_DOWNLOAD_CODES:
-                raise ValidatorDownloadError(f"{component}: HTTP {status}") from None
-            time.sleep(2)
-    raise AssertionError("unreachable pinned download retry")
+def _read_pinned_response(request: urllib.request.Request, *, max_bytes: int) -> bytes:
+    with _OPENER.open(request, timeout=90) as response:
+        if not _allowed_redirect(response.geturl()):
+            raise RuntimeError("XRechnung validator redirect target is not allowed")
+        declared = response.headers.get("Content-Length")
+        declared_size = None
+        if declared:
+            try:
+                declared_size = int(declared)
+                if declared_size < 0:
+                    raise ValueError("negative length")
+            except ValueError as exc:
+                raise RuntimeError(
+                    "XRechnung validator download returned invalid Content-Length"
+                ) from exc
+            if declared_size > max_bytes:
+                raise RuntimeError("XRechnung validator download exceeds size limit")
+        payload = response.read(max_bytes + 1)
+    if len(payload) > max_bytes:
+        raise RuntimeError("XRechnung validator download exceeds size limit")
+    if declared_size is not None:
+        if len(payload) < declared_size:
+            raise http.client.IncompleteRead(payload, declared_size - len(payload))
+        if len(payload) > declared_size:
+            raise RuntimeError("XRechnung validator download returned inconsistent Content-Length")
+    return payload
 
 
 def _download(url: str, *, max_bytes: int) -> bytes:
@@ -122,22 +137,20 @@ def _download(url: str, *, max_bytes: int) -> bytes:
         url,
         headers={"User-Agent": "SimpleOffice4Me XRechnung validator bootstrap"},
     )
-    with _open_pinned_response(request) as response:
-        if not _allowed_redirect(response.geturl()):
-            raise RuntimeError("XRechnung validator redirect target is not allowed")
-        declared = response.headers.get("Content-Length")
-        if declared:
-            try:
-                if int(declared) > max_bytes:
-                    raise RuntimeError("XRechnung validator download exceeds size limit")
-            except ValueError as exc:
-                raise RuntimeError(
-                    "XRechnung validator download returned invalid Content-Length"
-                ) from exc
-        payload = response.read(max_bytes + 1)
-    if len(payload) > max_bytes:
-        raise RuntimeError("XRechnung validator download exceeds size limit")
-    return payload
+    component = "KoSIT-JAR" if url == JAR_URL else "XRechnung-Konfiguration"
+    for attempt in range(2):
+        try:
+            return _read_pinned_response(request, max_bytes=max_bytes)
+        except urllib.error.HTTPError as error:
+            status = error.code
+            error.close()
+            if attempt or status not in _RETRYABLE_DOWNLOAD_CODES:
+                raise ValidatorDownloadError(f"{component}: HTTP {status}") from None
+        except http.client.IncompleteRead:
+            if attempt:
+                raise ValidatorDownloadError(f"{component}: incomplete HTTP response") from None
+        time.sleep(2)
+    raise AssertionError("unreachable pinned download retry")
 
 
 def _archive_path(name: str) -> PurePosixPath:
