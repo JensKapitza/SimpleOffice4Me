@@ -529,6 +529,7 @@ class LocalAddressIndex:
                     headers["Range"] = f"bytes={resume_from}-"
                     headers["If-Range"] = saved_identity[1]
                 request = Request(url, headers=headers)
+                published = False
                 try:
                     with _open_geofabrik(request, timeout=read_timeout) as response:
                         status_code = int(getattr(response, "status", response.getcode()) or 0)
@@ -587,6 +588,7 @@ class LocalAddressIndex:
                     if not partial.is_file():
                         raise RuntimeError("OSM partial download disappeared unexpectedly")
                     partial.replace(target)
+                    published = True
                     remove_completed_snapshot(identity_path)
                     write_download_completion_status(
                         self._write_status, state="downloaded",
@@ -603,8 +605,9 @@ class LocalAddressIndex:
                 except (TimeoutError, OSError) as exc:
                     disk_full = disk_exhausted(exc)
                     last_error = ValueError("Not enough disk space to continue the OSM download") if disk_full else exc
-                    retry = not disk_full and attempt < max_attempts
-                    total = partial.stat().st_size if partial.is_file() else 0
+                    retry = not published and not disk_full and attempt < max_attempts
+                    if not published:
+                        total = partial.stat().st_size if partial.is_file() else 0
                     write_download_failure_status(
                         self._write_status, state="retrying" if retry else "error",
                         downloaded_bytes=total,
