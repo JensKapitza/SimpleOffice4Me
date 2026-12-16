@@ -78,25 +78,39 @@ def worker_readiness_report(enabled: set[str], *, now: int, is_executable=_progr
 
 def read_worker_readiness(report: object, enabled: set[str], *, now: int) -> dict[str, str]:
     """Accept only a fresh report matching the currently enabled profile IDs."""
+    return _diagnose_report(report, enabled, now=now)[1]
+
+
+def _diagnose_report(report: object, enabled: set[str], *, now: int) -> tuple[str, dict[str, str]]:
     profiles = set(LINUX_REMOTE_PRESETS).intersection(enabled)
     unknown = {profile: "unavailable" for profile in sorted(profiles)}
     if (type(report) is not dict or set(report) != {"schema", "checked_at", "profiles"}
             or type(report["schema"]) is not int or report["schema"] != 1
             or type(now) is not int or now < 1
             or type(report["checked_at"]) is not int
-            or not 1 <= report["checked_at"] <= now < report["checked_at"] + _REPORT_TTL):
-        return unknown
+            or not 1 <= report["checked_at"] <= now):
+        return "invalid", unknown
     states = report["profiles"]
     if (type(states) is not dict or set(states) not in (profiles, set(LINUX_REMOTE_PRESETS))
             or any(type(value) is not str or value not in _STATES for value in states.values())):
-        return unknown
-    return {profile: states[profile] for profile in sorted(profiles)}
+        return "invalid", unknown
+    if now >= report["checked_at"] + _REPORT_TTL:
+        return "expired", unknown
+    return "current", {profile: states[profile] for profile in sorted(profiles)}
+
 
 def configured_worker_readiness(enabled: set[str], *, now: int) -> dict[str, str]:
-    """Read an optional deployment-owned report, never a request-selected file."""
+    return configured_worker_diagnosis(enabled, now=now)[1]
+
+
+def configured_worker_diagnosis(enabled: set[str], *, now: int) -> tuple[str, dict[str, str]]:
+    """Read only the deployment-owned report; return neutral diagnostics without paths."""
     path = os.environ.get("SIMPLEOFFICE_LINUX_WORKER_STATUS_FILE", "")
-    if not path or not Path(path).is_absolute() or "\x00" in path:
-        return read_worker_readiness(None, enabled, now=now)
+    unavailable = read_worker_readiness(None, enabled, now=now)
+    if not path:
+        return "unconfigured", unavailable
+    if not Path(path).is_absolute() or "\x00" in path:
+        return "invalid", unavailable
     try:
         # Fixed deployment mount; no network I/O, no FIFO blocking or symlink target.
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
@@ -112,9 +126,11 @@ def configured_worker_readiness(enabled: set[str], *, now: int) -> dict[str, str
         if len(raw) > 4096:
             raise ValueError("Worker report exceeds its size limit")
         report = json.loads(raw, object_pairs_hook=_unique_keys)
+    except FileNotFoundError:
+        return "missing", unavailable
     except (OSError, ValueError, RecursionError, AttributeError):
-        report = None
-    return read_worker_readiness(report, enabled, now=now)
+        return "invalid", unavailable
+    return _diagnose_report(report, enabled, now=now)
 
 def _unique_keys(items: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}

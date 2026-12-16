@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from simpleoffice_linux_worker_profiles import LINUX_REMOTE_PRESETS
 from simpleoffice_linux_worker_readiness import (
-    configured_worker_readiness, fixed_profile_readiness, publish_worker_readiness,
+    configured_worker_diagnosis, configured_worker_readiness, fixed_profile_readiness, publish_worker_readiness,
 )
 
 
@@ -90,6 +90,25 @@ class LinuxWorkerReadinessTest(unittest.TestCase):
                             except OSError as exc:
                                 if exc.errno != errno.EBADF:
                                     raise
+
+    def test_diagnosis_distinguishes_report_lifecycle_without_changing_readiness(self):
+        enabled = {"gedit"}
+        unknown = {"gedit": "unavailable"}
+        setting = "SIMPLEOFFICE_LINUX_WORKER_STATUS_FILE"
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work) / "worker.json"
+            with patch.dict(os.environ, {setting: ""}):
+                self.assertEqual(("unconfigured", unknown), configured_worker_diagnosis(enabled, now=100))
+            with patch.dict(os.environ, {setting: str(target)}):
+                self.assertEqual(("missing", unknown), configured_worker_diagnosis(enabled, now=100))
+                target.write_text(json.dumps({"schema": 1, "checked_at": 100,
+                                              "profiles": {"gedit": "missing_program"}}), encoding="utf-8")
+                self.assertEqual(("current", {"gedit": "missing_program"}),
+                                 configured_worker_diagnosis(enabled, now=101))
+                self.assertEqual(("expired", unknown), configured_worker_diagnosis(enabled, now=130))
+                self.assertEqual(("invalid", unknown), configured_worker_diagnosis(enabled, now=99))
+                target.write_text("invalid", encoding="utf-8")
+                self.assertEqual(("invalid", unknown), configured_worker_diagnosis(enabled, now=101))
 
     def test_metadata_failure_closes_descriptor_without_opening_stream(self):
         real_open = os.open
