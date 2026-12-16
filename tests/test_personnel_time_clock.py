@@ -212,6 +212,126 @@ class PersonnelTimeClockTest(unittest.TestCase):
         self.client.post("/auth/login", data={"username": "kollege", "password": "sicheres-passwort"})
         self.assertEqual(403, self.client.get("/personnel/time-admin").status_code)
 
+    def test_going_after_midnight_keeps_both_events(self):
+        zone = ZoneInfo("Europe/Berlin")
+        self.assertEqual(self.client.get("/personnel?pwa=clock").status_code, 200)
+        for t, action in (
+            (datetime(2026, 12, 14, 23, 55, tzinfo=zone), "clock_in"),
+            (datetime(2026, 12, 15, 0, 5, tzinfo=zone), "clock_out"),
+        ):
+            with patch("app.personnel._local_now", return_value=t), patch(
+                "app.personnel._personnel_timezone", return_value=zone,
+            ), patch("app.personnel.utc_now", return_value=t.astimezone(ZoneInfo("UTC")).isoformat()):
+                if action == "clock_out":
+                    self.assertIn(b"/personnel/punch/clock_out", self.client.get("/personnel?pwa=clock").data)
+                self.assertEqual(self.client.post(f"/personnel/punch/{action}?pwa=clock").status_code, 302)
+                if action == "clock_out":
+                    self.assertEqual(self.client.post(f"/personnel/punch/{action}?pwa=clock").status_code, 302)
+        with app.app_context():
+            db = database.get_db()
+            punches = db.execute("SELECT action FROM employee_punch ORDER BY id").fetchall()
+            flex = db.execute("SELECT work_date,actual_minutes FROM employee_flex_day ORDER BY work_date").fetchall()
+        self.assertEqual(["clock_in", "clock_out"], [row["action"] for row in punches])
+        self.assertEqual([("2026-12-14", 5), ("2026-12-15", 5)], [tuple(row) for row in flex])
+
+    def test_closed_previous_month_rejects_checkout_without_credit_or_event(self):
+        zone = ZoneInfo("Europe/Berlin")
+        self.assertEqual(self.client.get("/personnel?pwa=clock").status_code, 200)
+        for t, action, expected in (
+            (datetime(2026, 11, 30, 23, 55, tzinfo=zone), "clock_in", 302),
+            (datetime(2026, 12, 1, 0, 5, tzinfo=zone), "clock_out", 409),
+        ):
+            with patch("app.personnel._local_now", return_value=t), patch(
+                "app.personnel._personnel_timezone", return_value=zone,
+            ), patch("app.personnel.utc_now", return_value=t.astimezone(ZoneInfo("UTC")).isoformat()):
+                if action == "clock_out":
+                    with app.app_context():
+                        db = database.get_db()
+                        employee_id = db.execute("SELECT id FROM employee LIMIT 1").fetchone()[0]
+                        db.execute("INSERT INTO employee_month_close(employee_id,month,work_minutes,break_minutes,closed_at) "
+                                   "VALUES(?,?,?,?,?)", (employee_id, "2026-11", 40, 0, "2026-12-01T04:00:00+00:00"))
+                        db.commit()
+                self.assertEqual(self.client.post(f"/personnel/punch/{action}?pwa=clock").status_code, expected)
+        with app.app_context():
+            db = database.get_db()
+            self.assertEqual(["clock_in"], [r["action"] for r in db.execute("SELECT action FROM employee_punch")])
+            self.assertEqual(0, db.execute("SELECT count(*) FROM employee_flex_day").fetchone()[0])
+            self.assertEqual(40, db.execute("SELECT work_minutes FROM employee_month_close").fetchone()[0])
+
+    def test_dashboard_and_admin_checkout_share_the_same_boundary_rules(self):
+        zone = ZoneInfo("Europe/Berlin")
+        self.assertEqual(200, self.client.get("/personnel").status_code)
+        other = self._add_employee()
+        for stamp, action in ((datetime(2026, 12, 14, 23, 55, tzinfo=zone), "clock_in"),
+                              (datetime(2026, 12, 15, 0, 5, tzinfo=zone), "clock_out")):
+            with patch("app.personnel._local_now", return_value=stamp), patch(
+                "app.personnel._personnel_timezone", return_value=zone,
+            ), patch("app.personnel_time_clock.utc_now", return_value=stamp.astimezone(ZoneInfo("UTC")).isoformat()):
+                self.assertEqual(302, self.client.post(f"/personnel/time-admin/self/punch/{action}").status_code)
+                self.assertEqual(302, self.client.post(f"/personnel/time-admin/{other}/punch/{action}").status_code)
+        with app.app_context():
+            db = database.get_db()
+            self.assertEqual(4, db.execute("SELECT COUNT(*) FROM employee_punch").fetchone()[0])
+            self.assertEqual([("2026-12-14", 10), ("2026-12-15", 10)], [tuple(row) for row in db.execute(
+                "SELECT work_date,SUM(actual_minutes) FROM employee_flex_day GROUP BY work_date ORDER BY work_date"
+            )])
+            self.assertEqual(2, db.execute(
+                "SELECT COUNT(*) FROM employee_time_audit WHERE employee_id=? AND action='admin_quick_punch'", (other,)
+            ).fetchone()[0])
+
+
+    def test_calendar_month_freeze_keeps_its_side_of_midnight_only_once(self):
+        from datetime import date
+        from app import personnel
+
+        zone = ZoneInfo("Europe/Berlin")
+        self.assertEqual(self.client.get("/personnel?pwa=clock").status_code, 200)
+        for t, action in (
+            (datetime(2026, 11, 30, 23, 55, tzinfo=zone), "clock_in"),
+            (datetime(2026, 12, 1, 0, 5, tzinfo=zone), "clock_out"),
+        ):
+            with patch("app.personnel._local_now", return_value=t), patch(
+                "app.personnel._personnel_timezone", return_value=zone,
+            ), patch("app.personnel.utc_now", return_value=t.astimezone(ZoneInfo("UTC")).isoformat()):
+                self.assertEqual(self.client.post(f"/personnel/punch/{action}?pwa=clock").status_code, 302)
+        future = datetime(2027, 1, 10, 12, 0, tzinfo=zone)
+        with app.app_context(), patch("app.personnel._local_now", return_value=future), patch(
+            "app.personnel._personnel_timezone", return_value=zone,
+        ):
+            self.assertEqual(0, personnel.close_due_months(date(2026, 12, 9)))
+            self.assertEqual(1, personnel.close_due_months(date(2026, 12, 10)))
+            self.assertEqual(0, personnel.close_due_months(date(2026, 12, 11)))
+            self.assertEqual(1, personnel.close_due_months(date(2027, 1, 10)))
+            db = database.get_db()
+            self.assertEqual([("2026-11", 5), ("2026-12", 5)], [tuple(row) for row in db.execute(
+                "SELECT month,work_minutes FROM employee_month_close ORDER BY month"
+            )])
+
+
+    def test_manual_single_day_delete_does_not_orphan_overnight_checkout(self):
+        zone = ZoneInfo("Europe/Berlin")
+        self.assertEqual(self.client.get("/personnel?pwa=clock").status_code, 200)
+        for t, action in (
+            (datetime(2026, 12, 14, 23, 55, tzinfo=zone), "clock_in"),
+            (datetime(2026, 12, 15, 0, 5, tzinfo=zone), "clock_out"),
+        ):
+            with patch("app.personnel._local_now", return_value=t), patch(
+                "app.personnel._personnel_timezone", return_value=zone,
+            ), patch("app.personnel.utc_now", return_value=t.astimezone(ZoneInfo("UTC")).isoformat()):
+                self.assertEqual(self.client.post(f"/personnel/punch/{action}?pwa=clock").status_code, 302)
+        with app.app_context():
+            db = database.get_db()
+            start = db.execute("SELECT id FROM employee_punch WHERE action='clock_in'").fetchone()[0]
+        with patch("app.personnel._personnel_timezone", return_value=zone):
+            response = self.client.post(f"/personnel/time-admin/punch/{start}/delete",
+                                        data={"reason": "Synthetic correction"}, follow_redirects=True)
+        self.assertIn("Für diese Nachtschicht müssen beide Tage gemeinsam korrigiert werden.", response.get_data(as_text=True))
+        with app.app_context():
+            db = database.get_db()
+            self.assertEqual(2, db.execute("SELECT count(*) FROM employee_punch").fetchone()[0])
+            self.assertEqual(10, db.execute("SELECT sum(actual_minutes) FROM employee_flex_day").fetchone()[0])
+            self.assertEqual(0, db.execute(
+                "SELECT count(*) FROM employee_time_audit WHERE action='admin_punch_deleted'").fetchone()[0])
 
 if __name__ == "__main__":
     unittest.main()

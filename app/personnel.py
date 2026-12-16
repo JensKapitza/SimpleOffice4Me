@@ -181,6 +181,10 @@ def _day_summary(employee_id: int, shown: date, now: datetime | None = None) -> 
     if shown == local_current.astimezone(local_timezone).date():
         if active: work += max(0, int((current - active).total_seconds() // 60))
         if break_started: breaks += max(0, int((current - break_started).total_seconds() // 60))
+    from .personnel_shift_reporting import cross_boundary_minutes
+    extra_work, extra_breaks = cross_boundary_minutes(employee_id, shown, local_timezone, current)
+    work += extra_work
+    breaks += extra_breaks
     required = required_break_minutes(work)
     return {"work_minutes": work, "break_minutes": breaks, "required_break": required_break_minutes(work),
             "open": bool(active or break_started), "events": [dict(row) for row in rows],
@@ -190,6 +194,18 @@ def _day_summary(employee_id: int, shown: date, now: datetime | None = None) -> 
 def _punch_state(employee_id: int, shown: date | None = None) -> str:
     rows = _day_punches(employee_id, shown or _local_now().date())
     return str(rows[-1]["action"]) if rows else "clock_out"
+
+
+def _live_punch_state(employee_id: int, now: datetime | None = None) -> str:
+    from .personnel_shift_lookup import lookup_open_shift
+
+    now = now or _local_now()
+    try:
+        active = lookup_open_shift(employee_id, now)
+    except ValueError:
+        # The writer refuses inconsistent history instead of guessing.
+        active = None
+    return active[-1][0] if active else _punch_state(employee_id, now.date())
 
 
 def _schedule_summary(schedule: dict, weekday: int) -> dict:
@@ -242,14 +258,30 @@ def close_due_months(as_of: date | None = None) -> int:
     month = _previous_month(shown); year, number = map(int, month.split("-"))
     first = date(year, number, 1)
     following = date(year + (number == 12), 1 if number == 12 else number + 1, 1)
-    db = get_db(); created = 0
-    for employee in db.execute("SELECT id FROM employee WHERE active=1").fetchall():
-        if db.execute("SELECT 1 FROM employee_month_close WHERE employee_id=? AND month=?", (employee["id"], month)).fetchone(): continue
-        work = breaks = 0; current = first
-        while current < following:
-            summary = _day_summary(int(employee["id"]), current); work += summary["work_minutes"]; breaks += summary["break_minutes"]; current += timedelta(days=1)
-        db.execute("INSERT INTO employee_month_close(employee_id,month,work_minutes,break_minutes,closed_at) VALUES(?,?,?,?,?)", (employee["id"], month, work, breaks, utc_now())); created += 1
-    db.commit(); return created
+    db = get_db()
+    created = 0
+    # Serialize the freeze itself with the live shift writer.
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        for employee in db.execute("SELECT id FROM employee WHERE active=1").fetchall():
+            if db.execute("SELECT 1 FROM employee_month_close WHERE employee_id=? AND month=?",
+                          (employee["id"], month)).fetchone():
+                continue
+            work = breaks = 0
+            current = first
+            while current < following:
+                summary = _day_summary(int(employee["id"]), current)
+                work += summary["work_minutes"]
+                breaks += summary["break_minutes"]
+                current += timedelta(days=1)
+            db.execute("INSERT INTO employee_month_close(employee_id,month,work_minutes,break_minutes,closed_at) "
+                       "VALUES(?,?,?,?,?)", (employee["id"], month, work, breaks, utc_now()))
+            created += 1
+        db.commit()
+        return created
+    finally:
+        if db.in_transaction:
+            db.rollback()
 
 
 def month_is_closed(employee_id: int, month: str) -> bool:
@@ -294,7 +326,7 @@ def index():
             last_time = stamp.astimezone(_personnel_timezone()).strftime("%H:%M")
         return render_template(
             "personnel/clock.html", employee={"today": today_summary},
-            focused_clock=True, punch_state=today_summary["state"],
+            focused_clock=True, punch_state=_live_punch_state(employee_id, now),
             last_punch_time=last_time, month_locked=month_is_closed(employee_id, today.strftime("%Y-%m")),
         )
     _ensure(); close_due_months(); db = get_db(); actor_row = _employee_for_user(int(g.user["id"])); contacts = _contacts(); today = _local_now().date()
@@ -337,7 +369,7 @@ def index():
     from .staffing_hints import suggest_staffing_gaps
 
     return render_template("personnel/index.html", employees=employees, employee=actor, absences=absences,
-                           month_closes=month_closes, agenda=agenda, punch_state=_punch_state(int(actor["id"]), today) if actor else "clock_out",
+                           month_closes=month_closes, agenda=agenda, punch_state=_live_punch_state(int(actor["id"])) if actor else "clock_out",
                            contacts=available, weekdays=WEEKDAYS, can_manage=bool(g.user["is_admin"]),
                            edit_plan_id=request.args.get("edit_plan", type=int) if g.user["is_admin"] else None,
                            can_approve=bool(actor and actor["can_approve"]),
@@ -414,36 +446,83 @@ def employee_settings(employee_id: int):
     return redirect(url_for("personnel.index"))
 
 
+class LivePunchRejected(ValueError):
+    def __init__(self, message, *, conflict=False):
+        super().__init__(message)
+        self.conflict = conflict
+
+
+def _store_live_punch(employee, action, actor, now, timestamp, *, audit_after=None):
+    """Use one writer transaction for all ordinary clock entry points."""
+    from .personnel_shift_lookup import lookup_open_shift
+    from .personnel_shift_slices import confirmed_shift_minutes, plan_confirmed_shift_update
+
+    zone = _personnel_timezone()
+    today = now.astimezone(zone).date()
+    employee_id = int(employee["id"])
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        if month_is_closed(employee_id, today.strftime("%Y-%m")):
+            raise LivePunchRejected("Dieser Arbeitszeitmonat ist festgeschrieben", conflict=True)
+        allowed = {"clock_out": {"clock_in"}, "clock_in": {"break_start", "clock_out"},
+                   "break_start": {"break_end"}, "break_end": {"break_start", "clock_out"}}
+        state = _punch_state(employee_id, today)
+        update_dates = {today}
+        summary = _day_summary(employee_id, today, now)
+        work = summary["work_minutes"]
+        try:
+            active = lookup_open_shift(employee_id, now)
+            if active and active[0][1].astimezone(zone).date() < today:
+                state = active[-1][0]
+                touched = {at.astimezone(zone).strftime("%Y-%m") for _, at in active}
+                if any(month_is_closed(employee_id, month) for month in touched):
+                    raise LivePunchRejected("Ein Monat dieser Schicht ist festgeschrieben", conflict=True)
+                if state in {"clock_in", "break_end"}:
+                    possible = [*active, ("clock_out", now)]
+                    work = sum(totals[0] for totals in confirmed_shift_minutes(possible, zone).values())
+                    if action == "clock_out":
+                        update_dates.update(plan_confirmed_shift_update(
+                            possible, zone, lambda month: month_is_closed(employee_id, month),
+                        ))
+        except LivePunchRejected:
+            raise
+        except ValueError as exc:
+            raise LivePunchRejected("Die offene Schicht muss vor einer Buchung geprüft werden", conflict=True) from exc
+        if work >= 10 * 60 and state == "clock_in" and action != "clock_out":
+            raise LivePunchRejected("Nach 10 Stunden ist nur noch Gehen zulässig.")
+        if action not in allowed.get(state, set()):
+            raise LivePunchRejected("Diese Buchung passt nicht zum aktuellen Stempelstatus.")
+        cursor = db.execute(
+            "INSERT INTO employee_punch(employee_id,action,occurred_at,recorded_by) VALUES(?,?,?,?)",
+            (employee_id, action, timestamp, actor),
+        )
+        if audit_after is not None:
+            row = db.execute("SELECT * FROM employee_punch WHERE id=?", (cursor.lastrowid,)).fetchone()
+            audit_after(row)
+        if action == "clock_out":
+            schedule = json.loads(employee["schedule_json"] or "{}")
+            for shown in sorted(update_dates):
+                _update_flex_day(employee_id, shown, schedule)
+        db.commit()
+    finally:
+        if db.in_transaction:
+            db.rollback()
+
+
 @bp.post("/punch/<action>")
 @login_required
 def punch(action: str):
     if action not in PUNCH_ACTIONS: abort(404)
     target = url_for("personnel.index", pwa="clock") if request.args.get("pwa") == "clock" else url_for("personnel.index")
-    employee = _employee_for_user(int(g.user["id"]));
+    employee = _employee_for_user(int(g.user["id"]))
     if employee is None: abort(403)
-    today = _local_now().date()
-    db = get_db()
-    # Read the current state and write the punch under the same writer lock.
-    # The focused and full clock may both be open on different devices.
-    db.execute("BEGIN IMMEDIATE")
     try:
-        if month_is_closed(int(employee["id"]), today.strftime("%Y-%m")):
-            abort(409, description="Dieser Arbeitszeitmonat ist festgeschrieben")
-        allowed = {"clock_out": {"clock_in"}, "clock_in": {"break_start", "clock_out"}, "break_start": {"break_end"}, "break_end": {"break_start", "clock_out"}}
-        state = _punch_state(int(employee["id"]), today)
-        summary = _day_summary(int(employee["id"]), today)
-        if summary["work_minutes"] >= 10 * 60 and state == "clock_in" and action != "clock_out":
-            flash("Nach 10 Stunden ist nur noch Gehen zulässig.")
-            return redirect(target)
-        if action not in allowed.get(state, set()):
-            flash("Diese Buchung passt nicht zum aktuellen Stempelstatus.")
-            return redirect(target)
-        db.execute("INSERT INTO employee_punch(employee_id,action,occurred_at,recorded_by) VALUES(?,?,?,?)", (employee["id"], action, utc_now(), g.user["id"]))
-        if action == "clock_out": _update_flex_day(int(employee["id"]), today, json.loads(employee["schedule_json"] or "{}"))
-        db.commit()
-    finally:
-        if db.in_transaction:
-            db.rollback()
+        _store_live_punch(employee, action, g.user["id"], _local_now(), utc_now())
+    except LivePunchRejected as exc:
+        if exc.conflict:
+            abort(409, description=str(exc))
+        flash(str(exc))
     return redirect(target)
 
 
