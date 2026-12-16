@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from tools.verify_project_release_apk import release_version_code
+from tools.verify_project_release_apk import preview_metadata, release_version_code
 
 WORKFLOWS = Path(".github/workflows")
 PREVIEW = (WORKFLOWS / "project-preview-release.yml").read_text(encoding="utf-8")
@@ -23,8 +23,38 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 release_version_code(bad)
-        self.assertIn("--version-code-only", PREVIEW)
+        self.assertIn('--preview-source "$GITHUB_SHA"', PREVIEW)
         self.assertIn('Android versionCode (aus signiertem APK-Manifest): %s', PREVIEW)
+
+    def test_preview_descriptor_names_the_exact_verified_apk(self):
+        import hashlib
+        import tempfile
+
+        source = "e" * 40
+        apk_bytes = b"synthetic APK, never published"
+        badging = ("package: name='de.simpleoffice4me.android' versionCode='25390020'\n"
+                   "native-code: 'arm64-v8a'\n")
+        with tempfile.TemporaryDirectory() as work:
+            apk = Path(work, "SimpleOffice4Me-Android-arm64-RELEASE-20261216-1.apk")
+            apk.write_bytes(apk_bytes)
+            self.assertEqual(preview_metadata(apk, badging, source), {
+                "schema": 1, "channel": "preview", "version_code": 25390020,
+                "app_id": "de.simpleoffice4me.android", "abi": "arm64-v8a",
+                "asset": apk.name, "sha256": hashlib.sha256(apk_bytes).hexdigest(),
+                "commit": source, "tag": "preview-eeeeeeeeeeee",
+            })
+            for manifest, commit in ((badging, source[:12]), (badging.replace("arm64-v8a", "x86_64"), source),
+                                     (badging.replace("arm64-v8a'", "arm64-v8a' 'x86_64'"), source),
+                                     (badging.replace("25390020", "0"), source)):
+                with self.subTest(manifest=manifest, commit=commit), self.assertRaises(ValueError):
+                    preview_metadata(apk, manifest, commit)
+
+    def test_descriptor_is_bound_to_the_copy_before_the_publish_gate(self):
+        collect, publish = PREVIEW.split("\n  publish:\n", 1)
+        self.assertIn('metadata="release-files/Android-Preview.json"', collect)
+        self.assertLess(collect.index("--preview-source"), collect.index("cp -- \"staged/android"))
+        self.assertLess(collect.index("$(jq -er '.sha256 | strings'"), collect.index("sha256sum -- * > SHA256SUMS"))
+        self.assertLess(publish.index("test -s Android-Preview.json"), publish.index("gh release create"))
 
     def test_create_requires_pinned_preview_ref_and_main_ancestry(self):
         self.assertIn("on:\n  create:\n  workflow_dispatch:", PREVIEW)

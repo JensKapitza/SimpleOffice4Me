@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import hmac
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -102,6 +103,28 @@ def release_version_code(badging: str) -> int:
     return int(versions[0])
 
 
+def preview_metadata(apk: Path, badging: str, commit: str) -> dict[str, int | str]:
+    """Describe the exact verified preview APK; this does not publish an update."""
+    if not re.fullmatch(r"[a-f0-9]{40}", commit) or not RELEASE_NAME.fullmatch(apk.name):
+        raise ValueError("Invalid Android preview source or asset")
+    abis = [line.rstrip() for line in badging.splitlines() if line.startswith("native-code:")]
+    if abis != ["native-code: 'arm64-v8a'"]:
+        raise ValueError("Verified Android preview does not declare exactly ARM64")
+    with apk.open("rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+    return {
+        "schema": 1,
+        "channel": "preview",
+        "version_code": release_version_code(badging),
+        "app_id": PACKAGE,
+        "abi": "arm64-v8a",
+        "asset": apk.name,
+        "sha256": digest,
+        "commit": commit,
+        "tag": "preview-" + commit[:12],
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -109,12 +132,18 @@ def main() -> None:
     parser.add_argument("--apksigner", required=True)
     parser.add_argument("--aapt", required=True)
     parser.add_argument("--fingerprint", required=True)
-    parser.add_argument("--version-code-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--version-code-only", action="store_true")
+    mode.add_argument("--preview-source", metavar="COMMIT")
     args = parser.parse_args()
     try:
         apk = check_release_apk(args.root, args.run_id, args.apksigner, args.aapt, args.fingerprint)
-        if args.version_code_only:
-            print(release_version_code(run_tool([args.aapt, "dump", "badging", str(apk)])))
+        if args.version_code_only or args.preview_source is not None:
+            badging = run_tool([args.aapt, "dump", "badging", str(apk)])
+            if args.preview_source is None:
+                print(release_version_code(badging))
+            else:
+                print(json.dumps(preview_metadata(apk, badging, args.preview_source), sort_keys=True))
             return
     except (ValueError, OSError) as exc:
         parser.exit(1, f"Android release validation failed: {exc}\n")
