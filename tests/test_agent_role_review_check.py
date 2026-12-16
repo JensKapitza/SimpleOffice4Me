@@ -150,6 +150,14 @@ class RoleReviewTests(unittest.TestCase):
             [HEAD, OLD],
         )
 
+    def test_manual_reconciliation_from_main_sibling_after_other_pr_retargets(self):
+        api = self._api(candidate=pull(2, base="next"))
+        heads = gate.affected_heads(api, "workflow_dispatch", {}, "1")
+        self.assertEqual(heads, [HEAD])
+        self.assertEqual(gate.run(api, heads[0], "https://example.test/run/1"), 0)
+        self.assertEqual([args[1]["state"] for args in self._writes(api)], ["pending", "success"])
+        self.assertNotIn("issues/2/comments", [args[0] for args, _ in api.pages.call_args_list])
+
     def test_api_failure_cannot_pass(self):
         api = self._api(fail=True)
         with self.assertRaises(RuntimeError):

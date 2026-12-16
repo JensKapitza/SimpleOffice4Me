@@ -61,11 +61,22 @@ ihre frühere Freigabe.
    fehlschlägt und der Status wirklich am unveränderten PR-Head ankommt.
    Kommentare aus dem eingebauten `GITHUB_TOKEN` lösen nicht automatisch
    einen anderen Workflow aus; für solche Fälle manuell neu prüfen.
+   Wird ein Main-PR auf einen anderen Zielbranch umgestellt, kann bei
+   gleicher SHA der Status eines weiterhin offenen Main-PRs veraltet sein:
+   Der Workflow lauscht bewusst nur auf Main-PR-Ereignisse und startet
+   keinen Code aus einem anderen Zielbranch. In diesem Fall **die Nummer
+   des verbliebenen Main-PRs** im manuellen Lauf angeben. Dieser berechnet
+   den Status aus den jetzt offenen Main-PRs neu. Bei einem veralteten
+   Status nicht mergen; der Integrationslauf prüft den aktuellen PR
+   unabhängig davon.
 2. Für vom Dot erstellte PRs nutzt der Integrationslauf den Status und
    prüft vor dem Merge die Rollenkommentare und den unveränderten Head
    nochmals. Ein fehlender Status ist dabei kein Pass. GitHub-Events
    laufen asynchron; nach Comment/Push den neuen Lauf abwarten.
-3. **Nicht automatisch GitHub-Branchschutz ändern.** Ein erforderlicher
+3. **Dieser PR aktiviert keinen repositoryweiten Pflichtcheck und ändert
+   keinen GitHub-Branchschutz.** Der manuelle Abgleich deckt den
+   Retarget-Sonderfall für den beratenden Status ab, solange der
+   Integrationslauf die Rollenbefunde unabhängig prüft. Ein erforderlicher
    Status auf `main` betrifft alle PRs. Dot und Eigentümer teilen
    bislang dieselbe GitHub-Identität; PRs können anhand dieser Identität
    nicht zuverlässig unterschieden werden. Soll GitHub selbst alle
