@@ -137,11 +137,16 @@ def report(github):
 def render(base, head, current, roles):
     accepted = sum(row.result in READY for row in roles.values())
     blocked = sum(row.result == "blocked" for row in roles.values())
+    invalid = sum(row.result == "invalid" for row in roles.values())
+    documented = accepted + blocked
     label = "BLOCKIERT" if blocked else ("OK" if accepted == len(ROLES) else "OFFEN")
+    summary = f"**{label}** · **{documented}/{len(ROLES)} dokumentiert** · {accepted} akzeptabel · {blocked} blockiert"
+    if invalid:
+        summary += f" · {invalid} ungültig"
     result = [
         "# Main-Rollenprüfung (Hinweis, kein Merge- oder Release-Gate)",
         "",
-        f"**{label}: {accepted}/{len(ROLES)} Rollen** · [Projektregister]({ISSUE_URL})",
+        f"{summary} · [Projektregister]({ISSUE_URL})",
         f"**Prüfbereich:** [{base[:12]} bis {head[:12]}](https://github.com/{REPO}/compare/{base}...{head})",
     ]
     if current != head:

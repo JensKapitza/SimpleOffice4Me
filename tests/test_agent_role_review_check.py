@@ -118,7 +118,7 @@ class RoleReviewTests(unittest.TestCase):
     def test_same_commit_on_another_open_pr_is_not_a_bypass(self):
         api = self._api(candidate=pull(2))
         with patch.dict(gate.os.environ, {"GITHUB_STEP_SUMMARY": ""}):
-            self.assertEqual(gate.run(api, HEAD, "https://example.test/run/1"), 1)
+            self.assertEqual(gate.run(api, HEAD, "https://example.test/run/1"), 0)
         self.assertEqual(self._writes(api)[-1][1]["state"], "failure")
 
     def test_close_rechecks_remaining_pr_sharing_head(self):
@@ -165,7 +165,7 @@ class RoleReviewTests(unittest.TestCase):
         )
         self.assertEqual(gate.affected_heads(api, "push", {"ref": "refs/heads/main"}), [OLD])
         with patch.dict(gate.os.environ, {"GITHUB_STEP_SUMMARY": ""}):
-            self.assertEqual(gate.run(api, OLD, "https://example.test/run/1"), 1)
+            self.assertEqual(gate.run(api, OLD, "https://example.test/run/1"), 0)
         api.pages.assert_any_call("issues/23/comments")
         self.assertEqual([args[1]["state"] for args in self._writes(api)], ["pending", "failure"])
 
@@ -211,11 +211,52 @@ class RoleReviewTests(unittest.TestCase):
         self.assertEqual([args[1]["state"] for args in self._writes(api)], ["pending", "success"])
         self.assertNotIn("issues/2/comments", [args[0] for args, _ in api.pages.call_args_list])
 
+    def _publish_cli(self, api):
+        with patch.dict(gate.os.environ, {
+            "GITHUB_REPOSITORY": gate.REPO, "GITHUB_REF": "refs/heads/main",
+            "GITHUB_RUN_ID": "1", "REVIEW_HEAD": HEAD,
+            "GITHUB_STEP_SUMMARY": "", "GH_TOKEN": "fixture",
+        }), patch.object(gate.sys, "argv", ["checker", "publish"]), patch.object(
+            gate, "Github", return_value=api,
+        ):
+            return gate.main()
+
+    def test_publish_cli_reports_incomplete_roles_as_pr_failure_not_workflow_failure(self):
+        api = self._api(candidate=pull(2))
+        self.assertEqual(self._publish_cli(api), 0)
+        writes = self._writes(api)
+        self.assertEqual([args[0] for args in writes], [f"statuses/{HEAD}"] * 2)
+        self.assertEqual([args[1]["context"] for args in writes], [gate.STATUS] * 2)
+        self.assertEqual([args[1]["state"] for args in writes], ["pending", "failure"])
+
+    def test_publish_cli_reports_complete_roles_as_pr_success(self):
+        api = self._api()
+        self.assertEqual(self._publish_cli(api), 0)
+        self.assertEqual([args[1]["state"] for args in self._writes(api)], ["pending", "success"])
+
     def test_api_failure_cannot_pass(self):
         api = self._api(fail=True)
-        with self.assertRaises(RuntimeError):
-            gate.run(api, HEAD, "https://example.test/run/1")
+        with self.assertRaisesRegex(RuntimeError, "API unavailable"):
+            self._publish_cli(api)
         self.assertEqual([args[1]["state"] for args in self._writes(api)], ["pending", "error"])
+
+    def test_status_delivery_failure_raises_and_attempts_error_status(self):
+        for unavailable_state in ("pending", "success"):
+            api = self._api()
+
+            def request(path, data):
+                if data["state"] == unavailable_state:
+                    raise RuntimeError("status endpoint unavailable")
+
+            api.request.side_effect = request
+            with self.subTest(unavailable_state=unavailable_state), self.assertRaisesRegex(
+                RuntimeError, "status endpoint unavailable",
+            ):
+                self._publish_cli(api)
+            writes = self._writes(api)
+            expected = ["pending", "error"] if unavailable_state == "pending" else ["pending", "success", "error"]
+            self.assertEqual([args[0] for args in writes], [f"statuses/{HEAD}"] * len(expected))
+            self.assertEqual([args[1]["state"] for args in writes], expected)
 
     def test_no_open_main_pull_invalidates_old_status(self):
         api = self._api()
@@ -229,7 +270,7 @@ class RoleReviewTests(unittest.TestCase):
             [pull(1)], review_set(), [pull(1), pull(2)],
             [pull(1), pull(2)], review_set(), [], [pull(1), pull(2)],
         ]
-        self.assertEqual(gate.run(api, HEAD, "https://example.test/run/1"), 1)
+        self.assertEqual(gate.run(api, HEAD, "https://example.test/run/1"), 0)
         self.assertEqual(self._writes(api)[-1][1]["state"], "failure")
 
     def test_owner_comment_deletion_triggers_check_even_when_sender_differs(self):

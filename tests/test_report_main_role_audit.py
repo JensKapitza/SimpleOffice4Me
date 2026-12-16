@@ -77,7 +77,7 @@ class MainRoleAuditTests(unittest.TestCase):
         with patch.dict(os.environ, {"GH_TOKEN": "fixture"}), patch.object(audit, "Github", return_value=fake):
             with redirect_stdout(output):
                 self.assertEqual(0, audit.main())
-        self.assertIn("OFFEN: 1/10 Rollen", output.getvalue())
+        self.assertIn("**OFFEN** · **1/10 dokumentiert** · 1 akzeptabel · 0 blockiert", output.getvalue())
         self.assertIn("kein Merge- oder Release-Gate", output.getvalue())
         self.assertNotIn("Verhalten wie im Test erwartet", output.getvalue())
 
@@ -86,7 +86,7 @@ class MainRoleAuditTests(unittest.TestCase):
         comments[2] = comment("zahlen", "improvement", number=3, extra="\nTickets: #345 #345")
         fake = GithubFixture(current=NEXT, comments=comments)
         result = audit.render(*audit.report(fake))
-        self.assertIn("OK: 10/10 Rollen", result)
+        self.assertIn("**OK** · **10/10 dokumentiert** · 10 akzeptabel · 0 blockiert", result)
         self.assertIn("Neuere Commits sind nicht Teil dieses Befunds", result)
         self.assertIn(f"https://github.com/{audit.REPO}/issues/345", result)
         self.assertEqual(1, fake.requests.count("issues/345"))
@@ -98,7 +98,7 @@ class MainRoleAuditTests(unittest.TestCase):
             comment("release", number=4, base=HEAD, head=NEXT, result="not-applicable"),
         ])
         result = audit.render(*audit.report(fake))
-        self.assertIn("OFFEN: 1/10 Rollen", result)
+        self.assertIn("**OFFEN** · **1/10 dokumentiert** · 1 akzeptabel · 0 blockiert", result)
         self.assertIn("| qa | Offen |", result)
         self.assertIn("| entwicklung | Offen |", result)
 
@@ -106,7 +106,7 @@ class MainRoleAuditTests(unittest.TestCase):
         items = [comment(number=1), comment(result="blocked", number=2, extra="\nTickets: #345"),
                  comment(number=3, head=NEXT), comment(number=4, author=0)]
         result = audit.render(*audit.report(GithubFixture(comments=list(reversed(items)))))
-        self.assertIn("BLOCKIERT: 0/10 Rollen", result)
+        self.assertIn("**BLOCKIERT** · **1/10 dokumentiert** · 0 akzeptabel · 1 blockiert", result)
         self.assertIn("#issuecomment-2", result)
 
     def test_optional_context_line_but_not_ambiguous_evidence_is_allowed(self):
@@ -115,6 +115,16 @@ class MainRoleAuditTests(unittest.TestCase):
         self.assertEqual("pass", audit.report(GithubFixture(comments=[item]))[3]["qa"].result)
         item["body"] += "\nBeleg: Ein anderer, widersprüchlicher Nachweis."
         self.assertEqual("invalid", audit.report(GithubFixture(comments=[item]))[3]["qa"].result)
+
+    def test_summary_separates_documented_acceptable_blocked_and_invalid(self):
+        invalid = comment("entwicklung", number=4)
+        invalid["updated_at"] = "t2"
+        rows = [comment("qa", "blocked", number=1, extra="\nTickets: #345"),
+                comment("ux", "pass", number=2),
+                comment("zahlen", "improvement", number=3, extra="\nTickets: #345"), invalid]
+        result = audit.render(*audit.report(GithubFixture(comments=rows)))
+        self.assertIn("**BLOCKIERT** · **3/10 dokumentiert** · 2 akzeptabel · 1 blockiert · 1 ungültig", result)
+        self.assertNotIn("**OK**", result)
 
     def test_latest_edited_approval_cannot_resurrect_a_previous_pass(self):
         edited = comment(number=2)

@@ -67,8 +67,11 @@ Zusammenfassung mit Beleg- und Ticketlinks aus. Kein GitHub-Status wird
 geschrieben und nichts automatisch freigegeben. Kein automatischer
 Zusatzlauf bei jedem Push: Der vorrangige Rollentakt pflegt #1706, der
 separate Bericht ist bei Bedarf abrufbar. Die Zusammenfassung unterscheidet
-`OFFEN`, `BLOCKIERT` oder `OK` und zeigt an, wenn Main am geprüften Ziel
-vorbeigezogen ist. Ein Lesefehler liefert keinen Bericht und wird nur als
+`OFFEN`, `BLOCKIERT` oder `OK`. Sie zählt valide Befunde einschließlich
+Blockern als **dokumentiert**. Nur `pass`, `not-applicable` und `improvement`
+sind **akzeptabel**; Blocker und gegebenenfalls ungültige aktuelle Befunde
+werden separat gezählt. Der Bericht weist auch darauf hin, wenn sich Main
+seit dem geprüften Ziel weiterbewegt hat. Ein Lesefehler liefert keinen Bericht und wird nur als
 Fehler des manuellen Berichtslaufs ausgewiesen.
 
 Im Checkout von Main mit einem bereits eingerichteten `GH_TOKEN` für
