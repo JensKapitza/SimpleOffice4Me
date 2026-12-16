@@ -273,9 +273,14 @@ def _employee_names() -> dict[int, str]:
     return {int(row["id"]): str(row["display_name"] or row["username"] or f"Mitarbeiter {row['id']}") for row in rows}
 
 
+def can_approve_personnel(user, employee) -> bool:
+    return bool(user["is_admin"] or (employee and employee["can_approve"]))
+
+
 def _require_hr():
     employee = _employee_for_user(int(g.user["id"]))
-    if not g.user["is_admin"] and not (employee and employee["can_approve"]): abort(403)
+    if not can_approve_personnel(g.user, employee):
+        abort(403)
     return employee
 
 

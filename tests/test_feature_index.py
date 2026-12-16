@@ -1,8 +1,10 @@
+import os
 import re
 import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
+from threading import Thread
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
@@ -172,3 +174,66 @@ class FeatureIndexTest(unittest.TestCase):
             db.commit()
         self.assertIsNone(self.read_index().select_one('a[href="/personnel?pwa=clock"]'))
         self.assertEqual(403, self.client.get("/personnel?pwa=clock").status_code)
+
+    def test_staff_planning_is_only_linked_for_admins_or_approvers(self):
+        self.add_employee_profile("index-reader")
+        self.login("index-reader")
+        self.assertIsNone(self.read_index().select_one('a[href="/personnel/hr"]'))
+        self.assertEqual(403, self.client.get("/personnel/hr").status_code)
+        with app.app_context():
+            db = database.get_db()
+            db.execute("UPDATE employee SET can_approve=1 WHERE user_id=?", (self.users["index-reader"],))
+            db.commit()
+        self.assertIsNotNone(self.read_index().select_one('a[href="/personnel/hr"]'))
+
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_FEATURE_INDEX_BROWSER") == "1", "Chromium feature index gate")
+    def test_mobile_dashboard_index_links_to_clock_and_blocks_disabled_document_access(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        self.add_employee_profile("index-admin")
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.users["index-reader"], "documents"))
+            db.commit()
+
+        # Use the real login form and session middleware on a disposable instance.
+        app.config["TESTING"] = False
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                origin = f"http://127.0.0.1:{server.server_port}"
+                with sync_playwright() as runtime, runtime.chromium.launch() as browser:
+                    for username in ("index-admin", "index-reader"):
+                        with browser.new_context(
+                            viewport={"width": 360, "height": 740},
+                            locale="de-DE", is_mobile=True, has_touch=True, service_workers="block",
+                        ) as context:
+                            context.route("**/*", lambda route: route.continue_()
+                                          if route.request.url.startswith(origin + "/") else route.abort())
+                            page = context.new_page()
+                            page.goto(origin + "/auth/login")
+                            page.locator("#username").fill(username)
+                            page.locator("#password").fill("synthetische-passphrase")
+                            page.locator("form").filter(has=page.locator("#password")).locator(
+                                'button[type="submit"]',
+                            ).click()
+                            if username == "index-admin":
+                                page.goto(origin + "/documents/dashboard")
+                                page.get_by_role("main").get_by_role("link", name="Alle Funktionen", exact=True).press("Enter")
+                                expect(page).to_have_url(origin + "/funktionen")
+                                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+                                page.get_by_role("main").get_by_role("link", name="Stempeluhr", exact=True).press("Enter")
+                                expect(page).to_have_url(origin + "/personnel?pwa=clock")
+                                expect(page.get_by_role("heading", name="Stempeluhr")).to_be_visible()
+                            else:
+                                page.goto(origin + "/funktionen")
+                                row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")
+                                expect(row).to_contain_text("Kein Zugriff")
+                                expect(row.get_by_role("link")).to_have_count(0)
+                                self.assertEqual(403, page.goto(origin + "/documents/search").status)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)

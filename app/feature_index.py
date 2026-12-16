@@ -55,6 +55,9 @@ SECTIONS = (
         Link("Personal", "Staff", "personnel.index", "staff"),
         Link("Stempeluhr", "Time clock", "personnel.index", "clock", (("pwa", "clock"),)),
         Link("Teamkalender", "Team calendar", "personnel.team_calendar", "staff"),
+        Link("Personalplanung", "Staff planning", "personnel.hr", "staff_approval"),
+        Link("Zeiten verwalten", "Manage working time", "personnel_time.index", "admin"),
+        Link("Zeit-Übersicht", "Working-time insights", "personnel_time_insights.index", "admin"),
     )),
     ("Finanzen", "Finance", (
         Link("Finanzübersicht", "Finance overview", "contact_audit.euer.finance.index", ""),
@@ -120,16 +123,20 @@ SECTIONS = (
 )
 
 
-def _allowed(link: Link, user, active_employee: bool, feature_allowed: Callable[[str], bool]) -> bool:
+def _allowed(link: Link, user, employee, feature_allowed: Callable[[str], bool]) -> bool:
     route_feature = feature_for_endpoint(link.endpoint)
     if route_feature and not feature_allowed(route_feature):
         return False
     if link.gate == "admin":
         return is_admin(user)
     if link.gate == "clock":
-        return active_employee
+        return employee is not None
     if link.gate == "staff":
-        return active_employee or is_admin(user)
+        return employee is not None or is_admin(user)
+    if link.gate == "staff_approval":
+        from .personnel import can_approve_personnel
+
+        return can_approve_personnel(user, employee)
     if link.gate == "drive":
         from .google_drive_admin import can_access_drive
 
@@ -175,7 +182,7 @@ def index():
     from .personnel import active_employee_profile
 
     user = g.user
-    active_employee = active_employee_profile(int(user["id"])) is not None
+    employee = active_employee_profile(int(user["id"]))
     english = getattr(g, "language", "de") == "en"
 
     @lru_cache(maxsize=16)
@@ -191,7 +198,7 @@ def index():
             # The legacy Inbox overview is intentionally not newly linked
             # while its reader scope is being verified separately.
             withheld = link.gate == "withheld"
-            allowed = not withheld and _allowed(link, user, active_employee, feature_allowed)
+            allowed = not withheld and _allowed(link, user, employee, feature_allowed)
             entries.append((link.en if english else link.de, href if allowed else None, withheld))
         if entries:
             visible.append((en if english else de, entries))
