@@ -169,9 +169,9 @@ def install():
     if state == "unsupported" and feature in {optional_local_setup.VOICE_PACKAGE,
                                                optional_local_setup.ENGLISH_VOICE_PACKAGE} \
             and optional_local_setup.bundled_android_runtime() and android_speech_available():
-        flash("Use the Android device voice. This app does not have the Piper runtime required by this model."
+        flash("You can explicitly select an Android device voice. This Piper model is not supported by this APK."
               if g.language == "en" else
-              "Nutze die Android-Gerätestimme. In dieser App fehlt die Piper-Laufzeit für dieses Modell.")
+              "Du kannst ausdrücklich eine Android-Gerätestimme auswählen. Dieses Piper-Modell wird von der APK nicht unterstützt.")
         return redirect(url_for("optional_setup.index", _anchor="android-speech"), code=303)
     flash(messages[state][0 if g.language == "en" else 1])
     return redirect(url_for("optional_setup.index", _anchor=feature), code=303)
@@ -432,7 +432,11 @@ def english_voice():
     model = english_voice_assets.installed_model(root)
     current = str(SettingsStore(root).settings()["media"].get("piper_model_en") or "").strip()
     if action == "select":
-        if not model or current or not optional_local_setup.resolve_command("piper", root):
+        if optional_local_setup.bundled_android_runtime():
+            flash("This Android build does not support this Piper voice."
+                  if g.language == "en" else "Diese Android-Version unterstützt diese Piper-Stimme nicht.")
+            return redirect(url_for("optional_setup.index", _anchor="english-voice"), code=303)
+        if not model or current or not optional_local_setup.piper_engine_available(root):
             flash(("The verified model or Piper engine is missing, or an English voice is already configured; settings were not changed."
                    if g.language == "en" else
                    "Das geprüfte Modell oder die Piper-Engine fehlt, oder es ist bereits eine englische Stimme eingerichtet. Die Einstellung blieb unverändert."))
