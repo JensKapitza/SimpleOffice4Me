@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from hashlib import sha256
 import re
+import secrets
 from threading import BoundedSemaphore
 
 from flask import (
@@ -71,11 +72,12 @@ def _public(entry):
     }
 
 
-def _result(entry=None, *, error="", code=200, error_kind=""):
+def _result(entry=None, *, error="", code=200, error_kind="", next_capture_token=""):
     if request.accept_mimetypes.best == "application/json":
         reply = jsonify({"ok": not error, **({"error": error} if error else {}),
                          **({"error_kind": error_kind} if error_kind else {}),
-                         **({"draft": _public(entry)} if entry is not None else {})})
+                         **({"draft": _public(entry)} if entry is not None else {}),
+                         **({"next_capture_token": next_capture_token} if next_capture_token else {})})
         reply.headers["Cache-Control"] = "no-store"
         return reply, code
     if error:
@@ -185,7 +187,6 @@ def intake_station_test_label(kind):
 @bp.get("/capture/intake")
 @login_required
 def mixed_intake():
-    import secrets
 
     supported = intake_storage_supported(current_app.config["DOCUMENT_ROOT"])
     try:
@@ -269,8 +270,8 @@ def capture_intake():
             entry, _ = _store().create(_actor(), b"", "", token, intake=fields)
     except (ValueError, OSError, CaptureInboxIndexError) as exc:
         return _error(exc)
-    # No worker, file content extraction or network lookup here.
-    return _result(entry, code=201)
+    # A new attempt gets another key only after the current draft exists.
+    return _result(entry, code=201, next_capture_token=secrets.token_hex(16))
 
 
 @bp.post("/capture/intake/<entry_id>/edit")

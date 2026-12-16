@@ -20,6 +20,7 @@ function harness({scope, initialChoice} = {}) {
   const codeLabel = node();
   const code = node({hidden: true, querySelector: () => codeLabel});
   const openSaved = node({hidden: true});
+  const captureToken = node({value: 'stable-token'});
   let dirty = false;
   const picture = node({hidden: true, children: [], replaceChildren(...children) { this.children = children; }});
   let choice = initialChoice ?? null;
@@ -27,7 +28,8 @@ function harness({scope, initialChoice} = {}) {
     .map(value => ({value, remove() {batch.options = batch.options.filter(row => row !== this);}})),
     dispatchEvent(event) { this.handlers[event.type]?.(); }}) : null;
   const form = node({action: '/inventory/capture/intake',
-    querySelector: key => key === '#intake-barcode' ? barcode : key.includes('native-scan') ? scan : submit,
+    querySelector: key => key === '#intake-barcode' ? barcode : key.includes('native-scan') ? scan
+      : key.includes('capture_token') ? captureToken : submit,
     requestSubmit() {}});
   const input = node({files: [{size: 12, type: 'image/png'}]});
   const pending = node({hidden: true, querySelector: key => key.includes('pending-photo') ? picture
@@ -49,7 +51,7 @@ function harness({scope, initialChoice} = {}) {
     setTimeout(callback, delay) { const id = ++timerId; timers.set(id, {callback, delay}); return id; },
     clearTimeout(id) { timers.delete(id); },
     FormData: class {
-      constructor(actual) { assert.equal(actual, form); this.location = batch?.value; this.token = 'stable-token'; }
+      constructor(actual) { assert.equal(actual, form); this.location = batch?.value; this.token = captureToken.value; }
       get(key) { return key === 'location_id' ? this.location : this.token; }
       set(key, value) { assert.equal(key, 'location_id'); this.location = value; }
     },
@@ -60,7 +62,7 @@ function harness({scope, initialChoice} = {}) {
     }}};
   runInNewContext(script, ctx);
   return {input, form, pending, picture, status, calls, location, barcode, code, codeLabel, openSaved, scan, submit, timers,
-    batch, getChoice: () => choice, setDirty() { dirty = true; }, ack: data => request(data),
+    batch, getChoice: () => choice, setDirty(on = true) { dirty = on; }, ack: data => request(data),
     setBitmapSize(width, height) { decodedWidth = width; decodedHeight = height; },
     setDecode(callback) { decode = callback; }};
 }
@@ -152,6 +154,10 @@ test('native capture submits once and does not reload away another draft edit', 
   assert.equal(ui.location.reloads, 0);
   assert.equal(ui.openSaved.hidden, false);
   ui.openSaved.handlers.click();
+  assert.equal(ui.location.reloads, 0);
+  assert.match(ui.status.textContent, /zuerst speichern/);
+  ui.setDirty(false);
+  ui.openSaved.handlers.click();
   assert.equal(ui.location.reloads, 1);
 });
 
@@ -239,4 +245,35 @@ test('a definitely rejected native destination can be changed with the same scan
   ui.ack({status: 201, ok: true, json: async () => ({ok: true, draft: {id: 'f'.repeat(32)}})});
   await retry;
   assert.equal(ui.location.reloads, 1);
+});
+
+test('after acknowledged native draft B, another scan C uses a fresh key without reloading edits', async () => {
+  const ui = harness();
+  ui.input.files = [];
+  ui.setDirty();
+  let save;
+  ui.form.requestSubmit = () => { save = ui.form.handlers.submit({preventDefault() {}}); };
+  ui.barcode.value = '9780140328721';
+  ui.form.handlers['intake:native-scan']();
+  assert.equal(ui.calls[0][1].body.get('capture_token'), 'stable-token');
+  assert.equal(ui.scan.disabled, true);
+  ui.ack({ok: true, json: async () => ({ok: true, draft: {id: 'b'.repeat(32)}, next_capture_token: 'a'.repeat(32)})});
+  await save;
+  assert.equal(ui.scan.disabled, false);
+  assert.equal(ui.location.reloads, 0);
+  assert.equal(ui.barcode.value, '');
+  ui.barcode.value = '9783161484100';
+  ui.form.handlers['intake:native-scan']();
+  assert.equal(ui.calls.length, 2);
+  assert.equal(ui.calls[1][1].body.get('capture_token'), 'a'.repeat(32));
+  ui.openSaved.handlers.click();
+  assert.equal(ui.location.reloads, 0);
+  ui.ack({ok: true, json: async () => ({ok: true, draft: {id: 'c'.repeat(32)}, next_capture_token: 'd'.repeat(32)})});
+  await save;
+  ui.openSaved.handlers.click();
+  assert.equal(ui.location.reloads, 0);
+  ui.setDirty(false);
+  ui.openSaved.handlers.click();
+  assert.equal(ui.location.reloads, 1);
+  assert.equal(ui.location.hash, 'draft-' + 'c'.repeat(32));
 });

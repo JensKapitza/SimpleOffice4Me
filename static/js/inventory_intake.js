@@ -6,6 +6,7 @@
   if (!form || !input || !pending) return;
   const picture = pending.querySelector('[data-intake-pending-photo]');
   const barcode = form.querySelector('#intake-barcode');
+  const captureToken = form.querySelector('[name="capture_token"]');
   const batch = document.querySelector('#intake-batch-location');
   const scan = form.querySelector('[data-intake-native-scan]');
   const code = pending.querySelector('[data-intake-pending-barcode]');
@@ -19,6 +20,8 @@
   let previewVersion = 0;
   let uploading = false;
   let saved = false;
+  let lastSaved = '';
+  const editedElsewhere = () => document.querySelector('[data-intake-editor][data-so-dirty="1"]');
   const batchKey = 'simpleoffice.intake.batch-location';
   if (batch) {
     const scope = batch.dataset.intakeBatchScope;
@@ -73,7 +76,15 @@
   };
   const retryNote = 'Speicherung nicht bestätigt. Bitte denselben Scan erneut speichern.';
 
-  openSaved.addEventListener('click', () => window.location.reload());
+  openSaved.addEventListener('click', () => {
+    if (!lastSaved || uploading || nativeCapture && !saved) return;
+    if (editedElsewhere()) {
+      status.textContent = 'Ungespeicherte Änderungen zuerst speichern. Der neue Entwurf ist bereits gespeichert.';
+      return;
+    }
+    window.location.hash = 'draft-' + lastSaved;
+    window.location.reload();
+  });
   form.addEventListener('intake:native-scan', () => {
     if (input.files[0] || uploading || saved || nativeCapture) return;
     // Reuse the original payload, including its capture token, until confirmed.
@@ -158,11 +169,25 @@
       }
       status.textContent = 'Privater Entwurf gespeichert';
       saved = true;
-      window.location.hash = 'draft-' + parsed.draft.id;
-      if (document.querySelector('[data-intake-editor][data-so-dirty="1"]')) {
+      lastSaved = parsed.draft.id;
+      if (editedElsewhere()) {
         status.textContent += ' · Andere Entwürfe enthalten noch ungespeicherte Änderungen.';
         openSaved.hidden = false;
+        const nextToken = parsed.next_capture_token;
+        if (captureToken && typeof nextToken === 'string' && /^[0-9a-f]{32}$/.test(nextToken)
+            && nextToken !== data.get('capture_token')) {
+          captureToken.value = nextToken;
+          nativeCapture = null;
+          ++previewVersion;
+          input.value = '';
+          barcode.value = '';
+          picture.replaceChildren();
+          picture.hidden = code.hidden = true;
+          saved = false;
+          status.textContent += ' Du kannst direkt weiterscannen.';
+        }
       } else {
+        window.location.hash = 'draft-' + lastSaved;
         window.location.reload();
       }
     } catch (_) {
