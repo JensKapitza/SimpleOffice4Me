@@ -75,6 +75,31 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(other, self.out, trusted_checkout=self.checkout)
 
+    def test_collector_rejects_artifacts_changed_during_signature_check(self):
+        bundle, receipt = stage(self.apk, self.source, self.out)
+        for path in (self.apk, bundle, receipt):
+            with self.subTest(artifact=path.name):
+                original = path.read_bytes()
+
+                def change_artifact(*args):
+                    # Even a new matching receipt must not bless changed bytes.
+                    with path.open("ab") as stream:
+                        stream.write(b"changed during verification")
+                    if path != receipt:
+                        receipt.write_text(f"{digest(self.apk)}  {self.apk.name}\n{digest(bundle)}  {bundle.name}\n",
+                                           encoding="ascii")
+
+                original_receipt = receipt.read_bytes()
+                try:
+                    with patch("tools.android_ffmpeg_release_sources.verify_upstream_signature",
+                               side_effect=change_artifact) as check:
+                        with self.assertRaisesRegex(ValueError, "changed during verification"):
+                            verify(self.apk, self.out, trusted_checkout=self.checkout)
+                        check.assert_called_once()
+                finally:
+                    path.write_bytes(original)
+                    receipt.write_bytes(original_receipt)
+
     def test_existing_receipt_is_not_overwritten(self):
         existing = self.out / RECEIPT
         existing.write_text("already exists")

@@ -150,13 +150,24 @@ def verify_archive_contents(apk: Path, bundle: Path, trusted_checkout: Path) -> 
             verify_upstream_signature(archive, members, upstream, trusted_checkout / "tools" / RECIPES[0])
 
 
+def _receipt_text(apk: Path, bundle: Path) -> str:
+    apk_hash = digest(regular(apk, 2 * 1024**3 - 1))
+    bundle_hash = digest(regular(bundle, 140 * 1024**2))
+    return f"{apk_hash}  {apk.name}\n{bundle_hash}  {bundle.name}\n"
+
+
 def verify(apk: Path, directory: Path, *, trusted_checkout: Path) -> tuple[Path, Path]:
-    bundle = regular(directory / BUNDLE, 140 * 1024**2)
+    bundle = directory / BUNDLE
     receipt = regular(directory / RECEIPT, 512)
-    expected = f"{digest(regular(apk, 2 * 1024**3 - 1))}  {apk.name}\n{digest(bundle)}  {bundle.name}\n"
+    expected = _receipt_text(apk, bundle)
     if receipt.read_text(encoding="ascii") != expected:
         raise ValueError("FFmpeg source receipt does not match the APK and source bundle")
     verify_archive_contents(apk, bundle, trusted_checkout)
+    # The signature check can take time. Do not accept a replacement artifact
+    # or a rewritten receipt merely because its new hashes agree.
+    if (_receipt_text(apk, bundle) != expected or
+            regular(receipt, 512).read_text(encoding="ascii") != expected):
+        raise ValueError("FFmpeg release artifacts changed during verification")
     return bundle, receipt
 
 def main() -> None:
