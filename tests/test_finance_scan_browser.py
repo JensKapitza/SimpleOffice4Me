@@ -129,3 +129,70 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         expect(visible.locator("rect:visible")).to_have_count(2)
         expect(page.locator("[data-scan-selected-overlay] rect")).to_have_count(0)
         self.assertEqual(profiles.read(scope, folder.folder_id, folder.folder_id), saved)
+
+    def test_mobile_archived_template_survives_page_switch(self):
+        from io import BytesIO
+
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.document_store import DocumentStore
+        from app.finance_scan_sample import render_scan_sample
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username=?", ("owner",)).fetchone()[0]
+        scope = f"user:{actor_id}"
+        root = Path(app.config["DOCUMENT_ROOT"])
+        profiles = FolderScanProfiles(root)
+        folder = profiles.create_target(scope, "Synthetic archived intake")
+        group = next(row for row in render_scan_sample(sample_pdf(), 1, language="de").regions
+                     if row.kind == "booking_group")
+        template = profiles.save(scope, folder.folder_id, folder.folder_id, {
+            "version": 1, "groups": [{"kind": "booking_group", "bounds": list(group.bounds),
+                                      "lines": [list(line) for line in group.line_bounds]}],
+        }, expected_version=0)
+        doc = DocumentStore(root).import_upload(BytesIO(sample_pdf(shift=36, pages=2)),
+                                                 "synthetic-archive.pdf", "owner")
+        key = f"{folder.folder_id}:{template.version}:{template.digest}"
+        path = f"{_SCAN}/from-document/{doc['document_id']}"
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for width in (390, 1250):
+                    with self.subTest(width=width):
+                        context = browser.new_context(viewport={"width": width, "height": 850})
+                        try:
+                            context.add_cookies([self.cookie])
+                            page = context.new_page()
+                            page.goto(self.base + f"/documents/{doc['document_id']}")
+                            entry = page.locator(f'a[href="{path}"]')
+                            expect(entry).to_be_visible()
+                            entry.press("Enter")
+                            expect(page.locator("main input[type=file]")).to_have_count(0)
+                            profile = page.locator("#scan-archive-profile")
+                            profile.select_option(value=key)
+                            form = page.locator("form").filter(has=profile)
+                            submit = form.locator("button[type=submit]")
+                            submit.press("Enter")
+                            matches = page.locator("[data-scan-template-comparison]")
+                            expect(matches).to_contain_text("Synthetic archived intake · v1")
+                            expect(profile).to_have_value(key)
+                            excerpts = matches.locator("[data-archive-matched-lines]")
+                            expect(excerpts).to_be_hidden()
+                            matches.locator("summary").press("Enter")
+                            expect(excerpts).to_be_visible()
+                            expect(excerpts).to_contain_text("Sensitive-looking synthetic text")
+                            expect(excerpts).to_contain_text("Continuation of synthetic entry")
+                            expect(excerpts).not_to_contain_text("Inserted transaction")
+                            expect(excerpts).to_contain_text("PDF")
+                            page_number = page.locator("#scan-page")
+                            page_number.fill("2")
+                            submit.press("Enter")
+                            expect(page_number).to_have_value("2")
+                            expect(profile).to_have_value(key)
+                            expect(matches).to_contain_text("Synthetic archived intake · v1")
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+        self.assertEqual(template, profiles.read(scope, folder.folder_id, folder.folder_id))

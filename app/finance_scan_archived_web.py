@@ -18,6 +18,22 @@ from .v2.storage_runtime import storage_for
 _PROFILE_SELECTION = re.compile(r"[0-9a-f]{32}:[1-9][0-9]?:[0-9a-f]{64}", re.ASCII)
 
 
+def _matched_text(rows, groups, physical_page):
+    """Bound the private HTML excerpt; do not alter OCR or stored templates."""
+    wanted = {number for group, _ in groups for number in group.row_numbers}
+    excerpts = {}
+    remaining = 4096
+    for number, row in enumerate(rows, 1):
+        if number not in wanted or row.page != physical_page:
+            continue
+        allowance = min(512, remaining)
+        value = row.text
+        short = value[:allowance]
+        excerpts[number] = (short, len(value) > len(short))
+        remaining -= len(short)
+    return excerpts
+
+
 def _profile_options(store: FolderScanProfiles, owner: str):
     choices = []
     for target in store.targets(owner):
@@ -46,10 +62,11 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
     owner = f"user:{int(g.user['id'])}"
     archive_profiles = []
 
-    def show(*, result=None, error="", status=200, applied=None, selected_profile=""):
+    def show(*, result=None, error="", status=200, applied=None, selected_profile="", matched_rows=None):
         return private_response(make_response(render_template(
             "finance/scan_sample.html", result=result, error=error, folders=(), applied=applied,
             archive=archive, archive_profiles=archive_profiles, selected_archive_profile=selected_profile,
+            archive_match_rows=matched_rows or {},
         ), status))
 
     if stored.size > min(maximum, SCAN_SAMPLE_LIMIT_BYTES):
@@ -83,6 +100,7 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
             return show(error="profile_changed" if is_known else "unknown_profile", status=409 if is_known else 404)
 
     applied = None
+    matched_rows = {}
     if not SCAN_SAMPLE_SLOT.acquire(blocking=False):
         return show(error="busy", status=503)
     try:
@@ -105,7 +123,9 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
                 return show(error="profiles", status=503)
             if current_revision != revision:
                 return show(error="profile_changed", status=409)
-            applied = (target.label, revision.version, apply_group_examples(revision.layout, sample.regions))
+            groups = apply_group_examples(revision.layout, sample.regions)
+            applied = (target.label, revision.version, groups)
+            matched_rows = _matched_text(sample.recognized_rows, groups, source.physical_page)
     except ReadAloudError as exc:
         labels = {409: "changed", 413: "large", 503: "busy"}
         return show(error=labels.get(exc.status, "unreadable"), status=exc.status)
@@ -113,4 +133,5 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
         return show(error="unreadable", status=422)
     finally:
         SCAN_SAMPLE_SLOT.release()
-    return show(result=sample, applied=applied, selected_profile=selected if applied is not None else "")
+    return show(result=sample, applied=applied, selected_profile=selected if applied is not None else "",
+                matched_rows=matched_rows)

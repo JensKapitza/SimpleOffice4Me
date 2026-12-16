@@ -39,6 +39,7 @@ class ScanSample:
     height: int
     regions: tuple[RegionSuggestion, ...]
     sources: tuple[str, ...]
+    recognized_rows: tuple[LayoutRow, ...] = ()
 
 
 def _has_bookings(rows: tuple[LayoutRow, ...]) -> bool:
@@ -78,4 +79,4 @@ def render_staged_scan_sample(source: Path, page: int, *, language: str) -> Scan
     if not 1 <= min(width, height) <= max(width, height) <= _SAMPLE_MAX_EDGE:
         raise ValueError("invalid sample raster dimensions")
     return ScanSample(page, base64.b64encode(png).decode("ascii"), width, height,
-                      propose_statement_regions(rows), tuple(sorted({r.source for r in rows})))
+                      propose_statement_regions(rows), tuple(sorted({r.source for r in rows})), rows)

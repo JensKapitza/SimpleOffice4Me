@@ -72,6 +72,30 @@
       {% for group, examples in groups %}
         <li>{{ 'Physical page' if en else 'Physische Seite' }} {{ group.page }} · {{ 'Detected rows' if en else 'Erkannte Zeilen' }} {{ group.row_numbers | join(', ') }}{% if examples|length > 1 %} ({{ 'multiple examples match' if en else 'mehrere Muster passen' }}){% endif %}
           <a href="#scan-page-preview" data-scan-show-match="{{ loop.index }}" data-scan-match-description="{{ ('Showing rows ' if en else 'Zeilen im Scan markiert: ') ~ (group.row_numbers | join(', ')) }}">{{ 'Show in scan' if en else 'Im Scan zeigen' }}</a>
+        {% if archive and archive_match_rows %}
+          <details class="mt-1">
+            <summary>{{ 'Review recognized lines' if en else 'Erkannte Zeilen prüfen' }}</summary>
+            <div class="table-responsive">
+              <table class="table table-sm mb-1" data-archive-matched-lines>
+                <caption>{{ 'Line text only; not a booking' if en else 'Erkannter Zeilentext, keine Buchung' }}</caption>
+                <thead><tr>
+                  <th scope="col">{{ 'Source' if en else 'Quelle' }}</th>
+                  <th scope="col">{{ 'Page / line' if en else 'Seite / Zeile' }}</th>
+                  <th scope="col">{{ 'Recognized text' if en else 'Erkannter Text' }}</th>
+                </tr></thead>
+                <tbody>
+                {% for number in group.row_numbers %}{% if number in archive_match_rows %}
+                  <tr><td>{{ ('PDF text' if en else 'PDF-Text') if group.source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }}</td>
+                    <th scope="row">{{ group.page }} / {{ number }}</th>
+                    <td class="text-break">{{ archive_match_rows[number][0] }}{% if archive_match_rows[number][1] %}
+                      <span class="text-secondary">{{ 'Excerpt shortened; see original' if en else 'Ausschnitt gekürzt; siehe Original' }}</span>
+                    {% endif %}</td></tr>
+                {% endif %}{% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </details>
+          {% endif %}
         </li>
       {% endfor %}
       </ul>{% else %}<p>{{ 'No matching multiline groups.' if en else 'Keine passenden Mehrzeilengruppen.' }}</p>{% endif %}

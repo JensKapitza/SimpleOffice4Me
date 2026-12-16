@@ -13,6 +13,23 @@ from app import app, db
 from app.finance_scan_sample import SCAN_SAMPLE_SLOT
 
 
+class FinanceScanMatchedExcerptTests(unittest.TestCase):
+    def test_only_selected_current_page_rows_with_bounded_excerpts(self):
+        from types import SimpleNamespace
+        from app.finance_scan_archived_web import _matched_text
+
+        rows = [SimpleNamespace(page=1, text="ignored"), SimpleNamespace(page=2, text="different page")]
+        rows.extend(SimpleNamespace(page=1, text="x" * 800) for _ in range(10))
+        groups = [(SimpleNamespace(row_numbers=tuple(range(2, 13))), (0,))]
+        result = _matched_text(rows, groups, 1)
+        self.assertNotIn(1, result)
+        self.assertNotIn(2, result)
+        self.assertEqual(4_096, sum(len(value) for value, _ in result.values()))
+        self.assertEqual(512, len(result[3][0]))
+        self.assertTrue(all(shortened for _, shortened in result.values()))
+        self.assertEqual(("", True), result[12])
+
+
 class FinanceScanSampleHTTPTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -333,6 +350,16 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertIsNotNone(selected)
         self.assertEqual(key, selected["value"])
         self.assertIn("Fiktiver Eingang · v1", first_page.select_one("#scan-template-comparison").get_text())
+        row_text = [row.get_text(" ", strip=True)
+                    for row in first_page.select("[data-archive-matched-lines] tbody tr")]
+        self.assertEqual(2, len(row_text))
+        self.assertIn("PDF-Text 1 / 4", row_text[0])
+        self.assertIn("Sensitive-looking synthetic text", row_text[0])
+        self.assertIn("PDF-Text 1 / 5", row_text[1])
+        self.assertIn("Continuation of synthetic entry", row_text[1])
+        self.assertNotIn("Inserted transaction", " ".join(row_text))
+        self.assertNotIn("Sensitive-looking synthetic text", repr(reference.layout))
+
         next_response = self.client.post(url, data={**data, "archive_profile": selected["value"], "page": "2"},
                                         headers=headers)
         self.assertEqual(200, next_response.status_code)
@@ -356,6 +383,7 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             stale = self.client.post(url, data=data, headers=headers)
             self.assertEqual(409, stale.status_code)
             self.assertNotIn("data:image/png", stale.get_data(as_text=True))
+            self.assertNotIn(b"Sensitive-looking synthetic text", stale.data)
             self.assertIsNone(BeautifulSoup(stale.data, "html.parser").select_one(
                 "#scan-archive-profile option[selected]"))
             render.assert_not_called()
