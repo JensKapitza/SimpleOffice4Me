@@ -436,6 +436,21 @@ def _mt940_purpose(raw: str) -> tuple[str, str, str]:
     return text(name, 300), iban, text(purpose or raw, 2000)
 
 
+def _mt940_statement_currency(tags: list[re.Match[str]]) -> str:
+    codes: set[str] = set()
+    for tag in tags:
+        if tag.group(1) not in {"60F", "60M", "62F", "62M"}:
+            continue
+        match = re.match(r"^[CD][0-9]{6}([A-Z]{3})[0-9]", tag.group(2).strip())
+        if not match:
+            raise ValueError("Ungültige MT940-Saldowährung")
+        codes.add(match.group(1))
+    if len(codes) > 1:
+        raise ValueError("Widersprüchliche MT940-Saldowährungen")
+    # Retain the existing default for abbreviated exports without balance tags.
+    return next(iter(codes), "EUR")
+
+
 def parse_mt940(raw: bytes) -> list[ParsedStatement]:
     value = _decode_text(raw).replace("\r\n", "\n")
     blocks = re.split(r"(?=^:20:)", value, flags=re.MULTILINE)
@@ -454,6 +469,7 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
         except ValueError:
             iban = ""
         tags = list(re.finditer(r"^:(\d{2}[A-Z]?):(.*?)(?=^:\d{2}[A-Z]?:|\Z)", block, re.MULTILINE | re.DOTALL))
+        statement_currency = _mt940_statement_currency(tags)
         rows: list[dict[str, Any]] = []
         dates: list[str] = []
         index = 0
@@ -468,7 +484,7 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
             booking_date = _mt940_date(match.group("date"))
             value_date = _mt940_date(match.group("value"), int(booking_date[:4])) if match.group("value") else ""
             cents = abs(_amount_cents(match.group("amount")))
-            if match.group("mark").endswith("D"):
+            if match.group("mark") in {"D", "RC"}:
                 cents = -cents
             rest = text(match.group("rest"), 2000)
             bank_id = ""
@@ -483,7 +499,7 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
                 "booking_date": booking_date,
                 "value_date": value_date,
                 "amount_cents": cents,
-                "currency": "EUR",
+                "currency": statement_currency,
                 "counterparty_name": name,
                 "counterparty_iban": counterparty_iban,
                 "purpose": purpose,
@@ -497,7 +513,7 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
         if rows:
             statements.append(ParsedStatement(
                 format="mt940", account_iban=iban, account_reference=account_ref,
-                currency="EUR", period_start=min(dates), period_end=max(dates),
+                currency=statement_currency, period_start=min(dates), period_end=max(dates),
                 statement_id=text(statement_match.group(1) if statement_match else "", 200),
                 transactions=rows,
             ))
