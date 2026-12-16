@@ -21,6 +21,7 @@ final class AndroidCalendarImportClientAcceptance {
         contactEditApprovalAndReceiptBindExplicitFields();
         reverseContactAdditionsApprovalIsExact();
         calendarEditApprovalPreservesDateAndScope();
+        mixedCalendarWireChoosesSeparateApprovedDirections();
         birthdayExportReviewRejectsEmptyOrInvalidDate();
         calendarExportReviewOnlyAcceptsSelectedText();
         confirmationOfEqualStateCannotCarryEdits();
@@ -284,6 +285,24 @@ final class AndroidCalendarImportClientAcceptance {
         changes.put("start", "2026-10-25T01:30:00Z");
         assertEquals("2026-10-25T01:30:00Z",
                 AndroidDeviceImportClient.parseCalendarExport(offered, List.of("start", "location")).changes().get("start"));
+    }
+
+    private static void mixedCalendarWireChoosesSeparateApprovedDirections() throws Exception {
+        String batch = "{\"rows\":[{\"id\":\"9\"}]}";
+        var row = new JSONObject().put("id", "9").put("state", "merge")
+                .put("to_office", new JSONArray().put("title"))
+                .put("to_android", new JSONArray().put("start").put("end"))
+                .put("conflicts", new JSONArray());
+        var response = new JSONObject().put("rows", new JSONArray().put(row));
+        var both = AndroidDeviceComparison.parse(response, batch, false).get("9");
+        assertEquals(true, AndroidDeviceComparison.canUpdateMixedCalendar(both));
+        assertEquals(false, AndroidDeviceComparison.canUpdate(both, false));
+        var approval = new JSONObject().put("review", TOKEN).put("fields", new JSONArray().put("title"));
+        assertEquals(List.of("title"), AndroidDeviceImportClient.parseEdit(approval, List.of("title"), false).fields());
+        row.put("to_office", new JSONArray()).put("state", "export");
+        var officeOnly = AndroidDeviceComparison.parse(response, batch, false).get("9");
+        assertEquals(false, AndroidDeviceComparison.canUpdateMixedCalendar(officeOnly));
+        assertEquals(List.of("start", "end"), officeOnly.toAndroid());
     }
 
     private static void confirmationOfEqualStateCannotCarryEdits() throws Exception {

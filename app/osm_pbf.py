@@ -633,6 +633,9 @@ class PurePythonAddressIndex(LocalAddressIndex):
         if (
             previous_build.get("source_fingerprint") != fingerprint
             or previous_build.get("parser_version") != PARSER_VERSION
+            # A completed publication is not a resumable staging build. Remove
+            # any leftovers from post-commit cleanup before opening it again.
+            or previous_build.get("completed_at")
         ):
             self._discard_stale_build()
             previous_build = {}
@@ -735,10 +738,15 @@ class PurePythonAddressIndex(LocalAddressIndex):
                 if city
                 else self._promote_staging_index(current["stored"])
             )
-            self.staging_db_path.unlink(missing_ok=True)
-            Path(str(self.staging_db_path) + "-journal").unlink(missing_ok=True)
-            Path(str(self.staging_db_path) + "-wal").unlink(missing_ok=True)
-            Path(str(self.staging_db_path) + "-shm").unlink(missing_ok=True)
+            try:
+                self.staging_db_path.unlink(missing_ok=True)
+                Path(str(self.staging_db_path) + "-journal").unlink(missing_ok=True)
+                Path(str(self.staging_db_path) + "-wal").unlink(missing_ok=True)
+                Path(str(self.staging_db_path) + "-shm").unlink(missing_ok=True)
+            except OSError as exc:
+                if exc.errno not in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+                    raise
+                logger.warning("OSM-Adressen sind gespeichert; temporäre Indexdateien konnten nicht entfernt werden.")
             elapsed = round(time.monotonic() - started, 1)
             # The live SQLite transaction has committed. A full status volume
             # cannot undo the published addresses or make the source invalid.

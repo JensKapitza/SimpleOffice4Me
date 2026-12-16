@@ -271,6 +271,51 @@ class PurePythonPbfTests(unittest.TestCase):
                 self.assertEqual(["103"], [row["osm_id"] for row in index.search("Teststr. 103 47137 Duisburg")])
                 self.assertEqual(data, source.read_bytes())
 
+    def test_full_volume_during_post_commit_cleanup_preserves_published_index(self):
+        for number in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+            for suffix in ("", "-journal"):
+                with self.subTest(errno=number, suffix=suffix), tempfile.TemporaryDirectory() as root:
+                    index = PurePythonAddressIndex(Path(root))
+                    index.data_dir.mkdir(parents=True)
+                    source = index.data_dir / "test-latest.osm.pbf"
+                    _write_pbf(source, [[self._node(101)]])
+                    index.build(source)
+                    _write_pbf(source, [[self._node(102), self._node(103)]])
+                    data = source.read_bytes()
+                    promote = index._promote_staging_index
+                    unlink = Path.unlink
+                    published = False
+
+                    def commit(count):
+                        nonlocal published
+                        result = promote(count)
+                        published = True
+                        return result
+
+                    def fail_cleanup(path, *args, **kwargs):
+                        if published and path == Path(str(index.staging_db_path) + suffix):
+                            raise OSError(number, "cleanup volume")
+                        return unlink(path, *args, **kwargs)
+
+                    with patch.object(index, "_promote_staging_index", side_effect=commit), patch.object(
+                        Path, "unlink", fail_cleanup
+                    ), self.assertLogs("app.osm_pbf", "WARNING") as logs:
+                        stats = index.build(source)
+                    self.assertIn("temporäre Indexdateien", " ".join(logs.output))
+                    self.assertEqual(2, stats["stored"])
+                    self.assertEqual("ready", index.status()["state"])
+                    self.assertTrue(index._build_status()["completed_at"])
+                    self.assertEqual([], index.search("Teststr. 101 47137 Duisburg"))
+                    self.assertEqual(["102"], [row["osm_id"] for row in index.search("Teststr. 102 47137 Duisburg")])
+                    self.assertEqual(data, source.read_bytes())
+
+                    # The next explicit rebuild must not resume a completed staging database.
+                    stats = index.build(source)
+                    self.assertEqual(2, stats["stored"])
+                    self.assertFalse(index.status()["resumed"])
+                    self.assertFalse(index.staging_db_path.exists())
+                    self.assertEqual(data, source.read_bytes())
+
     def test_corrupt_zlib_blob_is_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             source = Path(root) / "bad.osm.pbf"
