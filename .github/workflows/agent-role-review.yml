@@ -15,12 +15,8 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: role-reviews-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
-  cancel-in-progress: false
-
 jobs:
-  publish-role-review-status:
+  select-heads:
     if: >-
       github.repository == 'JensKapitza/SimpleOffice4Me' &&
       github.ref == 'refs/heads/main' &&
@@ -33,6 +29,38 @@ jobs:
            startsWith(github.event.comment.body, '<!-- simpleoffice-role-review:v1 ' ))
         )
       )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      heads: ${{ steps.affected.outputs.heads }}
+    steps:
+      - name: Checkout the trusted revision containing this workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Find affected commit SHAs
+        id: affected
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANUAL_PR: ${{ inputs.pr }}
+        run: python3 tools/check_agent_role_reviews.py select-heads
+
+  publish-role-review-status:
+    needs: select-heads
+    if: needs.select-heads.outputs.heads != '' && needs.select-heads.outputs.heads != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        head: ${{ fromJSON(needs.select-heads.outputs.heads) }}
+    # GitHub commit statuses are shared across PRs that use the same head.
+    # A replaced pending job is safe because each job rechecks the full SHA group.
+    concurrency:
+      group: role-reviews-head-${{ matrix.head }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -49,5 +77,5 @@ jobs:
       - name: Evaluate comments and report the PR-head status
         env:
           GH_TOKEN: ${{ github.token }}
-          MANUAL_PR: ${{ inputs.pr }}
-        run: python3 tools/check_agent_role_reviews.py
+          REVIEW_HEAD: ${{ matrix.head }}
+        run: python3 tools/check_agent_role_reviews.py publish

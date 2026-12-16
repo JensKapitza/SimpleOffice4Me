@@ -17,7 +17,10 @@ def comment(role, i, result="pass", sha=HEAD, author=OWNER, body=None):
             "Beleg: Prüffall für die Änderung im aktuellen Stand\n"
             "Befund: Das erwartete Ergebnis wurde nachvollzogen"
         )
-    return {"id": i, "user": {"id": author, "login": "JensKapitza"}, "body": body}
+    return {
+        "id": i, "user": {"id": author, "login": "JensKapitza"}, "body": body,
+        "created_at": "2026-12-15T00:00:00Z", "updated_at": "2026-12-15T00:00:00Z",
+    }
 
 
 def review_set():
@@ -54,6 +57,29 @@ class RoleReviewTests(unittest.TestCase):
         self.assertEqual(gate.evaluate([valid], HEAD)["marketing"], "not-applicable")
         self.assertEqual(gate.evaluate([valid, invalid], HEAD)["marketing"], "invalid")
 
+    def test_newest_recognizable_marker_with_malformed_result_cannot_be_ignored(self):
+        older = comment("qa", 4)
+        newer = comment("qa", 5, result="PASS!")
+        self.assertEqual(gate.evaluate([older, newer], HEAD)["qa"], "invalid")
+        self.assertEqual(gate.evaluate([older, comment("qa", 6, result="PASS!", sha=OLD)], HEAD)["qa"], "pass")
+
+    def test_edited_exact_head_marker_blocks_fallback_to_older_pass(self):
+        older = comment("qa", 4)
+        edited = dict(
+            comment("qa", 5), created_at="2026-12-15T00:00:00Z",
+            updated_at="2026-12-15T00:01:00Z",
+        )
+        self.assertEqual(gate.evaluate([older, edited], HEAD)["qa"], "invalid")
+        self.assertEqual(gate.evaluate([older, edited, comment("qa", 6)], HEAD)["qa"], "pass")
+
+    def test_deleted_comment_is_not_in_live_snapshot(self):
+        # The status is based on visible comments. Deletion or erasure of the
+        # whole marker is not a permanent revocation; keep evidence append-only.
+        older = comment("qa", 4)
+        blocker = comment("qa", 5, result="blocked")
+        self.assertEqual(gate.evaluate([older, blocker], HEAD)["qa"], "blocked")
+        self.assertEqual(gate.evaluate([older], HEAD)["qa"], "pass")
+
     def test_quoted_comment_is_not_attestation(self):
         valid = comment("qa", 12)
         quoted = dict(valid, body="Here is the comment:\n" + valid["body"])
@@ -82,7 +108,7 @@ class RoleReviewTests(unittest.TestCase):
     def test_status_is_written_on_pr_head_not_base(self):
         api = self._api()
         with patch.dict(gate.os.environ, {"GITHUB_STEP_SUMMARY": ""}):
-            self.assertEqual(gate.run(api, 1, "https://example.test/run/1"), 0)
+            self.assertEqual(gate.run(api, HEAD, "https://example.test/run/1"), 0)
         writes = self._writes(api)
         self.assertEqual([args[0] for args in writes], [f"statuses/{HEAD}"] * 2)
         self.assertEqual([args[1]["state"] for args in writes], ["pending", "success"])
@@ -91,25 +117,59 @@ class RoleReviewTests(unittest.TestCase):
     def test_same_commit_on_another_open_pr_is_not_a_bypass(self):
         api = self._api(candidate=pull(2))
         with patch.dict(gate.os.environ, {"GITHUB_STEP_SUMMARY": ""}):
-            self.assertEqual(gate.run(api, 1, "https://example.test/run/1"), 1)
+            self.assertEqual(gate.run(api, HEAD, "https://example.test/run/1"), 1)
         self.assertEqual(self._writes(api)[-1][1]["state"], "failure")
 
-    def test_head_changed_during_run_does_not_get_success(self):
-        api = self._api(states=[pull(1), pull(1, OLD)])
-        self.assertEqual(gate.run(api, 1, "https://example.test/run/1"), 0)
-        self.assertEqual([args[1]["state"] for args in self._writes(api)], ["pending"])
+    def test_close_rechecks_remaining_pr_sharing_head(self):
+        api = self._api()
+        closed = pull(2, state="closed")
+        with patch.object(api, "request", return_value=closed):
+            heads = gate.affected_heads(api, "pull_request_target", {
+                "number": 2, "action": "closed", "pull_request": closed,
+            }, "")
+        self.assertEqual(heads, [HEAD])
+        # PR 1 is the only remaining PR and has all ten attestations.
+        self.assertEqual(gate.run(api, heads[0], "https://example.test/run/1"), 0)
+        self.assertEqual(self._writes(api)[-1][1]["state"], "success")
+
+    def test_synchronize_rechecks_previous_and_new_head(self):
+        api = self._api(states=[pull(1, OLD)])
+        self.assertEqual(
+            gate.affected_heads(api, "pull_request_target", {
+                "number": 1, "action": "synchronize", "before": HEAD, "pull_request": pull(1, OLD),
+            }, ""),
+            [HEAD, OLD],
+        )
+
+    def test_delayed_reopen_selects_event_and_live_head(self):
+        api = self._api(states=[pull(1, OLD)])
+        self.assertEqual(
+            gate.affected_heads(api, "pull_request_target", {
+                "number": 1, "action": "reopened", "pull_request": pull(1),
+            }, ""),
+            [HEAD, OLD],
+        )
 
     def test_api_failure_cannot_pass(self):
         api = self._api(fail=True)
         with self.assertRaises(RuntimeError):
-            gate.run(api, 1, "https://example.test/run/1")
+            gate.run(api, HEAD, "https://example.test/run/1")
         self.assertEqual([args[1]["state"] for args in self._writes(api)], ["pending", "error"])
 
-    def test_only_applies_to_open_main_prs(self):
-        for pr in (pull(1, base="next"), pull(1, state="closed")):
-            api = self._api(states=[pr])
-            self.assertEqual(gate.run(api, 1, "https://example.test/run/1"), 0)
-            self.assertEqual(self._writes(api), [])
+    def test_no_open_main_pull_invalidates_old_status(self):
+        api = self._api()
+        api.pages.side_effect = lambda path: [pull(1, OLD), pull(2, base="next")]
+        self.assertEqual(gate.run(api, HEAD, "https://example.test/run/1"), 0)
+        self.assertEqual([args[1]["state"] for args in self._writes(api)], ["pending", "failure"])
+
+    def test_membership_change_after_comment_fetch_cannot_keep_stale_success(self):
+        api = self._api()
+        api.pages.side_effect = [
+            [pull(1)], review_set(), [pull(1), pull(2)],
+            [pull(1), pull(2)], review_set(), [], [pull(1), pull(2)],
+        ]
+        self.assertEqual(gate.run(api, HEAD, "https://example.test/run/1"), 1)
+        self.assertEqual(self._writes(api)[-1][1]["state"], "failure")
 
     def test_owner_comment_deletion_triggers_check_even_when_sender_differs(self):
         payload = {

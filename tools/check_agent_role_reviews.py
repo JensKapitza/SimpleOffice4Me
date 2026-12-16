@@ -20,6 +20,9 @@ HEADER = re.compile(
     r"<!-- simpleoffice-role-review:v1 role=([a-z]+) head=([0-9a-f]{40})"
     r" result=([a-z-]+) -->"
 )
+CANDIDATE = re.compile(
+    r"<!-- simpleoffice-role-review:v1 role=([a-z]+) head=([0-9a-f]{40})(?= |$)"
+)
 MAX_PAGES = 30
 
 
@@ -36,19 +39,25 @@ def evaluate(comments, head):
         if author not in TRUSTED_REVIEWERS or type(comment_id) is not int:
             continue
         lines = (comment.get("body") or "").splitlines()
-        match = HEADER.fullmatch(lines[0]) if lines else None
-        if not match:
+        candidate = CANDIDATE.match(lines[0]) if lines else None
+        if not candidate:
             continue
-        role, reviewed_head, result = match.groups()
+        role, reviewed_head = candidate.groups()
         if role not in ROLES or reviewed_head != head:
             continue
         previous = latest.get(role)
         if previous is not None and previous[0] >= comment_id:
             continue
+        marker = HEADER.fullmatch(lines[0])
+        result = marker.group(3) if marker else "invalid"
+        # Require a fresh comment, never accept an in-place replacement.
+        created_at = comment.get("created_at")
+        edited = not created_at or comment.get("updated_at") != created_at
         evidence = len(lines) >= 3 and lines[1].removeprefix("Beleg: ")
         finding = len(lines) >= 3 and lines[2].removeprefix("Befund: ")
         if (
-            result not in {"pass", "not-applicable", "blocked"}
+            edited
+            or result not in {"pass", "not-applicable", "blocked"}
             or not evidence
             or not finding
             or not lines[1].startswith("Beleg: ")
@@ -124,19 +133,37 @@ def pull_head(pr):
     return head
 
 
-def inspect_head(github, number, head):
+def matching_pulls(github, head):
     # Commit statuses belong to a SHA, not a PR. Never let a successful review
     # of one PR satisfy another open main PR using the same head.
-    matching = {
+    return {
         pr["number"] for pr in github.pages(f"pulls?state=open&base={BASE}")
         if pull_head(pr) == head
     }
-    matching.add(number)
-    reports = {}
-    for candidate in sorted(matching):
-        comments = github.pages(f"issues/{candidate}/comments")
-        reports[candidate] = evaluate(comments, head)
-    return reports
+
+
+
+def affected_heads(github, event, payload, manual):
+    number = get_number(event, payload, manual)
+    if number is None:
+        return []
+    if type(number) is not int or number < 1:
+        raise ValueError("invalid GitHub pull request number")
+    heads = set()
+    if event == "pull_request_target":
+        pr = payload["pull_request"]
+        if pr["base"]["ref"] == BASE:
+            heads.add(pr["head"]["sha"])
+            if payload["action"] == "synchronize":
+                heads.add(payload["before"])
+
+    # Event notifications can arrive out of order. Always include a still-current
+    # head as well as affected heads captured in the authenticated event.
+    if current := pull_head(github.request(f"pulls/{number}")):
+        heads.add(current)
+    if any(not SHA.fullmatch(sha) for sha in heads):
+        raise ValueError("invalid affected head SHA")
+    return sorted(heads)
 
 
 def publish(github, head, state, description, run_url):
@@ -148,17 +175,27 @@ def publish(github, head, state, description, run_url):
     })
 
 
-def run(github, number, run_url):
-    if type(number) is not int or number < 1:
-        raise ValueError("invalid GitHub pull request number")
-    head = pull_head(github.request(f"pulls/{number}"))
-    if head is None:
-        return 0
+def run(github, head, run_url):
+    if not SHA.fullmatch(head):
+        raise ValueError("invalid status head SHA")
     publish(github, head, "pending", "Checking authenticated role reviews", run_url)
     try:
-        reports = inspect_head(github, number, head)
-        if pull_head(github.request(f"pulls/{number}")) != head:
-            # Leave this superseded SHA pending; the synchronize event checks the new one.
+        # Membership can change while comments are fetched. Do not approve a
+        # stale membership snapshot; the SHA-level lock serializes publishers.
+        for _attempt in range(2):
+            matching = matching_pulls(github, head)
+            reports = {
+                number: evaluate(github.pages(f"issues/{number}/comments"), head)
+                for number in sorted(matching)
+            }
+            if matching_pulls(github, head) == matching:
+                break
+        else:
+            raise ValueError("open pull requests changed during role review check")
+
+        if not reports:
+            # Invalidate old approval when the final PR closes or changes head.
+            publish(github, head, "failure", "No open main PR currently uses this head", run_url)
             return 0
         accepted = {"pass", "not-applicable"}
         summary = [f"### Role review gate for `{head}`", ""]
@@ -186,12 +223,19 @@ def run(github, number, run_url):
 def main():
     if os.environ["GITHUB_REPOSITORY"] != REPO or os.environ["GITHUB_REF"] != f"refs/heads/{BASE}":
         return 0
-    payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    number = get_number(os.environ["GITHUB_EVENT_NAME"], payload, os.environ.get("MANUAL_PR", ""))
-    if number is None:
+    github = Github(os.environ["GH_TOKEN"])
+    if sys.argv[1:] == ["select-heads"]:
+        payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        heads = affected_heads(
+            github, os.environ["GITHUB_EVENT_NAME"], payload, os.environ.get("MANUAL_PR", ""),
+        )
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+            handle.write(f"heads={json.dumps(heads)}\n")
         return 0
+    if sys.argv[1:] != ["publish"]:
+        raise ValueError("expected select-heads or publish")
     run_url = f"https://github.com/{REPO}/actions/runs/{int(os.environ['GITHUB_RUN_ID'])}"
-    return run(Github(os.environ["GH_TOKEN"]), number, run_url)
+    return run(github, os.environ["REVIEW_HEAD"], run_url)
 
 
 if __name__ == "__main__":

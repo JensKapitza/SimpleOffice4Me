@@ -21,10 +21,16 @@ Befund: Gesperrte Funktion bleibt nicht anklickbar; Direktaufruf ohne Recht abge
   geprüft hat und warum er nicht in ihren Bereich fällt.
 - Immer einen neuen Kommentar für eine Nachprüfung schreiben, statt ältere
   Befunde zu bearbeiten oder zu löschen. Pro Rolle zählt der neueste
-  erkannte Kommentar zur aktuellen SHA. Fehlen Beleg oder Befund,
-  bleibt die Rolle offen. Ein Blocker darf nur durch einen neuen,
+  erkennbare Kommentar zur aktuellen SHA. Fehlen Beleg oder Befund, ist der
+  Marker sonst fehlerhaft oder laut Zeitstempel nachträglich bearbeitet, bleibt die
+  Rolle offen. Fachlich wird ein Blocker nur durch einen neuen,
   nachvollziehbaren Befund zum selben SHA oder eine erneute Prüfung nach
-  einem Fix aufgehoben werden.
+  einem Fix aufgehoben. Technisch sieht der Check nur die jetzt sichtbaren
+  Kommentare: Wird ein Blocker gelöscht oder gehen seine Rollen- und
+  SHA-Kennung durch eine Bearbeitung verloren, kann ein älterer Pass wieder
+  sichtbar zählen. Löschen oder Ändern ersetzt keine fachliche Freigabe.
+  Eine manipulationssichere Historie bräuchte eine separate, unveränderbare
+  Ablage und ist nicht Teil dieses Checks.
 - Akzeptiert wird derzeit GitHub-Benutzer-ID `1228189` (JensKapitza).
   Anzeigename, Handle im Kommentar, Labels und Branch-Namen geben keine
   Berechtigung. Weitere echte Prüferkonten nur über eine geprüfte Änderung
@@ -44,7 +50,10 @@ Status und Übersicht sind technisch getrennt von normalen CI-Tests.
 Nach einem Push gelten frühere Kommentare nicht mehr. Bei identischer
 Head-SHA auf mehreren offenen Main-PRs müssen alle diese PRs die
 Prüfung bestehen, da ein GitHub-Commitstatus keinen separaten PR
-als Schlüssel verwendet.
+als Schlüssel verwendet. Status-Schreibvorgänge für dieselbe SHA werden
+nacheinander ausgeführt. Beim Schließen oder Wechsel der SHA werden
+verbleibende PRs neu geprüft; eine SHA ohne offenen Main-PR verliert
+ihre frühere Freigabe.
 
 1. Workflow nach Review in `main` übernehmen. Für bestehende PRs:
    Actions → Agent role review gate → Run workflow, Branch `main`,
