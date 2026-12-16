@@ -59,12 +59,25 @@ async def private_application_peer(reported, *, chromium_only: bool, source_ends
         source_factory = partial(synthetic_frames, source_ends=source_ends, color=fixture_color)
     else:
         source_factory = partial(private_x11_frames, profile)
-    async with source_factory() as source:
+    stage = "private-display"
+    try:
+        async with source_factory() as source:
+            if gedit:
+                print("screen_headless_gedit_stage=private-display-ready", flush=True)
+                stage = "first-visible-frame"
+                await wait_for_gedit_window(source)
+                print("screen_headless_gedit_stage=first-visible-frame-ready", flush=True)
+            stage = "media-offer"
+            async with open_private_video_peer(source, local_ip="127.0.0.1", viewer_ip="127.0.0.1") as peer:
+                if gedit:
+                    print("screen_headless_gedit_stage=media-offer-created", flush=True)
+                stage = "session"
+                yield peer
+            reported.append(peer._peer.connectionState)
+    except (AssertionError, EOFError, OSError, RuntimeError, ValueError):
         if gedit:
-            await wait_for_gedit_window(source)
-        async with open_private_video_peer(source, local_ip="127.0.0.1", viewer_ip="127.0.0.1") as peer:
-            yield peer
-        reported.append(peer._peer.connectionState)
+            print(f"screen_headless_gedit_stage={stage}-failed", flush=True)
+        raise
 
 
 @asynccontextmanager
