@@ -70,7 +70,10 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         def merge_first_two():
             for index in range(2):
                 line = choices.nth(index)
+                # The HTML starts disabled until the deferred editor is ready.
+                expect(line).to_be_enabled()
                 line.focus()
+                expect(line).to_be_focused()
                 line.press("Space")
                 expect(line).to_be_checked()
             merge.click()
