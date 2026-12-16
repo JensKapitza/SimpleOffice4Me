@@ -13,6 +13,26 @@ from .file_lock import exclusive_file_lock
 
 _PURPOSE = "android-calendar-update-v1"
 _DIRECT_FIELDS = {"title", "start", "end", "timezone", "location"}
+_MIXED_IMPORT_FIELDS = {"title", "location"}
+_MIXED_EXPORT_FIELDS = {"title", "location", "start", "end"}
+
+
+def _calendar_edit_fields(diff, device, office):
+    if diff.decision is Decision.IMPORT:
+        changed = {field: value for field, value in diff.to_office if field in _DIRECT_FIELDS}
+        if "start" in changed and len(device["start"]) == 10:
+            changed["timezone"] = "UTC"
+        return changed, {**device, "timezone": "UTC"} if device["all_day"] else device
+    # In a mixed edit, start with safe text changes from Android. Keep the
+    # Office-side fields untouched so the next review can export them.
+    if (diff.decision is Decision.MERGE and diff.to_office and diff.to_android
+            and all(field in _MIXED_IMPORT_FIELDS for field, _ in diff.to_office)
+            and all(field in _MIXED_EXPORT_FIELDS for field, _ in diff.to_android)
+            and device["all_day"] is False and office["all_day"] is False
+            and device["timezone"] == office["timezone"]):
+        changed = dict(diff.to_office)
+        return changed, {**office, **changed}
+    raise StaleReview("No supported conflict-free Android edit")
 
 
 def _plan(collections, actor, principal, secret, batch, data):
@@ -34,12 +54,7 @@ def _plan(collections, actor, principal, secret, batch, data):
         raise StaleReview("Use the SimpleOffice editor for an externally named resource")
     office = _calendar_office(device["id"], existing)
     diff = plan_from_origin(secret, principal, batch.source, identity, existing.get("source"), device, office)
-    if diff.decision is not Decision.IMPORT:
-        raise StaleReview("No conflict-free Android-only edit")
-    changed = {field: value for field, value in diff.to_office if field in _DIRECT_FIELDS}
-    if "start" in changed and len(device["start"]) == 10:
-        changed["timezone"] = "UTC"
-    expected = {**device, "timezone": "UTC"} if device["all_day"] else device
+    changed, expected = _calendar_edit_fields(diff, device, office)
     proposed = {**existing, **changed}
     if _calendar_office(device["id"], proposed) != expected:
         raise StaleReview("The event edit does not preserve the reviewed values")
