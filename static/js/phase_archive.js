@@ -1,7 +1,8 @@
 /* Unified SPG2 container; legacy archives remain readable. */
 (() => {
   'use strict';
-  const MAGIC = 'SPG2', LIMIT = 4 * 1024 * 1024, MAX = 16 * 1024 * 1024 + 128 * 1024 + 64;
+  const MAGIC = 'SPG2', LIMIT = 4 * 1024 * 1024, SINGLE_LIMIT = 16 * 1024 * 1024;
+  const MAX = SINGLE_LIMIT + 128 * 1024 + 64;
   const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal:true});
   const empty = new Uint8Array();
   const fail = () => { throw new Error('invalid archive'); };
@@ -53,7 +54,7 @@
     }
     if (format === 'CVB1') return SimpleOfficePhaseGridCanvas.unpack(bytes);
     const [tag, body] = await frame(bytes);
-    if (tag === 0 || tag === 1) return [await single(tag, body, LIMIT)];
+    if (tag === 0 || tag === 1) return [await single(tag, body, tag === 0 ? SINGLE_LIMIT : LIMIT)];
     if (tag === 2) {
       return SimpleOfficePhaseGridCanvas.unpack(legacy('CVB1', body), {
         maxBytes:LIMIT, minEntries:2, maxEntries:8,

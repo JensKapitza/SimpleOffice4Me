@@ -13,7 +13,8 @@ from . import simpleoffice_file
 MAGIC = b"SPG2"
 EXTENSION = ".phasegrid"
 MIME = "application/vnd.simpleoffice.phasegrid"
-LIMIT = simpleoffice_file.LIMIT
+LIMIT = simpleoffice_file.LIMIT  # Bundle ceiling; never use the single-document ceiling.
+SINGLE_LIMIT = phasegrid_codec.LIMIT
 GRID, PHASEPACK, CANVAS, GROUP = range(4)
 OVERHEAD = len(MAGIC) + 1 + hashlib.sha256().digest_size
 
@@ -30,12 +31,20 @@ def _grid_frame(grid: bytes, filename: str) -> bytes:
 
 def pack(content: bytes, filename: str, *, trace: list[tuple] | None = None) -> tuple[bytes, dict]:
     """Compare complete canonical archives, not intermediate compressed streams."""
-    if len(content) > LIMIT:
+    if len(content) > SINGLE_LIMIT:
         raise ValueError("archive size limit")
     started = perf_counter()
     grid, grid_info = phasegrid_codec.pack(content, trace=trace)
     grid_frame = _grid_frame(grid, filename)
     grid_ms = (perf_counter() - started) * 1000
+    if len(content) > simpleoffice_file.LIMIT:
+        return grid_frame, {
+            "method": "phasegrid", "round": grid_info["round"], "phase": None,
+            "phasepack_round": None, "packer": None,
+            "sizes": {"phasegrid": len(grid_frame)}, "milliseconds": {"phasegrid": grid_ms},
+            "grid": grid_info,
+            "grid_roundtrip": phasegrid_codec.unpack(grid) == content if trace is not None else None,
+        }
     started = perf_counter()
     phasepack, phasepack_info = simpleoffice_file._pack_with_profile(
         content, filename, use_passes=True, use_zstd=True,

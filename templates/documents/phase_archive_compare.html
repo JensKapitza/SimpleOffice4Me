@@ -34,7 +34,11 @@
       <thead><tr><th scope="col">{{ 'Method / phase' if g.language == 'en' else 'Verfahren / Phase' }}</th><th scope="col">{{ 'Round' if g.language == 'en' else 'Runde' }}</th><th scope="col">Original</th><th scope="col">{{ 'Final size' if g.language == 'en' else 'Abschluss' }}</th><th scope="col">{{ 'Pack time' if g.language == 'en' else 'Packzeit' }}</th></tr></thead>
       <tbody>
         <tr><th scope="row">PhaseGrid{% if report.grid.periods %} · {{ report.grid.periods|join(' + ') }}{% endif %}</th><td>{{ report.grid.round }}</td><td>{{ original_size }} Byte</td><td>{{ report.sizes.phasegrid }} Byte</td><td>{{ '%.2f'|format(report.milliseconds.phasegrid) }} ms</td></tr>
+        {% if report.sizes.phasepack is defined %}
         <tr><th scope="row">PhasePack{% if report.phase %} · {{ report.phase }}{% endif %}</th><td>{{ report.phasepack_round }}</td><td>{{ original_size }} Byte</td><td>{{ report.sizes.phasepack }} Byte</td><td>{{ '%.2f'|format(report.milliseconds.phasepack) }} ms</td></tr>
+        {% else %}
+        <tr><th scope="row">PhasePack</th><td>–</td><td>{{ original_size }} Byte</td><td colspan="2">{{ 'Not measured: this method supports up to 4 MiB.' if g.language == 'en' else 'Nicht gemessen: Dieses Verfahren unterstützt bis zu 4 MiB.' }}</td></tr>
+        {% endif %}
       </tbody>
     </table>
   </div>

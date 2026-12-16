@@ -130,6 +130,48 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
             self.assertEqual(404, self.client.post(endpoint, data=fields).status_code)
 
+    def test_legacy_comparison_redirects_five_mib_to_server_and_downloads_measured_bytes(self):
+        from app.phase_archive import GRID, MAGIC
+
+        source = b"x" * (5 * 1024 * 1024)
+        url = self.address("five.bin", source)
+        legacy_url = url.removesuffix("/phasegrid") + "/simpleoffice-file/compare"
+        with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
+            self.assertEqual(404, self.client.get(legacy_url).status_code)
+        comparison = self.client.get(legacy_url, follow_redirects=True)
+        self.assertEqual(200, comparison.status_code)
+        self.assertEqual(url + "/archive/compare", comparison.request.path)
+        self.assertIn(b"5242880 Byte", comparison.data)
+        self.assertIn(b"4 MiB", comparison.data)
+        self.assertNotIn(b"Upload-Limit", comparison.data)
+        digest = re.search(rb'name="archive_sha256" value="([a-f0-9]{64})"', comparison.data)
+        self.assertIsNotNone(digest)
+        with self.client.session_transaction() as session:
+            token = session["_csrf_token"]
+        packed = self.client.post(url + "/download-measured", data={
+            "archive_sha256": digest[1].decode(), "format": "unified", "_csrf_token": token,
+        })
+        self.assertEqual(200, packed.status_code)
+        self.assertEqual(MAGIC, packed.data[:4])
+        self.assertEqual(GRID, packed.data[36])
+        start = 38 + packed.data[37]
+        self.assertEqual(source, unpack(b"SPG1" + packed.data[start:]))
+        self.assertEqual(digest[1].decode(), hashlib.sha256(packed.data).hexdigest())
+
+    def test_archive_limit_reports_real_limit_and_never_opens_oversize_original(self):
+        url = self.address("over-limit.bin", b"x" * (LIMIT + 1))
+        legacy = url.removesuffix("/phasegrid") + "/simpleoffice-file"
+        original_url = url.removesuffix("/phasegrid") + "/transfer/download"
+        with patch("app.documents_routes_simpleoffice_file._read_original") as read:
+            for endpoint in (legacy + "/compare", url + "/archive", url + "/archive/compare"):
+                result = self.client.get(endpoint)
+                self.assertEqual(413, result.status_code)
+                self.assertEqual("private, no-store", result.headers["Cache-Control"])
+                self.assertIn(b"16 MiB", result.data)
+                self.assertIn(original_url.encode(), result.data)
+                self.assertNotIn(b"Upload-Limit", result.data)
+            read.assert_not_called()
+
     def test_one_format_for_single_and_selected_documents(self):
         source = b"quarterly report;123\n" * 50
         first = self.address("report.txt", source)

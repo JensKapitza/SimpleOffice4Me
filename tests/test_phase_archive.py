@@ -27,7 +27,7 @@ class UnifiedPhaseArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             phase_archive.pack_bundle([("a.txt", b"a", b""), ("A.txt", b"b", b"")])
         with self.assertRaises(ValueError):
-            phase_archive.pack(b"x" * (phase_archive.LIMIT + 1), "large.dat")
+            phase_archive.pack(b"x" * (phase_archive.SINGLE_LIMIT + 1), "large.dat")
 
     @unittest.skipUnless(shutil.which("node"), "requires Node for real offline decoder")
     def test_single_bundle_and_legacy_formats_roundtrip_without_network(self):
@@ -58,7 +58,11 @@ class UnifiedPhaseArchiveTests(unittest.TestCase):
         large_body = b"\x02\x00\x00" + legacy_canvas(large_files, "raw")
         large_legacy = b"CVB1" + hashlib.sha256(large_body).digest() + large_body
         large_canonical = phase_archive._frame(phase_archive.CANVAS, large_legacy[4:])
+        large_single, large_report = phase_archive.pack(b"A" * (5 * 1024 * 1024), "large.bin")
+        self.assertEqual(large_single[36], phase_archive.GRID)
+        self.assertNotIn("phasepack", large_report["sizes"])
         fixtures = {
+            "large-single": large_single,
             "new": new, "grid": grid, "batch": batch, "canvas": canvas_batch, "group": group,
             "mixed-real": mixed_batch, "unicode": unicode_batch,
             "large-legacy": large_legacy, "large-canonical": large_canonical,
@@ -103,6 +107,9 @@ class UnifiedPhaseArchiveTests(unittest.TestCase):
                     assert.deepEqual(Buffer.from(large[0].content), Buffer.alloc(4194304, 65));
                     assert.deepEqual(Buffer.from(large[1].content), Buffer.from('Z'));
                     await assert.rejects(decode('large-canonical'));
+                    const [single] = await decode('large-single');
+                    assert.equal(single.name, 'large.bin');
+                    assert.deepEqual(Buffer.from(single.content), Buffer.alloc(5242880, 65));
                     for (const name of ['new', 'grid', 'batch', 'group', 'canvas']) {
                         const broken = read(name);
                         broken[broken.length - 1] ^= 1;

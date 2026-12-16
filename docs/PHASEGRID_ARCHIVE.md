@@ -6,7 +6,7 @@ Neue Einzeldateien und Stapel verwenden `.phasegrid` mit der Kennung `SPG2`. Ein
 
 - Einzeldatei: PhaseGrid und PhasePack erzeugen je einen vollständigen SPG2-Kandidaten. Die kleinste tatsächliche Dateigröße gewinnt, mit deterministischer Reihenfolge bei Gleichstand. Der Vergleich zeigt beide Größen und die gewählte Runde.
 - Mehrdateiarchiv: gemeinsame Leinwand oder für jede Datei das beste Einzelverfahren. Größen werden inklusive Manifesten, Dateinamen und Prüfsummen verglichen. Metadaten bleiben beim Leinwandmodus erhalten.
-- Neue Archive übernehmen die bisherigen Web-Grenzen: 4 MiB Originaldaten, beim Stapel zwei bis acht Dateien. Der optionale lokal verfügbare Zstd-Encoder ist ein internes Profil, kein erforderliches Zusatzformat. ZIP, Zstd und 7-Zip im externen Vergleich sind keine Garantie, dass PhaseGrid immer gewinnt.
+- Einzeldateien werden auf dem Server bis 16 MiB gepackt. Über 4 MiB kommt nur der PhaseGrid-Kern infrage; die Ausgabe bleibt `.phasegrid`. Stapel bleiben auf zwei bis acht Dateien und insgesamt 4 MiB begrenzt. Alte PhasePack-Vergleichslinks für größere Einzeldateien öffnen den gemeinsamen Vergleich. Oberhalb der Archivgrenze bleibt der Original-Download verfügbar. Der optionale lokal verfügbare Zstd-Encoder ist ein internes Profil, kein erforderliches Zusatzformat. ZIP, Zstd und 7-Zip im externen Vergleich sind keine Garantie, dass PhaseGrid immer gewinnt.
 
 ## Drahtformat
 

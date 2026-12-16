@@ -25,7 +25,9 @@ from . import phase_archive
 from .access_control import is_admin
 from .auth import login_required
 from .documents_core import bp
-from .documents_routes_simpleoffice_file import _PHASEPACK_SLOT, _phasepack_input, _private, _read_original
+from .documents_routes_simpleoffice_file import (
+    _PHASEPACK_SLOT, _archive_limit_error, _phasepack_input, _private, _read_original,
+)
 from .documents_routes_transfer import _transfer_document
 from .simpleoffice_file import compare as phasepack_compare, pack as phasepack_pack
 
@@ -180,13 +182,13 @@ def phase_archive_compare(document_id):
     mode = request.form.get("analysis_mode") if request.method == "POST" else "quick"
     if mode not in {"quick", "standard", "deep"}:
         abort(400)
-    with _phasepack_input(document_id) as (filename, content):
+    with _phasepack_input(document_id, limit=phase_archive.SINGLE_LIMIT) as (filename, content):
         trace = [] if mode != "quick" else None
         start = perf_counter()
         archive, report = phase_archive.pack(content, filename, trace=trace)
         milliseconds = (perf_counter() - start) * 1000
         _, rivals = _analysis_rivals(content, filename, mode, measured_phasepack=(
-            "PhasePack", report["sizes"]["phasepack"], report["milliseconds"]["phasepack"],
+            "PhasePack", report["sizes"].get("phasepack"), report["milliseconds"].get("phasepack"),
         ))
         ranked = [row for row in rivals if row[1] is not None and row[0] not in {"TAR", "ZIP Store"}]
         return _private(make_response(render_template(
@@ -202,7 +204,7 @@ def phase_archive_compare(document_id):
 @bp.get("/<document_id>/phasegrid/archive")
 @login_required
 def phase_archive_download(document_id):
-    with _phasepack_input(document_id) as (filename, content):
+    with _phasepack_input(document_id, limit=phase_archive.SINGLE_LIMIT) as (filename, content):
         archive, _ = phase_archive.pack(content, filename)
         return _archive_response(filename, archive)
 
@@ -216,11 +218,12 @@ def _archive_response(filename, archive):
 @login_required
 def phasegrid_download_measured(document_id):
     """Return only the archive measured by this comparison, never a newer one."""
-    with _phasepack_input(document_id) as (filename, content):
+    unified = request.form.get("format") == "unified"
+    input_options = {"limit": phase_archive.SINGLE_LIMIT} if unified else {}
+    with _phasepack_input(document_id, **input_options) as (filename, content):
         expected = request.form.get("archive_sha256", "")
         if not re.fullmatch(r"[a-f0-9]{64}", expected):
             abort(400)
-        unified = request.form.get("format") == "unified"
         archive, _ = phase_archive.pack(content, filename) if unified else phasegrid_pack(content)
         if hashlib.sha256(archive).hexdigest() != expected:
             return _private(make_response(render_template(
@@ -329,8 +332,11 @@ def phasegrid_bundle_download():
 
     # Resolve rights and reject mixed selections before copying any file bytes.
     resolved = [_transfer_document(key) for key in ids]
-    if any(stored.size < 0 for _, stored in resolved) or sum(stored.size for _, stored in resolved) > 4 * 1024 * 1024:
-        abort(413)
+    if any(stored.size < 0 for _, stored in resolved):
+        abort(404)
+    total = sum(stored.size for _, stored in resolved)
+    if total > phase_archive.LIMIT:
+        _archive_limit_error(None, total, phase_archive.LIMIT, is_bundle=True)
     names = [str(doc["last_path"]).rsplit("/", 1)[-1] for doc, _ in resolved]
     if not all(names_ok(name) for name in names) or len({name_key(name) for name in names}) != len(names):
         return _private(jsonify(error="file_names")), 409
