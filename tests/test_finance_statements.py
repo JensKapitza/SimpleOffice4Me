@@ -161,6 +161,60 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertIn("STROM SEPTEMBER", row["purpose"])
         self.assertEqual("STADTWERKE", row["counterparty_name"])
 
+    @staticmethod
+    def _mt940_fixture(opening="", closing="", mark="C"):
+        return (":20:FIXTURE\n:25:DE89370400440532013000\n:28C:00001/001\n"
+                + opening + f":61:2609010901{mark}10,00NTRFNONREF\n:86:Test\n"
+                + closing).encode()
+
+    def test_mt940_uses_booked_balance_currency(self):
+        for opening, closing, expected in (
+            (":60F:C260831USD1000,00\n", ":62F:C260901USD1010,00\n", "USD"),
+            (":60M:C260831CHF1000,00\n", ":62M:C260901CHF1010,00\n", "CHF"),
+            ("", ":62F:C260901GBP1010,00\n", "GBP"),
+            ("", "", "EUR"),
+        ):
+            with self.subTest(currency=expected):
+                stmt = parse_statement_bytes(self._mt940_fixture(opening, closing), "konto.sta")[0]
+                self.assertEqual(expected, stmt.currency)
+                self.assertEqual(expected, stmt.transactions[0]["currency"])
+
+    def test_mt940_reversal_signs(self):
+        for mark, amount in (("C", 1000), ("D", -1000), ("RC", -1000), ("RD", 1000)):
+            with self.subTest(mark=mark):
+                stmt = parse_statement_bytes(self._mt940_fixture(mark=mark), "konto.sta")[0]
+                self.assertEqual(amount, stmt.transactions[0]["amount_cents"])
+
+    def test_mt940_invalid_or_conflicting_balance_currency_does_not_import(self):
+        for opening, closing, message in (
+            (":60F:C260831US1000,00\n", "", "Ungültige MT940-Saldowährung"),
+            (":60F:C260831USD1000,00\n", ":62F:C260901EUR1010,00\n",
+             "Widersprüchliche MT940-Saldowährungen"),
+        ):
+            with self.subTest(message=message):
+                raw = self._mt940_fixture(opening, closing)
+                with self.assertRaisesRegex(ValueError, message):
+                    self.importer.preview(raw, "konto.sta", "jens")
+                with self.assertRaisesRegex(ValueError, message):
+                    self.importer.commit(raw, "konto.sta", "jens")
+        self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+
+    def test_mt940_fingerprint_keeps_different_currencies_and_reversals_distinct(self):
+        fixtures = (
+            ("EUR", "C", 1000),
+            ("USD", "C", 1000),
+            ("USD", "RC", -1000),
+        )
+        for code, mark, amount in fixtures:
+            with self.subTest(currency=code, mark=mark):
+                raw = self._mt940_fixture(f":60F:C260831{code}1000,00\n", mark=mark)
+                self.assertEqual(1, self.importer.preview(raw, "konto.sta", "jens")["summary"]["new"])
+                result = self.importer.commit(raw, "konto.sta", "jens")
+                self.assertEqual((1, 0), (result["created"], result["possible_duplicates"]))
+                row = result["transactions"][0]
+                self.assertEqual((code, amount), (row["currency"], row["amount_cents"]))
+        self.assertEqual(3, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
     def test_preview_marks_existing_bank_id_without_writing(self):
         raw = (
             "Buchungsdatum;Betrag;Verwendungszweck;Transaktions-ID\n"
