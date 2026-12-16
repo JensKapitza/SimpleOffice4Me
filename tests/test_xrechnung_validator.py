@@ -3,6 +3,7 @@ import io
 import os
 import tempfile
 import unittest
+from urllib.error import HTTPError
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -95,6 +96,40 @@ class XRechnungInstallerTests(unittest.TestCase):
                     max_bytes=1024,
                 )
             opener.assert_not_called()
+
+
+    def test_pinned_download_retries_temporary_http_status_once(self):
+        def error(code):
+            return HTTPError("https://example.invalid/signed?token=fixture", code, "", {}, io.BytesIO())
+
+        for code in (429, 502, 503):
+            with self.subTest(code=code):
+                response = mock.MagicMock()
+                body = response.__enter__.return_value
+                body.geturl.return_value = installer.JAR_URL
+                body.headers = {"Content-Length": "3"}
+                body.read.return_value = b"jar"
+                with mock.patch.object(installer._OPENER, "open", side_effect=[error(code), response]) as opener, \
+                     mock.patch.object(installer.time, "sleep") as pause:
+                    self.assertEqual(b"jar", installer._download(installer.JAR_URL, max_bytes=8))
+                self.assertEqual(2, opener.call_count)
+                first, second = [call.args[0] for call in opener.call_args_list]
+                self.assertIs(first, second)
+                self.assertEqual(installer.JAR_URL, first.full_url)
+                pause.assert_called_once_with(2)
+
+    def test_pinned_http_failures_do_not_print_url_or_retry_permanent_status(self):
+        for codes in ((403,), (404,), (503, 503)):
+            with self.subTest(codes=codes):
+                errors = [HTTPError("https://example.invalid/?fixture-secret", code,
+                                    "fixture message", {}, io.BytesIO()) for code in codes]
+                with mock.patch.object(installer._OPENER, "open", side_effect=errors) as opener, \
+                     mock.patch.object(installer.time, "sleep") as pause:
+                    with self.assertRaises(installer.ValidatorDownloadError) as found:
+                        installer._download(installer.CONFIG_URL, max_bytes=8)
+                self.assertEqual(f"XRechnung-Konfiguration: HTTP {codes[-1]}", str(found.exception))
+                self.assertEqual(len(codes), opener.call_count)
+                self.assertEqual(len(codes) - 1, pause.call_count)
 
 
 class XRechnungValidationTests(unittest.TestCase):
