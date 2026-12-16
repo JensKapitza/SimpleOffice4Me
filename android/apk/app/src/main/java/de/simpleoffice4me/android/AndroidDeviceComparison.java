@@ -19,6 +19,8 @@ final class AndroidDeviceComparison {
             "phones", "emails", "birthday");
     private static final Set<String> CONTACT_UPDATE_FIELDS = fields("name", "first_name", "last_name",
             "birthday", "phones", "emails");
+    private static final Set<String> MIXED_CALENDAR_IMPORT_FIELDS = fields("title", "location");
+    private static final Set<String> MIXED_CALENDAR_EXPORT_FIELDS = fields("title", "location", "start", "end");
     private static final Set<String> CALENDAR_FIELDS = fields("title", "start", "end", "all_day", "timezone", "location");
 
     record Conflict(String field, String android, String office) {}
@@ -155,6 +157,13 @@ final class AndroidDeviceComparison {
     static boolean canUpdate(Row row, boolean contacts) {
         return row != null && "import".equals(row.state) && !row.toOffice.isEmpty()
                 && (contacts ? CONTACT_UPDATE_FIELDS : CALENDAR_FIELDS).containsAll(row.toOffice);
+    }
+
+    static boolean canUpdateMixedCalendar(Row row) {
+        return row != null && "merge".equals(row.state) && !row.toOffice.isEmpty() && !row.toAndroid.isEmpty() && row.conflicts.isEmpty()
+                && Collections.disjoint(row.toOffice, row.toAndroid)
+                && MIXED_CALENDAR_IMPORT_FIELDS.containsAll(row.toOffice)
+                && MIXED_CALENDAR_EXPORT_FIELDS.containsAll(row.toAndroid);
     }
 
     static List<String> updateFields(JSONArray values, boolean contacts) throws JSONException {
