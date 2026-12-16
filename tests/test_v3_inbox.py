@@ -3,13 +3,14 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from werkzeug.security import generate_password_hash
 
 from app import app, db as database
 from app.attachment_security import QuarantineCapacityError
-from app.v3_inbox import InboxStore
+from app.v3_inbox import InboxSourceOwnerConflict, InboxStore, record_completed_best_effort
 from app.v3_inbox_web import begin_web_inbox_upload
 
 
@@ -26,6 +27,50 @@ class V3InboxTests(unittest.TestCase):
         first=self.store.begin("web","req:file","a.txt","alice")
         second=self.store.begin("web","req:file","a.txt","alice")
         self.assertEqual(first.item_id,second.item_id)
+
+    def test_same_source_key_other_actor_is_rejected(self):
+        original = self.store.begin("web", "key", "a.txt", "alice")
+        self.assertEqual(original.item_id, self.store.begin("web", "key", "a.txt", "alice").item_id)
+        steps = self.store.steps(original.item_id)
+        with self.assertRaises(InboxSourceOwnerConflict):
+            self.store.begin("web", "key", "b.txt", "bob")
+        self.assertEqual(original, self.store.get(original.item_id))
+        self.assertEqual(steps, self.store.steps(original.item_id))
+
+    def test_web_adapter_conflict_returns_without_item_or_scan(self):
+        original = self.store.begin("web", "key", "a.txt", "alice")
+        with patch("app.v3_inbox_web.v3_capability_enabled", return_value=True), patch(
+            "app.attachment_security.AttachmentSecurity.scan_webdav_upload"
+        ) as scan:
+            result = begin_web_inbox_upload(
+                {"DOCUMENT_ROOT": str(self.root), "WEBDAV_UPLOAD_SCAN": True},
+                SimpleNamespace(filename="b.txt", mimetype="text/plain"),
+                "bob", "key",
+            )
+        scan.assert_not_called()
+        self.assertEqual(409, result["error_status"])
+        self.assertIsNone(result["item"])
+        self.assertTrue(result["error"])
+        self.assertEqual(original, self.store.get(original.item_id))
+
+    def test_completion_cannot_replace_other_actors_record(self):
+        original = self.store.begin("s3", "inbox/key", "a.txt", "alice")
+        original = self.store.complete_import(
+            original.item_id, document_id="a-doc", sha256="a"*64, size=1, malware_status="clean",
+        )
+        steps = self.store.steps(original.item_id)
+        with patch("app.v3_inbox.capability_enabled", return_value=True), self.assertLogs(
+            "app.v3_inbox", level="WARNING"
+        ) as log:
+            result = record_completed_best_effort(
+                self.root, source="s3", source_key="inbox/key", original_name="b.txt",
+                actor="bob", document_id="b-doc", sha256="b"*64, size=2, malware_status="clean",
+            )
+        self.assertIsNone(result)
+        self.assertEqual(["Inbox provenance source ownership conflict"],
+                         [record.getMessage() for record in log.records])
+        self.assertEqual(original, self.store.get(original.item_id))
+        self.assertEqual(steps, self.store.steps(original.item_id))
 
     def test_completed_import_keeps_provenance_and_steps(self):
         item=self.store.begin("s3","inbox/a.txt","a.txt","alice")

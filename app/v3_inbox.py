@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import logging
 from pathlib import Path
 import sqlite3
 import time
@@ -37,6 +38,10 @@ class InboxItem:
     received_at: int
     updated_at: int
     assignments: tuple[dict, ...]
+
+
+class InboxSourceOwnerConflict(ValueError):
+    """An existing source identity belongs to another account."""
 
 
 class InboxStore:
@@ -126,6 +131,8 @@ class InboxStore:
                 (source,source_key),
             ).fetchone()
             if existing:
+                if existing["actor"] != actor:
+                    raise InboxSourceOwnerConflict("Inbox source ownership conflict")
                 assignments=db.execute(
                     "SELECT * FROM v3_inbox_assignment WHERE item_id=? ORDER BY created_at,target_type,target_id",
                     (existing["item_id"],),
@@ -316,5 +323,8 @@ def record_completed_best_effort(
             size=size,
             malware_status=effective_malware_status,
         )
+    except InboxSourceOwnerConflict:
+        logging.getLogger(__name__).warning("Inbox provenance source ownership conflict")
+        return None
     except Exception:
         return None
