@@ -108,6 +108,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends zstd
           fi
           SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD=1 python -m unittest -v tests.test_simpleoffice_file_passes tests.test_simpleoffice_file_zstd
+          python -m tools.benchmark_phasegrid --repeat 1 --require-7z --require-zstd | tee -a "$GITHUB_STEP_SUMMARY"
           python -m tools.benchmark_simpleoffice_datalogger_archives
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
           python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
