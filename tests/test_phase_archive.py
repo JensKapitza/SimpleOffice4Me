@@ -8,6 +8,7 @@ import unittest
 
 from app import phase_archive, simpleoffice_file
 from tools import phasegrid_codec
+from tools.phasegrid_canvas import encode as legacy_canvas
 from tools.phasegrid_canvas import pack_bundle as old_bundle
 
 
@@ -52,9 +53,15 @@ class UnifiedPhaseArchiveTests(unittest.TestCase):
         ])
         self.assertEqual(unicode_batch[36], phase_archive.CANVAS)
         legacy_batch, _ = old_bundle(pairs)
+        # A regular legacy canvas above the new web limit must keep opening.
+        large_files = [("large.bin", b"A" * phase_archive.LIMIT), ("tail.txt", b"Z")]
+        large_body = b"\x02\x00\x00" + legacy_canvas(large_files, "raw")
+        large_legacy = b"CVB1" + hashlib.sha256(large_body).digest() + large_body
+        large_canonical = phase_archive._frame(phase_archive.CANVAS, large_legacy[4:])
         fixtures = {
             "new": new, "grid": grid, "batch": batch, "canvas": canvas_batch, "group": group,
             "mixed-real": mixed_batch, "unicode": unicode_batch,
+            "large-legacy": large_legacy, "large-canonical": large_canonical,
             "old-spp": simpleoffice_file.pack(self.plain, "repeat.bin"),
             "old-grid": grid_raw, "old-bundle": legacy_batch, "source": self.plain,
         }
@@ -91,6 +98,11 @@ class UnifiedPhaseArchiveTests(unittest.TestCase):
                         for (const row of entries) assert.deepEqual(Buffer.from(row.content), read('source'));
                     }
                     assert.equal(Buffer.from((await decode('canvas'))[0].metadata).toString(), 'fixture only');
+                    const large = await decode('large-legacy');
+                    assert.deepEqual(large.map(row => row.name), ['large.bin', 'tail.txt']);
+                    assert.deepEqual(Buffer.from(large[0].content), Buffer.alloc(4194304, 65));
+                    assert.deepEqual(Buffer.from(large[1].content), Buffer.from('Z'));
+                    await assert.rejects(decode('large-canonical'));
                     for (const name of ['new', 'grid', 'batch', 'group', 'canvas']) {
                         const broken = read(name);
                         broken[broken.length - 1] ^= 1;

@@ -55,9 +55,9 @@
     const [tag, body] = await frame(bytes);
     if (tag === 0 || tag === 1) return [await single(tag, body, LIMIT)];
     if (tag === 2) {
-      const entries = await SimpleOfficePhaseGridCanvas.unpack(legacy('CVB1', body));
-      if (entries.length < 2 || entries.length > 8 || entries.reduce((sum, item) => sum + item.content.length, 0) > LIMIT) fail();
-      return entries;
+      return SimpleOfficePhaseGridCanvas.unpack(legacy('CVB1', body), {
+        maxBytes:LIMIT, minEntries:2, maxEntries:8,
+      });
     }
     const count = body[0];
     if (tag !== 3 || !count || count < 2 || count > 8) fail();
