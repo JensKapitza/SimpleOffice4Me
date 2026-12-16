@@ -21,9 +21,9 @@ def check_download_space(directory: Path, total: int, resume_from: int, partial:
             blocks = getattr(existing, "st_blocks", None)
             if blocks is None:
                 return  # Reclaimable allocation is unknown on this platform.
-            # Allocation can exceed logical size. Sparse/shared blocks and quotas
-            # can still reduce the space actually reclaimed.
-            reclaim = max(existing.st_size, blocks * 512)
+            # Logical file length can include holes that won't release disk
+            # space. Shared blocks or quotas can still make this an upper estimate.
+            reclaim = blocks * 512
     required = max(0, total - reclaim)
     try:
         available = shutil.disk_usage(directory).free

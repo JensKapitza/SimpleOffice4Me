@@ -34,6 +34,16 @@ class OsmDownloadSpaceTests(unittest.TestCase):
         ):
             check_download_space(Path("."), 2048, 0, partial)
 
+    def test_restart_counts_allocated_blocks_not_sparse_logical_length(self):
+        partial = Path("extract.part")
+        info = SimpleNamespace(st_size=8192, st_blocks=2)
+        with patch.object(Path, "stat", return_value=info), patch(
+            "app.osm_download_space.shutil.disk_usage", return_value=SimpleNamespace(free=1024)
+        ):
+            with self.assertRaisesRegex(ValueError, "3072 bytes needed, 1024 bytes free"):
+                check_download_space(Path("."), 4096, 0, partial)
+            check_download_space(Path("."), 2048, 0, partial)
+
     def test_resume_and_new_download_still_require_remaining_bytes(self):
         with tempfile.TemporaryDirectory() as root, patch(
             "app.osm_download_space.shutil.disk_usage", return_value=SimpleNamespace(free=1023)
