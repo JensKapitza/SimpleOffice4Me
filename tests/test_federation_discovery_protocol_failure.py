@@ -112,3 +112,38 @@ class FederationDiscoveryProtocolFailureTests(unittest.TestCase):
             )
             self.assertEqual(["https", "http"], [call.args[0] for call in connect.call_args_list])
         self.assertEqual(-1, second_client.fileno())
+
+    def test_response_header_read_errors_do_not_fall_back(self):
+        for error in (
+            ConnectionResetError("synthetic reset while reading headers"),
+            ssl.SSLError("synthetic TLS read failure"),
+            OSError("synthetic read failure"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                connection, client = self._connection(b"")
+                with patch.object(connection, "getresponse", side_effect=error), patch.object(
+                    endpoint, "_connection_for",
+                    side_effect=[connection, AssertionError("unexpected HTTP fallback")],
+                ) as connect:
+                    with self.assertRaisesRegex(ValueError, "response headers could not be read") as failure:
+                        endpoint.fetch_discovery_profile_auto(
+                            "127.0.0.1", timeout=2, allow_private=False, allow_loopback=True,
+                        )
+                    self.assertIs(error, failure.exception.__cause__)
+                    connect.assert_called_once_with("https", "127.0.0.1", 443, "127.0.0.1", 2)
+                self.assertEqual(-1, client.fileno())
+
+    def test_response_certificate_error_preserves_specific_diagnosis(self):
+        connection, client = self._connection(b"")
+        with patch.object(
+            connection, "getresponse", side_effect=ssl.SSLCertVerificationError("synthetic certificate failure"),
+        ), patch.object(
+            endpoint, "_connection_for",
+            side_effect=[connection, AssertionError("unexpected HTTP fallback")],
+        ) as connect:
+            with self.assertRaisesRegex(ConnectionError, "TLS certificate verification failed"):
+                endpoint.fetch_discovery_profile_auto(
+                    "127.0.0.1", timeout=2, allow_private=False, allow_loopback=True,
+                )
+            connect.assert_called_once_with("https", "127.0.0.1", 443, "127.0.0.1", 2)
+        self.assertEqual(-1, client.fileno())

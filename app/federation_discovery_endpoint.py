@@ -366,6 +366,11 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
         except http.client.HTTPException as exc:
             # A malformed HTTP response is not a reason to downgrade HTTPS.
             raise ValueError("peer discovery returned an invalid HTTP response") from exc
+        except ssl.SSLCertVerificationError:
+            raise
+        except OSError as exc:
+            # A read failure after request() is not a connection setup failure.
+            raise ValueError("peer discovery response headers could not be read") from exc
         try:
             if response.status != 200:
                 raise ValueError("peer discovery returned an unexpected HTTP status")
