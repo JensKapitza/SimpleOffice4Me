@@ -104,3 +104,39 @@ test('macOS packaging names both devices and preserves the Electron signing base
     'com.apple.security.device.camera',
   ]);
 });
+
+const {createRendererRecovery} = require('../desktop/electron/renderer_recovery');
+
+test('renderer recovery makes one explicit offer and never automatically reloads', async () => {
+  let prompts = 0, reloads = 0;
+  let answer;
+  const recover = createRendererRecovery({
+    available: () => true,
+    prompt: () => { prompts++; return new Promise(resolve => { answer = resolve; }); },
+    reload: async () => { reloads++; },
+  });
+  assert.equal(await recover('clean-exit'), false);
+  assert.equal(prompts, 0);
+  const first = recover('crashed');
+  assert.equal(await recover('oom'), false);
+  assert.equal(reloads, 0);
+  answer(true);
+  assert.equal(await first, true);
+  assert.equal(await recover('crashed'), false);
+  assert.deepEqual([prompts, reloads], [1, 1]);
+});
+
+test('declining, a closed window, and a failed reload do not cause retries', async () => {
+  for (const kind of ['decline', 'closed', 'failed']) {
+    let open = true;
+    let attempts = 0;
+    const recover = createRendererRecovery({
+      available: () => open,
+      prompt: async () => { if (kind === 'closed') open = false; return kind !== 'decline'; },
+      reload: async () => { attempts++; throw Error('load failed'); },
+    });
+    assert.equal(await recover('crashed'), false);
+    assert.equal(await recover('crashed'), false);
+    assert.equal(attempts, kind === 'failed' ? 1 : 0);
+  }
+});

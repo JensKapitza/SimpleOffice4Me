@@ -234,6 +234,7 @@ function isLocalUrl(value) {
 }
 
 const {installMediaPermissionPolicy} = require('./media_permissions');
+const {createRendererRecovery} = require('./renderer_recovery');
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -255,8 +256,22 @@ function createWindow() {
   });
 
   mainWindow.removeMenu();
-  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+  const window = mainWindow;
+  const recover = createRendererRecovery({
+    available: () => !quitting && !window.isDestroyed() && isLocalUrl(window.webContents.getURL()),
+    prompt: async () => (await dialog.showMessageBox(window, {
+      type: 'error',
+      title: 'SimpleOffice4Me',
+      message: 'Das Fenster reagiert nach einem Absturz nicht mehr.',
+      detail: 'Du kannst die Startseite neu öffnen. Nicht gespeicherte Eingaben können verloren sein.',
+      buttons: ['Startseite neu öffnen', 'Nicht neu laden'],
+      defaultId: 1, cancelId: 1, noLink: true,
+    })).response === 0,
+    reload: () => window.loadURL(backendUrl),
+  });
+  window.webContents.on('render-process-gone', (_event, details) => {
     console.error('SimpleOffice4Me renderer stopped:', details.reason, details.exitCode);
+    if (process.platform === 'darwin') void recover(details.reason);
   });
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {

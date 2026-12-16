@@ -134,6 +134,9 @@ Systemdialog und nutzt keine reale Kamera. Wurde der Zugriff abgelehnt,
 kannst du ihn unter Systemeinstellungen → Datenschutz & Sicherheit →
 Mikrofon bzw. Kamera für SimpleOffice4Me erlauben und die App neu starten.
 
+Nach einem erkannten Absturz des Browserfensters kannst du die lokale Startseite
+auf Wunsch einmal neu öffnen. Nicht gespeicherte Eingaben werden nicht
+wiederhergestellt; eine Absturzschleife wird nicht automatisch neu geladen.
 Andere Abstürze sind damit nicht automatisch erklärt. Für die Eingrenzung
 helfen macOS-Version, Intel/Apple Silicon, die Aktion unmittelbar vor dem
 Absturz und, sofern vorhanden, der SimpleOffice4Me-Absturzbericht aus
