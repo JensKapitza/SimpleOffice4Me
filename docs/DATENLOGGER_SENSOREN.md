@@ -98,27 +98,35 @@ Bearbeitende dürfen Werte und Quellen ändern; Lesende sehen Verlauf und Export
   administrativ `sudo sensors-detect`; `sensors -j` zeigt die verwendbaren
   JSON-Pfade. SimpleOffice führt ausschließlich `sensors -j` ohne Shell aus.
 
-### Android: eine Bewegung messen und speichern
+### Android: Einzelwert oder Dauermessung
 
-In der APK unter **Datenlogger → Android-Bewegung messen** zeigt die Seite an,
-ob Beschleunigungssensor und Gyroskop auf dem Gerät verfügbar sind. Tippe auf
-einen Sensor, um genau eine frische Messung zu sehen. Beschleunigung umfasst
-die Schwerkraft (m/s²), Drehgeschwindigkeit wird in rad/s angezeigt. Beide Werte
-sind gerichtungslose Beträge, keine Achsen, keine GPS-Daten und kein Verlauf.
+In der APK öffnest du **Datenlogger → Android-Sensoren messen**. Die Auswahl
+zeigt nur unterstützte Sensoren, die auf dem Gerät vorhanden sind. Beispiele
+sind Beschleunigung, Drehgeschwindigkeit, Licht, Luftdruck, Näherung,
+Magnetfeld, Schwerkraft, lineare Beschleunigung, Temperatur und Luftfeuchte.
+Die Umgebungstemperatur ist keine Akku- oder CPU-Temperatur. Bei
+Beschleunigung und Drehgeschwindigkeit zeigt die App den Betrag, keine Achsen.
 
-Erst **Messwert speichern** legt den Wert im ausgewählten, bearbeitbaren Kanal
-passender Einheit ab. Verwende bei Bedarf „Messkanal anlegen“ mit `m/s²` oder
-`rad/s`. Der Kanal nutzt die Speicherzeit und behandelt dies als manuelle
-Beobachtung, nicht als Hardware-Attest. Wenn die App in den Hintergrund wechselt,
-verwirft sie die ungespeicherte Vorschau. Es gibt keinen Dienst im Hintergrund
-und keine zusätzliche Manifest-Berechtigung oder Föderationsfreigabe.
+1. Sensor auswählen und Messwert ansehen. Mit **Messkanal anlegen** legst du
+   bei Bedarf einen privaten Kanal mit passender Einheit an. Dadurch wird der
+   angezeigte Wert noch nicht gespeichert.
+2. **Messwert speichern** übernimmt den Einzelwert. Für eine Serie wählst du
+   5, 15 oder 60 Sekunden und tippst **Dauermessung starten**. Die Reihe
+   läuft nur auf der sichtbaren Seite. Stopp, Navigation, ungültige Sitzung
+   oder eine unbestätigte Speicherung beenden sie; sie startet nicht von
+   selbst neu. Eine vor dem Stopp bereits gesendete Messung kann noch
+   gespeichert werden.
+3. **Bildschirm während der Dauermessung anlassen** ist optional und zunächst
+   aus. Es hält die sichtbare App während einer unterstützten Messreihe wach,
+   ist aber kein Hintergrundbetrieb und keine Messung bei gesperrtem Display.
+4. **Messverlauf öffnen** zeigt den gewählten Kanal, ohne die Vorschau zu
+   speichern. Wo vorhanden, stehen Gerätezeit und Speicherzeit getrennt.
+   Eine Gerätezeit ist kein Hardware-Attest.
 
-Der APK-Workflow prüft die Sensorvorschau und das Speichern in einem
-eigens dafür gestarteten Android-Emulator mit seiner virtuellen Sensorhardware. Das ersetzt
-keine Messung auf einem physischen Telefon. Der Prüflauf kann in einer frischen
-CI-AVD mit `bash tools/run_android_nfc_fallback_acceptance.sh <debug.apk> "" --motion`
-nachgestellt werden; außerhalb von CI ist anstelle der leeren Zeichenkette eine
-frische Android-Emulator-Seriennummer anzugeben.
+Die [ARM64-WebView-Prüfung](https://github.com/JensKapitza/SimpleOffice4Me/actions/runs/47480819294/job/145552426759)
+hat die Vordergrundserie und das Wachhalten im Emulator abgenommen. Das ist
+keine Einzelabnahme sämtlicher Sensoren auf einem physischen Handy. Details
+und Grenzen siehe [Android-Sensoren #1412](https://github.com/JensKapitza/SimpleOffice4Me/issues/1412).
 
 ## Prozess-, Fehler- und Ausfallverhalten
 
