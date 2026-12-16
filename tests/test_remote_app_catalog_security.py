@@ -119,7 +119,9 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
         import json
         import time
 
-        self.assertEqual(403, self.client.get("/admin/remote").status_code)
+        with patch("app.remote_admin.configured_worker_diagnosis") as diagnosis:
+            self.assertEqual(403, self.client.get("/admin/remote").status_code)
+            diagnosis.assert_not_called()
         self._promote_test_admin()
         self.root.mkdir(parents=True, exist_ok=True)
         report = self.root / "worker-test.json"
@@ -136,7 +138,13 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
             report.write_text(json.dumps({
                 "schema": 1, "checked_at": 1, "profiles": {"libreoffice": "missing_program"},
             }), encoding="utf-8")
-            self.assertIn(b'data-linux-worker-state="unavailable"', self.client.get("/admin/remote").data)
+            expired = self.client.get("/admin/remote")
+            self.assertIn(b'data-linux-worker-state="unavailable"', expired.data)
+            self.assertIn(b'data-linux-worker-report-state="expired"', expired.data)
+            report.write_text("invalid", encoding="utf-8")
+            self.assertIn(b'data-linux-worker-report-state="invalid"', self.client.get("/admin/remote").data)
+            report.unlink()
+            self.assertIn(b'data-linux-worker-report-state="missing"', self.client.get("/admin/remote").data)
 
     def test_linux_admin_can_activate_and_disable_only_fixed_preset_ids(self) -> None:
         self._promote_test_admin()
@@ -176,7 +184,12 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
 
         self._promote_test_admin()
         expected = "/admin/remote/linux-profiles/gimp"
-        with app_origin() as origin, sync_playwright() as pw:
+        report = Path(self.temp.name) / "mobile-worker-fixture.json"
+        with (
+            patch.dict(os.environ, {"SIMPLEOFFICE_LINUX_WORKER_STATUS_FILE": str(report)}),
+            app_origin() as origin,
+            sync_playwright() as pw,
+        ):
             browser = pw.chromium.launch()
             try:
                 page = browser.new_page(viewport={"width": 390, "height": 900}, service_workers="block")
@@ -204,6 +217,19 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                 expect(page).to_have_url(origin + "/admin/remote#linux-profiles")
                 expect(gimp.locator('input[name="action"]')).to_have_value("disable")
                 self.assertEqual(LinuxRemotePresets(self.root).enabled(), {"gimp"})
+                expect(profiles.locator('[data-linux-worker-report-state="missing"]')).to_be_visible()
+                report.write_text(json.dumps({"schema": 1, "checked_at": 1,
+                                              "profiles": {"gimp": "missing_program"}}), encoding="utf-8")
+                page.reload(wait_until="domcontentloaded")
+                expect(profiles.locator('[data-linux-worker-report-state="expired"]')).to_be_visible()
+                report.write_text(json.dumps({"schema": 1, "checked_at": int(time.time()),
+                                              "profiles": {"gimp": "missing_program"}}), encoding="utf-8")
+                page.reload(wait_until="domcontentloaded")
+                expect(profiles.locator('[data-linux-worker-state="missing_program"]')).to_be_visible()
+                expect(profiles.locator("[data-linux-worker-report-state]")).to_have_count(0)
+                self.assertLessEqual(profiles.evaluate("el => el.scrollWidth"), 390)
+                gimp.get_by_role("button").focus()
+                expect(gimp.get_by_role("button")).to_be_focused()
                 if screenshot:
                     gimp.scroll_into_view_if_needed()
                     page.screenshot(path=str(Path(screenshot) / "02-preset-enabled.png"))
