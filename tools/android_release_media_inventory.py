@@ -1,11 +1,14 @@
 """Report actual ARM64 native media payload from the disposable rehearsal APK."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import struct
-import sys
+from pathlib import Path
 from typing import BinaryIO
 import zipfile
+
+from tools.verify_project_release_apk import BLOCKED_PERMISSION
 
 
 _MEDIA = (
@@ -36,6 +39,24 @@ def inventory(apk: str | BinaryIO) -> dict[str, str]:
     return results
 
 
-if __name__ == "__main__":
-    for library, digest in inventory(sys.argv[1]).items():
+def check_permissions(permissions: str) -> None:
+    if BLOCKED_PERMISSION.search(permissions):
+        raise ValueError("Rehearsal APK must not request SMS, MMS or WAP push permissions")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk")
+    parser.add_argument("--permissions", type=Path, required=True, help="aapt dump permissions output")
+    args = parser.parse_args(argv)
+    try:
+        check_permissions(args.permissions.read_text(encoding="utf-8"))
+        hashes = inventory(args.apk)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+        parser.exit(1, f"Android media rehearsal validation failed: {exc}\n")
+    for library, digest in hashes.items():
         print(f"{digest}  {library}")
+
+
+if __name__ == "__main__":
+    main()

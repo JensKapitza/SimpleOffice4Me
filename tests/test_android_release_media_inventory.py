@@ -1,11 +1,13 @@
 import hashlib
 from io import BytesIO
+from pathlib import Path
 import struct
+from tempfile import TemporaryDirectory
 import unittest
 import warnings
 import zipfile
 
-from tools.android_release_media_inventory import _MEDIA, inventory
+from tools.android_release_media_inventory import _MEDIA, inventory, main
 
 
 class NativeMediaInventoryTest(unittest.TestCase):
@@ -38,3 +40,22 @@ class NativeMediaInventoryTest(unittest.TestCase):
                 fixture = BytesIO()
                 self.make_apk(fixture, **{problem: True})
                 inventory(fixture)
+
+    def test_release_permission_policy_checks_sms_mms_and_wap_push_before_inventory(self):
+        with TemporaryDirectory() as root:
+            permissions = Path(root) / "permissions.txt"
+            fixture = Path(root) / "fixture.apk"
+            self.make_apk(fixture)
+            prefix = "uses-permission: name='android.permission."
+            for permission in ("SEND_SMS", "RECEIVE_MMS", "RECEIVE_WAP_PUSH"):
+                with self.subTest(permission=permission), self.assertRaises(SystemExit) as exc:
+                    permissions.write_text(f"{prefix}{permission}'\n", encoding="utf-8")
+                    main([str(fixture), "--permissions", str(permissions)])
+                self.assertEqual(1, exc.exception.code)
+            permissions.write_text(f"{prefix}CAMERA'\n", encoding="utf-8")
+            from contextlib import redirect_stdout
+            from io import StringIO
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                main([str(fixture), "--permissions", str(permissions)])
+            self.assertEqual(len(_MEDIA), len(stdout.getvalue().splitlines()))
