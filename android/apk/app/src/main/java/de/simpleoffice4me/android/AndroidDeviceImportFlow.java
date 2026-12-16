@@ -646,7 +646,9 @@ final class AndroidDeviceImportFlow {
         if (result.reviewed != null) {
             for (var row : page.rows()) {
                 var comparison = result.reviewed.comparison.get(row.id());
-                if (AndroidDeviceComparison.canUpdate(comparison, false)) eligible.add(row);
+                if (AndroidDeviceComparison.canUpdate(comparison, false)
+                        || (result.localOwner && !row.allDay() && row.series() == null
+                            && AndroidDeviceComparison.canUpdateMixedCalendar(comparison))) eligible.add(row);
                 if (result.localOwner && canExportCalendar(comparison)) onAndroid.add(row);
                 if (needsCommon(comparison)) common.add(row);
             }
@@ -760,14 +762,16 @@ final class AndroidDeviceImportFlow {
         choose(journey, msg(journey, "Choose one linked appointment", "Einen verknüpften Termin auswählen"),
                 names, index -> {
             var row = eligible.get(index);
-            var expected = page.reviewed.comparison.get(row.id()).toOffice();
+            var comparison = page.reviewed.comparison.get(row.id());
+            var expected = comparison.toOffice();
+            boolean mixed = AndroidDeviceComparison.canUpdateMixedCalendar(comparison);
             Session s = journey.session;
             load(journey, false, signal -> {
                 var batch = calendarEditBatch(journey, signal, selection, row, page.enrollment);
                 var approval = AndroidDeviceImportClient.reviewEdit(batch, expected, s.cookie, s.csrf, s.userAgent);
                 checkWorker(journey, signal);
                 return new DeviceEdit<>(row, page.enrollment, batch, approval);
-            }, edit -> showCalendarEdit(journey, selection, edit));
+            }, edit -> showCalendarEdit(journey, selection, edit, mixed));
         });
     }
 
@@ -781,12 +785,16 @@ final class AndroidDeviceImportFlow {
                 new AndroidCalendarImportProvider.Page(Collections.singletonList(row), 0, 0, false));
     }
 
-    private void showCalendarEdit(Journey journey, Selection selection, DeviceEdit<AndroidCalendarImportRecord.Row> edit) {
+    private void showCalendarEdit(Journey journey, Selection selection, DeviceEdit<AndroidCalendarImportRecord.Row> edit,
+                                  boolean mixed) {
         StringBuilder text = new StringBuilder(calendarLabel(journey, edit.row)).append("\n→ ")
                 .append(selection.target.label()).append("\n\n").append(msg(journey,
                         "Only these fields in the linked SimpleOffice appointment will change. Android is not modified.",
                         "Nur diese Felder im verknüpften SimpleOffice-Termin ändern sich. Android bleibt unverändert."));
         AndroidDeviceComparison.appendCalendarApproval(text, edit.row, edit.approval.fields(), journey.session.en);
+        if (mixed) text.append("\n\n").append(msg(journey,
+                "After saving, reopen the preview to review the SimpleOffice changes for Android separately.",
+                "Öffne nach dem Speichern die Vorschau erneut, um die SimpleOffice-Änderungen für Android getrennt zu prüfen."));
         show(journey, builder(journey).setTitle(msg(journey, "Confirm Android changes", "Android-Änderungen bestätigen"))
                 .setMessage(text.toString()).setPositiveButton(msg(journey, "Apply to SimpleOffice", "In SimpleOffice übernehmen"),
                         (ignored, which) -> commitCalendarEdit(journey, selection, edit)));
