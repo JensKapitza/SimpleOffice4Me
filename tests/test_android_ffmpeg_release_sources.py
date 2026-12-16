@@ -149,8 +149,12 @@ class Tests(unittest.TestCase):
         fingerprint = next(line.split(b":")[9] for line in keys.splitlines() if line.startswith(b"fpr:"))
         (self.source / "signer.asc").write_bytes(gpg("--armor", "--export", identity))
         detached = self.source / (self.upstream.name + ".asc")
-        gpg("--pinentry-mode", "loopback", "--passphrase", "", "--armor",
-            "--output", str(detached), "--detach-sign", str(self.upstream))
+        # setUp already created a dummy signature. Do not have batch GnuPG
+        # try to overwrite it; only replace the fixture after signing succeeds.
+        signature = gpg("--pinentry-mode", "loopback", "--passphrase", "", "--armor",
+                        "--output", "-", "--detach-sign", str(self.upstream))
+        self.assertTrue(signature.startswith(b"-----BEGIN PGP SIGNATURE-----"))
+        detached.write_bytes(signature)
         builder = self.source / "build_android_ffmpeg.sh"
         trusted_builder = self.checkout / "tools" / builder.name
 
