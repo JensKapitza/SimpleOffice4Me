@@ -4,6 +4,7 @@ from pathlib import Path
 from flask import abort, current_app, g, make_response, render_template, request
 
 from .access_control import has_feature
+from .db import get_db
 from .documents_routes_transfer import _transfer_document
 from .finance_scan_archived_source import ScanSource, render_archived_statement_sample
 from .finance_scan_sample import SCAN_SAMPLE_LIMIT_BYTES, SCAN_SAMPLE_SLOT
@@ -48,6 +49,12 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
     try:
         source = ScanSource(document_id, digest, int(page))
         sample = render_archived_statement_sample(storage_for(current_app.config["DOCUMENT_ROOT"], str(g.user["username"])), document, source, language=g.language)
+        actor = get_db().execute(
+            "SELECT id, username, is_admin, is_disabled FROM user WHERE id = ?", (g.user["id"],),
+        ).fetchone()
+        if (actor is None or actor["username"] != g.user["username"]
+                or not has_feature(actor, "documents") or not has_feature(actor, "contacts")):
+            abort(403)
         current, current_stored = _transfer_document(document_id)
         if current_stored != stored or current.get("sha256") != digest:
             return show(error="changed", status=409)

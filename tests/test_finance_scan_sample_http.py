@@ -271,3 +271,29 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             )
             con.commit()
         self.assertEqual(403, self.client.get(url).status_code)
+
+        # A regular administrator can revoke a capability while local OCR is running.
+        # The result must never survive that second authorization boundary.
+        with app.app_context():
+            con = db.get_db()
+            con.execute(
+                "DELETE FROM user_permission WHERE feature='documents' "
+                "AND user_id=(SELECT id FROM user WHERE username='scan-user')",
+            )
+            con.commit()
+
+        def during_preview(*args, **kwargs):
+            con = db.get_db()
+            con.execute(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) "
+                "SELECT id,'contacts',0,CURRENT_TIMESTAMP FROM user WHERE username='scan-user'",
+            )
+            con.commit()
+            return object()
+
+        with patch("app.finance_scan_archived_web.render_archived_statement_sample", side_effect=during_preview):
+            revoked = self.client.post(url, data={"page": "1", "_csrf_token": "m" * 40,
+                                                  "source_sha256": saved["sha256"]}, headers=headers)
+        self.assertEqual(403, revoked.status_code)
+        self.assertNotIn(b"synthetic.pdf", revoked.data)
+        self.assertNotIn(b"data:image/png", revoked.data)
