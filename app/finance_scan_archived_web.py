@@ -46,10 +46,10 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
     owner = f"user:{int(g.user['id'])}"
     archive_profiles = []
 
-    def show(*, result=None, error="", status=200, applied=None):
+    def show(*, result=None, error="", status=200, applied=None, selected_profile=""):
         return private_response(make_response(render_template(
             "finance/scan_sample.html", result=result, error=error, folders=(), applied=applied,
-            archive=archive, archive_profiles=archive_profiles,
+            archive=archive, archive_profiles=archive_profiles, selected_archive_profile=selected_profile,
         ), status))
 
     if stored.size > min(maximum, SCAN_SAMPLE_LIMIT_BYTES):
@@ -113,4 +113,4 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
         return show(error="unreadable", status=422)
     finally:
         SCAN_SAMPLE_SLOT.release()
-    return show(result=sample, applied=applied)
+    return show(result=sample, applied=applied, selected_profile=selected if applied is not None else "")

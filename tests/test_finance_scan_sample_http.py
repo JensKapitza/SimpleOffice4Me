@@ -300,6 +300,7 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
     def test_archived_statement_compares_only_the_displayed_owned_template_revision(self):
+        from bs4 import BeautifulSoup
         from app.document_store import DocumentStore
         from app.finance_scan_profiles import FolderScanProfiles
         from app.finance_scan_sample import render_scan_sample
@@ -317,7 +318,7 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         reference = profiles.save(scope, target.folder_id, target.folder_id, layout, expected_version=0)
         key = f"{target.folder_id}:{reference.version}:{reference.digest}"
         store = DocumentStore(self.root)
-        saved = store.import_upload(io.BytesIO(sample_pdf(shift=36)), "archiv-auszug.pdf", "scan-user")
+        saved = store.import_upload(io.BytesIO(sample_pdf(shift=36, pages=2)), "archiv-auszug.pdf", "scan-user")
         url = f"{self.url}/from-document/{saved['document_id']}"
         headers = {"X-CSRF-Token": "m" * 40}
         data = {"page": "1", "_csrf_token": "m" * 40,
@@ -327,6 +328,18 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         self.assertIn("Fiktiver Eingang · v1", response.get_data(as_text=True))
         self.assertIn("Erkannte Zeilen 4, 5", response.get_data(as_text=True))
+        first_page = BeautifulSoup(response.data, "html.parser")
+        selected = first_page.select_one("#scan-archive-profile option[selected]")
+        self.assertIsNotNone(selected)
+        self.assertEqual(key, selected["value"])
+        self.assertIn("Fiktiver Eingang · v1", first_page.select_one("#scan-template-comparison").get_text())
+        next_response = self.client.post(url, data={**data, "archive_profile": selected["value"], "page": "2"},
+                                        headers=headers)
+        self.assertEqual(200, next_response.status_code)
+        second_page = BeautifulSoup(next_response.data, "html.parser")
+        self.assertEqual(key, second_page.select_one("#scan-archive-profile option[selected]")["value"])
+        self.assertEqual("2", second_page.select_one("#scan-page")["value"])
+        self.assertIn("Physische Seite 2", second_page.select_one("[data-scan-template-comparison]").get_text())
         self.assertEqual(reference, profiles.read(scope, target.folder_id, target.folder_id))
         other = f"user:{actor_id + 1}"
         foreign = profiles.create_target(other, "Fremder Musterordner")
@@ -343,5 +356,7 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             stale = self.client.post(url, data=data, headers=headers)
             self.assertEqual(409, stale.status_code)
             self.assertNotIn("data:image/png", stale.get_data(as_text=True))
+            self.assertIsNone(BeautifulSoup(stale.data, "html.parser").select_one(
+                "#scan-archive-profile option[selected]"))
             render.assert_not_called()
         self.assertEqual(saved["sha256"], store.get_document(saved["document_id"])["sha256"])

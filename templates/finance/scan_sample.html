@@ -41,7 +41,7 @@
       <label class="form-label" for="scan-archive-profile">{{ 'Compare with a saved folder template (optional)' if en else 'Mit gespeicherter Ordnervorlage vergleichen (optional)' }}</label>
       <select class="form-select" name="archive_profile" id="scan-archive-profile">
         <option value="">{{ 'No comparison' if en else 'Ohne Vergleich' }}</option>
-        {% for selection, folder, version in archive_profiles %}<option value="{{ selection }}">{{ folder.label }} · v{{ version.version }}</option>{% endfor %}
+        {% for selection, folder, version in archive_profiles %}<option value="{{ selection }}"{% if selection == selected_archive_profile %} selected{% endif %}>{{ folder.label }} · v{{ version.version }}</option>{% endfor %}
       </select>
     </div>
     {% elif folders %}
