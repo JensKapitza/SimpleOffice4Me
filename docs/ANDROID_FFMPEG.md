@@ -28,3 +28,14 @@ packaging and a real playback/processing test. See the upstream
 This local-file profile supports thumbnail/probe and the tested PCM conversion.
 It does not provide libx264 or desktop RTP capture. Do not equate an available APK
 FFmpeg with any desktop codec; H.264 export remains available on configured desktop hosts.
+
+## Runner package provisioning
+
+The ordinary APK and standalone FFmpeg workflows install `patchelf` on their
+Ubuntu 24.04 amd64 runners using an isolated APT source list, metadata and archive
+directories. Both refresh and installation use the same official Noble
+release, updates and security sources, signed by the runner's Ubuntu archive
+keyring. An unrelated runner repository cannot block this step, and a failure
+from the scoped sources still aborts it. Global sources, keyrings and cached
+lists are untouched. This does not change FFmpeg source verification, target
+ABI, staged binaries or the public signing workflow.
