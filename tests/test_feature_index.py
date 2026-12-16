@@ -215,6 +215,11 @@ class FeatureIndexTest(unittest.TestCase):
                                           if route.request.url.startswith(origin + "/") else route.abort())
                             page = context.new_page()
                             page.goto(origin + "/auth/login")
+                            # Browser locale does not set SimpleOffice's session language.
+                            german = page.locator('form[action="/auth/language"] button[name="language"][value="de"]')
+                            if german.is_enabled():
+                                german.click()
+                            expect(page.locator("html")).to_have_attribute("lang", "de")
                             page.locator("#username").fill(username)
                             page.locator("#password").fill("synthetische-passphrase")
                             page.locator("form").filter(has=page.locator("#password")).locator(
