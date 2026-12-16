@@ -49,6 +49,65 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
                 with self.subTest(manifest=manifest, commit=commit), self.assertRaises(ValueError):
                     preview_metadata(apk, manifest, commit)
 
+    def test_preview_cli_does_not_emit_metadata_for_unapproved_signer_or_bytes(self):
+        import hashlib
+        import io
+        import json
+        import tempfile
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+
+        from tools.verify_project_release_apk import main
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            artifact = root / "run-42" / "simpleoffice4me-android-release-signed"
+            artifact.mkdir(parents=True)
+            apk = artifact / "SimpleOffice4Me-Android-arm64-RELEASE-20261216-42.apk"
+            apk.write_bytes(b"synthetic APK input")
+            digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+            receipt = apk.with_name(apk.name + ".sha256")
+            argv = ["verify_project_release_apk", "--root", str(root), "--run-id", "42",
+                    "--apksigner", "apksigner", "--aapt", "aapt", "--fingerprint", "a" * 64,
+                    "--preview-source", "e" * 40]
+            badging = ("package: name='de.simpleoffice4me.android' versionCode='25390020'\n"
+                       "native-code: 'arm64-v8a' \n")
+
+            def sdk(argv):
+                if argv[0] == "apksigner":
+                    return ("Verified using v1 scheme (JAR signing): true\n"
+                            "Verified using v2 scheme (APK Signature Scheme v2): true\n"
+                            f"Number of signers: 1\nSigner #1 certificate SHA-256 digest: {signer}")
+                if argv[:3] == ["aapt", "dump", "badging"]:
+                    return badging
+                if argv[:3] == ["aapt", "dump", "permissions"]:
+                    return permissions
+                self.fail(f"unexpected synthetic SDK call: {argv[:3]}")
+
+            for name, apk_hash, signer, permissions, accepted in (
+                ("verified", digest, "a" * 64, "", True),
+                ("changed bytes", "c" * 64, "a" * 64, "", False),
+                ("wrong signer", digest, "b" * 64, "", False),
+                ("sensitive permission", digest, "a" * 64, "android.permission.READ_SMS", False),
+            ):
+                with self.subTest(case=name):
+                    receipt.write_text(f"{apk_hash}  {apk.name}\n", encoding="ascii")
+                    out = io.StringIO()
+                    with (patch("sys.argv", argv), redirect_stdout(out), redirect_stderr(io.StringIO()),
+                          patch("tools.verify_project_release_apk.run_tool", side_effect=sdk) as calls):
+                        if accepted:
+                            main()
+                            result = json.loads(out.getvalue())
+                            self.assertEqual((25390020, digest, apk.name),
+                                             (result["version_code"], result["sha256"], result["asset"]))
+                        else:
+                            with self.assertRaises(SystemExit) as result:
+                                main()
+                            self.assertEqual(1, result.exception.code)
+                            self.assertEqual("", out.getvalue())
+                            if name == "changed bytes":
+                                calls.assert_not_called()
+
     def test_descriptor_is_bound_to_the_copy_before_the_publish_gate(self):
         collect, publish = PREVIEW.split("\n  publish:\n", 1)
         self.assertIn('metadata="release-files/Android-Preview.json"', collect)
