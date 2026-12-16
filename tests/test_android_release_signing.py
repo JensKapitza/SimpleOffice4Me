@@ -258,8 +258,15 @@ class AndroidReleaseSigningTest(unittest.TestCase):
         for key in ENV_KEYS + ("ANDROID_RELEASE_KEYSTORE_BASE64",):
             self.assertNotIn(key, debug_step)
         build_step = RELEASE_WORKFLOW.split("- name: Build signed release APK", 1)[1].split("- name:", 1)[0]
-        self.assertIn("run: gradle --no-daemon assembleRelease\n", build_step)
+        self.assertIn("run: gradle --no-daemon --no-build-cache --no-configuration-cache assembleRelease\n", build_step)
         self.assertNotIn("testDebugUnitTest", build_step)
+
+    def test_signed_build_does_not_share_gradle_cache_state(self) -> None:
+        setup_step = RELEASE_WORKFLOW.split("gradle/actions/setup-gradle@", 1)[1].split(
+            "\n      - ", 1,
+        )[0]
+        self.assertIn("cache-disabled: true", setup_step)
+        self.assertNotIn("cache-encryption-key:", setup_step)
 
     def test_project_release_collects_signed_android_artifact(self) -> None:
         self.assertIn("android-apk-release.yml", PROJECT_RELEASE_WORKFLOW)
