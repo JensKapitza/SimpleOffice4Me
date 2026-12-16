@@ -145,6 +145,19 @@ class V3InboxOverviewTests(unittest.TestCase):
                 self.assertNotIn("other-status.txt", html)
                 self.assertEqual({self.rows[owner].item_id}, hint_ids)
 
+    def test_authenticated_list_and_detail_are_private_and_not_stored(self):
+        for owner in ("fixture-alice", "fixture-bob"):
+            with self.subTest(owner=owner):
+                with self.client.session_transaction() as state:
+                    state.clear()
+                    state["user_id"] = self.users[owner]
+                with patch("app.v3_inbox_routes.enabled", return_value=True):
+                    for suffix in ("", "/" + self.rows[owner].item_id):
+                        response = self.client.get("/documents/inbox-v3" + suffix)
+                        self.assertEqual(200, response.status_code)
+                        self.assertTrue(response.cache_control.private)
+                        self.assertTrue(response.cache_control.no_store)
+
     def test_admin_still_sees_both_owners_and_keeps_filters(self):
         html, hint_ids = self.overview("fixture-admin")
         self.assertIn("fixture-alice.txt", html)

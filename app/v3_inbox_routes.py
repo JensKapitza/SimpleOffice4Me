@@ -9,6 +9,13 @@ from .v3_inbox import InboxStore
 
 bp=Blueprint("v3_inbox",__name__,url_prefix="/documents/inbox-v3")
 
+@bp.after_request
+def keep_inbox_responses_private(response):
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response
+
+
 @bp.app_context_processor
 def inbox_capability_context():
     return {"v3_inbox_enabled": enabled("v3.inbox")}
