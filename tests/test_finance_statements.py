@@ -270,5 +270,44 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual((1, 1, 3), (committed["created"], committed["existing"], committed["possible_duplicates"]))
 
 
+    def test_preview_includes_only_earlier_rows_that_would_be_inserted(self):
+        own = self.account["iban"]
+        sender, other = "DE12500105170648489890", "DE44500105175407324931"
+        heading = (f"IBAN: {own}\n"
+                   "Buchungsdatum;Betrag;Währung;Auftraggeber-IBAN;Empfänger-IBAN;"
+                   "Verwendungszweck;Transaktions-ID;EndToEndId;Mandatsreferenz\n")
+        rows = []
+
+        def add(day, party, purpose, expected, *, code="EUR", bank_id="", e2e="", mandate=""):
+            rows.append((f"{day};119,00;{code};{party};{own};{purpose};{bank_id};{e2e};{mandate}\n", expected))
+
+        add("2026-09-10", sender, "First", "new", bank_id="BANK")
+        add("2026-09-10", sender, "Replay", "existing", bank_id="BANK", e2e="SKIPPED")
+        add("2026-09-10", sender, "Distinct", "new", e2e="SKIPPED")
+        for day, field in (("2026-09-11", "e2e"), ("2026-09-12", "mandate")):
+            ref = {field: "REUSED"}
+            add(day, sender, "First", "new", **ref)
+            add(day, other, "Other sender", "new", **ref)
+            add(day, sender, "Other currency", "new", code="USD", **ref)
+            add(day, sender, "Same sender", "possible_duplicate", **ref)
+            add(day, "", "Unknown sender", "possible_duplicate", **ref)
+            add(day, "DE02120300000000202051", "Another sender", "possible_duplicate", **ref)
+        add("2026-09-13", sender, "Fingerprint", "new")
+        add("2026-09-13", sender, "Fingerprint", "possible_duplicate")
+        add("2026-09-13", sender, "Different purpose", "new")
+        raw = (heading + "".join(line for line, _ in rows)).encode()
+        expected = [state for _, state in rows]
+        account_id = self.account["account_id"]
+        preview = self.importer.preview(raw, "within-statement.csv", "jens")
+        self.assertEqual(expected, [row["preview_state"] for row in preview["statements"][0]["transactions"]])
+        self.assertEqual([], self.store.bank_transactions(account_id, "jens"))
+        result = self.importer.commit(raw, "within-statement.csv", "jens")
+        self.assertEqual(expected.count("new"), result["created"])
+        self.assertEqual(expected.count("existing"), result["existing"])
+        self.assertEqual(expected.count("possible_duplicate"), result["possible_duplicates"])
+        self.assertEqual(len(expected) - expected.count("existing"),
+                         len(self.store.bank_transactions(account_id, "jens")))
+
+
 if __name__ == "__main__":
     unittest.main()
