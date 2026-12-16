@@ -211,6 +211,51 @@ class PurePythonPbfTests(unittest.TestCase):
             self.assertTrue(status["resumed"])
             self.assertGreater(status["resume_bytes"], 0)
 
+    def test_missing_staging_after_completed_status_failure_can_resume_next_build(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = PurePythonAddressIndex(Path(root))
+            index.data_dir.mkdir(parents=True)
+            source = index.data_dir / "test-latest.osm.pbf"
+            _write_pbf(source, [[self._node(101)], [self._node(102)], [self._node(103)]])
+            data = source.read_bytes()
+            write_status = index._write_build_status
+
+            def fail_completion(**fields):
+                if fields.get("completed_at"):
+                    raise OSError(errno.ENOSPC, "status volume")
+                return write_status(**fields)
+
+            with patch.object(index, "_write_build_status", side_effect=fail_completion), self.assertLogs(
+                "app.osm_pbf", "WARNING"
+            ):
+                self.assertEqual(3, index.build(source)["stored"])
+            self.assertTrue(index._build_status()["parse_complete"])
+            self.assertFalse(index._build_status()["completed_at"])
+            self.assertFalse(index.staging_db_path.exists())
+
+            import_pbf = index._import_pbf_resumable
+
+            def interrupt_import(db, path, fingerprint, *, city="", progress=None):
+                def interrupt(stats, offset):
+                    if stats["processed"] >= 1:
+                        raise RuntimeError("intentional second interruption")
+
+                return import_pbf(db, path, fingerprint, city=city, progress=interrupt)
+
+            with patch.object(index, "_import_pbf_resumable", side_effect=interrupt_import):
+                with self.assertRaisesRegex(RuntimeError, "intentional second interruption"):
+                    index.build(source)
+            self.assertFalse(index._build_status()["parse_complete"])
+            with index._open_db(index.staging_db_path, staging=True) as db:
+                self.assertEqual(1, db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
+            self.assertEqual(["103"], [row["osm_id"] for row in index.search("Teststr. 103 47137 Duisburg")])
+
+            self.assertEqual(3, index.build(source)["stored"])
+            self.assertTrue(index.status()["resumed"])
+            self.assertGreater(index.status()["resume_bytes"], 0)
+            self.assertEqual(["103"], [row["osm_id"] for row in index.search("Teststr. 103 47137 Duisburg")])
+            self.assertEqual(data, source.read_bytes())
+
     def test_promotion_failure_keeps_previous_addresses_and_source(self):
         with tempfile.TemporaryDirectory() as root:
             index = PurePythonAddressIndex(Path(root))
