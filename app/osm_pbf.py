@@ -639,6 +639,12 @@ class PurePythonAddressIndex(LocalAddressIndex):
         if (
             previous_build.get("source_fingerprint") != fingerprint
             or previous_build.get("parser_version") != PARSER_VERSION
+            # A completed publication is not a resumable staging build. Remove
+            # any leftovers from post-commit cleanup before opening it again.
+            or previous_build.get("completed_at")
+            # The final checkpoint write may fail after staging has been removed.
+            # Never carry a completed-parse marker into a fresh staging database.
+            or (previous_build.get("parse_complete") and not self.staging_db_path.is_file())
         ):
             self._discard_stale_build()
             previous_build = {}
