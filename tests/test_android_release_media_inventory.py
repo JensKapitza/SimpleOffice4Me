@@ -67,7 +67,7 @@ class NativeMediaInventoryTest(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("bash"), "requires Linux CI tools")
 class MediaRehearsalSignatureTest(unittest.TestCase):
-    def run_rehearsal_through_signature_check(self, report, *, verification_exit=0):
+    def run_rehearsal_through_signature_check(self, report, *, verification_exit=0, extra_scheme="none"):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "tools").mkdir()
@@ -103,12 +103,27 @@ fi
 """)
             tool(build_tools, "apksigner", """
 if [[ "$1" == verify ]]; then
-    printf '%s\\n' "$(basename "${!#}")" >> "$TRACE"
+    candidate="${!#}"
+    name="$(basename "$candidate")"
+    printf '%s\\n' "$name" >> "$TRACE"
     printf '%s\\n' "$CERTIFICATE_REPORT"
+    if [[ "$name" == test-*.apk ]] &&
+        { [[ "$EXTRA_SCHEME" == forced ]] ||
+          { [[ "$EXTRA_SCHEME" == default ]] && ! grep -Fxq v2-only "$candidate"; }; }; then
+        printf '%s\\n' 'Verified using v3 scheme (APK Signature Scheme v3): true' \
+            'V3 Signer: certificate SHA-256 digest: 89ab89ab89ab89ab89ab89ab89ab89ab89ab89ab89ab89ab89ab89ab89ab89ab'
+    fi
     exit "$VERIFICATION_EXIT"
 fi
+settings=" $* "
 while [[ "$1" != --out ]]; do shift; done
-touch "$2"
+if [[ "$settings" == *' --v2-signing-enabled true '* &&
+      "$settings" == *' --v3-signing-enabled false '* &&
+      "$settings" == *' --v4-signing-enabled false '* ]]; then
+    printf '%s\\n' v2-only > "$2"
+else
+    touch "$2"
+fi
 """)
             tool(build_tools, "zipalign", "exit 21\n")
             tool(build_tools, "aapt", "exit 22\n")
@@ -126,7 +141,7 @@ touch "$2"
                 "SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS": disposable_stage,
                 "SIMPLEOFFICE_ANDROID_FFMPEG_NOTICE": disposable_stage,
                 "CERTIFICATE_REPORT": report, "VERIFICATION_EXIT": str(verification_exit),
-                "TRACE": str(trace),
+                "TRACE": str(trace), "EXTRA_SCHEME": extra_scheme,
             }
             result = subprocess.run(
                 ["bash", str(runner), *(str(apk) for apk in fixture_apks)],
@@ -153,12 +168,30 @@ touch "$2"
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("16 KiB package alignment check failed", result.stderr)
 
+    def test_signing_profile_prevents_extra_schemes_in_disposable_test_apks(self):
+        result, checked = self.run_rehearsal_through_signature_check(self.signer_report(), extra_scheme="default")
+        self.assertEqual(checked, [
+            "app-release-rehearsal.apk", "test-ffmpeg.apk", "test-pdf.apk", "test-piper.apk",
+        ])
+        self.assertIn("16 KiB package alignment check failed", result.stderr)
+
+    def test_unexpected_scheme_is_rejected_with_sanitized_diagnostics(self):
+        result, checked = self.run_rehearsal_through_signature_check(self.signer_report(), extra_scheme="forced")
+        self.assertEqual(checked, ["app-release-rehearsal.apk", "test-ffmpeg.apk"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unexpected additional instrumentation APK signature scheme", result.stderr)
+        self.assertIn("count-fields=1 certificate-fields=2 schemes=v2,v3", result.stderr)
+        self.assertNotIn("89ab" * 16, result.stderr)
+        self.assertNotIn(hashlib.sha256(b"fixture-certificate").hexdigest(), result.stderr)
+
     def test_rejects_bad_signer_proof_before_reaching_alignment(self):
         for report, reason, status in (
             (self.signer_report(v2="false"), "v2 did not verify", 0),
             (self.signer_report(count=2), "exactly one APK signer", 0),
             (self.signer_report(digest="0" * 64), "does not match the rehearsal key", 0),
             (self.signer_report(digest="a" * 63), "one recognized APK signer", 0),
+            (self.signer_report(label="Signer #2"), "one recognized APK signer", 0),
+            (self.signer_report(label="Source Stamp Signer"), "one recognized APK signer", 0),
             (self.signer_report() + "\nV3 Signer: certificate SHA-256 digest: " + "0" * 64,
              "one recognized APK signer", 0),
             (self.signer_report(), "APK signature verification failed", 1),
