@@ -579,6 +579,12 @@ def statement_scan_sample():
     return show(result=sample, applied=applied)
 
 
+@bp.route("/statements/scan-sample/from-document/<document_id>", methods=("GET", "POST"))
+@login_required
+def statement_scan_archived(document_id: str):
+    from .finance_scan_archived_web import preview_archived_statement
+    return preview_archived_statement(document_id, _finance_controls()[0], _private_finance_response)
+
 def _scan_profile_owner() -> str:
     return f"user:{int(g.user['id'])}"
 

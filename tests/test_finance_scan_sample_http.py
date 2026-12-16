@@ -222,3 +222,52 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             self.assertEqual(denied.status_code, 404)
             self.assertNotIn("Fremder Musterordner", denied.get_data(as_text=True))
             reader.assert_not_called()
+
+    def test_existing_pdf_opens_read_only_without_reupload_or_changed_revision(self):
+        import shutil
+        from app.document_store import DocumentStore
+        from reportlab.pdfgen import canvas
+
+        if not (shutil.which("pdftotext") and shutil.which("pdftoppm")):
+            self.skipTest("local Poppler is required")
+        stream = io.BytesIO()
+        pdf = canvas.Canvas(stream, pagesize=(600, 800))
+        pdf.drawString(40, 750, "Seite 1 / 1")
+        pdf.drawString(40, 550, "02.11.2026")
+        pdf.drawString(200, 550, "Synthetic booking")
+        pdf.drawString(480, 550, "+125,00")
+        pdf.save()
+        store = DocumentStore(self.root)
+        saved = store.import_upload(io.BytesIO(stream.getvalue()), "synthetic.pdf", "scan-user")
+        doc = saved["document_id"]
+        url = f"{self.url}/from-document/{doc}"
+        headers = {"X-CSRF-Token": "m" * 40}
+        linked = self.client.get(f"/documents/{doc}")
+        self.assertIn(b"Als Kontoauszug pr", linked.data)
+        self.assertIn(url.encode(), linked.data)
+        with patch("app.finance_scan_archived_web.render_archived_statement_sample") as render:
+            self.assertEqual(302, app.test_client().get(url).status_code)
+            self.assertEqual(403, self.client.post(url, data={"page": "1"}).status_code)
+            get = self.client.get(url)
+            self.assertEqual(200, get.status_code)
+            self.assertIn(b"Gespeichertes PDF", get.data)
+            self.assertNotIn(b'type="file"', get.data)
+            self.assertIn(b"no-store", get.headers["Cache-Control"].encode())
+            stale = self.client.post(url, data={"page": "1", "_csrf_token": "m" * 40,
+                                                "source_sha256": "0" * 64}, headers=headers)
+            self.assertEqual(409, stale.status_code)
+            render.assert_not_called()
+        result = self.client.post(url, data={"page": "1", "_csrf_token": "m" * 40,
+                                             "source_sha256": saved["sha256"]}, headers=headers)
+        self.assertEqual(200, result.status_code)
+        self.assertIn(b"data:image/png;base64,", result.data)
+        self.assertIn(b"Buchungstabelle", result.data)
+        self.assertEqual(saved["sha256"], store.get_document(doc)["sha256"])
+        with app.app_context():
+            con = db.get_db()
+            con.execute(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) "
+                "SELECT id,'documents',0,CURRENT_TIMESTAMP FROM user WHERE username='scan-user'",
+            )
+            con.commit()
+        self.assertEqual(403, self.client.get(url).status_code)

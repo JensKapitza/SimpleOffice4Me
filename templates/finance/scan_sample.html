@@ -20,14 +20,20 @@
       'unknown_profile': 'The folder template is unavailable.' if en else 'Die Ordnervorlage ist nicht verfügbar.',
       'busy': 'The local reader is busy or unavailable.' if en else 'Lokale Analyse gerade belegt oder nicht verfügbar.',
       'invalid': 'Choose a PDF and a page number from 1 to 100.' if en else 'Wähle ein PDF und eine Seitenzahl von 1 bis 100.',
+      'changed': 'This archived PDF was replaced. Review the current file before trying again.' if en else 'Das archivierte PDF wurde ersetzt. Prüfe die aktuelle Datei, bevor du es erneut analysierst.',
       'large': 'The PDF is too large.' if en else 'Das PDF überschreitet das Größenlimit.',
       'unreadable': 'This page could not be analysed.' if en else 'Diese Seite konnte nicht analysiert werden.',
     } %}
     <div class="alert alert-warning" role="alert">{{ errors.get(error, errors.unreadable) }}</div>
   {% endif %}
-  <form method="post" enctype="multipart/form-data" class="row g-3 mb-4">
+  <form method="post"{% if not archive %} enctype="multipart/form-data"{% endif %} class="row g-3 mb-4">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    {% if archive %}
+    <div class="col-md-6"><strong>{{ 'Saved PDF' if en else 'Gespeichertes PDF' }}:</strong> <a href="{{ url_for('documents.detail', document_id=archive.document_id) }}">{{ archive.name }}</a></div>
+    <input type="hidden" name="source_sha256" value="{{ archive.sha256 }}">
+    {% else %}
     <div class="col-md-6"><label for="scan-sample" class="form-label">PDF</label><input id="scan-sample" name="sample" type="file" accept=".pdf,application/pdf" class="form-control" required></div>
+    {% endif %}
     <div class="col-md-3"><label for="scan-page" class="form-label">{{ 'Physical page' if en else 'Physische Dateiseite' }}</label><input id="scan-page" name="page" type="number" min="1" max="100" value="{{ result.page if result else 1 }}" class="form-control" required></div>
     {% if folders %}
     <div class="col-md-12">

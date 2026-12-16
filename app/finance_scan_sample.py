@@ -50,21 +50,28 @@ def render_scan_sample(payload: bytes, page: int, *, language: str) -> ScanSampl
         raise ValueError("invalid statement sample")
     if type(page) is not int or not 1 <= page <= 100:
         raise ValueError("invalid statement sample page")
+    with TemporaryDirectory(prefix="simpleoffice-finance-sample-") as directory:
+        source = Path(directory) / "sample.pdf"
+        source.write_bytes(payload)
+        return render_staged_scan_sample(source, page, language=language)
+
+
+def render_staged_scan_sample(source: Path, page: int, *, language: str) -> ScanSample:
+    """Render a single already-authorized staged file using the same sample layout."""
+    if type(page) is not int or not 1 <= page <= 100:
+        raise ValueError("invalid statement sample page")
     rasterizer = shutil.which("pdftoppm")
     if not rasterizer:
         raise ReadAloudError("ocr_unavailable", 503)
-    with TemporaryDirectory(prefix="simpleoffice-finance-sample-") as directory:
-        document = Path(directory) / "sample.pdf"
-        document.write_bytes(payload)
-        rows = extract_statement_page(document, page, language=language, usable=_has_bookings)
-        if not rows:
-            raise ValueError("scan sample contains no recognized words")
-        png = bounded_tool_output(
-            [rasterizer, "-f", str(page), "-l", str(page), "-scale-to", str(_SAMPLE_MAX_EDGE),
-             "-singlefile", "-gray", "-png", str(document)],
-            max_output=4 * 1024 * 1024, timeout=8, env=bounded_ocr_environment(),
-            unavailable_code="ocr_unavailable", failure_code="ocr_render_failed", timeout_code="ocr_timeout",
-        )
+    rows = extract_statement_page(source, page, language=language, usable=_has_bookings)
+    if not rows:
+        raise ValueError("scan sample contains no recognized words")
+    png = bounded_tool_output(
+        [rasterizer, "-f", str(page), "-l", str(page), "-scale-to", str(_SAMPLE_MAX_EDGE),
+         "-singlefile", "-gray", "-png", str(source)],
+        max_output=4 * 1024 * 1024, timeout=8, env=bounded_ocr_environment(),
+        unavailable_code="ocr_unavailable", failure_code="ocr_render_failed", timeout_code="ocr_timeout",
+    )
     if len(png) < 33 or png[:16] != b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR":
         raise ValueError("invalid sample raster")
     width, height = struct.unpack(">II", png[16:24])
