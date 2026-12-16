@@ -90,6 +90,15 @@ def _evidence(row: LayoutRow, number: int) -> RowEvidence:
     )
 
 
+def nearby_continuation(
+    previous: tuple[float, float, float, float], current: tuple[float, float, float, float],
+) -> bool:
+    """Only join a physically adjacent line, never a distant footer in the same column."""
+    height = min(previous[3] - previous[1], current[3] - current[1])
+    gap = current[1] - previous[3]
+    return height > 0 and -0.5 * height <= gap <= min(0.026, 1.65 * height)
+
+
 def parse_statement_rows(
     rows: Sequence[LayoutRow], columns: Mapping[str, tuple[float, float]], *,
     top: float, bottom: float,
@@ -115,7 +124,8 @@ def parse_statement_rows(
         continuation = cells.get("purpose", cells.get("party_and_purpose", ""))
         if (not unassigned and set(cells) in ({"purpose"}, {"party_and_purpose"}) and drafts
                 and drafts[-1].booking_date and drafts[-1].amount_cents is not None
-                and not drafts[-1].warnings):
+                and not drafts[-1].warnings
+                and nearby_continuation(drafts[-1].evidence[-1].bounds, evidence.bounds)):
             previous = drafts[-1]
             new_cells = dict(previous.cells)
             new_cells["purpose"] = " ".join(filter(None, (new_cells.get("purpose"), continuation)))

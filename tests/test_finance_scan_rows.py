@@ -27,7 +27,7 @@ class FinanceScanRowTests(unittest.TestCase):
         rows = [line(0.10, (.05, "Konto K-001")),
                 line(.30, (.05, "04.11.2026"), (.14, "0042"), (.25, "Papierhaus"), (.4, "Material"),
                      (.80, "−39,90")),
-                line(.34, (.40, "Bestellung 09/26")),
+                line(.32, (.40, "Bestellung 09/26")),
                 line(.85, (.4, "Übertrag"))]
         draft, = parse_statement_rows(rows, SIGNED, top=.25, bottom=.65)
         self.assertEqual((draft.booking_date, draft.amount_cents, draft.warnings), ("2026-11-04", -3990, ()))
@@ -51,7 +51,7 @@ class FinanceScanRowTests(unittest.TestCase):
         combined["party_and_purpose"] = (.23, .70)
         rows = [line(.30, (.05, "04.11.2026"), (.25, "Papierhaus"), (.35, "/"), (.44, "Material"),
                      (.80, "−39,90")),
-                line(.34, (.30, "Bestellung 09/26")),
+                line(.32, (.30, "Bestellung 09/26")),
                 line(.42, (.05, "05.11.2026"), (.24, "Nicht trennbar"), (.80, "+9,00"))]
         first, second = parse_statement_rows(rows, combined, top=.25, bottom=.65)
         self.assertEqual(first.cells["counterparty"], "Papierhaus")
@@ -59,6 +59,16 @@ class FinanceScanRowTests(unittest.TestCase):
         self.assertEqual(len(first.evidence), 2)
         self.assertEqual(second.cells["party_and_purpose"], "Nicht trennbar")
         self.assertEqual(second.warnings, ("unsplit_party_purpose",))
+
+    def test_far_purpose_only_footer_is_not_appended(self):
+        rows = [line(.30, (.05, "04.11.2026"), (.4, "Material"), (.80, "−39,90")),
+                line(.32, (.40, "Bestellung 09/26")),
+                line(.51, (.40, "Kundenhinweis zum Jahresende"))]
+        first, footer = parse_statement_rows(rows, SIGNED, top=.25, bottom=.65)
+        self.assertEqual(first.cells["purpose"], "Material Bestellung 09/26")
+        self.assertEqual(len(first.evidence), 2)
+        self.assertIn("invalid_date", footer.warnings)
+        self.assertEqual(footer.evidence[0].raw_text, "Kundenhinweis zum Jahresende")
 
     def test_incomplete_date_and_unmapped_word_retained_for_review(self):
         rows = [line(.30, (.05, "04.11."), (.8, "−39,90"), (.95, "x"))]
