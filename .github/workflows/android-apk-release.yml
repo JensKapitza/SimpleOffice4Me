@@ -143,6 +143,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           gradle-version: '8.13'
+          # Never import or export shared Gradle state in the signing job.
+          cache-disabled: true
 
       - name: Preflight native Chaquopy wheel availability
         run: |
@@ -195,7 +197,7 @@ jobs:
           SIMPLEOFFICE_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
           SIMPLEOFFICE_RELEASE_KEY_ALIAS: simpleoffice-release
           SIMPLEOFFICE_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
-        run: gradle --no-daemon assembleRelease
+        run: gradle --no-daemon --no-build-cache --no-configuration-cache assembleRelease
 
       - name: Scrub release keystore from the runner
         if: always()
