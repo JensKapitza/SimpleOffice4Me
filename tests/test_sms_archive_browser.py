@@ -61,7 +61,10 @@ class SmsArchiveBrowserTests(PublicHttpTestCase):
                 )
                 preview_button = range_form.locator('button[value="preview"]')
                 departures = []
-                on_download = departures.append
+
+                def on_download(download):
+                    departures.append(download)
+
                 page.on("download", on_download)
                 with page.expect_response(lambda reply: reply.url.endswith("/communication/sms/backup-range")
                                           and reply.request.method == "POST") as preview:
