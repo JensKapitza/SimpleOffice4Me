@@ -1,7 +1,11 @@
 import hashlib
 from io import BytesIO
 from pathlib import Path
+import os
+import shutil
 import struct
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 import warnings
@@ -59,3 +63,108 @@ class NativeMediaInventoryTest(unittest.TestCase):
             with redirect_stdout(stdout):
                 main([str(fixture), "--permissions", str(permissions)])
             self.assertEqual(len(_MEDIA), len(stdout.getvalue().splitlines()))
+
+
+@unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("bash"), "requires Linux CI tools")
+class MediaRehearsalSignatureTest(unittest.TestCase):
+    def run_rehearsal_through_signature_check(self, report, *, verification_exit=0):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "tools").mkdir()
+            (root / "android/apk").mkdir(parents=True)
+            runner = root / "tools/run_android_release_media_rehearsal.sh"
+            shutil.copyfile(Path(__file__).resolve().parents[1] / "tools" / runner.name, runner)
+            fake_bin = root / "bin"
+            build_tools = root / "sdk/build-tools/37"
+            for directory in (fake_bin, build_tools, root / "temp", root / "stage"):
+                directory.mkdir(parents=True, exist_ok=True)
+
+            def tool(directory, name, script):
+                executable = directory / name
+                executable.write_text("#!/usr/bin/env bash\nset -eu\n" + script, encoding="utf-8")
+                executable.chmod(0o700)
+
+            tool(fake_bin, "gradle", """
+case "$*" in
+    *assembleDebugAndroidTest) output=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk ;;
+    *assembleRelease) output=app/build/outputs/apk/release/app-release.apk ;;
+    *) exit 20 ;;
+esac
+mkdir -p "$(dirname "$output")"
+touch "$output"
+""")
+            tool(fake_bin, "keytool", """
+if [[ "$1" == -exportcert ]]; then
+    printf fixture-certificate
+else
+    while [[ "$1" != -keystore ]]; do shift; done
+    touch "$2"
+fi
+""")
+            tool(build_tools, "apksigner", """
+if [[ "$1" == verify ]]; then
+    printf '%s\\n' "$(basename "${!#}")" >> "$TRACE"
+    printf '%s\\n' "$CERTIFICATE_REPORT"
+    exit "$VERIFICATION_EXIT"
+fi
+while [[ "$1" != --out ]]; do shift; done
+touch "$2"
+""")
+            tool(build_tools, "zipalign", "exit 21\n")
+            tool(build_tools, "aapt", "exit 22\n")
+            fixture_apks = [root / name for name in ("piper.apk", "ffmpeg.apk")]
+            for apk in fixture_apks:
+                apk.touch()
+            disposable_stage = str(root / "stage")
+            trace = root / "verify.txt"
+            env = {
+                "PATH": f"{fake_bin}:{os.environ['PATH']}",
+                "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request",
+                "RUNNER_TEMP": str(root / "temp"), "ANDROID_HOME": str(root / "sdk"),
+                "SIMPLEOFFICE_ANDROID_ABI": "arm64-v8a",
+                "SIMPLEOFFICE_ANDROID_PIPER_STAGE": disposable_stage,
+                "SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS": disposable_stage,
+                "SIMPLEOFFICE_ANDROID_FFMPEG_NOTICE": disposable_stage,
+                "CERTIFICATE_REPORT": report, "VERIFICATION_EXIT": str(verification_exit),
+                "TRACE": str(trace),
+            }
+            result = subprocess.run(
+                ["bash", str(runner), *(str(apk) for apk in fixture_apks)],
+                check=False, capture_output=True, text=True, env=env, timeout=15,
+            )
+            return result, trace.read_text(encoding="utf-8").splitlines()
+
+    def signer_report(self, label="V2 Signer:", *, digest=None, count=1, v2="true"):
+        if digest is None:
+            digest = hashlib.sha256(b"fixture-certificate").hexdigest()
+        return (
+            f"Verified using v2 scheme (APK Signature Scheme v2): {v2}\n"
+            f"Number of signers: {count}\n"
+            f"{label} certificate SHA-256 digest: {digest}"
+        )
+
+    def test_accepts_both_sdk_labels_and_checks_every_apk(self):
+        for label in ("V2 Signer:", "Signer #1"):
+            with self.subTest(label=label):
+                result, checked = self.run_rehearsal_through_signature_check(self.signer_report(label))
+                self.assertEqual(checked, [
+                    "app-release-rehearsal.apk", "test-ffmpeg.apk", "test-pdf.apk", "test-piper.apk",
+                ])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("16 KiB package alignment check failed", result.stderr)
+
+    def test_rejects_bad_signer_proof_before_reaching_alignment(self):
+        for report, reason, status in (
+            (self.signer_report(v2="false"), "v2 did not verify", 0),
+            (self.signer_report(count=2), "exactly one APK signer", 0),
+            (self.signer_report(digest="0" * 64), "does not match the rehearsal key", 0),
+            (self.signer_report(digest="a" * 63), "one recognized APK signer", 0),
+            (self.signer_report() + "\nV3 Signer: certificate SHA-256 digest: " + "0" * 64,
+             "one recognized APK signer", 0),
+            (self.signer_report(), "APK signature verification failed", 1),
+        ):
+            with self.subTest(reason=reason):
+                result, checked = self.run_rehearsal_through_signature_check(report, verification_exit=status)
+                self.assertEqual(checked, ["app-release-rehearsal.apk"])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
