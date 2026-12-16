@@ -256,6 +256,49 @@ class PurePythonPbfTests(unittest.TestCase):
             self.assertEqual(["103"], [row["osm_id"] for row in index.search("Teststr. 103 47137 Duisburg")])
             self.assertEqual(data, source.read_bytes())
 
+    def test_completed_staging_count_must_match_before_resumed_publication(self):
+        for case in ("valid", "missing_row", "missing_count", "invalid_count"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                index = PurePythonAddressIndex(Path(root))
+                index.data_dir.mkdir(parents=True)
+                source = index.data_dir / "test-latest.osm.pbf"
+                _write_pbf(source, [[self._node(101)]])
+                index.build(source)
+                _write_pbf(source, [[self._node(102), self._node(103)]])
+                data = source.read_bytes()
+
+                # The parse completed but the live transaction could not start.
+                with patch.object(index, "_promote_staging_index", side_effect=OSError(errno.ENOSPC, "disk")):
+                    with self.assertRaises(OSError):
+                        index.build(source)
+                checkpoint = index._build_status()
+                self.assertTrue(checkpoint["parse_complete"])
+                self.assertEqual(2, checkpoint["imported_stored"])
+
+                if case == "missing_row":
+                    with index._open_db(index.staging_db_path, staging=True) as db:
+                        db.execute("DELETE FROM address WHERE osm_id = ?", ("103",))
+                elif case == "missing_count":
+                    index._write_build_status(imported_stored=None)
+                elif case == "invalid_count":
+                    index._write_build_status(imported_stored="2")
+
+                if case == "valid":
+                    self.assertEqual(2, index.build(source)["stored"])
+                    self.assertTrue(index.status()["resumed"])
+                    self.assertEqual(["102"], [row["osm_id"] for row in index.search("Teststr. 102 47137 Duisburg")])
+                else:
+                    with patch.object(index, "_promote_staging_index", wraps=index._promote_staging_index) as promote:
+                        with self.assertRaisesRegex(RuntimeError, "staging checkpoint is incomplete"):
+                            index.build(source)
+                        promote.assert_not_called()
+                    self.assertEqual(["101"], [row["osm_id"] for row in index.search("Teststr. 101 47137 Duisburg")])
+                    self.assertEqual([], index.search("Teststr. 102 47137 Duisburg"))
+                    with index._open_db(index.staging_db_path, staging=True) as db:
+                        self.assertEqual(1 if case == "missing_row" else 2,
+                                         db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
+                self.assertEqual(data, source.read_bytes())
+
     def test_promotion_failure_keeps_previous_addresses_and_source(self):
         with tempfile.TemporaryDirectory() as root:
             index = PurePythonAddressIndex(Path(root))
