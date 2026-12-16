@@ -54,7 +54,10 @@ for input in "$piper_test" "$ffmpeg_test" "$stage/raw-pdf.apk"; do
       "$ffmpeg_test") instrument=ffmpeg ;;
       *) instrument=pdf ;;
     esac
-    "$apksigner" sign --ks "$key" --ks-key-alias "$alias" --ks-pass env:MEDIA_REHEARSAL_PASSWORD \
+    # These disposable instrumentation APKs need the same v2 certificate as
+    # the app, not SDK-dependent extra schemes or a v4 sidecar.
+    "$apksigner" sign --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false \
+        --ks "$key" --ks-key-alias "$alias" --ks-pass env:MEDIA_REHEARSAL_PASSWORD \
         --key-pass env:MEDIA_REHEARSAL_PASSWORD --out "$stage/test-$instrument.apk" "$input"
 done
 rm -- "$key"
@@ -64,20 +67,34 @@ rehearsal_error() {
     printf 'Android media rehearsal: %s (%s)\n' "$2" "${1##*/}" >&2
     exit 1
 }
+signer_report_error() {
+    # Never echo the raw report, certificate fingerprint or subject DN.
+    local verified_schemes
+    verified_schemes=$(sed -nE 's/^Verified using (v1|v2|v3|v3\.1|v3\.2|v4) scheme \([^)]*\): true$/\1/p' \
+        "$stage/certificate.txt" | paste -sd ',' -)
+    printf 'Android media rehearsal signer report: count-fields=%d certificate-fields=%d schemes=%s\n' \
+        "${#signer_counts[@]}" "${#digest_lines[@]}" "${verified_schemes:-none}" >&2
+    rehearsal_error "$candidate" "$1"
+}
 for candidate in "$apk" "$stage"/test-*.apk; do
     "$apksigner" verify --verbose --print-certs "$candidate" > "$stage/certificate.txt" ||
         rehearsal_error "$candidate" 'APK signature verification failed'
-    grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' "$stage/certificate.txt" ||
-        rehearsal_error "$candidate" 'APK Signature Scheme v2 did not verify'
     mapfile -t signer_counts < <(grep '^Number of signers:' "$stage/certificate.txt")
+    mapfile -t digest_lines < <(grep -i ' certificate SHA-256 digest:' "$stage/certificate.txt")
+    grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' "$stage/certificate.txt" ||
+        signer_report_error 'APK Signature Scheme v2 did not verify'
     [[ ${#signer_counts[@]} == 1 && "${signer_counts[0]}" == 'Number of signers: 1' ]] ||
-        rehearsal_error "$candidate" 'expected exactly one APK signer'
+        signer_report_error 'expected exactly one APK signer'
+    if [[ "$candidate" == "$stage"/test-*.apk ]] &&
+        grep -Eq '^Verified using (v3(\.[12])?|v4) scheme \([^)]*\): true$|^Verified for SourceStamp: true$' \
+            "$stage/certificate.txt"; then
+        signer_report_error 'unexpected additional instrumentation APK signature scheme'
+    fi
     # Android Build Tools use either the numbered or scheme-specific label.
     # Do not silently ignore additional certificate fingerprints.
-    mapfile -t digest_lines < <(grep -i ' certificate SHA-256 digest:' "$stage/certificate.txt")
-    signer_line='^(Signer #[0-9]+|V2 Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$'
+    signer_line='^(Signer #1|V2 Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$'
     [[ ${#digest_lines[@]} == 1 && "${digest_lines[0]}" =~ $signer_line ]] ||
-        rehearsal_error "$candidate" 'expected one recognized APK signer certificate SHA-256'
+        signer_report_error 'expected one recognized APK signer certificate SHA-256'
     signer=${BASH_REMATCH[2]}
     [[ "${signer,,}" == "$certificate" ]] ||
         rehearsal_error "$candidate" 'APK signer certificate does not match the rehearsal key'
