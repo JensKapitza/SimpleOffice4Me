@@ -15,6 +15,7 @@ TRUSTED_REVIEWERS = frozenset({1228189})  # GitHub user ID of JensKapitza (not d
 STATUS = "agent-role-reviews"
 REPO = "JensKapitza/SimpleOffice4Me"
 BASE = "main"
+RECHECK = "/role-review-recheck"
 SHA = re.compile(r"[0-9a-f]{40}")
 HEADER = re.compile(
     r"<!-- simpleoffice-role-review:v1 role=([a-z]+) head=([0-9a-f]{40})"
@@ -105,11 +106,7 @@ class Github:
         raise ValueError("GitHub collection exceeds safe scan limit")
 
 
-def get_number(event, payload, manual):
-    if event == "workflow_dispatch":
-        if not re.fullmatch(r"[1-9][0-9]{0,8}", manual):
-            raise ValueError("a positive pull request number is required")
-        return int(manual)
+def get_number(event, payload):
     if event == "pull_request_target":
         return payload["number"]
     if event == "issue_comment" and payload["issue"].get("pull_request"):
@@ -117,7 +114,8 @@ def get_number(event, payload, manual):
         # deleting another user's evidence must also trigger a re-evaluation.
         comment = payload["comment"]
         if (comment.get("user") or {}).get("id") in TRUSTED_REVIEWERS:
-            if payload["action"] != "created" or (comment.get("body") or "").startswith(
+            body = comment.get("body") or ""
+            if payload["action"] != "created" or body == RECHECK or body.startswith(
                 "<!-- simpleoffice-role-review:v1 "
             ):
                 return payload["issue"]["number"]
@@ -143,8 +141,8 @@ def matching_pulls(github, head):
 
 
 
-def affected_heads(github, event, payload, manual):
-    number = get_number(event, payload, manual)
+def affected_heads(github, event, payload):
+    number = get_number(event, payload)
     if number is None:
         return []
     if type(number) is not int or number < 1:
@@ -227,7 +225,7 @@ def main():
     if sys.argv[1:] == ["select-heads"]:
         payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
         heads = affected_heads(
-            github, os.environ["GITHUB_EVENT_NAME"], payload, os.environ.get("MANUAL_PR", ""),
+            github, os.environ["GITHUB_EVENT_NAME"], payload,
         )
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
             handle.write(f"heads={json.dumps(heads)}\n")

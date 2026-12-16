@@ -55,20 +55,21 @@ nacheinander ausgeführt. Beim Schließen oder Wechsel der SHA werden
 verbleibende PRs neu geprüft; eine SHA ohne offenen Main-PR verliert
 ihre frühere Freigabe.
 
-1. Workflow nach Review in `main` übernehmen. Für bestehende PRs:
-   Actions → Agent role review gate → Run workflow, Branch `main`,
-   PR-Nummer eintragen. Prüfen, dass ein Probe-PR bei fehlenden Kommentaren
-   fehlschlägt und der Status wirklich am unveränderten PR-Head ankommt.
-   Kommentare aus dem eingebauten `GITHUB_TOKEN` lösen nicht automatisch
-   einen anderen Workflow aus; für solche Fälle manuell neu prüfen.
+1. Workflow nach Review in `main` übernehmen. Für bestehende PRs als
+   autorisiertes GitHub-Konto im PR einen separaten Kommentar mit exakt
+   `/role-review-recheck` schreiben (ohne Parameter oder Codeformatierung).
+   Prüfen, dass ein Probe-PR bei fehlenden Kommentaren fehlschlägt und der
+   Status am unveränderten PR-Head ankommt. Kommentare aus dem eingebauten
+   `GITHUB_TOKEN` lösen nicht automatisch einen anderen Workflow aus; für
+   solche Fälle den Befehl über ein autorisiertes Konto posten.
    Wird ein Main-PR auf einen anderen Zielbranch umgestellt, kann bei
    gleicher SHA der Status eines weiterhin offenen Main-PRs veraltet sein:
    Der Workflow lauscht bewusst nur auf Main-PR-Ereignisse und startet
-   keinen Code aus einem anderen Zielbranch. In diesem Fall **die Nummer
-   des verbliebenen Main-PRs** im manuellen Lauf angeben. Dieser berechnet
-   den Status aus den jetzt offenen Main-PRs neu. Bei einem veralteten
-   Status nicht mergen; der Integrationslauf prüft den aktuellen PR
-   unabhängig davon.
+   keinen Code aus einem anderen Zielbranch. In diesem Fall
+   `/role-review-recheck` im **verbliebenen Main-PR** kommentieren. Der
+   Workflow berechnet den Status aus den jetzt offenen Main-PRs neu.
+   Bei einem veralteten Status nicht mergen; der Integrationslauf prüft
+   den aktuellen PR unabhängig davon.
 2. Für vom Dot erstellte PRs nutzt der Integrationslauf den Status und
    prüft vor dem Merge die Rollenkommentare und den unveränderten Head
    nochmals. Ein fehlender Status ist dabei kein Pass. GitHub-Events

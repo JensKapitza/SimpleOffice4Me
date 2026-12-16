@@ -126,7 +126,7 @@ class RoleReviewTests(unittest.TestCase):
         with patch.object(api, "request", return_value=closed):
             heads = gate.affected_heads(api, "pull_request_target", {
                 "number": 2, "action": "closed", "pull_request": closed,
-            }, "")
+            })
         self.assertEqual(heads, [HEAD])
         # PR 1 is the only remaining PR and has all ten attestations.
         self.assertEqual(gate.run(api, heads[0], "https://example.test/run/1"), 0)
@@ -137,7 +137,7 @@ class RoleReviewTests(unittest.TestCase):
         self.assertEqual(
             gate.affected_heads(api, "pull_request_target", {
                 "number": 1, "action": "synchronize", "before": HEAD, "pull_request": pull(1, OLD),
-            }, ""),
+            }),
             [HEAD, OLD],
         )
 
@@ -146,13 +146,17 @@ class RoleReviewTests(unittest.TestCase):
         self.assertEqual(
             gate.affected_heads(api, "pull_request_target", {
                 "number": 1, "action": "reopened", "pull_request": pull(1),
-            }, ""),
+            }),
             [HEAD, OLD],
         )
 
     def test_manual_reconciliation_from_main_sibling_after_other_pr_retargets(self):
         api = self._api(candidate=pull(2, base="next"))
-        heads = gate.affected_heads(api, "workflow_dispatch", {}, "1")
+        payload = {
+            "action": "created", "issue": {"pull_request": {"url": "fixture"}, "number": 1},
+            "comment": comment("qa", 4, body=gate.RECHECK),
+        }
+        heads = gate.affected_heads(api, "issue_comment", payload)
         self.assertEqual(heads, [HEAD])
         self.assertEqual(gate.run(api, heads[0], "https://example.test/run/1"), 0)
         self.assertEqual([args[1]["state"] for args in self._writes(api)], ["pending", "success"])
@@ -184,14 +188,24 @@ class RoleReviewTests(unittest.TestCase):
             "action": "deleted", "issue": {"pull_request": {"url": "fixture"}, "number": 12},
             "comment": comment("qa", 1), "sender": {"id": 345},
         }
-        self.assertEqual(gate.get_number("issue_comment", payload, ""), 12)
+        self.assertEqual(gate.get_number("issue_comment", payload), 12)
         payload["comment"] = comment("qa", 2, author=345)
-        self.assertIsNone(gate.get_number("issue_comment", payload, ""))
+        self.assertIsNone(gate.get_number("issue_comment", payload))
 
-    def test_manual_recheck_requires_positive_integer(self):
-        self.assertEqual(gate.get_number("workflow_dispatch", {}, "191"), 191)
-        for value in ("", "0", "1/2", "1\n", "-1", "main"):
-            self.assertRaises(ValueError, gate.get_number, "workflow_dispatch", {}, value)
+    def test_manual_recheck_is_exact_owner_command_without_parameters(self):
+        payload = {
+            "action": "created", "issue": {"pull_request": {"url": "fixture"}, "number": 12},
+            "comment": comment("qa", 1, body=gate.RECHECK),
+        }
+        self.assertEqual(gate.get_number("issue_comment", payload), 12)
+        payload["comment"] = comment("qa", 1, author=345, body=gate.RECHECK)
+        self.assertIsNone(gate.get_number("issue_comment", payload))
+        payload["comment"] = comment("qa", 1, body=gate.RECHECK + " 13")
+        self.assertIsNone(gate.get_number("issue_comment", payload))
+        payload["comment"] = comment("qa", 1, body=gate.RECHECK)
+        payload["issue"].pop("pull_request")
+        self.assertIsNone(gate.get_number("issue_comment", payload))
+        self.assertIsNone(gate.get_number("workflow_dispatch", {}))
 
     def test_comment_pagination_does_not_discard_pages_or_ignore_scan_limit(self):
         api = gate.Github("synthetic-no-network")
