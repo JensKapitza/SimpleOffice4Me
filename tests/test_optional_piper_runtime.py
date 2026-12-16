@@ -221,6 +221,47 @@ class PiperRuntimeManifestTests(unittest.TestCase):
                 self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
                 self.assertEqual(b"fixture\n", subprocess.check_output([wrapper], timeout=5))
 
+    @unittest.skipUnless(runtime.os.name == "posix", "POSIX launcher and symlinks required")
+    def test_managed_launcher_rejects_relocated_bin_and_cli_but_allows_venv_python_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            components = root / "components"
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            bindir = target / "bin"
+            bindir.mkdir(parents=True)
+            interpreter = root / "python"
+            interpreter.write_text('#!/bin/sh\nexec /bin/sh "$@"\n', encoding="utf-8")
+            interpreter.chmod(0o700)
+            (bindir / "python").symlink_to(interpreter)
+            cli = bindir / "piper"
+            cli.write_text('printf "fixture\\n"\n', encoding="utf-8")
+            wrapper = components / "bin" / "piper"
+            wrapper.parent.mkdir()
+            wrapper.write_bytes(runtime._launcher_content(target))
+            wrapper.chmod(0o700)
+            with (patch.object(runtime, "install_supported", return_value=True),
+                  patch.object(runtime, "_runtime_tag", return_value="cp314")):
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
+                self.assertEqual(b"fixture\n", subprocess.check_output([wrapper], timeout=5))
+                outside_cli = root / "foreign-piper"
+                cli.rename(outside_cli)
+                cli.symlink_to(outside_cli)
+                with self.subTest(path="cli"):
+                    self.assertFalse(runtime.managed_launcher_usable(wrapper, components))
+                self.assertTrue(cli.is_symlink())
+                cli.unlink()
+                outside_cli.rename(cli)
+                outside_bin = root / "foreign-bin"
+                bindir.rename(outside_bin)
+                bindir.symlink_to(outside_bin, target_is_directory=True)
+                with self.subTest(path="bin"):
+                    self.assertFalse(runtime.managed_launcher_usable(wrapper, components))
+                self.assertTrue(bindir.is_symlink())
+                bindir.unlink()
+                outside_bin.rename(bindir)
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
+                self.assertEqual(b"fixture\n", subprocess.check_output([wrapper], timeout=5))
+
     def test_installer_refuses_unsupported_windows_runtime(self):
         with patch.object(runtime.platform, "system", return_value="Windows"):
             self.assertFalse(runtime.install_supported())

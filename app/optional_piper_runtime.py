@@ -193,7 +193,8 @@ def managed_launcher_usable(wrapper: Path, components: Path) -> bool:
             python = runtime / "bin" / "python"
             cli = runtime / "bin" / "piper"
             return (install_supported() and tag == _runtime_tag()
-                    and not runtime.is_symlink() and python.is_file() and cli.is_file()
+                    and not runtime.is_symlink() and not python.parent.is_symlink()
+                    and not cli.is_symlink() and python.is_file() and cli.is_file()
                     and python.stat().st_size > 0 and cli.stat().st_size > 0
                     and os.access(wrapper, os.X_OK) and os.access(python, os.X_OK)
                     and os.access(cli, os.R_OK))
