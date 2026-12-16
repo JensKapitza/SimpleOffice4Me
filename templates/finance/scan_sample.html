@@ -17,6 +17,7 @@
   {% if error %}
     {% set errors = {
       'profiles': 'Some templates could not be loaded.' if en else 'Einige Vorlagen konnten nicht geladen werden.',
+      'unknown_profile': 'The folder template is unavailable.' if en else 'Die Ordnervorlage ist nicht verfügbar.',
       'busy': 'The local reader is busy or unavailable.' if en else 'Lokale Analyse gerade belegt oder nicht verfügbar.',
       'invalid': 'Choose a PDF and a page number from 1 to 100.' if en else 'Wähle ein PDF und eine Seitenzahl von 1 bis 100.',
       'large': 'The PDF is too large.' if en else 'Das PDF überschreitet das Größenlimit.',
@@ -28,6 +29,15 @@
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <div class="col-md-6"><label for="scan-sample" class="form-label">PDF</label><input id="scan-sample" name="sample" type="file" accept=".pdf,application/pdf" class="form-control" required></div>
     <div class="col-md-3"><label for="scan-page" class="form-label">{{ 'Physical page' if en else 'Physische Dateiseite' }}</label><input id="scan-page" name="page" type="number" min="1" max="100" value="{{ result.page if result else 1 }}" class="form-control" required></div>
+    {% if folders %}
+    <div class="col-md-12">
+      <label for="scan-compare-folder" class="form-label">{{ 'Compare with a saved folder template (optional)' if en else 'Mit gespeicherter Ordnervorlage vergleichen (optional)' }}</label>
+      <select class="form-select" name="compare_folder" id="scan-compare-folder">
+        <option value="">{{ 'No comparison' if en else 'Ohne Vergleich' }}</option>
+        {% for folder, version in folders if version %}<option value="{{ folder.folder_id }}">{{ folder.label }} · v{{ version }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
     <div class="col-md-3 align-self-end"><button class="btn btn-primary" type="submit">{{ 'Suggest areas' if en else 'Bereiche vorschlagen' }}</button></div>
   </form>
   {% if folders and not result %}
@@ -37,6 +47,18 @@
       {% for folder, version in folders %}<li class="list-group-item">{{ folder.label }}{% if version %} · v{{ version }}{% endif %}</li>{% endfor %}
     </ul>
   </section>
+  {% endif %}
+  {% if applied %}
+    <section class="alert alert-info" aria-labelledby="scan-template-comparison" data-scan-template-comparison>
+      {% set label, version, groups = applied %}
+      <h2 class="h6" id="scan-template-comparison">{{ label }} · v{{ version }}</h2>
+      <p>{{ 'Review-only suggestions from the new page. This does not save or book anything.' if en else 'Nur Vorschläge zur Prüfung aus der neuen Seite. Nichts wird gespeichert oder gebucht.' }}</p>
+      {% if groups %}<ul>
+      {% for group, examples in groups %}
+        <li>{{ 'Detected rows' if en else 'Erkannte Zeilen' }} {{ group.row_numbers | join(', ') }}{% if examples|length > 1 %} ({{ 'multiple examples match' if en else 'mehrere Muster passen' }}){% endif %}</li>
+      {% endfor %}
+      </ul>{% else %}<p>{{ 'No matching multiline groups.' if en else 'Keine passenden Mehrzeilengruppen.' }}</p>{% endif %}
+    </section>
   {% endif %}
   {% if result %}
     <div class="row g-4" id="scan-sample-result">

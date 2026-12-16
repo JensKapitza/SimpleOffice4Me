@@ -499,16 +499,17 @@ def statement_preview():
 @bp.route("/statements/scan-sample", methods=("GET", "POST"))
 @login_required
 def statement_scan_sample():
+    from .finance_scan_group_rules import apply_group_examples
+    from .finance_scan_profiles import FolderScanProfiles
     from .finance_scan_sample import render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES
     from .finance_scan_sample import SCAN_SAMPLE_SLOT
     from .private_read_aloud import ReadAloudError
 
-    def show(*, result=None, error="", status=200):
-        from .finance_scan_profiles import FolderScanProfiles
+    profiles = FolderScanProfiles(_root())
+    owner = _scan_profile_owner()
 
+    def show(*, result=None, error="", status=200, applied=None):
         folders = []
-        profiles = FolderScanProfiles(_root())
-        owner = _scan_profile_owner()
         try:
             targets = profiles.targets(owner)
         except (OSError, ValueError):
@@ -522,7 +523,7 @@ def statement_scan_sample():
             else:
                 folders.append((item, current.version if current else 0))
         return _private_finance_response(make_response(
-            render_template("finance/scan_sample.html", result=result, error=error, folders=folders), status,
+            render_template("finance/scan_sample.html", result=result, error=error, folders=folders, applied=applied), status,
         ))
 
     if request.method == "GET":
@@ -531,6 +532,22 @@ def statement_scan_sample():
     pages = request.form.getlist("page")
     if len(files) != 1 or len(pages) > 1 or set(request.files) != {"sample"}:
         return show(error="invalid", status=400)
+    selections = request.form.getlist("compare_folder")
+    if len(selections) > 1:
+        return show(error="invalid", status=400)
+    selection = selections[0] if selections else ""
+    comparison = None
+    if selection:
+        if len(selection) != 32 or any(ch not in "0123456789abcdef" for ch in selection):
+            return show(error="unknown_profile", status=404)
+        try:
+            target = next((item for item in profiles.targets(owner) if item.folder_id == selection), None)
+            revision = profiles.read(owner, selection, selection) if target else None
+        except (OSError, ValueError):
+            return show(error="profiles", status=503)
+        if revision is None:
+            return show(error="unknown_profile", status=404)
+        comparison = (target, revision)
     upload = files[0]
     page_value = pages[0] if pages else "1"
     if upload is None or not upload.filename or not (
@@ -554,7 +571,12 @@ def statement_scan_sample():
         return show(error="unreadable", status=422)
     finally:
         SCAN_SAMPLE_SLOT.release()
-    return show(result=sample)
+    applied = None
+    if comparison:
+        target, revision = comparison
+        groups = apply_group_examples(revision.layout, sample.regions)
+        applied = (target.label, revision.version, groups)
+    return show(result=sample, applied=applied)
 
 
 def _scan_profile_owner() -> str:

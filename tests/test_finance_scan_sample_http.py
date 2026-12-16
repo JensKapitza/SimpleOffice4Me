@@ -188,3 +188,37 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertIn("finance_scan_groups.js", body)
         self.assertNotIn("Testfirma", body)  # OCR text is not emitted into HTML.
         self.assertEqual(before, sorted(path.relative_to(self.root) for path in self.root.rglob("*")))
+
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
+    def test_compare_new_page_only_and_leave_template_unchanged(self):
+        from app.finance_scan_profiles import FolderScanProfiles
+        from app.finance_scan_sample import render_scan_sample
+        from tests.finance_scan_fixtures import sample_pdf
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username=?", ("scan-user",)).fetchone()[0]
+        scope = f"user:{actor_id}"
+        profiles = FolderScanProfiles(self.root)
+        target = profiles.create_target(scope, "Fiktiver Eingang")
+        first = next(g for g in render_scan_sample(sample_pdf(), 1, language="de").regions
+                     if g.kind == "booking_group")
+        layout = {"version": 1, "groups": [{"kind": "booking_group", "bounds": list(first.bounds),
+                                            "lines": [list(r) for r in first.line_bounds]}]}
+        reference = profiles.save(scope, target.folder_id, target.folder_id, layout, expected_version=0)
+        headers = {"X-CSRF-Token": "m" * 40}
+        response = self.client.post(self.url, data={"sample": (io.BytesIO(sample_pdf(shift=36)), "new.pdf"),
+                                                    "page": "1", "compare_folder": target.folder_id}, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        page = response.get_data(as_text=True)
+        self.assertIn("Fiktiver Eingang · v1", page)
+        self.assertRegex(page, r"(?:Erkannte Zeilen|Detected rows) 4, 5")
+        self.assertEqual(profiles.read(scope, target.folder_id, target.folder_id), reference)
+        other_scope = f"user:{actor_id + 1}"
+        foreign = profiles.create_target(other_scope, "Fremder Musterordner")
+        profiles.save(other_scope, foreign.folder_id, foreign.folder_id, layout, expected_version=0)
+        with patch("app.finance_scan_sample.render_scan_sample") as reader:
+            denied = self.client.post(self.url, data={"sample": (io.BytesIO(b"%PDF-1.6"), "x.pdf"),
+                                                      "page": "1", "compare_folder": foreign.folder_id}, headers=headers)
+            self.assertEqual(denied.status_code, 404)
+            self.assertNotIn("Fremder Musterordner", denied.get_data(as_text=True))
+            reader.assert_not_called()

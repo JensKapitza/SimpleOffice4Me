@@ -1,6 +1,5 @@
 """Hosted Chromium acceptance for configuring a private scan template."""
 import importlib.util
-import io
 import json
 import os
 import threading
@@ -12,27 +11,9 @@ from werkzeug.serving import make_server
 from app import app, db
 from app.finance_scan_profiles import FolderScanProfiles
 from tests import http_api_fixture
+from tests.finance_scan_fixtures import sample_pdf
 
 _SCAN = "/documents/business/bookkeeping/finances/statements/scan-sample"
-
-
-def _sample_pdf() -> bytes:
-    from reportlab.pdfgen import canvas
-
-    result = io.BytesIO()
-    page = canvas.Canvas(result)
-    page.drawString(40, 780, "Synthetic statement")
-    page.drawString(440, 780, "Seite 1 / 2")
-    page.drawString(40, 710, "Konto K-001")
-    page.drawString(40, 620, "03.11.2026")
-    page.drawString(160, 620, "Sensitive-looking synthetic text")
-    page.drawString(470, 620, "+125,00")
-    page.drawString(160, 604, "Continuation of synthetic entry")
-    page.drawString(40, 575, "04.11.2026")
-    page.drawString(160, 575, "Second counterparty")
-    page.drawString(470, 575, "-15,00")
-    page.save()
-    return result.getvalue()
 
 
 @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_FINANCE_SCAN_BROWSER") == "1"
@@ -77,7 +58,7 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
 
     def _check_sample(self, page, width, expect):
         upload = page.locator("#scan-sample")
-        upload.set_input_files({"name": "sample.pdf", "mimeType": "application/pdf", "buffer": _sample_pdf()})
+        upload.set_input_files({"name": "sample.pdf", "mimeType": "application/pdf", "buffer": sample_pdf()})
         page.locator("form").filter(has=upload).locator("button[type=submit]").click()
         result = page.locator("#scan-sample-result")
         expect(result).to_be_visible(timeout=20_000)
@@ -126,3 +107,13 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         self.assertEqual(saved.layout, {**exported, "regions": expected_regions})
         self.assertNotIn("Sensitive-looking", json.dumps(saved.layout))
         self.assertNotIn("K-001", json.dumps(saved.layout))
+
+        comparison = page.locator("#scan-compare-folder")
+        comparison.select_option(value=folder.folder_id)
+        upload.set_input_files({"name": "new.pdf", "mimeType": "application/pdf", "buffer": sample_pdf(shift=36)})
+        page.locator("form").filter(has=upload).locator("button[type=submit]").click()
+        matches = page.locator("[data-scan-template-comparison]")
+        expect(matches).to_contain_text(label + " · v1")
+        expect(matches.locator("li")).to_have_count(1)
+        expect(matches.locator("li")).to_contain_text("4, 5")
+        self.assertEqual(profiles.read(scope, folder.folder_id, folder.folder_id), saved)

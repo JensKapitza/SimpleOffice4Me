@@ -1,0 +1,25 @@
+"""Synthetic statement PDFs shared by HTTP and browser acceptance."""
+import io
+
+
+def sample_pdf(*, shift: int = 0) -> bytes:
+    from reportlab.pdfgen import canvas
+
+    result = io.BytesIO()
+    page = canvas.Canvas(result)
+    page.drawString(40, 780, "Synthetic statement")
+    page.drawString(440, 780, "Seite 1 / 2")
+    page.drawString(40, 710, "Konto K-001")
+    if shift:
+        page.drawString(40, 620, "02.11.2026")
+        page.drawString(160, 620, "Inserted transaction")
+        page.drawString(470, 620, "+5,00")
+    page.drawString(40, 620 - shift, "03.11.2026")
+    page.drawString(160, 620 - shift, "Sensitive-looking synthetic text")
+    page.drawString(470, 620 - shift, "+125,00")
+    page.drawString(160, 604 - shift, "Continuation of synthetic entry")
+    page.drawString(40, 575 - shift, "04.11.2026")
+    page.drawString(160, 575 - shift, "Second counterparty")
+    page.drawString(470, 575 - shift, "-15,00")
+    page.save()
+    return result.getvalue()
