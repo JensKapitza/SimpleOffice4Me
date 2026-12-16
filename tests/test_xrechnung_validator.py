@@ -108,7 +108,8 @@ class XRechnungInstallerTests(unittest.TestCase):
                 response = mock.MagicMock()
                 body = response.__enter__.return_value
                 body.geturl.return_value = installer.JAR_URL
-                body.headers = {"Content-Length": "3"}
+                body.headers = http.client.HTTPMessage()
+                body.headers["Content-Length"] = "3"
                 body.read.return_value = b"jar"
                 with mock.patch.object(installer._OPENER, "open", side_effect=[error(code), response]) as opener, \
                      mock.patch.object(installer.time, "sleep") as pause:
@@ -138,7 +139,9 @@ class XRechnungInstallerTests(unittest.TestCase):
         wrapper = mock.MagicMock()
         stream = wrapper.__enter__.return_value
         stream.geturl.return_value = url
-        stream.headers = {} if declared is None else {"Content-Length": declared}
+        stream.headers = http.client.HTTPMessage()
+        if declared is not None:
+            stream.headers["Content-Length"] = declared
         stream.read.return_value = body
         stream.read.side_effect = failure
         return wrapper
@@ -182,6 +185,50 @@ class XRechnungInstallerTests(unittest.TestCase):
                     installer._download(installer.JAR_URL, max_bytes=8)
                 opener.assert_called_once()
                 pause.assert_not_called()
+
+
+    @staticmethod
+    def _raw_http_response(headers, body):
+        socket = mock.Mock()
+        socket.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\n" + headers + b"\r\n" + body)
+        response = http.client.HTTPResponse(socket)
+        response.begin()
+        response.url = installer.JAR_URL
+        return response
+
+    def test_ambiguous_or_malformed_http_framing_is_not_retried(self):
+        for headers in (
+            b"Content-Length: 3\r\nContent-Length: 4\r\n",
+            b"Content-Length: 3\r\nContent-Length: 3\r\n",
+            b"Content-Length: +3\r\n",
+            b"Content-Length: \r\n",
+            b"Content-Length: 3\r\nTransfer-Encoding: chunked\r\n",
+        ):
+            with self.subTest(headers=headers):
+                body = b"3\r\njar\r\n0\r\n\r\n" if b"chunked" in headers else b"jar"
+                response = self._raw_http_response(headers, body)
+                with mock.patch.object(installer._OPENER, "open", return_value=response) as opener, \
+                     mock.patch.object(installer.time, "sleep") as pause:
+                    with self.assertRaisesRegex(RuntimeError, "invalid Content-Length"):
+                        installer._download(installer.JAR_URL, max_bytes=8)
+                    opener.assert_called_once()
+                    pause.assert_not_called()
+                self.assertTrue(response.closed)
+
+    def test_valid_http_framing_remains_supported(self):
+        for headers, body in (
+            (b"Content-Length: 3\r\n", b"jar"),
+            (b"", b"jar"),
+            (b"Transfer-Encoding: chunked\r\n", b"3\r\njar\r\n0\r\n\r\n"),
+        ):
+            with self.subTest(headers=headers):
+                response = self._raw_http_response(headers, body)
+                with mock.patch.object(installer._OPENER, "open", return_value=response) as opener, \
+                     mock.patch.object(installer.time, "sleep") as pause:
+                    self.assertEqual(b"jar", installer._download(installer.JAR_URL, max_bytes=8))
+                    opener.assert_called_once()
+                    pause.assert_not_called()
+                self.assertTrue(response.closed)
 
 
 class XRechnungValidationTests(unittest.TestCase):

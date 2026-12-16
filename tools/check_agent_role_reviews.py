@@ -190,8 +190,8 @@ def publish(github, head, state, description, run_url):
 def run(github, head, run_url):
     if not SHA.fullmatch(head):
         raise ValueError("invalid status head SHA")
-    publish(github, head, "pending", "Checking authenticated role reviews", run_url)
     try:
+        publish(github, head, "pending", "Checking authenticated role reviews", run_url)
         # Membership can change while comments are fetched. Do not approve a
         # stale membership snapshot; the SHA-level lock serializes publishers.
         for _attempt in range(2):
@@ -226,9 +226,14 @@ def run(github, head, run_url):
             "10/10 roles accepted" if approved else "Missing, invalid or blocking role reviews; see details",
             run_url,
         )
-        return 0 if approved else 1
+        # The PR verdict belongs to this head's commit status. A successful
+        # report of a blocked PR is not a failure of the main-branch workflow.
+        return 0
     except Exception:
-        publish(github, head, "error", "Role reviews could not be verified", run_url)
+        try:
+            publish(github, head, "error", "Role reviews could not be verified", run_url)
+        except Exception as status_error:
+            print(f"Could not publish role review error: {type(status_error).__name__}", file=sys.stderr)
         raise
 
 

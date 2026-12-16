@@ -94,13 +94,15 @@ def _read_pinned_response(request: urllib.request.Request, *, max_bytes: int) ->
     with _OPENER.open(request, timeout=90) as response:
         if not _allowed_redirect(response.geturl()):
             raise RuntimeError("XRechnung validator redirect target is not allowed")
-        declared = response.headers.get("Content-Length")
+        lengths = response.headers.get_all("Content-Length", [])
         declared_size = None
-        if declared:
+        if lengths:
+            declared = lengths[0].strip(" \t")
+            if (len(lengths) != 1 or response.headers.get_all("Transfer-Encoding")
+                    or not declared.isascii() or not declared.isdecimal()):
+                raise RuntimeError("XRechnung validator download returned invalid Content-Length")
             try:
                 declared_size = int(declared)
-                if declared_size < 0:
-                    raise ValueError("negative length")
             except ValueError as exc:
                 raise RuntimeError(
                     "XRechnung validator download returned invalid Content-Length"
