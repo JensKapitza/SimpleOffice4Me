@@ -5,7 +5,7 @@
   </div>
   <div class="card-body">
     <p>{{ 'Enable approved presets for this SimpleOffice installation. This does not install, start or share an application.' if english else 'Aktiviere feste Profile für diese SimpleOffice-Installation. Dabei wird nichts installiert, gestartet oder für andere Konten freigegeben.' }}</p>
-    <p class="small text-secondary">{{ 'Start service not connected yet. The Linux app worker status only reports prerequisites.' if english else 'Startdienst noch nicht angebunden. Der Linux-Dienst meldet nur, ob die Voraussetzungen erfüllt sind.' }}</p>
+    <p class="small text-secondary">{{ 'Start service not connected yet. No application can be started from this page, even if a profile is enabled or the prerequisites are detected.' if english else 'Startdienst noch nicht angebunden. Hier kann keine Anwendung gestartet werden, auch wenn ein Profil aktiviert ist oder die Voraussetzungen erkannt wurden.' }}</p>
     {% set report_labels = {
       'unconfigured': ('Worker report is not configured.', 'Der Dienstbericht ist nicht eingerichtet.'),
       'missing': ('No worker report has arrived.', 'Der Dienstbericht liegt noch nicht vor.'),
@@ -28,7 +28,7 @@
           <strong>{{ preset.label }}</strong>
           {% if not linux_preset_error %}
           <span class="badge {{ 'text-bg-success' if enabled else 'text-bg-secondary' }}">
-            {{ ('Enabled' if enabled else 'Disabled') if english else ('Aktiviert' if enabled else 'Deaktiviert') }}
+            {{ ('Profile enabled' if enabled else 'Profile disabled') if english else ('Profil aktiviert' if enabled else 'Profil deaktiviert') }}
           </span>
           {% endif %}
           {% if enabled %}

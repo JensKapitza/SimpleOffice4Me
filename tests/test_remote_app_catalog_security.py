@@ -172,6 +172,7 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
             self.assertEqual([], RemoteAppCatalog(self.root).all())
             overview = self.client.get("/admin/remote").get_data(as_text=True)
             self.assertIn("Startdienst noch nicht angebunden", overview)
+            self.assertIn("Hier kann keine Anwendung gestartet werden", overview)
             self.assertEqual(303, self.client.post(expected, data={
                 "action": "disable", "_csrf_token": self.csrf,
             }).status_code)
