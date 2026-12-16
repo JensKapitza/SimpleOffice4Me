@@ -14,6 +14,7 @@ function harness({scope, initialChoice} = {}) {
     return {handlers, addEventListener: (name, callback) => { handlers[name] = callback; }, ...base};
   }
   const status = node();
+  const tabCount = node({hidden: true, dataset: {singular: '1 confirmed', plural: '{count} confirmed'}});
   const submit = node({textContent: 'Privaten Entwurf anlegen'});
   const scan = node();
   const barcode = node({value: ''});
@@ -33,7 +34,8 @@ function harness({scope, initialChoice} = {}) {
     requestSubmit() {}});
   const input = node({files: [{size: 12, type: 'image/png'}]});
   const pending = node({hidden: true, querySelector: key => key.includes('pending-photo') ? picture
-    : key.includes('pending-barcode') ? code : key.includes('open-saved') ? openSaved : status});
+    : key.includes('pending-barcode') ? code : key.includes('open-saved') ? openSaved
+      : key.includes('tab-count') ? tabCount : status});
   const map = {'#intake-batch-location': batch, '#intake-capture': form, '#intake-photo': input, '#intake-pending': pending};
   const location = {reloads: 0, reload() { this.reloads++; }};
   const calls = [];
@@ -61,7 +63,7 @@ function harness({scope, initialChoice} = {}) {
         getContext: () => context});
     }}};
   runInNewContext(script, ctx);
-  return {input, form, pending, picture, status, calls, location, barcode, code, codeLabel, openSaved, scan, submit, timers,
+  return {input, form, pending, picture, status, tabCount, calls, location, barcode, code, codeLabel, openSaved, scan, submit, timers,
     batch, getChoice: () => choice, setDirty(on = true) { dirty = on; }, ack: data => request(data),
     setBitmapSize(width, height) { decodedWidth = width; decodedHeight = height; },
     setDecode(callback) { decode = callback; }};
@@ -256,10 +258,12 @@ test('after acknowledged native draft B, another scan C uses a fresh key without
   ui.barcode.value = '9780140328721';
   ui.form.handlers['intake:native-scan']();
   assert.equal(ui.calls[0][1].body.get('capture_token'), 'stable-token');
+  assert.equal(ui.tabCount.hidden, true);
   assert.equal(ui.scan.disabled, true);
   ui.ack({ok: true, json: async () => ({ok: true, draft: {id: 'b'.repeat(32)}, next_capture_token: 'a'.repeat(32)})});
   await save;
   assert.equal(ui.scan.disabled, false);
+  assert.equal(ui.tabCount.textContent, '1 confirmed');
   assert.equal(ui.location.reloads, 0);
   assert.equal(ui.barcode.value, '');
   ui.barcode.value = '9783161484100';
@@ -276,4 +280,20 @@ test('after acknowledged native draft B, another scan C uses a fresh key without
   ui.openSaved.handlers.click();
   assert.equal(ui.location.reloads, 1);
   assert.equal(ui.location.hash, 'draft-' + 'c'.repeat(32));
+});
+
+
+test('confirmed draft count does not duplicate an id on repeated acknowledgments', async () => {
+  const ui = harness();
+  ui.input.files = [];
+  ui.setDirty();
+  const submit = async token => {
+    ui.barcode.value = '9780140328721';
+    const saving = ui.form.handlers.submit({preventDefault() {}});
+    ui.ack({ok: true, json: async () => ({ok: true, draft: {id: 'b'.repeat(32)}, next_capture_token: token})});
+    await saving;
+  };
+  await submit('a'.repeat(32));
+  await submit('c'.repeat(32));
+  assert.equal(ui.tabCount.textContent, '1 confirmed');
 });

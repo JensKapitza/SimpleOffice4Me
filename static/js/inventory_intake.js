@@ -12,6 +12,8 @@
   const code = pending.querySelector('[data-intake-pending-barcode]');
   const openSaved = pending.querySelector('[data-intake-open-saved]');
   const status = pending.querySelector('[role="status"]');
+  const tabCount = pending.querySelector('[data-intake-tab-count]');
+  const savedIds = new Set();
   const submit = form.querySelector('[type="submit"]');
   const nativeSaveLimitMs = 8000;
   const initialSubmitLabel = submit.textContent;
@@ -170,6 +172,12 @@
       status.textContent = 'Privater Entwurf gespeichert';
       saved = true;
       lastSaved = parsed.draft.id;
+      if (tabCount && !savedIds.has(lastSaved)) {
+        savedIds.add(lastSaved);
+        const template = savedIds.size === 1 ? tabCount.dataset.singular : tabCount.dataset.plural;
+        tabCount.textContent = template.replace('{count}', String(savedIds.size));
+        tabCount.hidden = false;
+      }
       if (editedElsewhere()) {
         status.textContent += ' · Andere Entwürfe enthalten noch ungespeicherte Änderungen.';
         openSaved.hidden = false;

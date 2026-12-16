@@ -201,11 +201,13 @@ class InventoryIntakeNativeBrowserTests(PublicHttpTestCase):
             self.assertEqual(page.url, before_reload)
             expect(unsaved_title).to_have_value("Noch nicht gespeicherter Titel")
             expect(button).to_be_enabled()
+            expect(pending.locator("[data-intake-tab-count]")).to_contain_text("1 bestätigter Entwurf")
 
             # A new scan succeeds on the same document. Keep both intentional
             # copies of the original barcode and save the third with its own code.
             self._reply(page, self._start(page, 2), "ok", BOOK)
             expect(pending.get_by_role("status")).to_contain_text("Du kannst direkt weiterscannen")
+            expect(pending.locator("[data-intake-tab-count]")).to_contain_text("2 bestätigte Entwürfe")
             expect(unsaved_title).to_have_value("Noch nicht gespeicherter Titel")
             expect(drafts).to_have_count(1)
             self.assertEqual(page.url, before_reload)
