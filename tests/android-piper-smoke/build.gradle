@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+plugins {
+    id 'com.android.application' version '8.13.2'
+    id 'com.chaquo.python' version '17.1.0'
+}
+
+def stage = file(System.getenv('SIMPLEOFFICE_ANDROID_PIPER_STAGE') ?: 'missing-piper-stage')
+def piperAssets = layout.buildDirectory.dir('generated/piperAcceptanceAssets')
+def syncPiperAssets = tasks.register('syncPiperAcceptanceAssets', Sync) {
+    into piperAssets
+    from(new File(stage, 'assets'))
+    from(new File(stage, 'fixture'))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    doFirst {
+        if (!new File(stage, 'assets/android-piper/espeak-data-v1.bundle').isFile()) {
+            throw new GradleException('Missing eSpeak data in the Android Piper build stage')
+        }
+        if (!new File(stage, 'fixture/de_DE-thorsten_scratch-medium.onnx').isFile()) {
+            throw new GradleException('Missing verified German voice in the Piper test stage')
+        }
+    }
+}
+def pythonSources = layout.buildDirectory.dir('generated/piperAcceptancePython')
+def copyProvider = tasks.register('copyPiperAcceptanceProvider', Sync) {
+    into pythonSources.map { it.dir('app') }
+    from('../../app') {
+        include 'android_piper_backend.py', 'android_piper_loader.py'
+    }
+}
+android {
+    namespace 'de.simpleoffice4me.pipersmoke'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'de.simpleoffice4me.pipersmoke'
+        minSdk 26
+        targetSdk 35
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets {
+        main {
+            jniLibs.srcDir new File(stage, 'jni')
+            assets.srcDir piperAssets
+        }
+    }
+    packaging.jniLibs.useLegacyPackaging = true
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.14'
+        buildPython(System.getenv('CHAQUOPY_BUILD_PYTHON'))
+    }
+    sourceSets { main { srcDir pythonSources.get().asFile } }
+}
+preBuild.dependsOn copyProvider, syncPiperAssets
+tasks.matching { it.name == 'mergeDebugAssets' }.configureEach { dependsOn syncPiperAssets }
+tasks.matching { it.name.contains('Python') && it.name != 'copyPiperAcceptanceProvider' }.configureEach {
+    if (it.name.startsWith('merge')) dependsOn copyProvider
+}
