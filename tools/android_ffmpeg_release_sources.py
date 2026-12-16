@@ -6,6 +6,8 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 import zipfile
@@ -81,6 +83,35 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
     return bundle, receipt
 
 
+def verify_upstream_signature(archive: tarfile.TarFile, members: dict[str, tarfile.TarInfo],
+                              upstream: str, builder: Path) -> None:
+    pins = re.findall(rb"^fingerprint=([0-9A-F]{40})$", builder.read_bytes(), re.MULTILINE)
+    if len(pins) != 1:
+        raise ValueError("Trusted FFmpeg builder does not contain one signing fingerprint")
+    with TemporaryDirectory(prefix="office-ffmpeg-verify-") as scratch:
+        root = Path(scratch)
+        keys = root / "keys"
+        keys.mkdir(mode=0o700)
+        for name, local in (("signer.asc", "signer.asc"), (upstream + ".asc", "source.asc"),
+                            (upstream, "source.tar.xz")):
+            with archive.extractfile(members[name]) as source, (root / local).open("xb") as target:
+                shutil.copyfileobj(source, target, 64 * 1024)
+        gpg = ["gpg", "--no-options", "--homedir", str(keys), "--batch", "--no-tty",
+               "--no-autostart", "--no-auto-key-retrieve", "--no-auto-key-import"]
+        try:
+            subprocess.run([*gpg, "--import", str(root / "signer.asc")], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            result = subprocess.run(
+                [*gpg, "--status-fd", "1", "--verify", str(root / "source.asc"), str(root / "source.tar.xz")],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError("FFmpeg detached signature could not be verified with local GnuPG") from exc
+        signers = re.findall(rb"^\[GNUPG:\] VALIDSIG ([0-9A-F]{40}) ", result.stdout, re.MULTILINE)
+        if signers != pins:
+            raise ValueError("FFmpeg detached signature does not match the signing fingerprint")
+
+
 def verify_archive_contents(apk: Path, bundle: Path, trusted_checkout: Path) -> None:
     """Compare the archived native source with the notice embedded in the verified APK."""
     with zipfile.ZipFile(apk) as packaged:
@@ -116,6 +147,7 @@ def verify_archive_contents(apk: Path, bundle: Path, trusted_checkout: Path) -> 
                 with archive.extractfile(members[name]) as stream:
                     if hashlib.file_digest(stream, "sha256").hexdigest() != digest(trusted):
                         raise ValueError(f"Archived FFmpeg recipe differs from the trusted checkout: {name}")
+            verify_upstream_signature(archive, members, upstream, trusted_checkout / "tools" / RECIPES[0])
 
 
 def verify(apk: Path, directory: Path, *, trusted_checkout: Path) -> tuple[Path, Path]:

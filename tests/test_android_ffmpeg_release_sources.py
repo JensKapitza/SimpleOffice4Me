@@ -1,6 +1,7 @@
 from __future__ import annotations
 import io
 import shutil
+import subprocess
 import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -36,7 +37,9 @@ class Tests(unittest.TestCase):
     def test_packages_only_known_inputs_and_checks_both_files(self):
         (self.source / "not-for-release").write_bytes(b"not an input")
         paths = stage(self.apk, self.source, self.out)
-        self.assertEqual(paths, verify(self.apk, self.out, trusted_checkout=self.checkout))
+        with patch("tools.android_ffmpeg_release_sources.verify_upstream_signature") as check:
+            self.assertEqual(paths, verify(self.apk, self.out, trusted_checkout=self.checkout))
+            check.assert_called_once()
         with tarfile.open(paths[0]) as archive:
             self.assertEqual(set(archive.getnames()), set((*FIXED_FILES, self.upstream.name, self.upstream.name + ".asc")))
 
@@ -122,3 +125,76 @@ class Tests(unittest.TestCase):
                     source_recipe.write_bytes(normal)
                 with self.assertRaisesRegex(ValueError, "recipe differs from the trusted checkout"):
                     verify(self.apk, output, trusted_checkout=self.checkout)
+
+    @unittest.skipUnless(shutil.which("gpg"), "local GnuPG required for signature integration test")
+    def test_collector_checks_detached_signature_and_trusted_fingerprint(self):
+        signing_home = self.root / "fixture-signing"
+        signing_home.mkdir(mode=0o700)
+        args = ["gpg", "--no-options", "--homedir", str(signing_home), "--batch", "--no-tty"]
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", str(signing_home), "--kill", "gpg-agent"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+
+        def gpg(*options):
+            try:
+                return subprocess.run([*args, *options], check=True, capture_output=True, timeout=30).stdout
+            except subprocess.CalledProcessError as exc:
+                if b"agent_genkey failed: No agent running" in exc.stderr:
+                    self.skipTest("test environment cannot start a disposable GnuPG signing agent")
+                raise
+
+        identity = "Synthetic source release fixture"
+        gpg("--pinentry-mode", "loopback", "--passphrase", "",
+            "--quick-generate-key", identity, "ed25519", "sign", "0")
+        keys = gpg("--with-colons", "--fingerprint", identity)
+        fingerprint = next(line.split(b":")[9] for line in keys.splitlines() if line.startswith(b"fpr:"))
+        (self.source / "signer.asc").write_bytes(gpg("--armor", "--export", identity))
+        detached = self.source / (self.upstream.name + ".asc")
+        gpg("--pinentry-mode", "loopback", "--passphrase", "", "--armor",
+            "--output", str(detached), "--detach-sign", str(self.upstream))
+        builder = self.source / "build_android_ffmpeg.sh"
+        trusted_builder = self.checkout / "tools" / builder.name
+
+        def build(label, pin):
+            output = self.root / label
+            output.mkdir()
+            builder.write_bytes(b"fingerprint=" + pin + b"\n")
+            shutil.copyfile(builder, trusted_builder)
+            return output, stage(self.apk, self.source, output)
+
+        output, bundle = build("valid", fingerprint)
+        self.assertEqual(bundle, verify(self.apk, output, trusted_checkout=self.checkout))
+        output, _ = build("untrusted", b"F" * 40)
+        with self.assertRaisesRegex(ValueError, "does not match the signing fingerprint"):
+            verify(self.apk, output, trusted_checkout=self.checkout)
+        detached.write_bytes(b"missing detached signature contents")
+        output, _ = build("invalid", fingerprint)
+        with self.assertRaisesRegex(ValueError, "detached signature could not be verified"):
+            verify(self.apk, output, trusted_checkout=self.checkout)
+
+    def test_collector_requires_one_validsig_from_the_pinned_key(self):
+        pin = b"A" * 40
+        recipe = self.source / "build_android_ffmpeg.sh"
+        recipe.write_bytes(b"fingerprint=" + pin + b"\n")
+        shutil.copyfile(recipe, self.checkout / "tools" / recipe.name)
+        staged = stage(self.apk, self.source, self.out)
+        for actual, expected in ((pin, True), (b"B" * 40, False)):
+            with self.subTest(matches=expected), patch(
+                "tools.android_ffmpeg_release_sources.subprocess.run",
+                side_effect=[None, subprocess.CompletedProcess([], 0, stdout=b"[GNUPG:] VALIDSIG " + actual + b" 0\n")],
+            ) as calls:
+                if expected:
+                    self.assertEqual(staged, verify(self.apk, self.out, trusted_checkout=self.checkout))
+                else:
+                    with self.assertRaisesRegex(ValueError, "does not match the signing fingerprint"):
+                        verify(self.apk, self.out, trusted_checkout=self.checkout)
+                self.assertIn("--no-auto-key-retrieve", calls.call_args.args[0])
+                self.assertNotEqual(calls.call_args.args[0][3], str(Path.home() / ".gnupg"))
+
+    @unittest.skipUnless(shutil.which("gpg"), "local GnuPG required for signature integration test")
+    def test_collector_rejects_malformed_key_with_consistent_apk_and_receipt(self):
+        recipe = self.source / "build_android_ffmpeg.sh"
+        recipe.write_bytes(b"fingerprint=" + b"F" * 40 + b"\n")
+        shutil.copyfile(recipe, self.checkout / "tools" / recipe.name)
+        stage(self.apk, self.source, self.out)
+        with self.assertRaisesRegex(ValueError, "detached signature could not be verified"):
+            verify(self.apk, self.out, trusted_checkout=self.checkout)
