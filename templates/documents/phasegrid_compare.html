@@ -70,7 +70,11 @@
 {% if archive_size >= original_size %}<p>{{ 'The original is no larger. Keep the original unless you specifically need a PhaseGrid archive.' if g.language == 'en' else 'Das Original ist nicht größer. Ohne besonderen Grund ist das Original die bessere Wahl.' }}</p>{% endif %}
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.transfer_download', document_id=document_id) }}">{{ 'Download original' if g.language == 'en' else 'Original herunterladen' }}</a>
-<a class="btn btn-outline-primary" href="{{ url_for('documents.phasegrid_download', document_id=document_id) }}">PhaseGrid (.phasegrid)</a>
+<form method="post" action="{{ url_for('documents.phasegrid_download_measured', document_id=document_id) }}">
+<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="archive_sha256" value="{{ archive_sha256 }}">
+<button type="submit" class="btn btn-outline-primary">{{ 'Download measured PhaseGrid archive' if g.language == 'en' else 'Gemessenes PhaseGrid-Archiv herunterladen' }}</button>
+</form>
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.phasegrid_decoder') }}">{{ 'PhaseGrid offline decoder' if g.language == 'en' else 'PhaseGrid-Offline-Entpacker' }}</a>
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.phasegrid_bundle_decoder') }}">{{ 'Multi-file offline decoder (experiment)' if g.language == 'en' else 'Mehrdatei-Offline-Entpacker (Experiment)' }}</a>
 </p>

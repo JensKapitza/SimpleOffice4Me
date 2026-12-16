@@ -156,7 +156,8 @@ def phasegrid_compare(document_id):
         details = _analysis_details(content, archive, candidates) if candidates is not None else None
         return _private(make_response(render_template(
             "documents/phasegrid_compare.html", document_id=document_id, filename=filename,
-            original_size=len(content), archive_size=len(archive), ms=milliseconds, profile=profile,
+            original_size=len(content), archive_size=len(archive), archive_sha256=hashlib.sha256(archive).hexdigest(),
+            ms=milliseconds, profile=profile,
             classic=classic, rivals=rivals, best=ranked[0] if ranked else None, worst=ranked[-1] if ranked else None,
             mode=mode, details=details, packer_setup=_packer_setup(),
         )))
@@ -167,6 +168,23 @@ def phasegrid_compare(document_id):
 def phasegrid_download(document_id):
     with _phasepack_input(document_id) as (filename, content):
         archive, _ = phasegrid_pack(content)
+        return _private(send_file(io.BytesIO(archive), mimetype=MIME, as_attachment=True,
+                                  download_name=filename + EXTENSION))
+
+
+@bp.post("/<document_id>/phasegrid/download-measured")
+@login_required
+def phasegrid_download_measured(document_id):
+    """Return only the archive measured by this comparison, never a newer one."""
+    with _phasepack_input(document_id) as (filename, content):
+        expected = request.form.get("archive_sha256", "")
+        if not re.fullmatch(r"[a-f0-9]{64}", expected):
+            abort(400)
+        archive, _ = phasegrid_pack(content)
+        if hashlib.sha256(archive).hexdigest() != expected:
+            return _private(make_response(render_template(
+                "documents/phasegrid_download_changed.html", document_id=document_id,
+            ), 409))
         return _private(send_file(io.BytesIO(archive), mimetype=MIME, as_attachment=True,
                                   download_name=filename + EXTENSION))
 

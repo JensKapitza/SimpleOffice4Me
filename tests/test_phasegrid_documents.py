@@ -1,6 +1,8 @@
 """Authenticated entry point and offline download for the independent archive."""
+from contextlib import contextmanager
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -94,6 +96,39 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         large = self.address("large.bin", b"x" * (4 * 1024 * 1024 + 1))
         self.assertGreater(LIMIT, 4 * 1024 * 1024)  # App uses the existing lower document ceiling.
         self.assertEqual(413, self.client.get(large + "/download").status_code)
+
+    def test_measured_download_returns_only_the_compared_archive(self):
+        source = b"fixture 1" * 50
+        url = self.address("sensor.bin", source)
+        html = self.client.get(url + "/compare").get_data(as_text=True)
+        advertised = re.search(r'name="archive_sha256" value="([a-f0-9]{64})"', html)
+        self.assertIsNotNone(advertised)
+        with self.client.session_transaction() as session:
+            token = session["_csrf_token"]
+        endpoint = url + "/download-measured"
+        fields = {"archive_sha256": advertised[1], "_csrf_token": token}
+        packed = self.client.post(endpoint, data=fields)
+        self.assertEqual(200, packed.status_code)
+        self.assertEqual("private, no-store", packed.headers["Cache-Control"])
+        self.assertEqual(source, unpack(packed.data))
+        self.assertEqual(advertised[1], hashlib.sha256(packed.data).hexdigest())
+        self.assertEqual(400, self.client.post(endpoint, data={**fields, "archive_sha256": "bad"}).status_code)
+        from app import app
+        with patch.dict(app.config, {"TEST_CSRF_PROTECTION": True}):
+            self.assertEqual(403, self.client.post(endpoint, data={"archive_sha256": advertised[1]}).status_code)
+
+        @contextmanager
+        def replaced(_document_id):
+            yield "sensor.bin", b"fixture 2" * 50
+
+        with patch("app.documents_routes_phasegrid._phasepack_input", replaced):
+            stale = self.client.post(endpoint, data=fields)
+        self.assertEqual(409, stale.status_code)
+        self.assertNotIn("Content-Disposition", stale.headers)
+        self.assertEqual("private, no-store", stale.headers["Cache-Control"])
+        self.assertIn(f'href="{url}/compare"', stale.get_data(as_text=True))
+        with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
+            self.assertEqual(404, self.client.post(endpoint, data=fields).status_code)
 
     def test_quick_comparison_lists_only_measured_presets_in_both_languages(self):
         url = self.address("sensor.bin", b"fixture" * 50) + "/compare"
