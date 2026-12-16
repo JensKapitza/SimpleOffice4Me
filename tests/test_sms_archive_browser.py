@@ -45,7 +45,7 @@ class SmsArchiveBrowserTests(PublicHttpTestCase):
                 page.goto(origin + "/communication/sms", wait_until="load")
                 def search_inbox():
                     page.locator("#sms-direction").select_option("inbox")
-                    page.locator("#sms-date-from").fill("2025-06-15")
+                    page.locator("#sms-date-from").fill("2025-06-14")
                     page.locator("#sms-date-to").fill("2025-06-15")
                     page.locator('button[name="page"][value="0"]').click()
                     page.wait_for_load_state("load")
@@ -56,9 +56,19 @@ class SmsArchiveBrowserTests(PublicHttpTestCase):
 
                 search_inbox()
                 range_form = page.locator("[data-sms-search-range-preview]")
-                expect(range_form.locator("p")).to_have_text(
+                expect(range_form.locator("#sms-range-preview-scope")).to_have_text(
                     re.compile(r"alle archivierten SMS in diesem Zeitraum|all archived messages in these dates", re.I)
                 )
+                # Posting a search applies the date range. An unapplied edit
+                # in the visible search form must not silently change it.
+                page.locator("#sms-date-from").fill("2025-06-20")
+                page.locator("#sms-date-to").fill("2025-06-21")
+                expect(page.locator("#sms-date-from")).to_have_value("2025-06-20")
+                expect(page.locator("#sms-date-to")).to_have_value("2025-06-21")
+                applied = range_form.locator("#sms-applied-search-range")
+                expect(applied).to_be_visible()
+                expect(applied).to_contain_text(re.compile(r"last search|letzten Suche", re.I))
+                expect(applied.locator("time")).to_have_text(["2025-06-14", "2025-06-15"])
                 preview_button = range_form.locator('button[value="preview"]')
                 departures = []
 
@@ -72,6 +82,9 @@ class SmsArchiveBrowserTests(PublicHttpTestCase):
                 self.assertEqual(200, preview.value.status)
                 self.assertNotIn("content-disposition", preview.value.headers)
                 expect(page.locator("[data-sms-range-count]")).to_have_text("2")
+                expect(page.locator("p:has([data-sms-range-count]) time")).to_have_text(
+                    ["2025-06-14", "2025-06-15"]
+                )
                 self.assertNotIn("Other message", page.locator("main").inner_text())
                 page.locator('main a[href="/communication/sms"]').click()
                 page.wait_for_url(origin + "/communication/sms")

@@ -63,8 +63,17 @@
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="date_from" value="{{ search_filters.date_from }}">
       <input type="hidden" name="date_to" value="{{ search_filters.date_to }}">
-      <p class="small mb-1">{{ 'Includes all archived messages in these dates, not only the search results. The preview does not download anything.' if en else 'Erfasst alle archivierten SMS in diesem Zeitraum, nicht nur die Suchtreffer. Die Vorschau lädt nichts herunter.' }}</p>
-      <button class="btn btn-outline-secondary" type="submit" name="stage" value="preview">{{ 'Preview backup for these dates' if en else 'Sicherungsvorschau für diesen Zeitraum' }}</button>
+      <p class="small mb-1" id="sms-applied-search-range">
+        {{ 'Dates applied by the last search:' if en else 'Zeitraum der letzten Suche:' }}
+        <time datetime="{{ search_filters.date_from }}">{{ search_filters.date_from }}</time>
+        {{ 'through' if en else 'bis einschließlich' }}
+        <time datetime="{{ search_filters.date_to }}">{{ search_filters.date_to }}</time>
+        {{ '(inclusive, UTC).' if en else '(UTC).' }}
+        {{ 'If you edit the dates, select Search first to use them.' if en else 'Wähle nach einer Datumsänderung zuerst „Suchen“, um die neuen Daten zu verwenden.' }}
+      </p>
+      <p class="small mb-1" id="sms-range-preview-scope">{{ 'Includes all archived messages in these dates, not only the search results. The preview does not download anything.' if en else 'Erfasst alle archivierten SMS in diesem Zeitraum, nicht nur die Suchtreffer. Die Vorschau lädt nichts herunter.' }}</p>
+      <button class="btn btn-outline-secondary" type="submit" name="stage" value="preview"
+              aria-describedby="sms-applied-search-range sms-range-preview-scope">{{ 'Preview backup for these dates' if en else 'Sicherungsvorschau für diesen Zeitraum' }}</button>
     </form>
     {% endif %}
     {% if messages %}

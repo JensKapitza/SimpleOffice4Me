@@ -134,6 +134,14 @@ class SmsArchiveRoutesTests(PublicHttpTestCase):
         button_form = page.select_one("form[data-sms-search-range-preview]")
         self.assertIsNotNone(button_form)
         self.assertEqual(self.base + "/backup-range", button_form["action"])
+        self.assertEqual(
+            [days["date_from"], days["date_to"]],
+            [date["datetime"] for date in button_form.select("#sms-applied-search-range time")],
+        )
+        self.assertEqual(
+            "sms-applied-search-range sms-range-preview-scope",
+            button_form.select_one('button[value="preview"]')["aria-describedby"],
+        )
         values = {field["name"]: field["value"] for field in button_form.select("[name]")}
         self.assertEqual({**days, "stage": "preview"}, {k: v for k, v in values.items() if k != "_csrf_token"})
         result = self.client.post(button_form["action"], data=values)
