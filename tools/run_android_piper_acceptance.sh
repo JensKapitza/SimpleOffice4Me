@@ -5,6 +5,13 @@ set -euo pipefail
 
 apk="${1:?acceptance APK is required}"
 test_apk="${2:-}"
+ffmpeg_test_apk="${3:-}"
+pdf_test_apk="${4:-}"
+if [[ $# == 4 ]]; then
+    test -f "$test_apk" && test -f "$ffmpeg_test_apk" && test -f "$pdf_test_apk"
+elif (( $# > 2 )); then
+    exit 64
+fi
 if [[ -n "$test_apk" ]]; then test -f "$test_apk"; fi
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 test -n "$sdk"
@@ -65,4 +72,25 @@ if ! awk '
 ' "$ANDROID_USER_HOME/acceptance.log"; then
     echo 'Android Piper instrumentation did not finish with a single success code' >&2
     exit 1
+fi
+
+# Optional release-variant case: all runners carry the same disposable signing
+# certificate and test the same installed application without using run-as.
+if [[ -n "$ffmpeg_test_apk" && -n "$pdf_test_apk" ]]; then
+    run_exact_instrumentation() {
+        local package=$1 component=$2 marker=$3
+        shift 3
+        a uninstall de.simpleoffice4me.android.test
+        a install -t "$package"
+        timeout 180 "$adb" -s "$serial" shell am instrument -w -r -e disposable yes "$@" \
+            "de.simpleoffice4me.android.test/de.simpleoffice4me.android.$component" |
+            tr -d '\r' | tee "$ANDROID_USER_HOME/acceptance-extra.log"
+        grep -Fxq "INSTRUMENTATION_RESULT: $marker" "$ANDROID_USER_HOME/acceptance-extra.log"
+        awk '/^INSTRUMENTATION_CODE: / { codes++; result = $2 }
+             END { exit !(codes == 1 && result == "-1") }' "$ANDROID_USER_HOME/acceptance-extra.log"
+    }
+    run_exact_instrumentation "$ffmpeg_test_apk" ManagedContactsProviderAcceptance \
+        'simpleoffice_ffmpeg_apk=pass' -e ffmpeg yes
+    run_exact_instrumentation "$pdf_test_apk" AndroidPdfOcrAcceptance \
+        'simpleoffice_pdf_ocr_android=pass'
 fi
