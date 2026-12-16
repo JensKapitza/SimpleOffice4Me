@@ -806,7 +806,13 @@ class PurePythonAddressIndex(LocalAddressIndex):
         ):
             with self._open_db(self.staging_db_path, staging=True) as staging_db:
                 stats, completed_offset = self._load_pbf_progress(staging_db, fingerprint)
-            if completed_offset != source_size or stats["stored"] <= 0:
+            expected_count = previous_build.get("imported_stored")
+            if (
+                completed_offset != source_size
+                or stats["stored"] <= 0
+                or type(expected_count) is not int
+                or stats["stored"] != expected_count
+            ):
                 raise RuntimeError("completed Python PBF staging checkpoint is incomplete")
             self._write_status(
                 resumed=True,
