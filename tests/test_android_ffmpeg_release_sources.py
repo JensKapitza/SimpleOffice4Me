@@ -83,6 +83,32 @@ class Tests(unittest.TestCase):
                     for artifact in self.out.iterdir():
                         artifact.unlink()
 
+    def test_stage_rechecks_member_size_when_opened(self):
+        target = self.source / "signer.asc"
+        original = target.read_bytes()
+        open_path = Path.open
+        for size in (0, 1024**2, 1024**2 + 1):
+            with self.subTest(size=size):
+                def change_before_open(path, *args, **kwargs):
+                    if path == target and args == ("rb",):
+                        with open_path(path, "wb") as stream:
+                            stream.truncate(size)
+                    return open_path(path, *args, **kwargs)
+
+                try:
+                    with patch.object(Path, "open", change_before_open):
+                        if size == 1024**2:
+                            self.assertEqual((self.out / BUNDLE, self.out / RECEIPT),
+                                             stage(self.apk, self.source, self.out))
+                        else:
+                            with self.assertRaisesRegex(ValueError, "invalid or oversized"):
+                                stage(self.apk, self.source, self.out)
+                            self.assertFalse(list(self.out.iterdir()))
+                finally:
+                    target.write_bytes(original)
+                    for artifact in self.out.iterdir():
+                        artifact.unlink()
+
     def test_staged_archive_tamper_is_rejected(self):
         stage(self.apk, self.source, self.out)
         (self.out / BUNDLE).write_bytes(b"not this archive")

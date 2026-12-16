@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
@@ -71,8 +72,12 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
         with tarfile.open(candidate, "x", format=tarfile.USTAR_FORMAT) as archive:
             for member in sorted([*inputs, upstream]):
                 with member.open("rb") as stream:
+                    opened = os.fstat(stream.fileno())
+                    limit = 128 * 1024**2 if member == upstream else 1024**2
+                    if not stat.S_ISREG(opened.st_mode) or not 1 <= opened.st_size <= limit:
+                        raise ValueError(f"Missing, invalid or oversized FFmpeg release file: {member.name}")
                     info = tarfile.TarInfo(member.name)
-                    info.size, info.mode = member.stat().st_size, 0o644
+                    info.size, info.mode = opened.st_size, 0o644
                     archive.addfile(info, stream)
         # Check the copied bytes, not the mutable inputs, before publishing.
         with tarfile.open(candidate, "r:") as archive:
