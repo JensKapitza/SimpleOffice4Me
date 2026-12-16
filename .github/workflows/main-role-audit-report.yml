@@ -1,0 +1,25 @@
+name: Main role audit report
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  report:
+    if: github.repository == 'JensKapitza/SimpleOffice4Me' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - name: Checkout the trusted main revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Report the fixed main audit range
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.report_main_role_audit
