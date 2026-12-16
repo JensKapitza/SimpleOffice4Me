@@ -85,6 +85,7 @@ class PiperRuntimeManifestTests(unittest.TestCase):
                 (old / "bin" / name).write_text("fixture", encoding="utf-8")
             wrapper = components / "bin" / "piper"
             runtime._write_manifest(components, wrapper, old)
+            (old / "bin" / "python").chmod(0o700)
             before = {p: p.read_bytes() for p in (wrapper, components / "installed.json", old / "bin" / "piper")}
             with (
                 patch.object(runtime.platform, "system", return_value="Linux"),
@@ -112,6 +113,7 @@ class PiperRuntimeManifestTests(unittest.TestCase):
                 target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
                 (target / "bin").mkdir(parents=True)
                 (target / "bin" / "python").write_text("fixture", encoding="utf-8")
+                (target / "bin" / "python").chmod(0o700)
                 wrapper = components / "bin" / "piper"
                 runtime._write_manifest(components, wrapper, target)
                 marker = target / runtime._INCOMPLETE_MARKER
@@ -134,6 +136,57 @@ class PiperRuntimeManifestTests(unittest.TestCase):
                     self.assertEqual(runtime.VERSION, runtime.installed_version(root))
                     self.assertEqual(str(wrapper), resolve_command("piper", root))
                     self.assertFalse(marker.exists())
+                    download.assert_not_called()
+
+    @unittest.skipUnless(runtime.os.name == "posix", "POSIX file permissions required")
+    def test_managed_launcher_requires_usable_permissions(self):
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "documents"
+                components = root / ".simpleoffice-meta" / "components"
+                target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+                bindir = target / "bin"
+                bindir.mkdir(parents=True)
+                python, cli = bindir / "python", bindir / "piper"
+                python.write_text("#!/bin/sh\nexec /bin/sh \"$@\"\n", encoding="utf-8")
+                python.chmod(0o700)
+                cli.write_text('printf "fixture\\n"\n', encoding="utf-8")
+                cli.chmod(0o600)
+                wrapper = components / "bin" / "piper"
+                runtime._write_manifest(components, wrapper, target)
+                marker = target / runtime._INCOMPLETE_MARKER
+                denied = [(wrapper, 0o600), (python, 0o600)]
+                if runtime.os.geteuid() != 0:
+                    denied.append((cli, 0))
+                before = {p: p.read_bytes() for p in (wrapper, components / "installed.json", python, cli)}
+                with (
+                    patch.object(runtime, "install_supported", return_value=True),
+                    patch.object(runtime, "_runtime_tag", return_value="cp314"),
+                    patch("app.component_runtime.shutil.which", return_value=None),
+                    patch.object(runtime, "_download") as download,
+                ):
+                    for path, mode in denied:
+                        with self.subTest(path=path.name):
+                            if interrupted:
+                                marker.write_text(runtime.VERSION, encoding="ascii")
+                            original_mode = path.stat().st_mode & 0o777
+                            path.chmod(mode)
+                            try:
+                                with self.assertRaises((PermissionError, subprocess.CalledProcessError)):
+                                    subprocess.check_output([wrapper], stderr=subprocess.DEVNULL)
+                                self.assertIsNone(resolve_command("piper", root))
+                                self.assertEqual("", runtime.installed_version(root))
+                                self.assertEqual("failed", runtime.install(root))
+                                self.assertEqual(interrupted, marker.exists())
+                                self.assertEqual(mode, path.stat().st_mode & 0o777)
+                            finally:
+                                path.chmod(original_mode)
+                            self.assertEqual(before, {p: p.read_bytes() for p in before})
+                            self.assertEqual("ready", runtime.install(root))
+                            self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                            self.assertEqual(str(wrapper), resolve_command("piper", root))
+                            self.assertEqual(b"fixture\n", subprocess.check_output([wrapper]))
+                            self.assertFalse(marker.exists())
                     download.assert_not_called()
 
     def test_installer_refuses_unsupported_windows_runtime(self):

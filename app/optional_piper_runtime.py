@@ -190,9 +190,12 @@ def managed_launcher_usable(wrapper: Path, components: Path) -> bool:
     for tag in PYTHON_VERSIONS.values():
         runtime = components / f"piper-{VERSION}-{tag}-linux-x86_64"
         if content == _launcher_content(runtime):
+            python = runtime / "bin" / "python"
+            cli = runtime / "bin" / "piper"
             return (install_supported() and tag == _runtime_tag()
-                    and not runtime.is_symlink() and (runtime / "bin" / "python").is_file()
-                    and (runtime / "bin" / "piper").is_file())
+                    and not runtime.is_symlink() and python.is_file() and cli.is_file()
+                    and os.access(wrapper, os.X_OK) and os.access(python, os.X_OK)
+                    and os.access(cli, os.R_OK))
     return True
 
 
