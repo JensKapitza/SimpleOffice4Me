@@ -1,3 +1,6 @@
+import struct
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -74,3 +77,140 @@ class AndroidPiperApkTests(unittest.TestCase):
         test_apk = self._zip(self.voice_assets, name="test.apk")
         with self.assertRaisesRegex(ValueError, "must not be in the ordinary APK"):
             verify(self._zip(self.main_assets | self.voice_assets), self.stage, smoke=False, test_apk=test_apk)
+
+    def _release_files(self):
+        names = ("Piper-COPYING", "eSpeak-NG-COPYING", "ONNX-LICENSE",
+                 "ONNX-ThirdPartyNotices.txt", "versions.txt")
+        contents = {f"assets/{self.data}": self.main_assets[f"assets/{self.data}"]}
+        for name in names:
+            contents[f"assets/android-piper/licenses/{name}"] = f"Synthetic: {name}".encode()
+        elf = bytearray(64)
+        elf[:7] = b"\x7fELF\x02\x01\x01"
+        struct.pack_into("<H", elf, 18, 183)
+        for key in self.main_assets:
+            if key.startswith("lib/"):
+                contents[key] = bytes(elf) + key.encode()
+        for key, value in contents.items():
+            dest = self.stage / (key.replace("lib/", "jni/", 1) if key.startswith("lib/") else key)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(value)
+        # Release inventory must not require a separate voice or fixture.
+        for file in (self.stage / "fixture").iterdir():
+            file.unlink()
+        (self.stage / "fixture").rmdir()
+        return contents
+
+    def _release_cli(self, apk):
+        return subprocess.run(
+            [sys.executable, "-m", "tools.check_android_piper_apk", str(apk),
+             str(self.stage), "--release-inventory"],
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_release_inventory_is_independent_of_smoke_and_instrumentation(self):
+        process = self._release_cli(self._zip(self._release_files()))
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn("release payload", process.stdout)
+        self.assertIn("canonical fixture names absent", process.stdout)
+        self.assertIn("byte check unavailable", process.stdout)
+
+    def test_release_inventory_rejects_missing_staged_or_packaged_members(self):
+        files = self._release_files()
+        notice = "assets/android-piper/licenses/Piper-COPYING"
+        original = files.pop(notice)
+        p = self._release_cli(self._zip(files))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("Piper-COPYING", p.stderr)
+        stage_notice = self.stage / notice
+        stage_notice.unlink()
+        p = self._release_cli(self._zip(files | {notice: original}))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("missing or invalid staged file", p.stderr)
+
+    def test_release_inventory_rejects_duplicate_and_tampered_bytes(self):
+        files = self._release_files()
+        notice = "assets/android-piper/licenses/versions.txt"
+        native = "lib/arm64-v8a/libsimpleoffice_piper.so"
+        for apk, message in (
+            (self._zip(files, name="duplicate.apk", duplicate=native), "found 2"),
+            (self._zip(files | {notice: b"bad"}, name="notice.apk"), "staged bytes"),
+            (self._zip(files | {native: files[native][:-1] + b"!"}, name="native.apk"), "staged bytes"),
+        ):
+            with self.subTest(apk=apk.name):
+                p = self._release_cli(apk)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(message, p.stderr)
+
+    def test_release_inventory_rejects_wrong_abi_even_with_matching_staged_bytes(self):
+        files = self._release_files()
+        native = "lib/arm64-v8a/libonnxruntime.so"
+        elf = bytearray(files[native])
+        struct.pack_into("<H", elf, 18, 62)  # x86_64 in a mislabeled ARM64 ZIP path
+        (self.stage / native.replace("lib/", "jni/", 1)).write_bytes(elf)
+        p = self._release_cli(self._zip(files | {native: bytes(elf)}))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not AArch64 ELF64", p.stderr)
+        p = self._release_cli(self._zip(files | {native.replace("arm64-v8a", "x86_64"): bytes(elf)}))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("Unexpected native ABI", p.stderr)
+
+    def test_release_inventory_rejects_fixture_and_unexpected_piper_assets(self):
+        files = self._release_files()
+        for name, message in (
+            (f"assets/{self.voice}.json", "fixture"),
+            ("assets/android-piper/other-voice.onnx", "Unexpected Piper asset"),
+        ):
+            with self.subTest(name=name):
+                p = self._release_cli(self._zip(files | {name: b"not for public packaging"}))
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(message, p.stderr)
+
+    def test_release_inventory_rejects_case_aliases_and_unsafe_paths(self):
+        files = self._release_files()
+        for name, message in (
+            (f"assets/{self.voice.upper()}", "fixture"),
+            ("ASSETS/ANDROID-PIPER/ALTERNATE.ONNX", "Unexpected Piper asset"),
+            ("LIB/arm64-v8a/libjni.so", "Unexpected native ABI"),
+            ("assets/safe/../other", "Unsafe APK member path"),
+        ):
+            with self.subTest(name=name):
+                p = self._release_cli(self._zip(files | {name: b"test"}))
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(message, p.stderr)
+
+    def test_release_inventory_detects_fixture_bytes_even_at_an_alternate_path(self):
+        files = self._release_files()
+        fixture = self.stage / "fixture"
+        fixture.mkdir()
+        known = b"trusted synthetic reference voice bytes"
+        config = b'{"voice": "fixture"}'
+        (fixture / self.voice).write_bytes(known)
+        (fixture / (self.voice + ".json")).write_bytes(config)
+        for alias, data in (("assets/alternate.onnx", known), ("assets/alias.dat", config)):
+            with self.subTest(alias=alias):
+                p = self._release_cli(self._zip(files | {alias: data}))
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("known fixture bytes", p.stderr)
+        p = self._release_cli(self._zip(files | {"assets/unrelated.onnx": b"!" * len(known)}))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("checked for copies of 2 known fixture file(s)", p.stdout)
+
+    def test_release_inventory_bounds_fixture_candidate_hashing(self):
+        files = self._release_files()
+        fixture = self.stage / "fixture"
+        fixture.mkdir()
+        known = b"trusted synthetic reference voice bytes"
+        (fixture / self.voice).write_bytes(known)
+        others = {f"assets/neutral{i}": b"!" * len(known) for i in range(129)}
+        p = self._release_cli(self._zip(files | others))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("fixture scan budget", p.stderr)
+
+    def test_release_inventory_does_not_claim_coverage_of_missing_fixture(self):
+        files = self._release_files()
+        fixture = self.stage / "fixture"
+        fixture.mkdir()
+        (fixture / self.voice).write_bytes(b"trusted synthetic reference voice bytes")
+        p = self._release_cli(self._zip(files))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("checked for copies of 1 known fixture file(s); remaining reference unavailable", p.stdout)
