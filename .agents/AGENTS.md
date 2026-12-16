@@ -68,3 +68,11 @@ Ein Lauf für das Projektregister ersetzt diesen PR-Befund nicht. Nach einem
 Push werden die Rollenbefunde für die neue SHA erneut benötigt. Grün allein
 reicht für den Integrationslauf nicht aus. Der Repository-Zweigschutz wird durch
 diese Rollenregel nicht geändert.
+
+## Priorisierte Rollenprüfung nach dem Merge
+
+Die zehn Rollen prüfen zusätzlich integrierte Bereiche auf `main` von der
+letzten bestätigten Basis bis zu einem festen Prüfziel. Befunde, Ticketlinks und
+Nachprüfung dokumentiert das [Register #1706](https://github.com/JensKapitza/SimpleOffice4Me/issues/1706).
+[Bedienung und Grenzen](../docs/main-role-audit.md). Das ist kein zusätzlicher
+Merge-Schutz und hindert niemanden daran, den laufenden Main-Stand zu nutzen.
