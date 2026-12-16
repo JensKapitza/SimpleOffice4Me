@@ -380,8 +380,11 @@ def _managed_wrapper(components: Path) -> tuple[Path | None, dict | None]:
             return None, None
         binary = wrapper.lstat()
         digest = str(record.get("sha256") or "")
-        if (not stat.S_ISREG(binary.st_mode) or len(digest) != 64
-                or hashlib.sha256(wrapper.read_bytes()).hexdigest() != digest):
+        if not stat.S_ISREG(binary.st_mode) or binary.st_size > 4096 or len(digest) != 64:
+            return None, None
+        with wrapper.open("rb") as source:
+            content = source.read(4097)
+        if len(content) > 4096 or hashlib.sha256(content).hexdigest() != digest:
             return None, None
         return wrapper, record
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):

@@ -363,6 +363,15 @@ def start(
     except Exception as exc:
         raise RuntimeError(f"SimpleOffice4Me import failed: {type(exc).__name__}: {exc}") from exc
 
+    if hasattr(sys, "getandroidapilevel"):
+        try:
+            from app import android_piper_loader
+
+            android_piper_loader.register_apk_provider(root / "database" / "documents")
+        except Exception as exc:
+            # Optional Piper must never stop the Android server from starting.
+            app.logger.warning("Optional bundled Piper unavailable: %s", type(exc).__name__)
+
     try:
         app.config["ANDROID_PRIVATE_SPEECH_CACHE"] = str(_android_speech_class().cacheDirectory())
     except Exception as exc:

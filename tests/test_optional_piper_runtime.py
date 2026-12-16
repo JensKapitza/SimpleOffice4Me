@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -376,6 +377,28 @@ class ManagedPiperCommandTests(unittest.TestCase):
             components = root / ".simpleoffice-meta" / "components"
             self.assertFalse((components / f"piper-{runtime.VERSION}-cp312-linux-x86_64").exists())
             self.assertFalse((components / "bin" / "piper").exists())
+
+    def test_installer_rejects_oversized_manifest_bound_launcher_without_reading(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            components = Path(temporary)
+            wrapper = components / "bin" / "piper"
+            wrapper.parent.mkdir()
+            for size in (4096, 4097):
+                with self.subTest(size=size):
+                    data = b"x" * size
+                    wrapper.write_bytes(data)
+                    record = {"filename": "piper", "path": "bin/piper", "version": runtime.VERSION,
+                              "sha256": sha256(data).hexdigest()}
+                    manifest = components / "installed.json"
+                    manifest.write_text(json.dumps({"schema": 1, "components": {"piper": record}}),
+                                        encoding="utf-8")
+                    if size == 4096:
+                        self.assertEqual((wrapper, record), runtime._managed_wrapper(components))
+                    else:
+                        with patch.object(Path, "read_bytes", side_effect=AssertionError("oversized read")):
+                            self.assertEqual((None, None), runtime._managed_wrapper(components))
+                    self.assertEqual(data, wrapper.read_bytes())
+                    self.assertEqual(record, json.loads(manifest.read_text(encoding="utf-8"))["components"]["piper"])
 
     def test_component_resolver_accepts_only_hash_matched_managed_wrapper(self):
         with tempfile.TemporaryDirectory() as temporary:
