@@ -350,6 +350,9 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                 preview = page.locator("[data-speech-ocr-isbn]")
                 values = page.locator("[data-speech-ocr-isbn-values]")
                 output = page.locator("[data-speech-ocr-output]")
+                status = page.locator("[data-speech-status]")
+                english = page.locator("html").get_attribute("lang") == "en"
+                count_text = "1 ISBN suggestion." if english else "1 ISBN-Vorschlag."
                 self.assertEqual(0, recognize.call_count)
                 for number, isbn in enumerate(("9783161484100", "9780131103627"), start=1):
                     expect(position).to_have_value(str(number))
@@ -362,6 +365,8 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                     self.assertEqual([isbn], response.json()["isbns"])
                     expect(preview).to_be_visible()
                     expect(values).to_have_text(isbn)
+                    expect(status).to_contain_text(count_text)
+                    expect(status).not_to_contain_text(isbn)
                     self.assertIn(ocr_responses[number - 1], output.input_value())
                     self.assertEqual(number, recognize.call_count)
                     if number == 1:
@@ -369,6 +374,7 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                         expect(position).to_have_value("2")
                         expect(preview).to_be_hidden()
                         expect(values).to_have_text("")
+                        expect(status).not_to_contain_text(count_text)
                         self.assertEqual(1, recognize.call_count)
                 self.assertEqual([1, 2], [call.args[1] for call in recognize.call_args_list])
             finally:
