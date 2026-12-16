@@ -5,11 +5,26 @@ from pathlib import Path
 import shutil
 
 
-def check_download_space(directory: Path, total: int, resume_from: int, has_partial: bool) -> None:
-    """Only estimate growth of a new file or a verified resumed snapshot."""
-    if not total or (has_partial and not resume_from):
-        return  # A restart may free space when replacing the partial file.
-    required = total - resume_from
+def check_download_space(directory: Path, total: int, resume_from: int, partial: Path) -> None:
+    """Estimate growth before a new, resumed or restarted download."""
+    if not total:
+        return
+    reclaim = resume_from
+    if not resume_from:
+        try:
+            existing = partial.stat()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return  # The actual open/write still enforces space.
+        else:
+            blocks = getattr(existing, "st_blocks", None)
+            if blocks is None:
+                return  # Reclaimable allocation is unknown on this platform.
+            # Logical file length can include holes that won't release disk
+            # space. Shared blocks or quotas can still make this an upper estimate.
+            reclaim = blocks * 512
+    required = max(0, total - reclaim)
     try:
         available = shutil.disk_usage(directory).free
     except OSError:
