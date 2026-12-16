@@ -1,6 +1,6 @@
 import unittest
 
-from app.finance_scan_layout import parse_word_layout
+from app.finance_scan_layout import crop_rows, parse_word_layout
 
 
 HEADER = b"level\tpage_num\tpar_num\tblock_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
@@ -56,6 +56,16 @@ class FinanceScanLayoutTests(unittest.TestCase):
                      tsv(PAGE, word("C", 30, 30, width=2000)), tsv(PAGE, PAGE)):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 parse_word_layout(data, source="pdf_text")
+
+    def test_saved_region_separates_folio_from_title_on_same_row(self):
+        rows = parse_word_layout(tsv(
+            PAGE, word("Bank", 40, 35), word("Seite 1 / 2", 460, 36),
+        ), source="pdf_text")[1]
+        part, = crop_rows(rows, left=.70, right=1, top=0, bottom=.10)
+        self.assertEqual((part.page, part.source, part.text), (1, "pdf_text", "Seite 1 / 2"))
+        self.assertEqual(part.words[0], rows[0].words[1])
+        with self.assertRaises(ValueError):
+            crop_rows(rows, left=.9, right=.8, top=0, bottom=.10)
 
     def test_oversized_extractor_output_rejected(self):
         with self.assertRaises(ValueError):

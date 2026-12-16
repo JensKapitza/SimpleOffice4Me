@@ -105,3 +105,20 @@ def _group_rows(page: int, source: str, words: Sequence[LayoutWord]) -> tuple[La
     return tuple(
         LayoutRow(page, source, tuple(sorted(group, key=lambda w: w.x))) for group in groups
     )
+
+
+def crop_rows(
+    rows: Sequence[LayoutRow], *, left: float, top: float, right: float, bottom: float,
+) -> tuple[LayoutRow, ...]:
+    """Apply a saved normalized page region, retaining word positions and page identity."""
+    if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+        raise ValueError("invalid statement region")
+    cropped = []
+    for row in rows:
+        words = tuple(
+            w for w in row.words
+            if left <= w.x + w.width / 2 < right and top <= w.y + w.height / 2 < bottom
+        )
+        if words:
+            cropped.append(LayoutRow(row.page, row.source, words))
+    return tuple(cropped)
