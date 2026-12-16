@@ -211,6 +211,31 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual(8, len(self.store.bank_transactions(self.account["account_id"], "jens")))
 
 
+    def test_reference_duplicates_require_matching_currency(self):
+        own, sender = self.account["iban"], "DE12500105170648489890"
+        header = (f"IBAN: {own}\n"
+                  "Buchungsdatum;Betrag;Währung;Auftraggeber-IBAN;Empfänger-IBAN;"
+                  "Verwendungszweck;EndToEndId;Mandatsreferenz\n")
+
+        def statement(day, code, purpose, end_to_end, mandate):
+            return (header + f"{day};119,00;{code};{sender};{own};"
+                    f"{purpose};{end_to_end};{mandate}\n").encode()
+
+        for day, refs in (("2026-09-10", ("REF", "")), ("2026-09-11", ("", "REF"))):
+            with self.subTest(reference=refs):
+                first = statement(day, "EUR", "First export", *refs)
+                different = statement(day, "USD", "Second export", *refs)
+                same = statement(day, "eur", "Third export", *refs)
+                self.assertEqual(1, self.importer.commit(first, "one.csv", "jens")["created"])
+                self.assertEqual(1, self.importer.preview(different, "two.csv", "jens")["summary"]["new"])
+                second = self.importer.commit(different, "two.csv", "jens")
+                self.assertEqual((1, 0), (second["created"], second["possible_duplicates"]))
+                self.assertEqual("USD", second["transactions"][0]["currency"])
+                self.assertEqual(1, self.importer.preview(same, "three.csv", "jens")["summary"]["possible_duplicate"])
+                third = self.importer.commit(same, "three.csv", "jens")
+                self.assertEqual("likely_duplicate", third["transactions"][0]["duplicate_state"])
+        self.assertEqual(6, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
     def test_preview_finds_older_matches_beyond_transaction_list_limit(self):
         own = self.account["iban"]
         sender, other = "DE12500105170648489890", "DE44500105175407324931"
