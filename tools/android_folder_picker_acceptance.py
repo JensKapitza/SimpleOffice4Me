@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 FILES_PACKAGES = {"com.android.documentsui", "com.google.android.documentsui"}
+APP_PACKAGE = "de.simpleoffice4me.android"
 TEST_DIRECTORY = "SimpleOffice-Test"
 SINGLE_NAME = "simpleoffice-single-picker-proof.txt"
 SINGLE_BYTES = b"SimpleOffice native single-file picker fixture\n" * 32
@@ -246,6 +247,27 @@ def pick_fixture_file(device, storage_label: str) -> None:
     device.click(node)
 
 
+def cancel_single_file_picker(page, device) -> None:
+    device.wait_node(is_files_node, "actual Android Files picker")
+    device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    try:
+        # The file input starts empty, so its value is not a return signal.
+        # Wait for the native window and for real WebView focus before the
+        # next user click. Poll by timer because hidden views can pause RAF.
+        device.wait_node(
+            lambda node: node.get("package") == APP_PACKAGE and node.get("enabled") == "true",
+            "SimpleOffice after cancelling Android Files",
+        )
+        page.wait_for_function(
+            "() => document.visibilityState === 'visible' && document.hasFocus()",
+            polling=100,
+            timeout=15000,
+        )
+    except Exception:
+        device.foreground("single-file-picker-return")
+        raise
+
+
 def verify_single_import(page, device, origin: str, serial: str) -> None:
     from playwright.sync_api import expect
 
@@ -263,8 +285,7 @@ def verify_single_import(page, device, origin: str, serial: str) -> None:
     rows = page.locator(".document-tree-document")
     expect(rows).to_have_count(len(FIXTURE_PATHS))
     pick.click()
-    device.wait_node(is_files_node, "actual Android Files picker")
-    device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    cancel_single_file_picker(page, device)
     expect(page.locator("#document-files")).to_have_js_property("value", "")
     expect(rows).to_have_count(len(FIXTURE_PATHS))
 
