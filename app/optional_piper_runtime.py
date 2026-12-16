@@ -469,6 +469,8 @@ def _recover_interrupted_install(components: Path, runtime: Path) -> str | None:
         elif digest == expected and isinstance(record, dict) and record.get("version") == VERSION and (
             _managed_wrapper(components)[0] is not None
         ):
+            if not managed_launcher_usable(wrapper, components):
+                return "failed"
             marker.unlink()
             return "ready"
         elif not _recover_previous_abi(components, runtime, wrapper, content, record):
@@ -526,7 +528,7 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                     ready = bool(known_wrapper and known_record
                                  and known_record.get("version") == VERSION
                                  and known_wrapper.read_bytes() == _launcher_content(runtime)
-                                 and (runtime / "bin" / "python").is_file())
+                                 and managed_launcher_usable(known_wrapper, components))
                     if ready:
                         marker = runtime / _INCOMPLETE_MARKER
                         try:
@@ -617,6 +619,6 @@ def installed_version(root: str | Path) -> str:
         wrapper, record = _managed_wrapper(components)
         return VERSION if (wrapper and record and record.get("version") == VERSION
                            and wrapper.read_bytes() == _launcher_content(runtime)
-                           and (runtime / "bin" / "python").is_file()) else ""
+                           and managed_launcher_usable(wrapper, components)) else ""
     except (OSError, RuntimeError, ValueError):
         return ""

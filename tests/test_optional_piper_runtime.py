@@ -95,11 +95,46 @@ class PiperRuntimeManifestTests(unittest.TestCase):
                 patch.object(runtime.platform, "machine", return_value="x86_64") as architecture,
             ):
                 self.assertEqual(str(wrapper), resolve_command("piper", root))
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
                 architecture.return_value = "aarch64"
                 self.assertIsNone(resolve_command("piper", root))
+                self.assertEqual("", runtime.installed_version(root))
                 architecture.return_value = "x86_64"
                 self.assertEqual(str(wrapper), resolve_command("piper", root))
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
             self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+    def test_missing_managed_cli_is_not_ready_even_after_interrupted_install(self):
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "documents"
+                components = root / ".simpleoffice-meta" / "components"
+                target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+                (target / "bin").mkdir(parents=True)
+                (target / "bin" / "python").write_text("fixture", encoding="utf-8")
+                wrapper = components / "bin" / "piper"
+                runtime._write_manifest(components, wrapper, target)
+                marker = target / runtime._INCOMPLETE_MARKER
+                if interrupted:
+                    marker.write_text(runtime.VERSION, encoding="ascii")
+                before = {p: p.read_bytes() for p in (wrapper, components / "installed.json")}
+                with (
+                    patch.object(runtime, "install_supported", return_value=True),
+                    patch.object(runtime, "_runtime_tag", return_value="cp314"),
+                    patch("app.component_runtime.shutil.which", return_value=None),
+                    patch.object(runtime, "_download") as download,
+                ):
+                    self.assertIsNone(resolve_command("piper", root))
+                    self.assertEqual("", runtime.installed_version(root))
+                    self.assertEqual("failed", runtime.install(root))
+                    self.assertEqual(interrupted, marker.exists())
+                    self.assertEqual(before, {p: p.read_bytes() for p in before})
+                    (target / "bin" / "piper").write_text("fixture", encoding="utf-8")
+                    self.assertEqual("ready", runtime.install(root))
+                    self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                    self.assertEqual(str(wrapper), resolve_command("piper", root))
+                    self.assertFalse(marker.exists())
+                    download.assert_not_called()
 
     def test_installer_refuses_unsupported_windows_runtime(self):
         with patch.object(runtime.platform, "system", return_value="Windows"):
