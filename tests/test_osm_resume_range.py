@@ -250,6 +250,42 @@ class OsmResumeRangeTests(unittest.TestCase):
                 self.assertEqual(b"c" * 2048, target.read_bytes())
                 self.assertFalse(identity.exists())
 
+    def test_postpublication_permission_error_does_not_repeat_download(self):
+        for stage in ("snapshot", "status"):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(root)
+                index.data_dir.mkdir(parents=True)
+                target = index.data_dir / "germany-latest.osm.pbf"
+                target.write_bytes(b"published")
+                identity = (index.data_dir / "germany-latest.osm.pbf.part").with_suffix(".snapshot.json")
+                response = self._response(200, {"Content-Length": "2048"}, b"a" * 2048)
+                real_unlink = Path.unlink
+                actual_status = index._write_status
+
+                def fail_completed_marker(path, *args, **kwargs):
+                    if stage == "snapshot" and path == identity and target.read_bytes() == b"a" * 2048:
+                        raise PermissionError(errno.EACCES, "snapshot cleanup denied")
+                    return real_unlink(path, *args, **kwargs)
+
+                def fail_completed_status(**fields):
+                    if stage == "status" and fields["state"] == "downloaded":
+                        raise PermissionError(errno.EACCES, "completion status denied")
+                    return actual_status(**fields)
+
+                with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ) as open_source, patch.object(Path, "unlink", new=fail_completed_marker), patch.object(
+                    index, "_write_status", side_effect=fail_completed_status
+                ), patch("app.osm_address_storage.time.sleep") as sleep:
+                    with self.assertRaises(PermissionError):
+                        index.download_region("germany")
+                open_source.assert_called_once()
+                sleep.assert_not_called()
+                self.assertEqual(b"a" * 2048, target.read_bytes())
+                status = index._stored_status()
+                self.assertEqual("error", status["state"])
+                self.assertEqual(2048, status["downloaded_bytes"])
+
     def test_oversized_range_body_is_not_published_or_appended(self):
         with tempfile.TemporaryDirectory() as root:
             index = LocalAddressIndex(root)
