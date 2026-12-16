@@ -223,7 +223,10 @@ class PersonnelTimeClockTest(unittest.TestCase):
                 "app.personnel._personnel_timezone", return_value=zone,
             ), patch("app.personnel.utc_now", return_value=t.astimezone(ZoneInfo("UTC")).isoformat()):
                 if action == "clock_out":
-                    self.assertIn(b"/personnel/punch/clock_out", self.client.get("/personnel?pwa=clock").data)
+                    preview = self.client.get("/personnel?pwa=clock")
+                    self.assertIn(b"/personnel/punch/clock_out", preview.data)
+                    self.assertIn(b"14.12.2026 um 23:55", preview.data)
+                    self.assertIn(b"Heute noch keine.", preview.data)
                 self.assertEqual(self.client.post(f"/personnel/punch/{action}?pwa=clock").status_code, 302)
                 if action == "clock_out":
                     self.assertEqual(self.client.post(f"/personnel/punch/{action}?pwa=clock").status_code, 302)
@@ -251,6 +254,10 @@ class PersonnelTimeClockTest(unittest.TestCase):
                         db.execute("INSERT INTO employee_month_close(employee_id,month,work_minutes,break_minutes,closed_at) "
                                    "VALUES(?,?,?,?,?)", (employee_id, "2026-11", 40, 0, "2026-12-01T04:00:00+00:00"))
                         db.commit()
+                    preview = self.client.get("/personnel?pwa=clock")
+                    self.assertIn(b"30.11.2026 um 23:55", preview.data)
+                    self.assertIn(b"Bitte wende dich an deine Personalverwaltung.", preview.data)
+                    self.assertNotIn(b"/personnel/punch/clock_out", preview.data)
                 self.assertEqual(self.client.post(f"/personnel/punch/{action}?pwa=clock").status_code, expected)
         with app.app_context():
             db = database.get_db()

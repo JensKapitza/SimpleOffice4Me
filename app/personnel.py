@@ -315,19 +315,36 @@ def index():
         employee = _employee_for_user(int(g.user["id"]))
         if employee is None:
             return render_template("personnel/clock.html", employee=None), 403
+        from .personnel_shift_lookup import lookup_open_shift
+
         now = _local_now()
-        today = now.date()
+        zone = _personnel_timezone()
+        today = now.astimezone(zone).date()
         employee_id = int(employee["id"])
         today_summary = _day_summary(employee_id, today, now)
         last_event = today_summary["events"][-1] if today_summary["events"] else None
         last_time = None
         if last_event:
             stamp = datetime.fromisoformat(last_event["occurred_at"].replace("Z", "+00:00"))
-            last_time = stamp.astimezone(_personnel_timezone()).strftime("%H:%M")
+            last_time = stamp.astimezone(zone).strftime("%H:%M")
+        try:
+            active = lookup_open_shift(employee_id, now)
+        except ValueError:
+            active = None
+        overnight_start = None
+        prior_month_locked = False
+        if active and active[0][1].astimezone(zone).date() < today:
+            overnight_start = active[0][1].astimezone(zone)
+            months = {stamp.astimezone(zone).strftime("%Y-%m") for _, stamp in active}
+            prior_month_locked = any(
+                month != today.strftime("%Y-%m") and month_is_closed(employee_id, month) for month in months
+            )
         return render_template(
             "personnel/clock.html", employee={"today": today_summary},
-            focused_clock=True, punch_state=_live_punch_state(employee_id, now),
-            last_punch_time=last_time, month_locked=month_is_closed(employee_id, today.strftime("%Y-%m")),
+            focused_clock=True, punch_state=active[-1][0] if active else today_summary["state"],
+            last_punch_time=last_time, overnight_start=overnight_start,
+            prior_shift_month_locked=prior_month_locked,
+            month_locked=prior_month_locked or month_is_closed(employee_id, today.strftime("%Y-%m")),
         )
     _ensure(); close_due_months(); db = get_db(); actor_row = _employee_for_user(int(g.user["id"])); contacts = _contacts(); today = _local_now().date()
     if actor_row is None and not g.user["is_admin"]: abort(403)
