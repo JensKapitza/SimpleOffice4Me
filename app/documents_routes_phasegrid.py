@@ -26,7 +26,7 @@ from .access_control import is_admin
 from .auth import login_required
 from .documents_core import bp
 from .documents_routes_simpleoffice_file import (
-    _PHASEPACK_SLOT, _archive_limit_error, _phasepack_input, _private, _read_original,
+    _PHASEPACK_SLOT, _archive_busy_error, _archive_limit_error, _phasepack_input, _private, _read_original,
 )
 from .documents_routes_transfer import _transfer_document
 from .simpleoffice_file import compare as phasepack_compare, pack as phasepack_pack
@@ -341,7 +341,7 @@ def phasegrid_bundle_download():
     if not all(names_ok(name) for name in names) or len({name_key(name) for name in names}) != len(names):
         return _private(jsonify(error="file_names")), 409
     if not _PHASEPACK_SLOT.acquire(blocking=False):
-        abort(503)
+        _archive_busy_error()
     try:
         # Keep names as displayed, but don't export internal paths or metadata.
         entries = [(name, _read_original(doc, stored)[1], b"")

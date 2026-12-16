@@ -32,8 +32,7 @@ def _phasepack_input(document_id, *, limit=LIMIT, larger_endpoint=None):
             abort(_private(redirect(url_for(larger_endpoint, document_id=document_id))))
         _archive_limit_error(document_id, stored.size, PHASEGRID_LIMIT if larger_endpoint else limit)
     if not _PHASEPACK_SLOT.acquire(blocking=False):
-        abort(503, description=("PhasePack is busy. Please try again later." if g.language == "en"
-                                else "PhasePack ist ausgelastet. Bitte später erneut versuchen."))
+        _archive_busy_error(document_id)
     try:
         yield _read_original(document, stored)
     finally:
@@ -57,6 +56,12 @@ def _private(response):
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+def _archive_busy_error(document_id=None):
+    abort(_private(make_response(render_template(
+        "documents/archive_size_limit.html", document_id=document_id, busy=True,
+    ), 503)))
 
 
 def _archive_limit_error(document_id, size, limit, *, is_bundle=False):

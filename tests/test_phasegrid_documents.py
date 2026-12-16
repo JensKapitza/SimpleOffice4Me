@@ -158,6 +158,37 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         self.assertEqual(source, unpack(b"SPG1" + packed.data[start:]))
         self.assertEqual(digest[1].decode(), hashlib.sha256(packed.data).hexdigest())
 
+    def _large_download_fixture(self):
+        import random
+
+        source = random.Random(1701).randbytes(5 * 1024 * 1024 + 4096)
+        url = self.address("synthetic-large.bin", source)
+        return source, url, url.removesuffix("/phasegrid") + "/simpleoffice-file/compare"
+
+    def test_incompressible_archive_above_five_mib_downloads_exactly(self):
+        from time import perf_counter
+
+        source, url, old_compare = self._large_download_fixture()
+        started = perf_counter()
+        comparison = self.client.get(old_compare, follow_redirects=True)
+        compare_ms = (perf_counter() - started) * 1000
+        self.assertEqual(200, comparison.status_code)
+        self.assertEqual(url + "/archive/compare", comparison.request.path)
+        digest = re.search(rb'name="archive_sha256" value="([a-f0-9]{64})"', comparison.data)[1].decode()
+        with self.client.session_transaction() as session:
+            token = session["_csrf_token"]
+        started = perf_counter()
+        packed = self.client.post(url + "/download-measured", data={
+            "archive_sha256": digest, "format": "unified", "_csrf_token": token,
+        })
+        measured_ms = (perf_counter() - started) * 1000
+        self.assertEqual(200, packed.status_code)
+        self.assertGreater(len(packed.data), 5 * 1024 * 1024)
+        self.assertEqual(digest, hashlib.sha256(packed.data).hexdigest())
+        self.assertEqual(source, unpack(b"SPG1" + packed.data[38 + packed.data[37]:]))
+        self.assertEqual(source, self.client.get(url.removesuffix("/phasegrid") + "/transfer/download").data)
+        print(f"large_phasegrid_http_bytes={len(packed.data)} compare_ms={compare_ms:.1f} post_ms={measured_ms:.1f}", flush=True)
+
     def test_archive_limit_reports_real_limit_and_never_opens_oversize_original(self):
         url = self.address("over-limit.bin", b"x" * (LIMIT + 1))
         legacy = url.removesuffix("/phasegrid") + "/simpleoffice-file"
@@ -171,6 +202,26 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                 self.assertIn(original_url.encode(), result.data)
                 self.assertNotIn(b"Upload-Limit", result.data)
             read.assert_not_called()
+
+    def test_busy_packing_keeps_original_available_without_reading_it(self):
+        from app.documents_routes_simpleoffice_file import _PHASEPACK_SLOT
+
+        url = self.address("busy.bin", b"x" * (5 * 1024 * 1024))
+        source = url.removesuffix("/phasegrid")
+        self.assertTrue(_PHASEPACK_SLOT.acquire(blocking=False))
+        try:
+            with patch("app.documents_routes_simpleoffice_file._read_original") as read:
+                for route in (source + "/simpleoffice-file/compare", url + "/archive"):
+                    busy = self.client.get(route, follow_redirects=True)
+                    self.assertEqual(503, busy.status_code)
+                    self.assertEqual("private, no-store", busy.headers["Cache-Control"])
+                    self.assertRegex(busy.get_data(as_text=True), r"Archivdienst ausgelastet|Archive service busy")
+                    self.assertIn((source + "/transfer/download").encode(), busy.data)
+                    self.assertNotIn(b"PhasePack ist ausgelastet", busy.data)
+                read.assert_not_called()
+        finally:
+            _PHASEPACK_SLOT.release()
+        self.assertEqual(200, self.client.get(source + "/transfer/download").status_code)
 
     def test_one_format_for_single_and_selected_documents(self):
         source = b"quarterly report;123\n" * 50
@@ -515,6 +566,77 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                 expect(page.locator("#canvas-state")).to_contain_text("beschädigtes Archiv")
                 expect(links).to_have_count(0)
                 self.assertEqual([], network)
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEGRID_BROWSER") == "1", "requires Chromium")
+    def test_large_measured_archive_downloads_in_browser_and_reopens_offline(self):
+        from threading import Thread
+        from time import perf_counter
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+        from app import app
+
+        source, url, old_compare = self._large_download_fixture()
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        cookie = self.client.get_cookie(cookie_name)
+        self.assertIsNotNone(cookie)
+        with tempfile.TemporaryDirectory() as work, sync_playwright() as pw, \
+                make_server("127.0.0.1", 0, app, threaded=True) as server:
+            root = Path(work)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with pw.chromium.launch() as browser, browser.new_context(accept_downloads=True) as context:
+                    context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": base}])
+                    context.route("**/*", lambda route: route.continue_()
+                                  if route.request.url.startswith(base + "/") else route.abort())
+                    page = context.new_page()
+                    posts = []
+                    page.on("request", lambda request: posts.append(request)
+                            if request.method == "POST" else None)
+                    start = perf_counter()
+                    response = page.goto(base + old_compare)
+                    compare_ms = (perf_counter() - start) * 1000
+                    self.assertEqual(200, response.status)
+                    self.assertEqual(base + url + "/archive/compare", page.url)
+                    form = page.locator('form[action$="/phasegrid/download-measured"]')
+                    digest = form.locator('input[name="archive_sha256"]').input_value()
+                    start = perf_counter()
+                    with page.expect_download() as downloading:
+                        form.get_by_role("button").click()
+                    archive = root / "measured.phasegrid"
+                    downloading.value.save_as(archive)
+                    browser_download_ms = (perf_counter() - start) * 1000
+                    self.assertGreater(archive.stat().st_size, 5 * 1024 * 1024)
+                    self.assertEqual(digest, hashlib.sha256(archive.read_bytes()).hexdigest())
+                    self.assertEqual([base + url + "/download-measured"], [r.url for r in posts])
+                    self.assertNotIn("multipart/", posts[0].headers.get("content-type", ""))
+                    original_route = url.removesuffix("/phasegrid") + "/transfer/download"
+                    expect(page.locator(f'a[href="{original_route}"]')).to_be_visible()
+                    original_response = context.request.get(base + original_route)
+                    self.assertEqual(source, original_response.body())
+                    helper = context.request.get(base + "/documents/phasegrid/download/unified-offline.html")
+                    self.assertEqual(200, helper.status)
+                    (root / "helper.html").write_bytes(helper.body())
+                    with browser.new_context(offline=True, accept_downloads=True) as offline:
+                        recovered = offline.new_page()
+                        network = []
+                        recovered.on("request", lambda req: network.append(req.url)
+                                     if req.url.startswith(("http://", "https://")) else None)
+                        recovered.goto((root / "helper.html").as_uri())
+                        recovered.locator("#canvas-input").set_input_files(str(archive))
+                        link = recovered.locator("#canvas-results .canvas-file")
+                        expect(link).to_have_text("synthetic-large.bin", timeout=15000)
+                        with recovered.expect_download() as restored:
+                            link.click()
+                        self.assertEqual(source, restored.value.path().read_bytes())
+                        self.assertEqual([], network)
+                    print(f"large_phasegrid_browser_bytes={archive.stat().st_size} "
+                          f"compare_ms={compare_ms:.1f} post_and_download_ms={browser_download_ms:.1f}", flush=True)
+            finally:
+                server.shutdown()
+                thread.join(timeout=3)
 
     def _verify_offline(self, name, source, archive, html, expect, sync_playwright):
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
