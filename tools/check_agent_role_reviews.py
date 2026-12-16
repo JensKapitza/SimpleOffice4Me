@@ -25,6 +25,7 @@ CANDIDATE = re.compile(
     r"<!-- simpleoffice-role-review:v1 role=([a-z]+) head=([0-9a-f]{40})(?= |$)"
 )
 MAX_PAGES = 30
+MAX_MATRIX_HEADS = 256
 
 
 def substantive(value):
@@ -142,6 +143,19 @@ def matching_pulls(github, head):
 
 
 def affected_heads(github, event, payload):
+    if event == "push":
+        # A trusted main update to this workflow or checker backfills all
+        # open main PRs without trusting a PR branch or executing its code.
+        if payload.get("ref") != f"refs/heads/{BASE}" or payload.get("deleted"):
+            return []
+        heads = {
+            head for pr in github.pages(f"pulls?state=open&base={BASE}")
+            if (head := pull_head(pr)) is not None
+        }
+        if len(heads) > MAX_MATRIX_HEADS:
+            raise ValueError("too many open main PR heads for one Actions matrix; use per-PR rechecks")
+        return sorted(heads)
+
     number = get_number(event, payload)
     if number is None:
         return []

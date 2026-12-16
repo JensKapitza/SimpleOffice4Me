@@ -1,5 +1,7 @@
 # Rollenreview für Pull Requests
 
+Die Regel gilt für **alle PRs nach `main`**, auch wenn sie bereits offen
+sind, als Entwurf vorliegen oder aus einem anderen Konto bzw. Fork stammen.
 Jede der zehn Rollen in [`.agents/AGENTS.md`](../.agents/AGENTS.md) prüft
 den **aktuellen Head-Commit** selbst und legt danach einen eigenen Kommentar
 im normalen PR-Gespräch ab. Die Rollenprüfungen sind zusätzlich zu CI,
@@ -55,11 +57,16 @@ nacheinander ausgeführt. Beim Schließen oder Wechsel der SHA werden
 verbleibende PRs neu geprüft; eine SHA ohne offenen Main-PR verliert
 ihre frühere Freigabe.
 
-1. Workflow nach Review in `main` übernehmen. Für bestehende PRs als
-   autorisiertes GitHub-Konto im PR einen separaten Kommentar mit exakt
+1. Workflow nach Review in `main` übernehmen. Ein Push nach `main`, der
+   den Gate-Workflow oder seinen Python-Prüfer ändert, stößt einmalig die
+   Statusprüfung für alle bereits offenen Main-PRs an. Der Lauf erzeugt
+   keine Rollenkommentare und erteilt keine pauschalen Freigaben.
+   Kontrolle: Ein PR mit fehlenden Rollen muss einen roten Status am
+   unveränderten PR-Head bekommen. Falls ein Backfill ausbleibt oder die
+   GitHub-Matrixgrenze von 256 verschiedenen Heads überschritten ist, kann
+   das autorisierte Konto in jedem betroffenen PR separat exakt
    `/role-review-recheck` schreiben (ohne Parameter oder Codeformatierung).
-   Prüfen, dass ein Probe-PR bei fehlenden Kommentaren fehlschlägt und der
-   Status am unveränderten PR-Head ankommt. Kommentare aus dem eingebauten
+   Pushes und Kommentare aus dem eingebauten
    `GITHUB_TOKEN` lösen nicht automatisch einen anderen Workflow aus; für
    solche Fälle den Befehl über ein autorisiertes Konto posten.
    Wird ein Main-PR auf einen anderen Zielbranch umgestellt, kann bei
@@ -70,24 +77,20 @@ ihre frühere Freigabe.
    Workflow berechnet den Status aus den jetzt offenen Main-PRs neu.
    Bei einem veralteten Status nicht mergen; der Integrationslauf prüft
    den aktuellen PR unabhängig davon.
-2. Für vom Dot erstellte PRs nutzt der Integrationslauf den Status und
+2. Für alle PRs nach `main` nutzt der Integrationslauf den Status und
    prüft vor dem Merge die Rollenkommentare und den unveränderten Head
    nochmals. Ein fehlender Status ist dabei kein Pass. GitHub-Events
    laufen asynchron; nach Comment/Push den neuen Lauf abwarten.
 3. **Dieser PR aktiviert keinen repositoryweiten Pflichtcheck und ändert
-   keinen GitHub-Branchschutz.** Der manuelle Abgleich deckt den
-   Retarget-Sonderfall für den beratenden Status ab, solange der
-   Integrationslauf die Rollenbefunde unabhängig prüft. Ein erforderlicher
-   Status auf `main` betrifft alle PRs. Dot und Eigentümer teilen
-   bislang dieselbe GitHub-Identität; PRs können anhand dieser Identität
-   nicht zuverlässig unterschieden werden. Soll GitHub selbst alle
-   Main-PRs blockieren, erst einen echten Lauf verifizieren und dann in
+   keinen GitHub-Branchschutz.** Damit GitHub die Rollenpflicht für alle
+   Main-PRs technisch erzwingt, zuerst einen realen roten und grünen
+   Prüflauf sowie einen neuen Head ohne Freigabe verifizieren. Danach in
    Settings → Rules → Rulesets (oder Settings → Branches beim klassischen
    Schutz) für `main` `agent-role-reviews` zu den Required status checks
-   hinzufügen und die erwartete Quelle festlegen. Das wäre eine separate
-   Entscheidung. Für eine technisch belastbare Beschränkung auf Dot-PRs
-   ist eine eigene authentifizierte App-Identität und eine vertrauenswürdige
-   Regel für alle PRs nötig, die andere Autoren nachvollziehbar ausnimmt.
+   hinzufügen und die erwartete Quelle festlegen. Das Repository erhält
+   keine Autorenausnahme; bestehende Bypass-Berechtigungen beim Aktivieren
+   separat prüfen. Bis dahin darf der Integrationslauf fehlende,
+   veraltete oder blockierende Rollenbefunde nicht übergehen.
    Bei Bedienung durch GitHub Actions allein sind andere Workflows mit
    `statuses: write` derselben App-Quelle nicht unterscheidbar. Für
    Schutz gegen solche Repository-Schreiber einen separaten GitHub-App-

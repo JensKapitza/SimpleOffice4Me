@@ -60,8 +60,9 @@ erweitern keine Berechtigung.
 
 ## Rollenbefunde vor dem Merge
 
-Bei den von Dot erstellten PRs hinterlegt jede der zehn Rollen einen eigenen
-Befund am aktuellen PR-Head, nach dem
+Bei **jedem PR mit Ziel `main`** hinterlegt jede der zehn Rollen einen eigenen
+Befund am aktuellen PR-Head: unabhängig von Autor, Fork und Draft-Status,
+auch bei bereits offenen PRs. Es gilt das
 [Kommentarformat für Rollenreviews](../docs/agent-role-review-gate.md).
 Ein Lauf für das Projektregister ersetzt diesen PR-Befund nicht. Nach einem
 Push werden die Rollenbefunde für die neue SHA erneut benötigt. Grün allein

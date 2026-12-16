@@ -1,6 +1,11 @@
 name: Agent role review gate
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/agent-role-review.yml
+      - tools/check_agent_role_reviews.py
   pull_request_target:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, edited, closed]
@@ -48,6 +53,7 @@ jobs:
     if: needs.select-heads.outputs.heads != '' && needs.select-heads.outputs.heads != '[]'
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix:
         head: ${{ fromJSON(needs.select-heads.outputs.heads) }}
     # GitHub commit statuses are shared across PRs that use the same head.

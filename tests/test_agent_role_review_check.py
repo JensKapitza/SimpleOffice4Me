@@ -1,7 +1,8 @@
 """Defensive regressions for the PR-head role review check."""
 
+import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
 from tools import check_agent_role_reviews as gate
 
@@ -131,6 +132,54 @@ class RoleReviewTests(unittest.TestCase):
         # PR 1 is the only remaining PR and has all ten attestations.
         self.assertEqual(gate.run(api, heads[0], "https://example.test/run/1"), 0)
         self.assertEqual(self._writes(api)[-1][1]["state"], "success")
+
+    def test_trusted_push_backfill_selects_old_open_main_prs_regardless_of_author_or_draft(self):
+        api = Mock()
+        api.pages.return_value = [
+            dict(pull(1), draft=False, user={"id": OWNER}),
+            dict(pull(2, OLD), draft=True, user={"id": 882}, head={"sha": OLD, "repo": {"fork": True}}),
+            dict(pull(3, OLD), draft=False, user={"id": 450}),
+            pull(4, "c" * 40, base="next"),
+            pull(5, "d" * 40, state="closed"),
+        ]
+        with patch.dict(gate.os.environ, {
+            "GITHUB_REPOSITORY": gate.REPO, "GITHUB_REF": "refs/heads/main",
+            "GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": "fixture-push-event",
+            "GITHUB_OUTPUT": "fixture-output", "GH_TOKEN": "fixture",
+        }), patch.object(gate.sys, "argv", ["checker", "select-heads"]), patch.object(
+            gate, "Github", return_value=api,
+        ), patch.object(
+            gate.Path, "read_text", return_value=json.dumps({"ref": "refs/heads/main", "deleted": False}),
+        ), patch.object(gate.Path, "open", mock_open()) as opened:
+            self.assertEqual(gate.main(), 0)
+        opened.assert_called_once_with("a", encoding="utf-8")
+        opened().write.assert_called_once_with(f"heads={json.dumps([HEAD, OLD])}\n")
+        api.pages.assert_called_once_with("pulls?state=open&base=main")
+        api.request.assert_not_called()
+
+    def test_backfill_for_an_old_fork_draft_with_no_comments_is_failure(self):
+        api = Mock()
+        api.pages.side_effect = lambda path: (
+            [dict(pull(23, OLD), draft=True, user={"id": 234}, head={"sha": OLD, "repo": {"fork": True}})]
+            if path == "pulls?state=open&base=main" else []
+        )
+        self.assertEqual(gate.affected_heads(api, "push", {"ref": "refs/heads/main"}), [OLD])
+        with patch.dict(gate.os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+            self.assertEqual(gate.run(api, OLD, "https://example.test/run/1"), 1)
+        api.pages.assert_any_call("issues/23/comments")
+        self.assertEqual([args[1]["state"] for args in self._writes(api)], ["pending", "failure"])
+
+    def test_backfill_ignores_other_branches_and_deleted_refs(self):
+        api = Mock()
+        for payload in ({"ref": "refs/heads/next"}, {"ref": "refs/heads/main", "deleted": True}, {}):
+            self.assertEqual(gate.affected_heads(api, "push", payload), [])
+        api.pages.assert_not_called()
+
+    def test_backfill_cannot_silently_truncate_above_github_matrix_limit(self):
+        api = Mock()
+        api.pages.return_value = [pull(n, f"{n:040x}") for n in range(1, 258)]
+        with self.assertRaisesRegex(ValueError, "too many open main PR heads"):
+            gate.affected_heads(api, "push", {"ref": "refs/heads/main"})
 
     def test_synchronize_rechecks_previous_and_new_head(self):
         api = self._api(states=[pull(1, OLD)])
