@@ -316,5 +316,64 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
             finally:
                 browser.close()
 
+    def test_mobile_ocr_isbn_follows_current_page_once_per_click(self):
+        from playwright.sync_api import expect, sync_playwright
+        from tests.test_inventory_work_hub_browser import app_origin
+
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "ocr-fixture.pdf"
+            write_pdf(source, [["First synthetic page"], ["Second synthetic page"]])
+            with source.open("rb") as stream:
+                doc = DocumentStore(app.config["DOCUMENT_ROOT"]).import_upload(stream, "ocr-fixture.pdf", "owner")
+        prefix = f"/documents/reader/{doc['document_id']}"
+        ocr_responses = ["Erste Probe ISBN 9783161484100", "Zweite Probe ISBN 9780131103627"]
+        with (
+            patch("app.reader_routes.android_pdf_ocr.configured", return_value=True),
+            patch("app.reader_routes.android_pdf_ocr.recognize", side_effect=ocr_responses) as recognize,
+            app_origin() as origin,
+            sync_playwright() as playwright,
+        ):
+            executable = os.getenv("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH")
+            browser = playwright.chromium.launch(**({"executable_path": executable} if executable else {}))
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 900}, service_workers="block")
+                page.goto(origin + "/auth/login")
+                user = page.locator('input[name="username"]')
+                user.fill("owner")
+                page.locator('input[name="password"]').fill("test-only-api-password")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator("form").filter(has=user).locator('button[type="submit"]').click()
+                page.goto(origin + prefix, wait_until="domcontentloaded")
+                ocr_url = origin + prefix + "/pdf/ocr-text"
+                button = page.locator("[data-speech-ocr-text]")
+                position = page.locator("[data-reader-position]")
+                preview = page.locator("[data-speech-ocr-isbn]")
+                values = page.locator("[data-speech-ocr-isbn-values]")
+                output = page.locator("[data-speech-ocr-output]")
+                self.assertEqual(0, recognize.call_count)
+                for number, isbn in enumerate(("9783161484100", "9780131103627"), start=1):
+                    expect(position).to_have_value(str(number))
+                    expect(button).to_be_enabled()
+                    with page.expect_response(ocr_url) as pending:
+                        button.press("Enter")
+                    response = pending.value
+                    self.assertEqual(200, response.status)
+                    self.assertEqual(number, response.request.post_data_json["page"])
+                    self.assertEqual([isbn], response.json()["isbns"])
+                    expect(preview).to_be_visible()
+                    expect(values).to_have_text(isbn)
+                    self.assertIn(ocr_responses[number - 1], output.input_value())
+                    self.assertEqual(number, recognize.call_count)
+                    if number == 1:
+                        page.locator("[data-reader-next]").click()
+                        expect(position).to_have_value("2")
+                        expect(preview).to_be_hidden()
+                        expect(values).to_have_text("")
+                        self.assertEqual(1, recognize.call_count)
+                self.assertEqual([1, 2], [call.args[1] for call in recognize.call_args_list])
+            finally:
+                browser.close()
+
+
 if __name__ == "__main__":
     unittest.main()
