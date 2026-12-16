@@ -1,0 +1,77 @@
+# Rollenreview für Pull Requests
+
+Jede der zehn Rollen in [`.agents/AGENTS.md`](../.agents/AGENTS.md) prüft
+den **aktuellen Head-Commit** selbst und legt danach einen eigenen Kommentar
+im normalen PR-Gespräch ab. Die Rollenprüfungen sind zusätzlich zu CI,
+Review und dem Integrationslauf. Ein Ticketkommentar, eine zusammenfassende
+Checkliste oder ein grüner Lauf ohne Rollenkommentare zählt nicht.
+
+Beispiel für einen Kommentar zur Rolle `qa` (SHA ersetzen):
+
+```text
+<!-- simpleoffice-role-review:v1 role=qa head=0123456789abcdef0123456789abcdef01234567 result=pass -->
+Beleg: Mobiler Chromium-Test auf 390 px: Testszenario für den Index, Link zum Lauf
+Befund: Gesperrte Funktion bleibt nicht anklickbar; Direktaufruf ohne Recht abgewiesen.
+```
+
+- Rollen: `produktleitung`, `markt`, `zahlen`, `ux`, `entwicklung`,
+  `qa`, `release`, `sicherheit`, `marketing`, `support`.
+- Ergebnisse: `pass`, `not-applicable` oder `blocked`.
+  `not-applicable` muss konkret belegen, welchen Teil des Diffs die Rolle
+  geprüft hat und warum er nicht in ihren Bereich fällt.
+- Immer einen neuen Kommentar für eine Nachprüfung schreiben, statt ältere
+  Befunde zu bearbeiten oder zu löschen. Pro Rolle zählt der neueste
+  erkannte Kommentar zur aktuellen SHA. Fehlen Beleg oder Befund,
+  bleibt die Rolle offen. Ein Blocker darf nur durch einen neuen,
+  nachvollziehbaren Befund zum selben SHA oder eine erneute Prüfung nach
+  einem Fix aufgehoben werden.
+- Akzeptiert wird derzeit GitHub-Benutzer-ID `1228189` (JensKapitza).
+  Anzeigename, Handle im Kommentar, Labels und Branch-Namen geben keine
+  Berechtigung. Weitere echte Prüferkonten nur über eine geprüfte Änderung
+  in der vertrauenswürdigen Basis freigeben. Die zehn Rollen sind fachlich
+  getrennt, aber Kommentare können dasselbe GitHub-Konto verwenden.
+  Der Workflow prüft Struktur und Herkunft, nicht ob ein Test tatsächlich
+  durchgeführt wurde oder fachlich genügt.
+
+## Betrieb und Aktivierung
+
+Der vertrauenswürdige Workflow kommt aus `main`, checkt ausschließlich
+seine eigene Basisrevision aus und führt keinen PR-Code mit Schreibrechten
+aus. Er verarbeitet geeignete PR-Aktivitäten und Kommentare und schreibt
+den Status `agent-role-reviews` auf die aktuelle PR-Head-SHA. Die Übersicht
+im Workflow zeigt pro PR fehlende, ungültige oder blockierende Rollen.
+Status und Übersicht sind technisch getrennt von normalen CI-Tests.
+Nach einem Push gelten frühere Kommentare nicht mehr. Bei identischer
+Head-SHA auf mehreren offenen Main-PRs müssen alle diese PRs die
+Prüfung bestehen, da ein GitHub-Commitstatus keinen separaten PR
+als Schlüssel verwendet.
+
+1. Workflow nach Review in `main` übernehmen. Für bestehende PRs:
+   Actions → Agent role review gate → Run workflow, Branch `main`,
+   PR-Nummer eintragen. Prüfen, dass ein Probe-PR bei fehlenden Kommentaren
+   fehlschlägt und der Status wirklich am unveränderten PR-Head ankommt.
+   Kommentare aus dem eingebauten `GITHUB_TOKEN` lösen nicht automatisch
+   einen anderen Workflow aus; für solche Fälle manuell neu prüfen.
+2. Für vom Dot erstellte PRs nutzt der Integrationslauf den Status und
+   prüft vor dem Merge die Rollenkommentare und den unveränderten Head
+   nochmals. Ein fehlender Status ist dabei kein Pass. GitHub-Events
+   laufen asynchron; nach Comment/Push den neuen Lauf abwarten.
+3. **Nicht automatisch GitHub-Branchschutz ändern.** Ein erforderlicher
+   Status auf `main` betrifft alle PRs. Dot und Eigentümer teilen
+   bislang dieselbe GitHub-Identität; PRs können anhand dieser Identität
+   nicht zuverlässig unterschieden werden. Soll GitHub selbst alle
+   Main-PRs blockieren, erst einen echten Lauf verifizieren und dann in
+   Settings → Rules → Rulesets (oder Settings → Branches beim klassischen
+   Schutz) für `main` `agent-role-reviews` zu den Required status checks
+   hinzufügen und die erwartete Quelle festlegen. Das wäre eine separate
+   Entscheidung. Für eine technisch belastbare Beschränkung auf Dot-PRs
+   ist eine eigene authentifizierte App-Identität und eine vertrauenswürdige
+   Regel für alle PRs nötig, die andere Autoren nachvollziehbar ausnimmt.
+   Bei Bedienung durch GitHub Actions allein sind andere Workflows mit
+   `statuses: write` derselben App-Quelle nicht unterscheidbar. Für
+   Schutz gegen solche Repository-Schreiber einen separaten GitHub-App-
+   Statusgeber oder ein entsprechend geschütztes Required Workflow verwenden.
+   Falls später eine Merge Queue aktiviert wird, muss ihr eigenes
+   `merge_group`-Verhalten vor Pflichtschaltung mitgetestet werden.
+
+Tests: `python -m unittest -v tests.test_agent_role_review_check`.

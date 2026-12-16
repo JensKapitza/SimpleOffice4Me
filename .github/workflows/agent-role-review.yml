@@ -1,0 +1,53 @@
+name: Agent role review gate
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited, closed]
+  issue_comment:
+    types: [created, edited, deleted]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to check
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: role-reviews-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
+  cancel-in-progress: false
+
+jobs:
+  publish-role-review-status:
+    if: >-
+      github.repository == 'JensKapitza/SimpleOffice4Me' &&
+      github.ref == 'refs/heads/main' &&
+      (
+        github.event_name != 'issue_comment' ||
+        (
+          github.event.issue.pull_request &&
+          github.event.comment.user.id == 1228189 &&
+          (github.event.action != 'created' ||
+           startsWith(github.event.comment.body, '<!-- simpleoffice-role-review:v1 ' ))
+        )
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Checkout the trusted revision containing this workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Evaluate comments and report the PR-head status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANUAL_PR: ${{ inputs.pr }}
+        run: python3 tools/check_agent_role_reviews.py
