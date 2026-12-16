@@ -55,3 +55,15 @@ def write_download_completion_status(write_status, **values) -> None:
         logging.getLogger(__name__).warning(
             "OSM-Download abgeschlossen; Status konnte nicht gespeichert werden. Kein neuer Download nötig."
         )
+
+
+def remove_completed_snapshot(identity_path: Path) -> None:
+    """Remove a resume marker only after successful PBF publication."""
+    try:
+        identity_path.unlink(missing_ok=True)
+    except OSError as exc:
+        if not disk_exhausted(exc):
+            raise
+        logging.getLogger(__name__).warning(
+            "OSM-Download abgeschlossen; Snapshot-Marker konnte nicht entfernt werden. Kein neuer Download nötig."
+        )

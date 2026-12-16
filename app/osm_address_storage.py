@@ -27,7 +27,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .document_store import CONTROL_DIR, utc_now
 from .file_lock import exclusive_file_lock
 from .osm_download_space import (
-    check_download_space, disk_exhausted, write_download_completion_status, write_download_failure_status,
+    check_download_space, disk_exhausted, remove_completed_snapshot, write_download_completion_status, write_download_failure_status,
 )
 from .osm_download_snapshot import load_snapshot_identity, save_snapshot_identity
 from .settings_store import SettingsStore
@@ -587,7 +587,7 @@ class LocalAddressIndex:
                     if not partial.is_file():
                         raise RuntimeError("OSM partial download disappeared unexpectedly")
                     partial.replace(target)
-                    identity_path.unlink(missing_ok=True)
+                    remove_completed_snapshot(identity_path)
                     write_download_completion_status(
                         self._write_status, state="downloaded",
                         downloaded_at=utc_now(),

@@ -207,6 +207,49 @@ class OsmResumeRangeTests(unittest.TestCase):
                 self.assertFalse(partial.exists())
                 self.assertFalse(partial.with_suffix(".snapshot.json").exists())
 
+    def test_published_download_survives_full_snapshot_cleanup(self):
+        for number in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+            with self.subTest(errno=number), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(root)
+                index.data_dir.mkdir(parents=True)
+                target = index.data_dir / "germany-latest.osm.pbf"
+                target.write_bytes(b"published")
+                partial = index.data_dir / "germany-latest.osm.pbf.part"
+                _seed_partial(partial)
+                identity = partial.with_suffix(".snapshot.json")
+                saved_identity = identity.read_bytes()
+                response = self._response(206, {"Content-Range": "bytes 1024-2047/2048"}, b"b" * 1024)
+                real_unlink = Path.unlink
+
+                def fail_completed_marker(path, *args, **kwargs):
+                    if path == identity and not partial.exists():
+                        raise OSError(number, "snapshot cleanup volume exhausted")
+                    return real_unlink(path, *args, **kwargs)
+
+                with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ) as open_source, patch.object(Path, "unlink", new=fail_completed_marker), self.assertLogs(
+                    "app.osm_download_space", "WARNING"
+                ) as logs:
+                    self.assertEqual(target, index.download_region("germany"))
+                open_source.assert_called_once()
+                self.assertIn("Snapshot-Marker", " ".join(logs.output))
+                self.assertEqual(b"a" * 1024 + b"b" * 1024, target.read_bytes())
+                self.assertFalse(partial.exists())
+                self.assertEqual(saved_identity, identity.read_bytes())
+                self.assertEqual("downloaded", index._stored_status()["state"])
+
+                # A subsequent explicitly requested download must not resume
+                # from the orphaned marker when its partial file is absent.
+                response = self._response(200, {"Content-Length": "2048"}, b"c" * 2048)
+                with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ) as open_source:
+                    self.assertEqual(target, index.download_region("germany"))
+                self.assertIsNone(open_source.call_args.args[0].get_header("Range"))
+                self.assertEqual(b"c" * 2048, target.read_bytes())
+                self.assertFalse(identity.exists())
+
     def test_oversized_range_body_is_not_published_or_appended(self):
         with tempfile.TemporaryDirectory() as root:
             index = LocalAddressIndex(root)
