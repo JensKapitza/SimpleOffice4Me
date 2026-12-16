@@ -128,28 +128,57 @@ class FolderPickerPayloadLinkTests(unittest.TestCase):
 
 
 class FolderPickerNativeRefreshTests(unittest.TestCase):
-    def test_waits_for_native_return_and_webview_focus_after_file_picker_cancellation(self):
-        page, device = Mock(), Mock()
-        observations = []
-        app_node = {"package": "de.simpleoffice4me.android", "enabled": "true"}
-        picker_node = {"package": "com.android.documentsui", "enabled": "true"}
+    PICKER = "com.google.android.documentsui"
+    APP = "de.simpleoffice4me.android"
 
-        def observe(predicate, label):
-            observations.append(label)
-            if len(observations) == 1:
-                self.assertTrue(predicate(picker_node))
-                self.assertFalse(predicate(app_node))
-            else:
-                self.assertTrue(predicate(app_node))
-                self.assertFalse(predicate(picker_node))
-                self.assertFalse(predicate({**app_node, "enabled": "false"}))
+    def state(self, window, resumed=None):
+        return (
+            [{"package": window, "enabled": "true"}],
+            f"topResumedActivity=ActivityRecord{{0a2d u0 {resumed or window}/.FixtureActivity t42}}",
+        )
 
-        device.wait_node.side_effect = observe
-        device.adb.side_effect = lambda *args: observations.append(args[-1])
-        page.wait_for_function.side_effect = lambda *args, **kwargs: observations.append("WebView focused")
+    def device(self, states):
+        device = Mock()
+        observations = iter(states)
+        current = None
+        actions = []
+
+        def nodes():
+            nonlocal current
+            current = next(observations)
+            return current[0]
+
+        def adb(*args, **kwargs):
+            if args == ("shell", "dumpsys", "activity", "activities"):
+                actions.append("observe")
+                return current[1]
+            self.assertEqual(args, ("shell", "input", "keyevent", "KEYCODE_BACK"))
+            self.assertEqual(kwargs, {"timeout": 5})
+            actions.append("back")
+            return ""
+
+        device.nodes.side_effect = nodes
+        device.adb.side_effect = adb
+        return device, actions
+
+    def test_only_top_resumed_foreground_records_count(self):
+        from tools.android_folder_picker_acceptance import resumed_activity_package
+
+        _, top = self.state(self.PICKER)
+        _, other = self.state(self.APP)
+        fallback = other.replace("topResumedActivity=", "mResumedActivity: ")
+        self.assertEqual(resumed_activity_package(top + "\n" + fallback), self.PICKER)
+        self.assertEqual(resumed_activity_package(fallback), self.APP)
+        self.assertIsNone(resumed_activity_package(top + "\n" + other))
+        self.assertIsNone(resumed_activity_package(top.replace("topResumedActivity", "mFocusedApp")))
+        self.assertIsNone(resumed_activity_package("topResumedActivity=null\n" + fallback))
+
+    def test_repeats_back_only_for_a_freshly_observed_picker_then_waits_for_webview(self):
+        page = Mock()
+        device, actions = self.device([self.state(self.PICKER), self.state(self.PICKER), self.state(self.APP)])
+        page.wait_for_function.side_effect = lambda *_, **__: actions.append("WebView focused")
         cancel_single_file_picker(page, device)
-        self.assertEqual(["actual Android Files picker", "KEYCODE_BACK",
-                          "SimpleOffice after cancelling Android Files", "WebView focused"], observations)
+        self.assertEqual(["observe", "back", "observe", "back", "observe", "WebView focused"], actions)
         page.wait_for_function.assert_called_once_with(
             "() => document.visibilityState === 'visible' && document.hasFocus()",
             polling=100, timeout=15000,
@@ -157,13 +186,63 @@ class FolderPickerNativeRefreshTests(unittest.TestCase):
         page.reload.assert_not_called()
         device.foreground.assert_not_called()
 
+    def test_never_sends_back_with_mismatched_focused_window_and_resumed_activity(self):
+        from unittest.mock import patch
+
+        page = Mock()
+        device, actions = self.device([self.state(self.PICKER), self.state(self.PICKER, self.APP)])
+
+        def single_poll(action, label, seconds):
+            self.assertTrue(0 < seconds <= 35)
+            result = action()
+            if result is None:
+                raise AssertionError(label)
+            return result
+
+        with patch("tools.android_sms_download_acceptance.wait_for", side_effect=single_poll):
+            with self.assertRaisesRegex(AssertionError, "Android Files or SimpleOffice after Back"):
+                cancel_single_file_picker(page, device)
+        self.assertEqual(["observe", "back", "observe"], actions)
+        page.wait_for_function.assert_not_called()
+        page.reload.assert_not_called()
+        device.foreground.assert_called_once_with("single-file-picker-return")
+
+    def test_ignores_picker_nodes_beneath_another_window(self):
+        from tools.android_folder_picker_acceptance import active_file_picker_owner
+
+        nodes, owner = self.state(self.PICKER)
+        overlay = {"package": "com.android.systemui", "enabled": "true"}
+        device, _ = self.device([([overlay, *nodes], owner)])
+        self.assertIsNone(active_file_picker_owner(device, {self.PICKER}))
+
+    def test_picker_that_never_dismisses_has_bounded_back_actions_and_fails_closed(self):
+        from unittest.mock import patch
+
+        page = Mock()
+        device, actions = self.device([self.state(self.PICKER)] * 5)
+
+        def single_poll(action, label, seconds):
+            self.assertTrue(0 < seconds <= 35)
+            result = action()
+            if result is None:
+                raise AssertionError(label)
+            return result
+
+        with patch("tools.android_sms_download_acceptance.wait_for", side_effect=single_poll):
+            with self.assertRaisesRegex(AssertionError, "Android Files or SimpleOffice after Back"):
+                cancel_single_file_picker(page, device)
+        self.assertEqual(["observe", "back"] * 4 + ["observe"], actions)
+        page.wait_for_function.assert_not_called()
+        page.reload.assert_not_called()
+
     def test_reports_failed_webview_return_without_reloading(self):
-        page, device = Mock(), Mock()
+        page = Mock()
+        device, actions = self.device([self.state(self.PICKER), self.state(self.APP)])
         page.wait_for_function.side_effect = TimeoutError("fixture window not resumed")
         with self.assertRaisesRegex(TimeoutError, "not resumed"):
             cancel_single_file_picker(page, device)
         device.foreground.assert_called_once_with("single-file-picker-return")
-        device.adb.assert_called_once_with("shell", "input", "keyevent", "KEYCODE_BACK")
+        self.assertEqual(["observe", "back", "observe"], actions)
         page.reload.assert_not_called()
 
     def test_waits_for_the_apps_own_main_frame_refresh_without_reloading(self):

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import re
 import tempfile
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -247,23 +248,61 @@ def pick_fixture_file(device, storage_label: str) -> None:
     device.click(node)
 
 
+def resumed_activity_package(dump: str) -> str | None:
+    # Only use a top/resumed ActivityRecord; history and mFocusedApp can
+    # name a different owner. Disagreement or unknown formats are not proof.
+    top, fallback = set(), set()
+    for line in dump.splitlines():
+        field = re.fullmatch(r"\s*(m?topResumedActivity|mResumedActivity)\s*[:=]\s*(.*?)\s*",
+                             line, re.I)
+        if field:
+            component = re.search(r"^ActivityRecord\{[^}]*?\bu[0-9]+\s+([A-Za-z0-9_.]+)/", field[2])
+            (fallback if field[1].casefold() == "mresumedactivity" else top).add(
+                component[1] if component else None
+            )
+    packages = top or fallback
+    return next(iter(packages)) if len(packages) == 1 else None
+
+
+def active_file_picker_owner(device, allowed):
+    # UIAutomator uses the active window. Confirm that its owner also matches
+    # Android's resumed activity immediately before allowing a Back event.
+    nodes = device.nodes()
+    package = resumed_activity_package(device.adb("shell", "dumpsys", "activity", "activities", timeout=5))
+    if (package in allowed and nodes and nodes[0].get("package") == package
+            and any(node.get("package") == package and node.get("enabled") == "true" for node in nodes)):
+        return package
+    return None
+
+
 def cancel_single_file_picker(page, device) -> None:
-    device.wait_node(is_files_node, "actual Android Files picker")
-    device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    from tools.android_sms_download_acceptance import wait_for
+
+    deadline = time.monotonic() + 35
+    back_events = 0
+
+    def wait_owner(allowed, label):
+        return wait_for(lambda: active_file_picker_owner(device, allowed), label, deadline - time.monotonic())
+
     try:
-        # The file input starts empty, so its value is not a return signal.
-        # Wait for the native window and for real WebView focus before the
-        # next user click. Poll by timer because hidden views can pause RAF.
-        device.wait_node(
-            lambda node: node.get("package") == APP_PACKAGE and node.get("enabled") == "true",
-            "SimpleOffice after cancelling Android Files",
-        )
+        # Back can close the picker or first dismiss an in-picker UI state.
+        # Only repeat after a fresh foreground observation, never from the app.
+        owner = wait_owner(FILES_PACKAGES, "active Android Files picker")
+        while owner in FILES_PACKAGES and back_events < 4:
+            device.adb("shell", "input", "keyevent", "KEYCODE_BACK", timeout=5)
+            back_events += 1
+            allowed = FILES_PACKAGES | {APP_PACKAGE} if back_events < 4 else {APP_PACKAGE}
+            owner = wait_owner(allowed, "Android Files or SimpleOffice after Back")
+
+        # An empty file input is not a return signal. Poll focus via timer
+        # because a hidden WebView can pause animation frames.
         page.wait_for_function(
             "() => document.visibilityState === 'visible' && document.hasFocus()",
             polling=100,
             timeout=15000,
         )
     except Exception:
+        print(f"simpleoffice_android_single_file_picker_back_events={back_events}", flush=True)
         device.foreground("single-file-picker-return")
         raise
 
@@ -284,8 +323,10 @@ def verify_single_import(page, device, origin: str, serial: str) -> None:
     submit = page.locator("#document-upload-form button[type=submit]")
     rows = page.locator(".document-tree-document")
     expect(rows).to_have_count(len(FIXTURE_PATHS))
+    expected_documents_url = page.url
     pick.click()
     cancel_single_file_picker(page, device)
+    expect(page).to_have_url(expected_documents_url)
     expect(page.locator("#document-files")).to_have_js_property("value", "")
     expect(rows).to_have_count(len(FIXTURE_PATHS))
 
