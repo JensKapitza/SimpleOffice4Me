@@ -99,7 +99,7 @@ jobs:
             tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv tests.test_simpleoffice_file_pcm \
             tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff tests.test_simpleoffice_file_perf \
             tests.test_simpleoffice_file_stl tests.test_simpleoffice_file_ply tests.test_simpleoffice_file_hybrid
-          python -m unittest -v tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger tests.test_phasegrid_canvas tests.test_phasegrid_canvas_offline
+          python -m unittest -v tests.test_phase_archive tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger tests.test_phasegrid_canvas tests.test_phasegrid_canvas_offline
           node --test tests/test_phasegrid_canvas_offline_lifecycle.cjs
           node --test tests/documents_bulk_frontend.test.cjs
           python -m unittest -v tests.test_simpleoffice_file_quantized
@@ -286,7 +286,7 @@ jobs:
       - name: Verify PhaseGrid archives in offline Chromium
         env:
           SIMPLEOFFICE_PHASEGRID_BROWSER: '1'
-        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline
+        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_unified_decoder_opens_current_and_legacy_downloads_offline
       - name: Verify Quick Search desktop reveal and ordinary web fallback
         env:
           SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'

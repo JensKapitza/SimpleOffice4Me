@@ -21,6 +21,7 @@ from flask import abort, g, jsonify, make_response, render_template, request, se
 from tools.phasegrid_canvas import name_key, names_ok, pack_bundle
 from tools.phasegrid_codec import EXTENSION, pack as phasegrid_pack, unpack as phasegrid_unpack
 
+from . import phase_archive
 from .access_control import is_admin
 from .auth import login_required
 from .documents_core import bp
@@ -87,14 +88,15 @@ def _zstd_profile(content, level):
     return label, None, None
 
 
-def _analysis_rivals(content, filename, mode):
+def _analysis_rivals(content, filename, mode, *, measured_phasepack=None):
     if mode == "deep":
-        rows = phasepack_compare(content, filename)
-        classic = next(row for row in rows if row[0] == "SimpleOffice PhasePack")
+        rows = (phasepack_compare(content, filename) if measured_phasepack is None
+                else phasepack_compare(content, filename, include_phasepack=False))
+        classic = measured_phasepack or next(row for row in rows if row[0] == "SimpleOffice PhasePack")
         rows = [row for row in rows if row[0] != "SimpleOffice PhasePack"]
         rows.extend(_zstd_profile(content, level) for level in (3, 9, 19))
     else:
-        classic = _measured("SimpleOffice PhasePack", lambda: phasepack_pack(content, filename))
+        classic = measured_phasepack or _measured("SimpleOffice PhasePack", lambda: phasepack_pack(content, filename))
         rows = _rivals(content, filename)
         if mode == "standard":
             if not any(row[0] == "Zstd · 3" for row in rows):
@@ -172,6 +174,44 @@ def phasegrid_download(document_id):
                                   download_name=filename + EXTENSION))
 
 
+@bp.route("/<document_id>/phasegrid/archive/compare", methods=["GET", "POST"])
+@login_required
+def phase_archive_compare(document_id):
+    mode = request.form.get("analysis_mode") if request.method == "POST" else "quick"
+    if mode not in {"quick", "standard", "deep"}:
+        abort(400)
+    with _phasepack_input(document_id) as (filename, content):
+        trace = [] if mode != "quick" else None
+        start = perf_counter()
+        archive, report = phase_archive.pack(content, filename, trace=trace)
+        milliseconds = (perf_counter() - start) * 1000
+        _, rivals = _analysis_rivals(content, filename, mode, measured_phasepack=(
+            "PhasePack", report["sizes"]["phasepack"], report["milliseconds"]["phasepack"],
+        ))
+        ranked = [row for row in rivals if row[1] is not None and row[0] not in {"TAR", "ZIP Store"}]
+        return _private(make_response(render_template(
+            "documents/phase_archive_compare.html", document_id=document_id, filename=filename, mode=mode,
+            original_size=len(content), archive_size=len(archive), archive_sha256=hashlib.sha256(archive).hexdigest(),
+            milliseconds=milliseconds, report=report, rivals=rivals, trace=trace,
+            phasegrid_frame_overhead=report["sizes"]["phasegrid"] - report["grid"]["archive_size"],
+            best=ranked[0] if ranked else None, worst=ranked[-1] if ranked else None,
+            packer_setup=_packer_setup(),
+        )))
+
+
+@bp.get("/<document_id>/phasegrid/archive")
+@login_required
+def phase_archive_download(document_id):
+    with _phasepack_input(document_id) as (filename, content):
+        archive, _ = phase_archive.pack(content, filename)
+        return _archive_response(filename, archive)
+
+
+def _archive_response(filename, archive):
+    return _private(send_file(io.BytesIO(archive), mimetype=phase_archive.MIME, as_attachment=True,
+                              download_name=filename + phase_archive.EXTENSION))
+
+
 @bp.post("/<document_id>/phasegrid/download-measured")
 @login_required
 def phasegrid_download_measured(document_id):
@@ -180,13 +220,45 @@ def phasegrid_download_measured(document_id):
         expected = request.form.get("archive_sha256", "")
         if not re.fullmatch(r"[a-f0-9]{64}", expected):
             abort(400)
-        archive, _ = phasegrid_pack(content)
+        unified = request.form.get("format") == "unified"
+        archive, _ = phase_archive.pack(content, filename) if unified else phasegrid_pack(content)
         if hashlib.sha256(archive).hexdigest() != expected:
             return _private(make_response(render_template(
-                "documents/phasegrid_download_changed.html", document_id=document_id,
+                "documents/phasegrid_download_changed.html", document_id=document_id, unified=unified,
             ), 409))
-        return _private(send_file(io.BytesIO(archive), mimetype=MIME, as_attachment=True,
-                                  download_name=filename + EXTENSION))
+        return _archive_response(filename, archive)
+
+
+@bp.get("/phasegrid/download/unified-offline.html")
+@login_required
+def phase_archive_decoder():
+    js = Path(__file__).resolve().parents[1] / "static" / "js"
+    vendor = js / "vendor"
+    license_text = (vendor / "fzstd-0.1.1.LICENSE").read_text(encoding="utf-8")
+    script = "/*\n" + license_text + "\n*/\n" + (vendor / "fzstd-0.1.1.js").read_text(encoding="utf-8") + ";\n"
+    script += "\n".join((js / name).read_text(encoding="utf-8") for name in (
+        "phasegrid_logger.js", "phasegrid_decoder.js", "simpleoffice_file_decoder.js",
+        "phasegrid_canvas.js", "phase_archive.js", "phasegrid_canvas_offline.js",
+    ))
+    if "</script" in script.lower():
+        abort(500)
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
+    html = (
+        '<!doctype html><html lang="de"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;sha256-'
+        + digest + '&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">'
+        '<title>PhaseGrid-Archiv offline öffnen</title></head><body><main>'
+        '<h1>PhaseGrid-Archiv offline öffnen</h1>'
+        '<p>Neue PhaseGrid-Archive und bisherige PhasePack- und PhaseGrid-Dateien lassen sich hier öffnen. '
+        'Die Dateien bleiben auf deinem Gerät.</p>'
+        '<label for="canvas-input">Archiv auswählen</label> '
+        '<input type="file" id="canvas-input" accept=".phasegrid,.phasegrid-bundle,.cvb,.simpleoffice-phasepack">'
+        '<p role="status" aria-live="polite" id="canvas-state"></p><ul id="canvas-results"></ul>'
+        '</main><script>' + script + '</script></body></html>'
+    )
+    return _private(send_file(io.BytesIO(html.encode()), mimetype="text/html; charset=utf-8",
+                              as_attachment=True, download_name="simpleoffice-phasegrid-unified-offline.html"))
 
 
 @bp.get("/phasegrid/download/offline-decoder.html")
@@ -268,12 +340,16 @@ def phasegrid_bundle_download():
         # Keep names as displayed, but don't export internal paths or metadata.
         entries = [(name, _read_original(doc, stored)[1], b"")
                    for name, (doc, stored) in zip(names, resolved, strict=True)]
-        archive, mode = pack_bundle(entries)
+        unified = request.headers.get("Accept") == phase_archive.MIME
+        archive, mode = phase_archive.pack_bundle(entries) if unified else pack_bundle(entries)
         original_size = sum(len(raw) for _, raw, _ in entries)
     finally:
         _PHASEPACK_SLOT.release()
-    response = send_file(io.BytesIO(archive), mimetype="application/vnd.simpleoffice.phasegrid-bundle",
-                         as_attachment=True, download_name="simpleoffice.phasegrid-bundle")
+    response = send_file(
+        io.BytesIO(archive), as_attachment=True,
+        mimetype=phase_archive.MIME if unified else "application/vnd.simpleoffice.phasegrid-bundle",
+        download_name="simpleoffice.phasegrid" if unified else "simpleoffice.phasegrid-bundle",
+    )
     response.headers["X-PhaseGrid-Mode"] = mode
     response.headers["X-PhaseGrid-Original-Bytes"] = str(original_size)
     return _private(response)

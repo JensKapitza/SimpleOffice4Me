@@ -130,6 +130,40 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
             self.assertEqual(404, self.client.post(endpoint, data=fields).status_code)
 
+    def test_one_format_for_single_and_selected_documents(self):
+        source = b"quarterly report;123\n" * 50
+        first = self.address("report.txt", source)
+        second = self.address("other.txt", b"second fixture")
+        from app.phase_archive import MAGIC, MIME
+        self.assertIn(b"SPG2", self.client.get(first + "/archive").data[:4])
+        comparison = self.client.get(first + "/archive/compare")
+        self.assertEqual(200, comparison.status_code)
+        self.assertIn(b"PhasePack", comparison.data)
+        self.assertIn(b"PhaseGrid", comparison.data)
+        advertised = re.search(rb'name="archive_sha256" value="([a-f0-9]{64})"', comparison.data)
+        self.assertIsNotNone(advertised)
+        with self.client.session_transaction() as session:
+            token = session["_csrf_token"]
+        single = self.client.post(first + "/download-measured", data={
+            "archive_sha256": advertised[1].decode(), "format": "unified", "_csrf_token": token,
+        })
+        self.assertEqual(200, single.status_code)
+        self.assertTrue(single.data.startswith(MAGIC))
+        self.assertEqual(advertised[1].decode(), hashlib.sha256(single.data).hexdigest())
+        first_id = first.split("/")[-2]
+        second_id = second.split("/")[-2]
+        bundle = self.client.post("/documents/phasegrid/bundle/download",
+                                  json={"ids": [first_id, second_id]},
+                                  headers={"Accept": MIME, "X-CSRF-Token": token})
+        self.assertEqual(200, bundle.status_code)
+        self.assertEqual(MIME, bundle.mimetype)
+        self.assertTrue(bundle.data.startswith(MAGIC))
+        self.assertIn("simpleoffice.phasegrid", bundle.headers["Content-Disposition"])
+        helper = self.client.get("/documents/phasegrid/download/unified-offline.html")
+        self.assertEqual(200, helper.status_code)
+        self.assertIn(b"SimpleOfficeArchive", helper.data)
+        self.assertIn(b".simpleoffice-phasepack", helper.data)
+
     def test_quick_comparison_lists_only_measured_presets_in_both_languages(self):
         url = self.address("sensor.bin", b"fixture" * 50) + "/compare"
         rivals = [("ZIP Bzip2 · 9", 10, 4.0), ("ZIP Deflate · 1", 25, 1.0)]
@@ -373,6 +407,47 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                 self.assertEqual([], network)
         print("simpleoffice_phasegrid_bundle_offline_sha256=pass", flush=True)
         print("simpleoffice_phasegrid_bundle_export_offline_sha256=pass", flush=True)
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEGRID_BROWSER") == "1", "requires Chromium")
+    def test_unified_decoder_opens_current_and_legacy_downloads_offline(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.simpleoffice_file import pack as legacy_pack
+
+        source = b"SimpleOffice offline fixture" * 140
+        url = self.address("Original.txt", source)
+        archive = self.client.get(url + "/archive")
+        self.assertEqual(200, archive.status_code)
+        self.assertEqual(b"SPG2", archive.data[:4])
+        helper = self.client.get("/documents/phasegrid/download/unified-offline.html")
+        self.assertEqual(200, helper.status_code)
+        with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
+            root = Path(work)
+            (root / "helper.html").write_bytes(helper.data)
+            (root / "renamed.phasegrid").write_bytes(archive.data)
+            (root / "old.simpleoffice-phasepack").write_bytes(legacy_pack(source, "Legacy.txt"))
+            corrupt = bytearray(archive.data)
+            corrupt[-1] ^= 1
+            (root / "broken.phasegrid").write_bytes(corrupt)
+            with pw.chromium.launch() as browser:
+                page = browser.new_context(offline=True, accept_downloads=True).new_page()
+                network = []
+                page.on("request", lambda r: network.append(r.url) if r.url.startswith(("http://", "https://")) else None)
+                page.goto((root / "helper.html").as_uri())
+                picker = page.locator("#canvas-input")
+                links = page.locator("#canvas-results .canvas-file")
+                for archive_name, original in (("renamed.phasegrid", "Original.txt"),
+                                               ("old.simpleoffice-phasepack", "Legacy.txt")):
+                    picker.set_input_files(str(root / archive_name))
+                    expect(links).to_have_count(1)
+                    expect(links.first).to_have_text(original)
+                    with page.expect_download() as downloaded:
+                        links.first.click()
+                    self.assertEqual(original, downloaded.value.suggested_filename)
+                    self.assertEqual(source, downloaded.value.path().read_bytes())
+                picker.set_input_files(str(root / "broken.phasegrid"))
+                expect(page.locator("#canvas-state")).to_contain_text("beschädigtes Archiv")
+                expect(links).to_have_count(0)
+                self.assertEqual([], network)
 
     def _verify_offline(self, name, source, archive, html, expect, sync_playwright):
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
