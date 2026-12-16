@@ -3,6 +3,7 @@ import errno
 import logging
 from pathlib import Path
 import shutil
+import stat
 
 
 def check_download_space(directory: Path, total: int, resume_from: int, partial: Path) -> None:
@@ -35,6 +36,20 @@ def check_download_space(directory: Path, total: int, resume_from: int, partial:
 
 def disk_exhausted(exc: Exception) -> bool:
     return isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
+
+
+def partial_size_for_failure_status(partial: Path) -> int | None:
+    """Preserve the download failure when progress cannot be inspected."""
+    try:
+        info = partial.stat()
+    except FileNotFoundError:
+        return 0
+    except OSError as exc:
+        if not disk_exhausted(exc):
+            raise
+        logging.getLogger(__name__).warning("OSM-Teilgröße wegen Speicherplatz oder Quote nicht ermittelbar.")
+        return None
+    return info.st_size if stat.S_ISREG(info.st_mode) else 0
 
 
 def write_download_failure_status(write_status, **values) -> None:

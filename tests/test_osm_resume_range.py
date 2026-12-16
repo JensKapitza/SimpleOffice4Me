@@ -353,3 +353,42 @@ class OsmResumeRangeTests(unittest.TestCase):
             status = index._stored_status()
             self.assertEqual("error", status["state"])
             self.assertEqual(1024, status["downloaded_bytes"])
+
+    def test_full_destination_does_not_mask_download_error_when_partial_stat_fails(self):
+        for number in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+            with self.subTest(errno=number), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(root)
+                index.data_dir.mkdir(parents=True)
+                target = index.data_dir / "germany-latest.osm.pbf"
+                target.write_bytes(b"published")
+                partial = index.data_dir / "germany-latest.osm.pbf.part"
+                _seed_partial(partial)
+                response = self._response(206, {"Content-Range": "bytes 1024-2047/2048"}, b"")
+                real_stat = Path.stat
+                failed = False
+
+                def fail_read(*args):
+                    nonlocal failed
+                    failed = True
+                    raise OSError(number, "download destination exhausted")
+
+                def fail_partial_stat(path, *args, **kwargs):
+                    if failed and path == partial:
+                        raise OSError(number, "partial metadata unavailable")
+                    return real_stat(path, *args, **kwargs)
+
+                response.read.side_effect = fail_read
+                with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ) as open_source, patch.object(Path, "stat", new=fail_partial_stat), self.assertLogs(
+                    "app.osm_download_space", "WARNING"
+                ):
+                    with self.assertRaisesRegex(ValueError, "Not enough disk space"):
+                        index.download_region("germany")
+                open_source.assert_called_once()
+                self.assertEqual(b"published", target.read_bytes())
+                self.assertEqual(b"a" * 1024, partial.read_bytes())
+                status = index._stored_status()
+                self.assertEqual("error", status["state"])
+                self.assertIsNone(status["downloaded_bytes"])
+                self.assertIsNone(status["progress_percent"])
