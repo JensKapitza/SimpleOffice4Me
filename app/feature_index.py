@@ -28,7 +28,7 @@ SECTIONS = (
     ("Dokumente & Bibliothek", "Documents & library", (
         Link("Dokumente", "Documents", "documents.index", "documents"),
         Link("Übersicht", "Overview", "documents.dashboard", "documents", ()),
-        Link("Inbox 3.0", "Inbox 3.0", "v3_inbox.index", "documents", (), "v3.inbox"),
+        Link("Inbox 3.0", "Inbox 3.0", "v3_inbox.index", "withheld", (), "v3.inbox"),
         Link("Dokument erfassen", "Capture a document", "documents.index", "documents", (("_anchor", "capture-first"),)),
         Link("Bilder und Fotoeingang", "Images and photo inbox", "documents.images", "documents"),
         Link("Dokumentensuche", "Document search", "documents.document_search", "documents"),
@@ -38,13 +38,13 @@ SECTIONS = (
         Link("Bibliothek", "Library", "library.index", "documents"),
         Link("Massen-Scan", "Bulk scan", "library.index", "documents", (("_anchor", "bulk-scan"),)),
         Link("Bücherregal und Reader", "Bookshelf and reader", "reader.shelf", "documents"),
-        Link("Vorlagen", "Templates", "contact_audit.business_documents.template_manager", "documents"),
+        Link("Vorlagen", "Templates", "contact_audit.business_documents.template_manager", ""),
     )),
     ("Arbeit & Personal", "Work & staff", (
         Link("Projekte", "Projects", "documents.projects", "projects"),
         Link("Büroengel", "Office angel", "contextflow.dashboard", "", (), "contextflow"),
         Link("Aufgaben", "Tasks", "tasks.board", "projects"),
-        Link("Ortstermine", "Site visits", "site_visits.index", "projects"),
+        Link("Ortstermine", "Site visits", "site_visits.index", ""),
         Link("Notizen und Wiki", "Notes and wiki", "documents.notes_wiki", "documents"),
         Link("Formulare", "Forms", "documents.forms", "documents"),
         Link("Lager und Bestand", "Stock and inventory", "inventory.manage_stock", "documents"),
@@ -67,7 +67,7 @@ SECTIONS = (
         Link("Kontakte", "Contacts", "documents.contacts", "contacts"),
         Link("FRITZ!Box-Kontakte", "FRITZ!Box contacts", "fritzbox_contacts.index", "contacts"),
         Link("Mail", "Mail", "mail_reader.index", "mail"),
-        Link("Chat", "Chat", "chat.index", "mail"),
+        Link("Chat", "Chat", "chat.index", ""),
         Link("SMS-Archiv", "SMS archive", "sms_archive.index", "mail"),
         Link("Mail: Spam und Dubletten", "Mail spam and duplicates", "mail_index.index", "mail"),
         Link("Android-Gerätequellen", "Android device sources", "android_device_sources.index", "android_device"),
@@ -89,7 +89,7 @@ SECTIONS = (
         Link("Passwort-Vault", "Password vault", "vault.index", ""),
         Link("Kinderbereich", "Kids area", "kids_matching.dashboard", ""),
         Link("E-Technik lernen", "Electrical learning", "electrical_learning.index", ""),
-        Link("Daten-Roulette", "Data roulette", "gamification.index", "documents"),
+        Link("Daten-Roulette", "Data roulette", "gamification.index", ""),
     )),
     ("Konto & Verwaltung", "Account & administration", (
         Link("Mein Profil", "My profile", "auth.profile", ""),
@@ -114,7 +114,7 @@ SECTIONS = (
         Link("FinTS-Produkt", "FinTS product", "finance_admin.index", "admin", ()),
         Link("Erweiterungen 3.0", "Extensions 3.0", "v3_extensions_admin.index", "admin", ()),
         Link("S3-Overlay", "S3 overlay", "s3_overlay.manage", "admin", ()),
-        Link("Google Drive verwalten", "Manage Google Drive", "google_drive_admin.index", "admin", ()),
+        Link("Google Drive verwalten", "Manage Google Drive", "google_drive_admin.index", "drive", ()),
         Link("Kontoanfragen", "Account requests", "account_requests.admin", "admin", ()),
     )),
 )
@@ -130,6 +130,10 @@ def _allowed(link: Link, user, active_employee: bool, feature_allowed: Callable[
         return active_employee
     if link.gate == "staff":
         return active_employee or is_admin(user)
+    if link.gate == "drive":
+        from .google_drive_admin import can_access_drive
+
+        return can_access_drive(user)
     if link.gate == "ssh_sources":
         from .sftp_service import on_android
 
@@ -184,7 +188,11 @@ def index():
         for link in links:
             if not _configured(link) or (href := _page_url(link)) is None:
                 continue
-            entries.append((link.en if english else link.de, href if _allowed(link, user, active_employee, feature_allowed) else None))
+            # The legacy Inbox overview is intentionally not newly linked
+            # while its reader scope is being verified separately.
+            withheld = link.gate == "withheld"
+            allowed = not withheld and _allowed(link, user, active_employee, feature_allowed)
+            entries.append((link.en if english else link.de, href if allowed else None, withheld))
         if entries:
             visible.append((en if english else de, entries))
     reply = make_response(render_template("documents/feature_index.html", sections=visible, english=english))

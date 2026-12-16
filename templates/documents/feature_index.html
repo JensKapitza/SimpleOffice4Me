@@ -11,9 +11,10 @@
       <div class="card h-100">
         <h2 class="h5 card-header" id="feature-group-{{ loop.index }}">{{ heading }}</h2>
         <ul class="list-group list-group-flush">
-          {% for label, href in links %}
+          {% for label, href, withheld in links %}
           <li class="list-group-item">
             {% if href %}<a href="{{ href }}">{{ label }}</a>
+            {% elif withheld %}<span>{{ label }}</span> <span class="badge text-bg-secondary">{{ 'Not linked here' if english else 'Hier nicht verlinkt' }}</span>
             {% else %}<span>{{ label }}</span> <span class="badge text-bg-secondary"><span aria-hidden="true">✕</span> {{ 'No access' if english else 'Kein Zugriff' }}</span>
             {% endif %}
           </li>

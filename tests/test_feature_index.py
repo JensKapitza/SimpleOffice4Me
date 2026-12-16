@@ -107,6 +107,44 @@ class FeatureIndexTest(unittest.TestCase):
             self.assertIsNone(index.select_one(f'a[href="{href}"]'))
             self.assertEqual(403, self.client.get(href).status_code)
 
+    def test_index_does_not_invent_new_permissions_for_other_modules(self):
+        self.login("index-reader")
+        with app.app_context():
+            db = database.get_db()
+            db.executemany(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                [(self.users["index-reader"], feature) for feature in ("mail", "projects")],
+            )
+            db.commit()
+        index = self.read_index()
+        targets = {a.get_text(strip=True): a["href"] for a in index.select("a[href]")}
+        self.assertIn("Chat", targets)
+        self.assertIn("Ortstermine", targets)
+        self.assertNotIn("Mail", targets)
+        self.assertNotIn("Aufgaben", targets)
+        for label in ("Chat", "Ortstermine"):
+            self.assertEqual(200, self.client.get(targets[label]).status_code)
+
+    def test_drive_uses_documents_and_sync_not_admin_status(self):
+        self.login("index-reader")
+        row = next(item for item in self.read_index().select("li") if "Google Drive verwalten" in item.get_text())
+        self.assertIsNotNone(row.find("a"))
+        target = row.find("a")["href"]
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.users["index-reader"], "sync"))
+            db.commit()
+        self.assertNotIn(target, [link["href"] for link in self.read_index().select("a[href]")])
+        self.assertEqual(403, self.client.get(target).status_code)
+
+    def test_inbox_is_listed_without_a_url_while_list_scope_is_reviewed(self):
+        self.login("index-reader")
+        with patch("app.v3_capabilities.enabled", side_effect=lambda feature: feature == "v3.inbox"):
+            row = next(item for item in self.read_index().select("li") if "Inbox 3.0" in item.get_text())
+        self.assertIn("Hier nicht verlinkt", row.get_text(" ", strip=True))
+        self.assertIsNone(row.find("a"))
+
     def test_sftp_link_preserves_the_existing_android_admin_rule(self):
         self.login("index-reader")
         with patch("app.sftp_service.on_android", return_value=True), patch(
