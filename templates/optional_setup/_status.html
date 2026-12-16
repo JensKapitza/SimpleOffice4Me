@@ -2,6 +2,7 @@
 {%- set status_labels = {
   'engine-found': ('Engine found, not run', 'Engine gefunden, nicht gestartet'),
   'engine-missing': ('Piper engine missing', 'Piper-Engine fehlt'),
+  'unsupported': ('Not supported on this platform', 'Auf dieser Plattform nicht unterstützt'),
   'missing': ('Not set up', 'Nicht eingerichtet'),
   'configured': ('Configured, not playback-tested', 'Konfiguriert, nicht abgespielt'),
   'config-missing': ('Voice configuration is missing', 'Stimmenkonfiguration fehlt'),
@@ -20,4 +21,4 @@
   'ready': ('Files verified', 'Dateien verifiziert'),
   'failed': ('Setup failed', 'Einrichtung fehlgeschlagen')
 } -%}
-<span class="badge text-bg-{{ 'success' if status in ('ready', 'configured', 'shared', 'fallback', 'shared-fallback', 'engine-found', 'reader-thorsten') else 'info' if status in ('queued', 'downloading', 'cancelling') else 'warning' if status in ('failed', 'invalid', 'manual', 'config-missing', 'reader-thorsten-invalid') else 'secondary' }}" data-optional-status="{{ status }}">{{ status_labels[status][0 if en else 1] }}</span>
+<span class="badge text-bg-{{ 'success' if status in ('ready', 'configured', 'shared', 'fallback', 'shared-fallback', 'engine-found', 'reader-thorsten') else 'info' if status in ('queued', 'downloading', 'cancelling') else 'warning' if status in ('failed', 'unsupported', 'invalid', 'manual', 'config-missing', 'reader-thorsten-invalid') else 'secondary' }}" data-optional-status="{{ status }}">{{ status_labels[status][0 if en else 1] }}</span>
