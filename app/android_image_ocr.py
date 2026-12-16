@@ -27,6 +27,11 @@ def configured() -> bool:
     return _renderer is not None
 
 
+def native_only() -> bool:
+    """Distinguish the embedded APK from Python hosted on Android elsewhere."""
+    return configured() or os.environ.get("SIMPLEOFFICE_ANDROID") == "1"
+
+
 def _raster(source: BinaryIO) -> tuple[bytes, int, int]:
     from PIL import Image, ImageOps
 
