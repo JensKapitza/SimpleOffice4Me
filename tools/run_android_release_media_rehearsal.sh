@@ -60,16 +60,35 @@ done
 rm -- "$key"
 unset MEDIA_REHEARSAL_PASSWORD
 
+rehearsal_error() {
+    printf 'Android media rehearsal: %s (%s)\n' "$2" "${1##*/}" >&2
+    exit 1
+}
 for candidate in "$apk" "$stage"/test-*.apk; do
-    "$apksigner" verify --verbose --print-certs "$candidate" > "$stage/certificate.txt"
-    grep -Eq '^Verified using v2 scheme .*: true$' "$stage/certificate.txt"
-    mapfile -t signers < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]+)$/\1/p' "$stage/certificate.txt")
-    [[ ${#signers[@]} == 1 && "${signers[0],,}" == "$certificate" ]]
+    "$apksigner" verify --verbose --print-certs "$candidate" > "$stage/certificate.txt" ||
+        rehearsal_error "$candidate" 'APK signature verification failed'
+    grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' "$stage/certificate.txt" ||
+        rehearsal_error "$candidate" 'APK Signature Scheme v2 did not verify'
+    mapfile -t signer_counts < <(grep '^Number of signers:' "$stage/certificate.txt")
+    [[ ${#signer_counts[@]} == 1 && "${signer_counts[0]}" == 'Number of signers: 1' ]] ||
+        rehearsal_error "$candidate" 'expected exactly one APK signer'
+    # Android Build Tools use either the numbered or scheme-specific label.
+    # Do not silently ignore additional certificate fingerprints.
+    mapfile -t digest_lines < <(grep -i ' certificate SHA-256 digest:' "$stage/certificate.txt")
+    signer_line='^(Signer #[0-9]+|V2 Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$'
+    [[ ${#digest_lines[@]} == 1 && "${digest_lines[0]}" =~ $signer_line ]] ||
+        rehearsal_error "$candidate" 'expected one recognized APK signer certificate SHA-256'
+    signer=${BASH_REMATCH[2]}
+    [[ "${signer,,}" == "$certificate" ]] ||
+        rehearsal_error "$candidate" 'APK signer certificate does not match the rehearsal key'
 done
-"$zipalign" -c -P 16 4 "$apk"
+"$zipalign" -c -P 16 4 "$apk" || rehearsal_error "$apk" '16 KiB package alignment check failed'
 "$aapt" dump badging "$apk" > "$stage/badging.txt"
-grep -Eq "^package: name='de[.]simpleoffice4me[.]android' " "$stage/badging.txt"
-if grep -q '^application-debuggable' "$stage/badging.txt"; then exit 1; fi
+grep -Eq "^package: name='de[.]simpleoffice4me[.]android' " "$stage/badging.txt" ||
+    rehearsal_error "$apk" 'unexpected application ID'
+if grep -q '^application-debuggable' "$stage/badging.txt"; then
+    rehearsal_error "$apk" 'release rehearsal APK must not be debuggable'
+fi
 "$aapt" dump permissions "$apk" > "$stage/permissions.txt"
 python -m tools.android_release_media_inventory "$apk" --permissions "$stage/permissions.txt" > "$stage/native-sha256.txt"
 python -m tools.check_android_ffmpeg_apk "$apk"
