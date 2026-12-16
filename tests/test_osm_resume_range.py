@@ -127,6 +127,35 @@ class OsmResumeRangeTests(unittest.TestCase):
                     disk.assert_called_once_with(index.data_dir)
                     open_source.assert_called_once()
 
+    def test_full_response_fallback_checks_growth_before_discarding_old_partial(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(root)
+            index.data_dir.mkdir(parents=True)
+            target = index.data_dir / "germany-latest.osm.pbf"
+            target.write_bytes(b"published")
+            partial = index.data_dir / "germany-latest.osm.pbf.part"
+            _seed_partial(partial)
+            identity = partial.with_suffix(".snapshot.json")
+            old_identity = identity.read_bytes()
+            info = partial.stat()
+            blocks = getattr(info, "st_blocks", None)
+            if blocks is None:
+                self.skipTest("Platform does not expose allocated file blocks")
+            expected = max(info.st_size, blocks * 512) + 1024
+            response = self._response(200, {"Content-Length": str(expected)}, b"unused")
+            with patch.object(index, "region_info", return_value={"bytes": expected}), patch(
+                "app.osm_address_storage._open_geofabrik", return_value=response
+            ) as open_source, patch(
+                "app.osm_download_space.shutil.disk_usage", return_value=SimpleNamespace(free=1023)
+            ):
+                with self.assertRaisesRegex(ValueError, "1024 bytes needed, 1023 bytes free"):
+                    index.download_region("germany")
+            open_source.assert_called_once()
+            response.read.assert_not_called()
+            self.assertEqual(b"published", target.read_bytes())
+            self.assertEqual(b"a" * 1024, partial.read_bytes())
+            self.assertEqual(old_identity, identity.read_bytes())
+
     def test_unknown_size_skips_preflight_but_full_disk_does_not_retry(self):
         with tempfile.TemporaryDirectory() as root:
             index = LocalAddressIndex(root)
