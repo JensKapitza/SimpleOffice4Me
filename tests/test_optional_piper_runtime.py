@@ -190,6 +190,37 @@ class PiperRuntimeManifestTests(unittest.TestCase):
                             self.assertFalse(marker.exists())
                     download.assert_not_called()
 
+    @unittest.skipUnless(runtime.os.name == "posix", "POSIX launcher required")
+    def test_managed_launcher_rejects_empty_runtime_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            components = Path(directory)
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            bindir = target / "bin"
+            bindir.mkdir(parents=True)
+            python, cli = bindir / "python", bindir / "piper"
+            python.write_text('#!/bin/sh\nexec /bin/sh "$@"\n', encoding="utf-8")
+            python.chmod(0o700)
+            cli.write_text('printf "fixture\\n"\n', encoding="utf-8")
+            wrapper = components / "bin" / "piper"
+            wrapper.parent.mkdir()
+            wrapper.write_bytes(runtime._launcher_content(target))
+            wrapper.chmod(0o700)
+            with (patch.object(runtime, "install_supported", return_value=True),
+                  patch.object(runtime, "_runtime_tag", return_value="cp314")):
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
+                self.assertEqual(b"fixture\n", subprocess.check_output([wrapper], timeout=5))
+                for path in (python, cli):
+                    with self.subTest(path=path.name):
+                        original = path.read_bytes()
+                        path.write_bytes(b"")
+                        try:
+                            self.assertFalse(runtime.managed_launcher_usable(wrapper, components))
+                            self.assertEqual(b"", path.read_bytes())
+                        finally:
+                            path.write_bytes(original)
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
+                self.assertEqual(b"fixture\n", subprocess.check_output([wrapper], timeout=5))
+
     def test_installer_refuses_unsupported_windows_runtime(self):
         with patch.object(runtime.platform, "system", return_value="Windows"):
             self.assertFalse(runtime.install_supported())
