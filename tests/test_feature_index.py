@@ -1,6 +1,7 @@
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -10,6 +11,7 @@ from werkzeug.security import generate_password_hash
 from app import app
 from app import db as database
 from app.feature_index import SECTIONS, _page_url
+from app.personnel import _ensure as ensure_personnel_schema
 
 
 class FeatureIndexTest(unittest.TestCase):
@@ -67,7 +69,18 @@ class FeatureIndexTest(unittest.TestCase):
         self.assertTrue(menu_pages, "main navigation must have page links")
         self.assertEqual(set(), menu_pages - catalogue)
 
+    def add_employee_profile(self, username):
+        with app.app_context():
+            ensure_personnel_schema()
+            db = database.get_db()
+            db.execute(
+                "INSERT INTO employee(contact_id,user_id,created_at,updated_at) VALUES (?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                (username + "-contact", self.users[username]),
+            )
+            db.commit()
+
     def test_direct_links_include_exact_section_and_clock_view(self):
+        self.add_employee_profile("index-admin")
         self.login("index-admin")
         index = self.read_index()
         targets = {a.get_text(strip=True): a["href"] for a in index.select("a[href]")}
@@ -90,4 +103,34 @@ class FeatureIndexTest(unittest.TestCase):
                 self.assertIn("Kein Zugriff", row.get_text(" ", strip=True))
                 self.assertIsNone(row.find("a"))
                 self.assertEqual(403, self.client.get(target).status_code)
-        self.assertIsNotNone(index.select_one('a[href="/personnel?pwa=clock"]'))
+        for href in ("/personnel", "/personnel?pwa=clock", "/personnel/team-calendar"):
+            self.assertIsNone(index.select_one(f'a[href="{href}"]'))
+            self.assertEqual(403, self.client.get(href).status_code)
+
+    def test_sftp_link_preserves_the_existing_android_admin_rule(self):
+        self.login("index-reader")
+        with patch("app.sftp_service.on_android", return_value=True), patch(
+            "app.documents_routes_ssh.on_android", return_value=True,
+        ):
+            index = self.read_index()
+            row = next(item for item in index.select("li") if "SFTP-Quellen" in item.get_text(" ", strip=True))
+            self.assertIn("Kein Zugriff", row.get_text(" ", strip=True))
+            self.assertIsNone(row.find("a"))
+            self.assertEqual(403, self.client.get("/documents/sources/ssh").status_code)
+        with patch("app.sftp_service.on_android", return_value=False):
+            self.assertIsNotNone(self.read_index().select_one('a[href="/documents/sources/ssh"]'))
+
+    def test_profile_state_is_checked_on_every_index_load(self):
+        self.login("index-admin")
+        self.assertIsNotNone(self.read_index().select_one('a[href="/personnel"]'))
+        self.assertIsNone(self.read_index().select_one('a[href="/personnel?pwa=clock"]'))
+        self.add_employee_profile("index-reader")
+        self.login("index-reader")
+        self.assertIsNotNone(self.read_index().select_one('a[href="/personnel?pwa=clock"]'))
+        self.assertEqual(200, self.client.get("/personnel?pwa=clock").status_code)
+        with app.app_context():
+            db = database.get_db()
+            db.execute("UPDATE employee SET active=0 WHERE user_id=?", (self.users["index-reader"],))
+            db.commit()
+        self.assertIsNone(self.read_index().select_one('a[href="/personnel?pwa=clock"]'))
+        self.assertEqual(403, self.client.get("/personnel?pwa=clock").status_code)

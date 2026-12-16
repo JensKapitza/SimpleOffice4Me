@@ -1,7 +1,9 @@
 """An explicit index of user-facing page destinations, not Flask's route map."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 
 from flask import Blueprint, current_app, g, make_response, render_template, url_for
 from werkzeug.routing import BuildError
@@ -50,9 +52,9 @@ SECTIONS = (
         Link("Objekte", "Objects", "documents.objects", "documents"),
         Link("Einkaufen", "Shopping", "shopping.index", ""),
         Link("Vermietung", "Rentals", "rentals.index", ""),
-        Link("Personal", "Staff", "personnel.index", "projects"),
-        Link("Stempeluhr", "Time clock", "personnel.index", "projects", (("pwa", "clock"),)),
-        Link("Teamkalender", "Team calendar", "personnel.team_calendar", "projects"),
+        Link("Personal", "Staff", "personnel.index", "staff"),
+        Link("Stempeluhr", "Time clock", "personnel.index", "clock", (("pwa", "clock"),)),
+        Link("Teamkalender", "Team calendar", "personnel.team_calendar", "staff"),
     )),
     ("Finanzen", "Finance", (
         Link("Finanzübersicht", "Finance overview", "contact_audit.euer.finance.index", ""),
@@ -76,7 +78,7 @@ SECTIONS = (
         Link("Serielles Terminal", "Serial terminal", "datalogger.serial_terminal", "datalogger"),
         Link("Bildschirmfreigabe", "Screen sharing", "screen.index", ""),
         Link("Remote-Anwendungen", "Remote applications", "remote_apps.index", ""),
-        Link("SFTP-Quellen", "SFTP sources", "documents.ssh_sources", "sync"),
+        Link("SFTP-Quellen", "SFTP sources", "documents.ssh_sources", "ssh_sources"),
         Link("Speicher und Replikation", "Storage and replication", "documents.replication", "sync"),
         Link("Drucker", "Printers", "printershare.index", ""),
         Link("Lesezeichen", "Bookmarks", "browser_bookmarks.index", ""),
@@ -118,17 +120,25 @@ SECTIONS = (
 )
 
 
-def _allowed(link: Link, user) -> bool:
+def _allowed(link: Link, user, active_employee: bool, feature_allowed: Callable[[str], bool]) -> bool:
     route_feature = feature_for_endpoint(link.endpoint)
-    if route_feature and not has_feature(user, route_feature):
+    if route_feature and not feature_allowed(route_feature):
         return False
     if link.gate == "admin":
         return is_admin(user)
+    if link.gate == "clock":
+        return active_employee
+    if link.gate == "staff":
+        return active_employee or is_admin(user)
+    if link.gate == "ssh_sources":
+        from .sftp_service import on_android
+
+        return not on_android() or is_admin(user)
     if link.gate == "android_device":
         from .android_device_sources import _source_context
 
         return _source_context()["show_android_device_sources"]
-    return not link.gate or has_feature(user, link.gate)
+    return not link.gate or feature_allowed(link.gate)
 
 
 def _configured(link: Link) -> bool:
@@ -158,15 +168,23 @@ def _page_url(link: Link) -> str | None:
 @bp.get("/funktionen")
 @login_required
 def index():
+    from .personnel import active_employee_profile
+
     user = g.user
+    active_employee = active_employee_profile(int(user["id"])) is not None
     english = getattr(g, "language", "de") == "en"
+
+    @lru_cache(maxsize=16)
+    def feature_allowed(feature: str) -> bool:
+        return has_feature(user, feature)
+
     visible = []
     for de, en, links in SECTIONS:
         entries = []
         for link in links:
             if not _configured(link) or (href := _page_url(link)) is None:
                 continue
-            entries.append((link.en if english else link.de, href if _allowed(link, user) else None))
+            entries.append((link.en if english else link.de, href if _allowed(link, user, active_employee, feature_allowed) else None))
         if entries:
             visible.append((en if english else de, entries))
     reply = make_response(render_template("documents/feature_index.html", sections=visible, english=english))
