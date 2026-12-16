@@ -256,6 +256,7 @@ jobs:
           tests.test_personnel_time_analytics.PersonnelTimeAnalyticsTest.test_team_day_fields_are_configurable_in_browser
           tests.test_personnel_guided_clock.PersonnelGuidedClockTest.test_focused_clock_at_mobile_width_returns_and_punches_by_keyboard
           tests.test_folder_import_browser
+          tests.test_inbox_import_recovery_browser
           tests.test_document_media_preview_browser
           tests.test_site_visit_report_browser
           tests.test_contextflow_angel_browser

@@ -1,0 +1,81 @@
+name: Agent role review gate
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/agent-role-review.yml
+      - tools/check_agent_role_reviews.py
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited, closed]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions: {}
+
+jobs:
+  select-heads:
+    if: >-
+      github.repository == 'JensKapitza/SimpleOffice4Me' &&
+      github.ref == 'refs/heads/main' &&
+      (
+        github.event_name != 'issue_comment' ||
+        (
+          github.event.issue.pull_request &&
+          github.event.comment.user.id == 1228189 &&
+          (github.event.action != 'created' ||
+           github.event.comment.body == '/role-review-recheck' ||
+           startsWith(github.event.comment.body, '<!-- simpleoffice-role-review:v1 ' ))
+        )
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      heads: ${{ steps.affected.outputs.heads }}
+    steps:
+      - name: Checkout the trusted revision containing this workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Find affected commit SHAs
+        id: affected
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/check_agent_role_reviews.py select-heads
+
+  publish-role-review-status:
+    needs: select-heads
+    if: needs.select-heads.outputs.heads != '' && needs.select-heads.outputs.heads != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        head: ${{ fromJSON(needs.select-heads.outputs.heads) }}
+    # GitHub commit statuses are shared across PRs that use the same head.
+    # A replaced pending job is safe because each job rechecks the full SHA group.
+    concurrency:
+      group: role-reviews-head-${{ matrix.head }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Checkout the trusted revision containing this workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Evaluate comments and report the PR-head status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_HEAD: ${{ matrix.head }}
+        run: python3 tools/check_agent_role_reviews.py publish
