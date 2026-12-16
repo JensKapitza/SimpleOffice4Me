@@ -380,6 +380,8 @@ replication_store.init_app(app)
 
 from . import documents
 app.register_blueprint(documents.bp)
+from . import feature_index
+app.register_blueprint(feature_index.bp)
 from .google_calendar_worker import google_calendar_worker_command
 app.cli.add_command(google_calendar_worker_command)
 

@@ -1,0 +1,144 @@
+"""An explicit index of user-facing page destinations, not Flask's route map."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from flask import Blueprint, current_app, g, make_response, render_template, url_for
+from werkzeug.routing import BuildError
+
+from .access_control import has_feature, is_admin
+from .auth import feature_for_endpoint, login_required
+
+bp = Blueprint("feature_index", __name__)
+
+
+@dataclass(frozen=True)
+class Link:
+    de: str
+    en: str
+    endpoint: str
+    gate: str
+    arguments: tuple[tuple[str, str], ...] = ()
+
+
+SECTIONS = (
+    ("Dokumente & Bibliothek", "Documents & library", (
+        Link("Dokumente", "Documents", "documents.index", "documents"),
+        Link("Dokument erfassen", "Capture a document", "documents.index", "documents", (("_anchor", "capture-first"),)),
+        Link("Bilder und Fotoeingang", "Images and photo inbox", "documents.images", "documents"),
+        Link("Dokumentensuche", "Document search", "documents.document_search", "documents"),
+        Link("Schnellsuche", "Quick search", "documents.quick_search", "documents"),
+        Link("Wiederherstellung", "Recovery", "documents.document_recovery", "documents"),
+        Link("Aufbewahrungsfristen", "Retention deadlines", "documents.retention_overview", "documents"),
+        Link("Bibliothek", "Library", "library.index", "documents"),
+        Link("Massen-Scan", "Bulk scan", "library.index", "documents", (("_anchor", "bulk-scan"),)),
+        Link("Bücherregal und Reader", "Bookshelf and reader", "reader.shelf", "documents"),
+        Link("Vorlagen", "Templates", "contact_audit.business_documents.template_manager", "documents"),
+    )),
+    ("Arbeit & Personal", "Work & staff", (
+        Link("Projekte", "Projects", "documents.projects", "projects"),
+        Link("Aufgaben", "Tasks", "tasks.board", "projects"),
+        Link("Ortstermine", "Site visits", "site_visits.index", "projects"),
+        Link("Notizen und Wiki", "Notes and wiki", "documents.notes_wiki", "documents"),
+        Link("Formulare", "Forms", "documents.forms", "documents"),
+        Link("Lager und Bestand", "Stock and inventory", "inventory.manage_stock", "documents"),
+        Link("Inventarliste", "Inventory list", "inventory.index", "documents"),
+        Link("Objekte", "Objects", "documents.objects", "documents"),
+        Link("Einkaufen", "Shopping", "shopping.index", ""),
+        Link("Vermietung", "Rentals", "rentals.index", ""),
+        Link("Personal", "Staff", "personnel.index", "projects"),
+        Link("Stempeluhr", "Time clock", "personnel.index", "projects", (("pwa", "clock"),)),
+        Link("Teamkalender", "Team calendar", "personnel.team_calendar", "projects"),
+    )),
+    ("Finanzen", "Finance", (
+        Link("Finanzübersicht", "Finance overview", "contact_audit.euer.finance.index", ""),
+        Link("EÜR-Belege", "Income and expense receipts", "eur.receipts", ""),
+        Link("EÜR-Auswertung", "Income and expense reporting", "contact_audit.euer.overview", ""),
+        Link("Rechnungsübersicht", "Invoice overview", "contact_audit.business_documents.invoice_overview", ""),
+    )),
+    ("Kommunikation", "Communication", (
+        Link("Kalender", "Calendar", "documents.calendar", "calendar"),
+        Link("Kontakte", "Contacts", "documents.contacts", "contacts"),
+        Link("FRITZ!Box-Kontakte", "FRITZ!Box contacts", "fritzbox_contacts.index", "contacts"),
+        Link("Mail", "Mail", "mail_reader.index", "mail"),
+        Link("Chat", "Chat", "chat.index", "mail"),
+        Link("SMS-Archiv", "SMS archive", "sms_archive.index", "mail"),
+        Link("Mail: Spam und Dubletten", "Mail spam and duplicates", "mail_index.index", "mail"),
+        Link("Android-Gerätequellen", "Android device sources", "android_device_sources.index", "android_device"),
+    )),
+    ("Werkzeuge & Dienste", "Tools & services", (
+        Link("Datenlogger", "Data logger", "datalogger.index", "datalogger"),
+        Link("Serielles Terminal", "Serial terminal", "datalogger.serial_terminal", "datalogger"),
+        Link("Bildschirmfreigabe", "Screen sharing", "screen.index", ""),
+        Link("Remote-Anwendungen", "Remote applications", "remote_apps.index", ""),
+        Link("SFTP-Quellen", "SFTP sources", "documents.ssh_sources", "sync"),
+        Link("Speicher und Replikation", "Storage and replication", "documents.replication", "sync"),
+        Link("Drucker", "Printers", "printershare.index", ""),
+        Link("Lesezeichen", "Bookmarks", "browser_bookmarks.index", ""),
+        Link("QR und Ton", "QR and sound", "quick_share.index", ""),
+        Link("Repository-Arbeitszentrale", "Repository workspace", "repository_workspace.index", ""),
+        Link("Passwort-Vault", "Password vault", "vault.index", ""),
+        Link("Kinderbereich", "Kids area", "kids_matching.dashboard", ""),
+        Link("E-Technik lernen", "Electrical learning", "electrical_learning.index", ""),
+        Link("Daten-Roulette", "Data roulette", "gamification.index", "documents"),
+    )),
+    ("Konto & Verwaltung", "Account & administration", (
+        Link("Mein Profil", "My profile", "auth.profile", ""),
+        Link("Sicherheit", "Security", "documents.security_center", ""),
+        Link("Einstellungen", "Settings", "documents.settings", ""),
+        Link("Einrichtung", "Setup", "documents.first_run_setup", ""),
+        Link("Logbuch", "Logbook", "documents.logbook", ""),
+        Link("Benutzerverwaltung", "User administration", "admin.users", "admin"),
+        Link("Server und LAN-Proxy", "Server and LAN proxy", "admin_server.server_settings", "admin"),
+        Link("Fernzugriff verwalten", "Manage remote access", "remote_admin.index", "admin"),
+        Link("Zeit-Analyse", "Time analytics", "personnel_time_analytics.index", "admin"),
+        Link("Software-Updates", "Software updates", "software_admin.index", "admin"),
+        Link("Lizenzverwaltung", "Licensing", "licensing_admin.index", "admin"),
+        Link("Federation verwalten", "Manage federation", "federation_admin.dashboard", "admin"),
+        Link("Mini Services", "Mini services", "mini_services_admin.index", "admin"),
+    )),
+)
+
+
+def _allowed(link: Link, user) -> bool:
+    route_feature = feature_for_endpoint(link.endpoint)
+    if route_feature and not has_feature(user, route_feature):
+        return False
+    if link.gate == "admin":
+        return is_admin(user)
+    if link.gate == "android_device":
+        from .android_device_sources import _source_context
+
+        return _source_context()["show_android_device_sources"]
+    return not link.gate or has_feature(user, link.gate)
+
+
+def _page_url(link: Link) -> str | None:
+    if link.endpoint not in current_app.view_functions:
+        return None
+    if not any("GET" in (rule.methods or ()) for rule in current_app.url_map.iter_rules(link.endpoint)):
+        return None
+    try:
+        target = url_for(link.endpoint, **dict(link.arguments))
+    except BuildError:
+        return None
+    return target if target.startswith("/") and not target.startswith("//") else None
+
+
+@bp.get("/funktionen")
+@login_required
+def index():
+    user = g.user
+    english = getattr(g, "language", "de") == "en"
+    visible = []
+    for de, en, links in SECTIONS:
+        entries = []
+        for link in links:
+            if (href := _page_url(link)) is None:
+                continue
+            entries.append((link.en if english else link.de, href if _allowed(link, user) else None))
+        if entries:
+            visible.append((en if english else de, entries))
+    reply = make_response(render_template("documents/feature_index.html", sections=visible, english=english))
+    reply.headers["Cache-Control"] = "private, no-store"
+    return reply
