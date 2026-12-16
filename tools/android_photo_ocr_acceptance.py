@@ -83,7 +83,30 @@ def run_manual_ocr(page, detail, expected):
     return panel
 
 
+def verify_library_ocr(page):
+    page.goto(f"{ORIGIN}/library", wait_until="domcontentloaded")
+    form = page.locator("#library-ocr-optimize-form")
+    expect(form.locator('option[value="prepared"]')).to_be_enabled()
+    image = base64.b64encode(synthetic_jpeg(page, [GERMAN, ENGLISH])).decode("ascii")
+    for mode in ("original", "prepared"):
+        result = page.evaluate("""async ({image, mode}) => {
+            const form = document.getElementById("library-ocr-optimize-form");
+            const data = new FormData(form);
+            const bytes = Uint8Array.from(atob(image), ch => ch.charCodeAt(0));
+            data.set("image", new Blob([bytes], {type: "image/jpeg"}), "sample.jpg");
+            data.set("mode", mode);
+            const response = await fetch("/library/ocr/analyze", {
+                method: "POST", credentials: "same-origin", body: data,
+            });
+            if (!response.ok) throw new Error("Library OCR failed: " + response.status);
+            return response.json();
+        }""", {"image": image, "mode": mode})
+        assert result["status"] == "completed" and result["engine"] == "android-tesseract"
+        assert ENGLISH in result["text"].upper(), f"Library OCR did not recognize the {mode} fixture"
+
+
 def verify(page):
+    verify_library_ocr(page)
     links = import_photos(page)
     assert links[PRINTED] not in search_document_paths(page, "QUIVER"), "Deferred JPEG was already indexed"
     panel = run_manual_ocr(page, links[PRINTED], "recognized")
