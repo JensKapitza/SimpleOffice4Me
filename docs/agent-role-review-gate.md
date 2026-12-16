@@ -48,7 +48,12 @@ seine eigene Basisrevision aus und führt keinen PR-Code mit Schreibrechten
 aus. Er verarbeitet geeignete PR-Aktivitäten und Kommentare und schreibt
 den Status `agent-role-reviews` auf die aktuelle PR-Head-SHA. Die Übersicht
 im Workflow zeigt pro PR fehlende, ungültige oder blockierende Rollen.
-Status und Übersicht sind technisch getrennt von normalen CI-Tests.
+Status und Übersicht sind technisch getrennt von normalen CI-Tests:
+Ein grüner Workflow-Lauf bedeutet nur, dass die Ergebnisse erfolgreich
+geschrieben wurden. Fehlende, ungültige oder blockierende Rollen ergeben
+weiterhin den roten Status `agent-role-reviews` auf dem betroffenen PR-Head
+und verhindern dessen Freigabe. Scheitert das Prüfen oder Schreiben selbst,
+bleibt der Workflow rot und versucht, den PR-Status `error` zu setzen.
 Nach einem Push gelten frühere Kommentare nicht mehr. Bei identischer
 Head-SHA auf mehreren offenen Main-PRs müssen alle diese PRs die
 Prüfung bestehen, da ein GitHub-Commitstatus keinen separaten PR
@@ -83,8 +88,9 @@ ihre frühere Freigabe.
    laufen asynchron; nach Comment/Push den neuen Lauf abwarten.
 3. **Dieser PR aktiviert keinen repositoryweiten Pflichtcheck und ändert
    keinen GitHub-Branchschutz.** Damit GitHub die Rollenpflicht für alle
-   Main-PRs technisch erzwingt, zuerst einen realen roten und grünen
-   Prüflauf sowie einen neuen Head ohne Freigabe verifizieren. Danach in
+   Main-PRs technisch erzwingt, zuerst einen tatsächlich veröffentlichten
+   roten und grünen PR-Status sowie einen neuen Head ohne Freigabe
+   verifizieren. Danach in
    Settings → Rules → Rulesets (oder Settings → Branches beim klassischen
    Schutz) für `main` `agent-role-reviews` zu den Required status checks
    hinzufügen und die erwartete Quelle festlegen. Das Repository erhält
