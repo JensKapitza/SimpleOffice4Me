@@ -1,3 +1,4 @@
+import errno
 import tempfile
 import unittest
 import zlib
@@ -209,6 +210,199 @@ class PurePythonPbfTests(unittest.TestCase):
             status = index.status()
             self.assertTrue(status["resumed"])
             self.assertGreater(status["resume_bytes"], 0)
+
+    def test_missing_staging_after_completed_status_failure_can_resume_next_build(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = PurePythonAddressIndex(Path(root))
+            index.data_dir.mkdir(parents=True)
+            source = index.data_dir / "test-latest.osm.pbf"
+            _write_pbf(source, [[self._node(101)], [self._node(102)], [self._node(103)]])
+            data = source.read_bytes()
+            write_status = index._write_build_status
+
+            def fail_completion(**fields):
+                if fields.get("completed_at"):
+                    raise OSError(errno.ENOSPC, "status volume")
+                return write_status(**fields)
+
+            with patch.object(index, "_write_build_status", side_effect=fail_completion), self.assertLogs(
+                "app.osm_pbf", "WARNING"
+            ):
+                self.assertEqual(3, index.build(source)["stored"])
+            self.assertTrue(index._build_status()["parse_complete"])
+            self.assertFalse(index._build_status()["completed_at"])
+            self.assertFalse(index.staging_db_path.exists())
+
+            import_pbf = index._import_pbf_resumable
+
+            def interrupt_import(db, path, fingerprint, *, city="", progress=None):
+                def interrupt(stats, offset):
+                    if stats["processed"] >= 1:
+                        raise RuntimeError("intentional second interruption")
+
+                return import_pbf(db, path, fingerprint, city=city, progress=interrupt)
+
+            with patch.object(index, "_import_pbf_resumable", side_effect=interrupt_import):
+                with self.assertRaisesRegex(RuntimeError, "intentional second interruption"):
+                    index.build(source)
+            self.assertFalse(index._build_status()["parse_complete"])
+            with index._open_db(index.staging_db_path, staging=True) as db:
+                self.assertEqual(1, db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
+            self.assertEqual(["103"], [row["osm_id"] for row in index.search("Teststr. 103 47137 Duisburg")])
+
+            self.assertEqual(3, index.build(source)["stored"])
+            self.assertTrue(index.status()["resumed"])
+            self.assertGreater(index.status()["resume_bytes"], 0)
+            self.assertEqual(["103"], [row["osm_id"] for row in index.search("Teststr. 103 47137 Duisburg")])
+            self.assertEqual(data, source.read_bytes())
+
+    def test_completed_staging_count_must_match_before_resumed_publication(self):
+        for case in ("valid", "missing_row", "missing_count", "invalid_count"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                index = PurePythonAddressIndex(Path(root))
+                index.data_dir.mkdir(parents=True)
+                source = index.data_dir / "test-latest.osm.pbf"
+                _write_pbf(source, [[self._node(101)]])
+                index.build(source)
+                _write_pbf(source, [[self._node(102), self._node(103)]])
+                data = source.read_bytes()
+
+                # The parse completed but the live transaction could not start.
+                with patch.object(index, "_promote_staging_index", side_effect=OSError(errno.ENOSPC, "disk")):
+                    with self.assertRaises(OSError):
+                        index.build(source)
+                checkpoint = index._build_status()
+                self.assertTrue(checkpoint["parse_complete"])
+                self.assertEqual(2, checkpoint["imported_stored"])
+
+                if case == "missing_row":
+                    with index._open_db(index.staging_db_path, staging=True) as db:
+                        db.execute("DELETE FROM address WHERE osm_id = ?", ("103",))
+                elif case == "missing_count":
+                    index._write_build_status(imported_stored=None)
+                elif case == "invalid_count":
+                    index._write_build_status(imported_stored="2")
+
+                if case == "valid":
+                    self.assertEqual(2, index.build(source)["stored"])
+                    self.assertTrue(index.status()["resumed"])
+                    self.assertEqual(["102"], [row["osm_id"] for row in index.search("Teststr. 102 47137 Duisburg")])
+                else:
+                    with patch.object(index, "_promote_staging_index", wraps=index._promote_staging_index) as promote:
+                        with self.assertRaisesRegex(RuntimeError, "staging checkpoint is incomplete"):
+                            index.build(source)
+                        promote.assert_not_called()
+                    self.assertEqual(["101"], [row["osm_id"] for row in index.search("Teststr. 101 47137 Duisburg")])
+                    self.assertEqual([], index.search("Teststr. 102 47137 Duisburg"))
+                    with index._open_db(index.staging_db_path, staging=True) as db:
+                        self.assertEqual(1 if case == "missing_row" else 2,
+                                         db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
+                self.assertEqual(data, source.read_bytes())
+
+    def test_promotion_failure_keeps_previous_addresses_and_source(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = PurePythonAddressIndex(Path(root))
+            index.data_dir.mkdir(parents=True)
+            source = index.data_dir / "test-latest.osm.pbf"
+            _write_pbf(source, [[self._node(101)]])
+            index.build(source)
+            _write_pbf(source, [[self._node(102), self._node(103)]])
+            data = source.read_bytes()
+            promote = index._promote_staging_index
+
+            def write_transaction(count):
+                with patch.object(index, "_create_search_indexes", side_effect=OSError(errno.ENOSPC, "disk")):
+                    return promote(count)
+
+            with patch.object(index, "_promote_staging_index", side_effect=write_transaction):
+                with self.assertRaises(OSError) as exc:
+                    index.build(source)
+            self.assertEqual(errno.ENOSPC, exc.exception.errno)
+            self.assertEqual(["101"], [row["osm_id"] for row in index.search("Teststr. 101 47137 Duisburg")])
+            self.assertEqual([], index.search("Teststr. 102 47137 Duisburg"))
+            self.assertTrue(index.staging_db_path.exists())
+            self.assertEqual(data, source.read_bytes())
+
+    def test_full_status_volume_after_promotion_warns_but_latest_addresses_are_searchable(self):
+        cases = (
+            ("_write_build_status", "completed_at", errno.ENOSPC),
+            ("_write_build_status", "completed_at", getattr(errno, "EDQUOT", errno.ENOSPC)),
+            ("_write_status", "indexed_at", errno.ENOSPC),
+        )
+        for method, marker, error in cases:
+            with self.subTest(method=method, error=error), tempfile.TemporaryDirectory() as root:
+                index = PurePythonAddressIndex(Path(root))
+                index.data_dir.mkdir(parents=True)
+                source = index.data_dir / "test-latest.osm.pbf"
+                _write_pbf(source, [[self._node(101)]])
+                index.build(source)
+                _write_pbf(source, [[self._node(102), self._node(103)]])
+                data = source.read_bytes()
+                actual = getattr(index, method)
+
+                def fail_completed(**fields):
+                    if fields.get(marker):
+                        raise OSError(error, "status volume")
+                    return actual(**fields)
+
+                with patch.object(index, method, side_effect=fail_completed), self.assertLogs("app.osm_pbf", "WARNING") as logs:
+                    stats = index.build(source)
+                self.assertIn("Kein neuer Download nötig", " ".join(logs.output))
+                self.assertEqual(2, stats["stored"])
+                if method == "_write_build_status":
+                    status = index.status()
+                    self.assertEqual("ready", status["state"])
+                    self.assertTrue(status["ready"])
+                    self.assertEqual(2, status["count"])
+                self.assertEqual([], index.search("Teststr. 101 47137 Duisburg"))
+                self.assertEqual(["102"], [row["osm_id"] for row in index.search("Teststr. 102 47137 Duisburg")])
+                self.assertEqual(["103"], [row["osm_id"] for row in index.search("Teststr. 103 47137 Duisburg")])
+                self.assertEqual(data, source.read_bytes())
+
+    def test_full_volume_during_post_commit_cleanup_preserves_published_index(self):
+        for number in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+            for suffix in ("", "-journal"):
+                with self.subTest(errno=number, suffix=suffix), tempfile.TemporaryDirectory() as root:
+                    index = PurePythonAddressIndex(Path(root))
+                    index.data_dir.mkdir(parents=True)
+                    source = index.data_dir / "test-latest.osm.pbf"
+                    _write_pbf(source, [[self._node(101)]])
+                    index.build(source)
+                    _write_pbf(source, [[self._node(102), self._node(103)]])
+                    data = source.read_bytes()
+                    promote = index._promote_staging_index
+                    unlink = Path.unlink
+                    published = False
+
+                    def commit(count):
+                        nonlocal published
+                        result = promote(count)
+                        published = True
+                        return result
+
+                    def fail_cleanup(path, *args, **kwargs):
+                        if published and path == Path(str(index.staging_db_path) + suffix):
+                            raise OSError(number, "cleanup volume")
+                        return unlink(path, *args, **kwargs)
+
+                    with patch.object(index, "_promote_staging_index", side_effect=commit), patch.object(
+                        Path, "unlink", fail_cleanup
+                    ), self.assertLogs("app.osm_pbf", "WARNING") as logs:
+                        stats = index.build(source)
+                    self.assertIn("temporäre Indexdateien", " ".join(logs.output))
+                    self.assertEqual(2, stats["stored"])
+                    self.assertEqual("ready", index.status()["state"])
+                    self.assertTrue(index._build_status()["completed_at"])
+                    self.assertEqual([], index.search("Teststr. 101 47137 Duisburg"))
+                    self.assertEqual(["102"], [row["osm_id"] for row in index.search("Teststr. 102 47137 Duisburg")])
+                    self.assertEqual(data, source.read_bytes())
+
+                    # The next explicit rebuild must not resume a completed staging database.
+                    stats = index.build(source)
+                    self.assertEqual(2, stats["stored"])
+                    self.assertFalse(index.status()["resumed"])
+                    self.assertFalse(index.staging_db_path.exists())
+                    self.assertEqual(data, source.read_bytes())
 
     def test_corrupt_zlib_blob_is_rejected(self):
         with tempfile.TemporaryDirectory() as root:

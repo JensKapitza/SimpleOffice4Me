@@ -7,8 +7,10 @@ time and never materializes a complete Geofabrik extract in memory.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import logging
 import sqlite3
 import time
 import zlib
@@ -19,6 +21,8 @@ from typing import Any, Callable, Iterator
 from .document_store import utc_now
 from .osm_address import LocalAddressIndex, human_bytes
 
+
+logger = logging.getLogger(__name__)
 
 PARSER_VERSION = "python-pbf-v1"
 MAX_BLOB_HEADER = 64 * 1024
@@ -629,6 +633,12 @@ class PurePythonAddressIndex(LocalAddressIndex):
         if (
             previous_build.get("source_fingerprint") != fingerprint
             or previous_build.get("parser_version") != PARSER_VERSION
+            # A completed publication is not a resumable staging build. Remove
+            # any leftovers from post-commit cleanup before opening it again.
+            or previous_build.get("completed_at")
+            # The final checkpoint write may fail after staging has been removed.
+            # Never carry a completed-parse marker into a fresh staging database.
+            or (previous_build.get("parse_complete") and not self.staging_db_path.is_file())
         ):
             self._discard_stale_build()
             previous_build = {}
@@ -731,12 +741,29 @@ class PurePythonAddressIndex(LocalAddressIndex):
                 if city
                 else self._promote_staging_index(current["stored"])
             )
-            self.staging_db_path.unlink(missing_ok=True)
-            Path(str(self.staging_db_path) + "-journal").unlink(missing_ok=True)
-            Path(str(self.staging_db_path) + "-wal").unlink(missing_ok=True)
-            Path(str(self.staging_db_path) + "-shm").unlink(missing_ok=True)
+            try:
+                self.staging_db_path.unlink(missing_ok=True)
+                Path(str(self.staging_db_path) + "-journal").unlink(missing_ok=True)
+                Path(str(self.staging_db_path) + "-wal").unlink(missing_ok=True)
+                Path(str(self.staging_db_path) + "-shm").unlink(missing_ok=True)
+            except OSError as exc:
+                if exc.errno not in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+                    raise
+                logger.warning("OSM-Adressen sind gespeichert; temporäre Indexdateien konnten nicht entfernt werden.")
             elapsed = round(time.monotonic() - started, 1)
-            self._write_build_status(
+            # The live SQLite transaction has committed. A full status volume
+            # cannot undo the published addresses or make the source invalid.
+            def write_completed_status(writer, **fields):
+                try:
+                    writer(**fields)
+                except OSError as exc:
+                    if exc.errno not in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+                        raise
+                    logger.warning("OSM-Adressen sind gespeichert; Abschlussstatus konnte nicht gespeichert werden. "
+                                   "Kein neuer Download nötig.")
+
+            write_completed_status(
+                self._write_build_status,
                 source_fingerprint=fingerprint,
                 source_file=str(source),
                 city=city,
@@ -748,7 +775,8 @@ class PurePythonAddressIndex(LocalAddressIndex):
                 imported_scanned=current["scanned"],
                 imported_stored=current["stored"],
             )
-            self._write_status(
+            write_completed_status(
+                self._write_status,
                 state="ready",
                 phase="completed",
                 ready=True,
@@ -778,7 +806,13 @@ class PurePythonAddressIndex(LocalAddressIndex):
         ):
             with self._open_db(self.staging_db_path, staging=True) as staging_db:
                 stats, completed_offset = self._load_pbf_progress(staging_db, fingerprint)
-            if completed_offset != source_size or stats["stored"] <= 0:
+            expected_count = previous_build.get("imported_stored")
+            if (
+                completed_offset != source_size
+                or stats["stored"] <= 0
+                or type(expected_count) is not int
+                or stats["stored"] != expected_count
+            ):
                 raise RuntimeError("completed Python PBF staging checkpoint is incomplete")
             self._write_status(
                 resumed=True,
