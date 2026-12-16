@@ -1,11 +1,12 @@
 """OSM space estimation without modifying partial or published files."""
 from pathlib import Path
 from types import SimpleNamespace
+import errno
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from app.osm_download_space import check_download_space
+from app.osm_download_space import check_download_space, partial_size_for_failure_status
 
 
 class OsmDownloadSpaceTests(unittest.TestCase):
@@ -67,3 +68,19 @@ class OsmDownloadSpaceTests(unittest.TestCase):
         ) as disk:
             check_download_space(Path("."), 2048, 0, partial)
             disk.assert_called_once()
+
+    def test_partial_size_failure_is_unknown_only_for_exhausted_storage(self):
+        with tempfile.TemporaryDirectory() as root:
+            partial = Path(root) / "extract.part"
+            size = partial_size_for_failure_status
+            self.assertEqual(0, size(partial))
+            partial.write_bytes(b"abc")
+            self.assertEqual(3, size(partial))
+            for number in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+                with self.subTest(errno=number), patch.object(Path, "stat", side_effect=OSError(number, "exhausted")):
+                    with self.assertLogs("app.osm_download_space", "WARNING"):
+                        self.assertIsNone(size(partial))
+            with patch.object(Path, "stat", side_effect=PermissionError(errno.EACCES, "denied")):
+                with self.assertRaises(PermissionError):
+                    size(partial)
+            self.assertEqual(b"abc", partial.read_bytes())

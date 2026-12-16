@@ -27,7 +27,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .document_store import CONTROL_DIR, utc_now
 from .file_lock import exclusive_file_lock
 from .osm_download_space import (
-    check_download_space, disk_exhausted, remove_completed_snapshot, write_download_completion_status, write_download_failure_status,
+    check_download_space, disk_exhausted, partial_size_for_failure_status,
+    remove_completed_snapshot, write_download_completion_status, write_download_failure_status,
 )
 from .osm_download_snapshot import load_snapshot_identity, save_snapshot_identity
 from .settings_store import SettingsStore
@@ -306,7 +307,7 @@ class LocalAddressIndex:
         downloaded = int(status.get("downloaded_bytes", 0) or 0)
         status["expected_size"] = human_bytes(expected)
         status["downloaded_size"] = human_bytes(downloaded)
-        if expected > 0:
+        if expected > 0 and status.get("downloaded_bytes", 0) is not None:
             status["progress_percent"] = min(100, round(downloaded * 100 / expected, 1))
         source = self.downloaded_source()
         status["source_available"] = source is not None
@@ -607,12 +608,12 @@ class LocalAddressIndex:
                     last_error = ValueError("Not enough disk space to continue the OSM download") if disk_full else exc
                     retry = not published and not disk_full and attempt < max_attempts
                     if not published:
-                        total = partial.stat().st_size if partial.is_file() else 0
+                        total = partial_size_for_failure_status(partial)
                     write_download_failure_status(
                         self._write_status, state="retrying" if retry else "error",
                         downloaded_bytes=total,
                         expected_bytes=expected,
-                        progress_percent=min(100, round(total * 100 / expected, 1)) if expected else None,
+                        progress_percent=min(100, round(total * 100 / expected, 1)) if expected and total is not None else None,
                         download_attempt=attempt,
                         download_attempts=max_attempts,
                         error=str(last_error)[:500],
@@ -621,12 +622,13 @@ class LocalAddressIndex:
                         break
                     time.sleep(min(2 ** (attempt - 1), 10))
                 except Exception as exc:
-                    total = partial.stat().st_size if partial.is_file() else 0
+                    if not published:
+                        total = partial_size_for_failure_status(partial)
                     write_download_failure_status(
                         self._write_status, state="error",
                         downloaded_bytes=total,
                         expected_bytes=expected,
-                        progress_percent=min(100, round(total * 100 / expected, 1)) if expected else None,
+                        progress_percent=min(100, round(total * 100 / expected, 1)) if expected and total is not None else None,
                         download_attempt=attempt,
                         download_attempts=max_attempts,
                         error=str(exc)[:500],
