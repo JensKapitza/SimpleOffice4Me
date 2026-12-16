@@ -5,10 +5,12 @@ import json
 import os
 import threading
 import unittest
+from pathlib import Path
 
 from werkzeug.serving import make_server
 
-from app import app
+from app import app, db
+from app.finance_scan_profiles import FolderScanProfiles
 from tests import http_api_fixture
 
 _SCAN = "/documents/business/bookkeeping/finances/statements/scan-sample"
@@ -83,13 +85,17 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         choices = result.locator("[data-scan-line]")
         expect(choices).to_have_count(3)
         merge = result.locator("[data-scan-merge]")
-        for index in range(2):
-            line = choices.nth(index)
-            line.focus()
-            line.press("Space")
-            expect(line).to_be_checked()
-        merge.click()
-        expect(result.locator("[data-scan-selected-overlay] rect")).to_have_count(2)
+
+        def merge_first_two():
+            for index in range(2):
+                line = choices.nth(index)
+                line.focus()
+                line.press("Space")
+                expect(line).to_be_checked()
+            merge.click()
+            expect(result.locator("[data-scan-selected-overlay] rect")).to_have_count(2)
+
+        merge_first_two()
         with page.expect_download() as downloaded:
             result.locator("[data-scan-export]").click()
         file = downloaded.value.path()
@@ -100,7 +106,23 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         result.locator("[data-scan-undo]").click()
         expect(result.locator("[data-scan-selected-overlay] rect")).to_have_count(0)
         expect(choices.first).to_be_enabled()
+        merge_first_two()
+        expected_regions = result.locator("[data-scan-layout-region]").evaluate_all(
+            "(nodes) => nodes.map(n => ({kind: n.dataset.kind, bounds: JSON.parse(n.dataset.bounds)}))"
+        )
+        self.assertIn("booking_table", [region["kind"] for region in expected_regions])
         label = f"Synthetic intake {width}"
         result.locator("#scan-new-folder").fill(label)
         result.locator("[data-scan-save-button]").click()
         expect(page.locator("main")).to_contain_text(label + " · v1")
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username=?", ("owner",)).fetchone()[0]
+        scope = f"user:{actor_id}"
+        profiles = FolderScanProfiles(Path(app.config["DOCUMENT_ROOT"]))
+        folder, = (target for target in profiles.targets(scope) if target.label == label)
+        saved = profiles.read(scope, folder.folder_id, folder.folder_id, version=1)
+        self.assertIsNotNone(saved)
+        self.assertEqual(saved.layout, {**exported, "regions": expected_regions})
+        self.assertNotIn("Sensitive-looking", json.dumps(saved.layout))
+        self.assertNotIn("K-001", json.dumps(saved.layout))
