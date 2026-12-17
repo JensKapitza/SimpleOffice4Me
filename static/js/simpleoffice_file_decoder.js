@@ -542,6 +542,7 @@
   if (typeof document === 'undefined') return;
   const picker = document.querySelector('#sof-archive'), result = document.querySelector('#sof-result');
   const status = document.querySelector('#sof-status');
+  if (!picker || !result || !status) return;
   let url;
   picker.addEventListener('change', async () => {
     const file = picker.files[0];

@@ -35,11 +35,15 @@ MAX_ANDROID_TOKEN_BYTES = 8192
 MAX_ANDROID_TOKEN_REQUEST_BYTES = 16 * 1024
 
 
+def can_access_drive(user) -> bool:
+    return has_feature(user, "documents") and has_feature(user, "sync")
+
+
 def drive_access_required(view):
     @wraps(view)
     @login_required
     def wrapped_view(**kwargs):
-        if not has_feature(g.user, "documents") or not has_feature(g.user, "sync"):
+        if not can_access_drive(g.user):
             abort(403, description="Google Drive sync is disabled for this account")
         return view(**kwargs)
     return wrapped_view

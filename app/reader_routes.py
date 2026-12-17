@@ -1,6 +1,7 @@
 """Integrated PDF/EPUB bookshelf and reader routes."""
 from __future__ import annotations
 
+from base64 import b64encode
 from contextlib import contextmanager
 import io
 import re
@@ -315,6 +316,7 @@ def open_book(document_id: str):
         annotations=annotations, speech_pdf_limit_mib=MAX_READ_ALOUD_PDF_MIB,
         speech_epub_limit_mib=MAX_READ_ALOUD_EPUB_MIB, speech_native_pdf_ocr=android_pdf_ocr.configured(),
         pdf_isbn_available=not hasattr(sys, "getandroidapilevel"),
+        pdf_highlight_available=not hasattr(sys, "getandroidapilevel"),
     )
 
 
@@ -399,9 +401,18 @@ def find_pdf_text(document_id: str):
     if not request.is_json or request.content_length is None or request.content_length > 4096:
         return read_aloud_error("invalid_request", 400)
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) != {"query", "start_page", "document_version"}:
+    fields = {"query", "start_page", "document_version"}
+    optional_page = fields | {"highlight_page"}
+    if not isinstance(data, dict) or set(data) not in (fields, optional_page, optional_page | {"highlight_preview"}):
         return read_aloud_error("invalid_request", 400)
     query, start, version = data["query"], data["start_page"], data["document_version"]
+    highlight_page = data.get("highlight_page")
+    include_preview = data.get("highlight_preview", False)
+    if type(include_preview) is not bool:
+        return read_aloud_error("invalid_request", 400)
+    if "highlight_page" in data and (
+            type(highlight_page) is not int or not 1 <= highlight_page <= MAX_PDF_INSPECT_PAGES):
+        return read_aloud_error("invalid_request", 400)
     if (not isinstance(query, str) or not 2 <= len(query) <= 120
             or type(start) is not int or not 1 <= start <= MAX_PDF_INSPECT_PAGES
             or not isinstance(version, str) or not 1 <= len(version) <= 256):
@@ -424,10 +435,22 @@ def find_pdf_text(document_id: str):
             raise ReadAloudError("pdf_extractor_unavailable", 503)
         if not _PDF_FIND_SLOT.acquire(blocking=False):
             raise ReadAloudError("read_aloud_busy", 503)
+        pattern = re.compile(re.escape(query), re.IGNORECASE)
+        geometry = None
+        preview_png = None
         try:
             with staged_speech_pdf(storage, document, MAX_READ_ALOUD_PDF_BYTES) as source:
                 if not embedded_android:
                     total, pages = pdf_find_window(source, start)
+                    if (highlight_page is not None and start <= highlight_page < start + len(pages)
+                            and pattern.search(" ".join(pages[highlight_page - start].split()))):
+                        from .reader_pdf_highlight import native_pdf_highlight, render_highlight_page
+                        if include_preview:
+                            preview = render_highlight_page(source, highlight_page, query)
+                            if preview is not None:
+                                preview_png, geometry = preview
+                        else:
+                            geometry = native_pdf_highlight(source, highlight_page, query)
                 else:
                     total, pages = android_pdf_ocr.extract_window(source, start)
         finally:
@@ -437,7 +460,6 @@ def find_pdf_text(document_id: str):
             raise ReadAloudError("document_unavailable", 404)
         if version != reader_version(current):
             raise ReadAloudError("document_changed", 409)
-        pattern = re.compile(re.escape(query), re.IGNORECASE)
         hits = []
         has_text = False
         for number, page in enumerate(pages, start=start):
@@ -446,8 +468,13 @@ def find_pdf_text(document_id: str):
             match = pattern.search(text)
             if match:
                 left, right = max(0, match.start() - 70), min(len(text), match.end() + 70)
-                hits.append({"page": number, "before": ("…" if left else "") + text[left:match.start()],
-                             "match": match.group(), "after": text[match.end():right] + ("…" if right < len(text) else "")})
+                hit = {"page": number, "before": ("…" if left else "") + text[left:match.start()],
+                       "match": match.group(), "after": text[match.end():right] + ("…" if right < len(text) else "")}
+                if number == highlight_page and geometry is not None:
+                    hit["geometry"] = geometry
+                    if preview_png is not None:
+                        hit["preview_png"] = b64encode(preview_png).decode("ascii")
+                hits.append(hit)
         last = start + len(pages) - 1
         response = jsonify(hits=hits, first_page=start, last_page=last, total_pages=total,
                            next_page=last + 1 if last < total else None, has_text=has_text)

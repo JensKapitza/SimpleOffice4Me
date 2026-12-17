@@ -1,0 +1,28 @@
+{% extends "layout.html" %}
+{% block title %}{{ 'All features' if english else 'Alle Funktionen' }} · SimpleOffice4Me{% endblock %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main class="container-xl py-3" id="main-content">
+  <h1 class="h3">{{ 'All features' if english else 'Alle Funktionen' }}</h1>
+  <p class="text-secondary">{{ 'Each link opens the feature directly. Your existing access rights still apply.' if english else 'Jeder Link öffnet die Funktion direkt. Deine bestehenden Zugriffsrechte gelten weiter.' }}</p>
+  <div class="row g-3">
+    {% for heading, links in sections %}
+    <section class="col-12 col-md-6 col-xl-4" aria-labelledby="feature-group-{{ loop.index }}">
+      <div class="card h-100">
+        <h2 class="h5 card-header" id="feature-group-{{ loop.index }}">{{ heading }}</h2>
+        <ul class="list-group list-group-flush">
+          {% for label, href, withheld in links %}
+          <li class="list-group-item">
+            {% if href %}<a href="{{ href }}">{{ label }}</a>
+            {% elif withheld %}<span>{{ label }}</span> <span class="badge text-bg-secondary">{{ 'Not linked here' if english else 'Hier nicht verlinkt' }}</span>
+            {% else %}<span>{{ label }}</span> <span class="badge text-bg-secondary"><span aria-hidden="true">✕</span> {{ 'No access' if english else 'Kein Zugriff' }}</span>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+</main>
+{% endblock %}

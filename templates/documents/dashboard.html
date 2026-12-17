@@ -5,6 +5,7 @@
 <main class="container-xl py-3" id="main-content">
   <span class="visually-hidden">{{ 'System overview' if g.language == 'en' else 'Systemübersicht' }}</span>
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><div><h1 class="h3 mb-0">{{ 'Overview' if g.language == 'en' else 'Übersicht' }}</h1><small class="text-secondary">{{ system.time }}</small></div><div class="d-flex flex-wrap gap-2"><span class="badge text-bg-light border">{{ inbox_total }} Inbox</span><span class="badge text-bg-light border">{{ open_todos|length }} {{ 'open tasks' if g.language == 'en' else 'offene Aufgaben' }}</span><span class="badge text-bg-light border">{{ (system.storage.free / 1024 / 1024 / 1024)|round(1) }} GB {{ 'free' if g.language == 'en' else 'frei' }}</span></div></div>
+  <p><a class="btn btn-outline-primary" href="{{ url_for('feature_index.index') }}">{{ 'All features' if g.language == 'en' else 'Alle Funktionen' }}</a></p>
   {% if hand_nav_enabled %}<p><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.access_navigation_proof') }}">{{ 'Navigation assistance (test)' if g.language == 'en' else 'Bedienhilfe (Test)' }}</a></p>{% endif %}
   {% if not setup_status.completed %}<div class="alert alert-primary py-2 d-flex justify-content-between align-items-center"><span><strong>{{ 'Welcome.' if g.language == 'en' else 'Willkommen.' }}</strong> {{ 'Set up desktop access, calendars and contacts.' if g.language == 'en' else 'Richte Dateizugriff, Kalender und Kontakte ein.' }}</span><a class="btn btn-sm btn-primary" href="{{ url_for('documents.first_run_setup') }}">{{ 'Start setup' if g.language == 'en' else 'Erststart beginnen' }}</a></div>{% endif %}
   {% include 'optional_setup/_dashboard_card.html' %}
@@ -59,7 +60,15 @@
           <div class="card-body d-flex flex-column align-items-start gap-2">
             {% if briefing.capture_error %}<div class="small text-warning" role="status">{{ 'The photo inbox cannot be read right now. Open it to inspect the problem.' if g.language == 'en' else 'Der Fotoeingang ist gerade nicht lesbar. Öffne ihn, um den Fehler zu prüfen.' }}</div>{% endif %}
             <p class="small text-secondary mb-0">{{ 'Capture a document or item from your phone, then classify it when convenient. The inbox stays in this installation.' if g.language == 'en' else 'Dokument oder Gegenstand direkt am Handy fotografieren und später zuordnen. Der Fotoeingang bleibt in dieser Installation.' }}</p>
-            <div class="d-flex flex-wrap gap-2"><a class="btn btn-sm btn-primary" href="{{ url_for('inventory.capture_inbox') }}"><i class="fas fa-camera me-1" aria-hidden="true"></i>{{ 'Capture item' if g.language == 'en' else 'Gegenstand erfassen' }}</a><a class="btn btn-sm btn-outline-primary" href="{{ url_for('documents.index') }}#capture-first"><i class="fas fa-file-arrow-up me-1" aria-hidden="true"></i>{{ 'Capture document' if g.language == 'en' else 'Dokument erfassen' }}</a><a class="btn btn-sm btn-outline-primary" href="{{ url_for('quick_share.index') }}"><i class="fas fa-qrcode me-1" aria-hidden="true"></i>{{ 'Quick QR share' if g.language == 'en' else 'Schnell per QR teilen' }}</a></div>
+            <div id="dashboard-capture-actions" class="d-flex flex-wrap gap-2">
+              <a class="btn btn-sm btn-primary" href="{{ url_for('inventory.capture_inbox') }}"><i class="fas fa-camera me-1" aria-hidden="true"></i>{{ 'Capture item' if g.language == 'en' else 'Gegenstand erfassen' }}</a>
+              <a class="btn btn-sm btn-outline-primary" href="{{ url_for('documents.index', _anchor='capture-first') }}"><i class="fas fa-file-arrow-up me-1" aria-hidden="true"></i>{{ 'Capture document' if g.language == 'en' else 'Dokument erfassen' }}</a>
+              {% if feature_enabled('documents') %}
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('inventory.capture_inbox', _anchor='capture-new-book') }}"><i class="fas fa-book me-1" aria-hidden="true"></i>{{ 'Capture a book' if g.language == 'en' else 'Buch erfassen' }}</a>
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('library.book_scan') }}"><i class="fas fa-file-pdf me-1" aria-hidden="true"></i>{{ 'Scan book pages' if g.language == 'en' else 'Buchseiten scannen' }}</a>
+              {% endif %}
+              <a class="btn btn-sm btn-outline-primary" href="{{ url_for('quick_share.index') }}"><i class="fas fa-qrcode me-1" aria-hidden="true"></i>{{ 'Quick QR share' if g.language == 'en' else 'Schnell per QR teilen' }}</a>
+            </div>
           </div>
         </div>
       </div>
