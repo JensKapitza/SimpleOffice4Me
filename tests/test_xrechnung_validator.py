@@ -287,6 +287,65 @@ class XRechnungInstallerTests(unittest.TestCase):
                 self.assertTrue(response.closed)
 
 
+    @staticmethod
+    def _remote_disconnect():
+        socket = mock.Mock()
+        socket.makefile.return_value = io.BytesIO(b"")
+        with http.client.HTTPResponse(socket) as response:
+            try:
+                response.begin()
+            except http.client.RemoteDisconnected as error:
+                return error
+        raise AssertionError("expected EOF before HTTP status line")
+
+    def test_disconnect_before_response_retries_once(self):
+        for failure in (self._remote_disconnect(), URLError(self._remote_disconnect())):
+            with self.subTest(failure=failure):
+                response = self._raw_http_response(b"Content-Length: 3\r\n", b"jar")
+                with mock.patch.object(installer._OPENER, "open", side_effect=[failure, response]) as opener, \
+                     mock.patch.object(installer.time, "sleep") as pause:
+                    self.assertEqual(b"jar", installer._download(installer.JAR_URL, max_bytes=8))
+                    self.assertEqual(2, opener.call_count)
+                    self.assertIs(opener.call_args_list[0].args[0], opener.call_args_list[1].args[0])
+                    pause.assert_called_once_with(2)
+                self.assertTrue(response.closed)
+
+    def test_disconnect_shares_retry_budget_and_reports_safe_component(self):
+        for first in (self._remote_disconnect(), TimeoutError(),
+                      HTTPError(installer.CONFIG_URL, 503, "", {}, io.BytesIO())):
+            with self.subTest(first=first), mock.patch.object(
+                installer._OPENER, "open", side_effect=[first, URLError(http.client.RemoteDisconnected("fixture-secret"))]
+            ) as opener, mock.patch.object(installer.time, "sleep") as pause:
+                with self.assertRaises(installer.ValidatorDownloadError) as found:
+                    installer._download(installer.CONFIG_URL, max_bytes=8)
+                self.assertEqual("XRechnung-Konfiguration: remote disconnected", str(found.exception))
+                self.assertEqual(2, opener.call_count)
+                pause.assert_called_once_with(2)
+
+    def test_other_protocol_errors_are_not_retried(self):
+        for error in (http.client.BadStatusLine("fixture invalid status"),
+                      URLError(ConnectionResetError("fixture generic reset"))):
+            with self.subTest(error=error), mock.patch.object(
+                installer._OPENER, "open", side_effect=error
+            ) as opener, mock.patch.object(installer.time, "sleep") as pause:
+                with self.assertRaises(type(error)) as found:
+                    installer._download(installer.JAR_URL, max_bytes=8)
+                self.assertIs(error, found.exception)
+                opener.assert_called_once()
+                pause.assert_not_called()
+
+    def test_existing_timeout_behavior_is_unchanged(self):
+        for first in (TimeoutError(), URLError(TimeoutError())):
+            with self.subTest(first=first), mock.patch.object(
+                installer._OPENER, "open", side_effect=[first, TimeoutError("fixture-secret")]
+            ) as opener, mock.patch.object(installer.time, "sleep") as pause:
+                with self.assertRaises(installer.ValidatorDownloadError) as found:
+                    installer._download(installer.CONFIG_URL, max_bytes=8)
+                self.assertEqual("XRechnung-Konfiguration: download timed out", str(found.exception))
+                self.assertEqual(2, opener.call_count)
+                pause.assert_called_once_with(2)
+
+
 class XRechnungValidationTests(unittest.TestCase):
     XML = b"<?xml version='1.0'?><Invoice xmlns='urn:synthetic:test' />"
 

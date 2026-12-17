@@ -155,11 +155,13 @@ def _download(url: str, *, max_bytes: int) -> bytes:
         except http.client.IncompleteRead:
             if attempt:
                 raise ValidatorDownloadError(f"{component}: incomplete HTTP response") from None
-        except (TimeoutError, urllib.error.URLError) as error:
-            if isinstance(error, urllib.error.URLError) and not isinstance(error.reason, TimeoutError):
+        except (TimeoutError, http.client.RemoteDisconnected, urllib.error.URLError) as error:
+            reason = error.reason if isinstance(error, urllib.error.URLError) else error
+            if not isinstance(reason, (TimeoutError, http.client.RemoteDisconnected)):
                 raise
             if attempt:
-                raise ValidatorDownloadError(f"{component}: download timed out") from None
+                detail = "download timed out" if isinstance(reason, TimeoutError) else "remote disconnected"
+                raise ValidatorDownloadError(f"{component}: {detail}") from None
         time.sleep(2)
     raise AssertionError("unreachable pinned download retry")
 
