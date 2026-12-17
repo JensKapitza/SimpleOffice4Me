@@ -1,4 +1,6 @@
 """Remote clock catalog tests with isolated application and peer state."""
+import os
+import time
 import unittest
 from unittest.mock import patch
 
@@ -44,6 +46,35 @@ class PeerClockCatalogTests(FederationAdminUiFixture, unittest.TestCase):
             self.assertEqual(user.get("/admin/remote").status_code, 403)
         with patch("app.remote_apps.linux_preset_host", return_value=False):
             self.assertNotIn(b"data-linux-profile-settings", self.client.get(self.path).data)
+
+    @unittest.skipUnless(os.name == "posix", "Deployment report uses POSIX file guards")
+    def test_smart_report_is_shared_only_with_admin_and_expires(self):
+        report = self.root / "smart-fixture.json"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        measured = int(time.time())
+        report.write_text(f'{{"schema":1,"checked_at":{measured},"healthy":0}}', encoding="utf-8")
+        user = app.test_client()
+        self.assertLess(user.post("/auth/login", data={
+            "username": "federation-ui-user", "password": "federation-user-password",
+        }).status_code, 400)
+        with patch.dict(os.environ, {"SIMPLEOFFICE_SMART_STATUS_FILE": str(report)}):
+            page = self.client.get(self.path)
+            self.assertEqual(200, page.status_code)
+            self.assertIn(b'data-smart-health="0"', page.data)
+            self.assertNotIn(str(report).encode(), page.data)
+            response = self.client.get(self.path + "/capabilities")
+            self.assertTrue(response.cache_control.no_store)
+            self.assertEqual({"kind": "status", "status": "available",
+                              "value": {"healthy": 0, "checked_at": measured}},
+                             response.get_json()["capabilities"]["smart"])
+            with patch("app.local_system_status._configured_smart_health", side_effect=AssertionError("non-admin read")):
+                self.assertNotIn(b"data-smart-health", user.get(self.path).data)
+                denied = user.get(self.path + "/capabilities?is_admin=1")
+                self.assertEqual(200, denied.status_code)
+                self.assertEqual({"kind": "status", "status": "unavailable"},
+                                 denied.get_json()["capabilities"]["smart"])
+            report.write_text('{"schema":1,"checked_at":1,"healthy":1}', encoding="utf-8")
+            self.assertNotIn(b"data-smart-health", self.client.get(self.path).data)
 
     def test_explicit_clock_request_is_separate_from_local_clock(self):
         self.configure(True)
