@@ -8,7 +8,7 @@ import os
 import time
 from pathlib import Path
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from datetime import date, datetime
+from datetime import datetime
 from urllib.parse import urlsplit
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -32,6 +32,7 @@ from .settings_store import (
     MIN_BANK_BROWSER_TIMEOUT_SECONDS,
     SettingsStore,
 )
+from .finance_booking_view import _bank_booking_view
 from .finance_statements import FinanceStatementImporter
 from .finance_store import FinanceStore
 from .finance_fints import (
@@ -131,32 +132,6 @@ def _read_stage(token: str, actor: str) -> bytes:
     if hashlib.sha256(data).hexdigest() != token:
         raise ValueError("Zwischengespeicherter Kontoauszug ist beschädigt")
     return data
-
-
-def _bank_booking_view(store, actor, selected):
-    start, end = (request.args.get(field, "").strip() for field in ("booking_from", "booking_to"))
-    raw_page = request.args.get("booking_page", "1")
-    view = {"start": start[:10], "end": end[:10], "page": 1, "more": False, "invalid": False}
-    if not selected:
-        return [], view
-    try:
-        if any(value and (len(value) != 10 or date.fromisoformat(value).isoformat() != value) for value in (start, end)):
-            raise ValueError
-        if start and end and start > end:
-            raise ValueError
-        if not raw_page.isascii() or not raw_page.isdecimal() or not 1 <= len(raw_page) <= 5:
-            raise ValueError
-        page = int(raw_page)
-        if page < 1:
-            raise ValueError
-    except ValueError:
-        view["invalid"] = True
-        return [], view
-    size = 100
-    rows = store.bank_transactions(selected, actor, limit=size + 1, offset=(page - 1) * size,
-                                   booking_from=start, booking_to=end)
-    view.update(page=page, more=len(rows) > size)
-    return rows[:size], view
 
 
 @bp.get("")

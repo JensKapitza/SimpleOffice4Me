@@ -67,7 +67,7 @@
       {% set states = {'complete': ('All printed pages are in this selection.' if en else 'Alle gedruckten Seiten sind in dieser Auswahl.'),
         'missing': ('Printed pages not checked in this selection:' if en else 'Gedruckte Seiten, die in dieser Auswahl nicht geprüft wurden:'),
         'conflicting_folios': ('Conflicting page markers. No completeness conclusion.' if en else 'Widersprüchliche Seitenmarken. Vollständigkeit nicht beurteilbar.')} %}
-      <p class="alert alert-info">{{ states.get(result.scan.page_status, 'Page order not confirmed.' if en else 'Seitenfolge nicht bestätigt.') }}
+      <p class="alert alert-info" role="status" aria-live="polite">{{ states.get(result.scan.page_status, 'Page order not confirmed.' if en else 'Seitenfolge nicht bestätigt.') }}
          {% if result.scan.missing_pages %}{{ result.scan.missing_pages|join(', ') }}{% endif %}</p>
       <p>{{ 'Assignment follows your selection. Amounts and balances are not confirmed.' if en else 'Die Zuordnung folgt deiner Auswahl. Beträge und Salden sind nicht bestätigt.' }}</p>
       {% for page in result.pages %}
