@@ -1,0 +1,21 @@
+{% extends "layout.html" %}
+{% block title %}{{ ('Archive service busy' if g.language == 'en' else 'Archivdienst ausgelastet') if busy else ('Archive size limit' if g.language == 'en' else 'Archivgrößenlimit') }} · SimpleOffice4Me{% endblock %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main class="container py-4" id="main-content">
+  {% if busy %}
+  <h1 class="h3">{{ 'Archive service busy' if g.language == 'en' else 'Archivdienst ausgelastet' }}</h1>
+  <p>{{ 'The server is already creating an archive. Try again shortly.' if g.language == 'en' else 'Der Server erstellt bereits ein Archiv. Versuche es gleich noch einmal.' }}</p>
+  {% else %}
+  <h1 class="h3">{{ 'Too large for this archive' if g.language == 'en' else 'Zu groß für dieses Archiv' }}</h1>
+  <p>{{ 'Selected files' if is_bundle and g.language == 'en' else 'Ausgewählte Dateien' if is_bundle else 'Original' }}:
+    {{ original_size }} {{ 'bytes' if g.language == 'en' else 'Byte' }}.
+    {{ 'Archive limit:' if g.language == 'en' else 'Archivgrenze:' }} {{ archive_limit_mib }} MiB.
+  </p>
+  <p>{{ 'This limit applies to server-side packing, not to uploads.' if g.language == 'en' else 'Diese Grenze gilt für das Packen auf dem Server, nicht für Uploads.' }}</p>
+  {% endif %}
+  {% if document_id %}
+  <a class="btn btn-primary" href="{{ url_for('documents.transfer_download', document_id=document_id) }}">{{ 'Download original' if g.language == 'en' else 'Original herunterladen' }}</a>
+  {% endif %}
+</main>
+{% endblock %}
