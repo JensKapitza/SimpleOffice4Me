@@ -167,6 +167,43 @@ class FinanceStatementTests(unittest.TestCase):
                 + opening + f":61:2609010901{mark}10,00NTRFNONREF\n:86:Test\n"
                 + closing).encode()
 
+    def test_mt940_bank_reference_is_limited_to_first_line(self):
+        for suffix, expected in (
+            (b"//BANKREF1", "BANKREF1"),
+            (b"//", ""),
+            (b"//\n/OCMT/EUR10,00//EXCH/1,00", ""),
+            (b"\n/OCMT/EUR10,00//EXCH/1,00", ""),
+            (b"//BANKREF1\n/OCMT/EUR10,00//EXCH/1,00", "BANKREF1"),
+            (b"", ""),
+        ):
+            with self.subTest(suffix=suffix):
+                raw = self._mt940_fixture().replace(b"NTRFNONREF\n", b"NTRFNONREF" + suffix + b"\n")
+                row = parse_statement_bytes(raw, "konto.sta")[0].transactions[0]
+                self.assertEqual(expected, row["bank_transaction_id"])
+                self.assertEqual("2609010901C10,00NTRFNONREF" + suffix.decode(), row["raw"]["mt940_61"])
+
+    def test_mt940_supplementary_details_do_not_deduplicate_distinct_payments(self):
+        raw = self._mt940_fixture().replace(
+            b"NTRFNONREF\n:86:Test\n",
+            b"NTRFNONREF\n/OCMT/EUR10,00//EXCH/1,00\n:86:Test A\n"
+            b":61:2609010901C20,00NTRFNONREF\n/OCMT/EUR10,00//EXCH/1,00\n:86:Test B\n",
+        )
+        self.assertEqual(2, self.importer.preview(raw, "konto.sta", "jens")["summary"]["new"])
+        self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+        result = self.importer.commit(raw, "konto.sta", "jens")
+        self.assertEqual((2, 0), (result["created"], result["existing"]))
+        self.assertEqual(2, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
+    def test_mt940_bank_reference_replay_ignores_changed_supplementary_details(self):
+        first = self._mt940_fixture().replace(
+            b"NTRFNONREF\n", b"NTRFNONREF//BANKREF1\n/OCMT/EUR10,00\n",
+        )
+        second = first.replace(b"/OCMT/EUR10,00", b"/OCMT/EUR20,00")
+        self.assertEqual(1, self.importer.commit(first, "one.sta", "jens")["created"])
+        self.assertEqual(1, self.importer.preview(second, "two.sta", "jens")["summary"]["existing"])
+        self.assertEqual(1, self.importer.commit(second, "two.sta", "jens")["existing"])
+        self.assertEqual(1, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
     def test_mt940_preserves_value_and_booking_dates(self):
         for field, booking, effective in (
             ("2609010902", "2026-09-02", "2026-09-01"),

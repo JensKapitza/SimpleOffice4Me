@@ -99,7 +99,7 @@ jobs:
             tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv tests.test_simpleoffice_file_pcm \
             tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff tests.test_simpleoffice_file_perf \
             tests.test_simpleoffice_file_stl tests.test_simpleoffice_file_ply tests.test_simpleoffice_file_hybrid
-          python -m unittest -v tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger tests.test_phasegrid_canvas tests.test_phasegrid_canvas_offline
+          python -m unittest -v tests.test_phase_archive tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger tests.test_phasegrid_canvas tests.test_phasegrid_canvas_offline
           node --test tests/test_phasegrid_canvas_offline_lifecycle.cjs
           node --test tests/documents_bulk_frontend.test.cjs
           python -m unittest -v tests.test_simpleoffice_file_quantized
@@ -108,6 +108,8 @@ jobs:
             sudo apt-get install -y --no-install-recommends zstd
           fi
           SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD=1 python -m unittest -v tests.test_simpleoffice_file_passes tests.test_simpleoffice_file_zstd
+          set -o pipefail
+          python -m tools.benchmark_phasegrid --repeat 1 --require-7z --require-zstd | tee -a "$GITHUB_STEP_SUMMARY"
           python -m tools.benchmark_simpleoffice_datalogger_archives
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
           python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
@@ -275,6 +277,10 @@ jobs:
           if not result.wasSuccessful() or not result.testsRun or result.skipped:
               raise SystemExit("Required folder conflict browser acceptance did not pass")
           PY
+      - name: Verify mobile feature index direct navigation and denied access
+        env:
+          SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
+        run: python -m unittest -v tests.test_feature_index
       - name: Verify the downloaded PhasePack decoder in offline Chromium
         env:
           SIMPLEOFFICE_PHASEPACK_BROWSER: '1'
@@ -288,7 +294,7 @@ jobs:
       - name: Verify PhaseGrid archives in offline Chromium
         env:
           SIMPLEOFFICE_PHASEGRID_BROWSER: '1'
-        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline
+        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_unified_decoder_opens_current_and_legacy_downloads_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_large_measured_archive_downloads_in_browser_and_reopens_offline
       - name: Verify Quick Search desktop reveal and ordinary web fallback
         env:
           SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'

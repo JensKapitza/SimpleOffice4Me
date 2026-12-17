@@ -503,9 +503,9 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
             if match.group("mark") in {"D", "RC"}:
                 cents = -cents
             rest = text(match.group("rest"), 2000)
-            bank_id = ""
-            if "//" in rest:
-                bank_id = text(rest.split("//", 1)[1].splitlines()[0], 300)
+            # Field 61 supplementary details start on a separate line.
+            reference_line = match.group("rest").partition("\n")[0]
+            bank_id = text(reference_line.partition("//")[2], 300)
             details = ""
             if index + 1 < len(tags) and tags[index + 1].group(1) == "86":
                 details = tags[index + 1].group(2).strip()
