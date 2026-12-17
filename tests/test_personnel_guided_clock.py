@@ -141,6 +141,95 @@ class PersonnelGuidedClockTest(unittest.TestCase):
                 server.shutdown()
                 thread.join(timeout=5)
 
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_PERSONNEL_BROWSER") == "1", "Chromium personnel gate")
+    def test_overnight_clock_shows_month_freeze_and_returns_to_keyboard_checkout(self):
+        from datetime import datetime
+        from unittest.mock import patch
+        from zoneinfo import ZoneInfo
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        zone = ZoneInfo("Europe/Berlin")
+        check_in = datetime(2026, 11, 30, 23, 55, tzinfo=zone)
+        check_out = datetime(2026, 12, 1, 0, 5, tzinfo=zone)
+        # Loading the dashboard can freeze a prior month; the fixture must not use the runner clock.
+        with patch("app.personnel._local_now", return_value=check_in), patch(
+            "app.personnel._personnel_timezone", return_value=zone,
+        ):
+            self._page()
+        app.config["TESTING"] = False
+        with app.app_context():
+            db = database.get_db()
+            employee = db.execute("SELECT id FROM employee LIMIT 1").fetchone()[0]
+            user = db.execute("SELECT id FROM user WHERE username=?", ("jens",)).fetchone()[0]
+            db.execute("INSERT INTO employee_punch(employee_id,action,occurred_at,recorded_by) VALUES(?,?,?,?)",
+                       (employee, "clock_in", check_in.astimezone(ZoneInfo("UTC")).isoformat(), user))
+            db.execute(
+                "INSERT INTO employee_month_close(employee_id,month,work_minutes,break_minutes,closed_at) "
+                "VALUES(?,?,?,?,?)", (employee, "2026-11", 0, 0, "2026-12-01T04:00:00+00:00"),
+            )
+            db.commit()
+        cookie = self.client.get_cookie(app.config.get("SESSION_COOKIE_NAME", "session"))
+        self.assertIsNotNone(cookie)
+        with patch("app.personnel._local_now", return_value=check_out), patch(
+            "app.personnel._personnel_timezone", return_value=zone,
+        ), patch("app.personnel.utc_now", return_value=check_out.astimezone(ZoneInfo("UTC")).isoformat()), \
+                make_server("127.0.0.1", 0, app, threaded=True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                origin = f"http://127.0.0.1:{server.server_port}"
+                clock_path = f"{origin}/personnel?pwa=clock"
+                with sync_playwright() as runtime, runtime.chromium.launch() as browser:
+                    contexts = []
+                    try:
+                        for width in (390, 1280):
+                            context = browser.new_context(viewport={"width": width, "height": 760},
+                                                          locale="de-DE", service_workers="block")
+                            contexts.append(context)
+                            context.route("**/*", lambda route: route.continue_()
+                                          if route.request.url.startswith(origin + "/") else route.abort())
+                            context.add_cookies([{"name": cookie.key, "value": cookie.value, "url": origin}])
+                            page = context.new_page()
+                            page.goto(clock_path)
+                            expect(page).to_have_url(clock_path)
+                            main = page.locator("#main-content")
+                            expect(main.locator("time[datetime]")).to_contain_text("30.11.2026 um 23:55")
+                            expect(main.get_by_role("status")).to_contain_text("Personalverwaltung")
+                            expect(main.get_by_role("button", name="Gehen", exact=True)).to_have_count(0)
+                            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+                        # Remove only the synthetic freeze to exercise the other presentation.
+                        with app.app_context():
+                            db = database.get_db()
+                            db.execute("DELETE FROM employee_month_close WHERE employee_id=? AND month=?",
+                                       (employee, "2026-11"))
+                            db.commit()
+                        for context in contexts:
+                            page = context.pages[0]
+                            page.reload()
+                            button = page.get_by_role("button", name="Gehen", exact=True)
+                            expect(button).to_be_in_viewport()
+                        mobile = contexts[0].pages[0]
+                        button = mobile.get_by_role("button", name="Gehen", exact=True)
+                        for _ in range(20):
+                            mobile.keyboard.press("Tab")
+                            if button.evaluate("(element) => element === document.activeElement"):
+                                break
+                        expect(button).to_be_focused()
+                        mobile.keyboard.press("Enter")
+                        expect(mobile.get_by_text("Ausgestempelt", exact=True)).to_be_visible()
+                    finally:
+                        for context in contexts:
+                            context.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+        with app.app_context():
+            db = database.get_db()
+            self.assertEqual(["clock_in", "clock_out"], [row[0] for row in db.execute(
+                "SELECT action FROM employee_punch ORDER BY id"
+            )])
+
     def test_account_without_employee_gets_only_the_clock_notice(self):
         self._page()
         newcomer = self.client
