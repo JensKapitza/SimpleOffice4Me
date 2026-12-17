@@ -130,7 +130,10 @@ Die App fragt macOS erst beim Start einer lokalen Aufnahme oder eines Scans
 nach dem jeweils benötigten Gerät. Bildschirmfreigabe bleibt separat. Das
 DMG-Smoke prüft die Zwecktexte und bei aktivem Hardened Runtime die beiden
 Geräte-Entitlements in der installierbaren App, öffnet aber keinen
-Systemdialog und nutzt keine reale Kamera. Wurde der Zugriff abgelehnt,
+Systemdialog und nutzt keine reale Kamera. Wird die Hauptseite während der
+Anfrage neu geladen oder der Renderer beendet, muss die Aufnahme auf der
+neuen Seite erneut angefordert werden. Die macOS-Systemfreigabe selbst wird
+nicht widerrufen. Wurde der Zugriff abgelehnt,
 kannst du ihn unter Systemeinstellungen → Datenschutz & Sicherheit →
 Mikrofon bzw. Kamera für SimpleOffice4Me erlauben und die App neu starten.
 

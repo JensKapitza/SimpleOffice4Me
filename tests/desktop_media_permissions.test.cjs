@@ -1,6 +1,7 @@
 'use strict';
 
 const test = require('node:test');
+const {EventEmitter} = require('node:events');
 const assert = require('node:assert/strict');
 const {installMediaPermissionPolicy} = require('../desktop/electron/media_permissions');
 
@@ -9,7 +10,7 @@ function fixture({platform = 'darwin', status = 'not-determined', ask = async ()
   const calls = [];
   let url = local;
   let check, request;
-  const contents = {getURL: () => url, isDestroyed: () => false};
+  const contents = Object.assign(new EventEmitter(), {getURL: () => url, isDestroyed: () => false});
   const otherWindow = {getURL: () => local, isDestroyed: () => false};
   const details = {isMainFrame: true, requestingUrl: local, mediaTypes: ['audio']};
   installMediaPermissionPolicy({
@@ -24,7 +25,7 @@ function fixture({platform = 'darwin', status = 'not-determined', ask = async ()
       askForMediaAccess: type => { calls.push(type); return ask(type); },
     },
   });
-  return {calls, navigate: value => { url = value; }, check: (permission, type, from = contents) =>
+  return {contents, calls, navigate: value => { url = value; }, check: (permission, type, from = contents) =>
     check(from, permission, local, {...details, mediaType: type}),
   otherWindow,
   request: (permission = 'media', overrides = {}, from = contents) =>
@@ -104,6 +105,47 @@ test('concurrent requests share one native dialog and navigation cannot receive 
   f.navigate('https://other.invalid');
   allow(true);
   assert.deepEqual(await Promise.all([first, second]), [false, false]);
+});
+
+test('reload invalidates pending grants even when the local URL is unchanged', async () => {
+  let allow;
+  const f = fixture({ask: () => new Promise(resolve => { allow = resolve; })});
+  const old = f.request();
+  const second = f.request('media', {mediaTypes: ['audio', 'video']});
+  await Promise.resolve();
+  assert.deepEqual(f.calls, ['microphone']);
+  f.contents.emit('did-start-navigation', {isMainFrame: true, isSameDocument: false});
+  allow(true);
+  // A stale combined request must not open another dialog.
+  const result = await Promise.race([Promise.all([old, second]), new Promise(resolve => setImmediate(() => resolve('pending')))]);
+  assert.deepEqual(result, [false, false]);
+  assert.deepEqual(f.calls, ['microphone']);
+  const fresh = f.request();
+  await Promise.resolve();
+  allow(true);
+  assert.equal(await fresh, true);
+  assert.equal(f.contents.listenerCount('did-start-navigation'), 1);
+});
+
+test('same-document and subframe navigation do not invalidate a main document request', async () => {
+  let allow;
+  const f = fixture({ask: () => new Promise(resolve => { allow = resolve; })});
+  const pending = f.request();
+  await Promise.resolve();
+  f.contents.emit('did-start-navigation', {isMainFrame: true, isSameDocument: true});
+  f.contents.emit('did-start-navigation', {isMainFrame: false, isSameDocument: false});
+  allow(true);
+  assert.equal(await pending, true);
+});
+
+test('renderer exit invalidates pending grants even when the URL is unchanged', async () => {
+  let allow;
+  const f = fixture({ask: () => new Promise(resolve => { allow = resolve; })});
+  const pending = f.request();
+  await Promise.resolve();
+  f.contents.emit('render-process-gone', {}, {reason: 'crashed'});
+  allow(true);
+  assert.equal(await pending, false);
 });
 
 test('macOS packaging names both devices and preserves the Electron signing baseline', () => {

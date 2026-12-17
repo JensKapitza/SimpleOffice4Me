@@ -4,6 +4,20 @@ const DEVICES = new Map([['audio', 'microphone'], ['video', 'camera']]);
 
 function installMediaPermissionPolicy(session, {platform, systemPreferences, isLocalUrl, isAppWindowContents}) {
   const pending = new Map();
+  const documents = new WeakMap();
+
+  function documentState(contents) {
+    if (!documents.has(contents)) {
+      const state = {generation: 0};
+      // A local URL alone does not distinguish a reload or a new document.
+      contents.on('did-start-navigation', details => {
+        if (details.isMainFrame && !details.isSameDocument) state.generation++;
+      });
+      contents.on('render-process-gone', () => { state.generation++; });
+      documents.set(contents, state);
+    }
+    return documents.get(contents);
+  }
 
   function trusted(contents, details) {
     return Boolean(contents && !contents.isDestroyed() && details?.isMainFrame === true &&
@@ -52,10 +66,13 @@ function installMediaPermissionPolicy(session, {platform, systemPreferences, isL
       if (platform !== 'darwin') return true;
       const types = details.mediaTypes;
       if (!Array.isArray(types) || !types.length || types.some(type => !DEVICES.has(type))) return false;
+      const state = documentState(contents);
+      const generation = state.generation;
+      const stillTrusted = () => state.generation === generation && trustedForMedia(contents, details);
       for (const type of new Set(types)) {
-        if (!trustedForMedia(contents, details) || !(await ask(DEVICES.get(type)))) return false;
+        if (!stillTrusted() || !(await ask(DEVICES.get(type)))) return false;
       }
-      return trustedForMedia(contents, details);
+      return stillTrusted();
     }
     void decide().then(callback, () => callback(false));
   });
