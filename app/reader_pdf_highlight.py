@@ -5,7 +5,9 @@ from pathlib import Path
 import shutil
 from struct import unpack_from
 import unicodedata
-import xml.etree.ElementTree as ET
+
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from .private_read_aloud import ReadAloudError
 from .reader_speech_text import MAX_PDF_INSPECT_PAGES, bounded_tool_output
@@ -101,7 +103,7 @@ def native_pdf_highlight(source: Path, page: int, query: str):
         if result is None or any(abs(x - y) > 0.02 for x, y in zip(expected, result["size"])):
             return None
         return result
-    except (ReadAloudError, OSError, ValueError, KeyError, ET.ParseError):
+    except (ReadAloudError, OSError, ValueError, KeyError, ET.ParseError, DefusedXmlException):
         return None
 
 MAX_HIGHLIGHT_PREVIEW_SIDE = 1000
