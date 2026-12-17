@@ -73,6 +73,42 @@ class CaptureFirstBrowserTests(unittest.TestCase):
                 with self.subTest(platform=label):
                     self._exercise_capture(browser_type, device_options, index)
 
+    def test_dashboard_book_entry_opens_the_matching_capture_workflows(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ.get("SIMPLEOFFICE_TEST_CHROMIUM") or None)
+            try:
+                for width in (390, 1280):
+                    with self.subTest(width=width), browser.new_context(viewport={"width": width, "height": 860}) as context:
+                        context.add_cookies([{
+                            "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                            "value": self.cookie, "url": self.base_url,
+                        }])
+                        page = context.new_page()
+                        mutations = []
+                        page.on("request", lambda request: mutations.append(request.url)
+                                if request.method == "POST" else None)
+                        page.goto(self.base_url + "/documents/dashboard")
+                        actions = page.locator("#dashboard-capture-actions")
+                        expect(actions.get_by_role("link", name=re.compile(r"Dokument erfassen|Capture document"))).to_be_visible()
+                        self.assertTrue(actions.evaluate("element => element.scrollWidth <= element.clientWidth"))
+                        capture = actions.get_by_role("link", name=re.compile(r"Buch erfassen|Capture a book"))
+                        expect(capture).to_be_visible()
+                        capture.press("Enter")
+                        expect(page).to_have_url(self.base_url + "/inventory/capture#capture-new-book")
+                        expect(page.locator("#capture-new-book")).to_be_in_viewport()
+                        page.go_back()
+                        scan = actions.get_by_role("link", name=re.compile(r"Buchseiten scannen|Scan book pages"))
+                        expect(scan).to_be_visible()
+                        scan.press("Enter")
+                        expect(page).to_have_url(self.base_url + "/library/book-scan")
+                        expect(page.locator("#book-scan-heading")).to_be_visible()
+                        expect(page.locator("#book-scan-camera")).to_be_visible()
+                        self.assertEqual([], mutations)
+            finally:
+                browser.close()
+
     def test_inventory_upload_keeps_original_book_and_never_grants_late_consent(self):
         from playwright.sync_api import expect, sync_playwright
         from app.capture_inbox_store import CaptureInboxStore
