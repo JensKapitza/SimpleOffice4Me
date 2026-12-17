@@ -9,23 +9,32 @@ function fixture({platform = 'darwin', status = 'not-determined', ask = async ()
   const calls = [];
   let url = local;
   let check, request;
+  let mainOpen = true;
   const contents = {getURL: () => url, isDestroyed: () => false};
+  const auxiliary = {getURL: () => local, isDestroyed: () => false};
   const details = {isMainFrame: true, requestingUrl: local, mediaTypes: ['audio']};
   installMediaPermissionPolicy({
     setPermissionCheckHandler: callback => { check = callback; },
     setPermissionRequestHandler: callback => { request = callback; },
   }, {
     platform,
+    isAppWindow: candidate => mainOpen && candidate === contents,
     isLocalUrl: value => typeof value === 'string' && (value === local || value.startsWith(local + '/')),
     systemPreferences: {
       getMediaAccessStatus: () => status,
       askForMediaAccess: type => { calls.push(type); return ask(type); },
     },
   });
-  return {calls, navigate: value => { url = value; }, check: (permission, type) =>
-    check(contents, permission, local, {...details, mediaType: type}),
-  request: (permission = 'media', overrides = {}) =>
-    new Promise(resolve => request(contents, permission, resolve, {...details, ...overrides}))};
+  return {
+    calls,
+    closeMainWindow: () => { mainOpen = false; },
+    navigate: value => { url = value; },
+    check: (permission, type, context = contents) =>
+      check(context, permission, local, {...details, mediaType: type}),
+    request: (permission = 'media', overrides = {}, context = contents) =>
+      new Promise(resolve => request(context, permission, resolve, {...details, ...overrides})),
+    auxiliary,
+  };
 }
 
 test('first macOS microphone request reaches the OS without prompting at check time', async () => {
@@ -66,6 +75,28 @@ test('already authorized media needs no new prompt; display and other platforms 
   const linux = fixture({platform: 'linux'});
   assert.equal(await linux.request(), true);
   assert.deepEqual(linux.calls, []);
+});
+
+test('macOS devices belong to the app window, independently from display capture', async () => {
+  const f = fixture({status: 'granted'});
+  assert.equal(f.check('media', 'audio'), true);
+  assert.equal(f.check('media', 'audio', f.auxiliary), false);
+  assert.equal(await f.request('media', {mediaTypes: ['video']}, f.auxiliary), false);
+  assert.equal(await f.request('display-capture', {}, f.auxiliary), true);
+  const fresh = fixture();
+  assert.equal(await fresh.request('media', {}, fresh.auxiliary), false);
+  assert.deepEqual(fresh.calls, []);
+});
+
+test('closing the app window while the OS dialog is pending denies stale media permission', async () => {
+  let allow;
+  const f = fixture({ask: () => new Promise(resolve => { allow = resolve; })});
+  const audio = f.request('media', {mediaTypes: ['audio', 'video']});
+  await Promise.resolve();
+  f.closeMainWindow();
+  allow(true);
+  assert.equal(await audio, false);
+  assert.deepEqual(f.calls, ['microphone']);
 });
 
 test('foreign frames, unsupported devices and unrelated permissions do not reach macOS', async () => {

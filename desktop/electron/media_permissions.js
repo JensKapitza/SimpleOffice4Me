@@ -2,7 +2,7 @@
 
 const DEVICES = new Map([['audio', 'microphone'], ['video', 'camera']]);
 
-function installMediaPermissionPolicy(session, {platform, systemPreferences, isLocalUrl}) {
+function installMediaPermissionPolicy(session, {platform, systemPreferences, isLocalUrl, isAppWindow}) {
   const pending = new Map();
 
   function trusted(contents, details) {
@@ -27,6 +27,7 @@ function installMediaPermissionPolicy(session, {platform, systemPreferences, isL
     if (permission === 'display-capture') return true;
     if (permission !== 'media') return false;
     if (platform !== 'darwin') return true;
+    if (!isAppWindow(contents)) return false;
     const device = DEVICES.get(details.mediaType);
     // An unresolved check must proceed to the request handler, not grant media.
     try {
@@ -42,12 +43,13 @@ function installMediaPermissionPolicy(session, {platform, systemPreferences, isL
       if (permission === 'display-capture') return true;
       if (permission !== 'media') return false;
       if (platform !== 'darwin') return true;
+      if (!isAppWindow(contents)) return false;
       const types = details.mediaTypes;
       if (!Array.isArray(types) || !types.length || types.some(type => !DEVICES.has(type))) return false;
       for (const type of new Set(types)) {
-        if (!trusted(contents, details) || !(await ask(DEVICES.get(type)))) return false;
+        if (!isAppWindow(contents) || !trusted(contents, details) || !(await ask(DEVICES.get(type)))) return false;
       }
-      return trusted(contents, details);
+      return isAppWindow(contents) && trusted(contents, details);
     }
     void decide().then(callback, () => callback(false));
   });

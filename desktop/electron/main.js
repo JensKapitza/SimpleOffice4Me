@@ -312,6 +312,7 @@ app.whenReady().then(async () => {
 
   installMediaPermissionPolicy(session.defaultSession, {
     platform: process.platform, systemPreferences, isLocalUrl,
+    isAppWindow: contents => !window.isDestroyed() && contents === window.webContents,
   });
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     if (!request.userGesture || !isLocalUrl(request.securityOrigin)) { callback({}); return; }
