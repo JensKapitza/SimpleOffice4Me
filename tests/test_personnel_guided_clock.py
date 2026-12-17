@@ -149,10 +149,14 @@ class PersonnelGuidedClockTest(unittest.TestCase):
         from playwright.sync_api import expect, sync_playwright
         from werkzeug.serving import make_server
 
-        self._page()
         zone = ZoneInfo("Europe/Berlin")
         check_in = datetime(2026, 11, 30, 23, 55, tzinfo=zone)
         check_out = datetime(2026, 12, 1, 0, 5, tzinfo=zone)
+        # Loading the dashboard can freeze a prior month; the fixture must not use the runner clock.
+        with patch("app.personnel._local_now", return_value=check_in), patch(
+            "app.personnel._personnel_timezone", return_value=zone,
+        ):
+            self._page()
         app.config["TESTING"] = False
         with app.app_context():
             db = database.get_db()
