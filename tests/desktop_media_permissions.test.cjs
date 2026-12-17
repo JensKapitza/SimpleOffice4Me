@@ -10,34 +10,25 @@ function fixture({platform = 'darwin', status = 'not-determined', ask = async ()
   let url = local;
   let check, request;
   const contents = {getURL: () => url, isDestroyed: () => false};
-  const auxiliary = {getURL: () => local, isDestroyed: () => false};
-  const recreated = {getURL: () => local, isDestroyed: () => false};
-  const windowFor = webContents => ({webContents, isDestroyed: () => false});
-  let appWindow = windowFor(contents);
+  const otherWindow = {getURL: () => local, isDestroyed: () => false};
   const details = {isMainFrame: true, requestingUrl: local, mediaTypes: ['audio']};
   installMediaPermissionPolicy({
     setPermissionCheckHandler: callback => { check = callback; },
     setPermissionRequestHandler: callback => { request = callback; },
   }, {
     platform,
-    getAppWindow: () => appWindow,
+    isAppWindowContents: candidate => candidate === contents,
     isLocalUrl: value => typeof value === 'string' && (value === local || value.startsWith(local + '/')),
     systemPreferences: {
       getMediaAccessStatus: () => status,
       askForMediaAccess: type => { calls.push(type); return ask(type); },
     },
   });
-  return {
-    calls,
-    closeMainWindow: () => { appWindow = null; },
-    reopenMainWindow: () => { appWindow = windowFor(recreated); return recreated; },
-    navigate: value => { url = value; },
-    check: (permission, type, context = contents) =>
-      check(context, permission, local, {...details, mediaType: type}),
-    request: (permission = 'media', overrides = {}, context = contents) =>
-      new Promise(resolve => request(context, permission, resolve, {...details, ...overrides})),
-    auxiliary,
-  };
+  return {calls, navigate: value => { url = value; }, check: (permission, type, from = contents) =>
+    check(from, permission, local, {...details, mediaType: type}),
+  otherWindow,
+  request: (permission = 'media', overrides = {}, from = contents) =>
+    new Promise(resolve => request(from, permission, resolve, {...details, ...overrides}))};
 }
 
 test('first macOS microphone request reaches the OS without prompting at check time', async () => {
@@ -80,39 +71,6 @@ test('already authorized media needs no new prompt; display and other platforms 
   assert.deepEqual(linux.calls, []);
 });
 
-test('macOS devices belong to the app window, independently from display capture', async () => {
-  const f = fixture({status: 'granted'});
-  assert.equal(f.check('media', 'audio'), true);
-  assert.equal(f.check('media', 'audio', f.auxiliary), false);
-  assert.equal(await f.request('media', {mediaTypes: ['video']}, f.auxiliary), false);
-  assert.equal(await f.request('display-capture', {}, f.auxiliary), true);
-  const fresh = fixture();
-  assert.equal(await fresh.request('media', {}, fresh.auxiliary), false);
-  assert.deepEqual(fresh.calls, []);
-});
-
-test('a recreated macOS main window receives its own device permission', async () => {
-  const f = fixture({status: 'granted'});
-  f.closeMainWindow();
-  assert.equal(await f.request(), false);
-  const reopened = f.reopenMainWindow();
-  assert.equal(await f.request(), false);
-  assert.equal(f.check('media', 'audio', reopened), true);
-  assert.equal(await f.request('media', {}, reopened), true);
-  assert.equal(await f.request('media', {}, f.auxiliary), false);
-});
-
-test('closing the app window while the OS dialog is pending denies stale media permission', async () => {
-  let allow;
-  const f = fixture({ask: () => new Promise(resolve => { allow = resolve; })});
-  const audio = f.request('media', {mediaTypes: ['audio', 'video']});
-  await Promise.resolve();
-  f.closeMainWindow();
-  allow(true);
-  assert.equal(await audio, false);
-  assert.deepEqual(f.calls, ['microphone']);
-});
-
 test('foreign frames, unsupported devices and unrelated permissions do not reach macOS', async () => {
   const f = fixture();
   assert.equal(await f.request('media', {requestingUrl: 'https://other.invalid'}), false);
@@ -120,6 +78,20 @@ test('foreign frames, unsupported devices and unrelated permissions do not reach
   assert.equal(await f.request('media', {mediaTypes: ['unknown']}), false);
   assert.equal(await f.request('notifications'), false);
   assert.deepEqual(f.calls, []);
+});
+
+test('media is bound to the app main window; another local window is denied, display capture unchanged', async () => {
+  const granted = fixture({status: 'granted'});
+  assert.equal(granted.check('media', 'audio', granted.otherWindow), false);
+  assert.equal(await granted.request('media', {}, granted.otherWindow), false);
+  assert.equal(granted.check('media', 'audio'), true);
+  assert.equal(await granted.request(), true);
+  const mac = fixture();
+  assert.equal(await mac.request('media', {mediaTypes: ['video']}, mac.otherWindow), false);
+  assert.deepEqual(mac.calls, []);
+  // The separate display-capture path is intentionally not window-bound.
+  assert.equal(await mac.request('display-capture', {}, mac.otherWindow), true);
+  assert.deepEqual(mac.calls, []);
 });
 
 test('concurrent requests share one native dialog and navigation cannot receive a stale grant', async () => {

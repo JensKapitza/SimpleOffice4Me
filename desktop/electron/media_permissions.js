@@ -2,17 +2,20 @@
 
 const DEVICES = new Map([['audio', 'microphone'], ['video', 'camera']]);
 
-function installMediaPermissionPolicy(session, {platform, systemPreferences, isLocalUrl, getAppWindow}) {
+function installMediaPermissionPolicy(session, {platform, systemPreferences, isLocalUrl, isAppWindowContents}) {
   const pending = new Map();
-
-  function isAppWindow(contents) {
-    const window = getAppWindow();
-    return Boolean(window && !window.isDestroyed() && contents === window.webContents);
-  }
 
   function trusted(contents, details) {
     return Boolean(contents && !contents.isDestroyed() && details?.isMainFrame === true &&
       isLocalUrl(contents.getURL()) && isLocalUrl(details.requestingUrl));
+  }
+
+  // Camera/microphone are bound to the app main window: another local window
+  // (e.g. opened via setWindowOpenHandler) never reaches the OS prompt.
+  // Display capture keeps its separate path and is not bound here.
+  function trustedForMedia(contents, details) {
+    return trusted(contents, details) &&
+      typeof isAppWindowContents === 'function' && isAppWindowContents(contents) === true;
   }
 
   async function ask(device) {
@@ -30,9 +33,8 @@ function installMediaPermissionPolicy(session, {platform, systemPreferences, isL
   session.setPermissionCheckHandler((contents, permission, origin, details) => {
     if (!isLocalUrl(origin) || !trusted(contents, details)) return false;
     if (permission === 'display-capture') return true;
-    if (permission !== 'media') return false;
+    if (permission !== 'media' || !trustedForMedia(contents, details)) return false;
     if (platform !== 'darwin') return true;
-    if (!isAppWindow(contents)) return false;
     const device = DEVICES.get(details.mediaType);
     // An unresolved check must proceed to the request handler, not grant media.
     try {
@@ -46,15 +48,14 @@ function installMediaPermissionPolicy(session, {platform, systemPreferences, isL
     async function decide() {
       if (!trusted(contents, details)) return false;
       if (permission === 'display-capture') return true;
-      if (permission !== 'media') return false;
+      if (permission !== 'media' || !trustedForMedia(contents, details)) return false;
       if (platform !== 'darwin') return true;
-      if (!isAppWindow(contents)) return false;
       const types = details.mediaTypes;
       if (!Array.isArray(types) || !types.length || types.some(type => !DEVICES.has(type))) return false;
       for (const type of new Set(types)) {
-        if (!isAppWindow(contents) || !trusted(contents, details) || !(await ask(DEVICES.get(type)))) return false;
+        if (!trustedForMedia(contents, details) || !(await ask(DEVICES.get(type)))) return false;
       }
-      return isAppWindow(contents) && trusted(contents, details);
+      return trustedForMedia(contents, details);
     }
     void decide().then(callback, () => callback(false));
   });

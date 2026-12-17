@@ -312,7 +312,11 @@ app.whenReady().then(async () => {
 
   installMediaPermissionPolicy(session.defaultSession, {
     platform: process.platform, systemPreferences, isLocalUrl,
-    getAppWindow: () => mainWindow,
+    // Only the current app main window may request camera/microphone; other
+    // local windows opened from it stay denied. Read dynamically so a main
+    // window recreated on macOS 'activate' is the bound one.
+    isAppWindowContents: contents =>
+      Boolean(mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents),
   });
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     if (!request.userGesture || !isLocalUrl(request.securityOrigin)) { callback({}); return; }
