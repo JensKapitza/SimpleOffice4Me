@@ -1,0 +1,10 @@
+{% extends "layout.html" %}
+{% block title %}PhaseGrid · SimpleOffice{% endblock %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main class="container-xl py-4" id="main-content">
+  <h1 class="h3">{{ 'Run the PhaseGrid analysis again' if g.language == 'en' else 'PhaseGrid-Analyse wiederholen' }}</h1>
+  <p>{{ 'The current archive no longer matches the comparison. No file was downloaded.' if g.language == 'en' else 'Das aktuelle Archiv entspricht nicht mehr dem Vergleich. Es wurde keine Datei heruntergeladen.' }}</p>
+  <a class="btn btn-primary" href="{{ url_for(('documents.phase_archive_compare' if unified else 'documents.phasegrid_compare'), document_id=document_id) }}">{{ 'Back to comparison' if g.language == 'en' else 'Zurück zum Vergleich' }}</a>
+</main>
+{% endblock %}
