@@ -606,6 +606,22 @@ PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
 
 @app.before_request
 def verify_browser_request():
+    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.statement_scan_sample":
+        from .finance_scan_sample import limit_scan_sample_request
+
+        limit_scan_sample_request()
+    if request.method == "POST" and request.endpoint in {
+        "contact_audit.euer.finance.statement_scan_profile", "contact_audit.euer.finance.statement_scan_archived",
+    }:
+        limit = 4096 if request.endpoint.endswith(".statement_scan_archived") else 128 * 1024
+        existing = request.max_content_length
+        request.max_content_length = min(existing, limit) if existing is not None else limit
+    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.statement_scan_batch":
+        limit = 8192
+        if request.headers.get("Transfer-Encoding") or (request.content_length or 0) > limit:
+            abort(413)
+        existing = request.max_content_length
+        request.max_content_length = min(existing, limit) if existing is not None else limit
     if request.method == "POST" and request.endpoint in {
         "datalogger.android_motion", "datalogger.create_android_motion_channel",
     }:

@@ -271,7 +271,7 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                 doc = store.import_upload(stream, "isbn-fixture.pdf", "owner")
         prefix = f"/documents/reader/{doc['document_id']}"
         screenshot_dir = os.getenv("SIMPLEOFFICE_READER_ISBN_SCREENSHOTS")
-        with app_origin() as origin, sync_playwright() as playwright:
+        with app_origin(drain_requests=True) as origin, sync_playwright() as playwright:
             executable = os.getenv("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH")
             browser = playwright.chromium.launch(**({"executable_path": executable} if executable else {}))
             try:

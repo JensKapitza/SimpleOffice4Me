@@ -13,24 +13,44 @@ class PwaNavigationBrowserTest(unittest.TestCase):
     def test_preload_failure_retries_only_navigation_get_before_offline_shell(self):
         from playwright.sync_api import Error, sync_playwright
 
-        worker = (Path(__file__).resolve().parents[1] / "static" / "service-worker.js").read_bytes()
+        static = Path(__file__).resolve().parents[1] / "static"
+        worker = (static / "service-worker.js").read_bytes()
+        clock_offline = (static / "offline-clock.html").read_bytes()
+        clock_path = "/personnel?pwa=clock"
+        clock_online = b'<form action="/personnel/punch/clock_in?pwa=clock" method="post"><button>Kommen</button></form>'
         requests = []
+        clock_state = {"offline": False, "punches": 0}
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_args):
                 pass
 
+            def do_POST(self):
+                if self.path != "/personnel/punch/clock_in?pwa=clock":
+                    self.send_error(404)
+                    return
+                clock_state["punches"] += 1
+                body = b"synthetic punch accepted"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def do_GET(self):
                 preload = self.headers.get("Service-Worker-Navigation-Preload") is not None
                 if self.path in ("/receipt", "/unreachable", "/unavailable", "/fast"):
                     requests.append((self.path, preload))
-                if self.path == "/unreachable" or (self.path == "/receipt" and preload):
+                if (self.path == "/unreachable" or (self.path == "/receipt" and preload)
+                        or (self.path == clock_path and clock_state["offline"])):
                     self.connection.shutdown(socket.SHUT_RDWR)
                     self.connection.close()
                     return
                 body = {
                     "/service-worker.js": worker,
                     "/static/offline.html": b"offline shell",
+                    "/static/offline-clock.html": clock_offline,
+                    clock_path: clock_online,
                     "/receipt": b"saved receipt",
                     "/unavailable": b"service unavailable",
                     "/fast": b"preloaded content",
@@ -72,6 +92,20 @@ class PwaNavigationBrowserTest(unittest.TestCase):
                 self.assertEqual(0, requests.count(("/fast", False)))
                 self.assertEqual(0, requests.count(("/unavailable", False)))
                 self.assertIn(("/unreachable", False), requests)
+                clock_state["offline"] = True
+                page.goto(base + clock_path, wait_until="domcontentloaded")
+                self.assertIn("bestätigt keine Buchung", page.locator("body").inner_text())
+                self.assertEqual(0, page.locator("form").count())
+                self.assertEqual(0, clock_state["punches"])
+                clock_state["offline"] = False
+                retry = page.get_by_role("link", name="Erneut versuchen")
+                self.assertGreaterEqual(retry.bounding_box()["height"], 44)
+                page.keyboard.press("Tab")
+                self.assertTrue(retry.evaluate("(link) => document.activeElement === link"))
+                page.keyboard.press("Enter")
+                page.get_by_role("button", name="Kommen").click()
+                self.assertIn("synthetic punch accepted", page.locator("body").inner_text())
+                self.assertEqual(1, clock_state["punches"])
             finally:
                 browser.close()
                 server.shutdown()

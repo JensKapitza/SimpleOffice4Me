@@ -139,6 +139,31 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual("E2E-CAMT", row["end_to_end_id"])
         self.assertEqual("MANDATE-1", row["mandate_id"])
 
+    def test_camt_requires_valid_credit_debit_indicator_before_any_import(self):
+        def entry(indicator):
+            return (b'<Ntry><Amt Ccy="EUR">12.34</Amt>' + indicator
+                    + b'<BookgDt><Dt>2026-09-03</Dt></BookgDt></Ntry>')
+
+        prefix = (b'<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><Stmt>'
+                  b'<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>')
+        suffix = b'</Stmt></Document>'
+        credit = entry(b'<CdtDbtInd>CRDT</CdtDbtInd>')
+        debit = entry(b'<CdtDbtInd>DBIT</CdtDbtInd>')
+        valid = prefix + credit + debit + suffix
+        rows = parse_statement_bytes(valid, "direction.xml")[0].transactions
+        self.assertEqual([1234, -1234], [row["amount_cents"] for row in rows])
+        for indicator in (b'', b'<CdtDbtInd/>', b'<CdtDbtInd>UNKNOWN</CdtDbtInd>',
+                          b'<CdtDbtInd>CRD</CdtDbtInd>'):
+            with self.subTest(indicator=indicator):
+                raw = prefix + credit + entry(indicator) + suffix
+                with self.assertRaisesRegex(ValueError, "Soll-/Haben"):
+                    self.importer.preview(raw, "direction.xml", "jens")
+                with self.assertRaisesRegex(ValueError, "Soll-/Haben"):
+                    self.importer.commit(raw, "direction.xml", "jens")
+                self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+        result = self.importer.commit(valid, "direction.xml", "jens")
+        self.assertEqual(2, result["created"])
+
     def test_camt052_report_is_supported(self):
         raw = b'''<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.052.001.08"><BkToCstmrAcctRpt><Rpt><Id>R1</Id><Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct><Ntry><Amt Ccy="EUR">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><BookgDt><Dt>2026-09-04</Dt></BookgDt></Ntry></Rpt></BkToCstmrAcctRpt></Document>'''
         statement = parse_statement_bytes(raw, "camt052.xml")[0]

@@ -360,6 +360,8 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
                 continue
             cents = _amount_cents(amount_node.text)
             indicator = _first_text(entry, "CdtDbtInd").upper()
+            if indicator not in {"CRDT", "DBIT"}:
+                raise ValueError("CAMT-Buchung ohne gueltige Soll-/Haben-Kennzeichnung")
             credit = indicator == "CRDT"
             if not credit:
                 cents = -abs(cents)

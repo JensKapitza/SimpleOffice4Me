@@ -52,6 +52,10 @@ jobs:
         run: python -m pip install --editable ".[security,test]"
       - name: Verify blocking runtime matrix contract
         run: python -m unittest -v tests.test_ci_pr_runtime_matrix
+      - name: Verify clock reconnect after a lost overnight punch receipt
+        run: python -m unittest -v tests.test_personnel_time_clock.PersonnelTimeClockTest.test_reopening_after_a_lost_clock_in_response_does_not_repeat_the_punch
+      - name: Verify personal setup and private project clock
+        run: python -m unittest -v tests.test_personal_usage_wizard tests.test_dashboard_time_clock tests.test_first_run_setup tests.test_i18n_documents.ContactsLanguageWebTest tests.test_frontend_route_contract.FrontendRouteContractTests.test_main_navigation_dropdowns_stay_within_ten_entries
       - name: Verify reviewed invoice draft exchange and embedded invoice XML
         run: python -m unittest -v tests.test_invoice_draft_exchange
       - name: Verify native Android owner auth and folder reauthentication
@@ -102,6 +106,7 @@ jobs:
           python -m unittest -v tests.test_phase_archive tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger tests.test_phasegrid_canvas tests.test_phasegrid_canvas_offline
           node --test tests/test_phasegrid_canvas_offline_lifecycle.cjs
           node --test tests/documents_bulk_frontend.test.cjs
+          node --test tests/inventory_intake_js.test.cjs
           python -m unittest -v tests.test_simpleoffice_file_quantized
           if ! command -v zstd >/dev/null; then
             sudo apt-get update -qq
@@ -131,6 +136,7 @@ jobs:
             sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
           fi
           pdftoppm -v
+          python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility
       - name: Run launcher, packaging, Android workflow and runtime regression tests
@@ -141,6 +147,7 @@ jobs:
           python -m unittest tests.test_finance_fints_sync_http -v
           python -m unittest -v tests.test_finance_statements tests.test_finance_store
           python -m unittest tests.test_inventory_station_setup -v
+          python -m unittest -v tests.test_inventory_mixed_intake.MixedIntakeTests.test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http
           python -m unittest -v tests.test_frontend_route_contract.FrontendNavigationSmokeTests.test_all_parameterless_template_linked_get_endpoints_render
           python -m unittest -v tests.test_lot_economics tests.test_lot_economics_http tests.test_lot_labor tests.test_lot_labor_http tests.test_lot_invoice_evidence_http
@@ -256,6 +263,7 @@ jobs:
           tests.test_invoice_icons_browser
           tests.test_personnel_time_analytics.PersonnelTimeAnalyticsTest.test_team_day_fields_are_configurable_in_browser
           tests.test_personnel_guided_clock.PersonnelGuidedClockTest.test_focused_clock_at_mobile_width_returns_and_punches_by_keyboard
+          tests.test_personnel_guided_clock.PersonnelGuidedClockTest.test_overnight_clock_shows_month_freeze_and_returns_to_keyboard_checkout
           tests.test_folder_import_browser
           tests.test_inbox_import_recovery_browser
           tests.test_document_media_preview_browser
@@ -265,6 +273,20 @@ jobs:
           tests.test_pwa_navigation_browser
           tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
+      - name: Verify selected PDF highlight in Chromium
+        env:
+          SIMPLEOFFICE_READER_MARK_BROWSER: '1'
+        run: |
+          if ! command -v pdftoppm >/dev/null || ! command -v pdftotext >/dev/null || ! command -v pdfinfo >/dev/null; then
+            ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+            test -r "$ubuntu_sources"
+            apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_sources[@]}" -o APT::Get::List-Cleanup=0 update -qq
+            sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
+          fi
+          python -m unittest -v \
+            tests.test_reader_pdf_find.ReaderPdfFindTests.test_selected_pdf_page_highlight_only \
+            tests.test_reader_pdf_find.ReaderPdfFindTests.test_pdf_highlight_browser_tracks_selected_page_and_resizes
       - name: Verify browser folder conflicts before HTTP batching
         run: |
           python - <<'PY'
@@ -281,6 +303,35 @@ jobs:
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
         run: python -m unittest -v tests.test_feature_index
+      - name: Verify private scan template editing and folder save in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_FINANCE_SCAN_BROWSER: '1'
+        run: |
+          if ! command -v pdftotext >/dev/null || ! command -v pdftoppm >/dev/null; then
+            sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${sources[@]}" install -y --no-install-recommends poppler-utils
+          fi
+          python - <<'PYTHON'
+          import unittest
+
+          required = (
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_and_desktop_group_export_and_private_folder_save",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_archived_template_survives_page_switch",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_archived_structured_columns_follow_the_physical_page",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_saved_pdf_selection_and_source_link",
+              "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
+              "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
+          )
+          suite = unittest.defaultTestLoader.loadTestsFromNames(required)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != len(required) or result.skipped:
+              raise SystemExit("Required scan template browser acceptance did not pass")
+          PYTHON
       - name: Verify the downloaded PhasePack decoder in offline Chromium
         env:
           SIMPLEOFFICE_PHASEPACK_BROWSER: '1'
