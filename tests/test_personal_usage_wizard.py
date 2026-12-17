@@ -29,6 +29,42 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
     def action(self, client=None, headers=None, **data):
         return (client or self.client).post(CLOCK, data=data, headers=headers or self.csrf)
 
+    def _assert_no_employee(self):
+        with app.app_context():
+            connection = db.get_db()
+            exists = connection.execute("SELECT 1 FROM sqlite_master WHERE name='employee'").fetchone()
+            if exists:
+                count = connection.execute("SELECT count(*) FROM employee").fetchone()[0]
+                self.assertEqual(0, count)
+
+    def test_first_login_before_solo_choice_does_not_enrol_an_employee(self):
+        fresh_browser = app.test_client()
+        self._assert_no_employee()
+        login = fresh_browser.post(
+            "/auth/login", data={"username": "owner", "password": "test-only-api-password"},
+            headers=self._csrf_headers(fresh_browser, "/auth/login"), follow_redirects=True,
+        )
+        self.assertEqual(200, login.status_code)
+        self.assertEqual("/documents/dashboard", login.request.path)
+        self.assertIn(b"/documents/setup", login.data)
+        self._assert_no_employee()
+        with fresh_browser.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
+        csrf = self._csrf_headers(fresh_browser, SETUP)
+        self.assertEqual(303, self.usage("solo_projects", fresh_browser, csrf).status_code)
+        self.assertEqual(303, self.action(fresh_browser, csrf, action="start", project_id=self.project["project_id"]).status_code)
+        running = fresh_browser.get(CLOCK)
+        from bs4 import BeautifulSoup
+        timer = BeautifulSoup(running.data, "html.parser").select_one('input[name="timer_id"]')["value"]
+        self.assertEqual(303, self.action(fresh_browser, csrf, action="stop", timer_id=timer).status_code)
+        self._assert_no_employee()
+        index = fresh_browser.get("/funktionen").get_data(as_text=True)
+        for label in ('>Zeit-Analyse<', '>Zeit-Übersicht<', '>Teamkalender<', '>Personalplanung<', 'href="/personnel"'):
+            self.assertNotIn(label, index)
+        self.assertIn("Private Projekt-Stempeluhr", index)
+        self.assertEqual(303, self.usage("team", fresh_browser, csrf).status_code)
+        self.assertIn("Zeit-Analyse", fresh_browser.get("/funktionen").get_data(as_text=True))
+
     def test_setup_switches_presentation_without_creating_an_employee(self):
         before = self.client.get(SETUP)
         self.assertIn(b'id="usage-solo"', before.data)

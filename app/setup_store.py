@@ -15,13 +15,23 @@ from .revision_history import RevisionHistory
 USAGE_MODES = frozenset({"solo", "solo_projects", "team"})
 
 
-def account_usage_mode():
+def _account_setup_status():
     user = getattr(g, "user", None)
     if user is None:
-        return ""
-    if not hasattr(g, "simpleoffice_usage_mode"):
-        g.simpleoffice_usage_mode = SetupStore(current_app.config["DOCUMENT_ROOT"]).status(str(user["username"]))["usage_mode"]
-    return g.simpleoffice_usage_mode
+        return {}
+    if not hasattr(g, "simpleoffice_setup_status"):
+        g.simpleoffice_setup_status = SetupStore(current_app.config["DOCUMENT_ROOT"]).status(str(user["username"]))
+    return g.simpleoffice_setup_status
+
+
+def account_usage_mode():
+    return _account_setup_status().get("usage_mode", "")
+
+
+def dashboard_may_provision_personnel():
+    status = _account_setup_status()
+    mode = status.get("usage_mode")
+    return mode == "team" or (not mode and status.get("completed") is True)
 
 
 class SetupStore:

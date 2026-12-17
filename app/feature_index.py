@@ -199,7 +199,10 @@ def index():
     for de, en, links in SECTIONS:
         entries = []
         for link in links:
-            if usage in {"solo", "solo_projects"} and link.gate in {"clock", "staff", "staff_approval"}:
+            if usage in {"solo", "solo_projects"} and (
+                link.gate in {"clock", "staff", "staff_approval"}
+                or link.endpoint.startswith(("personnel.", "personnel_time"))
+            ):
                 continue
             if link.endpoint == "documents.personal_project_clock" and usage != "solo_projects":
                 continue

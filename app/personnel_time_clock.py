@@ -15,7 +15,7 @@ from .auth import login_required
 from .contact_store import ContactStore
 from .db import get_db
 from .document_store import utc_now
-from .setup_store import account_usage_mode
+from .setup_store import account_usage_mode, dashboard_may_provision_personnel
 
 
 bp = Blueprint("personnel_time", __name__, url_prefix="/personnel/time-admin")
@@ -175,6 +175,8 @@ def _auto_provision_admin_time_account() -> None:
         return
     if account_usage_mode() in {"solo", "solo_projects"}:
         return
+    if request.endpoint == "documents.dashboard" and not dashboard_may_provision_personnel():
+        return
     if request.endpoint in {"personnel.index", "personnel.punch", "documents.dashboard"} or request.blueprint == bp.name:
         ensure_admin_time_account()
 
@@ -187,7 +189,7 @@ def _dashboard_clock_context() -> dict[str, Any]:
     if user is None or account_usage_mode() in {"solo", "solo_projects"}:
         return {"dashboard_clock": None}
     employee = personnel._employee_for_user(int(user["id"]))
-    if employee is None and user["is_admin"]:
+    if employee is None and user["is_admin"] and dashboard_may_provision_personnel():
         employee = ensure_admin_time_account()
     if employee is None:
         return {"dashboard_clock": None}
@@ -331,7 +333,7 @@ def dashboard_self_punch(action: str):
         abort(404)
     user = g.user
     employee = personnel._employee_for_user(int(user["id"]))
-    if employee is None and user["is_admin"]:
+    if employee is None and user["is_admin"] and dashboard_may_provision_personnel():
         employee = ensure_admin_time_account()
     if employee is None:
         abort(403)
