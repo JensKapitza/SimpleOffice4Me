@@ -4,7 +4,7 @@ import io
 import os
 import tempfile
 import unittest
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -145,6 +145,41 @@ class XRechnungInstallerTests(unittest.TestCase):
         stream.read.return_value = body
         stream.read.side_effect = failure
         return wrapper
+
+    def test_timeout_retries_once_during_open_or_body_read(self):
+        for failure in (TimeoutError("fixture-secret"), URLError(TimeoutError("fixture-secret")),
+                        self._http_response(failure=TimeoutError("fixture-secret"))):
+            with self.subTest(failure=failure), mock.patch.object(
+                installer._OPENER, "open", side_effect=[failure, self._http_response()]
+            ) as opener, mock.patch.object(installer.time, "sleep") as pause:
+                self.assertEqual(b"jar", installer._download(installer.JAR_URL, max_bytes=8))
+                self.assertEqual(2, opener.call_count)
+                self.assertIs(opener.call_args_list[0].args[0], opener.call_args_list[1].args[0])
+                pause.assert_called_once_with(2)
+                if isinstance(failure, mock.MagicMock):
+                    failure.__exit__.assert_called_once()
+
+    def test_timeout_shares_retry_budget_and_reports_safe_component(self):
+        for first in (TimeoutError(), HTTPError(installer.CONFIG_URL, 503, "", {}, io.BytesIO()),
+                      self._http_response(b"ja", url=installer.CONFIG_URL)):
+            with self.subTest(first=first), mock.patch.object(
+                installer._OPENER, "open", side_effect=[first, URLError(TimeoutError("fixture-secret"))]
+            ) as opener, mock.patch.object(installer.time, "sleep") as pause:
+                with self.assertRaises(installer.ValidatorDownloadError) as found:
+                    installer._download(installer.CONFIG_URL, max_bytes=8)
+                self.assertEqual("XRechnung-Konfiguration: download timed out", str(found.exception))
+                self.assertEqual(2, opener.call_count)
+                pause.assert_called_once_with(2)
+
+    def test_non_timeout_url_error_is_not_retried(self):
+        error = URLError(OSError("fixture certificate failure"))
+        with mock.patch.object(installer._OPENER, "open", side_effect=error) as opener, \
+             mock.patch.object(installer.time, "sleep") as pause:
+            with self.assertRaises(URLError) as found:
+                installer._download(installer.JAR_URL, max_bytes=8)
+        self.assertIs(error, found.exception)
+        opener.assert_called_once()
+        pause.assert_not_called()
 
     def test_partial_body_retries_once(self):
         for broken in (self._http_response(b"ja"),
