@@ -134,6 +134,7 @@ jobs:
             sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
           fi
           pdftoppm -v
+          python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility
       - name: Run launcher, packaging, Android workflow and runtime regression tests
@@ -318,6 +319,8 @@ jobs:
               "test_mobile_archived_template_survives_page_switch",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_archived_structured_columns_follow_the_physical_page",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_saved_pdf_selection_and_source_link",
               "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
               "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
           )
