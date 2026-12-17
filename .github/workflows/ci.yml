@@ -52,6 +52,8 @@ jobs:
         run: python -m pip install --editable ".[security,test]"
       - name: Verify blocking runtime matrix contract
         run: python -m unittest -v tests.test_ci_pr_runtime_matrix
+      - name: Verify clock reconnect after a lost overnight punch receipt
+        run: python -m unittest -v tests.test_personnel_time_clock.PersonnelTimeClockTest.test_reopening_after_a_lost_clock_in_response_does_not_repeat_the_punch
       - name: Verify reviewed invoice draft exchange and embedded invoice XML
         run: python -m unittest -v tests.test_invoice_draft_exchange
       - name: Verify native Android owner auth and folder reauthentication
@@ -99,15 +101,18 @@ jobs:
             tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv tests.test_simpleoffice_file_pcm \
             tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff tests.test_simpleoffice_file_perf \
             tests.test_simpleoffice_file_stl tests.test_simpleoffice_file_ply tests.test_simpleoffice_file_hybrid
-          python -m unittest -v tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger tests.test_phasegrid_canvas tests.test_phasegrid_canvas_offline
+          python -m unittest -v tests.test_phase_archive tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger tests.test_phasegrid_canvas tests.test_phasegrid_canvas_offline
           node --test tests/test_phasegrid_canvas_offline_lifecycle.cjs
           node --test tests/documents_bulk_frontend.test.cjs
+          node --test tests/inventory_intake_js.test.cjs
           python -m unittest -v tests.test_simpleoffice_file_quantized
           if ! command -v zstd >/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends zstd
           fi
           SIMPLEOFFICE_REQUIRE_PHASEPACK_ZSTD=1 python -m unittest -v tests.test_simpleoffice_file_passes tests.test_simpleoffice_file_zstd
+          set -o pipefail
+          python -m tools.benchmark_phasegrid --repeat 1 --require-7z --require-zstd | tee -a "$GITHUB_STEP_SUMMARY"
           python -m tools.benchmark_simpleoffice_datalogger_archives
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
           python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
@@ -129,6 +134,7 @@ jobs:
             sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
           fi
           pdftoppm -v
+          python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility
       - name: Run launcher, packaging, Android workflow and runtime regression tests
@@ -138,6 +144,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_android_apk_build_matrix.py' -v
           python -m unittest tests.test_finance_fints_sync_http -v
           python -m unittest tests.test_inventory_station_setup -v
+          python -m unittest -v tests.test_inventory_mixed_intake.MixedIntakeTests.test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http
           python -m unittest -v tests.test_frontend_route_contract.FrontendNavigationSmokeTests.test_all_parameterless_template_linked_get_endpoints_render
           python -m unittest -v tests.test_lot_economics tests.test_lot_economics_http tests.test_lot_labor tests.test_lot_labor_http tests.test_lot_invoice_evidence_http
@@ -253,6 +260,7 @@ jobs:
           tests.test_invoice_icons_browser
           tests.test_personnel_time_analytics.PersonnelTimeAnalyticsTest.test_team_day_fields_are_configurable_in_browser
           tests.test_personnel_guided_clock.PersonnelGuidedClockTest.test_focused_clock_at_mobile_width_returns_and_punches_by_keyboard
+          tests.test_personnel_guided_clock.PersonnelGuidedClockTest.test_overnight_clock_shows_month_freeze_and_returns_to_keyboard_checkout
           tests.test_folder_import_browser
           tests.test_inbox_import_recovery_browser
           tests.test_document_media_preview_browser
@@ -262,6 +270,20 @@ jobs:
           tests.test_pwa_navigation_browser
           tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
+      - name: Verify selected PDF highlight in Chromium
+        env:
+          SIMPLEOFFICE_READER_MARK_BROWSER: '1'
+        run: |
+          if ! command -v pdftoppm >/dev/null || ! command -v pdftotext >/dev/null || ! command -v pdfinfo >/dev/null; then
+            ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+            test -r "$ubuntu_sources"
+            apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_sources[@]}" -o APT::Get::List-Cleanup=0 update -qq
+            sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
+          fi
+          python -m unittest -v \
+            tests.test_reader_pdf_find.ReaderPdfFindTests.test_selected_pdf_page_highlight_only \
+            tests.test_reader_pdf_find.ReaderPdfFindTests.test_pdf_highlight_browser_tracks_selected_page_and_resizes
       - name: Verify browser folder conflicts before HTTP batching
         run: |
           python - <<'PY'
@@ -274,6 +296,39 @@ jobs:
           if not result.wasSuccessful() or not result.testsRun or result.skipped:
               raise SystemExit("Required folder conflict browser acceptance did not pass")
           PY
+      - name: Verify mobile feature index direct navigation and denied access
+        env:
+          SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
+        run: python -m unittest -v tests.test_feature_index
+      - name: Verify private scan template editing and folder save in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_FINANCE_SCAN_BROWSER: '1'
+        run: |
+          if ! command -v pdftotext >/dev/null || ! command -v pdftoppm >/dev/null; then
+            sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${sources[@]}" install -y --no-install-recommends poppler-utils
+          fi
+          python - <<'PYTHON'
+          import unittest
+
+          required = (
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_and_desktop_group_export_and_private_folder_save",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_archived_template_survives_page_switch",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_archived_structured_columns_follow_the_physical_page",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_saved_pdf_selection_and_source_link",
+              "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
+              "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
+          )
+          suite = unittest.defaultTestLoader.loadTestsFromNames(required)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != len(required) or result.skipped:
+              raise SystemExit("Required scan template browser acceptance did not pass")
+          PYTHON
       - name: Verify the downloaded PhasePack decoder in offline Chromium
         env:
           SIMPLEOFFICE_PHASEPACK_BROWSER: '1'
@@ -287,7 +342,7 @@ jobs:
       - name: Verify PhaseGrid archives in offline Chromium
         env:
           SIMPLEOFFICE_PHASEGRID_BROWSER: '1'
-        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline
+        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_unified_decoder_opens_current_and_legacy_downloads_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_large_measured_archive_downloads_in_browser_and_reopens_offline
       - name: Verify Quick Search desktop reveal and ordinary web fallback
         env:
           SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'

@@ -334,6 +334,31 @@ class XRechnungInstallerTests(unittest.TestCase):
                 opener.assert_called_once()
                 pause.assert_not_called()
 
+    def test_invalid_redirect_authorities_fail_closed(self):
+        for url in (
+            "https://github.com:invalid/asset",
+            "https://github.com:65536/asset",
+            "https://[github.com/asset",
+            "https://@github.com/asset",
+            "https://:@github.com/asset",
+            "https://user@github.com/asset",
+            "https://github.com:444/asset",
+            "https://example.invalid/asset",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(installer._allowed_redirect(url))
+
+    def test_redirect_handler_returns_fixed_error_for_malformed_target(self):
+        handler = installer._PinnedRedirectHandler()
+        req = installer.urllib.request.Request("https://github.com/asset")
+        with self.assertRaisesRegex(RuntimeError, "^XRechnung validator redirect target is not allowed$"):
+            handler.redirect_request(req, None, 302, "Found", {}, "https://github.com:invalid/asset")
+
+    def test_valid_redirect_authorities_still_work(self):
+        for url in ("https://github.com/asset", "https://release-assets.githubusercontent.com:443/asset?signature=fixture"):
+            with self.subTest(url=url):
+                self.assertTrue(installer._allowed_redirect(url))
+
     def test_existing_timeout_behavior_is_unchanged(self):
         for first in (TimeoutError(), URLError(TimeoutError())):
             with self.subTest(first=first), mock.patch.object(

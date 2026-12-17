@@ -76,6 +76,8 @@ def _read_varint(data: bytes | memoryview, position: int, end: int | None = None
     while position < limit and shift < 70:
         byte = int(data[position])
         position += 1
+        if shift == 63 and byte > 1:
+            raise PbfFormatError(f"protobuf varint exceeds 64 bits at offset {start}")
         value |= (byte & 0x7F) << shift
         if not byte & 0x80:
             return value, position
@@ -182,13 +184,17 @@ def _blob_payload(data: bytes) -> bytes:
         if raw_size <= 0 or raw_size > MAX_RAW_BLOB_BYTES:
             raise PbfFormatError("OSM PBF zlib block has invalid raw_size")
         try:
-            payload = zlib.decompress(zlib_data)
+            # Bound expansion before allocating the output, not after decoding.
+            decoder = zlib.decompressobj()
+            payload = decoder.decompress(zlib_data, raw_size + 1)
         except zlib.error as exc:
             raise PbfFormatError("OSM PBF zlib block is corrupt") from exc
         if len(payload) != raw_size:
             raise PbfFormatError(
-                f"OSM PBF zlib size mismatch: expected {raw_size}, got {len(payload)}"
+                f"OSM PBF zlib size mismatch: expected {raw_size}, decoded {len(payload)} bytes (bounded)"
             )
+        if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+            raise PbfFormatError("OSM PBF zlib block has incomplete or trailing data")
         return payload
     if unsupported:
         raise PbfFormatError(

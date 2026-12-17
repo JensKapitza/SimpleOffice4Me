@@ -54,13 +54,17 @@ class ValidatorDownloadError(RuntimeError):
 
 
 def _allowed_redirect(url: str) -> bool:
-    parsed = urllib.parse.urlsplit(str(url or ""))
-    host = str(parsed.hostname or "").casefold()
+    try:
+        parsed = urllib.parse.urlsplit(str(url or ""))
+        host = str(parsed.hostname or "").casefold()
+        port = parsed.port
+    except ValueError:
+        return False
     return bool(
         parsed.scheme == "https"
-        and not parsed.username
-        and not parsed.password
-        and parsed.port in {None, 443}
+        and parsed.username is None
+        and parsed.password is None
+        and port in {None, 443}
         and host in {"github.com", "release-assets.githubusercontent.com"}
     )
 
