@@ -8,7 +8,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import BoundedSemaphore
 
-from flask import abort, g, make_response, render_template, request, send_file
+from flask import abort, g, make_response, redirect, render_template, request, send_file, url_for
+
+from tools.phasegrid_codec import LIMIT as PHASEGRID_LIMIT
 
 from .auth import login_required
 from .documents_core import _storage, bp
@@ -21,13 +23,16 @@ _PHASEPACK_SLOT = BoundedSemaphore(1)
 
 
 @contextmanager
-def _phasepack_input(document_id):
+def _phasepack_input(document_id, *, limit=LIMIT, larger_endpoint=None):
     document, stored = _transfer_document(document_id)
-    if stored.size < 0 or stored.size > LIMIT:
-        abort(413)
+    if stored.size < 0:
+        abort(404)
+    if stored.size > limit:
+        if larger_endpoint and stored.size <= PHASEGRID_LIMIT:
+            abort(_private(redirect(url_for(larger_endpoint, document_id=document_id))))
+        _archive_limit_error(document_id, stored.size, PHASEGRID_LIMIT if larger_endpoint else limit)
     if not _PHASEPACK_SLOT.acquire(blocking=False):
-        abort(503, description=("PhasePack is busy. Please try again later." if g.language == "en"
-                                else "PhasePack ist ausgelastet. Bitte später erneut versuchen."))
+        _archive_busy_error(document_id)
     try:
         yield _read_original(document, stored)
     finally:
@@ -53,10 +58,23 @@ def _private(response):
     return response
 
 
+def _archive_busy_error(document_id=None):
+    abort(_private(make_response(render_template(
+        "documents/archive_size_limit.html", document_id=document_id, busy=True,
+    ), 503)))
+
+
+def _archive_limit_error(document_id, size, limit, *, is_bundle=False):
+    abort(_private(make_response(render_template(
+        "documents/archive_size_limit.html", document_id=document_id,
+        original_size=size, archive_limit_mib=limit // (1024 * 1024), is_bundle=is_bundle,
+    ), 413)))
+
+
 @bp.get("/<document_id>/simpleoffice-file/download")
 @login_required
 def simpleoffice_file_download(document_id):
-    with _phasepack_input(document_id) as (filename, content):
+    with _phasepack_input(document_id, larger_endpoint="documents.phase_archive_download") as (filename, content):
         archive = pack(content, filename, use_passes=request.args.get("passes") == "1",
                        use_zstd=request.args.get("codec") == "zstd")
         return _private(send_file(io.BytesIO(archive), mimetype=MIME, as_attachment=True,
@@ -73,7 +91,7 @@ def _measured_rivals(results):
 @bp.get("/<document_id>/simpleoffice-file/compare")
 @login_required
 def simpleoffice_file_compare(document_id):
-    with _phasepack_input(document_id) as (filename, content):
+    with _phasepack_input(document_id, larger_endpoint="documents.phase_archive_compare") as (filename, content):
         phase_profile = {}
         use_passes = request.args.get("passes") == "1"
         use_zstd = request.args.get("codec") == "zstd"
