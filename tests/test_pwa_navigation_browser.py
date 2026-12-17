@@ -98,7 +98,11 @@ class PwaNavigationBrowserTest(unittest.TestCase):
                 self.assertEqual(0, page.locator("form").count())
                 self.assertEqual(0, clock_state["punches"])
                 clock_state["offline"] = False
-                page.get_by_role("link", name="Erneut versuchen").click()
+                retry = page.get_by_role("link", name="Erneut versuchen")
+                self.assertGreaterEqual(retry.bounding_box()["height"], 44)
+                page.keyboard.press("Tab")
+                self.assertTrue(retry.evaluate("(link) => document.activeElement === link"))
+                page.keyboard.press("Enter")
                 page.get_by_role("button", name="Kommen").click()
                 self.assertIn("synthetic punch accepted", page.locator("body").inner_text())
                 self.assertEqual(1, clock_state["punches"])
