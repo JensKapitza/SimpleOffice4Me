@@ -133,7 +133,7 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
     def _check_booking_detail_preferences(self, page, bookings, saved_rows, expect):
         details = bookings.locator("details[data-record-level]")
         purposes = bookings.get_by_text("Zweck Händler Eins", exact=True)
-        preference = bookings.get_by_label("Buchungsansicht")
+        preference = bookings.get_by_role("combobox", name=re.compile(r"^Buchungsansicht(?:\s*\?)?$"))
         key = "simpleoffice.record-table.detail.v1.finance-bookings"
         expect(details).to_have_count(2)
         actions = bookings.get_by_role("link", name="Zuordnen")
