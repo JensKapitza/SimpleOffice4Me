@@ -90,7 +90,7 @@
             <div class="col-md-5"><label class="form-label" for="import-account">{{ 'Account' if g.language == 'en' else 'Konto' }}</label><select class="form-select" id="import-account" name="account_id"><option value="">{{ 'Detect automatically via IBAN' if g.language == 'en' else 'Automatisch über IBAN erkennen' }}</option>{% for account in accounts %}<option value="{{ account.account_id }}">{{ account.name }}{% if account.iban %} · {{ account.iban[-8:] }}{% endif %}</option>{% endfor %}</select></div>
             <div class="col-12"><button class="btn btn-primary" type="submit"><i class="fas fa-magnifying-glass me-1" aria-hidden="true"></i>{{ 'Check import' if g.language == 'en' else 'Import prüfen' }}</button></div>
           </form>
-          <div class="mt-3"><a class="btn btn-outline-secondary" href="{{ url_for('.statement_scan_sample') }}">{{ 'Analyse sample PDF' if g.language == 'en' else 'Muster-PDF für Scan-Vorlage analysieren' }}</a></div>
+          <div class="mt-3"><a class="btn btn-outline-secondary" href="{{ url_for('.statement_scan_sample') }}">{{ 'Analyse sample PDF' if g.language == 'en' else 'Muster-PDF für Scan-Vorlage analysieren' }}</a> <a class="btn btn-outline-secondary" href="{{ url_for('.statement_scan_batch') }}">{{ 'Review saved statement PDFs' if g.language == 'en' else 'Gespeicherte Auszugs-PDFs prüfen' }}</a></div>
         </div>
       </section>
     </div>
