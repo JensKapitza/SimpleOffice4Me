@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Mapping
 
 from .v3_capabilities import enabled as v3_capability_enabled
-from .v3_inbox import InboxStore, record_completed_best_effort
+from .v3_inbox import InboxSourceOwnerConflict, InboxStore, record_completed_best_effort
 
 
 def begin_web_inbox_upload(config: Mapping[str, object], item, actor: str, source_key: str) -> dict[str, object]:
@@ -19,13 +19,18 @@ def begin_web_inbox_upload(config: Mapping[str, object], item, actor: str, sourc
     if not v3_capability_enabled("v3.inbox", root=root):
         return result
     store = InboxStore(root)
-    inbox_item = store.begin(
-        "web",
-        source_key,
-        item.filename,
-        actor,
-        mime_type=item.mimetype or "",
-    )
+    try:
+        inbox_item = store.begin(
+            "web",
+            source_key,
+            item.filename,
+            actor,
+            mime_type=item.mimetype or "",
+        )
+    except InboxSourceOwnerConflict:
+        result["error"] = "Eingang konnte nicht eindeutig zugeordnet werden."
+        result["error_status"] = 409
+        return result
     result["item"] = inbox_item
     if not config.get("WEBDAV_UPLOAD_SCAN", False):
         return result

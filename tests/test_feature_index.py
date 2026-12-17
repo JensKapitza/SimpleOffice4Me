@@ -1,0 +1,288 @@
+import os
+import re
+import tempfile
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+from threading import Thread
+from urllib.parse import urlsplit
+
+from bs4 import BeautifulSoup
+from werkzeug.security import generate_password_hash
+
+from app import app
+from app import db as database
+from app.feature_index import SECTIONS, _page_url
+from app.personnel import _ensure as ensure_personnel_schema
+
+
+class FeatureIndexTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        saved = {key: app.config.get(key) for key in ("DATABASE", "DOCUMENT_ROOT", "TESTING")}
+        self.addCleanup(app.config.update, saved)
+        app.config.update(TESTING=True, DATABASE=str(root / "users.sqlite"), DOCUMENT_ROOT=str(root / "docs"))
+        with app.app_context():
+            database.ensure_auth_database()
+            db = database.get_db()
+            self.users = {}
+            for username, admin in (("index-admin", 1), ("index-reader", 0)):
+                self.users[username] = db.execute(
+                    "INSERT INTO user(username,password,is_admin,created_at,updated_at) "
+                    "VALUES (?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                    (username, generate_password_hash("synthetische-passphrase"), admin),
+                ).lastrowid
+            db.commit()
+        self.client = app.test_client()
+
+    def login(self, username):
+        with self.client.session_transaction() as state:
+            state["user_id"] = self.users[username]
+            state["simpleoffice_language"] = "de"
+
+    def read_index(self):
+        response = self.client.get("/funktionen")
+        self.assertEqual(200, response.status_code)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        return BeautifulSoup(response.data, "html.parser").find("main")
+
+    def test_requires_login_and_dashboard_links_to_index(self):
+        self.assertEqual("/auth/login", urlsplit(self.client.get("/funktionen").location).path)
+        self.login("index-admin")
+        page = BeautifulSoup(self.client.get("/documents/dashboard").data, "html.parser")
+        self.assertIsNotNone(page.select_one('main a[href="/funktionen"]'))
+
+    def test_catalogue_targets_are_buildable_local_get_pages(self):
+        with app.test_request_context("/funktionen"):
+            for _, _, links in SECTIONS:
+                for link in links:
+                    with self.subTest(endpoint=link.endpoint, args=link.arguments):
+                        target = _page_url(link)
+                        self.assertIsNotNone(target)
+                        self.assertEqual("", urlsplit(target).netloc)
+
+    def test_every_static_menu_page_has_a_catalogue_destination(self):
+        nav = (Path(__file__).resolve().parents[1] / "templates/documents/nav.html").read_text(encoding="utf-8")
+        menu_pages = set(re.findall(r"<a [^>]+href=\"{{ url_for\('([a-zA-Z0-9._]+)'", nav))
+        menu_pages.discard("feature_index.index")
+        catalogue = {link.endpoint for _, _, links in SECTIONS for link in links}
+        self.assertTrue(menu_pages, "main navigation must have page links")
+        self.assertEqual(set(), menu_pages - catalogue)
+
+    def add_employee_profile(self, username):
+        with app.app_context():
+            ensure_personnel_schema()
+            db = database.get_db()
+            db.execute(
+                "INSERT INTO employee(contact_id,user_id,created_at,updated_at) VALUES (?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                (username + "-contact", self.users[username]),
+            )
+            db.commit()
+
+    def test_direct_links_include_exact_section_and_clock_view(self):
+        self.add_employee_profile("index-admin")
+        self.login("index-admin")
+        index = self.read_index()
+        targets = {a.get_text(strip=True): a["href"] for a in index.select("a[href]")}
+        self.assertEqual("/personnel?pwa=clock", targets["Stempeluhr"])
+        self.assertEqual("bulk-scan", urlsplit(targets["Massen-Scan"]).fragment)
+        self.assertEqual("/documents/accounting/receipts", targets["EÜR-Belege"])
+        self.assertEqual(200, self.client.get(targets["Dokumentensuche"]).status_code)
+
+    def test_book_capture_and_page_scanner_use_the_dashboard_targets_and_document_access(self):
+        self.login("index-reader")
+        selected = {
+            "Buch erfassen": "capture-new-book",
+            "Buchseiten scannen": "book-scan-heading",
+        }
+        links = {a.get_text(" ", strip=True): a["href"] for a in self.read_index().select("a[href]")}
+        self.assertEqual("capture-new-book", urlsplit(links["Buch erfassen"]).fragment)
+        self.assertEqual("", urlsplit(links["Buchseiten scannen"]).fragment)
+        for label, target_id in selected.items():
+            with self.subTest(label=label):
+                response = self.client.get(links[label])
+                self.assertEqual(200, response.status_code)
+                self.assertIsNotNone(BeautifulSoup(response.data, "html.parser").find(id=target_id))
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.users["index-reader"], "documents"))
+            db.commit()
+        index = self.read_index()
+        for label in selected:
+            with self.subTest(label=label):
+                row = next(item for item in index.select("li") if item.get_text(" ", strip=True).startswith(label))
+                self.assertIn("Kein Zugriff", row.get_text(" ", strip=True))
+                self.assertIsNone(row.find("a"))
+                self.assertEqual(403, self.client.get(urlsplit(links[label]).path).status_code)
+
+    def test_denied_function_is_marked_but_not_linked_and_direct_access_is_denied(self):
+        self.login("index-reader")
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.users["index-reader"], "documents"))
+            db.commit()
+        index = self.read_index()
+        for name, target in (("Dokumentensuche", "/documents/search"), ("Benutzerverwaltung", "/admin/users")):
+            with self.subTest(name=name):
+                row = next(item for item in index.select("li") if name in item.get_text(" ", strip=True))
+                self.assertIn("Kein Zugriff", row.get_text(" ", strip=True))
+                self.assertIsNone(row.find("a"))
+                self.assertEqual(403, self.client.get(target).status_code)
+        for href in ("/personnel", "/personnel?pwa=clock", "/personnel/team-calendar"):
+            self.assertIsNone(index.select_one(f'a[href="{href}"]'))
+            self.assertEqual(403, self.client.get(href).status_code)
+
+    def test_index_does_not_invent_new_permissions_for_other_modules(self):
+        self.login("index-reader")
+        with app.app_context():
+            db = database.get_db()
+            db.executemany(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                [(self.users["index-reader"], feature) for feature in ("mail", "projects")],
+            )
+            db.commit()
+        index = self.read_index()
+        targets = {a.get_text(strip=True): a["href"] for a in index.select("a[href]")}
+        self.assertIn("Chat", targets)
+        self.assertIn("Ortstermine", targets)
+        self.assertNotIn("Mail", targets)
+        self.assertNotIn("Aufgaben", targets)
+        for label in ("Chat", "Ortstermine"):
+            self.assertEqual(200, self.client.get(targets[label]).status_code)
+
+    def test_drive_uses_documents_and_sync_not_admin_status(self):
+        self.login("index-reader")
+        row = next(item for item in self.read_index().select("li") if "Google Drive verwalten" in item.get_text())
+        self.assertIsNotNone(row.find("a"))
+        target = row.find("a")["href"]
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.users["index-reader"], "sync"))
+            db.commit()
+        self.assertNotIn(target, [link["href"] for link in self.read_index().select("a[href]")])
+        self.assertEqual(403, self.client.get(target).status_code)
+
+    def test_inbox_is_listed_without_a_url_while_list_scope_is_reviewed(self):
+        self.login("index-reader")
+        with patch("app.v3_capabilities.enabled", side_effect=lambda feature: feature == "v3.inbox"):
+            row = next(item for item in self.read_index().select("li") if "Inbox 3.0" in item.get_text())
+        self.assertIn("Hier nicht verlinkt", row.get_text(" ", strip=True))
+        self.assertIsNone(row.find("a"))
+
+    def test_sftp_link_preserves_the_existing_android_admin_rule(self):
+        self.login("index-reader")
+        with patch("app.sftp_service.on_android", return_value=True), patch(
+            "app.documents_routes_ssh.on_android", return_value=True,
+        ):
+            index = self.read_index()
+            row = next(item for item in index.select("li") if "SFTP-Quellen" in item.get_text(" ", strip=True))
+            self.assertIn("Kein Zugriff", row.get_text(" ", strip=True))
+            self.assertIsNone(row.find("a"))
+            self.assertEqual(403, self.client.get("/documents/sources/ssh").status_code)
+        with patch("app.sftp_service.on_android", return_value=False):
+            self.assertIsNotNone(self.read_index().select_one('a[href="/documents/sources/ssh"]'))
+
+    def test_profile_state_is_checked_on_every_index_load(self):
+        self.login("index-admin")
+        self.assertIsNotNone(self.read_index().select_one('a[href="/personnel"]'))
+        self.assertIsNone(self.read_index().select_one('a[href="/personnel?pwa=clock"]'))
+        self.add_employee_profile("index-reader")
+        self.login("index-reader")
+        self.assertIsNotNone(self.read_index().select_one('a[href="/personnel?pwa=clock"]'))
+        self.assertEqual(200, self.client.get("/personnel?pwa=clock").status_code)
+        with app.app_context():
+            db = database.get_db()
+            db.execute("UPDATE employee SET active=0 WHERE user_id=?", (self.users["index-reader"],))
+            db.commit()
+        self.assertIsNone(self.read_index().select_one('a[href="/personnel?pwa=clock"]'))
+        self.assertEqual(403, self.client.get("/personnel?pwa=clock").status_code)
+
+    def test_staff_planning_is_only_linked_for_admins_or_approvers(self):
+        self.add_employee_profile("index-reader")
+        self.login("index-reader")
+        self.assertIsNone(self.read_index().select_one('a[href="/personnel/hr"]'))
+        self.assertEqual(403, self.client.get("/personnel/hr").status_code)
+        with app.app_context():
+            db = database.get_db()
+            db.execute("UPDATE employee SET can_approve=1 WHERE user_id=?", (self.users["index-reader"],))
+            db.commit()
+        self.assertIsNotNone(self.read_index().select_one('a[href="/personnel/hr"]'))
+
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_FEATURE_INDEX_BROWSER") == "1", "Chromium feature index gate")
+    def test_mobile_dashboard_index_links_to_clock_terminal_and_blocks_disabled_document_access(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        self.add_employee_profile("index-admin")
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.users["index-reader"], "documents"))
+            db.commit()
+
+        # Use the real login form and session middleware on a disposable instance.
+        app.config["TESTING"] = False
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                origin = f"http://127.0.0.1:{server.server_port}"
+                with sync_playwright() as runtime, runtime.chromium.launch() as browser:
+                    for username in ("index-admin", "index-reader"):
+                        with browser.new_context(
+                            viewport={"width": 360, "height": 740},
+                            locale="de-DE", is_mobile=True, has_touch=True, service_workers="block",
+                        ) as context:
+                            context.route("**/*", lambda route: route.continue_()
+                                          if route.request.url.startswith(origin + "/") else route.abort())
+                            page = context.new_page()
+                            page.goto(origin + "/auth/login")
+                            # Browser locale does not set SimpleOffice's session language.
+                            german = page.locator('form[action="/auth/language"] button[name="language"][value="de"]')
+                            if german.is_enabled():
+                                german.click()
+                            expect(page.locator("html")).to_have_attribute("lang", "de")
+                            page.locator("#username").fill(username)
+                            page.locator("#password").fill("synthetische-passphrase")
+                            page.locator("form").filter(has=page.locator("#password")).locator(
+                                'button[type="submit"]',
+                            ).click()
+                            if username == "index-admin":
+                                page.goto(origin + "/documents/dashboard")
+                                self.assertGreater(page.locator("nav a").count(), 0)
+                                expect(page.locator('nav a[href="/datalogger/serial"]')).to_have_count(0)
+                                page.get_by_role("main").get_by_role("link", name="Alle Funktionen", exact=True).press("Enter")
+                                expect(page).to_have_url(origin + "/funktionen")
+                                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+                                page.get_by_role("main").get_by_role("link", name="Stempeluhr", exact=True).press("Enter")
+                                expect(page).to_have_url(origin + "/personnel?pwa=clock")
+                                expect(page.get_by_role("heading", name="Stempeluhr")).to_be_visible()
+                                page.goto(origin + "/documents/dashboard")
+                                page.get_by_role("main").get_by_role("link", name="Alle Funktionen", exact=True).press("Enter")
+                                terminal = page.get_by_role("main").get_by_role("link", name="Serielles Terminal", exact=True)
+                                expect(terminal).to_have_attribute("href", "/datalogger/serial")
+                                terminal.press("Enter")
+                                expect(page).to_have_url(origin + "/datalogger/serial")
+                                expect(page.get_by_role("heading", name="Serielles Terminal", exact=True)).to_be_visible()
+                                for label, target_id in (("Buch erfassen", "capture-new-book"),
+                                                         ("Buchseiten scannen", "book-scan-heading")):
+                                    page.goto(origin + "/funktionen")
+                                    link = page.get_by_role("main").get_by_role("link", name=label, exact=True)
+                                    target = link.get_attribute("href")
+                                    link.press("Enter")
+                                    expect(page).to_have_url(origin + target)
+                                    expect(page.locator("#" + target_id)).to_be_visible()
+                            else:
+                                page.goto(origin + "/funktionen")
+                                row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")
+                                expect(row).to_contain_text("Kein Zugriff")
+                                expect(row.get_by_role("link")).to_have_count(0)
+                                self.assertEqual(403, page.goto(origin + "/documents/search").status)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
