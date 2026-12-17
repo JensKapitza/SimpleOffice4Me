@@ -111,8 +111,10 @@ Beschleunigung und Drehgeschwindigkeit zeigt die App den Betrag, keine Achsen.
    bei Bedarf einen privaten Kanal mit passender Einheit an. Dadurch wird der
    angezeigte Wert noch nicht gespeichert.
 2. **Messwert speichern** übernimmt den Einzelwert. Für eine Serie wählst du
-   5, 15 oder 60 Sekunden und tippst **Dauermessung starten**. Die Reihe
-   läuft nur auf der sichtbaren Seite. Stopp, Navigation, ungültige Sitzung
+   den ungefähren Abstand zwischen zwei Messwerten: 5 Sekunden, 15 Sekunden
+   oder eine Minute. Tippe dann **Dauermessung starten**. Die Auswahl ist
+   keine Gesamtdauer. Sensoren, die nur bei Änderungen Werte melden,
+   können längere Pausen haben. Die Reihe läuft nur auf der sichtbaren Seite. Stopp, Navigation, ungültige Sitzung
    oder eine unbestätigte Speicherung beenden sie; sie startet nicht von
    selbst neu. Eine vor dem Stopp bereits gesendete Messung kann noch
    gespeichert werden.
