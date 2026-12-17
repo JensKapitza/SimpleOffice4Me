@@ -8,9 +8,10 @@ const script = fs.readFileSync(path.join(__dirname, '../static/js/document_reade
 
 function reader({highlight = false} = {}) {
   const requests = [];
+  const dom = {};
   const element = () => ({children: [], dataset: {}, style: {}, value: '',
     setAttribute(name, val) { this[name] = val; }, classList: {add() {}, remove() {}}, append(...items) { this.children.push(...items); },
-    replaceChildren() { this.children = []; }, addEventListener(name, fn) { this[name] = fn; }});
+    replaceChildren() { this.children = []; }, focus() { dom.activeElement = this; }, addEventListener(name, fn) { this[name] = fn; }});
   const parts = Object.fromEntries(['query', 'start', 'next', 'status', 'results'].map(name => [name, element()]));
   if (highlight) {
     parts.preview = element();
@@ -25,13 +26,13 @@ function reader({highlight = false} = {}) {
     pageCount: '5', pdfUrl: '/book.pdf'}, querySelectorAll: () => [], dispatchEvent() {},
     querySelector: selector => ({'[data-reader-find]': form, '[data-reader-pdf-frame]': frame})[selector] || null};
   vm.runInNewContext(script, {
-    document: {getElementById: () => root, querySelector: () => null, createElement: element,
-      createTextNode: value => ({textContent: value})},
+    document: Object.assign(dom, {getElementById: () => root, querySelector: () => null, createElement: element,
+      createTextNode: value => ({textContent: value})}),
     window: {navigator: {}, location: new URL('http://localhost/reader'), addEventListener() {}},
     URL, Headers, setTimeout() {}, clearTimeout() {}, CustomEvent: class {},
     fetch: (url, options) => new Promise(resolve => requests.push({url, data: JSON.parse(options.body), resolve})),
   });
-  return {parts, frame, requests, start() {
+  return {parts, frame, requests, dom, start() {
     parts.query.value = 'word';
     form.submit({preventDefault() {}});
   }, async reply(index, body) {
@@ -93,6 +94,7 @@ test('only an explicit highlight click requests a preview and stale results cann
   assert.equal(r.requests.length,1);
   const links = r.parts.results.children.map(li => li.children[2]);
   links[0].click();
+  links[1].focus();
   links[1].click();
   assert.equal(r.requests[1].data.highlight_page,2);
   assert.equal(r.requests[2].data.start_page,3);
@@ -103,11 +105,20 @@ test('only an explicit highlight click requests a preview and stale results cann
   await r.reply(2,response(3));
   assert.equal(r.parts.preview.hidden,false);
   assert.equal(r.parts.preview.children[0].textContent,'Page 3');
+  assert.equal(r.parts.results.children[1].children.at(-1), r.parts.preview);
+  assert.equal(r.dom.activeElement, r.parts.preview.children[0]);
   assert.match(r.parts.preview.children[1].children[0].src,/^data:image\/png;base64,/);
   assert.equal(r.parts.preview.children[1].children[1].style.left,'10%');
   await r.reply(1,response(2));
   assert.equal(r.parts.preview.children[0].textContent,'Page 3');
+  r.parts.preview.children[0].keydown({key:'Escape', preventDefault() {}});
+  assert.equal(r.dom.activeElement, links[1]);
+  assert.equal(r.parts.preview.hidden,true);
+  links[1].click();
+  r.parts.query.focus();
   r.parts.query.input();
+  await r.reply(3,response(3));
+  assert.equal(r.dom.activeElement, r.parts.query);
   assert.equal(r.parts.preview.hidden,true);
   assert.equal(r.parts.preview.children.length,0);
 });

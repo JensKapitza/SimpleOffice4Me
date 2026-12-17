@@ -96,10 +96,10 @@ class ReaderPdfFindTests(unittest.TestCase):
         self.login("limited")
         self.assertEqual(403, self.client.post(endpoint, json=body, headers=headers).status_code)
 
-    def highlight_pdf(self):
+    def highlight_pdf(self, extra_pages=0):
         output = io.BytesIO()
         writer = canvas.Canvas(output, pagesize=(400, 600))
-        for x, y in ((40, 550), (160, 220)):
+        for x, y in ((40, 550), (160, 220), *[(80, 450)] * extra_pages):
             writer.drawString(x, y, "Hafen Kran")
             writer.showPage()
         writer.save()
@@ -136,7 +136,7 @@ class ReaderPdfFindTests(unittest.TestCase):
         from playwright.sync_api import expect, sync_playwright
         from werkzeug.serving import make_server
 
-        doc = self.highlight_pdf()
+        doc = self.highlight_pdf(extra_pages=10)
         name = app.config.get("SESSION_COOKIE_NAME", "session")
         cookie = self.client.get_cookie(name).value
         with make_server("127.0.0.1", 0, app, threaded=True) as server:
@@ -153,7 +153,7 @@ class ReaderPdfFindTests(unittest.TestCase):
                     page.locator("[data-reader-find-query]").fill("Hafen Kran")
                     page.locator("[data-reader-find-start]").click()
                     results = page.locator("[data-reader-find-results] li")
-                    expect(results).to_have_count(2)
+                    expect(results).to_have_count(12)
                     preview = page.locator("[data-reader-find-preview]")
                     results.nth(1).locator("button").nth(1).click()
                     expect(preview.locator("figcaption")).to_have_text("Seite 2")
@@ -167,9 +167,16 @@ class ReaderPdfFindTests(unittest.TestCase):
                     bounds = image.bounding_box()
                     self.assertLess(bounds["width"], desktop_width)
                     self.assertGreater((box.bounding_box()["y"] - bounds["y"]) / bounds["height"], .55)
-                    results.nth(0).locator("button").nth(1).click()
-                    expect(preview.locator("figcaption")).to_have_text("Seite 1")
+                    first = results.first.locator("button").nth(1)
+                    first.press("Enter")
+                    title = results.first.locator("[data-reader-find-preview] figcaption")
+                    expect(title).to_have_text("Seite 1")
+                    expect(title).to_be_focused()
+                    expect(title).to_be_in_viewport()
                     self.assertLess(float(box.evaluate("e => parseFloat(e.style.top)")), 15)
+                    title.press("Escape")
+                    expect(first).to_be_focused()
+                    expect(preview).to_be_hidden()
                     results.nth(1).locator("button").first.click()
                     expect(preview).to_be_hidden()
                     expect(page.locator("[data-reader-pdf-frame]")).to_have_attribute("src", re.compile(r"#page=2$"))

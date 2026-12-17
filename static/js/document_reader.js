@@ -352,7 +352,7 @@
         && boxes.every(box => Array.isArray(box) && box.length === 4 &&
           box.every(x => Number.isFinite(x) && x >= 0 && x <= 1) && box[0] < box[2] && box[1] < box[3]);
     };
-    const showPreview = async (hit, query) => {
+    const showPreview = async (hit, query, item, trigger) => {
       clearPreview();
       const serial = previewSerial;
       previewStatus.textContent = preview.dataset.loading;
@@ -365,6 +365,13 @@
         if (!validPreview(found)) throw new Error('No precise PDF highlight');
         const title = document.createElement('figcaption');
         title.textContent = labels.pageLabel + ' ' + hit.page;
+        title.tabIndex = -1;
+        title.addEventListener('keydown', event => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          clearPreview();
+          trigger.focus();
+        });
         const surface = document.createElement('div');
         surface.className = 'position-relative';
         const img = document.createElement('img');
@@ -382,9 +389,13 @@
           box.style.height = (100 * (bottom - top)) + '%';
           surface.append(box);
         }
+        // Keep a single preview beside the selected result, not below the whole list.
+        item.append(preview);
         preview.append(title, surface);
         preview.hidden = false;
         previewStatus.textContent = title.textContent;
+        // Don't reclaim focus if the user moved on while the raster arrived.
+        if (document.activeElement === trigger) title.focus();
       } catch (_) {
         if (serial === previewSerial) previewStatus.textContent = preview.dataset.unavailable;
       }
@@ -412,7 +423,7 @@
         show.className = 'btn btn-sm btn-outline-secondary ms-2';
         show.textContent = preview.dataset.button;
         show.setAttribute('aria-label', preview.dataset.button + ': ' + labels.pageLabel + ' ' + hit.page);
-        show.addEventListener('click', () => showPreview(hit, query));
+        show.addEventListener('click', () => showPreview(hit, query, item, show));
         item.append(show);
       }
       results.append(item);
