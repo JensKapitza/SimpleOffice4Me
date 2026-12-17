@@ -81,9 +81,13 @@ def read_worker_readiness(report: object, enabled: set[str], *, now: int) -> dic
     return _diagnose_report(report, enabled, now=now)[1]
 
 
+def _unavailable_readiness(enabled: set[str]) -> dict[str, str]:
+    return {profile: "unavailable" for profile in sorted(set(LINUX_REMOTE_PRESETS).intersection(enabled))}
+
+
 def _diagnose_report(report: object, enabled: set[str], *, now: int) -> tuple[str, dict[str, str]]:
-    profiles = set(LINUX_REMOTE_PRESETS).intersection(enabled)
-    unknown = {profile: "unavailable" for profile in sorted(profiles)}
+    unknown = _unavailable_readiness(enabled)
+    profiles = set(unknown)
     if (type(report) is not dict or set(report) != {"schema", "checked_at", "profiles"}
             or type(report["schema"]) is not int or report["schema"] != 1
             or type(now) is not int or now < 1
@@ -103,10 +107,10 @@ def configured_worker_readiness(enabled: set[str], *, now: int) -> dict[str, str
     return configured_worker_diagnosis(enabled, now=now)[1]
 
 
-def configured_worker_diagnosis(enabled: set[str], *, now: int) -> tuple[str, dict[str, str]]:
+def configured_worker_diagnosis(enabled: set[str], *, now: int | None = None) -> tuple[str, dict[str, str]]:
     """Read only the deployment-owned report; return neutral diagnostics without paths."""
     path = os.environ.get("SIMPLEOFFICE_LINUX_WORKER_STATUS_FILE", "")
-    unavailable = read_worker_readiness(None, enabled, now=now)
+    unavailable = _unavailable_readiness(enabled)
     if not path:
         return "unconfigured", unavailable
     if not Path(path).is_absolute() or "\x00" in path:
@@ -130,7 +134,10 @@ def configured_worker_diagnosis(enabled: set[str], *, now: int) -> tuple[str, di
         return "missing", unavailable
     except (OSError, ValueError, RecursionError, AttributeError):
         return "invalid", unavailable
-    return _diagnose_report(report, enabled, now=now)
+    # A worker may replace its report while this request is reading it.
+    # Sample the clock after the read, without relaxing the expiry or future check.
+    return _diagnose_report(report, enabled, now=int(time.time()) if now is None else now)
+
 
 def _unique_keys(items: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}

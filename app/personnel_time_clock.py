@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from functools import wraps
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
@@ -188,7 +189,7 @@ def _dashboard_clock_context() -> dict[str, Any]:
     if employee is None:
         return {"dashboard_clock": None}
     shown = personnel._local_now().date()
-    state = personnel._punch_state(int(employee["id"]), shown)
+    state = personnel._live_punch_state(int(employee["id"]))
     summary = personnel._day_summary(int(employee["id"]), shown)
     return {
         "dashboard_clock": {
@@ -272,9 +273,28 @@ def _reason() -> str:
     return value[:1000]
 
 
+def _manual_punch_transaction(handler):
+    @wraps(handler)
+    def locked(*args, **kwargs):
+        _require_admin()
+        db = get_db()
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            return handler(*args, **kwargs)
+        finally:
+            if db.in_transaction:
+                db.rollback()
+    return locked
+
+
 def _ensure_open_month(employee_id: int, shown: date) -> None:
     if personnel.month_is_closed(employee_id, shown.strftime("%Y-%m")):
         raise ValueError("Dieser Arbeitszeitmonat ist bereits festgeschrieben")
+
+    from .personnel_shift_reporting import has_boundary_transition
+
+    if has_boundary_transition(employee_id, shown, personnel._personnel_timezone()):
+        raise ValueError("Für diese Nachtschicht müssen beide Tage gemeinsam korrigiert werden.")
 
 
 def _refresh_flex(employee: Any, shown: date) -> None:
@@ -295,7 +315,7 @@ def _employees_for_admin() -> list[dict[str, Any]]:
     for row in get_db().execute("SELECT * FROM employee WHERE active=1 ORDER BY id").fetchall():
         item = dict(row)
         item["name"] = names.get(int(row["id"]), f"Mitarbeiter {row['id']}")
-        item["state"] = personnel._punch_state(int(row["id"]), personnel._local_now().date())
+        item["state"] = personnel._live_punch_state(int(row["id"]))
         rows.append(item)
     return rows
 
@@ -312,29 +332,11 @@ def dashboard_self_punch(action: str):
         employee = ensure_admin_time_account()
     if employee is None:
         abort(403)
-    employee_id = int(employee["id"])
-    shown = personnel._local_now().date()
     try:
-        _ensure_open_month(employee_id, shown)
-    except ValueError as exc:
+        personnel._store_live_punch(employee, action, int(user["id"]), personnel._local_now(), utc_now())
+    except personnel.LivePunchRejected as exc:
         flash(str(exc))
         return redirect(url_for("documents.dashboard"))
-    state = personnel._punch_state(employee_id, shown)
-    summary = personnel._day_summary(employee_id, shown)
-    if int(summary["work_minutes"]) >= 10 * 60 and state == "clock_in" and action != "clock_out":
-        flash("Nach 10 Stunden ist nur noch Gehen zulässig.")
-        return redirect(url_for("documents.dashboard"))
-    if action not in _ALLOWED.get(state, set()):
-        flash("Diese Buchung passt nicht zum aktuellen Stempelstatus.")
-        return redirect(url_for("documents.dashboard"))
-    db = get_db()
-    db.execute(
-        "INSERT INTO employee_punch(employee_id,action,occurred_at,recorded_by) VALUES(?,?,?,?)",
-        (employee_id, action, utc_now(), int(user["id"])),
-    )
-    if action == "clock_out":
-        _refresh_flex(employee, shown)
-    db.commit()
     flash(f"{_ACTION_LABELS[action]} gespeichert.")
     return redirect(url_for("documents.dashboard"))
 
@@ -399,7 +401,7 @@ def index():
         summary=summary,
         action_labels=_ACTION_LABELS,
         allowed=_ALLOWED,
-        current_state=personnel._punch_state(selected_id, local_today),
+        current_state=personnel._live_punch_state(selected_id),
         month_closed=personnel.month_is_closed(selected_id, shown.strftime("%Y-%m")),
     )
 
@@ -411,38 +413,26 @@ def quick_punch(employee_id: int, action: str):
     if action not in personnel.PUNCH_ACTIONS:
         abort(404)
     employee = _employee(employee_id)
-    shown = personnel._local_now().date()
+    now = personnel._local_now()
+    shown = now.date()
+
+    def audit_after(row):
+        _audit(employee_id, "admin_quick_punch", punch_id=int(row["id"]), after=_punch_payload(row),
+               reason="Chef-Stempelung jetzt")
+
     try:
-        _ensure_open_month(employee_id, shown)
-    except ValueError as exc:
+        personnel._store_live_punch(employee, action, int(g.user["id"]), now, utc_now(), audit_after=audit_after)
+    except personnel.LivePunchRejected as exc:
         flash(str(exc))
         return _redirect(employee_id, shown)
-    state = personnel._punch_state(employee_id, shown)
-    summary = personnel._day_summary(employee_id, shown)
-    if int(summary["work_minutes"]) >= 10 * 60 and state == "clock_in" and action != "clock_out":
-        flash("Nach 10 Stunden ist nur noch Gehen zulässig.")
-        return _redirect(employee_id, shown)
-    if action not in _ALLOWED.get(state, set()):
-        flash("Diese Buchung passt nicht zum aktuellen Stempelstatus des Mitarbeiters.")
-        return _redirect(employee_id, shown)
-    db = get_db()
-    cursor = db.execute(
-        "INSERT INTO employee_punch(employee_id,action,occurred_at,recorded_by) VALUES(?,?,?,?)",
-        (employee_id, action, utc_now(), int(g.user["id"])),
-    )
-    row = db.execute("SELECT * FROM employee_punch WHERE id=?", (int(cursor.lastrowid),)).fetchone()
-    _audit(employee_id, "admin_quick_punch", punch_id=int(row["id"]), after=_punch_payload(row), reason="Chef-Stempelung jetzt")
-    if action == "clock_out":
-        _refresh_flex(employee, shown)
-    db.commit()
     flash(f"{_ACTION_LABELS[action]} für Mitarbeiter gespeichert.")
     return _redirect(employee_id, shown)
 
 
 @bp.post("/<int:employee_id>/add")
 @login_required
+@_manual_punch_transaction
 def add_punch(employee_id: int):
-    _require_admin()
     employee = _employee(employee_id)
     action = str(request.form.get("action", ""))
     if action not in personnel.PUNCH_ACTIONS:
@@ -474,8 +464,8 @@ def add_punch(employee_id: int):
 
 @bp.post("/punch/<int:punch_id>/edit")
 @login_required
+@_manual_punch_transaction
 def edit_punch(punch_id: int):
-    _require_admin()
     db = get_db()
     row = db.execute("SELECT * FROM employee_punch WHERE id=?", (punch_id,)).fetchone()
     if row is None:
@@ -514,8 +504,8 @@ def edit_punch(punch_id: int):
 
 @bp.post("/punch/<int:punch_id>/delete")
 @login_required
+@_manual_punch_transaction
 def delete_punch(punch_id: int):
-    _require_admin()
     db = get_db()
     row = db.execute("SELECT * FROM employee_punch WHERE id=?", (punch_id,)).fetchone()
     if row is None:

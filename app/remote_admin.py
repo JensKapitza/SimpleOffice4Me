@@ -1,8 +1,6 @@
 """Administrator UI for the optional SimpleOffice Remote companion features."""
 from __future__ import annotations
 
-import time
-
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 
 from .access_control import audit, is_admin
@@ -56,7 +54,7 @@ def index():
         except LinuxRemotePresetStateError:
             preset_error = True
     worker_state, worker_profiles = (
-        configured_worker_diagnosis(linux_presets, now=int(time.time())) if linux_presets else ("", {})
+        configured_worker_diagnosis(linux_presets) if linux_presets else ("", {})
     )
     return render_template(
         "admin/remote.html", agent=status(_root()), apps=_catalog().all(), users=users,

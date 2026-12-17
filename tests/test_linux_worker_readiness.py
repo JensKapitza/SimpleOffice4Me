@@ -110,6 +110,36 @@ class LinuxWorkerReadinessTest(unittest.TestCase):
                 target.write_text("invalid", encoding="utf-8")
                 self.assertEqual(("invalid", unknown), configured_worker_diagnosis(enabled, now=101))
 
+    def test_diagnosis_samples_time_after_opening_report(self):
+        enabled = {"gedit"}
+        known = {"gedit": "missing_program"}
+        unknown = {"gedit": "unavailable"}
+        real_open = os.open
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work) / "worker.json"
+            replacement = Path(work) / "next.json"
+            for checked_at, start, after_open, expected in (
+                (101, 100, 101, ("current", known)),
+                (100, 119, 120, ("expired", unknown)),
+                (102, 100, 101, ("invalid", unknown)),
+            ):
+                with self.subTest(checked_at=checked_at, after_open=after_open):
+                    target.write_text("{}", encoding="utf-8")
+                    replacement.write_text(json.dumps({"schema": 1, "checked_at": checked_at,
+                                                       "profiles": known}), encoding="utf-8")
+                    clock = start
+
+                    def open_after_publication(*args, **kwargs):
+                        nonlocal clock
+                        replacement.replace(target)
+                        clock = after_open
+                        return real_open(*args, **kwargs)
+
+                    with patch.dict(os.environ, {"SIMPLEOFFICE_LINUX_WORKER_STATUS_FILE": str(target)}), patch(
+                        "simpleoffice_linux_worker_readiness.os.open", side_effect=open_after_publication,
+                    ), patch("simpleoffice_linux_worker_readiness.time.time", side_effect=lambda: clock):
+                        self.assertEqual(expected, configured_worker_diagnosis(enabled))
+
     def test_metadata_failure_closes_descriptor_without_opening_stream(self):
         real_open = os.open
         descriptors = []
