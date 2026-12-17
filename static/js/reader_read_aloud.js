@@ -55,6 +55,13 @@
     return new Blob([bytes], {type: wavMime});
   }
 
+  function canonicalOcrIsbn(value) {
+    if (typeof value !== 'string' || value.length !== 13 || !/^97[89][0-9]{10}$/.test(value)) return false;
+    let sum = 0;
+    for (let i = 0; i < 13; i++) sum += Number(value[i]) * (i % 2 ? 3 : 1);
+    return sum % 10 === 0;
+  }
+
   async function readOcrText(response) {
     const type = response.headers.get('Content-Type')?.split(';', 1)[0].toLowerCase();
     if (type !== 'text/plain' && type !== 'application/json') throw new Error('Unexpected OCR response');
@@ -64,7 +71,7 @@
     if (typeof text !== 'string' || !text.trim() || Array.from(text).length > maxOcrTextCharacters)
       throw new Error('Invalid OCR text');
     if (!Array.isArray(isbns) || isbns.length > 8 ||
-        !isbns.every(value => typeof value === 'string' && /^(?:[0-9]{9}[0-9X]|[0-9]{13})$/.test(value)))
+        new Set(isbns).size !== isbns.length || !isbns.every(canonicalOcrIsbn))
       return {text, isbns: []};
     return {text, isbns};
   }

@@ -928,3 +928,28 @@ test('OCR status reports the localized ISBN count without reading numbers or kee
   await none;
   assert.equal(f.status.textContent, 'Recognized text on page 5.');
 });
+
+test('OCR ISBN response requires distinct canonical checksum-valid book codes', async () => {
+  const f = fixture({textUrl: '/reader/book/pdf/ocr-text', isbnPreview: true});
+  for (const isbns of [
+    ['9783161484101'], ['4006381333931'], ['0306406152'],
+    ['9783161484100', '9783161484100'],
+    ['9783161484100', '9783161484101'], ['9783161484100\n'],
+  ]) {
+    const pending = f['ocr-text'].fire('click');
+    f.requests.shift().resolve(response(JSON.stringify({text: 'Book scan', isbns}), 'application/json'));
+    await pending;
+    assert.equal(f['ocr-output'].value, 'Book scan');
+    assert.equal(f['ocr-isbn'].hidden, true);
+    assert.equal(f['ocr-isbn-values'].textContent, '');
+    assert.doesNotMatch(f.status.textContent, /ISBN/);
+  }
+  const pending = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response(JSON.stringify({
+    text: 'Book scan', isbns: ['9783161484100', '9791234567896'],
+  }), 'application/json'));
+  await pending;
+  assert.equal(f['ocr-isbn'].hidden, false);
+  assert.equal(f['ocr-isbn-values'].textContent, '9783161484100, 9791234567896');
+  assert.match(f.status.textContent, /2 ISBN/);
+});

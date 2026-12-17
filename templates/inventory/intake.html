@@ -50,6 +50,9 @@
       <span class="fa-solid fa-barcode me-2" aria-hidden="true"></span><code translate="no"></code>
     </div>
     <p class="mb-0 mt-2" role="status" aria-live="polite"></p>
+    <p class="form-text mb-0" data-intake-tab-count hidden aria-live="polite"
+       data-singular="{{ 'This tab: 1 confirmed draft.' if g.language == 'en' else 'In diesem Tab: 1 bestätigter Entwurf.' }}"
+       data-plural="{{ 'This tab: {count} confirmed drafts.' if g.language == 'en' else 'In diesem Tab: {count} bestätigte Entwürfe.' }}"></p>
     <button type="button" data-intake-open-saved hidden class="btn btn-outline-primary align-self-start mt-2">Gespeicherten Entwurf öffnen</button>
   </div>
   <h2 class="h4">Erfasste Entwürfe</h2>

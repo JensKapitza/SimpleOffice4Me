@@ -39,7 +39,8 @@
       if (file.size > maxBytes) throw new Error('size');
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (current !== revision) return;
-      const entries = await SimpleOfficePhaseGridCanvas.unpack(bytes);
+      const entries = await (globalThis.SimpleOfficeArchive
+        ? globalThis.SimpleOfficeArchive.unpack(bytes, file.name) : SimpleOfficePhaseGridCanvas.unpack(bytes));
       if (current !== revision) return;
       const usedNames = new Set(entries.map(entry => nameKey(entry.name)));
       for (const entry of entries) {
