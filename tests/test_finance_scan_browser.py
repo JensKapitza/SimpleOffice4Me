@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import re
 import threading
 import unittest
 from pathlib import Path
@@ -93,7 +94,9 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             bucket.locator("summary").press("Enter")
                             expect(bucket).to_have_attribute("open", "")
                             row = bucket.locator("li").filter(has_text="Auszug-A.csv")
-                            row.get_by_role("link", name="Buchungen zu diesem Import anzeigen").press("Enter")
+                            first_link = row.get_by_role("link", name="Buchungen zu diesem Import anzeigen")
+                            expect(first_link).to_have_accessible_description(re.compile(r"^\d+\. Auszug-A\.csv$"))
+                            first_link.press("Enter")
                             bookings = page.locator("#bank-bookings")
                             expect(bookings.get_by_text("Händler Eins", exact=True).first).to_be_visible()
                             expect(bookings.get_by_text("Händler Zwei", exact=True)).to_have_count(0)

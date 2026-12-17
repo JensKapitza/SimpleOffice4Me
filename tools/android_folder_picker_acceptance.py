@@ -4,12 +4,16 @@ from __future__ import annotations
 import hashlib
 import re
 import tempfile
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 FILES_PACKAGES = {"com.android.documentsui", "com.google.android.documentsui"}
+APP_PACKAGE = "de.simpleoffice4me.android"
 TEST_DIRECTORY = "SimpleOffice-Test"
+SINGLE_NAME = "simpleoffice-single-picker-proof.txt"
+SINGLE_BYTES = b"SimpleOffice native single-file picker fixture\n" * 32
 FIXTURE_PATHS = {
     "eins/same.txt": b"SimpleOffice synthetic folder fixture A\n" * 1700,
     "zwei/same.txt": b"SimpleOffice synthetic folder fixture B distinct\n" * 1600,
@@ -66,8 +70,8 @@ def picker_step(device, predicate, label):
         raise
 
 
-def pick_fixture_folder(device, storage_label: str) -> None:
-    """Tap visible Files controls only; never supply an injected URI or result."""
+def enter_fixture_folder(device, storage_label: str, *, selected_name: str | None = None):
+    """Reach a visible test folder or a named file already on screen."""
     labels = {"internal storage", "interner speicher", storage_label.strip().casefold()} - {""}
 
     def folder(node):
@@ -80,11 +84,16 @@ def pick_fixture_folder(device, storage_label: str) -> None:
         return exact_text(node, labels)
 
     # A picker can open with its root drawer expanded or in the last visited directory.
-    choices = (folder, documents, storage, drawer_trigger)
+    def file(node):
+        return selected_name is not None and exact_text(node, {selected_name.casefold()})
+
+    choices = (file, folder, documents, storage, drawer_trigger)
     node = picker_step(device, lambda item: any(test(item) for test in choices),
                        "Files fixture, Documents, storage root or navigation")
     visible = [node, *device.nodes()]
     node = next(candidate for test in choices for candidate in visible if test(candidate))
+    if file(node):
+        return node
     if drawer_trigger(node):
         device.click(node)
         node = picker_step(device, storage, "emulator internal storage")
@@ -97,6 +106,12 @@ def pick_fixture_folder(device, storage_label: str) -> None:
     if not folder(node):
         raise AssertionError("Expected the named synthetic fixture folder")
     device.click(node)
+    return None
+
+
+def pick_fixture_folder(device, storage_label: str) -> None:
+    """Tap visible Files controls only; never supply an injected URI or result."""
+    enter_fixture_folder(device, storage_label)
     device.click(picker_step(device, use_folder, "Use this folder"))
     device.click(picker_step(device, confirm_folder, "Android folder permission confirmation"))
 
@@ -163,6 +178,28 @@ def imported_documents(page):
     })""")
 
 
+def find_new_original_href(before, after, filename: str) -> str:
+    def by_href(rows):
+        result = {}
+        for path, href in rows:
+            if not isinstance(href, str) or not href or href in result:
+                raise AssertionError("Expected distinct original-file links for each document row")
+            result[href] = path
+        return result
+
+    previous, current = by_href(before), by_href(after)
+    if any(current.get(href) != path for href, path in previous.items()):
+        raise AssertionError("Previous originals did not survive the single-file import")
+    added = current.keys() - previous.keys()
+    if len(added) == 1:
+        href, = added
+        # Single imports are nested (normally inbox/name, or archive/hash/name).
+        # Folder assertions still use parent/name; only this check needs the base name.
+        if current[href].rsplit("/", 1)[-1] == filename:
+            return href
+    raise AssertionError("Expected one new original with the exact selected filename")
+
+
 def same_origin_document_url(origin, raw_href):
     path = urlsplit(raw_href)
     if path.scheme or path.netloc or not path.path.startswith("/documents/"):
@@ -224,3 +261,113 @@ def verify_restored_import(page, origin: str) -> None:
     for path, href in rows:
         verify_original_bytes(page, origin, href, FIXTURE_PATHS[path])
     print("simpleoffice_android_folder_picker_reopen_import=pass", flush=True)
+
+def pick_fixture_file(device, storage_label: str) -> None:
+    node = enter_fixture_folder(device, storage_label, selected_name=SINGLE_NAME)
+    if node is None:
+        node = picker_step(device, lambda item: exact_text(item, {SINGLE_NAME.casefold()}),
+                           "synthetic single file in Android Files")
+    device.click(node)
+
+
+def resumed_activity_package(dump: str) -> str | None:
+    # Only use a top/resumed ActivityRecord; history and mFocusedApp can
+    # name a different owner. Disagreement or unknown formats are not proof.
+    top, fallback = set(), set()
+    for line in dump.splitlines():
+        field = re.fullmatch(r"\s*(m?topResumedActivity|mResumedActivity)\s*[:=]\s*(.*?)\s*",
+                             line, re.I)
+        if field:
+            component = re.search(r"^ActivityRecord\{[^}]*?\bu[0-9]+\s+([A-Za-z0-9_.]+)/", field[2])
+            (fallback if field[1].casefold() == "mresumedactivity" else top).add(
+                component[1] if component else None
+            )
+    packages = top or fallback
+    return next(iter(packages)) if len(packages) == 1 else None
+
+
+def active_file_picker_owner(device, allowed):
+    # UIAutomator uses the active window. Confirm that its owner also matches
+    # Android's resumed activity immediately before allowing a Back event.
+    nodes = device.nodes()
+    package = resumed_activity_package(device.adb("shell", "dumpsys", "activity", "activities", timeout=5))
+    if (package in allowed and nodes and nodes[0].get("package") == package
+            and any(node.get("package") == package and node.get("enabled") == "true" for node in nodes)):
+        return package
+    return None
+
+
+def cancel_single_file_picker(page, device) -> None:
+    from tools.android_sms_download_acceptance import wait_for
+
+    deadline = time.monotonic() + 35
+    back_events = 0
+
+    def wait_owner(allowed, label):
+        return wait_for(lambda: active_file_picker_owner(device, allowed), label, deadline - time.monotonic())
+
+    try:
+        # Back can close the picker or first dismiss an in-picker UI state.
+        # Only repeat after a fresh foreground observation, never from the app.
+        owner = wait_owner(FILES_PACKAGES, "active Android Files picker")
+        while owner in FILES_PACKAGES and back_events < 4:
+            device.adb("shell", "input", "keyevent", "KEYCODE_BACK", timeout=5)
+            back_events += 1
+            allowed = FILES_PACKAGES | {APP_PACKAGE} if back_events < 4 else {APP_PACKAGE}
+            owner = wait_owner(allowed, "Android Files or SimpleOffice after Back")
+
+        # An empty file input is not a return signal. Poll focus via timer
+        # because a hidden WebView can pause animation frames.
+        page.wait_for_function(
+            "() => document.visibilityState === 'visible' && document.hasFocus()",
+            polling=100,
+            timeout=15000,
+        )
+    except Exception:
+        print(f"simpleoffice_android_single_file_picker_back_events={back_events}", flush=True)
+        device.foreground("single-file-picker-return")
+        raise
+
+
+def verify_single_import(page, device, origin: str, serial: str) -> None:
+    from playwright.sync_api import expect
+
+    if not safe_emulator(serial, device.adb("shell", "getprop", "ro.hardware").strip()):
+        raise AssertionError("This test can only seed a disposable Android emulator")
+    base = f"/sdcard/Documents/{TEST_DIRECTORY}/{SINGLE_NAME}"
+    device.adb("shell", "test", "!", "-e", base)
+    with tempfile.TemporaryDirectory(prefix="simpleoffice-single-file-") as directory:
+        source = Path(directory) / SINGLE_NAME
+        source.write_bytes(SINGLE_BYTES)
+        device.adb("push", str(source), base)
+    model = device.adb("shell", "getprop", "ro.product.model").strip()
+    pick = page.locator("#pick-document-files")
+    submit = page.locator("#document-upload-form button[type=submit]")
+    rows = page.locator(".document-tree-document")
+    expect(rows).to_have_count(len(FIXTURE_PATHS))
+    before_import = imported_documents(page)
+    expected_documents_url = page.url
+    pick.click()
+    cancel_single_file_picker(page, device)
+    expect(page).to_have_url(expected_documents_url)
+    expect(page.locator("#document-files")).to_have_js_property("value", "")
+    expect(rows).to_have_count(len(FIXTURE_PATHS))
+    if set(map(tuple, imported_documents(page))) != set(map(tuple, before_import)):
+        raise AssertionError("Cancelling the file picker changed the original document rows")
+    print("simpleoffice_android_single_file_picker_cancel=pass", flush=True)
+
+    pick.click()
+    pick_fixture_file(device, model)
+    selected = page.locator("#document-files")
+    expect(selected).to_have_value(re.compile(re.escape(SINGLE_NAME) + "$"))
+    expect(rows).to_have_count(len(FIXTURE_PATHS))
+    documents = origin + "/documents"
+    with page.expect_event("framenavigated", predicate=lambda frame: (
+        frame == page.main_frame and frame.url in {documents, documents + "/"}
+    ), timeout=60000):
+        submit.click()
+    page.wait_for_load_state("domcontentloaded")
+    expect(rows).to_have_count(len(FIXTURE_PATHS) + 1)
+    new_href = find_new_original_href(before_import, imported_documents(page), SINGLE_NAME)
+    verify_original_bytes(page, origin, new_href, SINGLE_BYTES)
+    print("simpleoffice_android_single_file_picker_import_refresh=pass", flush=True)

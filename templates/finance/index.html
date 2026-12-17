@@ -243,10 +243,11 @@
       <ul class="list-group list-group-flush">
       {% for batch in statement_imports %}
         <li class="list-group-item px-0">
-          <strong class="text-break">{{ batch.source_name or ('Import without filename' if g.language == 'en' else 'Import ohne Dateinamen') }}</strong>
+          <strong class="text-break" id="statement-import-name-{{ loop.index }}"><span class="visually-hidden">{{ loop.index }}. </span>{{ batch.source_name or ('Import without filename' if g.language == 'en' else 'Import ohne Dateinamen') }}</strong>
           <div class="small">{{ batch.period_start or '–' }} – {{ batch.period_end or '–' }}
             · {{ batch.row_count }} {{ 'source rows' if g.language == 'en' else 'Quellzeilen' }}</div>
           <a href="{{ url_for('.index', account_id=selected_account_id, booking_import=batch.batch_id, _anchor='bank-bookings') }}"
+             aria-describedby="statement-import-name-{{ loop.index }}"
              {% if booking_view.batch and booking_view.batch.batch_id == batch.batch_id %}aria-current="true"{% endif %}>{{ 'Show bookings for this import' if g.language == 'en' else 'Buchungen zu diesem Import anzeigen' }}</a>
         </li>
       {% else %}
