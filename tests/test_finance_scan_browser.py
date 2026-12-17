@@ -71,12 +71,14 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         second, _ = store.create_import_batch(own, {"source_name": "Auszug-B.csv", "row_count": 1}, "owner")
         foreign, _ = store.create_import_batch(other, {"source_name": "Privat-Fremd.csv"}, "other")
         repeat, _ = store.create_import_batch(own, {"source_name": "Ueberlappend.csv", "row_count": 1}, "owner")
+        saved_rows = []
         for batch, name in ((first, "Händler Eins"), (second, "Händler Zwei")):
-            store.import_bank_transaction({
+            booked, _ = store.import_bank_transaction({
                 "account_id": own, "import_batch_id": batch["batch_id"], "booking_date": "2026-12-01",
-                "amount_cents": -2490, "counterparty_name": name, "purpose": "Zweck " + name,
+                "amount_cents": -2490, "counterparty_name": "Händler Demo", "purpose": "Zweck " + name,
                 "value_date": "2026-12-02", "bank_transaction_id": name,
             }, "owner")
+            saved_rows.append(booked["transaction_id"])
         _, status = store.import_bank_transaction({
             "account_id": own, "import_batch_id": repeat["batch_id"], "booking_date": "2026-12-01",
             "amount_cents": -2490, "counterparty_name": "Händler Eins", "purpose": "Händler Eins",
@@ -106,8 +108,11 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             expect(first_link).to_have_accessible_description(re.compile(r"^\d+\. Auszug-A\.csv$"))
                             first_link.press("Enter")
                             bookings = page.locator("#bank-bookings")
-                            expect(bookings.get_by_text("Händler Eins", exact=True).first).to_be_visible()
-                            expect(bookings.get_by_text("Händler Zwei", exact=True)).to_have_count(0)
+                            expect(bookings.get_by_text("Händler Demo", exact=True)).to_be_visible()
+                            expect(bookings.get_by_text("Zweck Händler Zwei", exact=True)).to_have_count(0)
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_attribute(
+                                "href", re.compile("/transactions/" + re.escape(saved_rows[0]) + "/matches$"),
+                            )
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(1)
                             expect(bookings.locator("input[name=booking_import]")).to_have_value(first["batch_id"])
                             page.goto(base + "?account_id=" + own + "&booking_import=" + repeat["batch_id"])
@@ -115,7 +120,7 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
                             page.goto(base + "?account_id=" + own)
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(2)
-                            self._check_booking_detail_preferences(page, bookings, expect)
+                            self._check_booking_detail_preferences(page, bookings, saved_rows, expect)
                             page.goto(base + "?account_id=" + own + "&booking_import=" + foreign["batch_id"])
                             expect(bookings.get_by_role("alert")).to_contain_text("nicht verfügbar")
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
@@ -125,12 +130,23 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
             finally:
                 browser.close()
 
-    def _check_booking_detail_preferences(self, page, bookings, expect):
+    def _check_booking_detail_preferences(self, page, bookings, saved_rows, expect):
         details = bookings.locator("details[data-record-level]")
         purposes = bookings.get_by_text("Zweck Händler Eins", exact=True)
         preference = bookings.get_by_label("Buchungsansicht")
         key = "simpleoffice.record-table.detail.v1.finance-bookings"
         expect(details).to_have_count(2)
+        actions = bookings.get_by_role("link", name="Zuordnen")
+        targets = set()
+        for i in range(2):
+            description = f"Zeile {i + 1} Händler Demo 2026-12-01"
+            expect(details.nth(i).locator("summary")).to_have_accessible_description(description)
+            expect(actions.nth(i)).to_have_accessible_description(description)
+            url = actions.nth(i).get_attribute("href")
+            target = re.search(r"/transactions/([^/]+)/matches$", url)
+            self.assertIsNotNone(target)
+            targets.add(target.group(1))
+        self.assertEqual(set(saved_rows), targets)
         expect(purposes).to_be_hidden()
         details.first.locator("summary").press("Enter")
         expect(details.first).to_have_attribute("open", "")
