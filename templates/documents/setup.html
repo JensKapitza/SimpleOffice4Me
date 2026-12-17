@@ -18,8 +18,8 @@
                             ('team', 'With a team and staff administration', 'Mit Team und Personalverwaltung')] %}
           {% for value, label_en, label_de in choices %}
             <div class="form-check">
-              <input class="form-check-input" type="radio" name="usage_mode" id="usage-{{ value }}" value="{{ value }}" required {% if setup.usage_mode == value %}checked{% endif %}>
-              <label class="form-check-label" for="usage-{{ value }}">{{ label_en if en else label_de }}</label>
+              <input class="form-check-input" type="radio" name="usage_mode" id="usage-{{ value }}" value="{{ value }}" required {% if value == 'solo_projects' and not feature_enabled('projects') %}disabled{% endif %} {% if setup.usage_mode == value %}checked{% endif %}>
+              <label class="form-check-label" for="usage-{{ value }}">{{ label_en if en else label_de }}{% if value == 'solo_projects' and not feature_enabled('projects') %} ({{ 'project access needed' if en else 'Projektzugriff erforderlich' }}){% endif %}</label>
             </div>
           {% endfor %}
         </fieldset>

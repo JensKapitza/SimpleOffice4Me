@@ -100,3 +100,41 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertEqual(403, self.client.get(CLOCK).status_code)
         self.assertEqual(303, self.usage("solo_projects").status_code)
         self.assertIn(b"0:02:05", self.client.get(CLOCK).data)
+
+    def test_revoke_project_access_leaves_only_the_owners_stop_and_setup_return(self):
+        other = app.test_client()
+        with app.app_context():
+            connection = db.get_db()
+            connection.execute(
+                "INSERT INTO user(username,password,created_at,updated_at) VALUES(?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                ("revoked", generate_password_hash("test-only-api-password")),
+            )
+            connection.commit()
+        self._login(other, "revoked")
+        with other.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
+        csrf = self._csrf_headers(other, SETUP)
+        self.assertEqual(303, self.usage("solo_projects", other, csrf).status_code)
+        data = {"action": "start", "project_id": self.project["project_id"]}
+        self.assertEqual(303, self.action(other, csrf, **data).status_code)
+        with app.app_context():
+            connection = db.get_db()
+            user = connection.execute("SELECT id FROM user WHERE username=?", ("revoked",)).fetchone()[0]
+            timer = str(connection.execute("SELECT id FROM personal_project_timer WHERE user_id=?", (user,)).fetchone()[0])
+            connection.execute(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES(?,?,?,CURRENT_TIMESTAMP)",
+                (user, "projects", 0),
+            )
+            connection.commit()
+        page = other.get(CLOCK)
+        self.assertEqual(200, page.status_code)
+        self.assertIn("Projektzugriff wurde entzogen".encode(), page.data)
+        self.assertNotIn(b"Privates Demoprojekt", page.data)
+        self.assertNotIn(b"abgeschlossene Messungen", page.data)
+        self.assertEqual(403, self.action(other, csrf, **data).status_code)
+        self.assertEqual(404, self.action(other, csrf, action="stop", timer_id=str(int(timer) + 1)).status_code)
+        stopped = self.action(other, csrf, action="stop", timer_id=timer)
+        self.assertEqual(303, stopped.status_code)
+        self.assertIn("/setup#usage-mode", stopped.headers["Location"])
+        self.assertEqual(403, other.get(CLOCK).status_code)
+        self.assertEqual(303, self.usage("team", other, csrf).status_code)

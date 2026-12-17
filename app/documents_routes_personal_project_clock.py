@@ -43,6 +43,8 @@ def save_usage_mode():
     mode = request.form.get("usage_mode", "")
     if mode not in USAGE_MODES or len(request.form.getlist("usage_mode")) != 1:
         abort(400)
+    if mode == "solo_projects" and not has_feature(g.user, "projects"):
+        abort(403)
     db = get_db()
     db.execute("BEGIN IMMEDIATE")
     try:
@@ -60,11 +62,15 @@ def save_usage_mode():
 @bp.route("/projects/private-clock", methods=("GET", "POST"))
 @login_required
 def personal_project_clock():
-    if account_usage_mode() != "solo_projects" or not has_feature(g.user, "projects"):
+    if account_usage_mode() != "solo_projects":
         abort(403)
     user_id = int(g.user["id"])
     db = get_db()
-    projects = {row["project_id"]: row for row in _projects().projects()}
+    project_access = has_feature(g.user, "projects")
+    running = _running(db, user_id)
+    if not project_access and (running is None or request.method == "POST" and request.form.get("action") != "stop"):
+        abort(403)
+    projects = {row["project_id"]: row for row in _projects().projects()} if project_access else {}
     if request.method == "POST":
         action = request.form.get("action")
         if action == "start":
@@ -73,7 +79,8 @@ def personal_project_clock():
                 abort(404)
             db.executescript(_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
-            if _setup().status(str(g.user["username"]))["usage_mode"] != "solo_projects":
+            if (_setup().status(str(g.user["username"]))["usage_mode"] != "solo_projects"
+                    or not has_feature(g.user, "projects")):
                 db.rollback()
                 abort(403)
             started = int(time())
@@ -85,6 +92,8 @@ def personal_project_clock():
             raw_id = request.form.get("timer_id", "")
             if not raw_id.isascii() or not raw_id.isdecimal() or not 1 <= len(raw_id) <= 18:
                 abort(400)
+            if not project_access and int(raw_id) != running["id"]:
+                abort(404)
             if _timer_exists(db):
                 db.execute(
                     "UPDATE personal_project_timer SET stopped=max(started, ?) "
@@ -93,13 +102,14 @@ def personal_project_clock():
         else:
             abort(400)
         db.commit()
+        if not project_access:
+            return redirect(url_for("documents.first_run_setup") + "#usage-mode", code=303)
         return redirect(url_for("documents.personal_project_clock"), code=303)
 
-    running = _running(db, user_id)
     rows = db.execute(
         "SELECT * FROM personal_project_timer WHERE user_id=? AND stopped IS NOT NULL ORDER BY id DESC LIMIT 20",
         (user_id,),
-    ).fetchall() if _timer_exists(db) else []
+    ).fetchall() if project_access and _timer_exists(db) else []
     fallback = "Project no longer available" if g.language == "en" else "Projekt nicht mehr verfügbar"
 
     def label(row):
@@ -114,7 +124,9 @@ def personal_project_clock():
     ]
     reply = make_response(render_template(
         "documents/personal_project_clock.html", projects=projects.values(), completed=completed,
-        running=running, running_project=label(running) if running else "", running_start=shown(running["started"]) if running else "",
+        running=running, stopping_only=not project_access,
+        running_project=label(running) if running and project_access else "",
+        running_start=shown(running["started"]) if running and project_access else "",
     ))
     reply.headers["Cache-Control"] = "private, no-store"
     return reply
