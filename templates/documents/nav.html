@@ -10,6 +10,7 @@
     <div class="collapse navbar-collapse" id="main-navigation">
       <div class="navbar-nav navigation-primary me-auto gap-xxl-1">
         <a class="nav-link" href="{{ url_for('documents.dashboard') }}">{{ tr('overview') }}</a>
+        <a class="nav-link" href="{{ url_for('feature_index.index') }}"{% if request.endpoint == 'feature_index.index' %} aria-current="page"{% endif %}>{{ 'All features' if g.language == 'en' else 'Alle Funktionen' }}</a>
 
         <div class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" id="nav-work" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Work' if g.language == 'en' else 'Arbeit' }}</a>
@@ -90,10 +91,10 @@
         <div class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" id="nav-admin" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Administration' if g.language == 'en' else 'Verwaltung' }}</a>
           <ul class="dropdown-menu" aria-labelledby="nav-admin">
-            <li><a class="dropdown-item" href="{{ url_for('personnel.index') }}">{{ 'Staff' if g.language == 'en' else 'Personal' }}</a></li>
+            {% if simpleoffice_usage_mode not in ('solo', 'solo_projects') %}<li><a class="dropdown-item" href="{{ url_for('personnel.index') }}">{{ 'Staff' if g.language == 'en' else 'Personal' }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('documents.security_center') }}">{{ 'Security' if g.language == 'en' else 'Sicherheit' }}</a></li>
             {% if g.user['is_admin'] %}
-              <li><a class="dropdown-item" href="{{ url_for('personnel_time_analytics.index') }}">{{ 'Time analytics' if g.language == 'en' else 'Zeit-Analyse' }}</a></li>
+              {% if simpleoffice_usage_mode not in ('solo', 'solo_projects') %}<li><a class="dropdown-item" href="{{ url_for('personnel_time_analytics.index') }}">{{ 'Time analytics' if g.language == 'en' else 'Zeit-Analyse' }}</a></li>{% endif %}
               <li><a class="dropdown-item" href="{{ url_for('federation_admin.dashboard') }}">Federation</a></li>
               <li><a class="dropdown-item" href="{{ url_for('federation_peer_admin.dashboard') }}#network-scan">{{ 'Scan network' if g.language == 'en' else 'Netzwerk scannen' }}</a></li>
               <li><a class="dropdown-item" href="{{ url_for('chat_policy_admin.index') }}">{{ 'Chat rules' if g.language == 'en' else 'Chat-Regeln' }}</a></li>
