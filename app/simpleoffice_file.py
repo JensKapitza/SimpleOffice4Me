@@ -371,7 +371,7 @@ def pack(content: bytes, filename: str, *, generator_hint: GeneratorHint | None 
 
 
 def compare(content: bytes, filename: str, *, phase_profile: dict | None = None, use_passes: bool = False,
-            use_zstd: bool = False
+            use_zstd: bool = False, include_phasepack: bool = True,
             ) -> list[tuple[str, int | None, float | None]]:
     """Measure actual single-file archives at fixed, documented settings."""
     import gzip
@@ -415,7 +415,8 @@ def compare(content: bytes, filename: str, *, phase_profile: dict | None = None,
             phase_profile.update(profile)
         return archive
 
-    measured("SimpleOffice PhasePack", pack_measured)
+    if include_phasepack:
+        measured("SimpleOffice PhasePack", pack_measured)
     measured("ZIP Store", lambda: zip_bytes(zipfile.ZIP_STORED))
     measured("ZIP Deflate · 1", lambda: zip_bytes(zipfile.ZIP_DEFLATED, 1))
     measured("ZIP Deflate · 9", lambda: zip_bytes(zipfile.ZIP_DEFLATED, 9))

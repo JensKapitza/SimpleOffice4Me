@@ -40,7 +40,9 @@ def verify_signer_output(proof: str, expected_fingerprint: str) -> None:
         raise ValueError("Prepared Android APK is not signed with the approved update certificate")
 
 
-def check_release_apk(root: Path, run_id: str, apksigner: str, aapt: str, signer: str) -> Path:
+def _verified_release_apk(
+    root: Path, run_id: str, apksigner: str, aapt: str, signer: str,
+) -> tuple[Path, str, str]:
     expected_fingerprint = signer.replace(":", "").lower()
     if not re.fullmatch(r"[0-9a-f]{64}", expected_fingerprint):
         raise ValueError("Invalid trusted Android release certificate fingerprint")
@@ -89,7 +91,17 @@ def check_release_apk(root: Path, run_id: str, apksigner: str, aapt: str, signer
     permissions = run_tool([aapt, "dump", "permissions", str(apk)])
     if BLOCKED_PERMISSION.search(permissions):
         raise ValueError("Standard release APK must not request SMS or MMS permissions")
-    return apk
+    # All SDK checks must describe the same bytes as the checked sidecar.
+    with apk.open("rb") as file:
+        final_digest = hashlib.file_digest(file, "sha256").hexdigest()
+    if not hmac.compare_digest(actual_digest, final_digest):
+        raise ValueError("Prepared Android APK changed during verification")
+    return apk, badging, actual_digest
+
+
+def check_release_apk(root: Path, run_id: str, apksigner: str, aapt: str, signer: str) -> Path:
+    """Verify the release payload and retain the existing path-only interface."""
+    return _verified_release_apk(root, run_id, apksigner, aapt, signer)[0]
 
 
 def release_version_code(badging: str) -> int:
@@ -103,7 +115,9 @@ def release_version_code(badging: str) -> int:
     return int(versions[0])
 
 
-def preview_metadata(apk: Path, badging: str, commit: str) -> dict[str, int | str]:
+def preview_metadata(
+    apk: Path, badging: str, commit: str, *, verified_digest: str | None = None,
+) -> dict[str, int | str]:
     """Describe the exact verified preview APK; this does not publish an update."""
     if not re.fullmatch(r"[a-f0-9]{40}", commit) or not RELEASE_NAME.fullmatch(apk.name):
         raise ValueError("Invalid Android preview source or asset")
@@ -112,6 +126,8 @@ def preview_metadata(apk: Path, badging: str, commit: str) -> dict[str, int | st
         raise ValueError("Verified Android preview does not declare exactly ARM64")
     with apk.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()
+    if verified_digest is not None and not hmac.compare_digest(verified_digest, digest):
+        raise ValueError("Prepared Android APK changed during metadata generation")
     return {
         "schema": 1,
         "channel": "preview",
@@ -137,13 +153,15 @@ def main() -> None:
     mode.add_argument("--preview-source", metavar="COMMIT")
     args = parser.parse_args()
     try:
-        apk = check_release_apk(args.root, args.run_id, args.apksigner, args.aapt, args.fingerprint)
+        apk, badging, digest = _verified_release_apk(
+            args.root, args.run_id, args.apksigner, args.aapt, args.fingerprint,
+        )
         if args.version_code_only or args.preview_source is not None:
-            badging = run_tool([args.aapt, "dump", "badging", str(apk)])
             if args.preview_source is None:
                 print(release_version_code(badging))
             else:
-                print(json.dumps(preview_metadata(apk, badging, args.preview_source), sort_keys=True))
+                metadata = preview_metadata(apk, badging, args.preview_source, verified_digest=digest)
+                print(json.dumps(metadata, sort_keys=True))
             return
     except (ValueError, OSError) as exc:
         parser.exit(1, f"Android release validation failed: {exc}\n")
