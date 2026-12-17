@@ -14,6 +14,9 @@ import time
 from app import phase_archive, simpleoffice_file
 from app.documents_routes_phasegrid import _zstd_profile
 
+
+MIB = 1024 * 1024
+
 VERIFY_JS = r"""
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -79,6 +82,8 @@ def sample(label: str, filename: str, raw: bytes, repeat: int, required: tuple[s
     profile = ("PhasePack " + (report["phase"] or report["packer"] or "Rohbytes")
                if report["method"] == "phasepack" else
                "PhaseGrid " + ("+".join(map(str, report["grid"]["periods"])) or report["grid"]["coding"]))
+    if "phasepack" not in report["sizes"]:
+        profile += " (PhasePack nicht gemessen: > 4 MiB)"
     print(f"| {label} | {profile} | {report['round']} | {len(raw)} | {len(archive)} / "
           f"{statistics.median(durations):.1f} | {format_result(best)} | {format_result(worst)} |", flush=True)
 
@@ -108,17 +113,22 @@ def main():
         ("2-KiB-Motiv", "samples.bin", motif),
         ("Sinus + Rauschen", "wave.bin", make_wave((257,))),
         ("Zwei Wellen + Rauschen", "wave2.bin", make_wave((67, 97))),
-        ("Pseudozufall", "noise.bin", hashlib.shake_256(b"unknown holdout").digest(1 << 20)),
+        ("Pseudozufall", "noise.bin", hashlib.shake_256(b"unknown holdout").digest(MIB)),
+        ("Einzeldatei über 4 MiB · Wiederholmotiv", "large-motif.bin",
+         hashlib.shake_256(b"benchmark large motif").digest(4096) * (5 * MIB // 4096)),
         ("Kleine Konfiguration", "fixture.ini", config),
     ]
     for path in args.inputs:
         with path.open("rb") as source:
-            data = source.read(phase_archive.LIMIT + 1)
-        if len(data) > phase_archive.LIMIT:
-            parser.error(f"{path.name}: larger than 4 MiB")
+            data = source.read(phase_archive.SINGLE_LIMIT + 1)
+        if len(data) > phase_archive.SINGLE_LIMIT:
+            parser.error(f"{path.name}: larger than {phase_archive.SINGLE_LIMIT // MIB} MiB")
         label = path.name.replace("|", "/").replace("\n", " ").replace("\r", " ")
         cases.append((label, path.name, data))
-    print("Archivgröße und Median der Packzeit (ms); externe Streams ohne Dateinamen.", flush=True)
+    count = "1 Lauf" if args.repeat == 1 else f"{args.repeat} Läufe"
+    print(f"Archivgröße und Median der Packzeit (ms), {count} je Profil. "
+          "ZIP/7-Zip enthalten Dateinamen; Zstd wird als einzelner Datenstrom ohne Dateiname gemessen.",
+          flush=True)
     print("Zstd: -3 und -19, ein Thread." if zstd else "Zstd nicht verfügbar.", flush=True)
     print("7-Zip LZMA2: -mx=1 -md=1m / -mx=9 -md=4m -mfb=273, je ein Thread." if seven
           else "7-Zip nicht verfügbar.", flush=True)

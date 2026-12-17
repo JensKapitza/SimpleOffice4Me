@@ -8,6 +8,10 @@ Neue Einzeldateien und Stapel verwenden `.phasegrid` mit der Kennung `SPG2`. Ein
 - Mehrdateiarchiv: gemeinsame Leinwand oder für jede Datei das beste Einzelverfahren. Größen werden inklusive Manifesten, Dateinamen und Prüfsummen verglichen. Metadaten bleiben beim Leinwandmodus erhalten.
 - Einzeldateien werden auf dem Server bis 16 MiB gepackt. Über 4 MiB kommt nur der PhaseGrid-Kern infrage; die Ausgabe bleibt `.phasegrid`. Stapel bleiben auf zwei bis acht Dateien und insgesamt 4 MiB begrenzt. Alte PhasePack-Vergleichslinks für größere Einzeldateien öffnen den gemeinsamen Vergleich. Oberhalb der Archivgrenze bleibt der Original-Download verfügbar. Der optionale lokal verfügbare Zstd-Encoder ist ein internes Profil, kein erforderliches Zusatzformat. ZIP, Zstd und 7-Zip im externen Vergleich sind keine Garantie, dass PhaseGrid immer gewinnt.
 
+## Benchmark
+
+`python -m tools.benchmark_phasegrid --require-7z --require-zstd` misst pro Einzeldatei die vollständigen Archivgrößen und die mediane Packzeit, einschließlich des besten und schlechtesten gemessenen Konkurrenzprofils. Abweichende Container-Metadaten werden ausgewiesen. Die automatische CI-Probe umfasst unter anderem ein reproduzierbares 5-MiB-Wiederholmotiv; oberhalb von 4 MiB wird PhasePack ausdrücklich nicht gemessen. Weitere Einzeldateien bis 16 MiB können als Argumente angegeben werden. Die Stapelgrenze bleibt unverändert. Alle gemessenen PhaseGrid-Archive werden mit dem Offline-Entpacker bytegenau geprüft.
+
 ## Drahtformat
 
 `SPG2` (vier Bytes), SHA-256 (32 Bytes) über den Rest, danach ein Methodenbyte und der Körper.

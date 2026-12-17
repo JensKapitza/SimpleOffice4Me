@@ -38,3 +38,40 @@ class PhaseGridBenchmarkWorkflowTests(unittest.TestCase):
                 )
                 self.assertEqual(result.stdout.strip(), "benchmark-output")
                 self.assertEqual(result.returncode, producer_status, result.stderr)
+
+
+class PhaseGridBenchmarkInputsTests(unittest.TestCase):
+    def test_default_and_explicit_large_single_file_reach_the_benchmark(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from tools import benchmark_phasegrid as benchmark
+
+        with TemporaryDirectory() as work:
+            source = Path(work, "input.bin")
+            with source.open("wb") as stream:
+                stream.truncate(benchmark.phase_archive.SINGLE_LIMIT)
+            with patch("sys.argv", ["benchmark", str(source)]), \
+                 patch.object(benchmark.shutil, "which", return_value="/tools/fake"), \
+                 patch.object(benchmark, "sample") as sample, patch("builtins.print"):
+                benchmark.main()
+        samples = {call.args[1]: len(call.args[2]) for call in sample.call_args_list}
+        self.assertEqual(samples["large-motif.bin"], 5 * benchmark.MIB)
+        self.assertEqual(samples["input.bin"], benchmark.phase_archive.SINGLE_LIMIT)
+        self.assertEqual(benchmark.phase_archive.LIMIT, 4 * benchmark.MIB)
+
+    def test_external_input_over_the_single_limit_is_rejected(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from tools import benchmark_phasegrid as benchmark
+
+        with TemporaryDirectory() as work:
+            source = Path(work, "input.bin")
+            with source.open("wb") as stream:
+                stream.truncate(benchmark.phase_archive.SINGLE_LIMIT + 1)
+            with patch("sys.argv", ["benchmark", str(source)]), \
+                 patch.object(benchmark.shutil, "which", return_value="/tools/fake"), \
+                 patch.object(benchmark, "sample") as sample, patch("sys.stderr"):
+                with self.assertRaises(SystemExit) as error:
+                    benchmark.main()
+                self.assertEqual(error.exception.code, 2)
+                sample.assert_not_called()
