@@ -60,7 +60,15 @@
           <div class="card-body d-flex flex-column align-items-start gap-2">
             {% if briefing.capture_error %}<div class="small text-warning" role="status">{{ 'The photo inbox cannot be read right now. Open it to inspect the problem.' if g.language == 'en' else 'Der Fotoeingang ist gerade nicht lesbar. Öffne ihn, um den Fehler zu prüfen.' }}</div>{% endif %}
             <p class="small text-secondary mb-0">{{ 'Capture a document or item from your phone, then classify it when convenient. The inbox stays in this installation.' if g.language == 'en' else 'Dokument oder Gegenstand direkt am Handy fotografieren und später zuordnen. Der Fotoeingang bleibt in dieser Installation.' }}</p>
-            <div class="d-flex flex-wrap gap-2"><a class="btn btn-sm btn-primary" href="{{ url_for('inventory.capture_inbox') }}"><i class="fas fa-camera me-1" aria-hidden="true"></i>{{ 'Capture item' if g.language == 'en' else 'Gegenstand erfassen' }}</a><a class="btn btn-sm btn-outline-primary" href="{{ url_for('documents.index') }}#capture-first"><i class="fas fa-file-arrow-up me-1" aria-hidden="true"></i>{{ 'Capture document' if g.language == 'en' else 'Dokument erfassen' }}</a><a class="btn btn-sm btn-outline-primary" href="{{ url_for('quick_share.index') }}"><i class="fas fa-qrcode me-1" aria-hidden="true"></i>{{ 'Quick QR share' if g.language == 'en' else 'Schnell per QR teilen' }}</a></div>
+            <div id="dashboard-capture-actions" class="d-flex flex-wrap gap-2">
+              <a class="btn btn-sm btn-primary" href="{{ url_for('inventory.capture_inbox') }}"><i class="fas fa-camera me-1" aria-hidden="true"></i>{{ 'Capture item' if g.language == 'en' else 'Gegenstand erfassen' }}</a>
+              <a class="btn btn-sm btn-outline-primary" href="{{ url_for('documents.index', _anchor='capture-first') }}"><i class="fas fa-file-arrow-up me-1" aria-hidden="true"></i>{{ 'Capture document' if g.language == 'en' else 'Dokument erfassen' }}</a>
+              {% if feature_enabled('documents') %}
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('inventory.capture_inbox', _anchor='capture-new-book') }}"><i class="fas fa-book me-1" aria-hidden="true"></i>{{ 'Capture a book' if g.language == 'en' else 'Buch erfassen' }}</a>
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('library.book_scan') }}"><i class="fas fa-file-pdf me-1" aria-hidden="true"></i>{{ 'Scan book pages' if g.language == 'en' else 'Buchseiten scannen' }}</a>
+              {% endif %}
+              <a class="btn btn-sm btn-outline-primary" href="{{ url_for('quick_share.index') }}"><i class="fas fa-qrcode me-1" aria-hidden="true"></i>{{ 'Quick QR share' if g.language == 'en' else 'Schnell per QR teilen' }}</a>
+            </div>
           </div>
         </div>
       </div>
