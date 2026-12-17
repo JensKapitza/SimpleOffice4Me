@@ -5,9 +5,23 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from flask import current_app, g
+
 from .document_store import CONTROL_DIR, atomic_json_write, utc_now
 from .file_lock import exclusive_file_lock
 from .revision_history import RevisionHistory
+
+
+USAGE_MODES = frozenset({"solo", "solo_projects", "team"})
+
+
+def account_usage_mode():
+    user = getattr(g, "user", None)
+    if user is None:
+        return ""
+    if not hasattr(g, "simpleoffice_usage_mode"):
+        g.simpleoffice_usage_mode = SetupStore(current_app.config["DOCUMENT_ROOT"]).status(str(user["username"]))["usage_mode"]
+    return g.simpleoffice_usage_mode
 
 
 class SetupStore:
@@ -24,11 +38,14 @@ class SetupStore:
             value = {"version": 1, "users": {}}
         users = value.get("users", {}) if isinstance(value, dict) else {}
         item = users.get(username, {}) if isinstance(users, dict) else {}
+        item = item if isinstance(item, dict) else {}
+        usage = item.get("usage_mode")
         return {
             "completed": item.get("completed") is True,
             "platform": item.get("platform") if item.get("platform") in {"windows", "linux", "macos"} else "windows",
             "completed_at": str(item.get("completed_at", "")),
             "optional_skipped": item.get("optional_skipped") is True,
+            "usage_mode": usage if isinstance(usage, str) and usage in USAGE_MODES else "",
         }
 
     def complete(self, username: str, platform: str, actor: str) -> dict:
@@ -60,4 +77,15 @@ class SetupStore:
             except (OSError, json.JSONDecodeError):
                 value = {"version": 1, "users": {}}
             value.setdefault("users", {}).setdefault(username, {})["optional_skipped"] = bool(skipped)
+            atomic_json_write(self.path, value)
+
+    def set_usage_mode(self, username: str, mode: str, actor: str) -> None:
+        if username != actor or mode not in USAGE_MODES:
+            raise ValueError("Invalid account usage mode")
+        with exclusive_file_lock(self.lock):
+            try:
+                value = json.loads(self.path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                value = {"version": 1, "users": {}}
+            value.setdefault("users", {}).setdefault(username, {})["usage_mode"] = mode
             atomic_json_write(self.path, value)

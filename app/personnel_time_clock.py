@@ -15,6 +15,7 @@ from .auth import login_required
 from .contact_store import ContactStore
 from .db import get_db
 from .document_store import utc_now
+from .setup_store import account_usage_mode
 
 
 bp = Blueprint("personnel_time", __name__, url_prefix="/personnel/time-admin")
@@ -172,6 +173,8 @@ def _auto_provision_admin_time_account() -> None:
     user = getattr(g, "user", None)
     if user is None or not user["is_admin"]:
         return
+    if account_usage_mode() in {"solo", "solo_projects"}:
+        return
     if request.endpoint in {"personnel.index", "personnel.punch", "documents.dashboard"} or request.blueprint == bp.name:
         ensure_admin_time_account()
 
@@ -181,7 +184,7 @@ def _dashboard_clock_context() -> dict[str, Any]:
     if request.endpoint != "documents.dashboard":
         return {}
     user = getattr(g, "user", None)
-    if user is None:
+    if user is None or account_usage_mode() in {"solo", "solo_projects"}:
         return {"dashboard_clock": None}
     employee = personnel._employee_for_user(int(user["id"]))
     if employee is None and user["is_admin"]:

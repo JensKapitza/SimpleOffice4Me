@@ -21,6 +21,7 @@ from . import documents_routes_bulk  # noqa: F401  -- registers bulk document ro
 from . import documents_routes_quicksearch  # noqa: F401  -- registers quick-search workspace routes
 from . import documents_routes_desktop  # noqa: F401  -- registers desktop integration routes
 from . import documents_routes_calendar_followups  # noqa: F401  -- registers calendar follow-up routes
+from . import documents_routes_personal_project_clock  # noqa: F401  -- registers setup choice and private timer
 from . import documents_routes_ssh  # noqa: F401  -- registers SSH source routes
 
 _route_modules = (

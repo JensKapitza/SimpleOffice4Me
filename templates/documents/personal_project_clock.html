@@ -1,0 +1,38 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main class="container py-4" id="main-content">
+  <h1 class="h2">{{ 'Private project timer' if en else 'Private Projekt-Stempeluhr' }}</h1>
+  <p>{{ 'Only you can see these times. They do not appear in staff records, project billing or invoices.' if en else 'Nur du siehst diese Zeiten. Sie erscheinen nicht in Personalakten, Projektabrechnungen oder Rechnungen.' }}</p>
+  {% if running %}
+  <p role="status">{{ 'Running:' if en else 'Läuft:' }} <strong>{{ running_project }}</strong> · {{ running_start }}</p>
+  <form method="post">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="stop">
+    <input type="hidden" name="timer_id" value="{{ running.id }}">
+    <button class="btn btn-primary" type="submit">{{ 'Stop' if en else 'Stoppen' }}</button>
+  </form>
+  {% elif projects|length %}
+  <form method="post" class="d-flex flex-column align-items-start gap-2">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="start">
+    <label for="private-clock-project">{{ 'Project' if en else 'Projekt' }}</label>
+    <select class="form-select" id="private-clock-project" name="project_id" required>
+      <option value="">{{ 'Choose a project' if en else 'Projekt auswählen' }}</option>
+      {% for project in projects %}<option value="{{ project.project_id }}">{{ project.title }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-primary" type="submit">{{ 'Start' if en else 'Starten' }}</button>
+  </form>
+  {% else %}
+    <p><a href="{{ url_for('documents.projects') }}">{{ 'Create a project first' if en else 'Zuerst ein Projekt anlegen' }}</a></p>
+  {% endif %}
+  <h2 class="h4 mt-4">{{ 'Last 20 finished timers' if en else 'Letzte 20 abgeschlossene Messungen' }}</h2>
+  {% if completed %}
+  <ul>{% for row in completed %}
+    <li>{{ row.project }} · {{ row.start }} · {{ row.seconds // 3600 }}:{{ '%02d'|format(row.seconds // 60 % 60) }}:{{ '%02d'|format(row.seconds % 60) }}</li>
+  {% endfor %}</ul>
+  {% else %}<p>{{ 'No finished timers yet.' if en else 'Noch keine abgeschlossene Messung.' }}</p>{% endif %}
+  <p><a href="{{ url_for('documents.first_run_setup') }}#usage-mode">{{ 'Change setup choice' if en else 'Nutzung ändern' }}</a></p>
+</main>
+{% endblock %}
