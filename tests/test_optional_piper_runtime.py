@@ -262,6 +262,42 @@ class PiperRuntimeManifestTests(unittest.TestCase):
                 self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
                 self.assertEqual(b"fixture\n", subprocess.check_output([wrapper], timeout=5))
 
+
+    @unittest.skipUnless(runtime.os.name == "posix", "POSIX symlinks required")
+    def test_installed_version_rejects_relocated_wrapper_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "documents"
+            components = root / ".simpleoffice-meta" / "components"
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            (target / "bin").mkdir(parents=True)
+            python = target / "bin" / "python"
+            python.write_text("fixture", encoding="utf-8")
+            python.chmod(0o700)
+            (target / "bin" / "piper").write_text("fixture", encoding="utf-8")
+            wrapper = components / "bin" / "piper"
+            wrapper.parent.mkdir()
+            wrapper.write_bytes(runtime._launcher_content(target))
+            wrapper.chmod(0o700)
+            manifest = components / "installed.json"
+            manifest.write_text(json.dumps({"schema": 1, "components": {"piper": {
+                "filename": "piper", "path": "bin/piper", "version": runtime.VERSION,
+                "sha256": sha256(wrapper.read_bytes()).hexdigest(),
+            }}}), encoding="utf-8")
+            before = manifest.read_bytes(), wrapper.read_bytes()
+            with (patch.object(runtime, "install_supported", return_value=True),
+                  patch.object(runtime, "_runtime_tag", return_value="cp314")):
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                relocated = Path(directory) / "foreign-bin"
+                wrapper.parent.rename(relocated)
+                wrapper.parent.symlink_to(relocated, target_is_directory=True)
+                self.assertEqual("", runtime.installed_version(root))
+                self.assertTrue(wrapper.parent.is_symlink())
+                self.assertEqual(before, (manifest.read_bytes(), wrapper.read_bytes()))
+                wrapper.parent.unlink()
+                relocated.rename(wrapper.parent)
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                self.assertEqual(before, (manifest.read_bytes(), wrapper.read_bytes()))
+
     def test_installer_refuses_unsupported_windows_runtime(self):
         with patch.object(runtime.platform, "system", return_value="Windows"):
             self.assertFalse(runtime.install_supported())

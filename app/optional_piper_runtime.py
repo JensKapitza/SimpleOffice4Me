@@ -376,6 +376,8 @@ def _manifest_state(components: Path) -> dict:
 def _managed_wrapper(components: Path) -> tuple[Path | None, dict | None]:
     wrapper = components / "bin" / "piper"
     try:
+        if not stat.S_ISDIR(wrapper.parent.lstat().st_mode):
+            return None, None
         record = _manifest_state(components)["components"].get("piper")
         if (not isinstance(record, dict) or record.get("filename") != "piper"
                 or record.get("path") != "bin/piper"):
