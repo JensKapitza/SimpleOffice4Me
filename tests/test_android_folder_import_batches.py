@@ -207,7 +207,9 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
             resumed = self.upload(token, ["root/recovered.txt"])
 
         self.assertEqual(200, resumed.status_code, resumed.get_data(as_text=True))
-        inbox_items = InboxStore(self.root).list(source="web")
+        inbox = InboxStore(self.root)
+        inbox_items = inbox.list(actor="android-batch-tester", source="web")
+        self.assertEqual([], inbox.list(actor="different-uploader", source="web"))
         self.assertEqual(1, len(inbox_items))
         self.assertEqual("accepted", inbox_items[0].status)
         self.assertEqual("recovered.txt", inbox_items[0].original_name)
