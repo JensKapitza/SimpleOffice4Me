@@ -38,11 +38,12 @@ function response(bytes = wav(), type = 'audio/wav', status = 200) {
 
 function fixture({
   url = endpoint, ocrUrl, token = 'fixture-csrf', page = '4', hasAudio = true, playResults = [], pageCount,
-  epub = false, textUrl,
+  epub = false, textUrl, isbnPreview = false,
 } = {}) {
   const root = new Element();
   root.dataset = {
     speechUrl: url, speechOcrUrl: ocrUrl, speechOcrTextUrl: textUrl, speechLoading: 'Lädt', speechPaused: 'Pausiert', speechPlaying: 'Liest',
+    speechOcrIsbnOne: '1 ISBN-Vorschlag.', speechOcrIsbnMany: '{count} ISBN-Vorschläge.',
     speechOcrLoading: 'OCR lädt', speechOcrUnavailable: 'OCR fehlt', speechOcrNoText: 'OCR leer',
     speechOcrTimeout: 'OCR Zeitlimit', speechPdfTextUnavailable: 'PDF nicht lesbar',
     speechUnavailable: 'Nicht verfügbar', speechPauseLabel: 'Pause', speechResumeLabel: 'Weiter',
@@ -70,6 +71,11 @@ function fixture({
   if (textUrl !== undefined) {
     for (const key of ['ocr-text', 'ocr-result', 'ocr-output', 'ocr-select']) controls[key] = new Element();
     controls['ocr-result'].hidden = true;
+    if (isbnPreview) {
+      controls['ocr-isbn'] = new Element();
+      controls['ocr-isbn'].hidden = true;
+      controls['ocr-isbn-values'] = new Element();
+    }
     controls['ocr-output'].select = () => { controls['ocr-output'].selected = true; };
     controls['ocr-output'].focus = () => { controls['ocr-output'].focused = true; };
   }
@@ -853,4 +859,97 @@ test('continuous playback keeps the explicitly selected voice for its whole run'
   await respond(f, next);
   f.stop.fire('click');
   assert.equal(f.language.disabled, false);
+});
+
+test('OCR ISBN suggestions are bounded, optional and cleared with the old page', async () => {
+  const f = fixture({textUrl:'/reader/book/pdf/ocr-text', isbnPreview: true});
+  const first = f['ocr-text'].fire('click');
+  assert.equal(f.requests[0].opts.headers.Accept, 'application/json');
+  f.requests.shift().resolve(response(JSON.stringify({text: 'Book scan', isbns: ['9783161484100']}), 'application/json'));
+  await first;
+  assert.equal(f['ocr-isbn'].hidden, false);
+  assert.equal(f['ocr-isbn-values'].textContent, '9783161484100');
+  f.goTo(5);
+  assert.equal(f['ocr-isbn'].hidden, true);
+  assert.equal(f['ocr-isbn-values'].textContent, '');
+  const second = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response(JSON.stringify({text: 'Still visible', isbns: ['<tag>']}), 'application/json'));
+  await second;
+  assert.equal(f['ocr-output'].value, 'Still visible');
+  assert.equal(f['ocr-isbn'].hidden, true);
+  const oldServer = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response('Legacy OCR', 'text/plain'));
+  await oldServer;
+  assert.equal(f['ocr-output'].value, 'Legacy OCR');
+  assert.equal(f['ocr-isbn'].hidden, true);
+});
+
+test('late OCR ISBN output cannot overwrite the current page', async () => {
+  const f = fixture({textUrl: '/reader/book/pdf/ocr-text', isbnPreview: true});
+  const old = f['ocr-text'].fire('click');
+  const oldRequest = f.requests.shift();
+  assert.equal(JSON.parse(oldRequest.opts.body).page, 4);
+
+  f.goTo(5);
+  assert.equal(oldRequest.opts.signal.aborted, true);
+  const current = f['ocr-text'].fire('click');
+  const currentRequest = f.requests.shift();
+  assert.equal(JSON.parse(currentRequest.opts.body).page, 5);
+  currentRequest.resolve(response(JSON.stringify({text: 'Current scan', isbns: ['9783161484100']}), 'application/json'));
+  await current;
+
+  // This fixture deliberately delivers a response despite aborting the request.
+  oldRequest.resolve(response(JSON.stringify({text: 'Old scan', isbns: ['9780131103627']}), 'application/json'));
+  await old;
+  assert.equal(f['ocr-output'].value, 'Current scan');
+  assert.equal(f['ocr-isbn-values'].textContent, '9783161484100');
+  assert.equal(f['ocr-isbn'].hidden, false);
+});
+
+test('OCR status reports the localized ISBN count without reading numbers or keeping stale results', async () => {
+  const f = fixture({textUrl: '/reader/book/pdf/ocr-text', isbnPreview: true});
+  const first = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response(JSON.stringify({text: 'Book', isbns: ['9783161484100']}), 'application/json'));
+  await first;
+  assert.equal(f.status.textContent, 'Recognized text on page 4. 1 ISBN-Vorschlag.');
+  f.goTo(5);
+  assert.equal(f.status.textContent, '');
+  const second = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response(JSON.stringify({text: 'Books', isbns: ['9783161484100', '9780131103627']}), 'application/json'));
+  await second;
+  assert.equal(f.status.textContent, 'Recognized text on page 5. 2 ISBN-Vorschläge.');
+  const failed = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response('{}', 'application/problem+json', 503));
+  await failed;
+  assert.doesNotMatch(f.status.textContent, /ISBN/);
+  assert.equal(f['ocr-isbn'].hidden, true);
+  const none = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response(JSON.stringify({text: 'No ISBN', isbns: []}), 'application/json'));
+  await none;
+  assert.equal(f.status.textContent, 'Recognized text on page 5.');
+});
+
+test('OCR ISBN response requires distinct canonical checksum-valid book codes', async () => {
+  const f = fixture({textUrl: '/reader/book/pdf/ocr-text', isbnPreview: true});
+  for (const isbns of [
+    ['9783161484101'], ['4006381333931'], ['0306406152'],
+    ['9783161484100', '9783161484100'],
+    ['9783161484100', '9783161484101'], ['9783161484100\n'],
+  ]) {
+    const pending = f['ocr-text'].fire('click');
+    f.requests.shift().resolve(response(JSON.stringify({text: 'Book scan', isbns}), 'application/json'));
+    await pending;
+    assert.equal(f['ocr-output'].value, 'Book scan');
+    assert.equal(f['ocr-isbn'].hidden, true);
+    assert.equal(f['ocr-isbn-values'].textContent, '');
+    assert.doesNotMatch(f.status.textContent, /ISBN/);
+  }
+  const pending = f['ocr-text'].fire('click');
+  f.requests.shift().resolve(response(JSON.stringify({
+    text: 'Book scan', isbns: ['9783161484100', '9791234567896'],
+  }), 'application/json'));
+  await pending;
+  assert.equal(f['ocr-isbn'].hidden, false);
+  assert.equal(f['ocr-isbn-values'].textContent, '9783161484100, 9791234567896');
+  assert.match(f.status.textContent, /2 ISBN/);
 });

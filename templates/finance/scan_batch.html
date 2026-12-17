@@ -16,10 +16,11 @@
     } %}
     <p class="alert alert-warning" role="alert">{{ errors.get(error, errors.unreadable) }}</p>
   {% endif %}
-  {% if not profiles or not accounts or not documents %}
+  <p>{{ 'The list is a recent selection. For older PDFs, open the document and choose Review PDF pages together.' if en else 'Die Liste ist eine aktuelle Auswahl. Ältere PDFs öffnest du in der Dokumentansicht über „PDF-Seiten gemeinsam prüfen“.' }}</p>
+  {% if not profiles or not accounts or not has_documents %}
     <p>{{ 'This review needs a private statement template, an active bank account, and a saved PDF.' if en else 'Für diese Prüfung brauchst du eine private Auszugsvorlage, ein aktives Bankkonto und ein gespeichertes PDF.' }}</p>
   {% else %}
-    <form method="post" class="mb-4">
+    <form method="post" action="{{ url_for('.statement_scan_batch') }}" class="mb-4">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <div class="row g-3">
         <div class="col-md-6"><label class="form-label" for="batch-account">{{ 'Own bank account' if en else 'Eigenes Bankkonto' }}</label>
@@ -38,7 +39,6 @@
           <input class="form-control" id="batch-month" type="month" name="month" required value="{{ values.get('month', '') }}"></div>
       </div>
       <fieldset class="mt-4"><legend class="h5">{{ 'Saved PDF pages' if en else 'Gespeicherte PDF-Seiten' }}</legend>
-        {% if limited %}<p>{{ 'Choose from the most recent visible documents.' if en else 'Die Auswahl zeigt PDFs aus den zuletzt gesehenen, für dich sichtbaren Dokumenten.' }}</p>{% endif %}
         {% for i in range(maximum_pages) %}
         <div class="row g-2 align-items-end mb-3">
           <div class="col-sm-8">

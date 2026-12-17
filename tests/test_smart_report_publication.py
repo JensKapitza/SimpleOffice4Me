@@ -1,4 +1,5 @@
 """Exercise atomic publication through the real operator CLI."""
+import io
 import json
 import os
 import stat
@@ -7,7 +8,11 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
+
+from tools import datalogger_smart_snapshot as smart_snapshot
 
 
 @unittest.skipUnless(os.name == "posix", "SMART report deployment uses POSIX file guards")
@@ -65,6 +70,33 @@ class SmartReportPublicationTests(unittest.TestCase):
                     offline = self.run_cli("--health-report", raw=self.snapshot(measured))
                     self.assertEqual(0, offline.returncode)
                     self.assertEqual(measured, json.loads(offline.stdout)["checked_at"])
+
+    def test_freshness_is_rechecked_after_sync_before_replacing_report(self):
+        real_fsync = os.fsync
+        for final_time, expected in ((219, 0), (220, 1), (99, 1)):
+            with self.subTest(final_time=final_time), tempfile.TemporaryDirectory() as work:
+                target = Path(work) / "report.json"
+                previous = b"previous report"
+                target.write_bytes(previous)
+                with patch.object(smart_snapshot.time, "time", return_value=200) as clock:
+                    def sync_and_advance(descriptor):
+                        real_fsync(descriptor)
+                        clock.return_value = final_time
+
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with (patch.object(smart_snapshot.os, "fsync", side_effect=sync_and_advance),
+                          patch.object(sys, "argv", ["smart", "--health-report", "--output", str(target)]),
+                          patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(self.snapshot(100)))),
+                          redirect_stdout(stdout), redirect_stderr(stderr)):
+                        result = smart_snapshot.main()
+                self.assertEqual(expected, result)
+                self.assertEqual("", stdout.getvalue())
+                self.assertEqual([target], list(Path(work).iterdir()))
+                if expected:
+                    self.assertIn("SMART", stderr.getvalue())
+                    self.assertEqual(previous, target.read_bytes())
+                else:
+                    self.assertEqual({"schema": 1, "checked_at": 100, "healthy": 0}, json.loads(target.read_bytes()))
 
     def test_failed_replace_leaves_no_temporary_report(self):
         with tempfile.TemporaryDirectory() as work:

@@ -109,7 +109,10 @@ Konvertierungs- oder Schreibfehler bleibt ein vorhandener Bericht unverändert
 und kann bis zu seiner ursprünglichen Ablauffrist sichtbar bleiben.
 Bei `--output` werden bereits abgelaufene (mindestens 120 Sekunden alte)
 oder in der Zukunft liegende Messungen vor dem Schreiben abgewiesen; der
-bisherige Bericht bleibt unverändert. Ohne `--output` bleibt die bisherige
+bisherige Bericht bleibt unverändert. Die Zeitprüfung wird nach der Synchronisierung
+der temporären Datei unmittelbar vor dem atomaren Ersetzen wiederholt; bei
+Ablauf oder Uhrzeitrücksprung wird die temporäre Datei entfernt. Der Leser
+prüft die Messzeit weiterhin selbst. Ohne `--output` bleibt die bisherige
 Offline-Konvertierung auf stdout auch für historische Messungen erhalten.
 Nur das feste, absolute Ziel über `SIMPLEOFFICE_SMART_STATUS_FILE` angeben;
 in Docker/Podman ein separates Verzeichnis lesbar einbinden, keine Geräte,

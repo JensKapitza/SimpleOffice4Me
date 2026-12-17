@@ -30,22 +30,36 @@ def _check_features(actor):
         abort(403)
 
 
+def _source_option(document):
+    path = str(document.get("last_path", ""))
+    if Path(path).suffix.casefold() != ".pdf":
+        raise ValueError("not a PDF")
+    source = ScanSource(str(document.get("document_id", "")), str(document.get("sha256", "")), 1)
+    return f"{source.document_id}:{source.revision_sha256}", path
+
+
 def _catalog(root):
     page = DocumentStore(root).document_page(page_size=80)
     vfs = VirtualFileSystem.from_store(root)
-    options = []
+    options = {}
     for candidate in page["documents"]:
-        identifier = str(candidate.get("document_id", ""))
-        path = str(candidate.get("last_path", ""))
-        if (Path(path).suffix.casefold() != ".pdf" or not transferable(candidate)
-                or not vfs.allows(str(g.user["username"]), path, "read")):
-            continue
         try:
-            source = ScanSource(identifier, str(candidate.get("sha256", "")), 1)
+            token, label = _source_option(candidate)
         except ValueError:
             continue
-        options.append((f"{source.document_id}:{source.revision_sha256}", Path(path).name))
-    return options, page["has_next"]
+        if transferable(candidate) and vfs.allows(str(g.user["username"]), label, "read"):
+            options[token] = label
+    return options
+
+
+def _preselected_document(document_id):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", document_id, re.ASCII):
+        abort(404)
+    document, _stored = _transfer_document(document_id)
+    try:
+        return _source_option(document)
+    except ValueError:
+        abort(404)
 
 
 def _selected_sources(form):
@@ -97,17 +111,39 @@ def preview_statement_batch(store, maximum, private_response):
         accounts = [account for account in store.accounts(username) if account.get("kind") == "bank"]
         return profiles, accounts
 
-    def show(*, status=200, error="", result=None, labels=None):
+    def show(*, status=200, error="", result=None, labels=None, pinned=None):
         profiles, accounts = options()
-        documents, limited = _catalog(root)
+        documents = _catalog(root)
+        values = request.form if request.method == "POST" and status != 400 else {}
+        if pinned:
+            token, label = pinned
+            documents = {token: label, **documents}
+            values = {"source_0": token}
+        if request.method == "POST" and status != 400:
+            for i in range(MAX_ARCHIVE_PREVIEW_PAGES):
+                token = values.get(f"source_{i}", "")
+                if not token or token in documents or ":" not in token:
+                    continue
+                try:
+                    current_token, label = _preselected_document(token.split(":", 1)[0])
+                except NotFound:
+                    continue
+                if current_token == token:
+                    documents[token] = label
         return private_response(make_response(render_template(
-            "finance/scan_batch.html", profiles=profiles, accounts=accounts, documents=documents,
-            maximum_pages=MAX_ARCHIVE_PREVIEW_PAGES, limited=limited, error=error,
-            result=result, labels=labels or {}, values=request.form if request.method == "POST" and status != 400 else {},
+            "finance/scan_batch.html", profiles=profiles, accounts=accounts, documents=documents.items(),
+            maximum_pages=MAX_ARCHIVE_PREVIEW_PAGES, error=error, has_documents=bool(documents),
+            result=result, labels=labels or {}, values=values,
         ), status))
 
     if request.method == "GET":
-        return show()
+        pins = request.args.getlist("document")
+        if len(pins) > 1:
+            return show(status=400, error="invalid")
+        try:
+            return show(pinned=_preselected_document(pins[0]) if pins else None)
+        except NotFound:
+            return show(status=404, error="unavailable")
     if (request.content_length is None or request.content_length > 8192
             or request.mimetype != "application/x-www-form-urlencoded"):
         return show(status=400, error="invalid")

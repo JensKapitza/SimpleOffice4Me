@@ -79,6 +79,7 @@
 {% endif %}
 {% if feature_enabled('contacts') and document is transferable and document.last_path.lower().endswith('.pdf') %}
 <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('contact_audit.euer.finance.statement_scan_archived', document_id=document.document_id) }}">{{ 'Preview as bank statement' if g.language == 'en' else 'Als Kontoauszug prüfen' }}</a>
+<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('contact_audit.euer.finance.statement_scan_batch', document=document.document_id) }}">{{ 'Review PDF pages together' if g.language == 'en' else 'PDF-Seiten gemeinsam prüfen' }}</a>
 {% endif %}
 <a class="btn btn-primary" href="{{ url_for('webdav.setup_document', document_id=document.document_id) }}">
 {{ 'Edit in LibreOffice' if g.language == 'en' else 'In LibreOffice bearbeiten' }}</a>
