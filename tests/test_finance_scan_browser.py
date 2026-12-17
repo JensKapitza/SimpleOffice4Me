@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import re
 import threading
 import unittest
 from pathlib import Path
@@ -57,6 +58,113 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             context.close()
             finally:
                 browser.close()
+
+    def test_statement_import_drilldown_is_keyboard_accessible_and_account_scoped(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.finance_store import FinanceStore
+
+        store = FinanceStore(Path(app.config["DOCUMENT_ROOT"]))
+        own = store.create_account({"name": "Konto A (Demo)"}, "owner")["account_id"]
+        other = store.create_account({"name": "Fremdkonto (Demo)"}, "other")["account_id"]
+        first, _ = store.create_import_batch(own, {"source_name": "Auszug-A.csv", "row_count": 1}, "owner")
+        second, _ = store.create_import_batch(own, {"source_name": "Auszug-B.csv", "row_count": 1}, "owner")
+        foreign, _ = store.create_import_batch(other, {"source_name": "Privat-Fremd.csv"}, "other")
+        repeat, _ = store.create_import_batch(own, {"source_name": "Ueberlappend.csv", "row_count": 1}, "owner")
+        saved_rows = []
+        for batch, name in ((first, "Händler Eins"), (second, "Händler Zwei")):
+            booked, _ = store.import_bank_transaction({
+                "account_id": own, "import_batch_id": batch["batch_id"], "booking_date": "2026-12-01",
+                "amount_cents": -2490, "counterparty_name": "Händler Demo", "purpose": "Zweck " + name,
+                "value_date": "2026-12-02", "bank_transaction_id": name,
+            }, "owner")
+            saved_rows.append(booked["transaction_id"])
+        _, status = store.import_bank_transaction({
+            "account_id": own, "import_batch_id": repeat["batch_id"], "booking_date": "2026-12-01",
+            "amount_cents": -2490, "counterparty_name": "Händler Eins", "purpose": "Händler Eins",
+            "bank_transaction_id": "Händler Eins",
+        }, "owner")
+        self.assertEqual("existing", status)
+        base = self.base + "/documents/business/bookkeeping/finances"
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for width in (390, 1280):
+                    with self.subTest(width=width):
+                        context = browser.new_context(viewport={"width": width, "height": 850})
+                        context.add_cookies([self.cookie])
+                        try:
+                            page = context.new_page()
+                            reply = page.goto(base + "?account_id=" + own)
+                            self.assertIn("no-store", reply.headers["cache-control"])
+                            bucket = page.locator("#statement-imports")
+                            expect(bucket).not_to_have_attribute("open", "")
+                            expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
+                            bucket.locator("summary").press("Enter")
+                            expect(bucket).to_have_attribute("open", "")
+                            row = bucket.locator("li").filter(has_text="Auszug-A.csv")
+                            first_link = row.get_by_role("link", name="Neue Buchungen aus diesem Import anzeigen")
+                            expect(first_link).to_have_accessible_description(re.compile(r"^\d+\. Auszug-A\.csv$"))
+                            first_link.press("Enter")
+                            bookings = page.locator("#bank-bookings")
+                            expect(bookings.get_by_text("Händler Demo", exact=True)).to_be_visible()
+                            expect(bookings.get_by_text("Zweck Händler Zwei", exact=True)).to_have_count(0)
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_attribute(
+                                "href", re.compile("/transactions/" + re.escape(saved_rows[0]) + "/matches$"),
+                            )
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(1)
+                            expect(bookings.locator("input[name=booking_import]")).to_have_value(first["batch_id"])
+                            page.goto(base + "?account_id=" + own + "&booking_import=" + repeat["batch_id"])
+                            expect(bookings).to_contain_text("Keine in diesem Import neu gespeicherten Buchungen")
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
+                            page.goto(base + "?account_id=" + own)
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(2)
+                            self._check_booking_detail_preferences(page, bookings, saved_rows, expect)
+                            page.goto(base + "?account_id=" + own + "&booking_import=" + foreign["batch_id"])
+                            expect(bookings.get_by_role("alert")).to_contain_text("nicht verfügbar")
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
+                            expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
+    def _check_booking_detail_preferences(self, page, bookings, saved_rows, expect):
+        details = bookings.locator("details[data-record-level]")
+        purposes = bookings.get_by_text("Zweck Händler Eins", exact=True)
+        preference = bookings.get_by_role("combobox", name="Buchungsansicht", exact=True)
+        key = "simpleoffice.record-table.detail.v1.finance-bookings"
+        expect(details).to_have_count(2)
+        actions = bookings.get_by_role("link", name="Zuordnen")
+        targets = set()
+        for i in range(2):
+            description = f"Zeile {i + 1} Händler Demo 2026-12-01"
+            expect(details.nth(i).locator("summary")).to_have_accessible_description(description)
+            expect(actions.nth(i)).to_have_accessible_description(description)
+            url = actions.nth(i).get_attribute("href")
+            target = re.search(r"/transactions/([^/]+)/matches$", url)
+            self.assertIsNotNone(target)
+            targets.add(target.group(1))
+        self.assertEqual(set(saved_rows), targets)
+        expect(purposes).to_be_hidden()
+        details.first.locator("summary").press("Enter")
+        expect(details.first).to_have_attribute("open", "")
+        expect(details.last).not_to_have_attribute("open", "")
+        details.first.locator("summary").press("Enter")
+        preference.select_option("detail")
+        bookings.get_by_role("button", name="Anwenden", exact=True).press("Enter")
+        expect(purposes).to_be_visible()
+        expect(bookings.get_by_text("2026-12-02", exact=True).first).to_be_visible()
+        self.assertIsNone(page.evaluate("(key) => localStorage.getItem(key)", key))
+        bookings.get_by_role("button", name="Als Standard speichern").press("Enter")
+        self.assertEqual("detail", page.evaluate("(key) => localStorage.getItem(key)", key))
+        page.reload()
+        expect(purposes).to_be_visible()
+        expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(2)
+        preference.select_option("simple")
+        bookings.get_by_role("button", name="Anwenden", exact=True).press("Enter")
+        expect(purposes).to_be_hidden()
 
     def test_mobile_saved_pdf_selection_and_source_link(self):
         from playwright.sync_api import expect, sync_playwright
@@ -121,6 +229,14 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                 link.focus()
                 link.press("Enter")
                 expect(page).to_have_url(self.base + f"/documents/{docs[0]['document_id']}")
+                pinned_source = page.get_by_role("link", name="PDF-Seiten gemeinsam prüfen")
+                expect(pinned_source).to_be_visible(timeout=10_000)
+                pinned_source.focus()
+                pinned_source.press("Enter")
+                expect(page.get_by_role("heading", name="Gespeicherte Auszugs-PDFs prüfen")).to_be_visible()
+                expect(page.locator("#batch-src-0")).to_have_value(f"{docs[0]['document_id']}:{docs[0]['sha256']}")
+                expect(page.locator("#batch-src-0 option:checked")).to_have_text(docs[0]["last_path"])
+                expect(page.locator("section[aria-labelledby=batch-review-title]")).to_have_count(0)
             finally:
                 browser.close()
 

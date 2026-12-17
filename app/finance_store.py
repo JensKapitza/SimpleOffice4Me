@@ -539,8 +539,21 @@ class FinanceStore:
         if not row: raise ValueError("bank transaction not found")
         return dict(row)
 
+    def statement_imports(self, account_id: str, actor: str, *, batch_id: str = "") -> list[dict[str, Any]]:
+        """List bounded import metadata, never file paths or contents."""
+        with self._db() as db:
+            rows = db.execute("""
+                SELECT b.batch_id, b.source_name, b.period_start, b.period_end, b.row_count
+                FROM finance_import_batch b
+                JOIN finance_account a ON a.account_id=b.account_id
+                WHERE a.owner=? AND a.active=1 AND b.account_id=? AND (?='' OR b.batch_id=?)
+                ORDER BY b.imported_at DESC, b.batch_id DESC LIMIT 25
+            """, (self._actor(actor), account_id, batch_id, batch_id)).fetchall()
+        return [dict(row) for row in rows]
+
     def bank_transactions(self, account_id: str, actor: str, *, limit: int = 500, offset: int = 0,
-                          booking_from: str = "", booking_to: str = "") -> list[dict[str, Any]]:
+                          booking_from: str = "", booking_to: str = "",
+                          import_batch_id: str = "") -> list[dict[str, Any]]:
         actor, limit = self._actor(actor), max(1, min(int(limit), 5000))
         with self._db() as db:
             account = db.execute("SELECT owner FROM finance_account WHERE account_id=?", (text(account_id, 100),)).fetchone()
@@ -549,8 +562,9 @@ class FinanceStore:
             end = iso_date(booking_to, "booking_to") if booking_to else "9999-12-31"
             rows = db.execute("""SELECT * FROM finance_bank_transaction
                 WHERE account_id=? AND booking_date>=? AND booking_date<=?
+                  AND (?='' OR import_batch_id=?)
                 ORDER BY booking_date DESC, created_at DESC, transaction_id DESC LIMIT ? OFFSET ?""",
-                (account_id, start, end, limit, max(0, int(offset)))).fetchall()
+                (account_id, start, end, import_batch_id, import_batch_id, limit, max(0, int(offset)))).fetchall()
         return [dict(row) for row in rows]
 
     def create_entry(self, values: dict[str, Any], actor: str) -> dict[str, Any]:

@@ -164,6 +164,47 @@ class FinanceStatementTests(unittest.TestCase):
         result = self.importer.commit(valid, "direction.xml", "jens")
         self.assertEqual(2, result["created"])
 
+    def test_camt_requires_one_valid_unsigned_entry_amount_before_any_import(self):
+        def entry(amount, direction=b"CRDT"):
+            return (b"<Ntry>" + amount + b"<CdtDbtInd>" + direction
+                    + b"</CdtDbtInd><BookgDt><Dt>2026-09-03</Dt></BookgDt></Ntry>")
+
+        prefix = (b'<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><Stmt>'
+                  b'<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>')
+        suffix = b'</Stmt></Document>'
+        good = entry(b'<Amt Ccy="EUR">12.34</Amt>')
+        for amount in (b'', b'<Amt/>', b'<Amt> </Amt>', b'<Amt>1e3</Amt>',
+                       b'<Amt>12,34</Amt>', b'<Amt>-12.34</Amt>', b'<Amt>1 2.34</Amt>',
+                       b'<Amt>EUR 12.34</Amt>', b'<Amt>12<X/>.34</Amt>',
+                       b'<Amt>12</Amt><Amt>34</Amt>', '<Amt>1\u0662.34</Amt>'.encode(),
+                       b'<Amt>' + b'0' * 101 + b'1</Amt>'):
+            with self.subTest(amount=amount):
+                raw = prefix + good + entry(amount) + suffix
+                with self.assertRaisesRegex(ValueError, "CAMT.*Betrag"):
+                    self.importer.preview(raw, "amount.xml", "jens")
+                with self.assertRaisesRegex(ValueError, "CAMT.*Betrag"):
+                    self.importer.commit(raw, "amount.xml", "jens")
+                self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+
+        valid = prefix + good + entry(b'<Amt>+12.34</Amt>', b"DBIT") + suffix
+        rows = parse_statement_bytes(valid, "amount.xml")[0].transactions
+        self.assertEqual([1234, -1234], [row["amount_cents"] for row in rows])
+        self.assertEqual(2, self.importer.commit(valid, "amount.xml", "jens")["created"])
+
+    def test_camt_decimal_amount_lexical_forms_and_existing_range(self):
+        prefix = b'<Document><Stmt><Ntry>'
+        suffix = b'<CdtDbtInd>CRDT</CdtDbtInd><BookgDt><Dt>2026-09-03</Dt></BookgDt></Ntry></Stmt></Document>'
+        for amount, expected in ((b".50", 50), (b"12.", 1200), (b"1.235", 124)):
+            with self.subTest(amount=amount):
+                raw = prefix + b"<Amt>" + amount + b"</Amt>" + suffix
+                row = parse_statement_bytes(raw, "amount.xml")[0].transactions[0]
+                self.assertEqual(expected, row["amount_cents"])
+        for amount in (b"0.00", b"1000000000.00"):
+            with self.subTest(amount=amount):
+                raw = prefix + b"<Amt>" + amount + b"</Amt>" + suffix
+                with self.assertRaises(ValueError):
+                    parse_statement_bytes(raw, "amount.xml")
+
     def test_camt052_report_is_supported(self):
         raw = b'''<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.052.001.08"><BkToCstmrAcctRpt><Rpt><Id>R1</Id><Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct><Ntry><Amt Ccy="EUR">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><BookgDt><Dt>2026-09-04</Dt></BookgDt></Ntry></Rpt></BkToCstmrAcctRpt></Document>'''
         statement = parse_statement_bytes(raw, "camt052.xml")[0]
