@@ -121,6 +121,14 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                 link.focus()
                 link.press("Enter")
                 expect(page).to_have_url(self.base + f"/documents/{docs[0]['document_id']}")
+                pinned_source = page.get_by_role("link", name="PDF-Seiten gemeinsam prüfen")
+                expect(pinned_source).to_be_visible(timeout=10_000)
+                pinned_source.focus()
+                pinned_source.press("Enter")
+                expect(page.get_by_role("heading", name="Gespeicherte Auszugs-PDFs prüfen")).to_be_visible()
+                expect(page.locator("#batch-src-0")).to_have_value(f"{docs[0]['document_id']}:{docs[0]['sha256']}")
+                expect(page.locator("#batch-src-0 option:checked")).to_have_text(docs[0]["last_path"])
+                expect(page.locator("section[aria-labelledby=batch-review-title]")).to_have_count(0)
             finally:
                 browser.close()
 
