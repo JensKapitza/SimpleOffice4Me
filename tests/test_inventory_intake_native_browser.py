@@ -182,6 +182,7 @@ class InventoryIntakeNativeBrowserTests(PublicHttpTestCase):
             expect(drafts.first.locator("input[name=barcode]")).to_have_value(UPC)
             expect(page.locator("[data-intake-native-scan]")).to_be_hidden()
             unsaved_title = drafts.first.locator("input[name=title]")
+            original_title = unsaved_title.input_value()
             unsaved_title.fill("Noch nicht gespeicherter Titel")
             page.evaluate(INSTALL_FIXTURE)
             expect(button).to_be_visible()
@@ -194,14 +195,37 @@ class InventoryIntakeNativeBrowserTests(PublicHttpTestCase):
             expect(pending.get_by_role("button", name="Gespeicherten Entwurf öffnen")).to_be_visible()
             expect(drafts).to_have_count(1)
             expect(unsaved_title).to_have_value("Noch nicht gespeicherter Titel")
+            before_reload = page.url
+            pending.get_by_role("button", name="Gespeicherten Entwurf öffnen").tap()
+            expect(pending.get_by_role("status")).to_contain_text("Ungespeicherte Änderungen zuerst speichern")
+            self.assertEqual(page.url, before_reload)
+            expect(unsaved_title).to_have_value("Noch nicht gespeicherter Titel")
+            expect(button).to_be_enabled()
+            expect(pending.locator("[data-intake-tab-count]")).to_contain_text("1 bestätigter Entwurf")
+
+            # A new scan succeeds on the same document. Keep both intentional
+            # copies of the original barcode and save the third with its own code.
+            self._reply(page, self._start(page, 2), "ok", BOOK)
+            expect(pending.get_by_role("status")).to_contain_text("Du kannst direkt weiterscannen")
+            expect(pending.locator("[data-intake-tab-count]")).to_contain_text("2 bestätigte Entwürfe")
+            expect(unsaved_title).to_have_value("Noch nicht gespeicherter Titel")
+            expect(drafts).to_have_count(1)
+            self.assertEqual(page.url, before_reload)
+
+            # Discard only the synthetic unsaved edit deliberately, then open
+            # the saved drafts and count what actually reached the server.
+            unsaved_title.fill(original_title)
             with page.expect_event("domcontentloaded"):
                 pending.get_by_role("button", name="Gespeicherten Entwurf öffnen").tap()
-            expect(drafts).to_have_count(2)
+            expect(drafts).to_have_count(3)
             self.assertIn(first_id, [card.get_attribute("id") for card in drafts.all()])
             for card in drafts.all():
                 expect(card).to_contain_text("In Prüfung")
-                expect(card.locator("input[name=barcode]")).to_have_value(UPC)
-            self.assertEqual(mutations, [("POST", self.origin + PATH)] * 4)
+            self.assertCountEqual(
+                [UPC, UPC, BOOK],
+                [card.locator("input[name=barcode]").input_value() for card in drafts.all()],
+            )
+            self.assertEqual(mutations, [("POST", self.origin + PATH)] * 5)
             self.assertEqual([], unexpected)
             self.assertEqual([], errors)
             context.close()

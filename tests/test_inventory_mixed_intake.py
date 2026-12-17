@@ -68,6 +68,24 @@ class MixedIntakeTests(unittest.TestCase):
         self.assertEqual(self.post(f'/{first["id"]}/edit', csrf=False, revision="1", title="No").status_code, 403)
         self.assertEqual(ObjectStore(self.documents).objects(), [])
 
+    def test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent(self):
+        token = uuid.uuid4().hex
+        first = self.post(capture_token=token, barcode="9780140328721")
+        self.assertEqual(first.status_code, 201, first.data)
+        next_token = first.json["next_capture_token"]
+        self.assertRegex(next_token, r"^[0-9a-f]{32}$")
+        self.assertNotEqual(next_token, token)
+        retry = self.post(capture_token=token, barcode="9780140328721")
+        self.assertEqual(retry.json["draft"]["id"], first.json["draft"]["id"])
+        second = self.post(capture_token=next_token, barcode="9783161484100")
+        self.assertEqual(second.status_code, 201, second.data)
+        self.assertNotEqual(second.json["draft"]["id"], first.json["draft"]["id"])
+        self.assertEqual(len(self.get_page().select("article")), 2)
+        rejected = self.post(capture_token=second.json["next_capture_token"], barcode="invalid")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertNotIn("next_capture_token", rejected.json)
+        self.assertEqual(len(self.get_page().select("article")), 2)
+
     def test_batch_destination_validation_retry_and_session_scope(self):
         location = LibraryStore(self.documents).create_location("Synthetic shelf", "anna")["location_id"]
         inventory_before = ObjectStore(self.documents).objects()

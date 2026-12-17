@@ -45,3 +45,8 @@ nicht aus dem SimpleOffice-Katalog gestartet werden. Dazu fehlt weiterhin
 eine autorisierte Verbindung vom Web-Katalog zum Worker für Start, Bindung
 an genau einen Betrachter und Schließen der Sitzung. Die übrigen Linux-Profile
 sind in diesem Launcher nicht implementiert.
+
+Beim Schließen oder bei einem unvollständigen Start werden die bereits gestarteten
+Prozessgruppen in umgekehrter Reihenfolge zum Stoppen aufgefordert, auch wenn ein
+vorheriger Stop oder das Schließen einer Lesepipe fehlschlägt. Der Fehler wird
+weitergegeben; ein solcher Fehler ist kein Nachweis einer vollständigen Bereinigung.
