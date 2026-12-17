@@ -11,10 +11,14 @@
         <p class="alert alert-info" role="status" aria-live="polite">{{ message }}</p>
       {% endfor %}
       {% if employee %}
-        <p>Letzte Buchung: {% if last_punch_time %}<time>{{ last_punch_time }}</time> Uhr{% else %}heute keine{% endif %}</p>
+        {% if overnight_start %}
+        <p>Schicht begonnen am <time datetime="{{ overnight_start.isoformat() }}">{{ overnight_start.strftime('%d.%m.%Y um %H:%M') }}</time> Uhr.</p>
+        {% endif %}
+        <p>Letzte Buchung:{% if overnight_start and not last_punch_time %} <span>Heute noch keine.</span>{% else %} {% if last_punch_time %}<time>{{ last_punch_time }}</time> Uhr{% else %}heute keine{% endif %}{% endif %}</p>
         {% include 'personnel/_punch_controls.html' %}
       {% else %}
         <p>Für dein Konto ist kein aktives Mitarbeiterprofil eingerichtet.</p>
+        <p>Bitte deine Personalverwaltung, das Mitarbeiterprofil zu prüfen.</p>
       {% endif %}
       <a href="{{ url_for('home') }}">Zu SimpleOffice</a>
     </section>

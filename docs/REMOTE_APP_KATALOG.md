@@ -107,7 +107,10 @@ SimpleOffice-Prozess benötigt Zugriff auf die neue Datei, etwa über dieselbe
 UID. Ein vorhandener Symlink am Ziel wird ersetzt, nicht verfolgt. Bei einem
 Konvertierungs- oder Schreibfehler bleibt ein vorhandener Bericht unverändert
 und kann bis zu seiner ursprünglichen Ablauffrist sichtbar bleiben.
-Ohne `--output` bleibt die bisherige Ausgabe auf stdout erhalten.
+Bei `--output` werden bereits abgelaufene (mindestens 120 Sekunden alte)
+oder in der Zukunft liegende Messungen vor dem Schreiben abgewiesen; der
+bisherige Bericht bleibt unverändert. Ohne `--output` bleibt die bisherige
+Offline-Konvertierung auf stdout auch für historische Messungen erhalten.
 Nur das feste, absolute Ziel über `SIMPLEOFFICE_SMART_STATUS_FILE` angeben;
 in Docker/Podman ein separates Verzeichnis lesbar einbinden, keine Geräte,
 Hostdateien oder Sockets für den Webserver freigeben. Der Bericht enthält

@@ -5,7 +5,7 @@
 <main id="main-content" class="container-xl py-4">
 <h1 class="h3">{{ 'PhaseGrid comparison' if g.language == 'en' else 'PhaseGrid-Vergleich' }}</h1>
 <p class="text-break">{{ filename }}</p>
-<p>{{ 'Independent lossless format. Existing PhasePack downloads stay unchanged.' if g.language == 'en' else 'Eigenes verlustfreies Format. Bestehende PhasePack-Downloads bleiben unverändert.' }}</p>
+<p>{{ 'Independent lossless format. Existing PhasePack archives can still be opened.' if g.language == 'en' else 'Eigenes verlustfreies Format. Bestehende PhasePack-Archive bleiben lesbar.' }}</p>
 <form method="post" action="{{ url_for('documents.phasegrid_compare', document_id=document_id) }}" class="mb-3">
 <input type="hidden" name="_csrf_token" id="pg-analysis-csrf" value="{{ csrf_token() }}">
 <label for="pg-analysis-mode" class="form-label">{{ 'Analysis level' if g.language == 'en' else 'Analysestufe' }}</label>
@@ -52,7 +52,7 @@
 {% if details %}
 <section aria-labelledby="pg-data-profile" class="mb-3">
 <h2 class="h5" id="pg-data-profile">{{ 'Data profile and phase analysis' if g.language == 'en' else 'Datenprofil und Phasenanalyse' }}</h2>
-<p>{{ 'Distinct bytes' if g.language == 'en' else 'Verschiedene Bytewerte' }}: {{ details.symbols }} / 256 · {{ 'Byte entropy' if g.language == 'en' else 'Byte-Entropie' }}: {{ '%.2f'|format(details.entropy) }} Bit/Byte · {{ 'PhaseGrid saved' if g.language == 'en' else 'PhaseGrid spart' }}: {{ original_size - archive_size }} Byte.</p>
+<p>{{ 'Distinct bytes' if g.language == 'en' else 'Verschiedene Bytewerte' }}: {{ details.symbols }} / 256 · {{ 'Byte entropy' if g.language == 'en' else 'Byte-Entropie' }}: {{ '%.2f'|format(details.entropy) }} Bit/Byte.</p>
 <p>{{ ('Decoded output matches the source byte for byte.' if g.language == 'en' else 'Entpacktes Ergebnis stimmt Byte für Byte mit dem Original überein.') if details.verified else ('Decoded output does not match the source.' if g.language == 'en' else 'Entpacktes Ergebnis weicht vom Original ab.') }}</p>
 <div class="table-responsive">
 <table class="table table-sm">
@@ -67,10 +67,14 @@
 </div>
 </section>
 {% endif %}
-{% if archive_size >= original_size %}<p>{{ 'The original is no larger. Keep the original unless you specifically need a PhaseGrid archive.' if g.language == 'en' else 'Das Original ist nicht größer. Ohne besonderen Grund ist das Original die bessere Wahl.' }}</p>{% endif %}
+{% include 'documents/_archive_size_outcome.html' %}
 <p class="d-flex flex-wrap gap-2">
 <a class="btn btn-primary" href="{{ url_for('documents.transfer_download', document_id=document_id) }}">{{ 'Download original' if g.language == 'en' else 'Original herunterladen' }}</a>
-<a class="btn btn-outline-primary" href="{{ url_for('documents.phasegrid_download', document_id=document_id) }}">PhaseGrid (.phasegrid)</a>
+<form method="post" action="{{ url_for('documents.phasegrid_download_measured', document_id=document_id) }}">
+<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="archive_sha256" value="{{ archive_sha256 }}">
+<button type="submit" class="btn btn-outline-primary">{{ 'Download measured PhaseGrid archive' if g.language == 'en' else 'Gemessenes PhaseGrid-Archiv herunterladen' }}</button>
+</form>
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.phasegrid_decoder') }}">{{ 'PhaseGrid offline decoder' if g.language == 'en' else 'PhaseGrid-Offline-Entpacker' }}</a>
 <a class="btn btn-outline-secondary" href="{{ url_for('documents.phasegrid_bundle_decoder') }}">{{ 'Multi-file offline decoder (experiment)' if g.language == 'en' else 'Mehrdatei-Offline-Entpacker (Experiment)' }}</a>
 </p>

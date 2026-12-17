@@ -5,9 +5,12 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 MAX_BYTES = 256 * 1024
+# Match the deployed reader in app/local_system_status.py.
+REPORT_TTL_SECONDS = 120
 
 
 def _path(value, *keys):
@@ -87,6 +90,10 @@ def main():
             raise ValueError("SMART snapshot too large")
         payload = json.loads(raw, object_pairs_hook=_unique_fields)
         result = health_report(payload) if args.health_report else normalize(payload)
+        if args.output is not None:
+            now = int(time.time())
+            if not result["checked_at"] <= now < result["checked_at"] + REPORT_TTL_SECONDS:
+                raise ValueError("SMART measurement is stale or in the future")
     except (ValueError, RecursionError):
         print("Keine verwertbaren SMART-Messwerte.", file=sys.stderr)
         return 1
