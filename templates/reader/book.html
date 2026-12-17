@@ -77,6 +77,7 @@
             <p class="small text-secondary mt-2" role="status" data-reader-find-preview-status></p>
             <figure class="mt-2" hidden data-reader-find-preview
                     data-button="{{ 'Show highlight' if g.language == 'en' else 'Treffer markieren' }}"
+                    data-close="{{ 'Close preview' if g.language == 'en' else 'Vorschau schließen' }}"
                     data-loading="{{ 'Preparing the highlighted page…' if g.language == 'en' else 'Markierte Seite wird vorbereitet…' }}"
                     data-unavailable="{{ 'No precise highlight for this page. You can still open the page.' if g.language == 'en' else 'Keine genaue Markierung verfügbar. Du kannst die Seite weiterhin öffnen.' }}"></figure>
             {% endif %}

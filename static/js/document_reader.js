@@ -366,12 +366,23 @@
         const title = document.createElement('figcaption');
         title.textContent = labels.pageLabel + ' ' + hit.page;
         title.tabIndex = -1;
-        title.addEventListener('keydown', event => {
-          if (event.key !== 'Escape') return;
-          event.preventDefault();
+        const dismiss = () => {
           clearPreview();
           trigger.focus();
-        });
+        };
+        const escape = event => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          dismiss();
+        };
+        title.addEventListener('keydown', escape);
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'btn btn-outline-secondary mb-2';
+        close.style.minHeight = '44px';
+        close.textContent = preview.dataset.close;
+        close.addEventListener('click', dismiss);
+        close.addEventListener('keydown', escape);
         const surface = document.createElement('div');
         surface.className = 'position-relative';
         const img = document.createElement('img');
@@ -391,7 +402,7 @@
         }
         // Keep a single preview beside the selected result, not below the whole list.
         item.append(preview);
-        preview.append(title, surface);
+        preview.append(title, close, surface);
         preview.hidden = false;
         previewStatus.textContent = title.textContent;
         // Don't reclaim focus if the user moved on while the raster arrived.

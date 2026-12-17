@@ -16,7 +16,7 @@ function reader({highlight = false} = {}) {
   if (highlight) {
     parts.preview = element();
     parts['preview-status'] = element();
-    parts.preview.dataset = {button: 'Highlight', loading: 'loading', unavailable: 'unavailable'};
+    parts.preview.dataset = {button: 'Highlight', close: 'Close preview', loading: 'loading', unavailable: 'unavailable'};
   }
   const form = element(), frame = element();
   form.action = '/find';
@@ -107,8 +107,8 @@ test('only an explicit highlight click requests a preview and stale results cann
   assert.equal(r.parts.preview.children[0].textContent,'Page 3');
   assert.equal(r.parts.results.children[1].children.at(-1), r.parts.preview);
   assert.equal(r.dom.activeElement, r.parts.preview.children[0]);
-  assert.match(r.parts.preview.children[1].children[0].src,/^data:image\/png;base64,/);
-  assert.equal(r.parts.preview.children[1].children[1].style.left,'10%');
+  assert.match(r.parts.preview.children[2].children[0].src,/^data:image\/png;base64,/);
+  assert.equal(r.parts.preview.children[2].children[1].style.left,'10%');
   await r.reply(1,response(2));
   assert.equal(r.parts.preview.children[0].textContent,'Page 3');
   r.parts.preview.children[0].keydown({key:'Escape', preventDefault() {}});
@@ -121,4 +121,37 @@ test('only an explicit highlight click requests a preview and stale results cann
   assert.equal(r.dom.activeElement, r.parts.query);
   assert.equal(r.parts.preview.hidden,true);
   assert.equal(r.parts.preview.children.length,0);
+});
+
+
+test('visible close button dismisses the highlight without another request and restores focus', async () => {
+  const r = reader({highlight: true});
+  r.start();
+  await r.reply(0, first);
+  const trigger = r.parts.results.children[0].children[2];
+  const response = {...first, first_page: 2, hits: [{...hit(2),
+    geometry: {boxes: [[.1, .2, .3, .4]]}, preview_png: 'iVBORw0KGgoAAAAA'}]};
+  trigger.focus();
+  trigger.click();
+  await r.reply(1, response);
+  const close = r.parts.preview.children[1];
+  assert.equal(close.type, 'button');
+  assert.equal(close.textContent, 'Close preview');
+  assert.equal(close.style.minHeight, '44px');
+  close.focus();
+  close.click();
+  assert.equal(r.parts.preview.hidden, true);
+  assert.equal(r.parts.preview.children.length, 0);
+  assert.equal(r.parts['preview-status'].textContent, '');
+  assert.equal(r.dom.activeElement, trigger);
+  assert.equal(r.requests.length, 2);
+  trigger.click();
+  await r.reply(2, response);
+  const reopened = r.parts.preview.children[1];
+  reopened.focus();
+  reopened.keydown({key: 'Tab', preventDefault() { assert.fail('Tab must not be intercepted'); }});
+  assert.equal(r.parts.preview.hidden, false);
+  reopened.keydown({key: 'Escape', preventDefault() {}});
+  assert.equal(r.parts.preview.hidden, true);
+  assert.equal(r.dom.activeElement, trigger);
 });
