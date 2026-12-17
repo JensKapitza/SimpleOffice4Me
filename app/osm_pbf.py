@@ -76,6 +76,8 @@ def _read_varint(data: bytes | memoryview, position: int, end: int | None = None
     while position < limit and shift < 70:
         byte = int(data[position])
         position += 1
+        if shift == 63 and byte > 1:
+            raise PbfFormatError(f"protobuf varint exceeds 64 bits at offset {start}")
         value |= (byte & 0x7F) << shift
         if not byte & 0x80:
             return value, position
