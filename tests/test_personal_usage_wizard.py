@@ -52,6 +52,9 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
             session["simpleoffice_language"] = "de"
         csrf = self._csrf_headers(fresh_browser, SETUP)
         self.assertEqual(303, self.usage("solo_projects", fresh_browser, csrf).status_code)
+        dashboard = fresh_browser.get("/documents/dashboard").get_data(as_text=True)
+        self.assertIn('href="' + CLOCK + '"', dashboard)
+        self.assertNotIn('href="/personnel"', dashboard)
         self.assertEqual(303, self.action(fresh_browser, csrf, action="start", project_id=self.project["project_id"]).status_code)
         running = fresh_browser.get(CLOCK)
         from bs4 import BeautifulSoup
@@ -70,7 +73,10 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertIn(b'id="usage-solo"', before.data)
         self.assertIn(b'id="usage-solo_projects"', before.data)
         self.assertIn(b'id="usage-team"', before.data)
-        self.assertEqual(403, self.client.get(CLOCK).status_code)
+        inactive = self.client.get(CLOCK)
+        self.assertEqual(303, inactive.status_code)
+        self.assertIn("/setup#usage-mode", inactive.headers["Location"])
+        self.assertEqual(403, self.action(action="start", project_id=self.project["project_id"]).status_code)
         self.assertEqual(400, self.usage("invalid").status_code)
         self.assertEqual(403, self.client.post(SETUP + "/usage", data={"usage_mode": "solo"}).status_code)
         self.assertEqual(303, self.usage("solo").status_code)
@@ -133,7 +139,10 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertEqual(403, other.get(CLOCK).status_code)
         self.assertEqual(403, self.action(other, other_csrf, **start).status_code)
         self.assertEqual(303, self.usage("solo").status_code)
-        self.assertEqual(403, self.client.get(CLOCK).status_code)
+        inactive = self.client.get(CLOCK)
+        self.assertEqual(303, inactive.status_code)
+        self.assertIn("/setup#usage-mode", inactive.headers["Location"])
+        self.assertEqual(403, self.action(action="start", project_id=self.project["project_id"]).status_code)
         self.assertEqual(303, self.usage("solo_projects").status_code)
         self.assertIn(b"0:02:05", self.client.get(CLOCK).data)
 

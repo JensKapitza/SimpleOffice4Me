@@ -18,9 +18,6 @@
             <li><a class="dropdown-item" href="{{ url_for('documents.projects') }}">{{ 'Projects' if g.language == 'en' else 'Projekte' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('site_visits.index') }}">{{ 'Site visits' if g.language == 'en' else 'Ortstermine' }}</a></li>
             {% if contextflow_enabled|default(false) %}<li><a class="dropdown-item" href="{{ url_for('contextflow.dashboard') }}">{{ 'Office angel' if g.language == 'en' else 'Büroengel' }}</a></li>{% endif %}
-            {% if simpleoffice_usage_mode == 'solo_projects' and feature_enabled('projects') %}
-              <li><a class="dropdown-item" href="{{ url_for('documents.personal_project_clock') }}">{{ 'Private project timer' if g.language == 'en' else 'Private Projekt-Stempeluhr' }}</a></li>
-            {% endif %}
             {% if feature_enabled('projects') %}<li><a class="dropdown-item" href="{{ url_for('tasks.board') }}">{{ 'Tasks' if g.language == 'en' else 'Aufgaben' }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('documents.notes_wiki') }}">{{ tr('notes') }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('shopping.index') }}">{{ 'Shopping' if g.language == 'en' else 'Einkaufen' }}</a></li>

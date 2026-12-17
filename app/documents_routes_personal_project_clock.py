@@ -62,11 +62,13 @@ def save_usage_mode():
 @bp.route("/projects/private-clock", methods=("GET", "POST"))
 @login_required
 def personal_project_clock():
+    project_access = has_feature(g.user, "projects")
     if account_usage_mode() != "solo_projects":
+        if request.method == "GET" and project_access:
+            return redirect(url_for("documents.first_run_setup") + "#usage-mode", code=303)
         abort(403)
     user_id = int(g.user["id"])
     db = get_db()
-    project_access = has_feature(g.user, "projects")
     running = _running(db, user_id)
     if not project_access and (running is None or request.method == "POST" and request.form.get("action") != "stop"):
         abort(403)
