@@ -308,10 +308,20 @@
     const moreButton = findForm.querySelector('[data-reader-find-next]');
     const info = findForm.querySelector('[data-reader-find-status]');
     const results = findForm.querySelector('[data-reader-find-results]');
+    const preview = findForm.querySelector('[data-reader-find-preview]');
+    const previewStatus = findForm.querySelector('[data-reader-find-preview-status]');
     const labels = findForm.dataset;
     findForm.hidden = false;
-    let pending = 0, nextPage = null, activeQuery = '';
+    let pending = 0, nextPage = null, activeQuery = '', previewSerial = 0;
+    const clearPreview = () => {
+      previewSerial += 1;
+      if (!preview || !previewStatus) return;
+      preview.hidden = true;
+      preview.replaceChildren();
+      previewStatus.textContent = '';
+    };
     const clear = () => {
+      clearPreview();
       nextPage = null;
       results.replaceChildren();
       moreButton.hidden = true;
@@ -335,7 +345,51 @@
       }
       return true;
     };
-    const showHit = hit => {
+    const validPreview = hit => {
+      const boxes = hit?.geometry?.boxes, png = hit?.preview_png;
+      return typeof png === 'string' && png.length <= 5592408 && /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(png)
+        && Array.isArray(boxes) && boxes.length > 0 && boxes.length <= 12
+        && boxes.every(box => Array.isArray(box) && box.length === 4 &&
+          box.every(x => Number.isFinite(x) && x >= 0 && x <= 1) && box[0] < box[2] && box[1] < box[3]);
+    };
+    const showPreview = async (hit, query) => {
+      clearPreview();
+      const serial = previewSerial;
+      previewStatus.textContent = preview.dataset.loading;
+      try {
+        const response = await request(findForm.action, {method: 'POST',
+          body: JSON.stringify({query, start_page: hit.page, document_version: version,
+            highlight_page: hit.page, highlight_preview: true})});
+        if (serial !== previewSerial) return;
+        const found = validWindow(response, hit.page) && response.hits.find(item => item.page === hit.page);
+        if (!validPreview(found)) throw new Error('No precise PDF highlight');
+        const title = document.createElement('figcaption');
+        title.textContent = labels.pageLabel + ' ' + hit.page;
+        const surface = document.createElement('div');
+        surface.className = 'position-relative';
+        const img = document.createElement('img');
+        img.className = 'd-block w-100 h-auto';
+        img.alt = title.textContent;
+        img.src = 'data:image/png;base64,' + found.preview_png;
+        surface.append(img);
+        for (const [left, top, right, bottom] of found.geometry.boxes) {
+          const box = document.createElement('span');
+          box.className = 'position-absolute border border-warning bg-warning bg-opacity-25 pe-none';
+          box.setAttribute('aria-hidden', 'true');
+          box.style.left = (100 * left) + '%';
+          box.style.top = (100 * top) + '%';
+          box.style.width = (100 * (right - left)) + '%';
+          box.style.height = (100 * (bottom - top)) + '%';
+          surface.append(box);
+        }
+        preview.append(title, surface);
+        preview.hidden = false;
+        previewStatus.textContent = title.textContent;
+      } catch (_) {
+        if (serial === previewSerial) previewStatus.textContent = preview.dataset.unavailable;
+      }
+    };
+    const showHit = (hit, query) => {
       if (!isValidHit(hit)) return;
       const item = document.createElement('li');
       item.className = 'list-group-item';
@@ -343,12 +397,24 @@
       link.type = 'button';
       link.className = 'btn btn-sm btn-outline-primary me-2';
       link.textContent = labels.pageLabel + ' ' + hit.page;
-      link.addEventListener('click', () => loadPdf(hit.page, {manual: true}));
+      link.addEventListener('click', () => {
+        clearPreview();
+        loadPdf(hit.page, {manual: true});
+      });
       const excerpt = document.createElement('span');
       const match = document.createElement('mark');
       match.textContent = hit.match;
       excerpt.append(document.createTextNode(hit.before), match, document.createTextNode(hit.after));
       item.append(link, excerpt);
+      if (preview && previewStatus) {
+        const show = document.createElement('button');
+        show.type = 'button';
+        show.className = 'btn btn-sm btn-outline-secondary ms-2';
+        show.textContent = preview.dataset.button;
+        show.setAttribute('aria-label', preview.dataset.button + ': ' + labels.pageLabel + ' ' + hit.page);
+        show.addEventListener('click', () => showPreview(hit, query));
+        item.append(show);
+      }
       results.append(item);
     };
     const search = async (startPage, query) => {
@@ -363,7 +429,7 @@
         if (!validWindow(body, startPage)) throw new Error("Invalid PDF search response");
         nextPage = body.next_page;
         moreButton.hidden = nextPage === null;
-        body.hits.forEach(showHit);
+        body.hits.forEach(hit => showHit(hit, query));
         const summary = body.hits.length ? labels.hitsLabel + ' ' + body.hits.length
           : (body.has_text ? labels.noHits : labels.noText);
         info.textContent = labels.rangeLabel + ' ' + body.first_page + '–' + body.last_page + ' / ' +

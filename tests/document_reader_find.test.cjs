@@ -6,15 +6,20 @@ const vm = require('node:vm');
 
 const script = fs.readFileSync(path.join(__dirname, '../static/js/document_reader.js'), 'utf8');
 
-function reader() {
+function reader({highlight = false} = {}) {
   const requests = [];
   const element = () => ({children: [], dataset: {}, style: {}, value: '',
-    classList: {add() {}, remove() {}}, append(...items) { this.children.push(...items); },
+    setAttribute(name, val) { this[name] = val; }, classList: {add() {}, remove() {}}, append(...items) { this.children.push(...items); },
     replaceChildren() { this.children = []; }, addEventListener(name, fn) { this[name] = fn; }});
   const parts = Object.fromEntries(['query', 'start', 'next', 'status', 'results'].map(name => [name, element()]));
+  if (highlight) {
+    parts.preview = element();
+    parts['preview-status'] = element();
+    parts.preview.dataset = {button: 'Highlight', loading: 'loading', unavailable: 'unavailable'};
+  }
   const form = element(), frame = element();
   form.action = '/find';
-  form.dataset = {failed: 'failed', searching: 'searching', rangeLabel: 'range', hitsLabel: 'hits'};
+  form.dataset = {pageLabel: 'Page', failed: 'failed', searching: 'searching', rangeLabel: 'range', hitsLabel: 'hits'};
   form.querySelector = selector => parts[selector.slice(18, -1)];
   const root = {dataset: {format: 'pdf', documentVersion: 'v1', savedLocator: '{"page":1}',
     pageCount: '5', pdfUrl: '/book.pdf'}, querySelectorAll: () => [], dispatchEvent() {},
@@ -78,4 +83,31 @@ test('invalid continuation keeps earlier hits and the same retry cursor', async 
   assert.equal(r.parts.results.children.length, 2);
   assert.equal(r.parts.next.hidden, true);
   assert.equal(new URL(r.frame.src).hash, '#page=2');
+});
+
+
+test('only an explicit highlight click requests a preview and stale results cannot replace it', async () => {
+  const r = reader({highlight:true});
+  r.start();
+  await r.reply(0, {...first, hits:[hit(2),hit(3)]});
+  assert.equal(r.requests.length,1);
+  const links = r.parts.results.children.map(li => li.children[2]);
+  links[0].click();
+  links[1].click();
+  assert.equal(r.requests[1].data.highlight_page,2);
+  assert.equal(r.requests[2].data.start_page,3);
+  assert.equal(r.requests[2].data.highlight_preview,true);
+  const geometry = {boxes:[[.1,.2,.3,.4]]};
+  const response = page => ({...first, first_page:page,
+    hits:[{...hit(page), geometry, preview_png:'iVBORw0KGgoAAAAA'}]});
+  await r.reply(2,response(3));
+  assert.equal(r.parts.preview.hidden,false);
+  assert.equal(r.parts.preview.children[0].textContent,'Page 3');
+  assert.match(r.parts.preview.children[1].children[0].src,/^data:image\/png;base64,/);
+  assert.equal(r.parts.preview.children[1].children[1].style.left,'10%');
+  await r.reply(1,response(2));
+  assert.equal(r.parts.preview.children[0].textContent,'Page 3');
+  r.parts.query.input();
+  assert.equal(r.parts.preview.hidden,true);
+  assert.equal(r.parts.preview.children.length,0);
 });

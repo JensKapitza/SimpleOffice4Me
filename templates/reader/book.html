@@ -73,6 +73,13 @@
             </div>
             <p class="small text-secondary mt-2 mb-1" role="status" data-reader-find-status></p>
             <ul class="list-group" data-reader-find-results></ul>
+            {% if pdf_highlight_available %}
+            <p class="small text-secondary mt-2" role="status" data-reader-find-preview-status></p>
+            <figure class="mt-2" hidden data-reader-find-preview
+                    data-button="{{ 'Show highlight' if g.language == 'en' else 'Treffer markieren' }}"
+                    data-loading="{{ 'Preparing the highlighted page…' if g.language == 'en' else 'Markierte Seite wird vorbereitet…' }}"
+                    data-unavailable="{{ 'No precise highlight for this page. You can still open the page.' if g.language == 'en' else 'Keine genaue Markierung verfügbar. Du kannst die Seite weiterhin öffnen.' }}"></figure>
+            {% endif %}
           </form>
           {% if pdf_isbn_available %}
           <form method="post" class="mb-2" action="{{ url_for('reader.pdf_isbn', document_id=document.document_id) }}">

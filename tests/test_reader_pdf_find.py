@@ -1,14 +1,19 @@
 """End-to-end HTTP regressions for literal search in the PDF Reader."""
 from __future__ import annotations
 
+import base64
 import io
 import os
+import re
+import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image, ImageChops
 from reportlab.pdfgen import canvas
 
 from app import android_pdf_ocr, app
@@ -90,6 +95,89 @@ class ReaderPdfFindTests(unittest.TestCase):
                                                headers=headers).status_code)
         self.login("limited")
         self.assertEqual(403, self.client.post(endpoint, json=body, headers=headers).status_code)
+
+    def highlight_pdf(self):
+        output = io.BytesIO()
+        writer = canvas.Canvas(output, pagesize=(400, 600))
+        for x, y in ((40, 550), (160, 220)):
+            writer.drawString(x, y, "Hafen Kran")
+            writer.showPage()
+        writer.save()
+        return self.document("Synthetic-highlight.pdf", output.getvalue())
+
+    @unittest.skipUnless(all(shutil.which(x) for x in ("pdfinfo", "pdftotext", "pdftoppm")), "Poppler required")
+    def test_selected_pdf_page_highlight_only(self):
+        doc = self.highlight_pdf()
+        endpoint = f"/documents/reader/{doc['document_id']}/pdf/find"
+        headers = {"X-CSRF-Token": self.csrf}
+        body = {"query": "Hafen Kran", "start_page": 1, "document_version": reader_version(doc)}
+        plain = self.client.post(endpoint, json=body, headers=headers).get_json()["hits"]
+        self.assertEqual([1, 2], [hit["page"] for hit in plain])
+        self.assertTrue(all("geometry" not in hit and "preview_png" not in hit for hit in plain))
+        detail = {**body, "highlight_page": 2, "highlight_preview": True}
+        response = self.client.post(endpoint, json=detail, headers=headers)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        first, second = response.get_json()["hits"]
+        self.assertNotIn("preview_png", first)
+        with Image.open(io.BytesIO(base64.b64decode(second["preview_png"]))) as image:
+            left, top, *_ = second["geometry"]["boxes"][0]
+            box = ImageChops.invert(image.convert("L")).getbbox()
+            self.assertAlmostEqual(left, box[0] / image.width, delta=.02)
+            self.assertAlmostEqual(top, box[1] / image.height, delta=.03)
+            self.assertGreater(top, .55)
+        self.assertEqual(409, self.client.post(endpoint, json={**detail, "document_version": "old"},
+                                               headers=headers).status_code)
+        self.login("limited")
+        self.assertEqual(403, self.client.post(endpoint, json=detail, headers=headers).status_code)
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_READER_MARK_BROWSER") == "1", "Reader browser CI only")
+    def test_pdf_highlight_browser_tracks_selected_page_and_resizes(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        doc = self.highlight_pdf()
+        name = app.config.get("SESSION_COOKIE_NAME", "session")
+        cookie = self.client.get_cookie(name).value
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            url = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as browser:
+                    chromium = browser.chromium.launch()
+                    context = chromium.new_context(viewport={"width": 1200, "height": 900})
+                    context.add_cookies([{"name": name, "value": cookie, "url": url}])
+                    page = context.new_page()
+                    page.goto(f"{url}/documents/reader/{doc['document_id']}")
+                    page.locator("[data-reader-find-query]").fill("Hafen Kran")
+                    page.locator("[data-reader-find-start]").click()
+                    results = page.locator("[data-reader-find-results] li")
+                    expect(results).to_have_count(2)
+                    preview = page.locator("[data-reader-find-preview]")
+                    results.nth(1).locator("button").nth(1).click()
+                    expect(preview.locator("figcaption")).to_have_text("Seite 2")
+                    image = preview.locator("img")
+                    box = preview.locator("[aria-hidden='true']").first
+                    page.wait_for_function(
+                        "document.querySelector('[data-reader-find-preview] img')?.naturalWidth > 0"
+                    )
+                    desktop_width = image.bounding_box()["width"]
+                    page.set_viewport_size({"width": 390, "height": 850})
+                    bounds = image.bounding_box()
+                    self.assertLess(bounds["width"], desktop_width)
+                    self.assertGreater((box.bounding_box()["y"] - bounds["y"]) / bounds["height"], .55)
+                    results.nth(0).locator("button").nth(1).click()
+                    expect(preview.locator("figcaption")).to_have_text("Seite 1")
+                    self.assertLess(float(box.evaluate("e => parseFloat(e.style.top)")), 15)
+                    results.nth(1).locator("button").first.click()
+                    expect(preview).to_be_hidden()
+                    expect(page.locator("[data-reader-pdf-frame]")).to_have_attribute("src", re.compile(r"#page=2$"))
+                    context.close()
+                    chromium.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def test_find_pdf_keeps_blank_pages_and_continues_larger_documents(self):
         output = io.BytesIO()
