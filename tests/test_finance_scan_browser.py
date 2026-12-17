@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import re
 import threading
 import unittest
 from pathlib import Path
@@ -53,6 +54,70 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             page = context.new_page()
                             page.goto(self.base + _SCAN)
                             self._check_sample(page, width, expect)
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
+    def test_statement_import_drilldown_is_keyboard_accessible_and_account_scoped(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.finance_store import FinanceStore
+
+        store = FinanceStore(Path(app.config["DOCUMENT_ROOT"]))
+        own = store.create_account({"name": "Konto A (Demo)"}, "owner")["account_id"]
+        other = store.create_account({"name": "Fremdkonto (Demo)"}, "other")["account_id"]
+        first, _ = store.create_import_batch(own, {"source_name": "Auszug-A.csv", "row_count": 1}, "owner")
+        second, _ = store.create_import_batch(own, {"source_name": "Auszug-B.csv", "row_count": 1}, "owner")
+        foreign, _ = store.create_import_batch(other, {"source_name": "Privat-Fremd.csv"}, "other")
+        repeat, _ = store.create_import_batch(own, {"source_name": "Ueberlappend.csv", "row_count": 1}, "owner")
+        for batch, name in ((first, "Händler Eins"), (second, "Händler Zwei")):
+            store.import_bank_transaction({
+                "account_id": own, "import_batch_id": batch["batch_id"], "booking_date": "2026-12-01",
+                "amount_cents": -2490, "counterparty_name": name, "purpose": name, "bank_transaction_id": name,
+            }, "owner")
+        _, status = store.import_bank_transaction({
+            "account_id": own, "import_batch_id": repeat["batch_id"], "booking_date": "2026-12-01",
+            "amount_cents": -2490, "counterparty_name": "Händler Eins", "purpose": "Händler Eins",
+            "bank_transaction_id": "Händler Eins",
+        }, "owner")
+        self.assertEqual("existing", status)
+        base = self.base + "/documents/business/bookkeeping/finances"
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for width in (390, 1280):
+                    with self.subTest(width=width):
+                        context = browser.new_context(viewport={"width": width, "height": 850})
+                        context.add_cookies([self.cookie])
+                        try:
+                            page = context.new_page()
+                            reply = page.goto(base + "?account_id=" + own)
+                            self.assertIn("no-store", reply.headers["cache-control"])
+                            bucket = page.locator("#statement-imports")
+                            expect(bucket).not_to_have_attribute("open", "")
+                            expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
+                            bucket.locator("summary").press("Enter")
+                            expect(bucket).to_have_attribute("open", "")
+                            row = bucket.locator("li").filter(has_text="Auszug-A.csv")
+                            first_link = row.get_by_role("link", name="Neue Buchungen aus diesem Import anzeigen")
+                            expect(first_link).to_have_accessible_description(re.compile(r"^\d+\. Auszug-A\.csv$"))
+                            first_link.press("Enter")
+                            bookings = page.locator("#bank-bookings")
+                            expect(bookings.get_by_text("Händler Eins", exact=True).first).to_be_visible()
+                            expect(bookings.get_by_text("Händler Zwei", exact=True)).to_have_count(0)
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(1)
+                            expect(bookings.locator("input[name=booking_import]")).to_have_value(first["batch_id"])
+                            page.goto(base + "?account_id=" + own + "&booking_import=" + repeat["batch_id"])
+                            expect(bookings).to_contain_text("Keine in diesem Import neu gespeicherten Buchungen")
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
+                            page.goto(base + "?account_id=" + own)
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(2)
+                            page.goto(base + "?account_id=" + own + "&booking_import=" + foreign["batch_id"])
+                            expect(bookings.get_by_role("alert")).to_contain_text("nicht verfügbar")
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
+                            expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
                         finally:
                             context.close()
             finally:

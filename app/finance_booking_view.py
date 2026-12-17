@@ -23,8 +23,15 @@ def _bank_booking_view(store, actor, selected):
     except ValueError:
         view["invalid"] = True
         return [], view
+    batch_id = request.args.get("booking_import", "")
+    if batch_id:
+        batches = store.statement_imports(selected, actor, batch_id=batch_id) if len(batch_id) <= 100 else []
+        if not batches:
+            view.update(invalid=True, import_unavailable=True)
+            return [], view
+        view["batch"] = batches[0]
     size = 100
     rows = store.bank_transactions(selected, actor, limit=size + 1, offset=(page - 1) * size,
-                                   booking_from=start, booking_to=end)
+                                   booking_from=start, booking_to=end, import_batch_id=batch_id)
     view.update(page=page, more=len(rows) > size)
     return rows[:size], view

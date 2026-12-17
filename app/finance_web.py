@@ -154,7 +154,7 @@ def index():
     if selected and selected not in {row["account_id"] for row in accounts}:
         selected = ""
     transactions, booking_view = _bank_booking_view(store, actor, selected)
-    return render_template(
+    reply = make_response(render_template(
         "finance/index.html",
         accounts=accounts,
         obligations=obligations,
@@ -164,6 +164,7 @@ def index():
         selected_account_id=selected,
         transactions=transactions,
         booking_view=booking_view,
+        statement_imports=store.statement_imports(selected, actor) if selected else [],
         mapping_hints=suggest_unmapped_connections(connections, bank_account_mappings),
         bank_browser_enabled=_bank_browser_setting(),
         bank_browser_timeout_seconds=_bank_browser_timeout_seconds(),
@@ -171,7 +172,9 @@ def index():
         statement_staging_ttl_hours=staging_ttl // (60 * 60),
         local_bank_browser_enabled=_local_bank_browser_enabled(),
         bank_browser_admin=is_admin(g.user),
-    )
+    ))
+    reply.headers["Cache-Control"] = "private, no-store"
+    return reply
 
 
 @bp.post("/accounts")
