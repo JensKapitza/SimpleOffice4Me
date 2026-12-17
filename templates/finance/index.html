@@ -265,8 +265,8 @@
           data-unsaved="{{ 'View applied but could not be saved.' if g.language == 'en' else 'Ansicht angewendet, konnte aber nicht gespeichert werden.' }}">
       <div class="d-flex flex-wrap gap-2 align-items-end">
       <div>
-        <label class="form-label" for="finance-booking-detail">{{ 'Booking view' if g.language == 'en' else 'Buchungsansicht' }}</label>
-        <select id="finance-booking-detail" name="detail" class="form-select">
+        <label class="form-label" for="finance-booking-detail"><span id="finance-booking-detail-label">{{ 'Booking view' if g.language == 'en' else 'Buchungsansicht' }}</span></label>
+        <select id="finance-booking-detail" name="detail" aria-labelledby="finance-booking-detail-label" class="form-select">
           <option value="simple">{{ 'Simple' if g.language == 'en' else 'Einfach' }}</option>
           <option value="detail">{{ 'Detailed' if g.language == 'en' else 'Detailliert' }}</option>
         </select>
