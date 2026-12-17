@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from tools.verify_project_release_apk import release_version_code
+from tools.verify_project_release_apk import preview_metadata, release_version_code
 
 WORKFLOWS = Path(".github/workflows")
 PREVIEW = (WORKFLOWS / "project-preview-release.yml").read_text(encoding="utf-8")
@@ -23,8 +23,97 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 release_version_code(bad)
-        self.assertIn("--version-code-only", PREVIEW)
+        self.assertIn('--preview-source "$GITHUB_SHA"', PREVIEW)
         self.assertIn('Android versionCode (aus signiertem APK-Manifest): %s', PREVIEW)
+
+    def test_preview_descriptor_names_the_exact_verified_apk(self):
+        import hashlib
+        import tempfile
+
+        source = "e" * 40
+        apk_bytes = b"synthetic APK, never published"
+        badging = ("package: name='de.simpleoffice4me.android' versionCode='25390020'\n"
+                   "native-code: 'arm64-v8a'\n")
+        with tempfile.TemporaryDirectory() as work:
+            apk = Path(work, "SimpleOffice4Me-Android-arm64-RELEASE-20261216-1.apk")
+            apk.write_bytes(apk_bytes)
+            self.assertEqual(preview_metadata(apk, badging, source), {
+                "schema": 1, "channel": "preview", "version_code": 25390020,
+                "app_id": "de.simpleoffice4me.android", "abi": "arm64-v8a",
+                "asset": apk.name, "sha256": hashlib.sha256(apk_bytes).hexdigest(),
+                "commit": source, "tag": "preview-eeeeeeeeeeee",
+            })
+            for manifest, commit in ((badging, source[:12]), (badging.replace("arm64-v8a", "x86_64"), source),
+                                     (badging.replace("arm64-v8a'", "arm64-v8a' 'x86_64'"), source),
+                                     (badging.replace("25390020", "0"), source)):
+                with self.subTest(manifest=manifest, commit=commit), self.assertRaises(ValueError):
+                    preview_metadata(apk, manifest, commit)
+
+    def test_preview_cli_does_not_emit_metadata_for_unapproved_signer_or_bytes(self):
+        import hashlib
+        import io
+        import json
+        import tempfile
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+
+        from tools.verify_project_release_apk import main
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            artifact = root / "run-42" / "simpleoffice4me-android-release-signed"
+            artifact.mkdir(parents=True)
+            apk = artifact / "SimpleOffice4Me-Android-arm64-RELEASE-20261216-42.apk"
+            apk.write_bytes(b"synthetic APK input")
+            digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+            receipt = apk.with_name(apk.name + ".sha256")
+            argv = ["verify_project_release_apk", "--root", str(root), "--run-id", "42",
+                    "--apksigner", "apksigner", "--aapt", "aapt", "--fingerprint", "a" * 64,
+                    "--preview-source", "e" * 40]
+            badging = ("package: name='de.simpleoffice4me.android' versionCode='25390020'\n"
+                       "native-code: 'arm64-v8a' \n")
+
+            def sdk(argv):
+                if argv[0] == "apksigner":
+                    return ("Verified using v1 scheme (JAR signing): true\n"
+                            "Verified using v2 scheme (APK Signature Scheme v2): true\n"
+                            f"Number of signers: 1\nSigner #1 certificate SHA-256 digest: {signer}")
+                if argv[:3] == ["aapt", "dump", "badging"]:
+                    return badging
+                if argv[:3] == ["aapt", "dump", "permissions"]:
+                    return permissions
+                self.fail(f"unexpected synthetic SDK call: {argv[:3]}")
+
+            for name, apk_hash, signer, permissions, accepted in (
+                ("verified", digest, "a" * 64, "", True),
+                ("changed bytes", "c" * 64, "a" * 64, "", False),
+                ("wrong signer", digest, "b" * 64, "", False),
+                ("sensitive permission", digest, "a" * 64, "android.permission.READ_SMS", False),
+            ):
+                with self.subTest(case=name):
+                    receipt.write_text(f"{apk_hash}  {apk.name}\n", encoding="ascii")
+                    out = io.StringIO()
+                    with (patch("sys.argv", argv), redirect_stdout(out), redirect_stderr(io.StringIO()),
+                          patch("tools.verify_project_release_apk.run_tool", side_effect=sdk) as calls):
+                        if accepted:
+                            main()
+                            result = json.loads(out.getvalue())
+                            self.assertEqual((25390020, digest, apk.name),
+                                             (result["version_code"], result["sha256"], result["asset"]))
+                        else:
+                            with self.assertRaises(SystemExit) as result:
+                                main()
+                            self.assertEqual(1, result.exception.code)
+                            self.assertEqual("", out.getvalue())
+                            if name == "changed bytes":
+                                calls.assert_not_called()
+
+    def test_descriptor_is_bound_to_the_copy_before_the_publish_gate(self):
+        collect, publish = PREVIEW.split("\n  publish:\n", 1)
+        self.assertIn('metadata="release-files/Android-Preview.json"', collect)
+        self.assertLess(collect.index("--preview-source"), collect.index("cp -- \"staged/android"))
+        self.assertLess(collect.index("$(jq -er '.sha256 | strings'"), collect.index("sha256sum -- * > SHA256SUMS"))
+        self.assertLess(publish.index("test -s Android-Preview.json"), publish.index("gh release create"))
 
     def test_create_requires_pinned_preview_ref_and_main_ancestry(self):
         self.assertIn("on:\n  create:\n  workflow_dispatch:", PREVIEW)
