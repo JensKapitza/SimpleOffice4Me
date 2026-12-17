@@ -34,9 +34,9 @@
   };
   const archivePhases = new Map(english
     ? [['raw', 'Uncompressed'], ['per-file', 'Per file'], ['clipped', 'Block boundaries'],
-      ['overlap', 'Overlapping'], ['chain', 'Chained']]
+      ['overlap', 'Overlapping'], ['chain', 'Chained'], ['mixed-per-file', 'Best method per file']]
     : [['raw', 'Unkomprimiert'], ['per-file', 'Pro Datei'], ['clipped', 'Blockgrenzen'],
-      ['overlap', 'Überlappend'], ['chain', 'Verkettet']]);
+      ['overlap', 'Überlappend'], ['chain', 'Verkettet'], ['mixed-per-file', 'Bestes Verfahren pro Datei']]);
   const archiveResult = (headers, size) => {
     const phase = archivePhases.get(headers.get('X-PhaseGrid-Mode'));
     const bytes = headers.get('X-PhaseGrid-Original-Bytes');
@@ -162,7 +162,8 @@
     try {
       const response = await fetch(bar.dataset.bulkPhasegridUrl, {
         method: 'POST', redirect: 'error', signal: controller.signal,
-        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': bar.dataset.bulkPhasegridCsrf},
+        headers: {Accept: 'application/vnd.simpleoffice.phasegrid', 'Content-Type': 'application/json',
+          'X-CSRF-Token': bar.dataset.bulkPhasegridCsrf},
         body: JSON.stringify({ids}),
       });
       if (activeArchive !== operation) return;
@@ -171,7 +172,8 @@
         status.textContent = phasegridText[message];
         return;
       }
-      if (!response.headers.get('Content-Type')?.startsWith('application/vnd.simpleoffice.phasegrid-bundle')) {
+      const archiveType = response.headers.get('Content-Type')?.split(';', 1)[0].trim();
+      if (!['application/vnd.simpleoffice.phasegrid', 'application/vnd.simpleoffice.phasegrid-bundle'].includes(archiveType)) {
         throw new Error('Unexpected archive response');
       }
       const blob = await response.blob();
@@ -179,7 +181,8 @@
       const url = URL.createObjectURL(blob);
       const download = document.createElement('a');
       download.href = url;
-      download.download = 'simpleoffice.phasegrid-bundle';
+      download.download = archiveType === 'application/vnd.simpleoffice.phasegrid-bundle'
+        ? 'simpleoffice.phasegrid-bundle' : 'simpleoffice.phasegrid';
       document.body.append(download);
       try { download.click(); }
       finally {

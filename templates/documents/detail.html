@@ -41,10 +41,9 @@
 <summary class="btn btn-outline-secondary">{{ 'Download format' if g.language == 'en' else 'Downloadformat' }}</summary>
 <ul class="list-unstyled mt-2 mb-0">
 <li><a href="{{ url_for('documents.transfer_download', document_id=document.document_id) }}">{{ 'Original file' if g.language == 'en' else 'Originaldatei' }}</a></li>
-<li><a href="{{ url_for('documents.simpleoffice_file_download', document_id=document.document_id) }}">SimpleOffice PhasePack</a></li>
-<li><a href="{{ url_for('documents.simpleoffice_file_compare', document_id=document.document_id) }}">{{ 'Compare compression' if g.language == 'en' else 'Kompression vergleichen' }}</a></li>
-<li><a href="{{ url_for('documents.phasegrid_compare', document_id=document.document_id) }}">{{ 'Compare PhaseGrid (experiment)' if g.language == 'en' else 'PhaseGrid vergleichen (Experiment)' }}</a></li>
-<li><a href="{{ url_for('documents.simpleoffice_file_decoder') }}">{{ 'Download offline decoder' if g.language == 'en' else 'Offline-Entpacker herunterladen' }}</a></li>
+<li><a href="{{ url_for('documents.phase_archive_download', document_id=document.document_id) }}">PhaseGrid (.phasegrid)</a></li>
+<li><a href="{{ url_for('documents.phase_archive_compare', document_id=document.document_id) }}">{{ 'Compare compression' if g.language == 'en' else 'Kompression vergleichen' }}</a></li>
+<li><a href="{{ url_for('documents.phase_archive_decoder') }}">{{ 'Download offline decoder' if g.language == 'en' else 'Offline-Entpacker herunterladen' }}</a></li>
 <li class="small text-secondary">{{ 'For offline use, keep the current decoder with the archive.' if g.language == 'en' else 'Für die Offline-Nutzung den aktuellen Entpacker zusammen mit dem Archiv aufbewahren.' }}</li>
 </ul>
 </details>
@@ -77,6 +76,9 @@
 {% if document.last_path.lower().endswith('.pdf') or document.last_path.lower().endswith('.txt') %}
 <a class="btn btn-outline-primary" href="{{ url_for('reader.open_text' if document.last_path.lower().endswith('.txt') else 'reader.open_book', document_id=document.document_id) }}">
 {{ 'Open in Reader' if g.language == 'en' else 'Im Reader öffnen' }}</a>
+{% endif %}
+{% if feature_enabled('contacts') and document is transferable and document.last_path.lower().endswith('.pdf') %}
+<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('contact_audit.euer.finance.statement_scan_archived', document_id=document.document_id) }}">{{ 'Preview as bank statement' if g.language == 'en' else 'Als Kontoauszug prüfen' }}</a>
 {% endif %}
 <a class="btn btn-primary" href="{{ url_for('webdav.setup_document', document_id=document.document_id) }}">
 {{ 'Edit in LibreOffice' if g.language == 'en' else 'In LibreOffice bearbeiten' }}</a>
