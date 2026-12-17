@@ -3,18 +3,16 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import re
 import threading
 import unittest
 from pathlib import Path
+from queue import Queue
 from unittest.mock import patch
 
 from werkzeug.serving import make_server
 
 from app import app
 from tests import http_api_fixture
-
-_FILE_COMPLETED_RE = re.compile(r"(File import completed|Dateiimport abgeschlossen)")
 
 
 @unittest.skipUnless(importlib.util.find_spec("playwright"), "install the web-export extra")
@@ -37,6 +35,7 @@ class InboxImportRecoveryBrowserTests(http_api_fixture.PublicHttpTestCase):
         self.server.server_close()
 
     def test_flat_upload_conflict_leaves_no_confirmation_and_allows_new_file(self):
+        from flask import jsonify, request
         from playwright.sync_api import expect, sync_playwright
 
         from app.v3_inbox_web import begin_web_inbox_upload
@@ -47,6 +46,13 @@ class InboxImportRecoveryBrowserTests(http_api_fixture.PublicHttpTestCase):
         message = "Eingang konnte nicht eindeutig zugeordnet werden."
         root = Path(app.config["DOCUMENT_ROOT"])
         attempts = []
+        upload_payloads = Queue()
+
+        def record_upload_json(*args, **kwargs):
+            response = jsonify(*args, **kwargs)
+            if request.method == "POST" and request.path == "/documents/upload":
+                upload_payloads.put(response.get_json())
+            return response
 
         def begin_inbox(config, item, actor, source_key):
             attempts.append(item.filename)
@@ -60,6 +66,7 @@ class InboxImportRecoveryBrowserTests(http_api_fixture.PublicHttpTestCase):
         chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH", "").strip() or None
         with (
             patch("app.documents_routes_upload.begin_web_inbox_upload", side_effect=begin_inbox),
+            patch("app.documents_routes_upload.jsonify", side_effect=record_upload_json),
             sync_playwright() as playwright,
         ):
             browser = playwright.chromium.launch(executable_path=chromium)
@@ -95,6 +102,7 @@ class InboxImportRecoveryBrowserTests(http_api_fixture.PublicHttpTestCase):
                 rejected = upload(failed_name, b"synthetic neutral conflict")
                 self.assertEqual(409, rejected.status)
                 self.assertEqual(0, rejected.json()["stored"])
+                self.assertEqual(0, upload_payloads.get(timeout=5)["stored"])
                 expect(status).to_be_visible()
                 expect(status).to_have_attribute("role", "alert")
                 expect(status).to_contain_text(message)
@@ -107,9 +115,24 @@ class InboxImportRecoveryBrowserTests(http_api_fixture.PublicHttpTestCase):
 
                 accepted = upload(next_name, next_bytes)
                 self.assertEqual(200, accepted.status)
-                self.assertEqual(1, accepted.json()["stored"])
-                expect(status).to_contain_text(_FILE_COMPLETED_RE)
-                expect(confirmed).to_contain_text("1 / 1")
+                # Chromium can discard the POST body when the accepted upload
+                # replaces the page. Capture the actual Flask JSON before it
+                # reaches the browser; leave HTTP and navigation unmodified.
+                payload = upload_payloads.get(timeout=5)
+                self.assertEqual(1, payload["stored"])
+                self.assertIs(payload["refresh_documents"], True)
+                imported = page.locator(".document-tree summary").get_by_text(next_name, exact=True)
+                expect(imported).to_have_count(1)
+                imported.evaluate("""element => {
+                  for (let folder = element.closest('.document-tree-folder'); folder;
+                       folder = folder.parentElement.closest('.document-tree-folder')) folder.open = true;
+                }""")
+                expect(imported).to_be_visible()
+                expect(page.locator("#main-content .alert-info").filter(
+                    has_text="1 Datei(en) vollständig und hashbasiert importiert.",
+                )).to_have_count(1)
+                self.assertEqual([f"{self.base_url}/documents/"], attempts_to_navigate)
+                self.assertTrue(upload_payloads.empty())
                 stored = list(root.rglob(next_name))
                 self.assertEqual([failed_name, next_name], attempts)
                 self.assertEqual(1, len(stored))

@@ -69,13 +69,13 @@
     return out;
   }
 
-  async function unpack(frame) {
+  async function unpack(frame, {maxBytes = DATA_LIMIT, minEntries = 1, maxEntries = 64} = {}) {
     if (!(frame instanceof Uint8Array) || frame.length < 38 || frame.length > FRAME_LIMIT ||
         !exact(frame.subarray(0, 4), [67, 86, 66, 49])) fail();
     const body = frame.subarray(36);
     await verified(body, frame.subarray(4, 36));
     const r = reader(body), count = r.byte();
-    if (count < 1 || count > 64) fail();
+    if (count < minEntries || count > maxEntries) fail();
     const metadata = Array.from({length: count}, () => r.bytes(r.integer(1024)));
     if (!exact(r.bytes(4), [67, 86, 83, 48])) fail();
     const mode = r.byte(), announced = r.byte();
@@ -88,7 +88,7 @@
       seen.add(key);
       const size = r.u32();
       total += size;
-      if (total > DATA_LIMIT) fail();
+      if (total > maxBytes) fail();
       records.push({name, size, hash: r.bytes(32)});
     }
     let source = r;
@@ -120,9 +120,16 @@
     }
     const result = [];
     for (const [i, record] of records.entries()) {
-      const content = mode === 1
-        ? await globalThis.SimpleOfficePhaseGrid.unpack(r.bytes(r.integer(FRAME_LIMIT)))
-        : source.bytes(record.size);
+      let content;
+      if (mode === 1) {
+        const part = r.bytes(r.integer(FRAME_LIMIT));
+        // The nested decoder allocates from its own header. Require it to
+        // agree with the already bounded outer entry before decoding.
+        if (part.length < 8 || new DataView(part.buffer, part.byteOffset).getUint32(4) !== record.size) fail();
+        content = await globalThis.SimpleOfficePhaseGrid.unpack(part);
+      } else {
+        content = source.bytes(record.size);
+      }
       if (content.length !== record.size) fail();
       await verified(content, record.hash);
       result.push({name: record.name, content, metadata: metadata[i]});
