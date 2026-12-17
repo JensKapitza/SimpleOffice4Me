@@ -207,6 +207,32 @@ class AuthTest(unittest.TestCase):
         self.assertTrue(oauth_token["access_token"].startswith("enc:v1:"))
         self.assertNotIn("access", oauth_token["access_token"])
 
+    def test_clock_login_language_switch_preserves_only_the_fixed_clock_view(self):
+        credentials = {"username": "clock-language-user", "password": "language-fixture-password"}
+        self.assertEqual(302, self.client.post("/auth/register", data=credentials).status_code)
+        visitor = app.test_client()
+        first = visitor.get("/personnel?pwa=clock")
+        self.assertEqual("/auth/login?view=clock", first.location)
+        login = visitor.get(first.location)
+        self.assertTrue(b'action="/auth/language?view=clock"' in login.data, "clock language form")
+
+        translated = visitor.post("/auth/language?view=clock", data={"language": "en"})
+        self.assertEqual("/auth/login?view=clock", translated.location)
+        with visitor.session_transaction() as state:
+            self.assertEqual("en", state["simpleoffice_language"])
+        self.assertEqual("/personnel?pwa=clock", visitor.post(translated.location, data=credentials).location)
+
+        visitor = app.test_client()
+        login = visitor.get("/auth/login")
+        self.assertTrue(b'action="/auth/language"' in login.data, "ordinary language form")
+        self.assertEqual("/auth/login", visitor.post(
+            "/auth/language", data={"language": "de"},
+        ).location)
+        self.assertEqual("/auth/login", visitor.post(
+            "/auth/language?view=https://example.invalid", data={"language": "en"},
+        ).location)
+        self.assertEqual("/", visitor.post("/auth/login", data=credentials).location)
+
     def test_google_clock_return_is_scoped_to_the_verified_login_attempt(self):
         login = self.client.get("/auth/login?view=clock")
         self.assertIn(b'/auth/google?view=clock', login.data)
