@@ -182,8 +182,8 @@ def _launcher_content(runtime: Path) -> bytes:
     ).encode("utf-8")
 
 
-def managed_launcher_usable(wrapper: Path, components: Path) -> bool:
-    """Do not advertise our old venv after a container Python ABI upgrade."""
+def managed_launcher_usable(wrapper: Path, components: Path, *, recovering: bool = False) -> bool:
+    """Only advertise a compatible, fully published installer runtime."""
     if wrapper.stat().st_size > 4096:
         return True  # A separately managed native binary is not our shell launcher.
     content = wrapper.read_bytes()
@@ -192,12 +192,22 @@ def managed_launcher_usable(wrapper: Path, components: Path) -> bool:
         if content == _launcher_content(runtime):
             python = runtime / "bin" / "python"
             cli = runtime / "bin" / "piper"
-            return (install_supported() and tag == _runtime_tag()
+            if not (install_supported() and tag == _runtime_tag()
                     and not runtime.is_symlink() and not python.parent.is_symlink()
                     and not cli.is_symlink() and python.is_file() and cli.is_file()
                     and python.stat().st_size > 0 and cli.stat().st_size > 0
                     and os.access(wrapper, os.X_OK) and os.access(python, os.X_OK)
-                    and os.access(cli, os.R_OK))
+                    and os.access(cli, os.R_OK)):
+                return False
+            if recovering:
+                return True  # Installer has validated the marker under its lock.
+            try:
+                (runtime / _INCOMPLETE_MARKER).lstat()
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+            return False
     return True
 
 
@@ -479,7 +489,7 @@ def _recover_interrupted_install(components: Path, runtime: Path) -> str | None:
         elif digest == expected and isinstance(record, dict) and record.get("version") == VERSION and (
             _managed_wrapper(components)[0] is not None
         ):
-            if not managed_launcher_usable(wrapper, components):
+            if not managed_launcher_usable(wrapper, components, recovering=True):
                 return "failed"
             marker.unlink()
             return "ready"

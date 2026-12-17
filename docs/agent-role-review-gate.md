@@ -105,3 +105,7 @@ ihre frühere Freigabe.
    `merge_group`-Verhalten vor Pflichtschaltung mitgetestet werden.
 
 Tests: `python -m unittest -v tests.test_agent_role_review_check`.
+
+## Visueller Nachweis in der Review
+
+Für jeden PR nach `main` prüfen UX und Release den [visuellen Lösungsnachweis](../.agents/AGENTS.md#visueller-lösungsnachweis-für-jeden-pr). Das ist eine dokumentierte Review-Regel, keine zusätzliche automatisierte Branchschutzprüfung. Screenshots oder Skizzen ersetzen keine Tests.
