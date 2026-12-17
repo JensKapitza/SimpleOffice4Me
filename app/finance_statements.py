@@ -407,13 +407,29 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
     return statements
 
 
-def _mt940_date(value: str, year_hint: int | None = None) -> str:
+def _mt940_date(value: str) -> str:
     if re.fullmatch(r"\d{6}", value):
         year = 2000 + int(value[:2]) if int(value[:2]) < 70 else 1900 + int(value[:2])
         return date(year, int(value[2:4]), int(value[4:6])).isoformat()
-    if re.fullmatch(r"\d{4}", value) and year_hint:
-        return date(year_hint, int(value[:2]), int(value[2:4])).isoformat()
     raise ValueError("Ungültiges MT940-Datum")
+
+
+def _mt940_booking_date(entry: str | None, value_date: str) -> str:
+    # Field 61 supplies the value date with year, but only MMDD for booking.
+    if not entry:
+        return value_date
+    effective = date.fromisoformat(value_date)
+    candidates = []
+    for year in (effective.year, effective.year - 1, effective.year + 1):
+        try:
+            candidate = date(year, int(entry[:2]), int(entry[2:]))
+        except ValueError:
+            continue
+        if abs((candidate - effective).days) <= 183:
+            candidates.append(candidate)
+    if not candidates:
+        raise ValueError("Ungültiges MT940-Buchungsdatum")
+    return min(candidates, key=lambda candidate: abs((candidate - effective).days)).isoformat()
 
 
 def _mt940_purpose(raw: str) -> tuple[str, str, str]:
@@ -481,8 +497,8 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
             match = re.match(r"(?P<date>\d{6})(?P<value>\d{4})?(?P<mark>[R]?[DC])(?P<funds>[A-Z])?(?P<amount>[0-9,]+)(?P<rest>.*)", payload, re.DOTALL)
             if not match:
                 raise ValueError("Nicht unterstützte MT940-:61:-Buchung")
-            booking_date = _mt940_date(match.group("date"))
-            value_date = _mt940_date(match.group("value"), int(booking_date[:4])) if match.group("value") else ""
+            value_date = _mt940_date(match.group("date"))
+            booking_date = _mt940_booking_date(match.group("value"), value_date)
             cents = abs(_amount_cents(match.group("amount")))
             if match.group("mark") in {"D", "RC"}:
                 cents = -cents

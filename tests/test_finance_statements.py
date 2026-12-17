@@ -167,6 +167,40 @@ class FinanceStatementTests(unittest.TestCase):
                 + opening + f":61:2609010901{mark}10,00NTRFNONREF\n:86:Test\n"
                 + closing).encode()
 
+    def test_mt940_preserves_value_and_booking_dates(self):
+        for field, booking, effective in (
+            ("2609010902", "2026-09-02", "2026-09-01"),
+            ("2612310102", "2027-01-02", "2026-12-31"),
+            ("2601021231", "2025-12-31", "2026-01-02"),
+            ("260901", "2026-09-01", "2026-09-01"),
+            ("2609010901", "2026-09-01", "2026-09-01"),
+            ("2403010229", "2024-02-29", "2024-03-01"),
+        ):
+            with self.subTest(field=field):
+                raw = self._mt940_fixture().replace(b"2609010901", field.encode())
+                statement = parse_statement_bytes(raw, "konto.sta")[0]
+                self.assertEqual((booking, booking), (statement.period_start, statement.period_end))
+                row = statement.transactions[0]
+                self.assertEqual((booking, effective), (row["booking_date"], row["value_date"]))
+                preview = self.importer.preview(raw, "konto.sta", "jens")
+                preview_row = preview["statements"][0]["transactions"][0]
+                self.assertEqual((booking, effective), (preview_row["booking_date"], preview_row["value_date"]))
+
+    def test_mt940_commits_booking_date_and_rejects_invalid_dates(self):
+        for field in (b"2609010230", b"2503010229", b"2602300301"):
+            with self.subTest(field=field):
+                raw = self._mt940_fixture().replace(b"2609010901", field)
+                with self.assertRaises(ValueError):
+                    self.importer.preview(raw, "konto.sta", "jens")
+                with self.assertRaises(ValueError):
+                    self.importer.commit(raw, "konto.sta", "jens")
+        self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+        raw = self._mt940_fixture().replace(b"2609010901", b"2612310102")
+        result = self.importer.commit(raw, "konto.sta", "jens")
+        self.assertEqual(1, result["created"])
+        saved = self.store.bank_transactions(self.account["account_id"], "jens")[0]
+        self.assertEqual(("2027-01-02", "2026-12-31"), (saved["booking_date"], saved["value_date"]))
+
     def test_mt940_uses_booked_balance_currency(self):
         for opening, closing, expected in (
             (":60F:C260831USD1000,00\n", ":62F:C260901USD1010,00\n", "USD"),
