@@ -408,11 +408,8 @@ def feature_permission_context():
     }
 
 
-@bp.before_app_request
-def enforce_feature_permission():
-    if g.get("user") is None:
-        return None
-    endpoint = request.endpoint or ""
+def feature_for_endpoint(endpoint: str) -> str | None:
+    """Return the existing server-side feature gate for a route."""
     blueprint = endpoint.split(".", 1)[0]
     feature = FEATURE_BLUEPRINTS.get(blueprint)
     if blueprint == "documents":
@@ -427,6 +424,14 @@ def enforce_feature_permission():
             feature = "sync"
         elif leaf.startswith(("webdav", "dav_")):
             feature = "webdav"
+    return feature
+
+
+@bp.before_app_request
+def enforce_feature_permission():
+    if g.get("user") is None:
+        return None
+    feature = feature_for_endpoint(request.endpoint or "")
     if feature and not has_feature(g.user, feature):
         abort(403, description="Diese Funktion wurde für Ihr Konto gesperrt.")
     return None

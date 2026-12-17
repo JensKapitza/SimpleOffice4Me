@@ -8,7 +8,7 @@ import os
 import time
 from pathlib import Path
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from datetime import date, datetime
+from datetime import datetime
 from urllib.parse import urlsplit
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -32,6 +32,7 @@ from .settings_store import (
     MIN_BANK_BROWSER_TIMEOUT_SECONDS,
     SettingsStore,
 )
+from .finance_booking_view import _bank_booking_view
 from .finance_statements import FinanceStatementImporter
 from .finance_store import FinanceStore
 from .finance_fints import (
@@ -131,32 +132,6 @@ def _read_stage(token: str, actor: str) -> bytes:
     if hashlib.sha256(data).hexdigest() != token:
         raise ValueError("Zwischengespeicherter Kontoauszug ist beschädigt")
     return data
-
-
-def _bank_booking_view(store, actor, selected):
-    start, end = (request.args.get(field, "").strip() for field in ("booking_from", "booking_to"))
-    raw_page = request.args.get("booking_page", "1")
-    view = {"start": start[:10], "end": end[:10], "page": 1, "more": False, "invalid": False}
-    if not selected:
-        return [], view
-    try:
-        if any(value and (len(value) != 10 or date.fromisoformat(value).isoformat() != value) for value in (start, end)):
-            raise ValueError
-        if start and end and start > end:
-            raise ValueError
-        if not raw_page.isascii() or not raw_page.isdecimal() or not 1 <= len(raw_page) <= 5:
-            raise ValueError
-        page = int(raw_page)
-        if page < 1:
-            raise ValueError
-    except ValueError:
-        view["invalid"] = True
-        return [], view
-    size = 100
-    rows = store.bank_transactions(selected, actor, limit=size + 1, offset=(page - 1) * size,
-                                   booking_from=start, booking_to=end)
-    view.update(page=page, more=len(rows) > size)
-    return rows[:size], view
 
 
 @bp.get("")
@@ -494,6 +469,114 @@ def statement_preview():
         filename=filename,
         accounts=_store().accounts(actor),
     )
+
+
+@bp.route("/statements/scan-sample", methods=("GET", "POST"))
+@login_required
+def statement_scan_sample():
+    from .finance_scan_group_rules import apply_group_examples
+    from .finance_scan_profiles import FolderScanProfiles
+    from .finance_scan_sample import render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES
+    from .finance_scan_sample import SCAN_SAMPLE_SLOT
+    from .private_read_aloud import ReadAloudError
+
+    profiles = FolderScanProfiles(_root())
+    owner = _scan_profile_owner()
+
+    def show(*, result=None, error="", status=200, applied=None):
+        folders = []
+        try:
+            targets = profiles.targets(owner)
+        except (OSError, ValueError):
+            targets = ()
+            error = error or "profiles"
+        for item in targets:
+            try:
+                current = profiles.read(owner, item.folder_id, item.folder_id)
+            except (OSError, ValueError):
+                error = error or "profiles"
+            else:
+                folders.append((item, current.version if current else 0))
+        return _private_finance_response(make_response(
+            render_template("finance/scan_sample.html", result=result, error=error, folders=folders, applied=applied), status,
+        ))
+
+    if request.method == "GET":
+        return show()
+    files = request.files.getlist("sample")
+    pages = request.form.getlist("page")
+    if len(files) != 1 or len(pages) > 1 or set(request.files) != {"sample"}:
+        return show(error="invalid", status=400)
+    selections = request.form.getlist("compare_folder")
+    if len(selections) > 1:
+        return show(error="invalid", status=400)
+    selection = selections[0] if selections else ""
+    comparison = None
+    if selection:
+        if len(selection) != 32 or any(ch not in "0123456789abcdef" for ch in selection):
+            return show(error="unknown_profile", status=404)
+        try:
+            target = next((item for item in profiles.targets(owner) if item.folder_id == selection), None)
+            revision = profiles.read(owner, selection, selection) if target else None
+        except (OSError, ValueError):
+            return show(error="profiles", status=503)
+        if revision is None:
+            return show(error="unknown_profile", status=404)
+        comparison = (target, revision)
+    upload = files[0]
+    page_value = pages[0] if pages else "1"
+    if upload is None or not upload.filename or not (
+        page_value.isascii() and page_value.isdecimal() and len(page_value) <= 3
+        and 1 <= int(page_value) <= 100
+    ):
+        return show(error="invalid", status=400)
+    limit = min(_finance_controls()[0], SCAN_SAMPLE_LIMIT_BYTES)
+    payload = upload.stream.read(limit + 1)
+    if len(payload) > limit:
+        return show(error="large", status=413)
+    if not payload.startswith(b"%PDF-"):
+        return show(error="invalid", status=400)
+    if not SCAN_SAMPLE_SLOT.acquire(blocking=False):
+        return show(error="busy", status=503)
+    try:
+        sample = render_scan_sample(payload, int(page_value), language=g.language)
+    except ReadAloudError as exc:
+        return show(error="busy" if exc.status == 503 else "unreadable", status=exc.status)
+    except (OSError, ValueError):
+        return show(error="unreadable", status=422)
+    finally:
+        SCAN_SAMPLE_SLOT.release()
+    applied = None
+    if comparison:
+        target, revision = comparison
+        groups = apply_group_examples(revision.layout, sample.regions)
+        applied = (target.label, revision.version, groups)
+    return show(result=sample, applied=applied)
+
+
+@bp.route("/statements/scan-sample/from-document/<document_id>", methods=("GET", "POST"))
+@login_required
+def statement_scan_archived(document_id: str):
+    from .finance_scan_archived_web import preview_archived_statement
+    return preview_archived_statement(document_id, _finance_controls()[0], _private_finance_response)
+
+@bp.route("/statements/scan-batch", methods=("GET", "POST"))
+@login_required
+def statement_scan_batch():
+    from .finance_scan_batch_web import preview_statement_batch
+    return preview_statement_batch(_store(), _finance_controls()[0], _private_finance_response)
+
+
+def _scan_profile_owner() -> str:
+    return f"user:{int(g.user['id'])}"
+
+
+@bp.post("/statements/scan-profile")
+@login_required
+def statement_scan_profile():
+    from .finance_scan_profile_web import save_scan_profile
+
+    return save_scan_profile(_scan_profile_owner(), _root(), _private_finance_response)
 
 
 @bp.post("/statements/commit")

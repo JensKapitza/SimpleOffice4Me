@@ -27,6 +27,7 @@ PERSISTENCE_COVERAGE = {
     "personnel": "pending-provider:employee schedules and absence notes are sensitive",
     "personnel_time_clock": "pending-provider:employee punch records are sensitive",
     "personnel_time_insights": "pending-provider:aggregated personnel data is sensitive",
+    "documents_routes_personal_project_clock": "excluded:private timer rows are scoped to one signed-in account and must not enter generic S3 projections",
     "rental_store": "pending-provider:tenancy and property records are sensitive",
     "rental_billing": "pending-provider:tenant billing is financial data",
     "rental_calc": "pending-provider:tenant cost allocation is financial data",
