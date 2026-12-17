@@ -203,9 +203,10 @@ class FinanceStatementTests(unittest.TestCase):
 
     def test_mt940_legacy_dates_warn_without_rewriting_history(self):
         account_id = self.account["account_id"]
-        for field in (b"2609010902", b"2612310102", b"2601021231"):
+        for field, amount in ((b"2609010902", b"10,00"), (b"2612310102", b"11,00"),
+                              (b"2601021231", b"12,00")):
             with self.subTest(field=field):
-                raw = self._mt940_fixture().replace(b"2609010901", field)
+                raw = self._mt940_fixture().replace(b"2609010901", field).replace(b"10,00", amount)
                 current = parse_statement_bytes(raw, "konto.sta")[0].transactions[0]
                 booking, effective = current["booking_date"], current["value_date"]
                 legacy = {**current, "account_id": account_id, "booking_date": effective,
