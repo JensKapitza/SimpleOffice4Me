@@ -28,7 +28,40 @@
     return {version: 1, groups};
   }
 
-  function buildLayout(entries, rawRegions) {
+  function buildStatement(values) {
+    const input = values || {};
+    const asValues = (value, count) => {
+      const parts = (value || '').trim().split(/\s+/);
+      if (parts.length !== count || !parts.every(part => /^\d{1,3}(?:[.,]\d{1,2})?$/.test(part))) return null;
+      const coords = parts.map(part => Number(part.replace(',', '.')) / 100);
+      return coords.every(coord => coord <= 1) ? coords : null;
+    };
+    const booking_band = asValues(input.booking_band, 2);
+    const folio = asValues(input.folio, 4);
+    if (!booking_band || booking_band[0] >= booking_band[1] || !validBounds(folio)) return null;
+    const columns = {};
+    for (const key of ['date', 'number', 'counterparty', 'counterparty_account', 'purpose', 'amount', 'debit', 'credit']) {
+      if (!input[key]?.trim()) continue;
+      const value = asValues(input[key], 2);
+      if (!value || value[0] >= value[1]) return null;
+      columns[key] = value;
+    }
+    if (!columns.date || (columns.amount ? columns.debit || columns.credit : !columns.debit || !columns.credit)) return null;
+    const ordered = Object.values(columns).sort((a, b) => a[0] - b[0]);
+    if (ordered.some((column, i) => i > 0 && ordered[i-1][1] > column[0])) return null;
+    const statement = {booking_band, columns, folio};
+    for (const key of ['opening', 'closing']) {
+      if (!input[key]?.trim()) continue;
+      const bounds = asValues(input[key], 4);
+      if (!validBounds(bounds)) return null;
+      statement[key] = bounds;
+    }
+    if (['folio', 'opening', 'closing'].some(key => statement[key]
+        && !(statement[key][3] <= booking_band[0] || statement[key][1] >= booking_band[1]))) return null;
+    return statement;
+  }
+
+  function buildLayout(entries, rawRegions, statement = null) {
     const data = buildGroups(entries);
     const allowed = new Set(['folio', 'identity', 'balance', 'booking_table']);
     if (!data || !Array.isArray(rawRegions) || rawRegions.length > 24) return null;
@@ -37,10 +70,11 @@
       if (!region || !allowed.has(region.kind) || !validBounds(region.bounds)) return null;
       regions.push({kind: region.kind, bounds: [...region.bounds]});
     }
+    if (statement) return {version: 2, groups: data.groups, regions, statement};
     return regions.length || data.groups.length ? {...data, regions} : null;
   }
 
-  if (typeof module !== 'undefined') module.exports = {buildGroups, buildLayout};
+  if (typeof module !== 'undefined') module.exports = {buildGroups, buildLayout, buildStatement};
   if (typeof document === 'undefined') return;
   const editor = document.querySelector('[data-scan-group-editor]');
   if (!editor) return;
@@ -69,6 +103,17 @@
   const form = editor.querySelector('[data-scan-save]');
   const save = form?.querySelector('[data-scan-save-button]');
   const groups = [];
+  const statementMode = form?.querySelector('[data-statement-mode]');
+  const fields = form ? [...form.querySelectorAll('[data-statement-field]')] : [];
+  const statementHint = form?.querySelector('[data-statement-hint]');
+  function currentLayout() {
+    const statement = statementMode?.checked
+      ? buildStatement(Object.fromEntries(fields.map(field => [field.dataset.statementField, field.value])))
+      : null;
+    if (statementHint) statementHint.hidden = !statementMode?.checked || Boolean(statement);
+    if (statementMode?.checked && !statement) return null;
+    return buildLayout(groups.map(group => group.map(line => line.bounds)), regions, statement);
+  }
   const preview = document.getElementById('scan-page-preview');
   const matchStatus = document.querySelector('[data-scan-match-status]');
   const matchOverlays = [...document.querySelectorAll('[data-scan-match-overlay]')];
@@ -98,7 +143,7 @@
     if (save && form) {
       const existing = Boolean(form.elements.folder_id.value);
       const create = Boolean(form.elements.new_folder.value.trim());
-      save.disabled = existing === create || !buildLayout(groups.map(group => group.map(line => line.bounds)), regions);
+      save.disabled = existing === create || !currentLayout();
     }
     list.replaceChildren();
     overlay.replaceChildren();
@@ -133,8 +178,9 @@
   undo.addEventListener('click', () => {groups.pop(); refresh();});
   editor.addEventListener('change', refresh);
   form?.elements.new_folder.addEventListener('input', refresh);
+  fields.forEach(field => field.addEventListener('input', refresh));
   form?.addEventListener('submit', event => {
-    const payload = buildLayout(groups.map(group => group.map(line => line.bounds)), regions);
+    const payload = currentLayout();
     if (!save || save.disabled || !payload) {
       event.preventDefault();
       return;

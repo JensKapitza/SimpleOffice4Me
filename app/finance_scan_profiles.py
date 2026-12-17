@@ -35,6 +35,10 @@ class FolderScanProfileConflict(ValueError):
     """The editor's expected version is no longer current."""
 
 
+class FolderScanGeometryRequired(ValueError):
+    """Legacy payloads cannot replace explicitly configured statement geometry."""
+
+
 def _bounds(value) -> list[float]:
     if not isinstance(value, (tuple, list)) or len(value) != 4 or any(
         type(item) not in {int, float} or not 0 <= item <= 1 or not math.isfinite(item)
@@ -44,14 +48,46 @@ def _bounds(value) -> list[float]:
     return [float(item) for item in value]
 
 
+def _statement_geometry(value) -> dict:
+    from .finance_scan_rows import parse_statement_rows
+
+    keys = {"booking_band", "columns", "folio", "opening", "closing"}
+    if (not isinstance(value, dict) or set(value) - keys
+            or not {"booking_band", "columns", "folio"} <= set(value)):
+        raise ValueError("invalid statement geometry")
+    raw_columns = value["columns"]
+    if not isinstance(raw_columns, dict) or not 1 <= len(raw_columns) <= 10:
+        raise ValueError("invalid statement columns")
+
+    def interval(raw):
+        if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+            raise ValueError("invalid statement interval")
+        return _bounds([raw[0], 0, raw[1], 1])[::2]
+
+    band = interval(value["booking_band"])
+    columns = {key: interval(bounds) for key, bounds in raw_columns.items()}
+    parse_statement_rows((), columns, top=band[0], bottom=band[1])
+    result = {"booking_band": band, "columns": columns}
+    for key in ("folio", "opening", "closing"):
+        if key not in value:
+            continue
+        bounds = _bounds(value[key])
+        if not (bounds[3] <= band[0] or bounds[1] >= band[1]):
+            raise ValueError("statement field overlaps booking area")
+        result[key] = bounds
+    return result
+
+
 def clean_scan_layout(layout: object) -> dict:
     """Accept only known layout fields; reject documents, labels, and raw values."""
-    if (not isinstance(layout, dict) or set(layout) - {"version", "groups", "regions"}
-            or type(layout.get("version")) is not int or layout["version"] != 1):
+    if (not isinstance(layout, dict) or set(layout) - {"version", "groups", "regions", "statement"}
+            or type(layout.get("version")) is not int or layout["version"] not in {1, 2}
+            or ("statement" in layout) != (layout["version"] == 2)):
         raise ValueError("invalid template layout")
     raw_groups, raw_regions = layout.get("groups", []), layout.get("regions", [])
     if (not isinstance(raw_groups, list) or not isinstance(raw_regions, list)
-            or len(raw_groups) > 40 or len(raw_regions) > 24 or not (raw_groups or raw_regions)):
+            or len(raw_groups) > 40 or len(raw_regions) > 24
+            or (layout["version"] == 1 and not (raw_groups or raw_regions))):
         raise ValueError("invalid template count")
     groups, regions = [], []
     assigned = set()
@@ -75,7 +111,10 @@ def clean_scan_layout(layout: object) -> dict:
                 or not isinstance(data["kind"], str) or data["kind"] not in _REGION_TYPES):
             raise ValueError("invalid template region kind")
         regions.append({"kind": data["kind"], "bounds": _bounds(data["bounds"])})
-    return {"version": 1, "groups": groups, "regions": regions}
+    canonical = {"version": layout["version"], "groups": groups, "regions": regions}
+    if layout["version"] == 2:
+        canonical["statement"] = _statement_geometry(layout["statement"])
+    return canonical
 
 
 def _unique_pairs(pairs):
@@ -194,6 +233,8 @@ class FolderScanProfiles:
                 raise FolderScanProfileConflict("the folder scan template changed")
             if entries:
                 previous = self._decode(entries[-1], len(entries))
+                if previous.layout["version"] == 2 and cleaned["version"] == 1:
+                    raise FolderScanGeometryRequired("structured statement geometry cannot be dropped")
                 if previous.digest == digest:
                     return previous
             if len(entries) >= _MAX_VERSIONS:

@@ -28,3 +28,16 @@ test('template payload uses only recognized regions and no sample text', () => {
   assert.equal(buildLayout([], [{kind:'unexpected',bounds:[.1,.2,.3,.4]}]), null);
   assert.equal(buildLayout([], []), null);
 });
+
+test('structured statement geometry is optional and contains only validated positions', () => {
+  const {buildStatement, buildLayout} = require('../static/js/finance_scan_groups.js');
+  const input = {booking_band:'20 80', date:'5 18', amount:'72 95', folio:'70 4 95 14',
+                 opening:'50 5 69,5 12', raw:'not exported'};
+  const data = buildStatement(input);
+  assert.deepEqual(data, {booking_band: [.2,.8], columns: {date:[.05,.18], amount:[.72,.95]},
+                         folio:[.7,.04,.95,.14], opening:[.5,.05,.695,.12]});
+  assert.equal(buildLayout([],[],data).version, 2);
+  assert.equal(buildStatement({...input, amount:'17 95'}), null);
+  assert.equal(buildStatement({...input, amount:'', debit:'72 80'}), null);
+  assert.equal(buildStatement({...input, folio:'70 45 95 65'}), null);
+});

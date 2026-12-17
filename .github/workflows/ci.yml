@@ -291,6 +291,10 @@ jobs:
               "test_mobile_and_desktop_group_export_and_private_folder_save",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_archived_template_survives_page_switch",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_archived_structured_columns_follow_the_physical_page",
+              "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
+              "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
           )
           suite = unittest.defaultTestLoader.loadTestsFromNames(required)
           result = unittest.TextTestRunner(verbosity=2).run(suite)

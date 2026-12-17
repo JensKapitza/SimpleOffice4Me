@@ -7,7 +7,9 @@ from flask import abort, flash, g, make_response, redirect, request, url_for
 
 
 def save_scan_profile(owner: str, root: Path, private_response):
-    from .finance_scan_profiles import FolderScanProfileConflict, FolderScanProfiles, parse_scan_profile_json
+    from .finance_scan_profiles import (
+        FolderScanGeometryRequired, FolderScanProfileConflict, FolderScanProfiles, parse_scan_profile_json,
+    )
 
     profiles = FolderScanProfiles(root)
     new_label = request.form.get("new_folder", "").strip()
@@ -26,6 +28,11 @@ def save_scan_profile(owner: str, root: Path, private_response):
         if new_label:
             folder_id = profiles.create_target(owner, new_label).folder_id
         revision = profiles.save(owner, folder_id, folder_id, layout, expected_version=int(expected))
+    except FolderScanGeometryRequired:
+        message = ("This folder uses statement columns. Provide the column geometry or choose another folder."
+                   if g.language == "en" else
+                   "Dieser Ordner nutzt Buchungsspalten. Gib die Spaltenbereiche an oder wähle einen anderen Ordner.")
+        return private_response(make_response(message, 409))
     except FolderScanProfileConflict:
         message = ("The folder template changed. Reopen the sample before saving again." if g.language == "en"
                    else "Die Ordnervorlage wurde geändert. Öffne das Muster erneut, bevor du speicherst.")

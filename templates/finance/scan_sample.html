@@ -104,6 +104,76 @@
       </ul>{% else %}<p>{{ 'No matching multiline groups.' if en else 'Keine passenden Mehrzeilengruppen.' }}</p>{% endif %}
     </section>
   {% endif %}
+  {% if archive_structured %}
+    <section class="mb-4" aria-labelledby="archive-structured-heading" data-archive-structured>
+      <h2 class="h5" id="archive-structured-heading">{{ 'Structured preview' if en else 'Erkannte Buchungszeilen' }}</h2>
+      <p>{{ 'Review only. No bookings or balances are changed.' if en else 'Nur Vorschau. Buchungen und Kontostände bleiben unverändert.' }}</p>
+      {% if archive_structured.folio %}
+        <p>{{ 'Printed folio:' if en else 'Aufgedruckte Seitenangabe:' }} {{ archive_structured.folio.number }} / {{ archive_structured.folio.total }}</p>
+      {% elif archive_structured.folio_conflict %}
+        <p>{{ 'Conflicting printed page numbers' if en else 'Widersprüchliche Seitenangaben auf dieser Seite' }}</p>
+      {% endif %}
+      {% if archive_structured.balances %}
+        <dl class="small mb-3">
+        {% for role, value in archive_structured.balances.items() %}
+          <dt>{{ ('Opening balance (as printed)' if en else 'Anfangssaldo (laut Auszug)') if role == 'opening' else ('Closing balance (as printed)' if en else 'Endsaldo (laut Auszug)') }}</dt>
+          <dd>{% if value %}
+            {{ value.cents }} {{ 'cents' if en else 'Cent' }}{% if value.currency %} · {{ value.currency }}{% endif %}
+            · {{ ('PDF text' if en else 'PDF-Text') if value.source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }}
+            · {{ 'page' if en else 'Seite' }} {{ value.page }}, {{ 'line' if en else 'Zeile' }} {{ value.line }}
+            {% if value.source == 'local_ocr' %} · {{ 'Check against the scan' if en else 'Am Scan prüfen' }}{% endif %}
+          {% else %}{{ 'No single balance could be read from this area.' if en else 'In diesem Bereich wurde kein eindeutiger Saldo erkannt.' }}{% endif %}</dd>
+        {% endfor %}
+        </dl>
+      {% endif %}
+      {% if archive_structured.total_rows > archive_structured.rows|length %}
+        <p>{{ 'Only the first 60 rows are shown.' if en else 'Nur die ersten 60 Zeilen werden angezeigt.' }}</p>
+      {% endif %}
+      {% set warning_labels = {
+        'unmapped_word': 'Text outside the configured columns' if en else 'Text außerhalb der konfigurierten Spalten',
+        'unsplit_party_purpose': 'Counterparty and purpose could not be separated' if en else 'Gegenpartei und Verwendungszweck nicht getrennt',
+        'invalid_date': 'Date not recognized' if en else 'Datum nicht erkannt',
+        'invalid_amount': 'Amount not recognized' if en else 'Betrag nicht erkannt',
+        'invalid_balance': 'Running balance not recognized' if en else 'Laufenden Saldo nicht erkannt',
+        'check_ocr_numbers': 'Check OCR amounts against the scan' if en else 'OCR-Beträge am Scan prüfen',
+        'balance_change_mismatch': 'Running balance change does not match the amount' if en else 'Saldoänderung passt nicht zum Betrag'
+      } %}
+      {% if archive_structured.rows %}
+      <div class="table-responsive">
+      <table class="table table-sm">
+        <thead><tr>
+          <th scope="col">{{ 'Date' if en else 'Datum' }}</th>
+          <th scope="col">{{ 'No.' if en else 'Nr.' }}</th>
+          <th scope="col">{{ 'Counterparty / account' if en else 'Gegenpartei / Konto' }}</th>
+          <th scope="col">{{ 'Purpose' if en else 'Verwendungszweck' }}</th>
+          <th scope="col">{{ 'Amount in cents' if en else 'Betrag in Cent' }}</th>
+          {% if archive_structured.shows_balance %}<th scope="col">{{ 'Running balance in cents' if en else 'Laufender Saldo in Cent' }}</th>{% endif %}
+          <th scope="col">{{ 'Source / lines' if en else 'Quelle / Zeilen' }}</th>
+        </tr></thead>
+        <tbody>
+        {% for line in archive_structured.rows %}
+          <tr>
+            <th scope="row">{{ line.date or '–' }}</th>
+            <td>{{ line.cells.get('number', '–') }}</td>
+            <td class="text-break">{{ line.cells.get('counterparty', '–') }} / {{ line.cells.get('counterparty_account', '–') }}</td>
+            <td class="text-break">{{ line.cells.get('purpose', line.cells.get('party_and_purpose', '–')) }}</td>
+            <td>{{ line.amount if line.amount is not none else '–' }}</td>
+            {% if archive_structured.shows_balance %}<td>{{ line.balance if line.balance is not none else '–' }}</td>{% endif %}
+            <td>{{ ('PDF text' if en else 'PDF-Text') if line.source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }} · {{ line.page }} / {{ line.lines | join(', ') }}
+              {% if line.warnings %}
+                <ul class="mb-0 ps-3 text-danger" aria-label="{{ 'Review notes' if en else 'Prüfhinweise' }}">
+                {% for warning in line.warnings %}<li>{{ warning_labels.get(warning, 'Check row' if en else 'Zeile prüfen') }}</li>{% endfor %}
+                </ul>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}<p>{{ 'No rows in the configured area.' if en else 'Keine Zeilen im konfigurierten Bereich.' }}</p>{% endif %}
+    </section>
+  {% endif %}
   {% if result %}
     <div class="row g-4" id="scan-sample-result">
       <div class="col-md-7">
@@ -172,6 +242,32 @@
             {% for folder, version in folders %}<option value="{{ folder.folder_id }}" data-version="{{ version }}">{{ folder.label }}{% if version %} (v{{ version }}){% endif %}</option>{% endfor %}
           </select></div>
           <div class="mb-2"><label for="scan-new-folder" class="form-label">{{ 'Or name a new intake folder' if en else 'Oder neuen Eingangsordner benennen' }}</label><input id="scan-new-folder" name="new_folder" class="form-control" maxlength="80"></div>
+          <details class="mb-3">
+            <summary>{{ 'Configure statement columns and fields' if en else 'Buchungsspalten und feste Bereiche konfigurieren' }}</summary>
+            <label class="form-check-label d-block mt-2"><input class="form-check-input" type="checkbox" data-statement-mode> {{ 'Save this geometry with the template' if en else 'Diese Geometrie in der Vorlage speichern' }}</label>
+            <p class="form-text">{{ 'Enter positions in percent, separated by spaces. Line area: top bottom. Columns: left right. Boxes: left top right bottom.' if en else 'Positionen in Prozent, mit Leerzeichen getrennt. Zeilenbereich: oben unten. Spalten: links rechts. Felder: links oben rechts unten.' }}</p>
+            <div class="row g-2">
+            {% for key, de_label, en_label, example in [
+              ('booking_band', 'Zeilenbereich', 'Booking area', '20 80'),
+              ('date', 'Datum', 'Date', '5 18'),
+              ('number', 'Nummer', 'Number', '18 24'),
+              ('counterparty', 'Gegenpartei', 'Counterparty', '24 40'),
+              ('counterparty_account', 'Gegenkonto', 'Counterparty account', '40 55'),
+              ('purpose', 'Verwendungszweck', 'Purpose', '55 72'),
+              ('amount', 'Betrag', 'Amount', '72 95'),
+              ('debit', 'Soll (statt Betrag)', 'Debit (instead of amount)', '72 83'),
+              ('credit', 'Haben (statt Betrag)', 'Credit (instead of amount)', '83 95'),
+              ('folio', 'Gedruckte Seitenangabe', 'Printed page number', '70 4 95 14'),
+              ('opening', 'Anfangssaldo', 'Opening balance', '55 5 95 16'),
+              ('closing', 'Endsaldo', 'Closing balance', '55 84 95 96')
+            ] %}
+              <label class="col-12 col-md-6 form-label">{{ en_label if en else de_label }}
+                <input class="form-control" type="text" data-statement-field="{{ key }}" maxlength="32" placeholder="{{ example }}" autocomplete="off">
+              </label>
+            {% endfor %}
+            </div>
+            <p role="status" class="small text-danger mt-2" data-statement-hint hidden>{{ 'Check the required date, amount and page number fields and use non-overlapping areas.' if en else 'Datum, Betrag und Seitenangabe prüfen. Die Bereiche dürfen sich nicht überschneiden.' }}</p>
+          </details>
           <button type="submit" class="btn btn-primary" disabled data-scan-save-button>{{ 'Save folder template' if en else 'Ordnervorlage speichern' }}</button>
           <p class="small text-secondary mt-2">{{ 'This saves the areas only. It does not watch a disk folder, import a file, or create bookings.' if en else 'Gespeichert werden nur die Bereiche. Kein überwachter Festplattenordner, kein Dateiimport und keine Buchung.' }}</p>
         </form>

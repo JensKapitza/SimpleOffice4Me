@@ -21,6 +21,8 @@ _SCAN = "/documents/business/bookkeeping/finances/statements/scan-sample"
 class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
     def setUp(self):
         super().setUp()
+        with self.client.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
         self.server = make_server("127.0.0.1", 0, app, threaded=True)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -193,6 +195,58 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             expect(matches).to_contain_text("Synthetic archived intake · v1")
                         finally:
                             context.close()
+            finally:
+                browser.close()
+        self.assertEqual(template, profiles.read(scope, folder.folder_id, folder.folder_id))
+
+    def test_mobile_archived_structured_columns_follow_the_physical_page(self):
+        from io import BytesIO
+
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.document_store import DocumentStore
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username=?", ("owner",)).fetchone()[0]
+        scope = f"user:{actor_id}"
+        root = Path(app.config["DOCUMENT_ROOT"])
+        profiles = FolderScanProfiles(root)
+        folder = profiles.create_target(scope, "Fiktiver Auszug mit Spalten")
+        template = profiles.save(scope, folder.folder_id, folder.folder_id, {
+            "version": 2, "statement": {
+                "booking_band": [.23, .36],
+                "columns": {"date": [.05, .23], "purpose": [.24, .69], "amount": [.75, .93]},
+                "folio": [.70, .03, .97, .12],
+            },
+        }, expected_version=0)
+        doc = DocumentStore(root).import_upload(BytesIO(sample_pdf(pages=2)), "fiktiver-auszug.pdf", "owner")
+        key = f"{folder.folder_id}:{template.version}:{template.digest}"
+        path = f"{_SCAN}/from-document/{doc['document_id']}"
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for width in (390, 1250):
+                    with self.subTest(width=width), browser.new_context(viewport={"width": width, "height": 850}) as context:
+                        context.add_cookies([self.cookie])
+                        page = context.new_page()
+                        page.goto(self.base + path)
+                        profile = page.locator("#scan-archive-profile")
+                        profile.select_option(value=key)
+                        submit = page.locator("form").filter(has=profile).locator("button[type=submit]")
+                        preview = page.locator("[data-archive-structured]")
+                        for number in (1, 2):
+                            page.locator("#scan-page").fill(str(number))
+                            submit.press("Enter")
+                            expect(profile).to_have_value(key)
+                            expect(preview).to_contain_text("Nur Vorschau")
+                            expect(preview).to_contain_text(f"Aufgedruckte Seitenangabe: {number} / 2")
+                            rows = preview.locator("tbody tr")
+                            expect(rows.first).to_contain_text("12500")
+                            expect(rows.first).to_contain_text(f"PDF-Text · {number} /")
+                            expect(rows.first).to_contain_text("Sensitive-looking synthetic text")
+                            expect(rows.last).to_contain_text("-1500")
+                            expect(page.locator("main input[type=file]")).to_have_count(0)
             finally:
                 browser.close()
         self.assertEqual(template, profiles.read(scope, folder.folder_id, folder.folder_id))

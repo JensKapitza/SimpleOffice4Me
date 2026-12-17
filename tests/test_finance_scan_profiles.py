@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from app.finance_scan_profiles import clean_scan_layout, FolderScanProfileConflict, FolderScanProfiles
+from app.finance_scan_profiles import clean_scan_layout, FolderScanGeometryRequired, FolderScanProfileConflict, FolderScanProfiles
 
 
 FOLDER = "c" * 64
@@ -74,3 +74,32 @@ class FinanceScanProfilesTests(unittest.TestCase):
         bad["groups"].append(bad["groups"][0])
         with self.assertRaises(ValueError):
             clean_scan_layout(bad)
+
+
+    def test_statement_geometry_version_does_not_change_legacy_digest(self):
+        old = self.store.save("owner", FOLDER, PROFILE, LAYOUT, expected_version=0)
+        geometry = {"booking_band": [.2, .8],
+                    "columns": {"date": [.05, .2], "purpose": [.2, .7], "amount": [.7, .95]},
+                    "folio": [.75, .02, .98, .10], "closing": [.5, .84, .98, .95]}
+        revision = self.store.save("owner", FOLDER, PROFILE, {"version": 2, "statement": geometry}, expected_version=1)
+        self.assertEqual(geometry, revision.layout["statement"])
+        self.assertEqual(old, self.store.read("owner", FOLDER, PROFILE, version=1))
+        self.assertEqual(revision, self.store.read("owner", FOLDER, PROFILE))
+        self.assertNotEqual(old.digest, revision.digest)
+        with self.assertRaises(FolderScanGeometryRequired):
+            self.store.save("owner", FOLDER, PROFILE, LAYOUT, expected_version=2)
+        self.assertEqual(revision, self.store.read("owner", FOLDER, PROFILE))
+        self.assertIsNone(self.store.read("another", FOLDER, PROFILE))
+
+    def test_statement_geometry_rejects_account_text_and_overlap(self):
+        geometry = {"booking_band": [.2, .8], "columns": {"date": [.05, .2], "amount": [.7, .95]},
+                    "folio": [.75, .02, .98, .10]}
+        for key in ("account", "currency", "text", "filename"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                clean_scan_layout({"version": 2, "statement": {**geometry, key: "synthetic"}})
+        with self.assertRaisesRegex(ValueError, "overlaps"):
+            clean_scan_layout({"version": 2, "statement": {**geometry, "closing": [.5, .6, .9, .8]}})
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            clean_scan_layout({"version": 2, "statement": {**geometry, "columns": {
+                "date": [.05, .75], "amount": [.7, .95],
+            }}})
