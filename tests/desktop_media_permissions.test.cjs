@@ -9,16 +9,18 @@ function fixture({platform = 'darwin', status = 'not-determined', ask = async ()
   const calls = [];
   let url = local;
   let check, request;
-  let mainOpen = true;
   const contents = {getURL: () => url, isDestroyed: () => false};
   const auxiliary = {getURL: () => local, isDestroyed: () => false};
+  const recreated = {getURL: () => local, isDestroyed: () => false};
+  const windowFor = webContents => ({webContents, isDestroyed: () => false});
+  let appWindow = windowFor(contents);
   const details = {isMainFrame: true, requestingUrl: local, mediaTypes: ['audio']};
   installMediaPermissionPolicy({
     setPermissionCheckHandler: callback => { check = callback; },
     setPermissionRequestHandler: callback => { request = callback; },
   }, {
     platform,
-    isAppWindow: candidate => mainOpen && candidate === contents,
+    getAppWindow: () => appWindow,
     isLocalUrl: value => typeof value === 'string' && (value === local || value.startsWith(local + '/')),
     systemPreferences: {
       getMediaAccessStatus: () => status,
@@ -27,7 +29,8 @@ function fixture({platform = 'darwin', status = 'not-determined', ask = async ()
   });
   return {
     calls,
-    closeMainWindow: () => { mainOpen = false; },
+    closeMainWindow: () => { appWindow = null; },
+    reopenMainWindow: () => { appWindow = windowFor(recreated); return recreated; },
     navigate: value => { url = value; },
     check: (permission, type, context = contents) =>
       check(context, permission, local, {...details, mediaType: type}),
@@ -86,6 +89,17 @@ test('macOS devices belong to the app window, independently from display capture
   const fresh = fixture();
   assert.equal(await fresh.request('media', {}, fresh.auxiliary), false);
   assert.deepEqual(fresh.calls, []);
+});
+
+test('a recreated macOS main window receives its own device permission', async () => {
+  const f = fixture({status: 'granted'});
+  f.closeMainWindow();
+  assert.equal(await f.request(), false);
+  const reopened = f.reopenMainWindow();
+  assert.equal(await f.request(), false);
+  assert.equal(f.check('media', 'audio', reopened), true);
+  assert.equal(await f.request('media', {}, reopened), true);
+  assert.equal(await f.request('media', {}, f.auxiliary), false);
 });
 
 test('closing the app window while the OS dialog is pending denies stale media permission', async () => {

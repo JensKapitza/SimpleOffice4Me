@@ -2,8 +2,13 @@
 
 const DEVICES = new Map([['audio', 'microphone'], ['video', 'camera']]);
 
-function installMediaPermissionPolicy(session, {platform, systemPreferences, isLocalUrl, isAppWindow}) {
+function installMediaPermissionPolicy(session, {platform, systemPreferences, isLocalUrl, getAppWindow}) {
   const pending = new Map();
+
+  function isAppWindow(contents) {
+    const window = getAppWindow();
+    return Boolean(window && !window.isDestroyed() && contents === window.webContents);
+  }
 
   function trusted(contents, details) {
     return Boolean(contents && !contents.isDestroyed() && details?.isMainFrame === true &&
