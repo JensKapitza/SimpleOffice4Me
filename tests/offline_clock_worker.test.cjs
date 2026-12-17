@@ -42,3 +42,39 @@ test('online navigation and missing fallback preserve existing behavior', async 
   const missing = worker({missing: true});
   assert.equal(await missing.navigate('/personnel?pwa=clock'), '/static/offline.html');
 });
+test('a failed clock shell install keeps the previous cache; activation only purges obsolete shells', async () => {
+  const events = {}, names = new Set(['simpleoffice-shell-v2', 'unrelated-cache']);
+  const loaded = [];
+  let fail = true, claims = 0;
+  runInNewContext(src, {
+    Request: class { constructor(url) { this.url = url; } },
+    self: {
+      addEventListener(name, fn) { events[name] = fn; },
+      registration: {}, clients: { async claim() { claims++; } }
+    },
+    caches: {
+      async open(name) { names.add(name); return { async add(request) {
+        loaded.push(request.url);
+        if (fail && request.url === '/static/offline-clock.html') throw new Error('incomplete shell');
+      }}; },
+      async keys() { return [...names]; },
+      async delete(name) { names.delete(name); }
+    }
+  });
+  const fire = name => {
+    let pending;
+    events[name]({waitUntil(work) { pending = work; }});
+    return pending;
+  };
+  await assert.rejects(fire('install'), /incomplete shell/);
+  assert(names.has('simpleoffice-shell-v2'));
+  assert.equal(claims, 0);
+  assert(loaded.every(path => path.startsWith('/static/')));
+  fail = false;
+  await fire('install');
+  assert(names.has('simpleoffice-shell-v2'));
+  assert.equal(claims, 0);
+  await fire('activate');
+  assert.deepEqual([...names].sort(), ['simpleoffice-shell-v3', 'unrelated-cache']);
+  assert.equal(claims, 1);
+});
