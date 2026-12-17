@@ -75,6 +75,27 @@ class BookScanRouteTests(unittest.TestCase):
         self.assertEqual(200, exported.status_code)
         self.assertEqual(1, len(PdfReader(io.BytesIO(exported.data)).pages))
 
+    def test_dashboard_offers_book_capture_and_page_scanning_beside_document_capture(self):
+        for language, labels in (
+            ("de", ("Dokument erfassen", "Buch erfassen", "Buchseiten scannen")),
+            ("en", ("Capture document", "Capture a book", "Scan book pages")),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as session:
+                    session["simpleoffice_language"] = language
+                reply = self.client.get("/documents/dashboard")
+                self.assertEqual(200, reply.status_code)
+                actions = BeautifulSoup(reply.data, "html.parser").select_one("#dashboard-capture-actions")
+                self.assertIsNotNone(actions)
+                links = {link.get_text(strip=True): link["href"] for link in actions.select("a[href]")}
+                self.assertEqual("/documents/#capture-first", links[labels[0]])
+                self.assertEqual("/inventory/capture#capture-new-book", links[labels[1]])
+                self.assertEqual(SCAN, links[labels[2]])
+        capture = self.client.get("/inventory/capture")
+        self.assertEqual(200, capture.status_code)
+        self.assertIsNotNone(BeautifulSoup(capture.data, "html.parser").select_one("#capture-new-book"))
+        self.assertEqual(200, self.client.get(SCAN).status_code)
+
     def test_route_and_nav_require_normal_authentication_and_docs_feature(self):
         stranger = app.test_client()
         self.assertEqual(302, stranger.get(SCAN).status_code)
@@ -105,6 +126,8 @@ class BookScanRouteTests(unittest.TestCase):
                         " SELECT id,'documents',0,CURRENT_TIMESTAMP FROM user WHERE username='other'")
             con.commit()
         self.assertEqual(403, other.get(SCAN).status_code)
+        self.assertEqual(403, other.get("/inventory/capture").status_code)
+        self.assertEqual(403, other.get("/documents/dashboard").status_code)
         result = other.post(SCAN, data={"_csrf_token": self.token(other, "/library")})
         self.assertEqual(403, result.status_code)
 

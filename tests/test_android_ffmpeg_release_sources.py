@@ -393,3 +393,77 @@ sys.exit(1)
         self.assertEqual((self.out / BUNDLE, self.out / RECEIPT), stage(self.apk, self.source, self.out))
         with tarfile.open(self.out / BUNDLE) as archive:
             self.assertEqual(target.read_bytes(), archive.extractfile("LICENSE.md").read())
+
+    def test_collector_rejects_receipt_replaced_after_path_check(self):
+        _, receipt = stage(self.apk, self.source, self.out)
+        original = receipt.read_bytes()
+        outside = self.root / "outside-receipt"
+        outside.write_bytes(original)
+        probe = self.root / "link-probe"
+        try:
+            probe.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation unavailable")
+        probe.unlink()
+        regular = release_sources.regular
+        for replace_at in (1, 2):
+            with self.subTest(read=replace_at):
+                calls = 0
+
+                def replace_after_check(path, limit):
+                    nonlocal calls
+                    result = regular(path, limit)
+                    if path == receipt:
+                        calls += 1
+                        if calls == replace_at:
+                            receipt.unlink()
+                            receipt.symlink_to(outside)
+                    return result
+
+                try:
+                    with patch.object(release_sources, "regular", replace_after_check), patch.object(
+                        release_sources, "verify_upstream_signature"
+                    ) as signature:
+                        with self.assertRaises((OSError, ValueError)):
+                            verify(self.apk, self.out, trusted_checkout=self.checkout)
+                        self.assertEqual(replace_at - 1, signature.call_count)
+                    self.assertEqual(original, outside.read_bytes())
+                finally:
+                    receipt.unlink()
+                    receipt.write_bytes(original)
+
+    def test_collector_rechecks_receipt_size_after_path_check(self):
+        _, receipt = stage(self.apk, self.source, self.out)
+        original = receipt.read_bytes()
+        regular = release_sources.regular
+        for replace_at in (1, 2):
+            with self.subTest(read=replace_at):
+                calls = 0
+
+                def grow_after_check(path, limit):
+                    nonlocal calls
+                    result = regular(path, limit)
+                    if path == receipt:
+                        calls += 1
+                        if calls == replace_at:
+                            with receipt.open("ab") as stream:
+                                stream.truncate(513)
+                    return result
+
+                try:
+                    with patch.object(release_sources, "regular", grow_after_check), patch.object(
+                        release_sources, "verify_upstream_signature"
+                    ) as signature:
+                        with self.assertRaisesRegex(ValueError, "invalid or oversized"):
+                            verify(self.apk, self.out, trusted_checkout=self.checkout)
+                        self.assertEqual(replace_at - 1, signature.call_count)
+                finally:
+                    receipt.write_bytes(original)
+
+    def test_collector_accepts_receipt_with_platform_newlines(self):
+        paths = stage(self.apk, self.source, self.out)
+        receipt = paths[1]
+        receipt.write_bytes(receipt.read_text(encoding="ascii").replace("\n", "\r\n").encode("ascii"))
+        with patch.object(release_sources, "verify_upstream_signature") as signature:
+            self.assertEqual(paths, verify(self.apk, self.out, trusted_checkout=self.checkout))
+            signature.assert_called_once()

@@ -55,7 +55,7 @@ def _open_staging_source(path: str, flags: int) -> int:
     return fd
 
 
-def _read_staging_notice(path: Path, limit: int) -> bytes:
+def _read_checked_file(path: Path, limit: int) -> bytes:
     regular(path, limit)
     with open(path, "rb", opener=_open_staging_source) as stream:
         if not 1 <= os.fstat(stream.fileno()).st_size <= limit:
@@ -73,7 +73,7 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
     regular(apk, 2 * 1024**3 - 1)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,180}\.apk", apk.name):
         raise ValueError("Invalid APK basename for source receipt")
-    checksum = _read_staging_notice(source / "SHA256SUMS", 256)
+    checksum = _read_checked_file(source / "SHA256SUMS", 256)
     record = RECORD.fullmatch(checksum)
     if not record:
         raise ValueError("Invalid corresponding-source record")
@@ -85,7 +85,7 @@ def stage(apk: Path, source: Path, output: Path) -> tuple[Path, Path]:
     original_apk = digest(apk)
     notices = {"SHA256SUMS": checksum}
     for name in ("COPYING.LGPLv2.1", "LICENSE.md"):
-        notices[name] = _read_staging_notice(source / name, 1024**2)
+        notices[name] = _read_checked_file(source / name, 1024**2)
     with zipfile.ZipFile(apk) as archive:
         for name, expected in notices.items():
             require_notice(archive, name, expected)
@@ -200,17 +200,23 @@ def _receipt_text(apk: Path, bundle: Path) -> str:
     return f"{apk_hash}  {apk.name}\n{bundle_hash}  {bundle.name}\n"
 
 
+def _read_receipt(path: Path) -> str:
+    # Keep the existing universal-newline behavior while bounding the read.
+    return _read_checked_file(path, 512).decode("ascii").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def verify(apk: Path, directory: Path, *, trusted_checkout: Path) -> tuple[Path, Path]:
     bundle = directory / BUNDLE
-    receipt = regular(directory / RECEIPT, 512)
+    receipt = directory / RECEIPT
+    received = _read_receipt(receipt)
     expected = _receipt_text(apk, bundle)
-    if receipt.read_text(encoding="ascii") != expected:
+    if received != expected:
         raise ValueError("FFmpeg source receipt does not match the APK and source bundle")
     verify_archive_contents(apk, bundle, trusted_checkout)
     # The signature check can take time. Do not accept a replacement artifact
     # or a rewritten receipt merely because its new hashes agree.
     if (_receipt_text(apk, bundle) != expected or
-            regular(receipt, 512).read_text(encoding="ascii") != expected):
+            _read_receipt(receipt) != expected):
         raise ValueError("FFmpeg release artifacts changed during verification")
     return bundle, receipt
 
