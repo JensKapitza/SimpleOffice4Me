@@ -169,6 +169,8 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         from time import perf_counter
 
         source, url, old_compare = self._large_download_fixture()
+        with self.client.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
         started = perf_counter()
         comparison = self.client.get(old_compare, follow_redirects=True)
         compare_ms = (perf_counter() - started) * 1000
@@ -184,6 +186,10 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         measured_ms = (perf_counter() - started) * 1000
         self.assertEqual(200, packed.status_code)
         self.assertGreater(len(packed.data), 5 * 1024 * 1024)
+        overhead = len(packed.data) - len(source)
+        self.assertGreater(overhead, 0)
+        self.assertIn(f"Das Archiv ist größer um {overhead} Byte.".encode(), comparison.data)
+        self.assertRegex(comparison.data, rb'btn-primary" href="[^"]+/transfer/download"')
         self.assertEqual(digest, hashlib.sha256(packed.data).hexdigest())
         self.assertEqual(source, unpack(b"SPG1" + packed.data[38 + packed.data[37]:]))
         self.assertEqual(source, self.client.get(url.removesuffix("/phasegrid") + "/transfer/download").data)

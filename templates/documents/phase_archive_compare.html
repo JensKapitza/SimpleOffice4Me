@@ -52,14 +52,14 @@
     <ul class="mt-2">{% for label, size, duration in rivals %}<li>{{ label }} · {% if size is not none %}{{ size }} Byte · {{ '%.2f'|format(duration) }} ms{% else %}{{ 'Not measured' if g.language == 'en' else 'Nicht gemessen' }}{% endif %}</li>{% endfor %}</ul>
   </details>
   {% endif %}
-  {% if archive_size >= original_size %}<p>{{ 'The original is no larger.' if g.language == 'en' else 'Das Original ist nicht größer.' }}</p>{% endif %}
+  {% include 'documents/_archive_size_outcome.html' %}
   <div class="d-flex flex-wrap gap-2">
-    <a class="btn btn-outline-secondary" href="{{ url_for('documents.transfer_download', document_id=document_id) }}">{{ 'Download original' if g.language == 'en' else 'Original herunterladen' }}</a>
+    <a class="btn {{ 'btn-primary' if archive_size >= original_size else 'btn-outline-secondary' }}" href="{{ url_for('documents.transfer_download', document_id=document_id) }}">{{ 'Download original' if g.language == 'en' else 'Original herunterladen' }}</a>
     <form method="post" action="{{ url_for('documents.phasegrid_download_measured', document_id=document_id) }}">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="archive_sha256" value="{{ archive_sha256 }}">
       <input type="hidden" name="format" value="unified">
-      <button class="btn btn-primary" type="submit">{{ 'Download measured PhaseGrid archive' if g.language == 'en' else 'Gemessenes PhaseGrid-Archiv herunterladen' }}</button>
+      <button class="btn {{ 'btn-outline-primary' if archive_size >= original_size else 'btn-primary' }}" type="submit">{{ 'Download measured PhaseGrid archive' if g.language == 'en' else 'Gemessenes PhaseGrid-Archiv herunterladen' }}</button>
     </form>
     <a class="btn btn-outline-secondary" href="{{ url_for('documents.phase_archive_decoder') }}">{{ 'Download offline decoder' if g.language == 'en' else 'Offline-Entpacker herunterladen' }}</a>
   </div>
