@@ -112,9 +112,20 @@ def _link_or_create_user(contact: dict) -> tuple[int, str]:
     return int(cursor.lastrowid), username
 
 
+def active_employee_profile(user_id: int, *, ensure_schema: bool = False):
+    """Reuse the active-profile lookup without creating tables on a navigation page."""
+    if ensure_schema:
+        _ensure()
+    db = get_db()
+    if not ensure_schema and db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='employee'"
+    ).fetchone() is None:
+        return None
+    return db.execute("SELECT * FROM employee WHERE user_id=? AND active=1", (user_id,)).fetchone()
+
+
 def _employee_for_user(user_id: int):
-    _ensure()
-    return get_db().execute("SELECT * FROM employee WHERE user_id=? AND active=1", (user_id,)).fetchone()
+    return active_employee_profile(user_id, ensure_schema=True)
 
 
 def _schedule(form) -> dict:
@@ -262,9 +273,14 @@ def _employee_names() -> dict[int, str]:
     return {int(row["id"]): str(row["display_name"] or row["username"] or f"Mitarbeiter {row['id']}") for row in rows}
 
 
+def can_approve_personnel(user, employee) -> bool:
+    return bool(user["is_admin"] or (employee and employee["can_approve"]))
+
+
 def _require_hr():
     employee = _employee_for_user(int(g.user["id"]))
-    if not g.user["is_admin"] and not (employee and employee["can_approve"]): abort(403)
+    if not can_approve_personnel(g.user, employee):
+        abort(403)
     return employee
 
 

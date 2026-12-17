@@ -276,6 +276,10 @@ jobs:
           if not result.wasSuccessful() or not result.testsRun or result.skipped:
               raise SystemExit("Required folder conflict browser acceptance did not pass")
           PY
+      - name: Verify mobile feature index direct navigation and denied access
+        env:
+          SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
+        run: python -m unittest -v tests.test_feature_index
       - name: Verify private scan template editing and folder save in Chromium
         timeout-minutes: 5
         env:
