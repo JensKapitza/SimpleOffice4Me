@@ -256,9 +256,40 @@
       </ul>
     </div>
   </details>
-  <section class="card" id="bank-bookings"><div class="card-header"><strong>{{ ('Bank bookings' if g.language == 'en' else 'Bankbuchungen') if booking_view.start or booking_view.end else ('Recent bank bookings' if g.language == 'en' else 'Letzte Bankbuchungen') }}</strong></div>
+  <section class="card" id="bank-bookings"{% if transactions %} data-record-view="finance-bookings"{% endif %}><div class="card-header"><strong>{{ ('Bank bookings' if g.language == 'en' else 'Bankbuchungen') if booking_view.start or booking_view.end else ('Recent bank bookings' if g.language == 'en' else 'Letzte Bankbuchungen') }}</strong></div>
     {% include "finance/_booking_filter.html" %}
-    <div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th scope="col">{{ 'Date' if g.language == 'en' else 'Datum' }}</th><th scope="col">{{ 'Counterparty / purpose' if g.language == 'en' else 'Gegenpartei / Verwendungszweck' }}</th><th scope="col">Status</th><th scope="col" class="text-end">{{ 'Amount' if g.language == 'en' else 'Betrag' }}</th></tr></thead><tbody>{% for row in transactions %}<tr><td>{{ row.booking_date }}</td><td><strong>{{ row.counterparty_name or '—' }}</strong><br><small class="text-secondary">{{ row.purpose or row.bank_transaction_id or ('No description' if g.language == 'en' else 'Keine Beschreibung') }}</small></td><td>{% if row.duplicate_state == 'distinct' %}<span class="badge text-bg-success">{{ 'distinct' if g.language == 'en' else 'eindeutig' }}</span>{% else %}<span class="badge text-bg-warning">{{ row.duplicate_state }}</span>{% endif %}</td><td class="text-end"><div class="fw-semibold {% if row.amount_cents > 0 %}text-success{% else %}text-danger{% endif %}">{{ '%.2f'|format(row.amount_cents / 100) }} {{ row.currency }}</div><a class="btn btn-sm btn-outline-primary mt-1" href="{{ url_for('.transaction_matches', transaction_id=row.transaction_id) }}">{{ 'Assign' if g.language == 'en' else 'Zuordnen' }}</a></td></tr>{% else %}<tr><td colspan="4" class="text-secondary">{% if booking_view.batch %}{{ 'No bookings first saved in this import match this view.' if g.language == 'en' else 'Keine in diesem Import neu gespeicherten Buchungen für diese Auswahl.' }}{% else %}{{ 'No bookings for these filters or on this page.' if g.language == 'en' else 'Keine Buchungen für diese Auswahl oder auf dieser Seite.' }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+    {% if transactions %}
+    <form method="get" class="card-body border-top" data-record-default-form hidden
+          data-applied="{{ 'View applied to these bookings.' if g.language == 'en' else 'Ansicht für diese Buchungen angewendet.' }}"
+          data-saved="{{ 'View saved on this browser.' if g.language == 'en' else 'Ansicht in diesem Browser gespeichert.' }}"
+          data-unsaved="{{ 'View applied but could not be saved.' if g.language == 'en' else 'Ansicht angewendet, konnte aber nicht gespeichert werden.' }}">
+      <div class="d-flex flex-wrap gap-2 align-items-end">
+      <div>
+        <label class="form-label" for="finance-booking-detail"><span id="finance-booking-detail-label">{{ 'Booking view' if g.language == 'en' else 'Buchungsansicht' }}</span></label>
+        <select id="finance-booking-detail" name="detail" aria-labelledby="finance-booking-detail-label" class="form-select">
+          <option value="simple">{{ 'Simple' if g.language == 'en' else 'Einfach' }}</option>
+          <option value="detail">{{ 'Detailed' if g.language == 'en' else 'Detailliert' }}</option>
+        </select>
+      </div>
+      <button class="btn btn-outline-primary" type="button" data-record-apply>{{ 'Apply' if g.language == 'en' else 'Anwenden' }}</button>
+      <button class="btn btn-outline-secondary" type="submit">{{ 'Save default' if g.language == 'en' else 'Als Standard speichern' }}</button>
+      <span class="w-100 small" role="status"></span>
+      </div>
+    </form>
+    {% endif %}
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th scope="col">{{ 'Date' if g.language == 'en' else 'Datum' }}</th><th scope="col">{{ 'Counterparty' if g.language == 'en' else 'Gegenpartei' }}</th><th scope="col">{{ 'Duplicate status' if g.language == 'en' else 'Dublettenstatus' }}</th><th scope="col" class="text-end">{{ 'Amount' if g.language == 'en' else 'Betrag' }}</th></tr></thead><tbody>{% for row in transactions %}{% set context = 'finance-booking-' ~ loop.index %}
+          <tr><td id="{{ context }}-date">{{ row.booking_date }}</td><td class="text-break">
+              <strong id="{{ context }}-party">{{ row.counterparty_name or '—' }}</strong>
+              <span class="visually-hidden" id="{{ context }}-position">{{ 'Row' if g.language == 'en' else 'Zeile' }} {{ loop.index }}</span>
+              <details data-record-level>
+                <summary aria-describedby="{{ context }}-position {{ context }}-party {{ context }}-date">{{ 'Booking details' if g.language == 'en' else 'Buchungsdetails' }}</summary>
+                <dl class="small mb-0">
+                  <dt>{{ 'Purpose / bank reference' if g.language == 'en' else 'Verwendungszweck / Bankreferenz' }}</dt>
+                  <dd>{{ row.purpose or row.bank_transaction_id or ('No description' if g.language == 'en' else 'Keine Beschreibung') }}</dd>
+                  <dt>{{ 'Value date' if g.language == 'en' else 'Wertstellung' }}</dt>
+                  <dd class="mb-0">{{ row.value_date or '—' }}</dd>
+                </dl>
+              </details></td><td>{% if row.duplicate_state == 'distinct' %}<span class="badge text-bg-success">{{ 'distinct' if g.language == 'en' else 'eindeutig' }}</span>{% else %}<span class="badge text-bg-warning">{{ row.duplicate_state }}</span>{% endif %}</td><td class="text-end"><div class="fw-semibold {% if row.amount_cents > 0 %}text-success{% else %}text-danger{% endif %}">{{ '%.2f'|format(row.amount_cents / 100) }} {{ row.currency }}</div><a class="btn btn-sm btn-outline-primary mt-1" aria-describedby="{{ context }}-position {{ context }}-party {{ context }}-date" href="{{ url_for('.transaction_matches', transaction_id=row.transaction_id) }}">{{ 'Assign' if g.language == 'en' else 'Zuordnen' }}</a></td></tr>{% else %}<tr><td colspan="4" class="text-secondary">{% if booking_view.batch %}{{ 'No bookings first saved in this import match this view.' if g.language == 'en' else 'Keine in diesem Import neu gespeicherten Buchungen für diese Auswahl.' }}{% else %}{{ 'No bookings for these filters or on this page.' if g.language == 'en' else 'Keine Buchungen für diese Auswahl oder auf dieser Seite.' }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
     {% if not booking_view.invalid and (booking_view.page > 1 or booking_view.more) %}
     <nav class="card-footer d-flex gap-3 align-items-center" aria-label="{{ 'Bank booking pages' if g.language == 'en' else 'Seiten der Bankbuchungen' }}">
       {% if booking_view.page > 1 %}
@@ -272,4 +303,5 @@
     {% endif %}
   </section>{% endif %}
 </main>
+{% if transactions %}<script defer src="{{ url_for('static', filename='js/record-table.js') }}"></script>{% endif %}
 {% endblock %}
