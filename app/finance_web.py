@@ -585,6 +585,13 @@ def statement_scan_archived(document_id: str):
     from .finance_scan_archived_web import preview_archived_statement
     return preview_archived_statement(document_id, _finance_controls()[0], _private_finance_response)
 
+@bp.route("/statements/scan-batch", methods=("GET", "POST"))
+@login_required
+def statement_scan_batch():
+    from .finance_scan_batch_web import preview_statement_batch
+    return preview_statement_batch(_store(), _finance_controls()[0], _private_finance_response)
+
+
 def _scan_profile_owner() -> str:
     return f"user:{int(g.user['id'])}"
 
