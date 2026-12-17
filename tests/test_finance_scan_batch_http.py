@@ -78,6 +78,57 @@ class BatchPreviewHttpTests(PublicHttpTestCase):
         self.assertIn("PDF-Text", text)
         self.assertEqual([], self.finance.bank_transactions(self.account["account_id"], "owner"))
 
+    def test_older_pdf_can_be_selected_from_the_document_without_extraction_on_get(self):
+        older = self.first
+        recent_non_pdfs = [
+            {"document_id": f"synthetic-{index}", "last_path": f"inbox/recent-{index}.txt"}
+            for index in range(80)
+        ]
+        document_page = {"documents": recent_non_pdfs, "has_next": True}
+        detail = self.client.get(f"/documents/{older['document_id']}")
+        self.assertEqual(200, detail.status_code)
+        self.assertIn(f"{URL}?document={older['document_id']}", detail.get_data(as_text=True))
+        with (
+            patch("app.finance_scan_batch_web.DocumentStore.document_page", return_value=document_page),
+            patch("app.finance_scan_batch_web.preview_archived_batch") as extract,
+        ):
+            empty = self.client.get(URL)
+            self.assertIn("Ältere PDFs öffnest du", empty.get_data(as_text=True))
+            self.assertNotIn(self.token(older).encode(), empty.data)
+            opened = self.client.get(URL, query_string={"document": older["document_id"]})
+            self.assertEqual(200, opened.status_code)
+            self.assertIn("no-store", opened.headers["Cache-Control"])
+            text = opened.get_data(as_text=True)
+            self.assertIn(f'<option value="{self.token(older)}" selected>', text)
+            self.assertIn(f'<form method="post" action="{URL}"', text)
+            extract.assert_not_called()
+        with patch("app.finance_scan_batch_web.DocumentStore.document_page", return_value=document_page):
+            result = self.client.post(URL, data=self.fields | {"source_0": self.token(older), "source_1": ""})
+        self.assertEqual(200, result.status_code)
+        self.assertIn(f'<option value="{self.token(older)}" selected>', result.get_data(as_text=True))
+
+    def test_same_basename_is_distinguished_by_visible_folder(self):
+        store = DocumentStore(self.root)
+        one = store.import_upload(pdf(1), "Gleicher-Name.pdf", "owner")
+        one = store.move_document(one["document_id"], "Demo-Nord", "owner")
+        two = store.import_upload(pdf(2), "Gleicher-Name.pdf", "owner")
+        two = store.move_document(two["document_id"], "Demo-Sued", "owner")
+        self.assertNotEqual(one["last_path"], two["last_path"])
+        response = self.client.get(URL)
+        self.assertEqual(200, response.status_code)
+        text = response.get_data(as_text=True)
+        for doc in (one, two):
+            self.assertIn(f'>{doc["last_path"]}</option>', text)
+
+    def test_unavailable_document_is_not_preselected_or_extracted(self):
+        with patch("app.finance_scan_batch_web.preview_archived_batch") as extract:
+            response = self.client.get(URL, query_string={"document": "not-an-existing-document"})
+            self.assertEqual(404, response.status_code)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertIn("Ein ausgewähltes Konto oder Dokument ist nicht verfügbar.", response.get_data(as_text=True))
+            self.assertNotIn(b'<option value="not-an-existing-document', response.data)
+            extract.assert_not_called()
+
     def test_invalid_fifth_or_stale_second_reference_never_extracts_first(self):
         with patch("app.finance_scan_batch_web.preview_archived_batch") as extract:
             invalid = self.fields | {"source_4": self.token(self.first), "page_4": "1"}
