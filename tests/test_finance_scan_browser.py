@@ -58,6 +58,80 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
             finally:
                 browser.close()
 
+    def test_mobile_saved_pdf_selection_and_source_link(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.document_store import DocumentStore
+        from app.finance_store import FinanceStore
+        from tests.test_finance_scan_batch_http import URL, pdf
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username=?", ("owner",)).fetchone()[0]
+        owner = f"user:{actor_id}"
+        root = Path(app.config["DOCUMENT_ROOT"])
+        profiles = FolderScanProfiles(root)
+        folder = profiles.create_target(owner, "Musterbank")
+        profile = profiles.save(owner, folder.folder_id, folder.folder_id, {
+            "version": 2, "statement": {
+                "booking_band": [.30, .60],
+                "columns": {"date": [.05, .24], "purpose": [.25, .65], "amount": [.67, .91]},
+                "folio": [.68, .05, .96, .14],
+            },
+        }, expected_version=0)
+        account = FinanceStore(root).create_account({"name": "Geschäftskonto (Demo)"}, "owner")
+        store = DocumentStore(root)
+        docs = [store.import_upload(pdf(i, total=3), f"Auszug-{i}.pdf", "owner") for i in (1, 2)]
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                context = browser.new_context(viewport={"width": 390, "height": 850})
+                context.add_cookies([self.cookie])
+                page = context.new_page()
+                page.goto(self.base + URL.rsplit("/", 2)[0])
+                entry = page.get_by_role("link", name="Gespeicherte Auszugs-PDFs prüfen")
+                expect(entry).to_be_visible(timeout=10_000)
+                entry.focus()
+                entry.press("Enter")
+                expect(page.get_by_role("heading", name="Gespeicherte Auszugs-PDFs prüfen")).to_be_visible()
+                expect(page.get_by_text("Wähle höchstens vier", exact=False)).to_be_visible()
+                page.locator("#batch-account").select_option(account["account_id"])
+                page.locator("#batch-profile").select_option(f"{folder.folder_id}:{profile.version}:{profile.digest}")
+                page.locator("#batch-number").fill("DEMO-01")
+                page.locator("#batch-month").fill("2026-11")
+                for i, doc in enumerate(reversed(docs)):
+                    page.locator(f"#batch-src-{i}").select_option(f"{doc['document_id']}:{doc['sha256']}")
+                consent = page.locator("#batch-confirmed")
+                consent.focus()
+                consent.press("Space")
+                expect(consent).to_be_checked()
+                action = page.get_by_role("button", name="Vorschau öffnen")
+                action.focus()
+                action.press("Enter")
+                result = page.locator("section[aria-labelledby=batch-review-title]")
+                expect(result).to_be_visible(timeout=20_000)
+                expect(result).to_contain_text("Gedruckte Seiten, die in dieser Auswahl nicht geprüft wurden: 3")
+                expect(result).to_contain_text("PDF-Seite 1 · Gedruckt 2/3")
+                expect(result).to_contain_text("Beträge und Salden sind nicht bestätigt")
+                expect(result.get_by_role("link", name="Auszug-1.pdf")).to_have_attribute("href", f"/documents/{docs[0]['document_id']}")
+                for label in ("Auszug-1.pdf", "Auszug-2.pdf"):
+                    expect(result.get_by_role("link", name=label)).to_be_visible()
+                expect(result.locator("tbody tr")).to_have_count(2)
+                link = result.get_by_role("link", name="Auszug-1.pdf")
+                link.focus()
+                link.press("Enter")
+                expect(page).to_have_url(self.base + f"/documents/{docs[0]['document_id']}")
+                pinned_source = page.get_by_role("link", name="PDF-Seiten gemeinsam prüfen")
+                expect(pinned_source).to_be_visible(timeout=10_000)
+                pinned_source.focus()
+                pinned_source.press("Enter")
+                expect(page.get_by_role("heading", name="Gespeicherte Auszugs-PDFs prüfen")).to_be_visible()
+                expect(page.locator("#batch-src-0")).to_have_value(f"{docs[0]['document_id']}:{docs[0]['sha256']}")
+                expect(page.locator("#batch-src-0 option:checked")).to_have_text(docs[0]["last_path"])
+                expect(page.locator("section[aria-labelledby=batch-review-title]")).to_have_count(0)
+            finally:
+                browser.close()
+
     def _check_sample(self, page, width, expect):
         upload = page.locator("#scan-sample")
         upload.set_input_files({"name": "sample.pdf", "mimeType": "application/pdf", "buffer": sample_pdf()})

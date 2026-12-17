@@ -40,6 +40,13 @@ def verify_signer_output(proof: str, expected_fingerprint: str) -> None:
         raise ValueError("Prepared Android APK is not signed with the approved update certificate")
 
 
+def verify_release_abi(badging: str) -> None:
+    """Require the actual APK architecture to match the standard ARM64 asset."""
+    abis = [line.rstrip() for line in badging.splitlines() if line.startswith("native-code:")]
+    if abis != ["native-code: 'arm64-v8a'"]:
+        raise ValueError("Verified Android release does not declare exactly ARM64")
+
+
 def _verified_release_apk(
     root: Path, run_id: str, apksigner: str, aapt: str, signer: str,
 ) -> tuple[Path, str, str]:
@@ -88,6 +95,7 @@ def _verified_release_apk(
     identity = re.findall(r"^package: name='([^']+)'", badging, re.MULTILINE)
     if identity != [PACKAGE] or re.search(r"^application-debuggable\b", badging, re.MULTILINE):
         raise ValueError("Unexpected package ID or debuggable APK in prepared release")
+    verify_release_abi(badging)
     permissions = run_tool([aapt, "dump", "permissions", str(apk)])
     if BLOCKED_PERMISSION.search(permissions):
         raise ValueError("Standard release APK must not request SMS or MMS permissions")
@@ -121,9 +129,7 @@ def preview_metadata(
     """Describe the exact verified preview APK; this does not publish an update."""
     if not re.fullmatch(r"[a-f0-9]{40}", commit) or not RELEASE_NAME.fullmatch(apk.name):
         raise ValueError("Invalid Android preview source or asset")
-    abis = [line.rstrip() for line in badging.splitlines() if line.startswith("native-code:")]
-    if abis != ["native-code: 'arm64-v8a'"]:
-        raise ValueError("Verified Android preview does not declare exactly ARM64")
+    verify_release_abi(badging)
     with apk.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()
     if verified_digest is not None and not hmac.compare_digest(verified_digest, digest):

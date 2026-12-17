@@ -9,3 +9,5 @@ The verifier now rechecks the signed artifact digest after the SDK checks and re
 The currently installed Android launcher is not changed here. A later client change can replace the source-code version scrape with this release evidence. Old releases are unchanged and do not have this asset.
 
 Local tests: `python -m unittest -v tests.test_project_preview_release tests.test_verify_project_release_apk`. These include mutation and inconsistent manifest-output regression cases, use synthetic data and do not sign or publish an APK.
+
+The common release verifier checks the actual `aapt dump badging` native-code declaration in all modes (including the stable archive and version-code-only mode). Missing, mixed, duplicate or wrong ABI declarations fail closed; an ARM64 filename alone is not evidence of the architecture.

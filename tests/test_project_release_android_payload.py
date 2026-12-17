@@ -22,7 +22,8 @@ Verified using v2 scheme (APK Signature Scheme v2): true
 Number of signers: 1
 Signer #1 certificate SHA-256 digest: {SIGNER}
 """
-APK_BADGING = f"package: name='{PACKAGE}' versionCode='42' versionName='20261205-42'\n"
+APK_BADGING = (f"package: name='{PACKAGE}' versionCode='42' versionName='20261205-42'\n"
+               "native-code: 'arm64-v8a'\n")
 
 
 class AndroidReleasePayloadTests(unittest.TestCase):

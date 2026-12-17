@@ -131,3 +131,30 @@ class AndroidVerifiedMetadataTests(unittest.TestCase):
         self.apk.write_bytes(b"changed after verification")
         with self.assertRaisesRegex(ValueError, "changed during metadata generation"):
             preview_metadata(self.apk, self.badging, "e" * 40, verified_digest=self.digest)
+
+    def test_all_release_modes_require_exactly_arm64(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+
+        from tools.verify_project_release_apk import main
+
+        package = self.badging.splitlines()[0] + "\n"
+        for abi in ("", "native-code: 'x86_64'\n",
+                    "native-code: 'arm64-v8a' 'x86_64'\n",
+                    "native-code: 'arm64-v8a'\nnative-code: 'arm64-v8a'\n"):
+            for flags in ([], ["--version-code-only"], ["--preview-source", "e" * 40]):
+                with self.subTest(abi=abi, flags=flags):
+                    out, err = io.StringIO(), io.StringIO()
+                    with (patch("sys.argv", self.argv + flags), redirect_stdout(out), redirect_stderr(err),
+                          patch("tools.verify_project_release_apk.run_tool",
+                                side_effect=[proof(), package + abi, ""])):
+                        with self.assertRaises(SystemExit) as result:
+                            main()
+                    self.assertEqual(1, result.exception.code)
+                    self.assertEqual("", out.getvalue())
+                    self.assertIn("exactly ARM64", err.getvalue())
+        with (patch("sys.argv", self.argv), redirect_stdout(io.StringIO()) as out,
+              patch("tools.verify_project_release_apk.run_tool", side_effect=[proof(), self.badging, ""])):
+            main()
+        self.assertIn("Verified exactly one standard Android APK", out.getvalue())
