@@ -259,7 +259,7 @@
   <section class="card" id="bank-bookings"{% if transactions %} data-record-view="finance-bookings"{% endif %}><div class="card-header"><strong>{{ ('Bank bookings' if g.language == 'en' else 'Bankbuchungen') if booking_view.start or booking_view.end else ('Recent bank bookings' if g.language == 'en' else 'Letzte Bankbuchungen') }}</strong></div>
     {% include "finance/_booking_filter.html" %}
     {% if transactions %}
-    <form class="card-body border-top" data-record-default-form hidden
+    <form method="get" class="card-body border-top" data-record-default-form hidden
           data-applied="{{ 'View applied to these bookings.' if g.language == 'en' else 'Ansicht für diese Buchungen angewendet.' }}"
           data-saved="{{ 'View saved on this browser.' if g.language == 'en' else 'Ansicht in diesem Browser gespeichert.' }}"
           data-unsaved="{{ 'View applied but could not be saved.' if g.language == 'en' else 'Ansicht angewendet, konnte aber nicht gespeichert werden.' }}">
