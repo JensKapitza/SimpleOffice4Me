@@ -95,10 +95,11 @@ def _read_pinned_response(request: urllib.request.Request, *, max_bytes: int) ->
         if not _allowed_redirect(response.geturl()):
             raise RuntimeError("XRechnung validator redirect target is not allowed")
         lengths = response.headers.get_all("Content-Length", [])
+        encodings = response.headers.get_all("Transfer-Encoding", [])
         declared_size = None
         if lengths:
             declared = lengths[0].strip(" \t")
-            if (len(lengths) != 1 or response.headers.get_all("Transfer-Encoding")
+            if (len(lengths) != 1 or encodings
                     or not declared.isascii() or not declared.isdecimal()):
                 raise RuntimeError("XRechnung validator download returned invalid Content-Length")
             try:
@@ -109,6 +110,9 @@ def _read_pinned_response(request: urllib.request.Request, *, max_bytes: int) ->
                 ) from exc
             if declared_size > max_bytes:
                 raise RuntimeError("XRechnung validator download exceeds size limit")
+        # http.client only decodes a single, exact chunked transfer coding.
+        if encodings and (len(encodings) != 1 or encodings[0].lower() != "chunked"):
+            raise RuntimeError("XRechnung validator download returned invalid Transfer-Encoding")
         payload = response.read(max_bytes + 1)
     if len(payload) > max_bytes:
         raise RuntimeError("XRechnung validator download exceeds size limit")

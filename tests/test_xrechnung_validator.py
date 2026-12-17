@@ -250,11 +250,32 @@ class XRechnungInstallerTests(unittest.TestCase):
                     pause.assert_not_called()
                 self.assertTrue(response.closed)
 
+    def test_unsupported_transfer_encoding_is_rejected_before_body_read(self):
+        for headers in (
+            b"Transfer-Encoding: gzip\r\n",
+            b"Transfer-Encoding: \r\n",
+            b"Transfer-Encoding: gzip, chunked\r\n",
+            b"Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n",
+            b"Transfer-Encoding: chunked \r\n",
+        ):
+            with self.subTest(headers=headers):
+                response = self._raw_http_response(headers, b"3\r\njar\r\n0\r\n\r\n")
+                with mock.patch.object(response, "read", wraps=response.read) as read, \
+                     mock.patch.object(installer._OPENER, "open", return_value=response) as opener, \
+                     mock.patch.object(installer.time, "sleep") as pause:
+                    with self.assertRaisesRegex(RuntimeError, "invalid Transfer-Encoding"):
+                        installer._download(installer.JAR_URL, max_bytes=32)
+                    read.assert_not_called()
+                    opener.assert_called_once()
+                    pause.assert_not_called()
+                self.assertTrue(response.closed)
+
     def test_valid_http_framing_remains_supported(self):
         for headers, body in (
             (b"Content-Length: 3\r\n", b"jar"),
             (b"", b"jar"),
             (b"Transfer-Encoding: chunked\r\n", b"3\r\njar\r\n0\r\n\r\n"),
+            (b"Transfer-Encoding: ChUnKeD\r\n", b"3\r\njar\r\n0\r\n\r\n"),
         ):
             with self.subTest(headers=headers):
                 response = self._raw_http_response(headers, body)
