@@ -74,7 +74,8 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         for batch, name in ((first, "Händler Eins"), (second, "Händler Zwei")):
             store.import_bank_transaction({
                 "account_id": own, "import_batch_id": batch["batch_id"], "booking_date": "2026-12-01",
-                "amount_cents": -2490, "counterparty_name": name, "purpose": name, "bank_transaction_id": name,
+                "amount_cents": -2490, "counterparty_name": name, "purpose": "Zweck " + name,
+                "value_date": "2026-12-02", "bank_transaction_id": name,
             }, "owner")
         _, status = store.import_bank_transaction({
             "account_id": own, "import_batch_id": repeat["batch_id"], "booking_date": "2026-12-01",
@@ -114,6 +115,7 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
                             page.goto(base + "?account_id=" + own)
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(2)
+                            self._check_booking_detail_preferences(page, bookings, expect)
                             page.goto(base + "?account_id=" + own + "&booking_import=" + foreign["batch_id"])
                             expect(bookings.get_by_role("alert")).to_contain_text("nicht verfügbar")
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
@@ -122,6 +124,31 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             context.close()
             finally:
                 browser.close()
+
+    def _check_booking_detail_preferences(self, page, bookings, expect):
+        details = bookings.locator("details[data-record-level]")
+        purposes = bookings.get_by_text("Zweck Händler Eins", exact=True)
+        preference = bookings.get_by_label("Buchungsansicht")
+        key = "simpleoffice.record-table.detail.v1.finance-bookings"
+        expect(details).to_have_count(2)
+        expect(purposes).to_be_hidden()
+        details.first.locator("summary").press("Enter")
+        expect(details.first).to_have_attribute("open", "")
+        expect(details.last).not_to_have_attribute("open", "")
+        details.first.locator("summary").press("Enter")
+        preference.select_option("detail")
+        bookings.get_by_role("button", name="Anwenden", exact=True).press("Enter")
+        expect(purposes).to_be_visible()
+        expect(bookings.get_by_text("2026-12-02", exact=True).first).to_be_visible()
+        self.assertIsNone(page.evaluate("(key) => localStorage.getItem(key)", key))
+        bookings.get_by_role("button", name="Als Standard speichern").press("Enter")
+        self.assertEqual("detail", page.evaluate("(key) => localStorage.getItem(key)", key))
+        page.reload()
+        expect(purposes).to_be_visible()
+        expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(2)
+        preference.select_option("simple")
+        bookings.get_by_role("button", name="Anwenden", exact=True).press("Enter")
+        expect(purposes).to_be_hidden()
 
     def test_mobile_saved_pdf_selection_and_source_link(self):
         from playwright.sync_api import expect, sync_playwright
