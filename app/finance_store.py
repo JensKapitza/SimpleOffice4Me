@@ -271,7 +271,25 @@ class FinanceStore:
             if likely:
                 return None, "likely_duplicate"
         possible = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND fingerprint=? LIMIT 1", (account_id, row["fingerprint"])).fetchone()
-        return None, "possible_duplicate" if possible else "distinct"
+        if possible:
+            return None, "possible_duplicate"
+        # Older MT940 imports swapped field 61 dates and used the value year
+        # for the optional booking MMDD. Require the original field prefix as
+        # evidence, not just two dates in reverse order. Warn, never merge.
+        booking, effective = row.get("booking_date"), row.get("value_date")
+        if booking and effective and booking != effective:
+            legacy = transaction_fingerprint({
+                **row, "booking_date": effective, "value_date": effective[:4] + booking[4:],
+            })
+            field_prefix = effective[2:].replace("-", "") + booking[5:].replace("-", "")
+            possible = db.execute(
+                "SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND fingerprint=? "
+                "AND CASE WHEN json_valid(raw_json) THEN substr(json_extract(raw_json, '$.mt940_61'), 1, 10) END=? LIMIT 1",
+                (account_id, legacy, field_prefix),
+            ).fetchone()
+            if possible:
+                return None, "possible_duplicate"
+        return None, "distinct"
 
     def preview_bank_transaction_states(self, account_id: str, actor: str, transactions: list[dict[str, Any]]) -> list[str]:
         actor, account_id = self._actor(actor), text(account_id, 100)

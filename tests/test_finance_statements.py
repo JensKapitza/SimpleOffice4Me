@@ -201,6 +201,53 @@ class FinanceStatementTests(unittest.TestCase):
         saved = self.store.bank_transactions(self.account["account_id"], "jens")[0]
         self.assertEqual(("2027-01-02", "2026-12-31"), (saved["booking_date"], saved["value_date"]))
 
+    def test_mt940_legacy_dates_warn_without_rewriting_history(self):
+        account_id = self.account["account_id"]
+        for field in (b"2609010902", b"2612310102", b"2601021231"):
+            with self.subTest(field=field):
+                raw = self._mt940_fixture().replace(b"2609010901", field)
+                current = parse_statement_bytes(raw, "konto.sta")[0].transactions[0]
+                booking, effective = current["booking_date"], current["value_date"]
+                legacy = {**current, "account_id": account_id, "booking_date": effective,
+                          "value_date": effective[:4] + booking[4:]}
+                _, state = self.store.import_bank_transaction(legacy, "jens")
+                self.assertEqual("created", state)
+                before = self.store.bank_transactions(account_id, "jens")
+                preview = self.importer.preview(raw, "konto.sta", "jens")
+                self.assertEqual(1, preview["summary"]["possible_duplicate"])
+                self.assertEqual(before, self.store.bank_transactions(account_id, "jens"))
+                result = self.importer.commit(raw, "konto.sta", "jens")
+                self.assertEqual((0, 0, 1),
+                                 (result["created"], result["existing"], result["possible_duplicates"]))
+                self.assertEqual("possible_duplicate", result["transactions"][0]["duplicate_state"])
+                after = self.store.bank_transactions(account_id, "jens")
+                self.assertEqual(len(before) + 1, len(after))
+                old_rows = {row["transaction_id"]: row for row in before}
+                self.assertEqual(old_rows, {row["transaction_id"]: row for row in after
+                                            if row["transaction_id"] in old_rows})
+
+    def test_mt940_legacy_warning_requires_original_dates_and_same_sender(self):
+        account_id = self.account["account_id"]
+        sender = "DE12500105170648489890"
+        raw = self._mt940_fixture().replace(b"2609010901", b"2609010902").replace(
+            b":86:Test", f":86:105?20Test?31:{sender}?32Sender".encode())
+        current = parse_statement_bytes(raw, "konto.sta")[0].transactions[0]
+        self.assertEqual(sender, current["counterparty_iban"])
+        legacy = {**current, "account_id": account_id, "booking_date": "2026-09-01",
+                  "value_date": "2026-09-02"}
+        for candidate in (
+            {**legacy, "raw": {}},
+            {**legacy, "raw": {"mt940_61": "2609020901C10,00NTRFNONREF"}},
+            {**legacy, "counterparty_iban": "DE44500105175407324931"},
+            {**legacy, "value_date": "2026-09-03"},
+        ):
+            self.store.import_bank_transaction(candidate, "jens")
+        before = self.store.bank_transactions(account_id, "jens")
+        self.assertEqual(1, self.importer.preview(raw, "konto.sta", "jens")["summary"]["new"])
+        self.assertEqual(before, self.store.bank_transactions(account_id, "jens"))
+        result = self.importer.commit(raw, "konto.sta", "jens")
+        self.assertEqual((1, 0), (result["created"], result["possible_duplicates"]))
+
     def test_mt940_uses_booked_balance_currency(self):
         for opening, closing, expected in (
             (":60F:C260831USD1000,00\n", ":62F:C260901USD1010,00\n", "USD"),
