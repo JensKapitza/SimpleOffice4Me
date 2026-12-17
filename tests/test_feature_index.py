@@ -91,6 +91,33 @@ class FeatureIndexTest(unittest.TestCase):
         self.assertEqual("/documents/accounting/receipts", targets["EÜR-Belege"])
         self.assertEqual(200, self.client.get(targets["Dokumentensuche"]).status_code)
 
+    def test_book_capture_and_page_scanner_use_the_dashboard_targets_and_document_access(self):
+        self.login("index-reader")
+        selected = {
+            "Buch erfassen": "capture-new-book",
+            "Buchseiten scannen": "book-scan-heading",
+        }
+        links = {a.get_text(" ", strip=True): a["href"] for a in self.read_index().select("a[href]")}
+        self.assertEqual("capture-new-book", urlsplit(links["Buch erfassen"]).fragment)
+        self.assertEqual("", urlsplit(links["Buchseiten scannen"]).fragment)
+        for label, target_id in selected.items():
+            with self.subTest(label=label):
+                response = self.client.get(links[label])
+                self.assertEqual(200, response.status_code)
+                self.assertIsNotNone(BeautifulSoup(response.data, "html.parser").find(id=target_id))
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.users["index-reader"], "documents"))
+            db.commit()
+        index = self.read_index()
+        for label in selected:
+            with self.subTest(label=label):
+                row = next(item for item in index.select("li") if item.get_text(" ", strip=True).startswith(label))
+                self.assertIn("Kein Zugriff", row.get_text(" ", strip=True))
+                self.assertIsNone(row.find("a"))
+                self.assertEqual(403, self.client.get(urlsplit(links[label]).path).status_code)
+
     def test_denied_function_is_marked_but_not_linked_and_direct_access_is_denied(self):
         self.login("index-reader")
         with app.app_context():
@@ -242,6 +269,14 @@ class FeatureIndexTest(unittest.TestCase):
                                 terminal.press("Enter")
                                 expect(page).to_have_url(origin + "/datalogger/serial")
                                 expect(page.get_by_role("heading", name="Serielles Terminal", exact=True)).to_be_visible()
+                                for label, target_id in (("Buch erfassen", "capture-new-book"),
+                                                         ("Buchseiten scannen", "book-scan-heading")):
+                                    page.goto(origin + "/funktionen")
+                                    link = page.get_by_role("main").get_by_role("link", name=label, exact=True)
+                                    target = link.get_attribute("href")
+                                    link.press("Enter")
+                                    expect(page).to_have_url(origin + target)
+                                    expect(page.locator("#" + target_id)).to_be_visible()
                             else:
                                 page.goto(origin + "/funktionen")
                                 row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")
