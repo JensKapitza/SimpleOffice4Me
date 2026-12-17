@@ -58,6 +58,56 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
             finally:
                 browser.close()
 
+    def test_statement_import_drilldown_is_keyboard_accessible_and_account_scoped(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.finance_store import FinanceStore
+
+        store = FinanceStore(Path(app.config["DOCUMENT_ROOT"]))
+        own = store.create_account({"name": "Konto A (Demo)"}, "owner")["account_id"]
+        other = store.create_account({"name": "Fremdkonto (Demo)"}, "other")["account_id"]
+        first, _ = store.create_import_batch(own, {"source_name": "Auszug-A.csv", "row_count": 1}, "owner")
+        second, _ = store.create_import_batch(own, {"source_name": "Auszug-B.csv", "row_count": 1}, "owner")
+        foreign, _ = store.create_import_batch(other, {"source_name": "Privat-Fremd.csv"}, "other")
+        for batch, name in ((first, "Händler Eins"), (second, "Händler Zwei")):
+            store.import_bank_transaction({
+                "account_id": own, "import_batch_id": batch["batch_id"], "booking_date": "2026-12-01",
+                "amount_cents": -2490, "counterparty_name": name, "purpose": name,
+            }, "owner")
+        base = self.base + "/documents/business/bookkeeping/finances"
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for width in (390, 1280):
+                    with self.subTest(width=width):
+                        context = browser.new_context(viewport={"width": width, "height": 850})
+                        context.add_cookies([self.cookie])
+                        try:
+                            page = context.new_page()
+                            reply = page.goto(base + "?account_id=" + own)
+                            self.assertIn("no-store", reply.headers["cache-control"])
+                            bucket = page.locator("#statement-imports")
+                            expect(bucket).not_to_have_attribute("open", "")
+                            expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
+                            bucket.locator("summary").press("Enter")
+                            expect(bucket).to_have_attribute("open", "")
+                            row = bucket.locator("li").filter(has_text="Auszug-A.csv")
+                            row.get_by_role("link", name="Buchungen zu diesem Import anzeigen").press("Enter")
+                            bookings = page.locator("#bank-bookings")
+                            expect(bookings.get_by_text("Händler Eins", exact=True).first).to_be_visible()
+                            expect(bookings.get_by_text("Händler Zwei", exact=True)).to_have_count(0)
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(1)
+                            expect(bookings.locator("input[name=booking_import]")).to_have_value(first["batch_id"])
+                            page.goto(base + "?account_id=" + own + "&booking_import=" + foreign["batch_id"])
+                            expect(bookings.get_by_role("alert")).to_contain_text("nicht verfügbar")
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
+                            expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
     def test_mobile_saved_pdf_selection_and_source_link(self):
         from playwright.sync_api import expect, sync_playwright
 
