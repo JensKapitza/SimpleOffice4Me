@@ -35,6 +35,8 @@ Git wird für diesen Archivpfad nicht benötigt.
 
 ### Update in einer bestehenden Git-Arbeitskopie
 
+Während des Updates im selben Worktree keine parallelen Git-Befehle ausführen. Erkennt das Skript einen Wechsel von Branch, Upstream oder Commit, bricht es ab; eine bereits angelegte Sicherung bleibt bei geändertem Kontext erhalten.
+
 Die Skripte erkennen Klone und Git-Worktrees. Sie holen den konfigurierten Upstream
 und aktualisieren ausschließlich per Fast-Forward. Ein ZIP über einer Git-
 Arbeitskopie ist damit nicht mehr möglich. Es gibt keinen Reset, kein Clean und

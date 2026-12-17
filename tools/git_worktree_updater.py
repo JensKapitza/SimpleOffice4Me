@@ -56,18 +56,35 @@ def _regular_collisions(root: Path, additions: list[PurePosixPath]) -> list[Pure
     return collisions
 
 
+def _tracking_refs(root: Path) -> tuple[str, str]:
+    branch = os.fsdecode(_git(root, "symbolic-ref", "--quiet", "HEAD", check=False).stdout).rstrip("\r\n")
+    if not branch:
+        raise ValueError("Git-Update benötigt einen ausgecheckten Branch mit Upstream.")
+    upstream = _read(root, "rev-parse", "--symbolic-full-name", "--verify", "@{upstream}")
+    if not upstream.startswith("refs/"):
+        raise ValueError("Der Upstream des aktuellen Branches ist nicht eindeutig.")
+    return branch, upstream
+
+
+def _check_update_context(root: Path, refs: tuple[str, str], commit: str) -> None:
+    try:
+        unchanged = _tracking_refs(root) == refs and _read(root, "rev-parse", "--verify", "HEAD^{commit}") == commit
+    except (OSError, ValueError, subprocess.SubprocessError):
+        unchanged = False
+    if not unchanged:
+        raise ValueError("Git-Branch, Upstream oder Commit wurde zwischenzeitlich geändert. Bitte erneut versuchen.")
+
+
 def update_git(root: Path, protected_names: set[str]) -> str:
     if Path(_read(root, "rev-parse", "--show-toplevel")).resolve() != root.resolve():
         raise ValueError("Der angegebene Ordner ist nicht das Git-Arbeitsverzeichnis.")
-    if not _git(root, "symbolic-ref", "--quiet", "HEAD", check=False).stdout:
-        raise ValueError("Git-Update benötigt einen ausgecheckten Branch mit Upstream.")
-    _read(root, "rev-parse", "--verify", "@{upstream}^{commit}")
+    refs = _tracking_refs(root)
     _check_clean(root)
     old = _read(root, "rev-parse", "--verify", "HEAD^{commit}")
+    _check_update_context(root, refs, old)
     _git(root, "fetch", "--no-tags", "--no-recurse-submodules")
-    new = _read(root, "rev-parse", "--verify", "@{upstream}^{commit}")
-    if _read(root, "rev-parse", "--verify", "HEAD^{commit}") != old:
-        raise ValueError("Git-Stand wurde zwischenzeitlich geändert. Bitte erneut versuchen.")
+    _check_update_context(root, refs, old)
+    new = _read(root, "rev-parse", "--verify", refs[1] + "^{commit}")
     if old == new:
         return new
     if _git(root, "merge-base", "--is-ancestor", old, new, check=False).returncode:
@@ -80,6 +97,7 @@ def update_git(root: Path, protected_names: set[str]) -> str:
                 or path.parts[0].casefold() in protected or path.parts[0].casefold().startswith(".simpleoffice-")):
             raise ValueError(f"Git-Update würde einen geschützten Pfad ändern: {str(path)!r}.")
     collisions = _regular_collisions(root, _paths(root, old, new, "--diff-filter=A"))
+    _check_update_context(root, refs, old)
     backup = None
     moved: list[tuple[Path, Path]] = []
     if collisions:
@@ -95,11 +113,16 @@ def update_git(root: Path, protected_names: set[str]) -> str:
             saved.parent.mkdir(parents=True, exist_ok=True)
             original.rename(saved)
             moved.append((original, saved))
+        _check_update_context(root, refs, old)
         _git(root, "merge", "--ff-only", "--no-overwrite-ignore", "--no-autostash", new)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         # Do not overwrite any file that appeared after the move. A remaining
         # original is still available at the backup path printed above.
-        if _read(root, "rev-parse", "--verify", "HEAD^{commit}") == old:
+        try:
+            _check_update_context(root, refs, old)
+        except ValueError:
+            pass  # The private backup remains intact for the original branch.
+        else:
             for original, saved in reversed(moved):
                 if not os.path.lexists(original):
                     saved.rename(original)

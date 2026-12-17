@@ -164,6 +164,27 @@ class GitWorktreeUpdaterTests(unittest.TestCase):
         self.assertEqual(self.git(self.local, "rev-parse", "HEAD").stdout, old)
         self.assertEqual((self.local / "MANIFEST.in").read_bytes(), b"restore me")
 
+    def test_changed_branch_or_upstream_is_rejected_at_the_same_commit(self):
+        head = self.git(self.local, "rev-parse", "HEAD").stdout.strip()
+        refs = ("refs/heads/main", "refs/remotes/origin/main")
+        for changed in (("refs/heads/another", refs[1]), (refs[0], "refs/remotes/origin/other")):
+            with self.subTest(changed=changed), patch.object(updater, "_tracking_refs", return_value=changed):
+                with self.assertRaisesRegex(ValueError, "zwischenzeitlich geändert"):
+                    updater._check_update_context(self.local, refs, head)
+        self.assertEqual(self.git(self.local, "rev-parse", "HEAD").stdout.strip(), head)
+        self.assertEqual([], self.backups())
+
+    def test_update_stops_before_backup_when_tracking_context_changes_after_fetch(self):
+        self.change_remote("MANIFEST.in", b"upstream manifest")
+        untracked = self.local / "MANIFEST.in"
+        untracked.write_bytes(b"keep this local file")
+        refs = updater._tracking_refs(self.local)
+        with patch.object(updater, "_tracking_refs", side_effect=[refs, refs, (refs[0], "refs/remotes/origin/other")]):
+            with self.assertRaisesRegex(ValueError, "zwischenzeitlich geändert"):
+                update_git(self.local, PROTECTED_NAMES)
+        self.assertEqual(b"keep this local file", untracked.read_bytes())
+        self.assertEqual([], self.backups())
+
     def test_source_archive_cannot_overlay_a_git_worktree(self):
         with self.assertRaisesRegex(ValueError, "Git-Klon"):
             apply_archive(self.local, self.root / "absent.zip", "test", "main", 0)
