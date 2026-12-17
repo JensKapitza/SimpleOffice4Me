@@ -280,6 +280,33 @@ jobs:
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
         run: python -m unittest -v tests.test_feature_index
+      - name: Verify private scan template editing and folder save in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_FINANCE_SCAN_BROWSER: '1'
+        run: |
+          if ! command -v pdftotext >/dev/null || ! command -v pdftoppm >/dev/null; then
+            sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${sources[@]}" install -y --no-install-recommends poppler-utils
+          fi
+          python - <<'PYTHON'
+          import unittest
+
+          required = (
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_and_desktop_group_export_and_private_folder_save",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_archived_template_survives_page_switch",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_archived_structured_columns_follow_the_physical_page",
+              "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
+              "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
+          )
+          suite = unittest.defaultTestLoader.loadTestsFromNames(required)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != len(required) or result.skipped:
+              raise SystemExit("Required scan template browser acceptance did not pass")
+          PYTHON
       - name: Verify the downloaded PhasePack decoder in offline Chromium
         env:
           SIMPLEOFFICE_PHASEPACK_BROWSER: '1'
