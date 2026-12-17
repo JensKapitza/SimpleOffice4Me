@@ -362,7 +362,9 @@ def index():
             prior_shift_month_locked=prior_month_locked,
             month_locked=prior_month_locked or month_is_closed(employee_id, today.strftime("%Y-%m")),
         )
-    _ensure(); close_due_months(); db = get_db(); actor_row = _employee_for_user(int(g.user["id"])); contacts = _contacts(); today = _local_now().date()
+    _ensure(); close_due_months(); db = get_db(); actor_row = _employee_for_user(int(g.user["id"])); contacts = _contacts()
+    dashboard_now = _local_now()
+    today = dashboard_now.date()
     if actor_row is None and not g.user["is_admin"]: abort(403)
     is_hr = bool(g.user["is_admin"] or (actor_row and actor_row["can_approve"]))
     names = _employee_names()
@@ -372,12 +374,15 @@ def index():
         except ValueError: contact = {"contact_id": row["contact_id"], "fields": {"display_name": "Nicht sichtbarer Kontakt"}}
         schedule = json.loads(row["schedule_json"] or "{}")
         private = bool(is_hr or (actor_row and int(actor_row["id"]) == int(row["id"])))
-        day = _day_summary(int(row["id"]), today)
+        employee_id = int(row["id"])
+        day = _day_summary(employee_id, today, now=dashboard_now)
         public_day = day if private else {"open": day["open"], "state": day["state"]}
+        # Attendance is a live shift state, not the current day’s event summary.
+        present = _live_punch_state(employee_id, dashboard_now) in {"clock_in", "break_start", "break_end"}
         employees.append({**dict(row), "contact": contact, "name": names.get(int(row["id"]), "—"), "schedule": schedule,
                           "week_hours": sum(float(value.get("hours", 0) or 0) for value in schedule.values()),
                           "today_plan": _schedule_summary(schedule, today.weekday()),
-                          "today": public_day, "private_time_visible": private})
+                          "today": public_day, "present": present, "private_time_visible": private})
         employees[-1]["flex"] = _flex_account(int(row["id"]), schedule) if private else None
     all_absences = [dict(row) for row in db.execute("SELECT * FROM employee_absence ORDER BY starts_on DESC,id DESC").fetchall()]
     all_month_closes = [dict(row) for row in db.execute("SELECT * FROM employee_month_close ORDER BY month DESC,employee_id").fetchall()]
@@ -402,7 +407,8 @@ def index():
     from .staffing_hints import suggest_staffing_gaps
 
     return render_template("personnel/index.html", employees=employees, employee=actor, absences=absences,
-                           month_closes=month_closes, agenda=agenda, punch_state=_live_punch_state(int(actor["id"])) if actor else "clock_out",
+                           month_closes=month_closes, agenda=agenda,
+                           punch_state=_live_punch_state(int(actor["id"]), dashboard_now) if actor else "clock_out",
                            contacts=available, weekdays=WEEKDAYS, can_manage=bool(g.user["is_admin"]),
                            edit_plan_id=request.args.get("edit_plan", type=int) if g.user["is_admin"] else None,
                            can_approve=bool(actor and actor["can_approve"]),

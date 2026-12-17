@@ -227,9 +227,17 @@ class PersonnelTimeClockTest(unittest.TestCase):
                     self.assertIn(b"/personnel/punch/clock_out", preview.data)
                     self.assertIn(b"14.12.2026 um 23:55", preview.data)
                     self.assertIn(b"Heute noch keine.", preview.data)
+                    dashboard = self.client.get("/personnel")
+                    self.assertEqual(dashboard.status_code, 200)
+                    self.assertIn(b"/personnel/punch/clock_out", dashboard.data)
+                    self.assertIn(b">anwesend</span>", dashboard.data)
                 self.assertEqual(self.client.post(f"/personnel/punch/{action}?pwa=clock").status_code, 302)
                 if action == "clock_out":
                     self.assertEqual(self.client.post(f"/personnel/punch/{action}?pwa=clock").status_code, 302)
+                    dashboard = self.client.get("/personnel")
+                    self.assertEqual(dashboard.status_code, 200)
+                    self.assertNotIn(b">anwesend</span>", dashboard.data)
+                    self.assertIn(b">abgeschlossen</span>", dashboard.data)
         with app.app_context():
             db = database.get_db()
             punches = db.execute("SELECT action FROM employee_punch ORDER BY id").fetchall()
