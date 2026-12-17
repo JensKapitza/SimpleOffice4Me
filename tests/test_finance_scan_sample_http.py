@@ -360,6 +360,21 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertNotIn("Inserted transaction", " ".join(row_text))
         self.assertNotIn("Sensitive-looking synthetic text", repr(reference.layout))
 
+        second_fixture = store.import_upload(io.BytesIO(sample_pdf(shift=36, two_groups=True)),
+                                             "zwei-gruppen.pdf", "scan-user")
+        response = self.client.post(f"{self.url}/from-document/{second_fixture['document_id']}",
+                                    data={**data, "source_sha256": second_fixture["sha256"]}, headers=headers)
+        self.assertEqual(200, response.status_code)
+        page = BeautifulSoup(response.data, "html.parser")
+        summaries = [" ".join(part.get_text().split())
+                     for part in page.select("[data-scan-template-comparison] details summary")]
+        self.assertEqual(["Erkannte Zeilen auf Seite 1: 4, 5", "Erkannte Zeilen auf Seite 1: 6, 7"], summaries)
+        tables = [part.get_text(" ", strip=True) for part in page.select("[data-archive-matched-lines]")]
+        self.assertEqual(2, len(tables))
+        self.assertIn("Continuation of synthetic entry", tables[0])
+        self.assertNotIn("Continuation of second synthetic entry", tables[0])
+        self.assertIn("Continuation of second synthetic entry", tables[1])
+
         next_response = self.client.post(url, data={**data, "archive_profile": selected["value"], "page": "2"},
                                         headers=headers)
         self.assertEqual(200, next_response.status_code)

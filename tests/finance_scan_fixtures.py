@@ -2,7 +2,7 @@
 import io
 
 
-def sample_pdf(*, shift: int = 0, pages: int = 1) -> bytes:
+def sample_pdf(*, shift: int = 0, pages: int = 1, two_groups: bool = False) -> bytes:
     from reportlab.pdfgen import canvas
 
     result = io.BytesIO()
@@ -22,6 +22,8 @@ def sample_pdf(*, shift: int = 0, pages: int = 1) -> bytes:
         page.drawString(40, 575 - shift, "04.11.2026")
         page.drawString(160, 575 - shift, "Second counterparty")
         page.drawString(470, 575 - shift, "-15,00")
+        if two_groups:
+            page.drawString(160, 559 - shift, "Continuation of second synthetic entry")
         page.showPage()
     page.save()
     return result.getvalue()
