@@ -265,6 +265,26 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         self.assertIn(b"SimpleOfficeArchive", helper.data)
         self.assertIn(b".simpleoffice-phasepack", helper.data)
 
+    def test_document_list_uses_the_same_unified_decoder_as_detail(self):
+        from bs4 import BeautifulSoup
+
+        source = self.address("sensor.txt", b"fixture" * 50)
+        listing = self.client.get("/documents/", follow_redirects=True)
+        detail = self.client.get(source.removesuffix("/phasegrid"), follow_redirects=True)
+        self.assertEqual(200, listing.status_code)
+        self.assertEqual(200, detail.status_code)
+        listing_page = BeautifulSoup(listing.data, "html.parser")
+        link = listing_page.select_one("div.container-xl.pt-2 > a")
+        self.assertIsNotNone(link)
+        href = "/documents/phasegrid/download/unified-offline.html"
+        self.assertEqual(href, link["href"])
+        self.assertIsNotNone(BeautifulSoup(detail.data, "html.parser").select_one(f'a[href="{href}"]'))
+        helper = self.client.get(link["href"])
+        self.assertIn(b"SimpleOfficeArchive", helper.data)
+        self.assertIn(b".simpleoffice-phasepack", helper.data)
+        legacy = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
+        self.assertEqual(200, legacy.status_code)
+
     def test_quick_comparison_lists_only_measured_presets_in_both_languages(self):
         url = self.address("sensor.bin", b"fixture" * 50) + "/compare"
         rivals = [("ZIP Bzip2 · 9", 10, 4.0), ("ZIP Deflate · 1", 25, 1.0)]
@@ -525,7 +545,13 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                                   headers={"Accept": "application/vnd.simpleoffice.phasegrid"})
         self.assertEqual(200, bundle.status_code)
         self.assertEqual(b"SPG2", bundle.data[:4])
-        helper = self.client.get("/documents/phasegrid/download/unified-offline.html")
+        from bs4 import BeautifulSoup
+        listing = self.client.get("/documents/", follow_redirects=True)
+        self.assertEqual(200, listing.status_code)
+        decoder_link = BeautifulSoup(listing.data, "html.parser").select_one("div.container-xl.pt-2 > a")
+        self.assertIsNotNone(decoder_link)
+        self.assertEqual("/documents/phasegrid/download/unified-offline.html", decoder_link["href"])
+        helper = self.client.get(decoder_link["href"])
         self.assertEqual(200, helper.status_code)
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
