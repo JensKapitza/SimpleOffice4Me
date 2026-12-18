@@ -265,6 +265,53 @@ def main() -> int:
                 if page.url != current_view or page.locator("html").get_attribute("lang") != code:
                     raise AssertionError("Language switch did not reload the same URL with the selected language")
 
+            # A paused language change must not submit or clear an unsaved receipt.
+            page.set_viewport_size({"width": 390, "height": 844})
+            receipt_url = f"{BASE_URL}/documents/accounting/receipts?language-guard-smoke=1"
+            page.goto(receipt_url, wait_until="load")
+            receipt_file = page.locator("#receipt-file")
+            receipt_file.set_input_files({
+                "name": "language-guard.txt", "mimeType": "text/plain", "buffer": b"synthetic receipt",
+            })
+            gross = page.locator("#gross")
+            gross.fill("24.90")
+            toggle = page.locator('button[aria-controls="main-navigation"]')
+            toggle.press("Enter")
+            langform = page.locator("form[data-interface-language-change]")
+            langform.locator('select[name="language"]').select_option("en")
+            guard_posts = []
+
+            def record_guard_post(req):
+                if req.method == "POST":
+                    guard_posts.append(req.url)
+
+            page.on("request", record_guard_post)
+            try:
+                langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
+                langform.locator("[data-interface-language-pending]").wait_for(state="visible")
+                if (guard_posts or page.url != receipt_url or page.locator("html").get_attribute("lang") != "de"
+                        or gross.input_value() != "24.90"
+                        or receipt_file.evaluate("element => element.files[0]?.name") != "language-guard.txt"):
+                    raise AssertionError("Blocked language change posted or changed an unsaved receipt")
+            finally:
+                page.remove_listener("request", record_guard_post)
+
+            # Discard only the synthetic edit and prove the clean retry stays on the page.
+            receipt_file.evaluate("element => element.form.reset()")
+            page.wait_for_function('!document.querySelector("#receipt-file").form.dataset.soDirty')
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
+            if page.url != receipt_url or page.locator("html").get_attribute("lang") != "en":
+                raise AssertionError("Clean mobile retry did not retain the receipt URL and filter")
+            page.locator('button[aria-controls="main-navigation"]').press("Enter")
+            langform.locator('select[name="language"]').select_option("de")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                langform.get_by_role("button", name="Apply", exact=True).press("Enter")
+            if page.locator("html").get_attribute("lang") != "de":
+                raise AssertionError("Mobile smoke could not restore the synthetic account language")
+            page.set_viewport_size({"width": 1440, "height": 1000})
+            page.goto(current_view, wait_until="domcontentloaded")
+
             run_mcp_smoke(page, output_dir=OUTPUT_DIR, run_id=RUN_ID, checks=summary["mcp_ui"]["checks"])
             run_litellm_smoke(page, output_dir=OUTPUT_DIR, checks=summary.setdefault("litellm_ui", {"checks": []})["checks"])
             page.set_viewport_size({"width": 390, "height": 844})
