@@ -234,11 +234,12 @@ def main():
             verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
 
     if args.folder_picker:
-        from tools.android_folder_picker_acceptance import verify_restored_import
+        from tools.android_folder_picker_acceptance import verify_restored_import, verify_single_import
 
         _adb("shell", "am", "force-stop", APP, serial=serial, timeout=15)
         with apk_webview(serial) as page:
             verify_restored_import(page, ORIGIN)
+            verify_single_import(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
             # Reuse the same authenticated WebView and its verified Documents view.
             if args.pdf_reader:
                 verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)

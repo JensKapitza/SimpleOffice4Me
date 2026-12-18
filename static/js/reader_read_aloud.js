@@ -5,6 +5,7 @@
   const maxWavBytes = 8 * 1024 * 1024;
   const maxOcrTextCharacters = 5000; // Same Unicode code-point limit as the server.
   const maxOcrTextBytes = maxOcrTextCharacters * 4;
+  const maxOcrJsonBytes = maxOcrTextCharacters * 6 + 512;
   const maxProblemBytes = 4096; // Only a small application error code is expected.
   const maxPagesPerRun = 5;
 
@@ -54,11 +55,25 @@
     return new Blob([bytes], {type: wavMime});
   }
 
+  function canonicalOcrIsbn(value) {
+    if (typeof value !== 'string' || value.length !== 13 || !/^97[89][0-9]{10}$/.test(value)) return false;
+    let sum = 0;
+    for (let i = 0; i < 13; i++) sum += Number(value[i]) * (i % 2 ? 3 : 1);
+    return sum % 10 === 0;
+  }
+
   async function readOcrText(response) {
-    const bytes = await readBoundedBytes(response, maxOcrTextBytes);
-    const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
-    if (!text.trim() || Array.from(text).length > maxOcrTextCharacters) throw new Error('Invalid OCR text');
-    return text;
+    const type = response.headers.get('Content-Type')?.split(';', 1)[0].toLowerCase();
+    if (type !== 'text/plain' && type !== 'application/json') throw new Error('Unexpected OCR response');
+    const bytes = await readBoundedBytes(response, type === 'application/json' ? maxOcrJsonBytes : maxOcrTextBytes);
+    const decoded = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+    const {text, isbns} = type === 'application/json' ? (JSON.parse(decoded) || {}) : {text: decoded, isbns: []};
+    if (typeof text !== 'string' || !text.trim() || Array.from(text).length > maxOcrTextCharacters)
+      throw new Error('Invalid OCR text');
+    if (!Array.isArray(isbns) || isbns.length > 8 ||
+        new Set(isbns).size !== isbns.length || !isbns.every(canonicalOcrIsbn))
+      return {text, isbns: []};
+    return {text, isbns};
   }
 
   async function readProblem(response) {
@@ -77,6 +92,8 @@
     const ocrText = root.querySelector('[data-speech-ocr-text]');
     const ocrResult = root.querySelector('[data-speech-ocr-result]');
     const ocrOutput = root.querySelector('[data-speech-ocr-output]');
+    const ocrIsbn = root.querySelector('[data-speech-ocr-isbn]');
+    const ocrIsbnValues = root.querySelector('[data-speech-ocr-isbn-values]');
     const ocrSelect = root.querySelector('[data-speech-ocr-select]');
     const ocrDismiss = root.querySelector('[data-speech-ocr-dismiss]');
     const continuous = root.querySelector('[data-speech-continuous]');
@@ -159,6 +176,8 @@
 
     function clearOcrText() {
       if (ocrOutput) ocrOutput.value = '';
+      if (ocrIsbnValues) ocrIsbnValues.textContent = '';
+      if (ocrIsbn) ocrIsbn.hidden = true;
       if (ocrResult) ocrResult.hidden = true;
     }
 
@@ -333,7 +352,7 @@
       try {
         const response = await fetch(request.endpoint, {
           method: 'POST',
-          headers: {'Content-Type': 'application/json', Accept: request.textOnly ? 'text/plain' : wavMime, 'X-CSRF-Token': token},
+          headers: {'Content-Type': 'application/json', Accept: request.textOnly ? (ocrIsbn && ocrIsbnValues ? 'application/json' : 'text/plain') : wavMime, 'X-CSRF-Token': token},
           credentials: 'same-origin',
           cache: 'no-store',
           redirect: 'error',
@@ -346,13 +365,22 @@
           return;
         }
         if (request.textOnly) {
-          if (response.headers.get('Content-Type')?.split(';', 1)[0].toLowerCase() !== 'text/plain') {
-            throw new Error('Unexpected OCR response');
-          }
-          const text = await readOcrText(response);
+          const {text, isbns} = await readOcrText(response);
           if (!isCurrent(request)) return;
-          release('idle', forPage('speechOcrTextReady', 'Recognized text on page {page}.', request.page));
+          const showIsbn = isbns.length && ocrIsbn && ocrIsbnValues;
+          let message = forPage('speechOcrTextReady', 'Recognized text on page {page}.', request.page);
+          if (showIsbn) {
+            const count = isbns.length === 1
+              ? label('speechOcrIsbnOne', '1 ISBN suggestion.')
+              : label('speechOcrIsbnMany', '{count} ISBN suggestions.').replace('{count}', String(isbns.length));
+            message += ' ' + count;
+          }
+          release('idle', message);
           ocrOutput.value = text;
+          if (showIsbn) {
+            ocrIsbnValues.textContent = isbns.join(', ');
+            ocrIsbn.hidden = false;
+          }
           ocrResult.hidden = false;
           return;
         }

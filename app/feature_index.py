@@ -10,6 +10,7 @@ from werkzeug.routing import BuildError
 
 from .access_control import has_feature, is_admin
 from .auth import feature_for_endpoint, login_required
+from .setup_store import account_usage_mode
 
 bp = Blueprint("feature_index", __name__)
 
@@ -56,6 +57,7 @@ SECTIONS = (
         Link("Einkaufen", "Shopping", "shopping.index", ""),
         Link("Vermietung", "Rentals", "rentals.index", ""),
         Link("Personal", "Staff", "personnel.index", "staff"),
+        Link("Private Projekt-Stempeluhr", "Private project timer", "documents.personal_project_clock", "projects"),
         Link("Stempeluhr", "Time clock", "personnel.index", "clock", (("pwa", "clock"),)),
         Link("Teamkalender", "Team calendar", "personnel.team_calendar", "staff"),
         Link("Personalplanung", "Staff planning", "personnel.hr", "staff_approval"),
@@ -64,6 +66,8 @@ SECTIONS = (
     )),
     ("Finanzen", "Finance", (
         Link("Finanzübersicht", "Finance overview", "contact_audit.euer.finance.index", ""),
+        Link("Gespeicherte Auszugs-PDFs prüfen", "Review saved statement PDFs",
+             "contact_audit.euer.finance.statement_scan_batch", "documents"),
         Link("EÜR-Belege", "Income and expense receipts", "eur.receipts", ""),
         Link("EÜR-Auswertung", "Income and expense reporting", "contact_audit.euer.overview", ""),
         Link("Rechnungsübersicht", "Invoice overview", "contact_audit.business_documents.invoice_overview", ""),
@@ -187,6 +191,7 @@ def index():
     user = g.user
     employee = active_employee_profile(int(user["id"]))
     english = getattr(g, "language", "de") == "en"
+    usage = account_usage_mode()
 
     @lru_cache(maxsize=16)
     def feature_allowed(feature: str) -> bool:
@@ -196,6 +201,13 @@ def index():
     for de, en, links in SECTIONS:
         entries = []
         for link in links:
+            if usage in {"solo", "solo_projects"} and (
+                link.gate in {"clock", "staff", "staff_approval"}
+                or link.endpoint.startswith(("personnel.", "personnel_time"))
+            ):
+                continue
+            if link.endpoint == "documents.personal_project_clock" and usage != "solo_projects":
+                continue
             if not _configured(link) or (href := _page_url(link)) is None:
                 continue
             # The legacy Inbox overview is intentionally not newly linked

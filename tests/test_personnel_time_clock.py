@@ -245,6 +245,34 @@ class PersonnelTimeClockTest(unittest.TestCase):
         self.assertEqual(["clock_in", "clock_out"], [row["action"] for row in punches])
         self.assertEqual([("2026-12-14", 5), ("2026-12-15", 5)], [tuple(row) for row in flex])
 
+    def test_reopening_after_a_lost_clock_in_response_does_not_repeat_the_punch(self):
+        zone = ZoneInfo("Europe/Berlin")
+        path = "/personnel?pwa=clock"
+        self.assertEqual(self.client.get(path).status_code, 200)
+        prior_day = datetime(2026, 12, 14, 23, 55, tzinfo=zone)
+        next_day = datetime(2026, 12, 15, 0, 5, tzinfo=zone)
+        with patch("app.personnel._local_now", return_value=prior_day), patch(
+            "app.personnel._personnel_timezone", return_value=zone,
+        ), patch("app.personnel.utc_now", return_value=prior_day.astimezone(timezone.utc).isoformat()):
+            # Submit once and drop the response as if the connection closed after commit.
+            self.client.post("/personnel/punch/clock_in?pwa=clock")
+        with patch("app.personnel._local_now", return_value=next_day), patch(
+            "app.personnel._personnel_timezone", return_value=zone,
+        ), patch("app.personnel.utc_now", return_value=next_day.astimezone(timezone.utc).isoformat()):
+            for _ in range(2):
+                recovered = self.client.get(path)
+                self.assertEqual(recovered.status_code, 200)
+                self.assertIn(b"14.12.2026 um 23:55", recovered.data)
+                self.assertIn(b"/personnel/punch/clock_out", recovered.data)
+                self.assertNotIn(b"/personnel/punch/clock_in", recovered.data)
+                with app.app_context():
+                    punches = database.get_db().execute("SELECT action FROM employee_punch ORDER BY id").fetchall()
+                    self.assertEqual(["clock_in"], [row["action"] for row in punches])
+            self.assertEqual(self.client.post("/personnel/punch/clock_out?pwa=clock").status_code, 302)
+        with app.app_context():
+            punches = database.get_db().execute("SELECT action FROM employee_punch ORDER BY id").fetchall()
+            self.assertEqual(["clock_in", "clock_out"], [row["action"] for row in punches])
+
     def test_closed_previous_month_rejects_checkout_without_credit_or_event(self):
         zone = ZoneInfo("Europe/Berlin")
         self.assertEqual(self.client.get("/personnel?pwa=clock").status_code, 200)

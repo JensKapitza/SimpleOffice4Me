@@ -52,6 +52,10 @@ jobs:
         run: python -m pip install --editable ".[security,test]"
       - name: Verify blocking runtime matrix contract
         run: python -m unittest -v tests.test_ci_pr_runtime_matrix
+      - name: Verify clock reconnect after a lost overnight punch receipt
+        run: python -m unittest -v tests.test_personnel_time_clock.PersonnelTimeClockTest.test_reopening_after_a_lost_clock_in_response_does_not_repeat_the_punch
+      - name: Verify personal setup and private project clock
+        run: python -m unittest -v tests.test_personal_usage_wizard tests.test_dashboard_time_clock tests.test_first_run_setup tests.test_i18n_documents.ContactsLanguageWebTest tests.test_frontend_route_contract.FrontendRouteContractTests.test_main_navigation_dropdowns_stay_within_ten_entries
       - name: Verify reviewed invoice draft exchange and embedded invoice XML
         run: python -m unittest -v tests.test_invoice_draft_exchange
       - name: Verify native Android owner auth and folder reauthentication
@@ -132,6 +136,7 @@ jobs:
             sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
           fi
           pdftoppm -v
+          python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility
       - name: Run launcher, packaging, Android workflow and runtime regression tests
@@ -316,6 +321,14 @@ jobs:
               "test_mobile_archived_template_survives_page_switch",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_archived_structured_columns_follow_the_physical_page",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_saved_pdf_selection_and_source_link",
+              "tests.test_finance_scan_batch_search_browser.OlderStatementSearchBrowserTests."
+              "test_mobile_search_keeps_first_old_pdf_when_finding_second",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_statement_import_drilldown_is_keyboard_accessible_and_account_scoped",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_assignment_returns_to_filtered_booking",
               "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
               "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
           )

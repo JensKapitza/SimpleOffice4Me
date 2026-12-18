@@ -2,7 +2,7 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 <main id="main-content" class="container-xl py-4">
-  <a class="btn btn-sm btn-outline-secondary mb-3" href="{{ url_for('.index', account_id=transaction.account_id) }}">← {{ 'Finances' if g.language == 'en' else 'Finanzen' }}</a>
+  <a class="btn btn-sm btn-outline-secondary mb-3" href="{{ url_for('.index', **return_params) }}">← {{ ('Back to bank bookings' if g.language == 'en' else 'Zurück zu den Buchungen') if match_context else ('Finances' if g.language == 'en' else 'Finanzen') }}</a>
   <h1 class="h2">{{ 'Assign bank transaction' if g.language == 'en' else 'Bankumsatz zuordnen' }}</h1>
   <section class="card mb-4"><div class="card-body">
     <div class="row">
@@ -33,7 +33,7 @@
       </div>
       <span class="badge text-bg-primary align-self-start">{{ proposal.score }} %</span>
     </div>
-    <form method="post" action="{{ url_for('.confirm_transaction_match', transaction_id=transaction.transaction_id) }}" class="mt-3">
+    <form method="post" action="{{ url_for('.confirm_transaction_match', transaction_id=transaction.transaction_id, **match_context) }}" class="mt-3">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="source_type" value="{{ proposal.source_type }}">
       <input type="hidden" name="source_id" value="{{ proposal.source_id }}">

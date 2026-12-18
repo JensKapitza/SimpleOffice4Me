@@ -94,6 +94,36 @@ class PersonnelGuidedClockTest(unittest.TestCase):
         with app.app_context():
             self.assertEqual(1, database.get_db().execute("SELECT COUNT(*) FROM employee_punch").fetchone()[0])
 
+    def test_clock_forms_include_a_session_bound_csrf_token_without_javascript(self):
+        from bs4 import BeautifulSoup
+        from urllib.parse import urlsplit
+
+        saved = app.config.get("TEST_CSRF_PROTECTION")
+        self.addCleanup(app.config.update, TEST_CSRF_PROTECTION=saved)
+        app.config["TEST_CSRF_PROTECTION"] = True
+        for path in ("/personnel", "/personnel?pwa=clock"):
+            with self.subTest(path=path):
+                page = self.client.get(path)
+                self.assertEqual(200, page.status_code)
+                form = BeautifulSoup(page.data, "html.parser").select_one(
+                    'form[action^="/personnel/punch/clock_in"]',
+                )
+                self.assertIsNotNone(form)
+                token = form.select_one('input[type="hidden"][name="_csrf_token"]')
+                self.assertIsNotNone(token)
+                with self.client.session_transaction() as state:
+                    self.assertEqual(state["_csrf_token"], token["value"])
+                target = form["action"]
+                self.assertEqual("/personnel/punch/clock_in", urlsplit(target).path)
+
+        self.assertEqual(403, self.client.post(target).status_code)
+        response = self.client.post(target, data={"_csrf_token": token["value"]}, follow_redirects=True)
+        self.assertEqual(200, response.status_code)
+        self.assertIn("Arbeitszeit läuft".encode(), response.data)
+        with app.app_context():
+            punches = database.get_db().execute("SELECT action FROM employee_punch").fetchall()
+            self.assertEqual(["clock_in"], [row["action"] for row in punches])
+
     @unittest.skipUnless(os.getenv("SIMPLEOFFICE_PERSONNEL_BROWSER") == "1", "Chromium personnel gate")
     def test_focused_clock_at_mobile_width_returns_and_punches_by_keyboard(self):
         from playwright.sync_api import expect, sync_playwright
@@ -116,10 +146,17 @@ class PersonnelGuidedClockTest(unittest.TestCase):
                                   if route.request.url.startswith(origin + "/") else route.abort())
                     page = context.new_page()
                     page.goto(clock_path)
-                    expect(page).to_have_url(f"{origin}/auth/login?view=clock")
+                    login_url = f"{origin}/auth/login?view=clock"
+                    expect(page).to_have_url(login_url)
+                    for language in ("en", "de"):
+                        if page.locator("html").get_attribute("lang") == language:
+                            continue
+                        page.locator(f'button[name="language"][value="{language}"]').press("Enter")
+                        expect(page).to_have_url(login_url)
+                        expect(page.locator("html")).to_have_attribute("lang", language)
                     page.locator("#username").fill("jens")
                     page.locator("#password").fill("sicheres-passwort")
-                    page.locator('form').filter(has=page.locator("#password")).locator('button[type="submit"]').click()
+                    page.locator('form').filter(has=page.locator("#password")).locator('button[type="submit"]').press("Enter")
                     expect(page).to_have_url(clock_path)
                     expect(page.get_by_role("heading", name="Stempeluhr")).to_be_visible()
                     expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "/static/manifest-clock.webmanifest")
@@ -128,7 +165,12 @@ class PersonnelGuidedClockTest(unittest.TestCase):
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
                     button = page.get_by_role("button", name="Kommen", exact=True)
                     expect(button).to_be_in_viewport()
-                    button.press("Enter")
+                    with page.expect_response(
+                        lambda response: response.request.method == "POST"
+                        and response.url == f"{origin}/personnel/punch/clock_in?pwa=clock"
+                    ) as punched:
+                        button.press("Enter")
+                    self.assertEqual(302, punched.value.status, "Clock punch must redirect after the POST")
                     expect(page.get_by_text("Arbeitszeit läuft", exact=True)).to_be_visible()
                     expect(page).to_have_url(clock_path)
                     page.goto(f"{origin}/personnel")
@@ -240,6 +282,7 @@ class PersonnelGuidedClockTest(unittest.TestCase):
         self.assertTrue(denied.cache_control.private)
         self.assertTrue(denied.cache_control.no_store)
         self.assertIn(b'kein aktives Mitarbeiterprofil', denied.data)
+        self.assertIn('Bitte deine Personalverwaltung, das Mitarbeiterprofil zu prüfen.'.encode(), denied.data)
         for marker in (b'data-web-export-toolbar', b'data-mobile-bar', b'data-mobile-fab', b'/personnel/punch/'):
             self.assertNotIn(marker, denied.data)
         self.assertIn(b'Zu SimpleOffice', denied.data)

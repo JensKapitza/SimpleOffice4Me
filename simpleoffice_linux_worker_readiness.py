@@ -148,11 +148,13 @@ def _unique_keys(items: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def publish_worker_readiness(target: Path, *, now: int) -> None:
+def publish_worker_readiness(target: Path, *, now: int | None = None) -> None:
     """Trusted worker CLI: replace a fixed operator-selected diagnostic file atomically."""
     if not target.is_absolute() or not target.parent.is_dir():
         raise ValueError("Choose an existing deployment directory and absolute report path")
-    report = worker_readiness_report(set(LINUX_REMOTE_PRESETS), now=now)
+    profiles = set(LINUX_REMOTE_PRESETS)
+    checked_at = int(time.time()) if now is None else now
+    report = worker_readiness_report(profiles, now=checked_at)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix=".remote-worker-",
@@ -161,6 +163,11 @@ def publish_worker_readiness(target: Path, *, now: int) -> None:
             os.fchmod(stream.fileno(), 0o640)
             json.dump(report, stream, ensure_ascii=True, separators=(",", ":"))
             stream.write("\n")
+        # A delayed probe or write must not replace the previous report with
+        # an already expired or future sample. Explicit now is a fixed test clock.
+        state, _ = _diagnose_report(report, profiles, now=int(time.time()) if now is None else now)
+        if state != "current":
+            raise ValueError("Worker report is no longer current")
         temporary.replace(target)
     finally:
         if temporary is not None:
@@ -172,9 +179,9 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
-        publish_worker_readiness(args.output, now=int(time.time()))
+        publish_worker_readiness(args.output)
     except (OSError, ValueError):
-        parser.exit(1, "The worker status could not be published. Check the report directory.\n")
+        parser.exit(1, "The worker status could not be published. Check the report directory and clock.\n")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,120 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main id="main-content" class="container py-4">
+  <h1 class="h2">{{ 'Review saved statement PDFs' if en else 'Gespeicherte Auszugs-PDFs prüfen' }}</h1>
+  <p>{{ 'Select up to four physical PDF pages per review. This does not save or book anything.' if en else 'Wähle höchstens vier physische PDF-Seiten pro Prüfung. Es wird nichts gespeichert oder gebucht.' }}</p>
+  {% if error %}
+    {% set errors = {
+      'invalid': 'Check the selection, account, statement number and month.' if en else 'Prüfe Auswahl, Konto, Auszugsnummer und Monat.',
+      'unavailable': 'A selected account or document is unavailable.' if en else 'Ein ausgewähltes Konto oder Dokument ist nicht verfügbar.',
+      'changed': 'A selected source or template changed. Refresh your selection.' if en else 'Eine Quelle oder Vorlage wurde geändert. Prüfe deine Auswahl erneut.',
+      'large': 'The selection exceeds the total size limit. Select fewer pages.' if en else 'Die Auswahl ist insgesamt zu groß. Wähle weniger Seiten.',
+      'busy': 'The scanner is busy. Please try again.' if en else 'Die Scan-Prüfung läuft bereits. Versuche es gleich erneut.',
+      'unreadable': 'The selection could not be read.' if en else 'Die Auswahl konnte nicht gelesen werden.'
+    } %}
+    <p class="alert alert-warning" role="alert">{{ errors.get(error, errors.unreadable) }}</p>
+  {% endif %}
+  <p id="batch-source-intro">{{ 'Search by filename or folder here, including for older statements. You can also open a document and choose “Review PDF pages together”.' if en else 'Suche hier nach Dateiname oder Ordner, auch für ältere Auszüge. Alternativ kannst du in der Dokumentansicht „PDF-Seiten gemeinsam prüfen“ wählen.' }}</p>
+  {% if not profiles or not accounts %}
+    <p>{{ 'This review needs a private statement template, an active bank account, and a saved PDF.' if en else 'Für diese Prüfung brauchst du eine private Auszugsvorlage, ein aktives Bankkonto und ein gespeichertes PDF.' }}</p>
+  {% else %}
+    <form method="post" action="{{ url_for('.statement_scan_batch') }}" class="mb-4">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="row g-3">
+        <div class="col-md-6"><label class="form-label" for="batch-account">{{ 'Own bank account' if en else 'Eigenes Bankkonto' }}</label>
+          <select class="form-select" id="batch-account" name="account_id" required>
+            <option value="">{{ 'Choose' if en else 'Bitte wählen' }}</option>
+            {% for account in accounts %}<option value="{{ account.account_id }}" {% if values.get('account_id') == account.account_id %}selected{% endif %}>{{ account.name }} · {{ account.currency }}</option>{% endfor %}
+          </select></div>
+        <div class="col-md-6"><label class="form-label" for="batch-profile">{{ 'Folder template' if en else 'Ordner-Vorlage' }}</label>
+          <select class="form-select" id="batch-profile" name="profile" required>
+            <option value="">{{ 'Choose' if en else 'Bitte wählen' }}</option>
+            {% for value, target, revision in profiles %}<option value="{{ value }}" {% if values.get('profile') == value %}selected{% endif %}>{{ target.label }} · v{{ revision.version }}</option>{% endfor %}
+          </select></div>
+        <div class="col-md-6"><label for="batch-number" class="form-label">{{ 'Statement number' if en else 'Auszugsnummer' }}</label>
+          <input class="form-control" id="batch-number" name="statement" maxlength="64" required value="{{ values.get('statement', '') }}"></div>
+        <div class="col-md-6"><label for="batch-month" class="form-label">{{ 'Statement month' if en else 'Auszugsmonat' }}</label>
+          <input class="form-control" id="batch-month" type="month" name="month" required value="{{ values.get('month', '') }}"></div>
+      </div>
+      <fieldset class="mt-4"><legend class="h5">{{ 'Saved PDF pages' if en else 'Gespeicherte PDF-Seiten' }}</legend>
+        <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+          <div>
+            <label class="form-label" for="batch-document-search">{{ 'PDF filename or folder' if en else 'PDF-Dateiname oder Ordner' }}</label>
+            <input id="batch-document-search" class="form-control" name="source_query" maxlength="100"
+                   value="{{ source_query }}" aria-describedby="batch-document-search-help">
+          </div>
+          <button type="submit" class="btn btn-outline-secondary" name="source_action" value="find" formnovalidate>{{ 'Find PDFs' if en else 'PDFs suchen' }}</button>
+        </div>
+        <p id="batch-document-search-help" class="small text-secondary">{{ 'Searches saved files only; any selections are kept. It does not read or process PDFs.' if en else 'Sucht nur in gespeicherten Dateien. Deine Auswahl bleibt erhalten. Die Suche liest oder verarbeitet keine PDFs.' }}</p>
+        {% if source_searched %}
+        <p role="status" id="batch-document-search-result">
+          {% if source_more %}{{ 'First 25 matches. Narrow your search to see others.' if en else 'Erste 25 Treffer. Suche eingrenzen, um weitere zu finden.' }}
+          {% elif source_matching %}{{ 'Matching PDFs:' if en else 'Passende PDFs:' }} {{ source_matching }}
+          {% else %}{{ 'No matching saved PDFs.' if en else 'Keine passenden gespeicherten PDFs.' }}{% endif %}
+        </p>
+        {% endif %}
+        {% for i in range(maximum_pages) %}
+        <div class="row g-2 align-items-end mb-3">
+          <div class="col-sm-8">
+            <label for="batch-src-{{ i }}" class="form-label">{{ 'PDF selection' if en else 'PDF-Auswahl' }} {{ i+1 }}</label>
+            <select class="form-select" id="batch-src-{{ i }}" name="source_{{ i }}">
+              <option value="">{{ 'No selection' if en else 'Keine Auswahl' }}</option>
+              {% for value, label in documents %}<option value="{{ value }}" {% if values.get('source_' ~ i) == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-sm-4">
+            <label for="batch-pg-{{ i }}" class="form-label">{{ 'Physical PDF page' if en else 'Physische PDF-Seite' }} {{ i+1 }}</label>
+            <input id="batch-pg-{{ i }}" class="form-control" type="number" min="1" max="100" name="page_{{ i }}" value="{{ values.get('page_' ~ i, '1') }}">
+          </div>
+        </div>
+        {% endfor %}
+      </fieldset>
+      <div class="form-check mb-3"><input type="checkbox" class="form-check-input" id="batch-confirmed" name="confirmed" value="1" required {% if values.get('confirmed') == '1' %}checked{% endif %}>
+        <label class="form-check-label" for="batch-confirmed">{{ 'I confirm these pages belong to the selected account and statement.' if en else 'Ich bestätige, dass diese Seiten zu diesem Konto und diesem Auszug gehören.' }}</label>
+      </div>
+      <button class="btn btn-primary" type="submit"{% if not has_documents %} disabled{% endif %}>{{ 'Open preview' if en else 'Vorschau öffnen' }}</button>
+    </form>
+  {% endif %}
+  {% if result %}
+    <section aria-labelledby="batch-review-title">
+      <h2 class="h4" id="batch-review-title">{{ 'Review result' if en else 'Prüfergebnis' }}</h2>
+      {% set states = {'complete': ('All printed pages are in this selection.' if en else 'Alle gedruckten Seiten sind in dieser Auswahl.'),
+        'missing': ('Printed pages not checked in this selection:' if en else 'Gedruckte Seiten, die in dieser Auswahl nicht geprüft wurden:'),
+        'conflicting_folios': ('Conflicting page markers. No completeness conclusion.' if en else 'Widersprüchliche Seitenmarken. Vollständigkeit nicht beurteilbar.')} %}
+      <p class="alert alert-info" role="status" aria-live="polite">{{ states.get(result.scan.page_status, 'Page order not confirmed.' if en else 'Seitenfolge nicht bestätigt.') }}
+         {% if result.scan.missing_pages %}{{ result.scan.missing_pages|join(', ') }}{% endif %}</p>
+      <p>{{ 'Assignment follows your selection. Amounts and balances are not confirmed.' if en else 'Die Zuordnung folgt deiner Auswahl. Beträge und Salden sind nicht bestätigt.' }}</p>
+      {% for page in result.pages %}
+      <article class="card card-body mb-3">
+        <h3 class="h5"><a href="{{ url_for('documents.detail', document_id=page.source.document_id) }}">{{ labels[page.source] }}</a></h3>
+        <p>{{ 'PDF page' if en else 'PDF-Seite' }} {{ page.source.physical_page }}
+          {% if page.scan.folio %}· {{ 'Printed' if en else 'Gedruckt' }} {{ page.scan.folio.number }}/{{ page.scan.folio.total }}{% endif %}
+          · {{ page.rows|length }} {{ 'recognized rows' if en else 'erkannte Zeilen' }}</p>
+        {% for balance in page.balances %}
+          <p>{{ ('Opening balance (cents)' if en else 'Anfangssaldo (Cent)') if balance.kind == 'opening'
+                else ('Closing balance (cents)' if en else 'Endsaldo (Cent)') }}:
+              {{ balance.cents }} · {{ 'Unconfirmed' if en else 'Unbestätigt' }} ·
+              {{ 'Line' if en else 'Zeile' }} {{ balance.row_number }}</p>
+        {% endfor %}
+        {% if page.rows|length > 60 %}<p>{{ 'Only the first 60 rows are shown.' if en else 'Nur die ersten 60 Zeilen werden angezeigt.' }}</p>{% endif %}
+        <div class="table-responsive"><table class="table table-sm">
+          <caption>{{ 'Recognized suggestions, not bookings' if en else 'Erkannte Vorschläge, keine Buchungen' }}</caption>
+          {% set show_running_balance = page.rows|rejectattr("balance_cents", "none")|list|length > 0 %}
+          <thead><tr><th scope="col">{{ 'Date' if en else 'Datum' }}</th><th scope="col">{{ 'Counterparty / purpose' if en else 'Gegenpartei / Zweck' }}</th><th scope="col">{{ 'Cents' if en else 'Cent' }}</th>{% if show_running_balance %}<th scope="col">{{ 'Running balance in cents' if en else 'Laufender Saldo in Cent' }}</th>{% endif %}<th scope="col">{{ 'Source / lines' if en else 'Quelle / Zeilen' }}</th></tr></thead>
+          <tbody>{% for row in page.rows[:60] %}<tr>
+            <td>{{ row.booking_date or '—' }}</td>
+            <td>{{ row.cells.get('counterparty', '')|truncate(160) }} {{ row.cells.get('purpose', '')|truncate(160) }}{% if row.warnings %}<small class="d-block text-warning">{{ 'Check row' if en else 'Zeile prüfen' }}</small>{% endif %}</td>
+            <td>{{ row.amount_cents if row.amount_cents is not none else '—' }}</td>
+            {% if show_running_balance %}<td>{{ row.balance_cents if row.balance_cents is not none else '—' }}</td>{% endif %}
+            <td>{{ ('PDF text' if en else 'PDF-Text') if row.evidence[0].source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }} · {{ row.evidence|map(attribute='row_number')|join(', ') }}</td>
+          </tr>{% endfor %}</tbody>
+        </table></div>
+      </article>
+      {% endfor %}
+    </section>
+  {% endif %}
+  <a href="{{ url_for('.index') }}">{{ 'Back to Finance' if en else 'Zurück zu Finanzen' }}</a>
+</main>
+{% endblock %}
