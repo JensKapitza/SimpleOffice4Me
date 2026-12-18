@@ -17,11 +17,11 @@ from werkzeug.serving import make_server
 from app import screen_share
 from app.screen_headless_channel import connect_private_channel, serve_private_channel
 from app.screen_headless_peer import open_private_video_peer
-from app.screen_headless_source import LocalAppProfile, private_x11_frames
+from app.screen_headless_source import LocalAppProfile, fixed_gedit_frames, private_x11_frames
 from app.screen_headless_worker import run_headless_view
 from simpleoffice_linux_worker_profiles import LINUX_REMOTE_PRESETS
 from tests.browser.screen_support_smoke import fixture, TOKEN
-from tools.screen_headless_gedit_smoke import fixed_gedit_profile, wait_for_gedit_window
+from tools.screen_headless_gedit_smoke import wait_for_gedit_window
 
 
 class SyntheticFrames:
@@ -54,15 +54,30 @@ async def private_application_peer(reported, *, chromium_only: bool, source_ends
         width=320, height=240, frames_per_second=5,
     )
     if gedit:
-        profile = fixed_gedit_profile(LocalAppProfile)
-    source_factory = (partial(synthetic_frames, source_ends=source_ends, color=fixture_color) if chromium_only
-                      else partial(private_x11_frames, profile))
-    async with source_factory() as source:
+        source_factory = fixed_gedit_frames
+    elif chromium_only:
+        source_factory = partial(synthetic_frames, source_ends=source_ends, color=fixture_color)
+    else:
+        source_factory = partial(private_x11_frames, profile)
+    stage = "private-display"
+    try:
+        async with source_factory() as source:
+            if gedit:
+                print("screen_headless_gedit_stage=private-display-ready", flush=True)
+                stage = "first-visible-frame"
+                await wait_for_gedit_window(source)
+                print("screen_headless_gedit_stage=first-visible-frame-ready", flush=True)
+            stage = "media-offer"
+            async with open_private_video_peer(source, local_ip="127.0.0.1", viewer_ip="127.0.0.1") as peer:
+                if gedit:
+                    print("screen_headless_gedit_stage=media-offer-created", flush=True)
+                stage = "session"
+                yield peer
+            reported.append(peer._peer.connectionState)
+    except (AssertionError, EOFError, OSError, RuntimeError, ValueError):
         if gedit:
-            await wait_for_gedit_window(source)
-        async with open_private_video_peer(source, local_ip="127.0.0.1", viewer_ip="127.0.0.1") as peer:
-            yield peer
-        reported.append(peer._peer.connectionState)
+            print(f"screen_headless_gedit_stage={stage}-failed", flush=True)
+        raise
 
 
 @asynccontextmanager
