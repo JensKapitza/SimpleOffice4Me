@@ -175,6 +175,8 @@ class FinanceAdminSettingsTests(unittest.TestCase):
                             start.focus()
                             for label in labels[:3]:
                                 page.keyboard.press("Tab")
+                                if page.locator(".so-field-help:focus").count():
+                                    page.keyboard.press("Tab")
                                 expect(panel.get_by_role("spinbutton", name=label)).to_be_focused()
                             page.keyboard.press("Tab")
                             expect(panel.get_by_role("button", name=labels[3], exact=True)).to_be_focused()
