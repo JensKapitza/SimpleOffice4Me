@@ -232,6 +232,7 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                 expect(page.get_by_label("Zuordnungsbetrag (EUR)")).to_have_value("10.00")
                 page.get_by_role("button", name="Zuordnung bestätigen", exact=True).press("Enter")
                 expect(page.get_by_text("offen: 14.90 EUR", exact=True)).to_be_visible()
+                expect(page.get_by_text("Manuell zugeordnet")).to_be_visible()
                 self.assertEqual(urlsplit(assignment).query, urlsplit(page.url).query)
                 self.assertEqual(1490, store.transaction_match_allocation(tx["transaction_id"], "owner")["remaining_cents"])
             finally:

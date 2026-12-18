@@ -150,6 +150,7 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         confirmed = self.client.post(form['action'], data={'receipt_id': receipt_id, 'allocated_amount': '10.00'}, headers=headers)
         self.assertEqual(url, confirmed.headers['Location'])
         self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
+        self.assertIn('Manuell zugeordnet', self.client.get(url).get_data(as_text=True))
         self.assertEqual(1, len(self.store.transaction_matches(bank['transaction_id'], 'match-user')))
 
     def test_confirmation_rejects_forged_candidate_and_keeps_bank_transaction_unchanged(self):
