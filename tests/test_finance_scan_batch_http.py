@@ -94,7 +94,11 @@ class BatchPreviewHttpTests(PublicHttpTestCase):
             patch("app.finance_scan_batch_web.preview_archived_batch") as extract,
         ):
             empty = self.client.get(URL)
-            self.assertIn("Ältere PDFs öffnest du", empty.get_data(as_text=True))
+            intro = BeautifulSoup(empty.data, "html.parser").select_one("#batch-source-intro")
+            self.assertIsNotNone(intro)
+            message = intro.get_text(" ", strip=True)
+            self.assertIn("Suche hier nach Dateiname oder Ordner, auch für ältere Auszüge.", message)
+            self.assertIn("PDF-Seiten gemeinsam prüfen", message)
             self.assertNotIn(self.token(older).encode(), empty.data)
             opened = self.client.get(URL, query_string={"document": older["document_id"]})
             self.assertEqual(200, opened.status_code)
