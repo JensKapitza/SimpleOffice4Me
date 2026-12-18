@@ -448,7 +448,7 @@ public class MainActivity extends Activity {
                     localPageVisible = false;
                     stopNfcReader();
                     webPermissionFlow.denyPending();
-                    showStatus("Seite konnte nicht geladen werden:\n" + error.getDescription(), false);
+                    showStatus(getString(R.string.webview_load_failed, error.getErrorCode()), false);
                 }
             }
 
@@ -467,7 +467,7 @@ public class MainActivity extends Activity {
                 if (request.isForMainFrame() && errorResponse.getStatusCode() >= 500) {
                     mainFrameLoadFailed = true;
                     webPermissionFlow.denyPending();
-                    showStatus("Lokaler Serverfehler: HTTP " + errorResponse.getStatusCode(), false);
+                    showStatus(getString(R.string.webview_local_server_error, errorResponse.getStatusCode()), false);
                 }
             }
         });
