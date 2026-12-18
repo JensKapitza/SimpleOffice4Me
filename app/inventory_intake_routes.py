@@ -184,6 +184,35 @@ def intake_station_test_label(kind):
     return reply
 
 
+def _intake_card_metadata(drafts):
+    keys = {draft["id"]: match_key(draft["manual"].get("barcode")) for draft in drafts if not draft["confirmed"]}
+    known = {key for key in keys.values() if key is not None}
+    matches = matching_owned_copies(_objects(), _library_store(), _actor(), known) if known else {}
+    google_books = google_books_configured()
+    for draft in drafts:
+        draft["existing_copies"] = matches.get(keys.get(draft["id"]), ())
+        draft["catalog_availability"] = lookup_availability(draft["manual"].get("barcode"), google_books=google_books)
+
+
+@bp.get("/capture/intake/<entry_id>/card")
+@login_required
+def intake_draft_card(entry_id):
+    """Render a single existing private draft, using the normal card template."""
+    if not intake_storage_supported(current_app.config["DOCUMENT_ROOT"]):
+        abort(404)
+    try:
+        draft = _public(_entry(entry_id))
+        _intake_card_metadata([draft])
+    except CaptureInboxIndexError:
+        abort(503)
+    response = make_response(render_template(
+        "inventory/_intake_card.html", draft=draft, locations=capture_locations(),
+        local_ai_available=bool(local_target(current_app.config)),
+    ))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @bp.get("/capture/intake")
 @login_required
 def mixed_intake():
@@ -193,13 +222,7 @@ def mixed_intake():
         drafts = [_public(row) for row in _store().list_intake(_actor())] if supported else []
     except CaptureInboxIndexError:
         abort(503)
-    keys = {draft["id"]: match_key(draft["manual"].get("barcode")) for draft in drafts if not draft["confirmed"]}
-    known = {key for key in keys.values() if key is not None}
-    matches = matching_owned_copies(_objects(), _library_store(), _actor(), known) if known else {}
-    google_books = google_books_configured()
-    for draft in drafts:
-        draft["existing_copies"] = matches.get(keys.get(draft["id"]), ())
-        draft["catalog_availability"] = lookup_availability(draft["manual"].get("barcode"), google_books=google_books)
+    _intake_card_metadata(drafts)
     reply = make_response(render_template(
         "inventory/intake.html", drafts=drafts, locations=capture_locations() if supported else [],
         storage_supported=supported,

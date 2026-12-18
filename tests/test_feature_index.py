@@ -118,6 +118,31 @@ class FeatureIndexTest(unittest.TestCase):
                 self.assertIsNone(row.find("a"))
                 self.assertEqual(403, self.client.get(urlsplit(links[label]).path).status_code)
 
+    def test_statement_pdf_link_matches_both_existing_feature_gates(self):
+        target = "/documents/business/bookkeeping/finances/statements/scan-batch"
+        self.login("index-reader")
+        link = self.read_index().find("a", href=target)
+        self.assertIsNotNone(link)
+        self.assertEqual("Gespeicherte Auszugs-PDFs prüfen", link.get_text(strip=True))
+        preview = self.client.get(target)
+        self.assertEqual(200, preview.status_code)
+        self.assertIn("no-store", preview.headers["Cache-Control"])
+        self.assertIsNone(BeautifulSoup(preview.data, "html.parser").select_one("#batch-review-title"))
+        for feature in ("documents", "contacts"):
+            with self.subTest(feature=feature), app.app_context():
+                db = database.get_db()
+                db.execute("DELETE FROM user_permission WHERE user_id=?", (self.users["index-reader"],))
+                db.execute(
+                    "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                    (self.users["index-reader"], feature),
+                )
+                db.commit()
+                row = next(item for item in self.read_index().select("li")
+                           if "Gespeicherte Auszugs-PDFs prüfen" in item.get_text())
+                self.assertIn("Kein Zugriff", row.get_text(" ", strip=True))
+                self.assertIsNone(row.find("a"))
+                self.assertEqual(403, self.client.get(target).status_code)
+
     def test_denied_function_is_marked_but_not_linked_and_direct_access_is_denied(self):
         self.login("index-reader")
         with app.app_context():
@@ -277,6 +302,16 @@ class FeatureIndexTest(unittest.TestCase):
                                     link.press("Enter")
                                     expect(page).to_have_url(origin + target)
                                     expect(page.locator("#" + target_id)).to_be_visible()
+                                for width in (390, 1280):
+                                    page.set_viewport_size({"width": width, "height": 850})
+                                    page.goto(origin + "/funktionen")
+                                    page.get_by_role("main").get_by_role(
+                                        "link", name="Gespeicherte Auszugs-PDFs prüfen", exact=True,
+                                    ).press("Enter")
+                                    expect(page.get_by_role(
+                                        "heading", name="Gespeicherte Auszugs-PDFs prüfen", exact=True,
+                                    )).to_be_visible()
+                                    expect(page.locator("#batch-review-title")).to_have_count(0)
                             else:
                                 page.goto(origin + "/funktionen")
                                 row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")

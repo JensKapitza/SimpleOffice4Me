@@ -19,6 +19,7 @@ from flask import Blueprint, Response, abort, current_app, flash, g, jsonify, re
 from ..auth import login_required
 from ..access_control import audit, is_admin
 from ..object_store import ObjectStore
+from ..inventory_metadata import optional_search_isbn
 from ..document_store import CONTROL_DIR
 from .printer import (
     PrinterError,
@@ -204,6 +205,7 @@ def _books_with_assignments(
     location_id: str = "",
 ) -> list[dict[str, Any]]:
     needle = str(query or "").strip().casefold()
+    query_isbn = optional_search_isbn(needle)
     author_needle = str(author or "").strip().casefold()
     genre_needle = str(genre or "").strip().casefold()
     selected_location = str(location_id or "").strip()
@@ -232,7 +234,9 @@ def _books_with_assignments(
             authors, genres, location_path, str(location.get("code") or fields.get("library_location_code", "")),
             str(fields.get("handwritten_title", "")),
         )).casefold()
-        if needle and needle not in haystack:
+        if needle and needle not in haystack and not (
+            query_isbn and query_isbn in (optional_search_isbn(fields.get("isbn")), optional_search_isbn(item.get("identifier")))
+        ):
             continue
         rows.append({
             **item,
