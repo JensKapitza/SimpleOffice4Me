@@ -103,6 +103,26 @@ class LibraryMetadataFiltersHttpTest(unittest.TestCase):
         self.assertNotIn("Night Letters", body)
         self.assertNotIn("Old Maps", body)
 
+    def test_search_finds_saved_isbn_field_in_both_notations(self):
+        self.objects.create({
+            "name": "Mathematical Shore",
+            "type": "book",
+            "fields": {"isbn": "0-306-40615-2"},
+        }, "reader")
+        self.objects.create({
+            "name": "Other Edition",
+            "type": "book",
+            "fields": {"isbn": "9780306406164"},
+        }, "reader")
+        for query in ("9780306406157", "0-306-40615-2"):
+            with self.subTest(query=query):
+                r = self.client.get("/library", query_string={"q": query})
+                self.assertEqual(200, r.status_code)
+                self.assertIn(b"Mathematical Shore", r.data)
+                self.assertNotIn(b"Other Edition", r.data)
+        invalid = self.client.get("/library", query_string={"q": "9780306406156"})
+        self.assertNotIn(b"Mathematical Shore", invalid.data)
+
     def test_filter_controls_submit_to_the_library_page_not_an_export_endpoint(self):
         response = self.client.get("/library")
 
