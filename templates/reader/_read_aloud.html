@@ -49,13 +49,14 @@
      data-speech-play-required="{{ 'Audio is ready. Select Resume to play.' if g.language == 'en' else 'Die Sprachausgabe ist bereit. Tippe auf Fortsetzen.' }}">
   <div class="d-flex flex-wrap gap-2">
     <label class="form-label small mb-0">{{ 'Voice language' if g.language == 'en' else 'Vorlesesprache' }}
-      <select class="form-select form-select-sm w-auto" data-speech-language disabled>
+      <select class="form-select form-select-sm w-auto" data-speech-language data-no-help="true" aria-describedby="reader-voice-language-note" disabled>
         <option value="">{{ 'App default' if g.language == 'en' else 'App-Standard' }}</option>
         {% for language in interface_languages if language.code in ("de", "en") %}
         <option value="{{ language.code }}" translate="no">{{ language.flag }} {{ language.native_name }} · {{ language.display_name }}</option>
         {% endfor %}
       </select>
     </label>
+    <span id="reader-voice-language-note" class="visually-hidden">{{ 'Only changes the voice, not the interface language.' if g.language == 'en' else 'Ändert nur die Stimme, nicht die Sprache der Oberfläche.' }}</span>
     <button class="btn btn-sm btn-outline-primary" type="button" data-speech-start disabled>{{ 'Read aloud' if g.language == 'en' else 'Vorlesen' }}</button>
     {% if speech_kind == 'pdf' %}
     <button class="btn btn-sm btn-outline-primary" type="button" data-speech-continuous disabled>{{ 'Read up to five pages' if g.language == 'en' else 'Bis zu fünf Seiten vorlesen' }}</button>

@@ -356,7 +356,12 @@ class ReaderReadAloudTests(ReaderOcrTextCases, unittest.TestCase):
                     self.assertEqual(200, response.status_code)
                     page = BeautifulSoup(response.data, "html.parser")
                     self.assertEqual(language, page.html["lang"])
-                    options = page.select("[data-speech-language] option")
+                    select = page.select_one("[data-speech-language]")
+                    self.assertEqual("true", select["data-no-help"])
+                    self.assertEqual("reader-voice-language-note", select["aria-describedby"])
+                    self.assertIn("not the interface language" if language == "en" else "nicht die Sprache der Oberfläche",
+                                  page.select_one("#reader-voice-language-note").get_text(strip=True))
+                    options = select.select("option")
                     self.assertEqual(["", "de", "en"], [opt["value"] for opt in options])
                     self.assertEqual(list(labels), [opt.get_text(strip=True) for opt in options])
                     self.assertFalse(any(opt.has_attr("selected") for opt in options))
