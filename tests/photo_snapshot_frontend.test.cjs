@@ -147,3 +147,42 @@ test('unrecognized format and stale selection do not draw a frame or submit', as
   assert.deepEqual(f.paints, []);
   assert.deepEqual(f.requests, []);
 });
+
+test('unavailable preview is distinct from a missing file and never triggers saving', async () => {
+  const f = fixture({ok:true}, false, false);
+  const input = f.get('photo-snapshot-file');
+  const feedback = f.get('photo-snapshot-preview-status');
+  const save = f.get('photo-snapshot-submit');
+  assert.match(template, /id="photo-snapshot-preview-status"[^>]+role="status"/);
+  const decode = f.window.createImageBitmap;
+  f.window.createImageBitmap = async () => { throw new Error('test decoder unavailable'); };
+  input.files = [f.file];
+  await input.handlers.change();
+  assert.match(feedback.textContent, /keine Vorschau verfügbar/);
+  assert.equal(save.disabled, false);
+  assert.equal(f.requests.length, 0);
+  f.window.createImageBitmap = decode;
+  await input.handlers.change();
+  assert.equal(feedback.textContent, '');
+  assert.equal(f.get('photo-snapshot-preview').hidden, false);
+  input.files = [];
+  await input.handlers.change();
+  assert.equal(feedback.textContent, '');
+  assert.equal(save.disabled, true);
+  assert.equal(f.requests.length, 0);
+});
+
+test('preview feedback cannot reappear after leaving the page', async () => {
+  const f = fixture({ok:true}, false, false);
+  const input = f.get('photo-snapshot-file');
+  let rejectDecoder;
+  f.window.createImageBitmap = () => new Promise((_resolve, reject) => { rejectDecoder = reject; });
+  input.files = [f.file];
+  const pending = input.handlers.change();
+  await new Promise(resolve => setImmediate(resolve));
+  f.window.listeners.pagehide({persisted:false});
+  rejectDecoder(new Error('test decoder unavailable'));
+  await pending;
+  assert.equal(f.get('photo-snapshot-preview-status').textContent, '');
+  assert.equal(f.requests.length, 0);
+});
