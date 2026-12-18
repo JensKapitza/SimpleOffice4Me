@@ -104,8 +104,11 @@ def register_and_login(page, base_url: str, username: str) -> None:
         status = response.status if response else "no-response"
         raise RuntimeError(f"Anmeldeseite nicht erreichbar: {status}")
     validate_same_origin_target(base_url=base_url, target_url=page.url)
-    with page.expect_navigation(wait_until="domcontentloaded"):
-        page.get_by_role("button", name="German", exact=True).click()
+    if page.locator("html").get_attribute("lang") != "de":
+        with page.expect_navigation(wait_until="domcontentloaded"):
+            page.locator('form[action="/auth/language"] button[name="language"][value="de"]').click()
+    if page.locator("html").get_attribute("lang") != "de":
+        raise AssertionError("Expected German after the explicit language selection")
     validate_same_origin_target(base_url=base_url, target_url=page.url)
     response = page.goto(
         f"{base_url}/auth/register", wait_until="domcontentloaded"

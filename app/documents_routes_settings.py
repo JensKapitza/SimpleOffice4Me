@@ -8,6 +8,7 @@ from .access_control import audit, is_admin
 from .auth import login_required
 from .db import get_db
 from .documents_core import bp
+from .interface_language import save_account_language, supported_language
 from .settings_store import SettingsStore
 
 _GLOBAL_SETTING_FIELDS = {
@@ -142,7 +143,10 @@ def save_settings():
 @bp.post("/settings/language")
 @login_required
 def set_language():
-    language = request.form.get("language", "en")
-    if language in {"de", "en"}:
+    language = supported_language(request.form.get("language"))
+    if language:
+        save_account_language(g.user, language)
         session["simpleoffice_language"] = language
+    if request.headers.get("X-SimpleOffice-Language-Reload") == "1":
+        return "", 204 if language else 400
     return redirect(url_for("documents.settings"))

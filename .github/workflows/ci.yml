@@ -82,6 +82,7 @@ jobs:
           tests.test_library_catalog_json_preview
           tests.test_library_catalog_json_preview_http
           tests.test_library_catalog_json_preview_page
+          tests.test_library_metadata_filters_http
           tests.test_library_catalog_json_confirm_service
           tests.test_library_catalog_json_confirm_http
           tests.test_library_import_identity_domains
@@ -145,6 +146,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_start_script.py' -v
           python -m unittest discover -s tests -p 'test_android_apk_build_matrix.py' -v
           python -m unittest tests.test_finance_fints_sync_http -v
+          python -m unittest -v tests.test_release_updater tests.test_git_worktree_updater
           python -m unittest tests.test_inventory_station_setup -v
           python -m unittest -v tests.test_inventory_mixed_intake.MixedIntakeTests.test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http
@@ -302,6 +304,10 @@ jobs:
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
         run: python -m unittest -v tests.test_feature_index
+      - name: Verify localized finance admin settings at mobile width
+        env:
+          SIMPLEOFFICE_FINANCE_ADMIN_BROWSER: '1'
+        run: python -m unittest -v tests.test_finance_admin_settings.FinanceAdminSettingsTests.test_mobile_localized_bank_settings_keyboard_flow
       - name: Verify private scan template editing and folder save in Chromium
         timeout-minutes: 5
         env:
@@ -329,6 +335,8 @@ jobs:
               "test_statement_import_drilldown_is_keyboard_accessible_and_account_scoped",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_assignment_returns_to_filtered_booking",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_can_choose_a_saved_unranked_partial_receipt",
               "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
               "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
           )

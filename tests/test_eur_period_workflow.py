@@ -30,6 +30,18 @@ RECEIPTS = "/documents/accounting/receipts"
 MATCHES = "/documents/business/bookkeeping/finances/transactions"
 
 
+class BookingPeriodChoiceTests(unittest.TestCase):
+    def test_booking_period_choices_handle_leap_month_and_year_change(self):
+        from datetime import date
+        from app.finance_booking_view import booking_period_choices
+
+        february = booking_period_choices(date(2028, 2, 20))
+        self.assertEqual(("2028-02-01", "2028-02-29"), february["month"])
+        self.assertEqual(("2028-01-01", "2028-03-31"), february["quarter"])
+        january = booking_period_choices(date(2027, 1, 4))
+        self.assertEqual(("2026-12-01", "2026-12-31"), january["previous"])
+
+
 class EurPeriodWorkflowTests(PublicHttpTestCase):
     def setUp(self):
         super().setUp()

@@ -154,14 +154,29 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         base = self.base + "/documents/business/bookkeeping/finances"
         proposal = {"source_type": "contract", "source_id": "demo", "score": 90, "reasons": ["Test"]}
         chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
-        with sync_playwright() as pw, patch("app.finance_web.proposals_for_transaction", return_value=[proposal]):
+        with sync_playwright() as pw, patch("app.finance_web.proposals_for_transaction", return_value=[proposal]), \
+                patch("app.finance_web._local_today_iso", return_value="2026-12-18"):
             browser = pw.chromium.launch(executable_path=chromium)
             try:
                 context = browser.new_context(viewport={"width": 390, "height": 850})
                 context.add_cookies([self.cookie])
                 page = context.new_page()
                 page.goto(base + "?" + urlencode(query))
+                periods = page.get_by_role("navigation", name="Buchungszeiträume")
+                periods.get_by_role("link", name="Dieser Monat", exact=True).press("Enter")
+                self.assertEqual(
+                    {key: [value] for key, value in query.items() if key != "booking_page"},
+                    parse_qs(urlsplit(page.url).query),
+                )
+                self.assertEqual("bank-bookings", urlsplit(page.url).fragment)
+                page.goto(base + "?" + urlencode(query))
                 page.locator("#" + marker).get_by_role("link", name="Zuordnen", exact=True).press("Enter")
+                receipt_link = page.get_by_role("link", name="Beleg eingeben", exact=True)
+                receipt_link.press("Enter")
+                expect(page.locator("#new-receipt-heading")).to_be_in_viewport()
+                self.assertEqual("", urlsplit(page.url).query)
+                self.assertEqual([], store.transaction_matches(tx["transaction_id"], "owner"))
+                page.go_back()
                 page.get_by_role("button", name="Zuordnung bestätigen", exact=True).press("Enter")
                 expect(page.get_by_text("Bestätigte Zuordnung", exact=True)).to_be_visible()
                 page.get_by_role("link", name="Zurück zu den Buchungen").press("Enter")
@@ -170,6 +185,62 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                 self.assertEqual(marker, destination.fragment)
                 expect(page.locator("#" + marker)).to_be_in_viewport()
                 self.assertEqual(1, len(store.transaction_matches(tx["transaction_id"], "owner")))
+            finally:
+                browser.close()
+
+    def test_mobile_can_choose_a_saved_unranked_partial_receipt(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.finance_store import FinanceStore
+
+        store = FinanceStore(Path(app.config["DOCUMENT_ROOT"]))
+        account = store.create_account({"name": "Konto (Demo)"}, "owner")["account_id"]
+        tx, _ = store.import_bank_transaction({
+            "account_id": account, "booking_date": "2026-10-25", "amount_cents": -2490,
+            "counterparty_name": "Marketplace Synthetic", "purpose": "Sammelabbuchung",
+            "bank_transaction_id": "manual-receipt-demo",
+        }, "owner")
+        query = urlencode({"account_id": account, "booking_from": "2026-10-01", "booking_to": "2026-10-31"})
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                context = browser.new_context(viewport={"width": 390, "height": 850})
+                context.add_cookies([self.cookie])
+                page = context.new_page()
+                page.goto(self.base + "/documents/business/bookkeeping/finances?" + query)
+                row = page.locator("#bank-booking-" + tx["transaction_id"])
+                row.get_by_role("link", name="Zuordnen", exact=True).press("Enter")
+                assignment = page.url
+                page.get_by_role("link", name="Beleg eingeben", exact=True).press("Enter")
+                page.locator("#receipt-date").fill("2026-10-05")
+                page.locator("#party").fill("Nordlicht Design")
+                page.locator("#receipt-number").fill("NLD-124")
+                page.locator("#category").fill("Bürobedarf")
+                page.locator("#business-purpose").fill("Synthetische Sammelzahlung")
+                page.locator("#gross").fill("10,00")
+                page.locator("#receipt-file").set_input_files({
+                    "name": "Teilbeleg.pdf", "mimeType": "application/pdf", "buffer": sample_pdf(),
+                })
+                page.get_by_role("button", name="Beleg speichern und prüfen", exact=True).press("Enter")
+                expect(page.get_by_text("Beleg gespeichert", exact=False).first).to_be_visible()
+                self.assertEqual([], store.transaction_matches(tx["transaction_id"], "owner"))
+                page.goto(assignment)
+                expect(page.locator("input[name=source_type][value=eur_receipt]")).to_have_count(0)
+                page.get_by_role("link", name="Vorhandenen Beleg auswählen", exact=True).press("Enter")
+                heading = page.get_by_role("heading", name="Nordlicht Design", exact=True)
+                expect(heading).to_be_visible()
+                card = page.locator("section").filter(has=heading)
+                amount = card.get_by_role("textbox", name="Zuordnungsbetrag (EUR)")
+                expect(amount).to_have_value("10.00")
+                card.get_by_role("button", name="Zuordnung bestätigen", exact=True).press("Enter")
+                expect(page.get_by_text("offen: 14.90", exact=True)).to_be_visible()
+                expect(page.get_by_text("Manuell zugeordnet")).to_be_visible()
+                destination, original = urlsplit(page.url), urlsplit(assignment)
+                self.assertEqual(original.path, destination.path)
+                self.assertEqual(parse_qs(original.query, keep_blank_values=True),
+                                 parse_qs(destination.query, keep_blank_values=True))
+                self.assertEqual(1490, store.transaction_match_allocation(tx["transaction_id"], "owner")["remaining_cents"])
             finally:
                 browser.close()
 

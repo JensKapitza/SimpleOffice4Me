@@ -1,7 +1,20 @@
 """Date-range and pagination view for finance bank bookings."""
-from datetime import date
+from datetime import date, timedelta
 
 from flask import request
+
+
+def booking_period_choices(today: date) -> dict[str, tuple[str, str]]:
+    """Calendar ranges for booking dates, using the existing period rules."""
+    from .eur_period_exports import ReceiptPeriod
+
+    previous = today.replace(day=1) - timedelta(days=1)
+    quarter = (today.month - 1) // 3 + 1
+    return {
+        "month": ReceiptPeriod(today.year, today.month, None, "booking").date_range(),
+        "previous": ReceiptPeriod(previous.year, previous.month, None, "booking").date_range(),
+        "quarter": ReceiptPeriod(today.year, None, quarter, "booking").date_range(),
+    }
 
 
 def _bank_booking_view(store, actor, selected, args=None):
