@@ -151,7 +151,16 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         self.assertEqual(url, confirmed.headers['Location'])
         self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
         self.assertIn('Manuell zugeordnet', self.client.get(url).get_data(as_text=True))
-        self.assertEqual(1, len(self.store.transaction_matches(bank['transaction_id'], 'match-user')))
+        repeated = self.client.post(form['action'], data={'receipt_id': receipt_id, 'allocated_amount': '10.00'},
+                                    headers=headers, follow_redirects=True)
+        self.assertIn('Beleg zugeordnet.', repeated.get_data(as_text=True))
+        stale = self.client.post(form['action'], data={'receipt_id': receipt_id, 'allocated_amount': '9.00'},
+                                 headers=headers, follow_redirects=True)
+        self.assertIn('bereits ein anderer Betrag zugeordnet', stale.get_data(as_text=True))
+        self.assertNotIn('Beleg zugeordnet.', stale.get_data(as_text=True))
+        matches = self.store.transaction_matches(bank['transaction_id'], 'match-user')
+        self.assertEqual([1000], [row['allocated_cents'] for row in matches])
+        self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
 
     def test_confirmation_rejects_forged_candidate_and_keeps_bank_transaction_unchanged(self):
         proposal = {"source_type": "contract", "source_id": "current-contract", "score": 85}
