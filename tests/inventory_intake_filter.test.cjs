@@ -18,7 +18,8 @@ function fixture(initialState = "", initialQuery = "", hash = "") {
   const one = item("draft-a", "in_review", "Leeres Regal", "9780140328721");
   const two = item("draft-b", "question", "Grüne Kiste", "ABCD");
   const three = item("draft-c", "confirmed", "Testbuch Abgelegt", "9780804429573");
-  const list = {querySelectorAll: () => [one, two, three]};
+  const cards = [one, two, three];
+  const list = e({querySelectorAll: () => cards});
   const window = e({location: {hash}});
   const document = {getElementById: id => ({
     "intake-draft-filter": controls, "intake-draft-cards": list,
@@ -27,8 +28,9 @@ function fixture(initialState = "", initialQuery = "", hash = "") {
   runInNewContext(readFileSync("static/js/inventory_intake_filter.js", "utf8"), {document, window});
   const search = value => { query.value = value; query.dispatchEvent(new Event("input")); };
   const select = value => { state.value = value; state.dispatchEvent(new Event("change")); };
-  const visible = () => [one, two, three].filter(row => !row.hidden).map(row => row.id);
-  return {controls, one, three, window, query, state, reset, status, search, select, visible};
+  const visible = () => cards.filter(row => !row.hidden).map(row => row.id);
+  const append = (...fields) => { cards.push(item(...fields)); list.dispatchEvent(new Event("intake:cards-changed")); };
+  return {controls, one, three, window, query, state, reset, status, search, select, visible, append};
 }
 
 test("draft filters stay local, preserve editors, and reveal an explicit draft anchor", () => {
@@ -86,4 +88,19 @@ test("a saved draft link overrides a restored filter only when it would hide the
   window.dispatchEvent(new Event("pageshow"));
   assert.deepEqual(visible(), ["draft-c"]);
   assert.equal(state.value, "confirmed");
+});
+
+test("new confirmed captures join the current filter without replacing the open editor", () => {
+  const {one, query, search, select, visible, status, append} = fixture();
+  select("open");
+  search("Messregal");
+  append("draft-d", "in_review", "Messregal", "12340001");
+  append("draft-e", "in_review", "Anderes Regal", "12340001");
+  assert.deepEqual(visible(), ["draft-d"]);
+  assert.match(status.textContent, /1 von 5/);
+  assert.equal(query.value, "Messregal");
+  assert.equal(query.focused, undefined);
+  assert.equal(one.unsaved, "manual field stays untouched");
+  search("12340001");
+  assert.deepEqual(visible(), ["draft-d", "draft-e"]);
 });

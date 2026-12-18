@@ -90,6 +90,7 @@
             <div class="col-md-5"><label class="form-label" for="import-account">{{ 'Account' if g.language == 'en' else 'Konto' }}</label><select class="form-select" id="import-account" name="account_id"><option value="">{{ 'Detect automatically via IBAN' if g.language == 'en' else 'Automatisch über IBAN erkennen' }}</option>{% for account in accounts %}<option value="{{ account.account_id }}">{{ account.name }}{% if account.iban %} · {{ account.iban[-8:] }}{% endif %}</option>{% endfor %}</select></div>
             <div class="col-12"><button class="btn btn-primary" type="submit"><i class="fas fa-magnifying-glass me-1" aria-hidden="true"></i>{{ 'Check import' if g.language == 'en' else 'Import prüfen' }}</button></div>
           </form>
+          <div class="mt-3"><a class="btn btn-outline-secondary" href="{{ url_for('.statement_scan_sample') }}">{{ 'Analyse sample PDF' if g.language == 'en' else 'Muster-PDF für Scan-Vorlage analysieren' }}</a> <a class="btn btn-outline-secondary" href="{{ url_for('.statement_scan_batch') }}">{{ 'Review saved statement PDFs' if g.language == 'en' else 'Gespeicherte Auszugs-PDFs prüfen' }}</a></div>
         </div>
       </section>
     </div>
@@ -111,40 +112,40 @@
 
   {% if bank_browser_admin %}
   <section class="card mb-4" id="banking-einstellungen">
-    <div class="card-header"><strong>Einstellungen · Finanzen &amp; Banking</strong></div>
+    <div class="card-header"><strong>{{ 'Finance and banking settings' if g.language == 'en' else 'Einstellungen · Finanzen & Banking' }}</strong></div>
     <div class="card-body">
-      <p class="text-secondary">Bankbrowser: standardmäßig eingeschaltet. Ermöglicht einen sichtbaren Browser für den manuellen Login und Kontoauszug-Export. Playwright/Chromium muss auf dem ausführenden Rechner installiert sein. Bei Serverbetrieb startet der Browser auf dem Server.</p>
+      <p class="text-secondary">{{ 'The browser-assisted bank download is on by default. It opens a visible browser for manual sign-in and statement export. Playwright and Chromium must be installed on the computer running the export. For server installations, the browser opens on the server.' if g.language == 'en' else 'Bankbrowser: standardmäßig eingeschaltet. Ermöglicht einen sichtbaren Browser für den manuellen Login und Kontoauszug-Export. Playwright/Chromium muss auf dem ausführenden Rechner installiert sein. Bei Serverbetrieb startet der Browser auf dem Server.' }}</p>
       <form method="post" action="{{ url_for('.update_bank_browser_setting') }}" class="row g-3 align-items-end">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <div class="col-md-3">
-          <label class="form-label" for="bank-browser-enabled">Browsergestützten Bankabruf</label>
+          <label class="form-label" for="bank-browser-enabled">{{ 'Browser-assisted bank download' if g.language == 'en' else 'Browsergestützter Bankabruf' }}</label>
           <select class="form-select" name="enabled" id="bank-browser-enabled">
-            <option value="1" {% if bank_browser_enabled %}selected{% endif %}>Aktiviert (Standard)</option>
-            <option value="0" {% if not bank_browser_enabled %}selected{% endif %}>Deaktiviert</option>
+            <option value="1" {% if bank_browser_enabled %}selected{% endif %}>{{ 'Enabled (default)' if g.language == 'en' else 'Aktiviert (Standard)' }}</option>
+            <option value="0" {% if not bank_browser_enabled %}selected{% endif %}>{{ 'Disabled' if g.language == 'en' else 'Deaktiviert' }}</option>
           </select>
         </div>
         <div class="col-md-3">
-          <label class="form-label" for="bank-browser-timeout">Zeitlimit pro Export (Sekunden)</label>
+          <label class="form-label" for="bank-browser-timeout">{{ 'Export timeout (seconds)' if g.language == 'en' else 'Zeitlimit pro Export (Sekunden)' }}</label>
           <input class="form-control" type="number" name="timeout_seconds" id="bank-browser-timeout"
                  value="{{ bank_browser_timeout_seconds }}" min="30" max="1800" step="30" required>
-          <div class="form-text">Standard 300; zulässig 30–1800 Sekunden. Gilt ab dem nächsten Export.</div>
+          <div class="form-text">{{ 'Default: 300 seconds. Allowed: 30–1800 seconds. Takes effect on the next export.' if g.language == 'en' else 'Standard 300; zulässig 30–1800 Sekunden. Gilt ab dem nächsten Export.' }}</div>
         </div>
         <div class="col-md-3">
-          <label class="form-label" for="finance-import-limit">Importlimit (MiB)</label>
+          <label class="form-label" for="finance-import-limit">{{ 'Import limit (MiB)' if g.language == 'en' else 'Importlimit (MiB)' }}</label>
           <input class="form-control" type="number" name="import_limit_mib" id="finance-import-limit"
                  value="{{ statement_import_limit_mib }}" min="1" max="25" step="1" required>
-          <div class="form-text">Standard 25 MiB; wählbar 1–25 MiB (technische Obergrenze 25 MiB).</div>
+          <div class="form-text">{{ 'Default: 25 MiB. Allowed: 1–25 MiB (maximum 25 MiB).' if g.language == 'en' else 'Standard 25 MiB; wählbar 1–25 MiB (technische Obergrenze 25 MiB).' }}</div>
         </div>
         <div class="col-md-3">
-          <label class="form-label" for="finance-staging-ttl">Vorschau-Aufbewahrung (Stunden)</label>
+          <label class="form-label" for="finance-staging-ttl">{{ 'Preview retention (hours)' if g.language == 'en' else 'Vorschau-Aufbewahrung (Stunden)' }}</label>
           <input class="form-control" type="number" name="staging_ttl_hours" id="finance-staging-ttl"
                  value="{{ statement_staging_ttl_hours }}" min="1" max="168" step="1" required>
-          <div class="form-text">Standard 24; wählbar 1–168 Stunden. Abgelaufene Vorschauen werden gelöscht.</div>
+          <div class="form-text">{{ 'Default: 24 hours. Allowed: 1–168 hours. Expired previews are deleted.' if g.language == 'en' else 'Standard 24; wählbar 1–168 Stunden. Abgelaufene Vorschauen werden gelöscht.' }}</div>
         </div>
         <div class="col-12 d-flex flex-wrap gap-2">
-          <button class="btn btn-primary" type="submit">Einstellungen speichern</button>
+          <button class="btn btn-primary" type="submit">{{ 'Save settings' if g.language == 'en' else 'Einstellungen speichern' }}</button>
           <button class="btn btn-outline-secondary" type="submit" name="reset" value="1" formnovalidate>
-            Auf Standardwerte zurücksetzen
+            {{ 'Reset to defaults' if g.language == 'en' else 'Auf Standardwerte zurücksetzen' }}
           </button>
         </div>
       </form>
@@ -234,20 +235,73 @@
     <div class="list-group list-group-flush">{% for account in accounts %}<a class="list-group-item list-group-item-action {% if account.account_id == selected_account_id %}active{% endif %}" href="{{ url_for('.index', account_id=account.account_id) }}"><div class="d-flex justify-content-between gap-3"><span><strong>{{ account.name }}</strong><br><small>{{ account.institution or account.kind }}{% if account.iban %} · {{ account.iban[:4] }}…{{ account.iban[-4:] }}{% endif %}</small></span><span>{{ account.currency }}</span></div></a>{% else %}<div class="list-group-item text-secondary">{{ 'No account created yet. An import with IBAN can only be assigned after creating one, or later after the bank account discovery.' if g.language == 'en' else 'Noch kein Konto angelegt. Ein Import mit IBAN kann erst nach dem Anlegen bzw. später nach der Bank-Kontodiscovery zugeordnet werden.' }}</div>{% endfor %}</div>
   </section>
 
-  {% if selected_account_id %}<section class="card" id="bank-bookings"><div class="card-header"><strong>{{ ('Bank bookings' if g.language == 'en' else 'Bankbuchungen') if booking_view.start or booking_view.end else ('Recent bank bookings' if g.language == 'en' else 'Letzte Bankbuchungen') }}</strong></div>
+  {% if selected_account_id %}
+  <details class="card mb-4" id="statement-imports"{% if booking_view.batch %} open{% endif %}>
+    <summary class="card-header">{{ 'Statement imports for this account' if g.language == 'en' else 'Auszugsimporte für dieses Konto' }}</summary>
+    <div class="card-body">
+      {% if statement_imports %}<p class="small text-secondary">{{ 'Up to 25 recent imports. Only bookings saved for the first time in each import are shown. The source name is not an original download.' if g.language == 'en' else 'Bis zu 25 letzte Importe. Angezeigt werden nur Buchungen, die in diesem Import erstmals gespeichert wurden. Der Quellenname ist kein Link zur Originaldatei.' }}</p>{% endif %}
+      <ul class="list-group list-group-flush">
+      {% for batch in statement_imports %}
+        <li class="list-group-item px-0">
+          <strong class="text-break" id="statement-import-name-{{ loop.index }}"><span class="visually-hidden">{{ loop.index }}. </span>{{ batch.source_name or ('Import without filename' if g.language == 'en' else 'Import ohne Dateinamen') }}</strong>
+          <div class="small">{{ batch.period_start or '–' }} – {{ batch.period_end or '–' }}
+            · {{ batch.row_count }} {{ 'source rows' if g.language == 'en' else 'Quellzeilen' }}</div>
+          <a href="{{ url_for('.index', account_id=selected_account_id, booking_import=batch.batch_id, _anchor='bank-bookings') }}"
+             aria-describedby="statement-import-name-{{ loop.index }}"
+             {% if booking_view.batch and booking_view.batch.batch_id == batch.batch_id %}aria-current="true"{% endif %}>{{ 'Show new bookings from this import' if g.language == 'en' else 'Neue Buchungen aus diesem Import anzeigen' }}</a>
+        </li>
+      {% else %}
+        <li class="list-group-item px-0">{{ 'No statement imports recorded for this account.' if g.language == 'en' else 'Für dieses Konto sind keine Auszugsimporte erfasst.' }}</li>
+      {% endfor %}
+      </ul>
+    </div>
+  </details>
+  <section class="card" id="bank-bookings"{% if transactions %} data-record-view="finance-bookings"{% endif %}><div class="card-header"><strong>{{ ('Bank bookings' if g.language == 'en' else 'Bankbuchungen') if booking_view.start or booking_view.end else ('Recent bank bookings' if g.language == 'en' else 'Letzte Bankbuchungen') }}</strong></div>
     {% include "finance/_booking_filter.html" %}
-    <div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th scope="col">{{ 'Date' if g.language == 'en' else 'Datum' }}</th><th scope="col">{{ 'Counterparty / purpose' if g.language == 'en' else 'Gegenpartei / Verwendungszweck' }}</th><th scope="col">Status</th><th scope="col" class="text-end">{{ 'Amount' if g.language == 'en' else 'Betrag' }}</th></tr></thead><tbody>{% for row in transactions %}<tr><td>{{ row.booking_date }}</td><td><strong>{{ row.counterparty_name or '—' }}</strong><br><small class="text-secondary">{{ row.purpose or row.bank_transaction_id or ('No description' if g.language == 'en' else 'Keine Beschreibung') }}</small></td><td>{% if row.duplicate_state == 'distinct' %}<span class="badge text-bg-success">{{ 'distinct' if g.language == 'en' else 'eindeutig' }}</span>{% else %}<span class="badge text-bg-warning">{{ row.duplicate_state }}</span>{% endif %}</td><td class="text-end"><div class="fw-semibold {% if row.amount_cents > 0 %}text-success{% else %}text-danger{% endif %}">{{ '%.2f'|format(row.amount_cents / 100) }} {{ row.currency }}</div><a class="btn btn-sm btn-outline-primary mt-1" href="{{ url_for('.transaction_matches', transaction_id=row.transaction_id) }}">{{ 'Assign' if g.language == 'en' else 'Zuordnen' }}</a></td></tr>{% else %}<tr><td colspan="4" class="text-secondary">{{ 'No bookings for these filters or on this page.' if g.language == 'en' else 'Keine Buchungen für diese Auswahl oder auf dieser Seite.' }}</td></tr>{% endfor %}</tbody></table></div>
+    {% if transactions %}
+    <form method="get" class="card-body border-top" data-record-default-form hidden
+          data-applied="{{ 'View applied to these bookings.' if g.language == 'en' else 'Ansicht für diese Buchungen angewendet.' }}"
+          data-saved="{{ 'View saved on this browser.' if g.language == 'en' else 'Ansicht in diesem Browser gespeichert.' }}"
+          data-unsaved="{{ 'View applied but could not be saved.' if g.language == 'en' else 'Ansicht angewendet, konnte aber nicht gespeichert werden.' }}">
+      <div class="d-flex flex-wrap gap-2 align-items-end">
+      <div>
+        <label class="form-label" for="finance-booking-detail"><span id="finance-booking-detail-label">{{ 'Booking view' if g.language == 'en' else 'Buchungsansicht' }}</span></label>
+        <select id="finance-booking-detail" name="detail" aria-labelledby="finance-booking-detail-label" class="form-select">
+          <option value="simple">{{ 'Simple' if g.language == 'en' else 'Einfach' }}</option>
+          <option value="detail">{{ 'Detailed' if g.language == 'en' else 'Detailliert' }}</option>
+        </select>
+      </div>
+      <button class="btn btn-outline-primary" type="button" data-record-apply>{{ 'Apply' if g.language == 'en' else 'Anwenden' }}</button>
+      <button class="btn btn-outline-secondary" type="submit">{{ 'Save default' if g.language == 'en' else 'Als Standard speichern' }}</button>
+      <span class="w-100 small" role="status"></span>
+      </div>
+    </form>
+    {% endif %}
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th scope="col">{{ 'Date' if g.language == 'en' else 'Datum' }}</th><th scope="col">{{ 'Counterparty' if g.language == 'en' else 'Gegenpartei' }}</th><th scope="col">{{ 'Duplicate status' if g.language == 'en' else 'Dublettenstatus' }}</th><th scope="col" class="text-end">{{ 'Amount' if g.language == 'en' else 'Betrag' }}</th></tr></thead><tbody>{% for row in transactions %}{% set context = 'finance-booking-' ~ loop.index %}
+          <tr id="bank-booking-{{ row.transaction_id }}" tabindex="-1"><td id="{{ context }}-date">{{ row.booking_date }}</td><td class="text-break">
+              <strong id="{{ context }}-party" translate="no">{{ row.counterparty_name or '—' }}</strong>
+              <span class="visually-hidden" id="{{ context }}-position">{{ 'Row' if g.language == 'en' else 'Zeile' }} {{ loop.index }}</span>
+              <details data-record-level>
+                <summary aria-describedby="{{ context }}-position {{ context }}-party {{ context }}-date">{{ 'Booking details' if g.language == 'en' else 'Buchungsdetails' }}</summary>
+                <dl class="small mb-0">
+                  <dt>{{ 'Purpose / bank reference' if g.language == 'en' else 'Verwendungszweck / Bankreferenz' }}</dt>
+                  <dd>{% if row.purpose or row.bank_transaction_id %}<span translate="no">{{ row.purpose or row.bank_transaction_id }}</span>{% else %}{{ 'No description' if g.language == 'en' else 'Keine Beschreibung' }}{% endif %}</dd>
+                  <dt>{{ 'Value date' if g.language == 'en' else 'Wertstellung' }}</dt>
+                  <dd class="mb-0">{{ row.value_date or '—' }}</dd>
+                </dl>
+              </details></td><td>{% if row.duplicate_state == 'distinct' %}<span class="badge text-bg-success">{{ 'distinct' if g.language == 'en' else 'eindeutig' }}</span>{% else %}<span class="badge text-bg-warning">{{ row.duplicate_state }}</span>{% endif %}</td><td class="text-end"><div class="fw-semibold {% if row.amount_cents > 0 %}text-success{% else %}text-danger{% endif %}">{{ '%.2f'|format(row.amount_cents / 100) }} {{ row.currency }}</div><a class="btn btn-sm btn-outline-primary mt-1" aria-describedby="{{ context }}-position {{ context }}-party {{ context }}-date" href="{{ url_for('.transaction_matches', transaction_id=row.transaction_id, booking_from=booking_view.start or none, booking_to=booking_view.end or none, booking_import=booking_view.batch.batch_id if booking_view.batch else none, booking_page=booking_view.page if booking_view.start or booking_view.end or booking_view.batch or booking_view.page > 1 else none) }}">{{ 'Assign' if g.language == 'en' else 'Zuordnen' }}</a></td></tr>{% else %}<tr><td colspan="4" class="text-secondary">{% if booking_view.batch %}{{ 'No bookings first saved in this import match this view.' if g.language == 'en' else 'Keine in diesem Import neu gespeicherten Buchungen für diese Auswahl.' }}{% else %}{{ 'No bookings for these filters or on this page.' if g.language == 'en' else 'Keine Buchungen für diese Auswahl oder auf dieser Seite.' }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
     {% if not booking_view.invalid and (booking_view.page > 1 or booking_view.more) %}
     <nav class="card-footer d-flex gap-3 align-items-center" aria-label="{{ 'Bank booking pages' if g.language == 'en' else 'Seiten der Bankbuchungen' }}">
       {% if booking_view.page > 1 %}
-      <a rel="prev" href="{{ url_for('.index', account_id=selected_account_id, booking_from=booking_view.start, booking_to=booking_view.end, booking_page=booking_view.page - 1, _anchor='bank-bookings') }}">{{ 'Previous' if g.language == 'en' else 'Zurück' }}</a>
+      <a rel="prev" href="{{ url_for('.index', account_id=selected_account_id, booking_from=booking_view.start, booking_to=booking_view.end, booking_import=booking_view.batch.batch_id if booking_view.batch else none, booking_page=booking_view.page - 1, _anchor='bank-bookings') }}">{{ 'Previous' if g.language == 'en' else 'Zurück' }}</a>
       {% endif %}
       <span>{{ 'Page' if g.language == 'en' else 'Seite' }} {{ booking_view.page }}</span>
       {% if booking_view.more %}
-      <a rel="next" href="{{ url_for('.index', account_id=selected_account_id, booking_from=booking_view.start, booking_to=booking_view.end, booking_page=booking_view.page + 1, _anchor='bank-bookings') }}">{{ 'Next' if g.language == 'en' else 'Weiter' }}</a>
+      <a rel="next" href="{{ url_for('.index', account_id=selected_account_id, booking_from=booking_view.start, booking_to=booking_view.end, booking_import=booking_view.batch.batch_id if booking_view.batch else none, booking_page=booking_view.page + 1, _anchor='bank-bookings') }}">{{ 'Next' if g.language == 'en' else 'Weiter' }}</a>
       {% endif %}
     </nav>
     {% endif %}
   </section>{% endif %}
 </main>
+{% if transactions %}<script defer src="{{ url_for('static', filename='js/record-table.js') }}"></script>{% endif %}
 {% endblock %}

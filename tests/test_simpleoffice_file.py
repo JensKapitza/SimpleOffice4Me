@@ -437,7 +437,9 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
         self.assertNotEqual(200, app.test_client().get(address + "/download").status_code)
         address = self.address("large.bin", b"x" * (LIMIT + 1))
         for endpoint in ("download", "compare"):
-            self.assertEqual(413, self.client.get(address + "/" + endpoint).status_code)
+            redirected = self.client.get(address + "/" + endpoint)
+            self.assertEqual(302, redirected.status_code)
+            self.assertIn("/phasegrid/archive", redirected.headers["Location"])
 
 
     def test_busy_phasepack_rejects_both_routes_before_storage_copy(self):
@@ -450,7 +452,7 @@ class SimpleOfficeFileRouteTests(unittest.TestCase):
             with patch("app.documents_routes_simpleoffice_file._read_original") as read:
                 for endpoint in ("download", "compare"):
                     self.assertEqual(503, self.client.get(address + "/" + endpoint).status_code)
-                    self.assertEqual(413, self.client.get(large + "/" + endpoint).status_code)
+                    self.assertEqual(302, self.client.get(large + "/" + endpoint).status_code)
                     with patch("app.documents_routes_transfer.VirtualFileSystem.allows", return_value=False):
                         self.assertEqual(404, self.client.get(address + "/" + endpoint).status_code)
                 read.assert_not_called()

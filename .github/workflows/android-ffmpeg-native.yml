@@ -7,6 +7,9 @@ on:
       - 'tools/build_android_ffmpeg.sh'
       - 'tools/test_android_ffmpeg_emulator.sh'
       - 'tools/stage_android_ffmpeg_jnilibs.sh'
+      - 'tools/install_android_ffmpeg_patchelf.sh'
+      - 'tools/android_ffmpeg_ubuntu.sources'
+      - 'tests/test_android_ffmpeg_patchelf_provisioning.py'
   workflow_dispatch:
 
 permissions:
@@ -30,6 +33,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the isolated patchelf provisioning contract
+        run: python3 -m unittest discover -s tests -p test_android_ffmpeg_patchelf_provisioning.py
       - name: Install same NDK as the main Android APK
         run: |
           set -euo pipefail
@@ -39,8 +44,7 @@ jobs:
       - name: Stage shared library names and verify Android ELF alignment
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends patchelf
+          bash tools/install_android_ffmpeg_patchelf.sh
           bash tools/stage_android_ffmpeg_jnilibs.sh "$RUNNER_TEMP/simpleoffice-ffmpeg" "$RUNNER_TEMP/simpleoffice-ffmpeg-jni"
       - name: Enable KVM for this disposable emulator runner
         if: matrix.abi == 'x86_64'

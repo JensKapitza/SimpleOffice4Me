@@ -90,7 +90,7 @@ def ensure_auth_database() -> None:
     db.execute("CREATE INDEX IF NOT EXISTS oauth_identity_user_id ON oauth_identity(user_id)")
     # Additive migration: existing installations retain their user accounts.
     columns = {row[1] for row in db.execute("PRAGMA table_info(user)").fetchall()}
-    for name in ("display_name", "email", "avatar_url", "profile_source", "profile_updated_at", "theme"):
+    for name in ("display_name", "email", "avatar_url", "profile_source", "profile_updated_at", "theme", "interface_language"):
         if name not in columns:
             db.execute(f"ALTER TABLE user ADD COLUMN {name} TEXT")
     additions = {

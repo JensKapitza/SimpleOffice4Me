@@ -4,6 +4,32 @@
 {% block body %}
 <main id="main-content" class="container py-4 setup-mobile-safe">
   <div class="d-flex justify-content-between align-items-start flex-wrap gap-2"><div><h1>{{ 'Set up SimpleOffice' if g.language == 'en' else 'SimpleOffice einrichten' }}</h1><p class="lead">{{ 'In four steps like a NAS: check connection, create access, connect devices, mark completion.' if g.language == 'en' else 'In vier Schritten wie bei einem NAS: Verbindung prüfen, Zugänge erzeugen, Geräte verbinden, Abschluss markieren.' }}</p></div><a class="btn btn-outline-secondary" href="{{ url_for('documents.export_first_run_setup') }}">{{ 'Download guide' if g.language == 'en' else 'Anleitung herunterladen' }}</a></div>
+  {% set en = g.language == 'en' %}
+  <section class="card mb-4" id="usage-mode">
+    <div class="card-body">
+      <h2 class="h4">{{ 'How do you use SimpleOffice?' if en else 'Wie nutzt du SimpleOffice?' }}</h2>
+      <p>{{ 'This makes your menus simpler. It does not change access rights or delete data.' if en else 'Das räumt deine Menüs auf. Rechte und vorhandene Daten bleiben unverändert.' }}</p>
+      <form method="post" action="{{ url_for('documents.save_usage_mode') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <fieldset>
+          <legend class="h6">{{ 'Choose how you work' if en else 'Nutzung auswählen' }}</legend>
+          {% set choices = [('solo', 'Alone, without time recording', 'Allein, ohne Zeiterfassung'),
+                            ('solo_projects', 'Alone, with a private project timer', 'Allein, mit privater Projekt-Stempeluhr'),
+                            ('team', 'With a team and staff administration', 'Mit Team und Personalverwaltung')] %}
+          {% for value, label_en, label_de in choices %}
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="usage_mode" id="usage-{{ value }}" value="{{ value }}" required {% if value == 'solo_projects' and not feature_enabled('projects') %}disabled{% endif %} {% if setup.usage_mode == value %}checked{% endif %}>
+              <label class="form-check-label" for="usage-{{ value }}">{{ label_en if en else label_de }}{% if value == 'solo_projects' and not feature_enabled('projects') %} ({{ 'project access needed' if en else 'Projektzugriff erforderlich' }}){% endif %}</label>
+            </div>
+          {% endfor %}
+        </fieldset>
+        <button class="btn btn-primary mt-3" type="submit">{{ 'Save choice' if en else 'Nutzung speichern' }}</button>
+        {% if setup.usage_mode == 'solo_projects' and feature_enabled('projects') %}
+          <a class="btn btn-outline-secondary mt-3" href="{{ url_for('documents.personal_project_clock') }}">{{ 'Open private project timer' if en else 'Private Projekt-Stempeluhr öffnen' }}</a>
+        {% endif %}
+      </form>
+    </div>
+  </section>
   {% if not remote.secure_transport %}<div class="alert alert-danger"><strong>{{ 'HTTPS missing.' if g.language == 'en' else 'HTTPS fehlt.' }}</strong> {{ 'App passwords may only be used outside this machine after setting up a trusted TLS reverse proxy.' if g.language == 'en' else 'App-Passwörter dürfen außerhalb dieses Rechners erst nach Einrichtung eines vertrauenswürdigen TLS-Reverse-Proxys verwendet werden.' }}</div>{% endif %}
   <ol class="list-group list-group-numbered mb-4">
     <li class="list-group-item"><strong>{{ 'Check server address:' if g.language == 'en' else 'Serveradresse prüfen:' }}</strong> <code>{{ remote.origin }}</code></li>

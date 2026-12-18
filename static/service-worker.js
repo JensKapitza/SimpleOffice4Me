@@ -1,10 +1,12 @@
 "use strict";
 
 const CACHE_PREFIX = "simpleoffice-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 const OFFLINE_URL = "/static/offline.html";
+const CLOCK_OFFLINE_URL = "/static/offline-clock.html";
 const SHELL_ASSETS = [
   OFFLINE_URL,
+  CLOCK_OFFLINE_URL,
   "/static/css/app.css",
   "/static/css/quality-wins.css",
   "/static/js/theme.js",
@@ -46,7 +48,7 @@ function cacheable(response) {
   return !/\bno-store\b/i.test(cacheControl);
 }
 
-async function networkFirstNavigation(event) {
+async function networkFirstNavigation(event, url) {
   try {
     const preload = await event.preloadResponse;
     if (preload) return preload;
@@ -57,6 +59,12 @@ async function networkFirstNavigation(event) {
   try {
     return await fetch(event.request);
   } catch (_error) {
+    const clock = url.pathname === "/personnel"
+      && url.searchParams.getAll("pwa").length === 1 && url.searchParams.get("pwa") === "clock";
+    if (clock) {
+      const fallback = await caches.match(CLOCK_OFFLINE_URL);
+      if (fallback) return fallback;
+    }
     return await caches.match(OFFLINE_URL) || Response.error();
   }
 }
@@ -87,7 +95,7 @@ self.addEventListener("fetch", function (event) {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === "navigate") {
-    event.respondWith(networkFirstNavigation(event));
+    event.respondWith(networkFirstNavigation(event, url));
     return;
   }
 

@@ -10,6 +10,7 @@
     <div class="collapse navbar-collapse" id="main-navigation">
       <div class="navbar-nav navigation-primary me-auto gap-xxl-1">
         <a class="nav-link" href="{{ url_for('documents.dashboard') }}">{{ tr('overview') }}</a>
+        <a class="nav-link" href="{{ url_for('feature_index.index') }}"{% if request.endpoint == 'feature_index.index' %} aria-current="page"{% endif %}>{{ 'All features' if g.language == 'en' else 'Alle Funktionen' }}</a>
 
         <div class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" id="nav-work" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Work' if g.language == 'en' else 'Arbeit' }}</a>
@@ -90,10 +91,10 @@
         <div class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" id="nav-admin" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Administration' if g.language == 'en' else 'Verwaltung' }}</a>
           <ul class="dropdown-menu" aria-labelledby="nav-admin">
-            <li><a class="dropdown-item" href="{{ url_for('personnel.index') }}">{{ 'Staff' if g.language == 'en' else 'Personal' }}</a></li>
+            {% if simpleoffice_usage_mode not in ('solo', 'solo_projects') %}<li><a class="dropdown-item" href="{{ url_for('personnel.index') }}">{{ 'Staff' if g.language == 'en' else 'Personal' }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('documents.security_center') }}">{{ 'Security' if g.language == 'en' else 'Sicherheit' }}</a></li>
             {% if g.user['is_admin'] %}
-              <li><a class="dropdown-item" href="{{ url_for('personnel_time_analytics.index') }}">{{ 'Time analytics' if g.language == 'en' else 'Zeit-Analyse' }}</a></li>
+              {% if simpleoffice_usage_mode not in ('solo', 'solo_projects') %}<li><a class="dropdown-item" href="{{ url_for('personnel_time_analytics.index') }}">{{ 'Time analytics' if g.language == 'en' else 'Zeit-Analyse' }}</a></li>{% endif %}
               <li><a class="dropdown-item" href="{{ url_for('federation_admin.dashboard') }}">Federation</a></li>
               <li><a class="dropdown-item" href="{{ url_for('federation_peer_admin.dashboard') }}#network-scan">{{ 'Scan network' if g.language == 'en' else 'Netzwerk scannen' }}</a></li>
               <li><a class="dropdown-item" href="{{ url_for('chat_policy_admin.index') }}">{{ 'Chat rules' if g.language == 'en' else 'Chat-Regeln' }}</a></li>
@@ -141,7 +142,7 @@
 
       </div>
 
-      {% if v3_search_enabled %}<button type="button" class="btn btn-sm btn-outline-light me-2 my-2 my-xxl-0 text-nowrap" data-v3-search-open title="Ctrl+K">Palette <kbd class="ms-1">Ctrl K</kbd></button>{% endif %}
+      {% if v3_search_enabled %}<button type="button" class="btn btn-sm btn-outline-light me-2 my-2 my-xxl-0 text-nowrap" data-v3-search-open title="Ctrl+K">{{ 'Command palette' if g.language == 'en' else 'Befehlspalette' }} <kbd class="ms-1">Ctrl K</kbd></button>{% endif %}
       <form method="get" action="{{ url_for('documents.quick_search') }}" class="d-flex my-2 my-xxl-0 me-xxl-2" role="search" aria-label="{{ 'Global quick search' if g.language == 'en' else 'Globale Schnellsuche' }}">
         <label class="visually-hidden" for="global-quick-search">{{ 'Quick search' if g.language == 'en' else 'Schnellsuche' }}</label>
         <div class="input-group input-group-sm">
@@ -163,18 +164,22 @@
           <form method="post" action="{{ url_for('gamification_leaderboard.document_release', document_id=document.document_id) }}" class="px-xxl-1">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="released" value="{{ '0' if roulette.released else '1' }}">
-            <button class="nav-link border-0 bg-transparent text-nowrap" type="submit" title="{{ 'Remove roulette release' if roulette.released else 'Release file for data roulette' }}">
-              {{ 'Roulette off' if roulette.released else 'For roulette' }}
+            <button class="nav-link border-0 bg-transparent text-nowrap" type="submit" title="{{ ('Remove roulette release' if roulette.released else 'Release file for data roulette') if g.language == 'en' else ('Roulette-Freigabe entfernen' if roulette.released else 'Für Datenroulette freigeben') }}">
+              {{ ('Roulette off' if roulette.released else 'For roulette') if g.language == 'en' else ('Roulette aus' if roulette.released else 'Für Roulette') }}
             </button>
           </form>
         {% endif %}
 
-        <form method="post" action="{{ url_for('documents.set_language') }}" class="px-xxl-2">
-          <label class="visually-hidden" for="language">Language</label>
-          <select class="form-select form-select-sm" id="language" name="language" onchange="this.form.submit()" aria-label="Language">
-            <option value="de" {% if g.language == 'de' %}selected{% endif %}>DE</option>
-            <option value="en" {% if g.language == 'en' %}selected{% endif %}>EN</option>
-          </select>
+        <form method="post" action="{{ url_for('documents.set_language') }}" class="px-xxl-2" data-interface-language-change>
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <label class="visually-hidden" for="language">{{ tr('lang.label') }}</label>
+          <div class="input-group input-group-sm">
+            <select class="form-select" id="language" name="language">
+              {% for lang in interface_languages %}<option translate="no" value="{{ lang.code }}"{% if g.language == lang.code %} selected{% endif %}>{{ lang.flag }} {{ lang.native_name }} · {{ lang.display_name }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="btn btn-outline-light">{{ 'Apply' if g.language == 'en' else 'Übernehmen' }}</button>
+          </div>
+          <p class="small text-warning mb-0" role="status" hidden data-interface-language-error>{{ 'Could not change the language. Reload and try again.' if g.language == 'en' else 'Sprache konnte nicht geändert werden. Lade die Seite neu und versuch es noch einmal.' }}</p>
         </form>
 
         <span class="navbar-text px-xxl-2 small text-nowrap" title="Build {{ app_build.build_timestamp or ('unknown' if g.language == 'en' else 'unbekannt') }} · Revision {{ app_build.revision[:12] if app_build.revision else ('unknown' if g.language == 'en' else 'unbekannt') }}">Version {{ app_build.version }}</span>

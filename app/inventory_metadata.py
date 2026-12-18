@@ -46,6 +46,17 @@ def normalize_isbn(value: Any) -> str:
     raise ValueError("ISBN muss eine gültige ISBN-10 oder ISBN-13 sein")
 
 
+def optional_search_isbn(value: Any) -> str:
+    """Return a canonical ISBN only for inputs shaped like an ISBN."""
+    text = str(value or "").strip()
+    if not re.fullmatch(r"[0-9][0-9 \-]{8,23}[0-9Xx]", text):
+        return ""
+    try:
+        return normalize_isbn(text)
+    except ValueError:
+        return ""
+
+
 def isbn_from_barcode(value: Any) -> str:
     digits = re.sub(r"\D", "", str(value or ""))
     if len(digits) == 13 and digits.startswith(("978", "979")):
