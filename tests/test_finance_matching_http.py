@@ -98,7 +98,59 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         self.assertEqual(200, denied.status_code)
         self.assertNotIn(b"#new-receipt-heading", denied.data)
         self.assertEqual(403, self.client.get(href.path).status_code)
+        self.assertEqual(403, self.client.get(self.url + '/choose-receipt').status_code)
+        self.assertEqual(403, self.client.post(self.url + '/choose-receipt',
+                                             headers={'X-CSRF-Token': 'm' * 40}).status_code)
         self.assertEqual([], self.store.transaction_matches(self.transaction["transaction_id"], "match-user"))
+
+    def test_manual_receipt_selection_handles_an_unranked_partial_original(self):
+        from bs4 import BeautifulSoup
+        from io import BytesIO
+        from urllib.parse import urlsplit
+
+        from reportlab.pdfgen.canvas import Canvas
+        from app.eur_store import EurReceiptStore
+        bank, _ = self.store.import_bank_transaction({
+            'account_id': self.account['account_id'], 'booking_date': '2026-10-25',
+            'amount_cents': -2490, 'counterparty_name': 'Marketplace Synthetic', 'purpose': 'Sammelabbuchung',
+            'bank_transaction_id': 'synthetic-sale',
+        }, 'match-user')
+        url = self.url.replace(self.transaction['transaction_id'], bank['transaction_id'])
+        listing = self.client.get(url)
+        path = urlsplit(BeautifulSoup(listing.data, 'html.parser').find('a', string='Beleg eingeben')['href']).path
+        pdf = BytesIO()
+        report = Canvas(pdf)
+        report.drawString(40, 750, 'Synthetic store receipt - 10.00 EUR')
+        report.save()
+        pdf.seek(0)
+        data = {
+            'direction': 'expense', 'party': 'Nordlicht Design', 'receipt_number': 'NLD-124',
+            'receipt_date': '2026-10-05', 'payment_method': 'card', 'category': 'Test',
+            'business_purpose': 'Synthetische Sammelzahlung', 'gross': '10,00',
+            'vat_rate': '0', 'receipt_file': (pdf, 'Original-Teilbeleg.pdf'), 'year': '2026',
+        }
+        created = self.client.post(path, data=data, headers={'X-CSRF-Token':'m'*40}, follow_redirects=True)
+        self.assertIn(b'Beleg gespeichert', created.data)
+        receipts = EurReceiptStore(self.root).list('match-user')
+        self.assertEqual('10.00', str(receipts[0]['gross']))
+        self.assertEqual([], self.store.transaction_matches(bank['transaction_id'], 'match-user'))
+        assignment = BeautifulSoup(self.client.get(url).data, 'html.parser')
+        self.assertIsNone(assignment.select_one('input[name=source_type][value=eur_receipt]'))
+        chooser = assignment.find('a', string='Vorhandenen Beleg auswählen')['href']
+        selected = self.client.get(chooser)
+        self.assertEqual('no-store', selected.headers['Cache-Control'])
+        form = BeautifulSoup(selected.data, 'html.parser').select_one('form:has(input[name=receipt_id])')
+        self.assertEqual(receipts[0]['receipt_id'], form.select_one('input[name=receipt_id]')['value'])
+        self.assertEqual('10.00', form.select_one('input[name=allocated_amount]')['value'])
+        receipt_id = receipts[0]['receipt_id']
+        headers = {'X-CSRF-Token': 'm' * 40}
+        denied = self.client.post(form['action'], data={'receipt_id': receipt_id, 'allocated_amount': '10.01'}, headers=headers)
+        self.assertEqual(chooser, denied.headers['Location'])
+        self.assertEqual([], self.store.transaction_matches(bank['transaction_id'], 'match-user'))
+        confirmed = self.client.post(form['action'], data={'receipt_id': receipt_id, 'allocated_amount': '10.00'}, headers=headers)
+        self.assertEqual(url, confirmed.headers['Location'])
+        self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
+        self.assertEqual(1, len(self.store.transaction_matches(bank['transaction_id'], 'match-user')))
 
     def test_confirmation_rejects_forged_candidate_and_keeps_bank_transaction_unchanged(self):
         proposal = {"source_type": "contract", "source_id": "current-contract", "score": 85}
