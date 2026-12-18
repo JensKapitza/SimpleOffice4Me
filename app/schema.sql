@@ -8,6 +8,7 @@ CREATE TABLE user (
   is_admin INTEGER NOT NULL DEFAULT 0,
   is_disabled INTEGER NOT NULL DEFAULT 0,
   auth_version INTEGER NOT NULL DEFAULT 1,
+  interface_language TEXT,
   created_at TEXT,
   updated_at TEXT
 );
