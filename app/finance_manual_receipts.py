@@ -96,12 +96,16 @@ def confirm_receipt(transaction_id):
         receipt = EurReceiptStore(store.root).get(source_id, actor)
         if not receipt.get("document_id") or eligible_cents(receipt, tx) <= 0:
             raise ValueError
-        store.confirm_transaction_match(transaction_id, SOURCE_TYPE, source_id, actor, score=0, allocated_cents=amount)
+        saved = store.confirm_transaction_match(transaction_id, SOURCE_TYPE, source_id, actor, score=0, allocated_cents=amount)
     except ValueError:
         flash("This receipt or amount can no longer be assigned." if g.language == "en"
               else "Dieser Beleg oder Betrag kann nicht mehr zugeordnet werden.")
         return redirect(url_for(".choose_receipt", transaction_id=transaction_id, **args))
-    flash("Receipt assigned." if g.language == "en" else "Beleg zugeordnet.")
+    if saved["allocated_cents"] != amount:
+        flash("This receipt already has a different assigned amount. The saved assignment was not changed." if g.language == "en"
+              else "Für diesen Beleg ist bereits ein anderer Betrag zugeordnet. Die gespeicherte Zuordnung wurde nicht geändert.")
+    else:
+        flash("Receipt assigned." if g.language == "en" else "Beleg zugeordnet.")
     return redirect(url_for(".transaction_matches", transaction_id=transaction_id, **args))
 
 

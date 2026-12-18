@@ -2,6 +2,7 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 <main id="main-content" class="container-xl py-4">
+  {% include "finance/_assignment_flash.html" %}
   <a class="btn btn-outline-secondary mb-3" href="{{ url_for('.transaction_matches', transaction_id=tx.transaction_id, **match_context) }}">{{ 'Back to assignment' if g.language == 'en' else 'Zurück zur Zuordnung' }}</a>
   <h1 class="h2">{{ 'Choose an existing receipt' if g.language == 'en' else 'Vorhandenen Beleg auswählen' }}</h1>
   <p>{{ tx.booking_date }} · <span translate="no">{{ tx.counterparty_name }}</span> · {{ 'Open:' if g.language == 'en' else 'Offen:' }} {{ '%.2f'|format(remaining / 100) }} EUR</p>

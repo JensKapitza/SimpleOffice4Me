@@ -2,6 +2,7 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 <main id="main-content" class="container-xl py-4">
+  {% include "finance/_assignment_flash.html" %}
   <a class="btn btn-sm btn-outline-secondary mb-3" href="{{ url_for('.index', **return_params) }}">← {{ ('Back to bank bookings' if g.language == 'en' else 'Zurück zu den Buchungen') if match_context else ('Finances' if g.language == 'en' else 'Finanzen') }}</a>
   <h1 class="h2">{{ 'Assign bank transaction' if g.language == 'en' else 'Bankumsatz zuordnen' }}</h1>
   <section class="card mb-4"><div class="card-body">
