@@ -929,8 +929,9 @@ def transaction_matches(transaction_id: str):
     try:
         store = _store()
         transaction = store.bank_transaction(transaction_id, actor)
+        can_enter_receipt = has_feature(g.user, "documents")
         proposals = proposals_for_transaction(
-            _root(), store, transaction_id, actor, include_eur_receipts=has_feature(g.user, "documents"))
+            _root(), store, transaction_id, actor, include_eur_receipts=can_enter_receipt)
         confirmed = store.transaction_matches(transaction_id, actor)
         allocation = store.transaction_match_allocation(transaction_id, actor)
         return_params = booking_return_params(store, actor, transaction, request.args)
@@ -941,7 +942,7 @@ def transaction_matches(transaction_id: str):
             confirmed=confirmed,
             allocation=allocation,
             return_params=return_params,
-            match_context=_assignment_view_args(return_params),
+            match_context=_assignment_view_args(return_params), can_enter_receipt=can_enter_receipt,
         )))
     except ValueError as exc:
         flash(translate(g.language, "finweb.assign.impossible").format(exc=exc))
