@@ -177,6 +177,8 @@ def _archive_path(name: str) -> PurePosixPath:
         not normalized
         or path.is_absolute()
         or any(part in {"", ".", ".."} for part in path.parts)
+        # A Windows drive or alternate data stream is unsafe even on POSIX.
+        or any(":" in part for part in path.parts)
     ):
         raise RuntimeError("XRechnung configuration archive contains unsafe path")
     return path

@@ -89,6 +89,16 @@ class XRechnungInstallerTests(unittest.TestCase):
                 installer._extract_configuration(payload, destination)
             self.assertFalse((Path(temp) / "outside.xml").exists())
 
+    def test_archive_rejects_windows_drive_and_stream_paths_before_writing(self):
+        for name in ("C:/outside.xml", "C:outside.xml", "resources/D:outside.xml",
+                     "resources/rules.xsl:stream", "C:\\outside.xml"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                destination = Path(temp) / "config"
+                destination.mkdir()
+                with self.assertRaisesRegex(RuntimeError, "unsafe path"):
+                    installer._extract_configuration(_config_zip(unsafe_name=name), destination)
+                self.assertEqual([], list(destination.iterdir()))
+
     def test_download_rejects_unpinned_url_before_network(self):
         with mock.patch.object(installer._OPENER, "open") as opener:
             with self.assertRaisesRegex(RuntimeError, "not allowed"):
