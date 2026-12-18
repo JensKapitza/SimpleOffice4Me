@@ -16,7 +16,7 @@
     } %}
     <p class="alert alert-warning" role="alert">{{ errors.get(error, errors.unreadable) }}</p>
   {% endif %}
-  <p>{{ 'The list is a recent selection. For older PDFs, open the document and choose Review PDF pages together.' if en else 'Die Liste ist eine aktuelle Auswahl. Ältere PDFs öffnest du in der Dokumentansicht über „PDF-Seiten gemeinsam prüfen“.' }}</p>
+  <p id="batch-source-intro">{{ 'Search by filename or folder here, including for older statements. You can also open a document and choose “Review PDF pages together”.' if en else 'Suche hier nach Dateiname oder Ordner, auch für ältere Auszüge. Alternativ kannst du in der Dokumentansicht „PDF-Seiten gemeinsam prüfen“ wählen.' }}</p>
   {% if not profiles or not accounts %}
     <p>{{ 'This review needs a private statement template, an active bank account, and a saved PDF.' if en else 'Für diese Prüfung brauchst du eine private Auszugsvorlage, ein aktives Bankkonto und ein gespeichertes PDF.' }}</p>
   {% else %}

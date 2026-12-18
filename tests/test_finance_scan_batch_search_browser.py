@@ -54,6 +54,9 @@ class OlderStatementSearchBrowserTests(PublicHttpTestCase):
                 context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                 page = context.new_page()
                 page.goto(origin + URL)
+                expect(page.locator("#batch-source-intro")).to_contain_text(
+                    "Suche hier nach Dateiname oder Ordner, auch für ältere Auszüge."
+                )
                 page.locator("#batch-account").select_option(account["account_id"])
                 key = f"{folder.folder_id}:{profile.version}:{profile.digest}"
                 page.locator("#batch-profile").select_option(key)
