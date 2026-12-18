@@ -4,6 +4,7 @@ import re
 
 from . import printer as _printer
 from .routes import bp
+from . import isbn_lookup_routes as _isbn_lookup_routes  # noqa: F401
 from . import object_care as _object_care  # noqa: F401  # register shared object-care routes
 from . import book_scan_routes as _book_scan_routes  # noqa: F401  # register scan-page export
 from .book_scan_shares_routes import federation_bp as book_scan_federation_bp
