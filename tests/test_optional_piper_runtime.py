@@ -110,6 +110,59 @@ class PiperRuntimeManifestTests(unittest.TestCase):
                 download.assert_not_called()
             self.assertEqual(before, {p: p.read_bytes() for p in before})
 
+    @unittest.skipUnless(runtime.os.name == "posix", "POSIX launcher required")
+    def test_ambiguous_manifest_is_rejected_by_resolver_version_and_installer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "documents"
+            components = root / ".simpleoffice-meta" / "components"
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            bindir = target / "bin"
+            bindir.mkdir(parents=True)
+            for name in ("python", "piper"):
+                path = bindir / name
+                path.write_bytes(b"fixture")
+                path.chmod(0o700)
+            wrapper = components / "bin" / "piper"
+            runtime._write_manifest(components, wrapper, target)
+            manifest_path = components / "installed.json"
+            original = manifest_path.read_bytes()
+            wrapper_bytes = wrapper.read_bytes()
+            records = json.loads(original)["components"]
+            record = json.dumps(records["piper"])
+            component_map = json.dumps(records)
+            invalid = (
+                '{"schema":true,"components":' + component_map + '}',
+                '{"schema":1.0,"components":' + component_map + '}',
+                '{"schema":2,"components":' + component_map + '}',
+                '{"components":' + component_map + '}',
+                '{"schema":1,"schema":1,"components":' + component_map + '}',
+                '{"schema":1,"components":{},"components":' + component_map + '}',
+                '{"schema":1,"components":{"piper":{},"piper":' + record + '}}',
+                '{"schema":1,"components":{"piper":{"sha256":"old",' + record[1:] + '}}',
+            )
+            with (
+                patch.object(runtime, "install_supported", return_value=True),
+                patch.object(runtime, "_runtime_tag", return_value="cp314"),
+                patch("app.component_runtime.shutil.which", return_value=None),
+                patch.object(runtime, "_download") as download,
+            ):
+                self.assertEqual(str(wrapper), resolve_command("piper", root))
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                for raw in invalid:
+                    with self.subTest(raw=raw):
+                        manifest_path.write_text(raw, encoding="utf-8")
+                        self.assertIsNone(resolve_command("piper", root))
+                        self.assertEqual("", runtime.installed_version(root))
+                        self.assertEqual("failed", runtime.install(root))
+                        with self.assertRaises(ValueError):
+                            runtime._write_manifest(components, wrapper, target)
+                        self.assertEqual(raw, manifest_path.read_text(encoding="utf-8"))
+                        self.assertEqual(wrapper_bytes, wrapper.read_bytes())
+                manifest_path.write_bytes(original)
+                self.assertEqual(str(wrapper), resolve_command("piper", root))
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                download.assert_not_called()
+
     def test_installed_version_handles_damaged_component_map(self):
         with tempfile.TemporaryDirectory() as directory:
             components = Path(directory) / ".simpleoffice-meta" / "components"

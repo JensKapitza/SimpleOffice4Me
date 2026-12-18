@@ -2,7 +2,9 @@ import unittest
 from unittest.mock import Mock
 
 from tools.android_folder_picker_acceptance import (
-    FIXTURE_PATHS, confirm_folder, drawer_trigger, pick_fixture_folder, safe_emulator, use_folder,
+    FIXTURE_PATHS, SINGLE_NAME, cancel_single_file_picker, confirm_folder, drawer_trigger, pick_fixture_file,
+    pick_fixture_folder,
+    safe_emulator, use_folder,
 )
 
 
@@ -43,6 +45,26 @@ class FolderPickerFixtureTests(unittest.TestCase):
 
                 device.wait_node.side_effect = wait
                 pick_fixture_folder(device, "sdk_gphone64_x86_64")
+                self.assertEqual(nodes, [call.args[0] for call in device.click.call_args_list])
+                device.adb.assert_not_called()
+
+    def test_single_file_picker_clicks_only_the_named_fixture(self):
+        for already_visible in (True, False):
+            with self.subTest(already_visible=already_visible):
+                file_node = self.device_node(text=SINGLE_NAME)
+                folder = self.device_node(text="SimpleOffice-Test")
+                nodes = [file_node] if already_visible else [folder, file_node]
+                device = Mock()
+                device.nodes.return_value = []
+
+                def wait(predicate, _label):
+                    node = nodes[device.click.call_count]
+                    self.assertTrue(predicate(node))
+                    self.assertFalse(predicate({**node, "package": "de.simpleoffice4me.android"}))
+                    return node
+
+                device.wait_node.side_effect = wait
+                pick_fixture_file(device, "")
                 self.assertEqual(nodes, [call.args[0] for call in device.click.call_args_list])
                 device.adb.assert_not_called()
 
@@ -105,7 +127,180 @@ class FolderPickerPayloadLinkTests(unittest.TestCase):
         page.request.get.assert_not_called()
 
 
+    def test_single_import_verifies_the_new_nested_original_not_an_old_same_name(self):
+        import sys
+        from types import ModuleType
+        from unittest.mock import MagicMock, patch
+        from tools.android_folder_picker_acceptance import SINGLE_BYTES, verify_single_import
+
+        origin = "http://127.0.0.1:8765"
+        page, device = MagicMock(url=origin + "/documents/"), Mock()
+        device.adb.side_effect = lambda *args: "ranchu" if args[-1] == "ro.hardware" else ""
+        old_href = "/documents/old/preview"
+        new_href = "/documents/new/preview"
+        before = [(f"fixture/{SINGLE_NAME}", old_href)]
+        after = [(f"inbox/{SINGLE_NAME}", new_href), *before]
+        navigated = False
+
+        def document_rows(page_arg):
+            self.assertIs(page_arg, page)
+            return after if navigated else before
+
+        def navigation_finished(*_):
+            nonlocal navigated
+            navigated = True
+
+        page.expect_event.return_value.__exit__.side_effect = navigation_finished
+        playwright = ModuleType("playwright")
+        sync_api = ModuleType("playwright.sync_api")
+        sync_api.expect = Mock()
+        with (
+            patch.dict(sys.modules, {"playwright": playwright, "playwright.sync_api": sync_api}),
+            patch("tools.android_folder_picker_acceptance.cancel_single_file_picker"),
+            patch("tools.android_folder_picker_acceptance.pick_fixture_file"),
+            patch("tools.android_folder_picker_acceptance.imported_documents", side_effect=document_rows),
+            patch("tools.android_folder_picker_acceptance.verify_original_bytes") as original_bytes,
+        ):
+            verify_single_import(page, device, origin, "emulator-5564")
+        original_bytes.assert_called_once_with(page, origin, new_href, SINGLE_BYTES)
+        page.reload.assert_not_called()
+
+    def test_single_import_requires_one_new_exact_name_and_keeps_old_linkage(self):
+        from tools.android_folder_picker_acceptance import find_new_original_href
+
+        before = [(f"fixture/{SINGLE_NAME}", "/documents/old/preview")]
+        new = (f"inbox/{SINGLE_NAME}", "/documents/new/preview")
+        cases = {
+            "no new href": before,
+            "wrong exact basename": [*before, (new[0] + ".copy", new[1])],
+            "ambiguous new hrefs": [*before, new, (new[0], "/documents/an-extra/preview")],
+            "previous row lost": [new],
+            "previous row changed": [("fixture/renamed.txt", before[0][1]), new],
+            "collision uses previous href": [*before, (new[0], before[0][1])],
+        }
+        for scenario, after in cases.items():
+            with self.subTest(scenario=scenario), self.assertRaises(AssertionError):
+                find_new_original_href(before, after, SINGLE_NAME)
+
+
 class FolderPickerNativeRefreshTests(unittest.TestCase):
+    PICKER = "com.google.android.documentsui"
+    APP = "de.simpleoffice4me.android"
+
+    def state(self, window, resumed=None):
+        return (
+            [{"package": window, "enabled": "true"}],
+            f"topResumedActivity=ActivityRecord{{0a2d u0 {resumed or window}/.FixtureActivity t42}}",
+        )
+
+    def device(self, states):
+        device = Mock()
+        observations = iter(states)
+        current = None
+        actions = []
+
+        def nodes():
+            nonlocal current
+            current = next(observations)
+            return current[0]
+
+        def adb(*args, **kwargs):
+            if args == ("shell", "dumpsys", "activity", "activities"):
+                actions.append("observe")
+                return current[1]
+            self.assertEqual(args, ("shell", "input", "keyevent", "KEYCODE_BACK"))
+            self.assertEqual(kwargs, {"timeout": 5})
+            actions.append("back")
+            return ""
+
+        device.nodes.side_effect = nodes
+        device.adb.side_effect = adb
+        return device, actions
+
+    def test_only_top_resumed_foreground_records_count(self):
+        from tools.android_folder_picker_acceptance import resumed_activity_package
+
+        _, top = self.state(self.PICKER)
+        _, other = self.state(self.APP)
+        fallback = other.replace("topResumedActivity=", "mResumedActivity: ")
+        self.assertEqual(resumed_activity_package(top + "\n" + fallback), self.PICKER)
+        self.assertEqual(resumed_activity_package(fallback), self.APP)
+        self.assertIsNone(resumed_activity_package(top + "\n" + other))
+        self.assertIsNone(resumed_activity_package(top.replace("topResumedActivity", "mFocusedApp")))
+        self.assertIsNone(resumed_activity_package("topResumedActivity=null\n" + fallback))
+
+    def test_repeats_back_only_for_a_freshly_observed_picker_then_waits_for_webview(self):
+        page = Mock()
+        device, actions = self.device([self.state(self.PICKER), self.state(self.PICKER), self.state(self.APP)])
+        page.wait_for_function.side_effect = lambda *_, **__: actions.append("WebView focused")
+        cancel_single_file_picker(page, device)
+        self.assertEqual(["observe", "back", "observe", "back", "observe", "WebView focused"], actions)
+        page.wait_for_function.assert_called_once_with(
+            "() => document.visibilityState === 'visible' && document.hasFocus()",
+            polling=100, timeout=15000,
+        )
+        page.reload.assert_not_called()
+        device.foreground.assert_not_called()
+
+    def test_never_sends_back_with_mismatched_focused_window_and_resumed_activity(self):
+        from unittest.mock import patch
+
+        page = Mock()
+        device, actions = self.device([self.state(self.PICKER), self.state(self.PICKER, self.APP)])
+
+        def single_poll(action, label, seconds):
+            self.assertTrue(0 < seconds <= 35)
+            result = action()
+            if result is None:
+                raise AssertionError(label)
+            return result
+
+        with patch("tools.android_sms_download_acceptance.wait_for", side_effect=single_poll):
+            with self.assertRaisesRegex(AssertionError, "Android Files or SimpleOffice after Back"):
+                cancel_single_file_picker(page, device)
+        self.assertEqual(["observe", "back", "observe"], actions)
+        page.wait_for_function.assert_not_called()
+        page.reload.assert_not_called()
+        device.foreground.assert_called_once_with("single-file-picker-return")
+
+    def test_ignores_picker_nodes_beneath_another_window(self):
+        from tools.android_folder_picker_acceptance import active_file_picker_owner
+
+        nodes, owner = self.state(self.PICKER)
+        overlay = {"package": "com.android.systemui", "enabled": "true"}
+        device, _ = self.device([([overlay, *nodes], owner)])
+        self.assertIsNone(active_file_picker_owner(device, {self.PICKER}))
+
+    def test_picker_that_never_dismisses_has_bounded_back_actions_and_fails_closed(self):
+        from unittest.mock import patch
+
+        page = Mock()
+        device, actions = self.device([self.state(self.PICKER)] * 5)
+
+        def single_poll(action, label, seconds):
+            self.assertTrue(0 < seconds <= 35)
+            result = action()
+            if result is None:
+                raise AssertionError(label)
+            return result
+
+        with patch("tools.android_sms_download_acceptance.wait_for", side_effect=single_poll):
+            with self.assertRaisesRegex(AssertionError, "Android Files or SimpleOffice after Back"):
+                cancel_single_file_picker(page, device)
+        self.assertEqual(["observe", "back"] * 4 + ["observe"], actions)
+        page.wait_for_function.assert_not_called()
+        page.reload.assert_not_called()
+
+    def test_reports_failed_webview_return_without_reloading(self):
+        page = Mock()
+        device, actions = self.device([self.state(self.PICKER), self.state(self.APP)])
+        page.wait_for_function.side_effect = TimeoutError("fixture window not resumed")
+        with self.assertRaisesRegex(TimeoutError, "not resumed"):
+            cancel_single_file_picker(page, device)
+        device.foreground.assert_called_once_with("single-file-picker-return")
+        self.assertEqual(["observe", "back", "observe"], actions)
+        page.reload.assert_not_called()
+
     def test_waits_for_the_apps_own_main_frame_refresh_without_reloading(self):
         from unittest.mock import MagicMock
         from tools.android_folder_picker_acceptance import confirm_and_wait_for_document_refresh

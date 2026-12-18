@@ -9,8 +9,10 @@ import tempfile
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from html import unescape
 from pathlib import Path
 from threading import Barrier
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
 from PIL import Image
@@ -297,13 +299,42 @@ class EurPeriodWorkflowTests(PublicHttpTestCase):
         self.assertNotIn(b"Older payment TEST-42", invalid.data)
         self.assertNotIn(b"Later sample", invalid.data)
         self.assertRegex(invalid.data, rb"valid booking dates|Buchungsdaten in aufsteigender")
-        paths = re.findall(rb'href="([^"]+/matches)"', filtered.data)
+        batch = finance.statement_imports(account_id, "owner")[0]["batch_id"]
+        url_context = {"account_id": account_id, "booking_page": "2", "booking_from": "2026-09-01",
+                       "booking_to": "2026-10-31", "booking_import": batch}
+        grouped = self.client.get(base, query_string=url_context)
+        paths = re.findall(rb'href="([^"]+/matches(?:\?[^"]*)?)"', grouped.data)
         self.assertEqual(1, len(paths))
-        match_url = paths[0].decode()
-        self.assertIn(receipt_id.encode(), self.client.get(match_url).data)
+        match_url = unescape(paths[0].decode())
+        assignment = self.client.get(match_url)
+        self.assertIn(receipt_id.encode(), assignment.data)
         match = self.client.post(match_url, headers=self.csrf,
                                  data={"source_type": "eur_receipt", "source_id": receipt_id, "allocated_amount": "119"})
         self.assertEqual(302, match.status_code)
+        after = self.client.get(match.location)
+        back = re.search(r'<a[^>]+href="([^"]+)"[^>]*>[^<]+(?:Zurück zu den Buchungen|Back to bank bookings)',
+                         after.get_data(as_text=True))
+        self.assertIsNotNone(back)
+        back_url = urlsplit(unescape(back[1]))
+        self.assertEqual(base, back_url.path)
+        self.assertEqual({key: [value] for key, value in url_context.items()}, parse_qs(back_url.query))
+        self.assertEqual("bank-booking-" + urlsplit(match_url).path.split("/")[-2], back_url.fragment)
+        return_page = self.client.get(back_url.geturl())
+        self.assertIn(f'id="{back_url.fragment}"'.encode(), return_page.data)
+        self.assertNotIn(b"Later sample", return_page.data)
+        self.assertEqual(101, len(finance.bank_transactions(account_id, "owner")))
+        # An imported selection can become unavailable, but the account is still known.
+        direct_url = urlsplit(match_url).path
+        foreign = finance.create_account({"name": "Other account"}, "other")["account_id"]
+        other_batch, _ = finance.create_import_batch(foreign, {"source_name": "other.csv"}, "other")
+        fallback = self.client.get(direct_url, query_string={
+            "booking_import": other_batch["batch_id"], "account_id": foreign, "next": "https://example.invalid",
+        })
+        fallback_link = f'{base}?account_id={account_id}'
+        self.assertIn(f'href="{fallback_link}"'.encode(), fallback.data)
+        invalid_context_links = re.findall(r'(?:href|action)="([^"]+)"', fallback.get_data(as_text=True))
+        self.assertFalse(any(other_batch["batch_id"] in link or "example.invalid" in link
+                             for link in invalid_context_links))
         exported = self.client.get(f"{RECEIPTS}/export.zip?year=2026&quarter=3&basis=booking")
         self.assertEqual(200, exported.status_code)
         with zipfile.ZipFile(io.BytesIO(exported.data)) as archive:

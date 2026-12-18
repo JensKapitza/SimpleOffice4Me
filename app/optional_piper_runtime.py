@@ -23,6 +23,7 @@ from threading import Event
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .component_runtime import parse_component_manifest
 from .document_store_core import CONTROL_DIR
 from .file_lock import exclusive_file_lock
 
@@ -287,10 +288,7 @@ def _write_manifest(components: Path, wrapper: Path, runtime: Path) -> None:
         if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_MANIFEST_BYTES:
             raise ValueError("Invalid managed component manifest")
         previous_manifest = manifest_path.read_bytes()
-        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if not isinstance(loaded, dict) or loaded.get("schema") != 1 or not isinstance(loaded.get("components"), dict):
-            raise ValueError("Invalid managed component manifest")
-        state = loaded
+        state = parse_component_manifest(previous_manifest.decode("utf-8"))
     entries = state["components"]
     prior = entries.get("piper")
     if prior is not None:
@@ -377,10 +375,7 @@ def _manifest_state(components: Path) -> dict:
         return {"schema": 1, "components": {}}
     if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_MANIFEST_BYTES:
         raise ValueError("Invalid managed component manifest")
-    state = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(state, dict) or state.get("schema") != 1 or not isinstance(state.get("components"), dict):
-        raise ValueError("Invalid managed component manifest")
-    return state
+    return parse_component_manifest(manifest_path.read_text(encoding="utf-8"))
 
 
 def _managed_wrapper(components: Path) -> tuple[Path | None, dict | None]:
