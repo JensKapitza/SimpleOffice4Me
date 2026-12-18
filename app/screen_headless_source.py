@@ -12,7 +12,7 @@ import secrets
 import signal
 import struct
 import tempfile
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncIterator
@@ -46,7 +46,17 @@ def _make_authority(path: Path) -> None:
 
 
 def _environment(home: Path, authority: Path, display: str = "") -> dict[str, str]:
-    result = {"PATH": "/usr/bin:/bin", "HOME": str(home), "XAUTHORITY": str(authority), "LANG": "C.UTF-8"}
+    runtime = home / "runtime"
+    result = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(home),
+        "XAUTHORITY": str(authority),
+        "LANG": "C.UTF-8",
+        "XDG_RUNTIME_DIR": str(runtime),
+        "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={runtime / 'no-system-bus'}",
+        "GDK_BACKEND": "x11",
+        "GIO_USE_VFS": "local",
+    }
     if display:
         result["DISPLAY"] = display
     return result
@@ -77,6 +87,17 @@ async def _stop_group(process) -> None:
     await asyncio.wait_for(process.wait(), 2)
 
 
+async def _close_process(process) -> None:
+    # Close the read pipe first, but still stop the group if closing fails.
+    try:
+        if process.stdout is not None:
+            transport = process.stdout._transport
+            if transport is not None:
+                transport.close()
+    finally:
+        await _stop_group(process)
+
+
 class RawFrames:
     def __init__(self, process, app, profile: LocalAppProfile):
         self._process = process
@@ -88,7 +109,10 @@ class RawFrames:
     async def read(self) -> bytes:
         if self._app.returncode is not None:
             raise EOFError("The published application has exited")
-        return await asyncio.wait_for(self._process.stdout.readexactly(self.width * self.height * 3), 5)
+        frame = await asyncio.wait_for(self._process.stdout.readexactly(self.width * self.height * 3), 5)
+        if self._app.returncode is not None:
+            raise EOFError("The published application has exited")
+        return frame
 
 
 @asynccontextmanager
@@ -102,36 +126,50 @@ async def private_x11_frames(
         raise ValueError("Capture binaries must come from deployment configuration")
     with tempfile.TemporaryDirectory(prefix="simpleoffice-headless-") as work:
         home = Path(work)
+        (home / "runtime").mkdir(mode=0o700)
         authority = home / "Xauthority"
         _make_authority(authority)
         size = f"{profile.width}x{profile.height}"
-        processes = []
-        try:
+        async with AsyncExitStack() as cleanup:
             server = await _spawn((
                 xvfb, "-displayfd", "1", "-nolisten", "tcp", "-noreset", "-auth", str(authority),
                 "-screen", "0", f"{size}x24",
             ), home, _environment(home, authority), pipe=True)
-            processes.append(server)
+            cleanup.push_async_callback(_close_process, server)
             raw = await asyncio.wait_for(server.stdout.readline(), 8)
             if not re.fullmatch(rb"[0-9]{1,5}\n", raw):
                 raise RuntimeError("The private X11 server did not start")
             display = f":{int(raw)}"
             env = _environment(home, authority, display)
             app = await _spawn(profile.argv, home, env)
-            processes.append(app)
+            cleanup.push_async_callback(_close_process, app)
             capture = await _spawn((
-                ffmpeg, "-nostdin", "-loglevel", "error", "-f", "x11grab",
+                ffmpeg, "-nostdin", "-loglevel", "error", "-filter_threads", "1", "-f", "x11grab",
                 "-framerate", str(profile.frames_per_second), "-video_size", size,
-                "-draw_mouse", "0", "-i", display, "-an", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+                "-draw_mouse", "0", "-i", display, "-an", "-pix_fmt", "rgb24",
+                "-threads", "1", "-f", "rawvideo", "pipe:1",
             ), home, env, pipe=True)
-            processes.append(capture)
+            cleanup.push_async_callback(_close_process, capture)
             yield RawFrames(capture, app, profile)
-        finally:
-            # Close read pipe transport first so child termination cannot block
-            # while asyncio's bounded reader contains unread raw frames.
-            for process in reversed(processes):
-                if process.stdout is not None:
-                    transport = process.stdout._transport
-                    if transport is not None:
-                        transport.close()
-                await _stop_group(process)
+
+
+@asynccontextmanager
+async def fixed_gedit_frames() -> AsyncIterator[RawFrames]:
+    """Open the fixed, blank Gedit capture in a dedicated isolated service.
+
+    No request values cross the process boundary. The deployed service must
+    isolate the filesystem and IPC; a fresh display is not a host sandbox.
+    """
+    from simpleoffice_linux_worker_profiles import LINUX_REMOTE_PRESETS, linux_preset_host
+
+    if not linux_preset_host() or os.geteuid() == 0:
+        raise PermissionError("The fixed Gedit launcher requires a non-root Linux worker")
+    preset = LINUX_REMOTE_PRESETS["gedit"]
+    profile = LocalAppProfile(
+        ("/usr/bin/dbus-run-session", "--", "/usr/bin/gedit"),
+        width=preset.width,
+        height=preset.height,
+        frames_per_second=5,
+    )
+    async with private_x11_frames(profile) as frames:
+        yield frames
