@@ -289,6 +289,42 @@ class ReaderRoutesTests(unittest.TestCase):
             session["simpleoffice_language"] = "de"
         self.headers = {"X-CSRF-Token": "x" * 40}
 
+    def test_shelf_labels_follow_the_language_without_translating_book_data(self):
+        from bs4 import BeautifulSoup
+
+        store = DocumentStore(self.documents)
+        store.update_metadata(self.document["document_id"], author="admin", attributes={
+            "reader_title": "Dokumente", "reader_author": "Notizen",
+        })
+        doc = store.get_document(self.document["document_id"])
+        ReadingStateStore(self.documents).save_progress(
+            doc["document_id"], "admin", {"chapter": "0", "anchor": "", "offset": 0},
+            50, reader_version(doc),
+        )
+        url = "/documents/reader"
+        query = {"q": "Dokumente", "format": "epub", "status": "reading", "sort": "author"}
+        for language, labels in {
+            "de": ("Bücherregal", "Lesefortschritt", "Sortierung", "Keine sichtbaren PDF- oder EPUB-Dokumente gefunden."),
+            "en": ("Bookshelf", "Reading progress", "Sort by", "No visible PDF or EPUB documents found."),
+        }.items():
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.get(url, query_string=query)
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                main = page.select_one("#main-content")
+                self.assertEqual(labels[0], main.h1.get_text(strip=True))
+                self.assertEqual(labels[1], main.select_one('[role="progressbar"]')["aria-label"])
+                self.assertEqual(labels[2], main.select_one('label[for="reader-sort"]').get_text(strip=True))
+                for name, value in (("format", "epub"), ("status", "reading"), ("sort", "author")):
+                    self.assertEqual(value, main.select_one(f'select[name="{name}"] option[selected]')["value"])
+                card = main.select_one(f'a[href="{url}/{doc["document_id"]}"]')
+                self.assertEqual("Dokumente", card.select_one('h2[translate="no"]').get_text(strip=True))
+                self.assertIn("Notizen", [node.get_text(strip=True) for node in card.select('[translate="no"]')])
+                self.assertEqual("Dokumente", main.select_one('[role="status"] li [translate="no"]').get_text(strip=True))
+                self.assertIn(labels[3], self.client.get(url, query_string={"q": "nonexistent-title"}).get_data(as_text=True))
+
     def test_shelf_reader_chapter_progress_and_annotation_roundtrip(self):
         shelf = self.client.get("/documents/reader")
         self.assertEqual(200, shelf.status_code)
