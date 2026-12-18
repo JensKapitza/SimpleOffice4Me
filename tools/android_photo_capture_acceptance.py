@@ -9,6 +9,8 @@ from tools.android_emulator_smoke import _adb
 APP = "de.simpleoffice4me.android"
 ORIGIN = "http://127.0.0.1:8765"
 CAPTURE = ORIGIN + "/inventory/capture"
+SNAPSHOT = ORIGIN + "/documents/images"
+PHOTO_UPLOAD = ORIGIN + "/documents/photos/upload"
 COMPONENT = re.compile(r"\b([\w.]+)/([\w.$]+)\b")
 FOREGROUND = re.compile(r"\b(?:mResumedActivity|topResumedActivity)\b")
 GALLERY_PACKAGES = {
@@ -77,7 +79,7 @@ def verify(page, serial):
     requests = []
 
     def record(request):
-        if request.method == "POST" and request.url.startswith(CAPTURE):
+        if request.method == "POST" and request.url.startswith((CAPTURE, PHOTO_UPLOAD)):
             requests.append(True)
 
     page.on("request", record)
@@ -94,5 +96,14 @@ def verify(page, serial):
             wait_for_foreground(serial, GALLERY_PACKAGES, "a system file or photo picker")
             cancel_gallery(serial)
         assert page.url == CAPTURE and not requests, "Cancel uploaded a photo or changed the inventory page"
+        page.goto(SNAPSHOT, wait_until="load")
+        page.wait_for_url(SNAPSHOT)
+        for _ in range(2):
+            page.locator("#photo-snapshot-open").click(timeout=15000)
+            wait_for_foreground(serial, cameras, "its camera app from the image page")
+            _adb("shell", "input", "keyevent", "KEYCODE_BACK", serial=serial, timeout=5)
+            wait_for_foreground(serial, {APP}, "SimpleOffice after cancelling the snapshot")
+        assert page.url == SNAPSHOT and not requests, "Cancel uploaded a photo or changed the image page"
+        assert not page.locator("#photo-snapshot-submit").is_enabled(), "Cancel enabled save without a still"
     finally:
         page.remove_listener("request", record)

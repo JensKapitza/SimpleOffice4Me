@@ -9,17 +9,24 @@ const script = template.split('<script>')[1].split('</script>')[0]
   .replace("{{ 'true' if g.language == 'en' else 'false' }}", 'false')
   .replaceAll('{{ url_for("documents.images") }}', '/documents/images');
 
-function fixture(payload, wantsOcr) {
+function fixture(payload, wantsOcr, initiallySelected = true) {
   const nodes = new Map();
+  const previews = [];
+  const released = [];
   function get(id) {
-    if (!nodes.has(id)) nodes.set(id, {disabled: false, handlers: {}, addEventListener(type, fn) { this.handlers[type] = fn; }});
+    if (!nodes.has(id)) nodes.set(id, {
+      disabled: false, handlers: {}, clicks: 0,
+      addEventListener(type, fn) { this.handlers[type] = fn; },
+      removeAttribute(name) { delete this[name]; },
+      click() { this.clicks++; },
+    });
     return nodes.get(id);
   }
   const form = get('photo-snapshot-form');
   form.action = 'https://office.example/documents/photos/upload';
   form.dataset = {photoDetailsBase: '/documents/'};
   const file = {name:'camera.jpg', size:100, lastModified:0, type:'image/jpeg'};
-  get('photo-snapshot-file').files = [file];
+  get('photo-snapshot-file').files = initiallySelected ? [file] : [];
   get('photo-snapshot-ocr').checked = wantsOcr;
   get('photo-snapshot-csrf').value = 'fixed-csrf';
   const window = {
@@ -38,8 +45,13 @@ function fixture(payload, wantsOcr) {
       if (get('photo-snapshot-ocr').checked && !get('photo-snapshot-ocr').disabled) this.set('run_ocr', '1');
     }
   }
-  vm.runInNewContext(script, {document:{getElementById:get}, window, URL, FormData, fetch});
-  return {form, get, window, requests, submit: () => form.handlers.submit({preventDefault() {}})};
+  class FixtureURL extends URL {
+    static createObjectURL(blob) { previews.push(blob); return 'blob:fixture-' + previews.length; }
+    static revokeObjectURL(src) { released.push(src); }
+  }
+  vm.runInNewContext(script, {document:{getElementById:get, querySelector:() => null},
+    window, URL:FixtureURL, FormData, fetch});
+  return {form, get, window, requests, previews, released, file, submit: () => form.handlers.submit({preventDefault() {}})};
 }
 
 test('opt-in camera OCR submits once and opens exactly the photo returned by the server', async () => {
@@ -86,4 +98,29 @@ test('wrong destination falls back to the gallery and a refused photo permits re
   for (const id of ['photo-snapshot-file', 'photo-snapshot-submit', 'photo-snapshot-ocr']) {
     assert.equal(f.get(id).disabled, false);
   }
+});
+
+test('camera launch and cancellation do not upload, then a confirmed still can be saved', async () => {
+  const f = fixture({ok:true}, false, false);
+  const input = f.get('photo-snapshot-file');
+  const save = f.get('photo-snapshot-submit');
+  assert.match(template, /id="photo-snapshot-open" type="button"/);
+  assert.equal(save.disabled, true);
+  f.get('photo-snapshot-open').handlers.click();
+  assert.equal(input.clicks, 1);
+  assert.equal(f.requests.length, 0);
+  await f.submit();
+  assert.equal(f.requests.length, 0);
+  assert.equal(save.disabled, true);
+  input.files = [f.file];
+  input.handlers.change();
+  assert.deepEqual(f.previews, [f.file]);
+  assert.equal(f.get('photo-snapshot-preview').src, 'blob:fixture-1');
+  assert.equal(f.get('photo-snapshot-preview').hidden, false);
+  assert.equal(save.disabled, false);
+  assert.equal(f.requests.length, 0);
+  await f.submit();
+  assert.equal(f.requests.length, 1);
+  f.window.listeners.pagehide({persisted:false});
+  assert.deepEqual(f.released, ['blob:fixture-1']);
 });

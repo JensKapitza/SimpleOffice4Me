@@ -41,19 +41,20 @@ final class AndroidPhotoCapture {
         this.status = status;
     }
 
-    static boolean requestedForInventory(String pageUrl, boolean capture, boolean single, String[] types) {
-        if (!isInventoryCapturePage(pageUrl)) return false;
+    static boolean requestedForCapturePage(String pageUrl, boolean capture, boolean single, String[] types) {
+        if (!isPhotoCapturePage(pageUrl)) return false;
         return requested(capture, single, types);
     }
 
-    static boolean isInventoryCapturePage(String pageUrl) {
+    static boolean isPhotoCapturePage(String pageUrl) {
         try {
             URI uri = new URI(pageUrl);
             return "http".equalsIgnoreCase(uri.getScheme())
                     && "127.0.0.1".equals(uri.getHost())
                     && uri.getPort() == 8765
                     && uri.getRawUserInfo() == null
-                    && "/inventory/capture".equals(uri.getRawPath());
+                    && ("/inventory/capture".equals(uri.getRawPath())
+                    || "/documents/images".equals(uri.getRawPath()));
         } catch (URISyntaxException | RuntimeException malformed) {
             return false;
         }
