@@ -44,7 +44,11 @@
             {% if item.status == 'installed' %}
               {% set status_label = ('Bundled in this APK' if en else 'In dieser APK enthalten') %}
             {% elif item.status == 'partial' %}
-              {% set status_label = ('Only one of FFmpeg and FFprobe was found in this APK' if en else 'Nur eines der beiden Werkzeuge FFmpeg und FFprobe wurde in dieser APK gefunden') %}
+              {% if item.android_missing_tool == 'ffmpeg' %}
+                {% set status_label = ('FFmpeg is missing from this APK' if en else 'FFmpeg fehlt in dieser APK') %}
+              {% else %}
+                {% set status_label = ('FFprobe is missing from this APK' if en else 'FFprobe fehlt in dieser APK') %}
+              {% endif %}
             {% else %}
               {% set status_label = ('FFmpeg and FFprobe are missing from this APK' if en else 'FFmpeg und FFprobe fehlen in dieser APK') %}
             {% endif %}

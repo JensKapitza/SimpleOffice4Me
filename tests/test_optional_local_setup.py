@@ -769,14 +769,14 @@ class OptionalLocalSetupTests(PublicHttpTestCase):
 
     def test_android_ffmpeg_card_reports_packaged_tools_not_desktop_installer(self):
         for language, messages in (
-            ("de", ("In dieser APK enthalten", "Nur eines der beiden Werkzeuge",
-                    "FFmpeg und FFprobe fehlen in dieser APK")),
-            ("en", ("Bundled in this APK", "Only one of FFmpeg and FFprobe",
-                    "FFmpeg and FFprobe are missing from this APK")),
+            ("de", ("In dieser APK enthalten", "FFmpeg fehlt in dieser APK",
+                    "FFprobe fehlt in dieser APK", "FFmpeg und FFprobe fehlen in dieser APK")),
+            ("en", ("Bundled in this APK", "FFmpeg is missing from this APK",
+                    "FFprobe is missing from this APK", "FFmpeg and FFprobe are missing from this APK")),
         ):
             with self.client.session_transaction() as state:
                 state["simpleoffice_language"] = language
-            for commands, expected in zip(({"ffmpeg", "ffprobe"}, {"ffprobe"}, set()), messages):
+            for commands, expected in zip(({"ffmpeg", "ffprobe"}, {"ffprobe"}, {"ffmpeg"}, set()), messages):
                 with self.subTest(language=language, commands=commands), \
                         patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}), \
                         patch.object(optional, "resolve_command", side_effect=lambda name, *_: name if name in commands else None):
