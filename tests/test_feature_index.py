@@ -317,43 +317,56 @@ class FeatureIndexTest(unittest.TestCase):
                                     expect(page).to_have_url(origin + target)
                                     expect(page.locator("#" + target_id)).to_be_visible()
                                 for width in (390, 1280):
-                                    page.set_viewport_size({"width": width, "height": 850})
-                                    page.goto(origin + "/funktionen")
-                                    help_panel = page.locator("#feature-keyboard-help")
-                                    summary = help_panel.locator("summary")
-                                    expect(summary).to_have_text("Tastenkürzel")
-                                    expect(help_panel.locator("dl")).to_be_hidden()
-                                    # The real skip link, not programmatic focus, starts this path.
-                                    page.keyboard.press("Tab")
-                                    expect(page.get_by_role("link", name="Zum Inhalt springen")).to_be_focused()
-                                    page.keyboard.press("Enter")
-                                    expect(page).to_have_url(origin + "/funktionen#main-content")
-                                    page.keyboard.press("Tab")
-                                    expect(summary).to_be_focused()
-                                    page.keyboard.press("Enter")
-                                    expect(help_panel.locator("dl")).to_be_visible()
-                                    expect(summary).to_be_focused()
-                                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
-                                    page.keyboard.press("Space")
-                                    expect(help_panel.locator("dl")).to_be_hidden()
-                                    if width == 1280:
-                                        hint = page.locator("#feature-keyboard-alt-hint")
-                                        expect(hint).to_be_hidden()
-                                        page.keyboard.down("Alt")
-                                        try:
-                                            expect(hint).to_be_visible(timeout=2500)
-                                            expect(summary).to_be_focused()
-                                            self.assertIsNone(help_panel.get_attribute("open"))
-                                        finally:
-                                            page.keyboard.up("Alt")
-                                        expect(hint).to_be_hidden()
-                                    page.get_by_role("main").get_by_role(
-                                        "link", name="Gespeicherte Auszugs-PDFs prüfen", exact=True,
-                                    ).press("Enter")
-                                    expect(page.get_by_role(
-                                        "heading", name="Gespeicherte Auszugs-PDFs prüfen", exact=True,
-                                    )).to_be_visible()
-                                    expect(page.locator("#batch-review-title")).to_have_count(0)
+                                    with browser.new_context(
+                                        viewport={"width": width, "height": 850},
+                                        locale="de-DE", is_mobile=width == 390, has_touch=width == 390,
+                                        service_workers="block", storage_state=context.storage_state(),
+                                    ) as keyboard_context:
+                                        keyboard_context.route("**/*", lambda route: route.continue_()
+                                                               if route.request.url.startswith(origin + "/")
+                                                               else route.abort())
+                                        keyboard_page = keyboard_context.new_page()
+                                        keyboard_page.goto(origin + "/funktionen")
+                                        self.assertEqual(
+                                            width == 390, keyboard_page.evaluate("navigator.maxTouchPoints > 0"),
+                                        )
+                                        help_panel = keyboard_page.locator("#feature-keyboard-help")
+                                        summary = help_panel.locator("summary")
+                                        expect(summary).to_have_text("Tastenkürzel")
+                                        expect(help_panel.locator("dl")).to_be_hidden()
+                                        # The real skip link, not programmatic focus, starts this path.
+                                        keyboard_page.keyboard.press("Tab")
+                                        skip_link = keyboard_page.get_by_role("link", name="Zum Inhalt springen")
+                                        expect(skip_link).to_be_focused()
+                                        keyboard_page.keyboard.press("Enter")
+                                        expect(keyboard_page).to_have_url(origin + "/funktionen#main-content")
+                                        keyboard_page.keyboard.press("Tab")
+                                        expect(summary).to_be_focused()
+                                        keyboard_page.keyboard.press("Enter")
+                                        expect(help_panel.locator("dl")).to_be_visible()
+                                        expect(summary).to_be_focused()
+                                        self.assertTrue(keyboard_page.evaluate(
+                                            "document.documentElement.scrollWidth <= window.innerWidth",
+                                        ))
+                                        keyboard_page.keyboard.press("Space")
+                                        expect(help_panel.locator("dl")).to_be_hidden()
+                                        if width == 1280:
+                                            hint = keyboard_page.locator("#feature-keyboard-alt-hint")
+                                            expect(hint).to_be_hidden()
+                                            keyboard_page.keyboard.down("Alt")
+                                            try:
+                                                expect(hint).to_be_visible(timeout=2500)
+                                                expect(summary).to_be_focused()
+                                                self.assertIsNone(help_panel.get_attribute("open"))
+                                            finally:
+                                                keyboard_page.keyboard.up("Alt")
+                                            expect(hint).to_be_hidden()
+                                        title = "Gespeicherte Auszugs-PDFs prüfen"
+                                        keyboard_page.get_by_role("main").get_by_role(
+                                            "link", name=title, exact=True,
+                                        ).press("Enter")
+                                        expect(keyboard_page.get_by_role("heading", name=title, exact=True)).to_be_visible()
+                                        expect(keyboard_page.locator("#batch-review-title")).to_have_count(0)
                             else:
                                 page.goto(origin + "/funktionen")
                                 row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")
