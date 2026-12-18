@@ -181,8 +181,9 @@ def main() -> int:
 
             page.on("response", record_response)
 
-            # The smoke checks below use German labels. Select that locale
-            # explicitly now that English is the anonymous-session default.
+            # The smoke checks below use German labels. First exercise the
+            # shared selector on a narrow viewport using the keyboard.
+            page.set_viewport_size({"width": 390, "height": 844})
             login_response = page.goto(
                 f"{BASE_URL}/auth/login", wait_until="domcontentloaded"
             )
@@ -190,9 +191,29 @@ def main() -> int:
                 status = login_response.status if login_response else "no-response"
                 raise RuntimeError(f"Anmeldeseite nicht erreichbar: {status}")
             validate_same_origin_target(base_url=BASE_URL, target_url=page.url)
+            language_form = page.locator('form[action="/auth/language"]')
+            english_button = language_form.locator('button[name="language"][value="en"]')
+            german_button = language_form.locator('button[name="language"][value="de"]')
+            if page.locator("html").get_attribute("lang") == "de":
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    english_button.click()
+            if page.locator("html").get_attribute("lang") != "en":
+                raise AssertionError("Expected the English login before checking the German choice")
+            german_label = " ".join(german_button.inner_text().split())
+            if "Deutsch · German" not in german_label:
+                raise AssertionError(f"Expected bilingual German label, got {german_label!r}")
+            german_button.scroll_into_view_if_needed()
             with page.expect_navigation(wait_until="domcontentloaded"):
-                page.get_by_role("button", name="German", exact=True).click()
+                german_button.press("Enter")
+            if page.locator("html").get_attribute("lang") != "de":
+                raise AssertionError("The explicit language choice did not change the login language")
+            english_label = " ".join(english_button.inner_text().split())
+            if "English · Englisch" not in english_label:
+                raise AssertionError(f"Expected bilingual English label, got {english_label!r}")
+            if page.locator("html").evaluate("element => element.scrollWidth") > 390:
+                raise AssertionError("The bilingual login language selector causes horizontal overflow")
             validate_same_origin_target(base_url=BASE_URL, target_url=page.url)
+            page.set_viewport_size({"width": 1440, "height": 1000})
 
             register_response = page.goto(
                 f"{BASE_URL}/auth/register", wait_until="domcontentloaded"
@@ -234,6 +255,15 @@ def main() -> int:
                 raise RuntimeError("Anmeldung des Browser-Testbenutzers ist fehlgeschlagen.")
 
             page.wait_for_selector("nav[aria-label='Hauptnavigation']")
+            current_view = f"{BASE_URL}/documents/?language-check=1"
+            page.goto(current_view, wait_until="domcontentloaded")
+            langform = page.locator("form[data-interface-language-change]")
+            for code, button_text in (("en", "Übernehmen"), ("de", "Apply")):
+                langform.locator('select[name="language"]').select_option(code)
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    langform.get_by_role("button", name=button_text, exact=True).press("Enter")
+                if page.url != current_view or page.locator("html").get_attribute("lang") != code:
+                    raise AssertionError("Language switch did not reload the same URL with the selected language")
 
             run_mcp_smoke(page, output_dir=OUTPUT_DIR, run_id=RUN_ID, checks=summary["mcp_ui"]["checks"])
             run_litellm_smoke(page, output_dir=OUTPUT_DIR, checks=summary.setdefault("litellm_ui", {"checks": []})["checks"])
