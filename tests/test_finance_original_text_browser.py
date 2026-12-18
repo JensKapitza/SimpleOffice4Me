@@ -82,14 +82,11 @@ class FinanceOriginalTextBrowserTests(PublicHttpTestCase):
                                     view.get_by_role("link", name=choose, exact=True).press("Enter")
                                     expect(view.get_by_role("heading", name=merchant, exact=True)).to_be_visible()
                                     expect(view.get_by_text("Zeit-17", exact=True)).to_be_visible()
-                                    original_card = view.locator("section").filter(
-                                        has=view.get_by_role("heading", name=merchant, exact=True)
-                                    )
+                                    original_card = view.get_by_role("region", name=merchant, exact=True)
+                                    expect(original_card).to_have_count(1)
                                     expect(original_card.get_by_role("button", name=confirm, exact=True)
                                            ).to_have_accessible_description(re.compile(re.escape(merchant)))
-                                    duplicate_cards = view.locator("section").filter(
-                                        has=view.get_by_role("heading", name=indistinguishable, exact=True)
-                                    )
+                                    duplicate_cards = view.get_by_role("region", name=indistinguishable, exact=True)
                                     expect(duplicate_cards).to_have_count(2)
                                     amount_label = ("Amount to assign (EUR)" if language == "en"
                                                     else "Zuordnungsbetrag (EUR)")
