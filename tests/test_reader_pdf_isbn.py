@@ -296,8 +296,13 @@ class ReaderIsbnRouteTests(unittest.TestCase):
 class ReaderIsbnBrowserTests(PublicHttpTestCase):
     def test_mobile_reader_form_locates_isbn_on_last_page_of_large_pdf(self):
         from playwright.sync_api import expect, sync_playwright
+        from app.object_store import ObjectStore
         from tests.test_inventory_work_hub_browser import app_origin
 
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        entry = objects.create({"type": "book", "name": "Harbor Geometry",
+                                "fields": {"isbn": "0-306-40615-2"}}, "owner")
+        objects.create({"type": "book", "name": "Title only 9780306406157"}, "owner")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "isbn-fixture.pdf"
             write_pdf(source, [["First page"], ["ISBN 9780131103627"], ["ISBN 9780306406157"]],
@@ -350,6 +355,25 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                     back.click()
                 expect(page).to_have_url(origin + prefix)
                 expect(page.get_by_role("button", name=search_label, exact=True)).to_be_visible()
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.get_by_role("button", name=search_label, exact=True).press("Enter")
+                label = "Search library for ISBN" if english else "ISBN im Bücherregal suchen"
+                with page.expect_navigation(wait_until="domcontentloaded") as response:
+                    page.get_by_role("button", name=f"{label} 9780306406157", exact=True).press("Enter")
+                self.assertEqual(200, response.value.status)
+                expect(page).to_have_url(origin + "/library/isbn-lookup")
+                lookup = page.locator("#main-content")
+                heading = "ISBN in library" if english else "ISBN im Bücherregal"
+                expect(lookup.get_by_role("heading", name=heading, exact=True)).to_be_visible()
+                book = lookup.get_by_role("link", name=f"Harbor Geometry · #{entry['display_id']}", exact=True)
+                expect(book).to_be_visible()
+                self.assertIn(entry["object_id"], book.get_attribute("href"))
+                expect(lookup.get_by_text("Title only", exact=False)).to_have_count(0)
+                for width in (320, 390):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    self.assertLessEqual(lookup.evaluate("el => el.scrollWidth"), width)
+                if screenshot_dir:
+                    page.screenshot(path=str(Path(screenshot_dir) / "03-library-lookup.png"))
             finally:
                 browser.close()
 
