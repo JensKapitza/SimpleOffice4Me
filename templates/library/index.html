@@ -32,7 +32,7 @@
   {% endif %}
 
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
-  {% if captured_item %}<div class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" aria-live="polite"><span>Buch <strong>#{{ captured_item.display_id }} · {{ captured_item.name }}</strong> ist im Inventar gespeichert und {{ captured_item.library_location_path }} zugeordnet.</span><a class="btn btn-sm btn-success" href="{{ url_for('inventory.item_detail', object_id=captured_item.object_id) }}">Inventareintrag öffnen</a></div>{% endif %}
+  {% if captured_item %}<div class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" aria-live="polite"><span>Buch <strong>#{{ captured_item.display_id }} · <span translate="no">{{ captured_item.name }}</span></strong> ist im Inventar gespeichert und {{ captured_item.library_location_path }} zugeordnet.</span><a class="btn btn-sm btn-success" href="{{ url_for('inventory.item_detail', object_id=captured_item.object_id) }}">Inventareintrag öffnen</a></div>{% endif %}
   {% if duplicate_suggestions %}
   <div class="alert alert-info" role="status" aria-live="polite">
     <strong>{{ 'Possible duplicates' if g.language == 'en' else 'Mögliche Dubletten' }} ({{ 'proposal only, nothing changed' if g.language == 'en' else 'nur Vorschlag, nichts geändert' }}):</strong>
@@ -218,7 +218,7 @@
             <td><input class="form-check-input" type="checkbox" name="object_id" value="{{ book.object_id }}" aria-label="{{ book.name }} für Etikett oder Export auswählen"></td>
             <td><a href="{{ url_for('inventory.item_detail', object_id=book.object_id) }}">#{{ book.display_id }}</a></td>
             <td>
-              {% call disclosure(book.name, lazy=true) %}
+              {% call disclosure(book.name, lazy=true, original_label=true) %}
                 {% for key, label in book_fields %}
                 {% set value = book.fields.get(key) or (book.fields.get('publication_year') if key == 'year' else '') %}
                 {% if value %}<p class="mb-1" data-record-field="{{ key }}">{{ label }}: {{ value }}</p>{% endif %}
