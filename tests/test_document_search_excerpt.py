@@ -117,7 +117,7 @@ class DocumentSearchExcerptHttpTests(PublicHttpTestCase):
                                         context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                                         page = context.new_page()
                                         page.goto(origin + "/documents/search", wait_until="load")
-                                        field = page.locator('#main-content input[name="q"]')
+                                        field = page.locator("#main-content").get_by_role("search").get_by_role("searchbox")
                                         field.fill("text:Zeit")
                                         with page.expect_navigation(wait_until="load"):
                                             field.press("Enter")
