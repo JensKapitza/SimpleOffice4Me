@@ -322,10 +322,11 @@ def main() -> int:
                 try:
                     if response.status != 204:
                         raise AssertionError(f"Unexpected language response: {response.status}")
-                    gross.fill("42.90")
                     receipt_file.set_input_files({
                         "name": "language-response-guard.txt", "mimeType": "text/plain", "buffer": b"synthetic receipt",
                     })
+                    gross.fill("42.90")
+                    expect(receipt_file.locator("xpath=ancestor::form[1]")).to_have_attribute("data-so-dirty", "1")
                 finally:
                     route.fulfill(response=response)
 
@@ -336,15 +337,23 @@ def main() -> int:
             page.on("request", record_delayed_post)
             page.route(language_url, hold_language_change)
             try:
-                langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
-                expect(langform.locator("[data-interface-language-saved-with-edits]")).to_contain_text(
-                    "Sprache gespeichert"
-                )
-                if (delayed_posts != [language_url] or page.url != receipt_url
-                        or page.locator("html").get_attribute("lang") != "de"
-                        or gross.input_value() != "42.90"
-                        or receipt_file.evaluate("element => element.files[0]?.name") != "language-response-guard.txt"):
-                    raise AssertionError("Language response submitted, cleared, or reloaded unsaved inputs")
+                with page.expect_response(
+                    lambda response: response.url == language_url and response.request.method == "POST"
+                ) as delivered:
+                    langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
+                if delivered.value.status != 204:
+                    raise AssertionError("Browser did not receive the real successful language response")
+                saved = langform.locator("[data-interface-language-saved-with-edits]")
+                expect(saved).to_be_visible()
+                expect(saved).to_contain_text("Sprache gespeichert")
+                expect(langform).not_to_have_attribute("aria-busy", "true")
+                if delayed_posts != [language_url]:
+                    raise AssertionError(f"Expected exactly one language POST, observed {len(delayed_posts)} POSTs")
+                expect(page).to_have_url(receipt_url)
+                expect(page.locator("html")).to_have_attribute("lang", "de")
+                expect(gross).to_have_value("42.90")
+                if receipt_file.evaluate("element => element.files[0]?.name") != "language-response-guard.txt":
+                    raise AssertionError("The delayed language response did not preserve the synthetic attachment")
             finally:
                 page.unroute(language_url, hold_language_change)
                 page.remove_listener("request", record_delayed_post)
