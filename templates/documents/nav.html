@@ -170,7 +170,7 @@
           </form>
         {% endif %}
 
-        <form method="post" action="{{ url_for('documents.set_language') }}" class="px-xxl-2" data-interface-language-change>
+        <form method="post" action="{{ url_for('documents.set_language') }}" class="px-xxl-2" data-interface-language-change data-no-unsaved-guard="true">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <label class="visually-hidden" for="language">{{ tr('lang.label') }}</label>
           <div class="input-group input-group-sm">
@@ -179,6 +179,7 @@
             </select>
             <button type="submit" class="btn btn-outline-light">{{ 'Apply' if g.language == 'en' else 'Übernehmen' }}</button>
           </div>
+          <p class="small text-warning mb-0" role="status" hidden data-interface-language-pending>{{ 'Save or discard your unsaved changes before switching languages. Your language was not changed.' if g.language == 'en' else 'Speichere oder verwirf deine offenen Änderungen, bevor du die Sprache wechselst. Deine Sprache wurde nicht geändert.' }}</p>
           <p class="small text-warning mb-0" role="status" hidden data-interface-language-error>{{ 'Could not change the language. Reload and try again.' if g.language == 'en' else 'Sprache konnte nicht geändert werden. Lade die Seite neu und versuch es noch einmal.' }}</p>
         </form>
 

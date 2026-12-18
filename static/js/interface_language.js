@@ -3,6 +3,14 @@
   document.addEventListener("submit", async event => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.matches("[data-interface-language-change]")) return;
+    const pending = form.querySelector("[data-interface-language-pending]");
+    const hasOtherEdits = Array.from(document.querySelectorAll('form[data-so-dirty="1"]'))
+      .some(dirtyForm => dirtyForm !== form);
+    if (pending) pending.hidden = !hasOtherEdits;
+    if (hasOtherEdits) {
+      event.preventDefault();
+      return;
+    }
     if (typeof window.fetch !== "function") return;
     event.preventDefault();
     if (form.getAttribute("aria-busy") === "true") return;
