@@ -24,6 +24,7 @@
       'changed': 'This archived PDF was replaced. Review the current file before trying again.' if en else 'Das archivierte PDF wurde ersetzt. Prüfe die aktuelle Datei, bevor du es erneut analysierst.',
       'invalid_photo': 'Choose a JPEG photo for the single-page preview.' if en else 'Wähle ein JPEG-Foto für die einseitige Vorschau.',
       'large': 'The file is too large.' if en else 'Die Datei überschreitet das Größenlimit.',
+      'photo_large': 'The photo is too large for this preview. Take a lower-resolution photo or use a PDF.' if en else 'Das Foto ist zu groß für die Vorschau. Nimm es mit kleinerer Auflösung auf oder verwende ein PDF.',
       'unreadable': 'This page could not be analysed.' if en else 'Diese Seite konnte nicht analysiert werden.',
     } %}
     <div class="alert alert-warning" role="alert">{{ errors.get(error, errors.unreadable) }}</div>
@@ -67,6 +68,10 @@
         <button id="scan-camera-open" class="btn btn-outline-primary" type="button" hidden>{{ 'Open camera' if en else 'Kamera öffnen' }}</button>
         <img id="scan-camera-image" class="img-fluid rounded my-2" style="max-height:16rem;width:auto" alt="{{ 'Selected statement photo' if en else 'Ausgewähltes Kontoauszugfoto' }}" hidden>
         <button id="scan-camera-preview" class="btn btn-primary" type="submit">{{ 'Analyse photo' if en else 'Foto analysieren' }}</button>
+        <p id="scan-camera-status" class="small text-secondary mt-2 mb-0" role="status"
+           data-max-bytes="{{ photo_max_bytes }}" data-max-pixels="{{ photo_max_pixels }}"
+           data-too-large="{{ 'Take a lower-resolution photo or use a PDF.' if en else 'Nimm ein Foto mit kleinerer Auflösung auf oder verwende ein PDF.' }}"
+           data-unreadable="{{ 'The photo could not be opened.' if en else 'Das Foto konnte nicht geöffnet werden.' }}"></p>
       </form>
     </section>
     <script defer src="{{ url_for('static', filename='js/finance_scan_camera.js') }}"></script>

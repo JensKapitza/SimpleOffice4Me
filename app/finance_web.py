@@ -482,12 +482,13 @@ def statement_preview():
 def statement_scan_sample():
     from .finance_scan_group_rules import apply_group_examples
     from .finance_scan_profiles import FolderScanProfiles
-    from .finance_scan_sample import render_scan_photo, render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES
-    from .finance_scan_sample import SCAN_SAMPLE_SLOT
+    from .finance_scan_sample import render_scan_photo, render_scan_sample, ScanPhotoTooLarge
+    from .finance_scan_sample import SCAN_PHOTO_MAX_PIXELS, SCAN_SAMPLE_LIMIT_BYTES, SCAN_SAMPLE_SLOT
     from .private_read_aloud import ReadAloudError
 
     profiles = FolderScanProfiles(_root())
     owner = _scan_profile_owner()
+    limit = min(_finance_controls()[0], SCAN_SAMPLE_LIMIT_BYTES)
 
     def show(*, result=None, error="", status=200, applied=None, photo_source=False):
         folders = []
@@ -505,7 +506,8 @@ def statement_scan_sample():
                 folders.append((item, current.version if current else 0))
         return _private_finance_response(make_response(
             render_template("finance/scan_sample.html", result=result, error=error, folders=folders,
-                            applied=applied, photo_source=photo_source), status,
+                            applied=applied, photo_source=photo_source,
+                            photo_max_bytes=limit, photo_max_pixels=SCAN_PHOTO_MAX_PIXELS), status,
         ))
 
     if request.method == "GET":
@@ -539,10 +541,9 @@ def statement_scan_sample():
         and 1 <= int(page_value) <= 100
     ):
         return show(error="invalid", status=400)
-    limit = min(_finance_controls()[0], SCAN_SAMPLE_LIMIT_BYTES)
     payload = upload.stream.read(limit + 1)
     if len(payload) > limit:
-        return show(error="large", status=413)
+        return show(error="photo_large" if photo_source else "large", status=413)
     if photo_source:
         if page_value != "1" or not payload.startswith(b"\xff\xd8\xff"):
             return show(error="invalid_photo", status=400)
@@ -553,6 +554,8 @@ def statement_scan_sample():
     try:
         sample = (render_scan_photo(payload, language=g.language) if photo_source
                   else render_scan_sample(payload, int(page_value), language=g.language))
+    except ScanPhotoTooLarge:
+        return show(error="photo_large", status=413)
     except ReadAloudError as exc:
         return show(error="busy" if exc.status == 503 else "unreadable", status=exc.status)
     except (OSError, ValueError):

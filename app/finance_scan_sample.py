@@ -19,7 +19,7 @@ from .reader_speech_text import bounded_tool_output
 SCAN_SAMPLE_LIMIT_BYTES = 16 * 1024 * 1024
 SCAN_SAMPLE_SLOT = BoundedSemaphore(1)
 _SAMPLE_MAX_EDGE = 1400
-_PHOTO_MAX_PIXELS = 24_000_000
+SCAN_PHOTO_MAX_PIXELS = 24_000_000
 _PHOTO_WORK_EDGE = 3600
 
 
@@ -60,6 +60,10 @@ def render_scan_sample(payload: bytes, page: int, *, language: str) -> ScanSampl
         return render_staged_scan_sample(source, page, language=language)
 
 
+class ScanPhotoTooLarge(ValueError):
+    """The selected photo exceeds the preview pixel limit."""
+
+
 def render_scan_photo(payload: bytes, *, language: str) -> ScanSample:
     """Preview a single JPEG via an unpersisted, bounded PDF working copy."""
     from PIL import Image, ImageOps
@@ -71,10 +75,12 @@ def render_scan_photo(payload: bytes, *, language: str) -> ScanSample:
         try:
             opened = Image.open(BytesIO(payload), formats=["JPEG"])
         except Image.DecompressionBombError as oversized:
-            raise ValueError("statement photo too large") from oversized
+            raise ScanPhotoTooLarge("statement photo too large") from oversized
         with opened as image:
-            if min(image.size) < 1 or image.width * image.height > _PHOTO_MAX_PIXELS:
-                raise ValueError("statement photo too large")
+            if min(image.size) < 1:
+                raise ValueError("invalid statement photo dimensions")
+            if image.width * image.height > SCAN_PHOTO_MAX_PIXELS:
+                raise ScanPhotoTooLarge("statement photo too large")
             # Normalize orientation and use a fresh raster without the original EXIF/GPS.
             with ImageOps.exif_transpose(image) as oriented:
                 oriented.thumbnail((_PHOTO_WORK_EDGE, _PHOTO_WORK_EDGE), Image.Resampling.LANCZOS)

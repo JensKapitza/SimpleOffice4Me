@@ -121,6 +121,14 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             self.assertIn("Quelle: Foto".encode(), result.data)
         self.assertFalse(any(self.root.rglob("sample.jpg")))
         self.assertFalse(any(self.root.rglob("photo-work.pdf")))
+        with patch("app.finance_web._finance_controls", return_value=(32, 60)):
+            too_many_bytes = submit(contents)
+        with patch("app.finance_scan_sample.SCAN_PHOTO_MAX_PIXELS", 10_000):
+            too_many_pixels = submit(contents)
+        for response in (too_many_bytes, too_many_pixels):
+            self.assertEqual(response.status_code, 413)
+            self.assertIn("kleinerer Auflösung".encode(), response.data)
+            self.assertEqual(response.headers["Cache-Control"], "private, no-store")
 
     def test_valid_large_pdf_reaches_sample_handler(self):
         from reportlab.pdfgen import canvas
