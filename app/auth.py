@@ -103,9 +103,9 @@ def _google_config() -> dict[str, str] | None:
 
 
 def _login_user(user) -> None:
-    from .interface_language import account_language, supported_language
+    from .interface_language import login_language
 
-    language = account_language(user) or supported_language(session.get("simpleoffice_language"))
+    language = login_language(user, session)
     session.clear()
     if language:
         session["simpleoffice_language"] = language
@@ -202,6 +202,7 @@ def set_session_language():
     language = supported_language(request.form.get("language"))
     if language:
         save_account_language(getattr(g, "user", None), language)
+        session.pop("simpleoffice_language_logout_hint", None)
         session["simpleoffice_language"] = language
     return redirect(url_for('auth.login', view="clock" if request.args.get("view") == "clock" else None))
 
@@ -452,6 +453,7 @@ def logout():
     session.clear()
     if language:
         session["simpleoffice_language"] = language
+        session["simpleoffice_language_logout_hint"] = True
     return redirect(url_for('home'))
 
 

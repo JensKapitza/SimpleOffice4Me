@@ -223,6 +223,32 @@ class AuthLanguageWebTest(unittest.TestCase):
                                       "_csrf_token":self.csrf(other)})
         self.assertIn('<html lang="en"', other.get("/", follow_redirects=True).get_data(as_text=True))
 
+    def test_same_browser_distinguishes_logout_hint_from_explicit_login_choice(self):
+        client = self.login()
+        client.post("/documents/settings/language", data={
+            "_csrf_token": self.csrf(client, "/documents/settings"), "language": "de",
+        })
+        client.post("/auth/logout", data={"_csrf_token": self.csrf(client, "/documents/settings")})
+        self.assertIn("<h1>Anmelden</h1>", client.get("/auth/login").get_data(as_text=True))
+        with app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO user(username,password) VALUES (?,?)", ("other", hash_password(self.password)))
+            db.commit()
+
+        def login_other():
+            client.post("/auth/login", data={"username": "other", "password": self.password,
+                                            "_csrf_token": self.csrf(client)})
+            return client.get("/", follow_redirects=True).get_data(as_text=True)
+
+        self.assertIn('<html lang="en"', login_other())
+        client.post("/auth/logout", data={"_csrf_token": self.csrf(client, "/auth/login")})
+        client.post("/auth/language", data={"_csrf_token": self.csrf(client), "language": "de"})
+        self.assertIn('<html lang="de"', login_other())
+        with app.app_context():
+            self.assertIsNone(get_db().execute(
+                "SELECT interface_language FROM user WHERE username=?", ("other",)
+            ).fetchone()[0])
+
     def test_invalid_language_and_external_destination_do_not_change_preference(self):
         client = self.login()
         token = self.csrf(client, "/documents/settings")

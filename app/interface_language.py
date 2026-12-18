@@ -26,6 +26,14 @@ def account_language(user) -> str | None:
     return None
 
 
+def login_language(user, session_state) -> str | None:
+    """A signed-out greeting is not a preference for a different account."""
+    preferred = account_language(user)
+    if preferred or session_state.get("simpleoffice_language_logout_hint"):
+        return preferred
+    return supported_language(session_state.get("simpleoffice_language"))
+
+
 def save_account_language(user, language: str) -> None:
     from .db import get_db
 
