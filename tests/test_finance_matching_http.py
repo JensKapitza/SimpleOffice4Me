@@ -86,9 +86,19 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         self.assertEqual("", href.query)
         self.assertEqual(200, self.client.get(href.path).status_code)
         self.assertEqual([], self.store.transaction_matches(self.transaction["transaction_id"], "match-user"))
-        with patch("app.finance_web.has_feature", return_value=False):
-            denied = self.client.get(self.url)
+        with app.app_context():
+            auth_db = db.get_db()
+            auth_db.execute(
+                "INSERT INTO user_permission(user_id, feature, enabled, updated_at) "
+                "SELECT id, 'documents', 0, CURRENT_TIMESTAMP FROM user WHERE username=?",
+                ("match-user",),
+            )
+            auth_db.commit()
+        denied = self.client.get(self.url)
+        self.assertEqual(200, denied.status_code)
         self.assertNotIn(b"#new-receipt-heading", denied.data)
+        self.assertEqual(403, self.client.get(href.path).status_code)
+        self.assertEqual([], self.store.transaction_matches(self.transaction["transaction_id"], "match-user"))
 
     def test_confirmation_rejects_forged_candidate_and_keeps_bank_transaction_unchanged(self):
         proposal = {"source_type": "contract", "source_id": "current-contract", "score": 85}
