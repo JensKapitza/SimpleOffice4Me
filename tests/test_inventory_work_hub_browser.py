@@ -97,6 +97,12 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
                             )
                             row = link.locator("xpath=ancestor::tr[1]")
                             expect(row.locator("summary")).to_have_text(title)
+                            action = "select for label or export" if language == "en" else "für Etikett oder Export auswählen"
+                            choose = row.get_by_role("checkbox", name=f"{title} {action}", exact=True)
+                            choose.press("Space")
+                            expect(choose).to_be_checked()
+                            choose.press("Space")
+                            expect(choose).not_to_be_checked()
                             link.press("Enter")
                             expect(page).to_have_url(origin + target)
                             expect(page.locator("main h1")).to_have_text(title)

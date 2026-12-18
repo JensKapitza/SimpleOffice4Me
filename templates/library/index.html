@@ -215,7 +215,7 @@
         <div class="table-responsive"><table class="table table-sm mb-0">
           <thead><tr><th scope="col">Auswahl</th><th scope="col">Nr.</th><th scope="col">Buch</th><th scope="col">Standort</th><th scope="col">Aktion</th></tr></thead>
           <tbody>{% for book in books %}<tr>
-            <td><input class="form-check-input" type="checkbox" name="object_id" value="{{ book.object_id }}" aria-label="{{ book.name }} für Etikett oder Export auswählen"></td>
+            <td><label class="mb-0"><input class="form-check-input" type="checkbox" name="object_id" value="{{ book.object_id }}"><span class="visually-hidden"><span translate="no">{{ book.name }}</span> {{ 'select for label or export' if en else 'für Etikett oder Export auswählen' }}</span></label></td>
             <td><a href="{{ url_for('inventory.item_detail', object_id=book.object_id) }}">#{{ book.display_id }}</a></td>
             <td>
               {% call disclosure(book.name, lazy=true, original_label=true) %}

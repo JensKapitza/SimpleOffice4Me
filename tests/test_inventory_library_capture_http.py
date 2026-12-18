@@ -113,6 +113,14 @@ class InventoryLibraryCaptureHttpContracts(unittest.TestCase):
                     self.assertEqual(language, html.html["lang"])
                     self.assertIn(name, [entry.get_text(strip=True) for entry in html.select(target)])
                     self.assertIsNone(html.select_one("main[translate='no']"))
+                    if path == response.location:
+                        checkbox = html.select_one(f'input[name="object_id"][value="{item_id}"]')
+                        self.assertIsNotNone(checkbox)
+                        label = checkbox.find_parent("label")
+                        self.assertIsNotNone(label)
+                        self.assertEqual(name, label.select_one('span[translate="no"]').get_text(strip=True))
+                        suffix = "select for label or export" if language == "en" else "für Etikett oder Export auswählen"
+                        self.assertEqual(f"{name} {suffix}", label.get_text(" ", strip=True))
 
     def test_capture_uses_the_shelf_selected_in_the_editable_assignment_field(self):
         other = LibraryStore(self.document_root).create_location("Regal B", "capture-member")
