@@ -1,4 +1,5 @@
 """Checks for the compact action menu in short browser windows."""
+import os
 import re
 import shutil
 import unittest
@@ -25,9 +26,16 @@ class CompactActionMenuTests(unittest.TestCase):
         self.assertIn("min-height: 48px;", styles)
 
 
-@unittest.skipUnless(sync_playwright and shutil.which("chromium"),
-                     "Chromium and Playwright are needed for layout checks")
 class CompactActionMenuLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        required = os.environ.get("SIMPLEOFFICE_SHORT_WORKSPACE_BROWSER") == "1"
+        if required and sync_playwright is None:
+            raise RuntimeError("The required short-viewport test needs Playwright")
+        cls.chromium_path = None if required else shutil.which("chromium")
+        if not required and (sync_playwright is None or not cls.chromium_path):
+            raise unittest.SkipTest("Chromium and Playwright are needed for layout checks")
+
     def test_short_window_keeps_first_and_last_actions_reachable(self):
         # Use the production stylesheet with an already open menu. Opening,
         # closing and action order are covered in test_mobile_workspace_browser.
@@ -39,7 +47,7 @@ class CompactActionMenuLayoutTests(unittest.TestCase):
             + '</div><button class="so-fab">+</button></div>'
         )
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+            browser = pw.chromium.launch(executable_path=self.chromium_path)
             try:
                 for width, height in ((740, 360), (390, 844), (1280, 720)):
                     with self.subTest(width=width, height=height):
