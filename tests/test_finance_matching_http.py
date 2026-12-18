@@ -198,6 +198,10 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
             self.assertEqual('24.90', amount['value'])
             described_by = form.select_one('button[type=submit]')['aria-describedby']
             self.assertEqual(described_by, amount['aria-describedby'])
+            field_label = form.find("label", attrs={"for": amount["id"]})
+            label_text = field_label.find(id=amount.get("aria-labelledby"))
+            self.assertIsNotNone(label_text)
+            self.assertEqual("Zuordnungsbetrag (EUR)", label_text.get_text(strip=True))
             descriptions = [page.find(id=value).get_text(' ', strip=True) for value in described_by.split()]
             self.assertIn('Nordlicht Handel', descriptions)
             self.assertIn(gross.replace('.', ',') + ' EUR', ' '.join(descriptions))

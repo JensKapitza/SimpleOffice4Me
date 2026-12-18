@@ -94,8 +94,10 @@ class FinanceOriginalTextBrowserTests(PublicHttpTestCase):
                                         literal = (gross if language == "en" else gross.replace(".", ",")) + " EUR"
                                         card = duplicate_cards.filter(has_text=literal)
                                         expect(card).to_have_count(1)
-                                        amount = card.get_by_role("textbox", name=amount_label, exact=True)
+                                        amount = card.locator('input[name="allocated_amount"]')
                                         action = card.get_by_role("button", name=confirm, exact=True)
+                                        expect(card.locator("label .so-field-help")).to_be_visible()
+                                        expect(amount).to_have_accessible_name(amount_label)
                                         expect(amount).to_have_value("24.90")
                                         description = re.compile(re.escape(indistinguishable) + r".*" + re.escape(literal))
                                         expect(amount).to_have_accessible_description(description)
