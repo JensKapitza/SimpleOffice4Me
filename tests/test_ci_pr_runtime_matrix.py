@@ -71,6 +71,7 @@ class PullRequestRuntimeMatrixTests(unittest.TestCase):
             "tests.test_library_catalog_json_preview",
             "tests.test_library_catalog_json_preview_http",
             "tests.test_library_catalog_json_preview_page",
+            "tests.test_library_metadata_filters_http",
             "tests.test_library_catalog_json_confirm_service",
             "tests.test_library_catalog_json_confirm_http",
             "tests.test_library_import_identity_domains",
