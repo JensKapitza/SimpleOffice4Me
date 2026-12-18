@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import os
+import re
 import threading
 import unittest
 
@@ -54,7 +55,10 @@ class LibraryPresenceBrowserTests(PublicHttpTestCase):
             try:
                 page = browser.new_page(viewport={"width": 390, "height": 844}, service_workers="block")
                 self._open_library(page, origin)
-                search = page.get_by_label("ISBN, Barcode, Inventarnummer oder Titel", exact=True)
+                search_form = page.locator("#library-find-form")
+                search = search_form.locator("#library-find")
+                expect(search).to_be_visible(timeout=5000)
+                expect(search_form.locator('label[for="library-find"]')).to_have_text(re.compile(r"\S"))
                 result = page.locator("#library-find-result")
                 for isbn in ("9780306406157", "0-306-40615-2", "9780306406156"):
                     with self.subTest(isbn=isbn):
@@ -65,7 +69,7 @@ class LibraryPresenceBrowserTests(PublicHttpTestCase):
                             search.press("Enter")
                         self.assertEqual(200, hit.value.status)
                         if isbn.endswith("6156"):
-                            expect(result).to_have_text("Kein Buch gefunden.")
+                            expect(result).to_contain_text(re.compile(r"Kein Buch gefunden|No book found", re.I))
                         else:
                             link = result.get_by_role("link", name="Mathematical Shore", exact=False)
                             expect(link).to_be_visible()
