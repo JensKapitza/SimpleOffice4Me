@@ -11,6 +11,8 @@
   let controller = null;
   let timer = null;
   let sequence = 0;
+  let opener = null;
+  let opening = false;
 
   const clearResults = () => list.replaceChildren();
 
@@ -98,26 +100,22 @@
   };
 
   const open = () => {
-    if (!modal) return;
+    if (!modal) return false;
+    if (opening) return true;
+    opening = true;
+    opener = document.activeElement;
     modal.show();
-    window.setTimeout(() => input.focus(), 120);
+    return true;
   };
 
   document.querySelectorAll('[data-v3-search-open]').forEach(
     (button) => button.addEventListener('click', open)
   );
 
-  document.addEventListener('keydown', (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-      event.preventDefault();
-      open();
-    }
-    const tag = document.activeElement?.tagName || '';
-    if (event.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) {
-      event.preventDefault();
-      open();
-    }
+  document.addEventListener('simpleoffice:open-search', (event) => {
+    if (open()) event.preventDefault();
   });
+  modalEl.addEventListener('shown.bs.modal', () => input.focus());
 
   input.addEventListener('input', () => {
     window.clearTimeout(timer);
@@ -133,9 +131,19 @@
   });
 
   modalEl.addEventListener('hidden.bs.modal', () => {
+    window.clearTimeout(timer);
     if (controller) controller.abort();
+    sequence++;
     input.value = '';
     clearResults();
     status.textContent = '';
+    const restore = opener;
+    opener = null;
+    opening = false;
+    if (restore instanceof HTMLElement && restore.isConnected
+        && restore !== document.body && (document.activeElement === document.body
+        || modalEl.contains(document.activeElement))) {
+      restore.focus({preventScroll: true});
+    }
   });
 })();
