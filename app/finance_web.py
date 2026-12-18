@@ -45,11 +45,12 @@ from .finance_fints_balances import fetch_balance
 from .finance_fints_sync import FinTSSyncService
 from .finance_browser_download import capture_santander_statement
 from .finance_match_adapters import proposals_for_transaction
+from .finance_manual_receipts import register_manual_receipts
 from .safe_paths import safe_filename
 from .translations import translate
 
 bp = Blueprint("finance", __name__, url_prefix="/finances")
-
+register_manual_receipts(bp)
 
 def _root() -> Path:
     return Path(current_app.config["DOCUMENT_ROOT"]).expanduser().resolve()
@@ -929,8 +930,9 @@ def transaction_matches(transaction_id: str):
     try:
         store = _store()
         transaction = store.bank_transaction(transaction_id, actor)
+        can_enter_receipt = has_feature(g.user, "documents")
         proposals = proposals_for_transaction(
-            _root(), store, transaction_id, actor, include_eur_receipts=has_feature(g.user, "documents"))
+            _root(), store, transaction_id, actor, include_eur_receipts=can_enter_receipt)
         confirmed = store.transaction_matches(transaction_id, actor)
         allocation = store.transaction_match_allocation(transaction_id, actor)
         return_params = booking_return_params(store, actor, transaction, request.args)
@@ -941,7 +943,7 @@ def transaction_matches(transaction_id: str):
             confirmed=confirmed,
             allocation=allocation,
             return_params=return_params,
-            match_context=_assignment_view_args(return_params),
+            match_context=_assignment_view_args(return_params), can_enter_receipt=can_enter_receipt,
         )))
     except ValueError as exc:
         flash(translate(g.language, "finweb.assign.impossible").format(exc=exc))
@@ -992,7 +994,6 @@ def confirm_transaction_match(transaction_id: str):
     except (ValueError, TypeError) as exc:
         flash(translate(g.language, "finweb.assign.save.failed").format(exc=exc))
         return redirect(url_for(".transaction_matches", transaction_id=transaction_id, **match_context))
-
 
 def init_app(app) -> None:
     app.register_blueprint(bp)

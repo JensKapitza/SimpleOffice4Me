@@ -15,11 +15,17 @@
   {% if confirmed %}
   <div class="alert alert-success" role="status" aria-live="polite">
     <strong>{{ 'Confirmed assignment' if g.language == 'en' else 'Bestätigte Zuordnung' }}</strong>
-    {% for item in confirmed %}<div>{{ item.source_type }} · {{ item.source_id }} · Score {{ item.score }}</div>{% endfor %}
+    {% for item in confirmed %}<div>{{ item.source_type }} · {{ item.source_id }} · {% if item.source_type == 'eur_receipt' and item.score == 0 %}{{ 'Manually assigned' if g.language == 'en' else 'Manuell zugeordnet' }}{% else %}{{ 'Score' if g.language == 'en' else 'Bewertung' }} {{ item.score }}{% endif %}</div>{% endfor %}
   </div>
   {% endif %}
 
   <div class="alert alert-info" role="status" aria-live="polite">{{ 'Payment amount:' if g.language == 'en' else 'Zahlungsbetrag:' }} {{ '%.2f'|format(allocation.total_cents / 100) }} · {{ 'already assigned:' if g.language == 'en' else 'bereits zugeordnet:' }} {{ '%.2f'|format(allocation.allocated_cents / 100) }} · <strong>{{ 'open:' if g.language == 'en' else 'offen:' }} {{ '%.2f'|format(allocation.remaining_cents / 100) }}</strong></div>
+  {% if can_enter_receipt and transaction.currency == 'EUR' and allocation.remaining_cents > 0 %}
+  <p class="mb-3"><a class="btn btn-outline-primary" href="{{ url_for('eur.receipts', _anchor='new-receipt-heading') }}">{{ 'Enter receipt' if g.language == 'en' else 'Beleg eingeben' }}</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('.choose_receipt', transaction_id=transaction.transaction_id, **match_context) }}">{{ 'Choose an existing receipt' if g.language == 'en' else 'Vorhandenen Beleg auswählen' }}</a>
+  <span class="d-block small text-secondary mt-1">{{ 'Save the receipt first, then return here to confirm its assignment.' if g.language == 'en' else 'Beleg zuerst speichern, danach hierher zurückkehren und die Zuordnung bestätigen.' }}</span></p>
+  {% endif %}
+
   <h2 class="h4">{{ 'Suggestions' if g.language == 'en' else 'Vorschläge' }}</h2>
   <p class="text-secondary">{{ 'Suggestions change neither the bank transaction nor invoice or contract. Only “Confirm assignment” saves the link.' if g.language == 'en' else 'Vorschläge verändern weder den Bankumsatz noch Rechnung oder Vertrag. Erst „Zuordnung bestätigen“ speichert die Verknüpfung.' }}</p>
   {% for proposal in proposals %}

@@ -564,6 +564,7 @@ from .s3_overlay import bp as s3_overlay_bp
 app.register_blueprint(s3_overlay_bp)
 
 from .settings_store import SettingsStore, translate, ui_literal_translations
+from .interface_language import account_language, language_options, supported_language
 
 # Persisted admin settings override the legacy environment default on startup.
 app.config["WEBDAV_QUOTA_BYTES"] = (
@@ -792,8 +793,8 @@ def unhandled_application_error(error):
 @app.before_request
 def load_interface_preferences():
     settings = SettingsStore(app.config["DOCUMENT_ROOT"]).settings()
-    language = session.get("simpleoffice_language") or settings["interface"]["default_language"]
-    g.language = language if language in ("de", "en") else settings["interface"]["default_language"]
+    g.language = (account_language(getattr(g, "user", None)) or supported_language(session.get("simpleoffice_language"))
+                  or supported_language(settings["interface"]["default_language"]) or "en")
     user_theme = str(g.user["theme"] or "system") if getattr(g, "user", None) is not None else "system"
     g.theme_preference = user_theme if user_theme in {"light", "dark", "system"} else "system"
     g.app_settings = settings
@@ -804,6 +805,7 @@ def template_preferences():
     language = getattr(g, "language", "en")
     return {
         "tr": lambda key: translate(language, key),
+        "interface_languages": language_options(language),
         "ui_literal_translations": ui_literal_translations(language),
         "csrf_token": csrf_token,
     }
