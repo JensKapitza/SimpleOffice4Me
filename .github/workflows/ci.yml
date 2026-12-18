@@ -367,6 +367,10 @@ jobs:
         env:
           SIMPLEOFFICE_PHASEGRID_BROWSER: '1'
         run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_unified_decoder_opens_current_and_legacy_downloads_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_large_measured_archive_downloads_in_browser_and_reopens_offline
+      - name: Verify PhaseGrid size ranking and keyboard download in Chromium
+        env:
+          SIMPLEOFFICE_PHASEGRID_BROWSER: '1'
+        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_measured_size_comparison_is_readable_and_download_reachable_by_keyboard
       - name: Verify Quick Search desktop reveal and ordinary web fallback
         env:
           SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'
