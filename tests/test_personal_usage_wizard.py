@@ -101,6 +101,9 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertEqual(200, timer.status_code)
         self.assertEqual("private, no-store", timer.headers["Cache-Control"])
         self.assertIn(b"Privates Demoprojekt", timer.data)
+        heading = BeautifulSoup(timer.data, "html.parser").select_one("main h1")
+        self.assertEqual("Private project timer", heading.get_text(strip=True))
+        self.assertEqual("no", heading.get("translate"))
         self._assert_private_clock_not_started()
 
     def test_private_clock_return_does_not_change_default_and_employee_login(self):
