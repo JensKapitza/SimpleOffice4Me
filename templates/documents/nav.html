@@ -180,6 +180,7 @@
             <button type="submit" class="btn btn-outline-light">{{ 'Apply' if g.language == 'en' else 'Übernehmen' }}</button>
           </div>
           <p class="small text-warning mb-0" role="status" hidden data-interface-language-pending>{{ 'Save or discard your unsaved changes before switching languages. Your language was not changed.' if g.language == 'en' else 'Speichere oder verwirf deine offenen Änderungen, bevor du die Sprache wechselst. Deine Sprache wurde nicht geändert.' }}</p>
+          <p class="small text-warning mb-0" role="status" hidden data-interface-language-saved-with-edits>{{ 'Language saved. Finish your edits, then reload to apply it.' if g.language == 'en' else 'Sprache gespeichert. Schließe erst deine Änderungen ab und lade dann die Seite neu.' }}</p>
           <p class="small text-warning mb-0" role="status" hidden data-interface-language-error>{{ 'Could not change the language. Reload and try again.' if g.language == 'en' else 'Sprache konnte nicht geändert werden. Lade die Seite neu und versuch es noch einmal.' }}</p>
         </form>
 

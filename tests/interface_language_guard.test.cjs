@@ -8,16 +8,16 @@ const vm = require("node:vm");
 
 const bundle = fs.readFileSync(path.join(__dirname, "../static/js/interface_language.js"), "utf8");
 
-function exercise(script, {withFetch = true, status = 204} = {}) {
+function exercise(script, {withFetch = true, status = 204, response = null} = {}) {
   let handler;
   let reloads = 0;
   let posts = [];
   let dirty = [];
-  const pending = {hidden: true}, error = {hidden: true}, attributes = new Map();
+  const pending = {hidden: true}, error = {hidden: true}, saved = {hidden: true}, attributes = new Map();
   class Form {
     action = "/documents/settings/language";
     matches(selector) { return selector === "[data-interface-language-change]"; }
-    querySelector(selector) { return selector.includes("pending") ? pending : error; }
+    querySelector(selector) { return selector.includes("saved-with-edits") ? saved : selector.includes("pending") ? pending : error; }
     getAttribute(key) { return attributes.get(key); }
     setAttribute(key, value) { attributes.set(key, value); }
     removeAttribute(key) { attributes.delete(key); }
@@ -31,14 +31,15 @@ function exercise(script, {withFetch = true, status = 204} = {}) {
     },
   };
   const window = {location: {reload() { reloads += 1; }}};
-  if (withFetch) window.fetch = async (target, options) => { posts.push([target, options]); return {status}; };
+  if (withFetch) window.fetch = async (target, options) => { posts.push([target, options]); return response ?? {status}; };
   const FormData = function(candidate) {
     assert.equal(candidate, form);
     return [["language", "en"], ["_csrf_token", "synthetic"]];
   };
   vm.runInNewContext(script, {document, window, HTMLFormElement: Form, FormData, URLSearchParams});
   return {
-    form, pending, error, posts,
+    form, pending, error, saved, posts,
+    setDirty(forms) { dirty = forms; },
     get reloads() { return reloads; },
     async submit(forms) {
       dirty = forms;
@@ -82,4 +83,23 @@ test("a failed clean save shows the existing error and does not reload", async (
   assert.equal(view.error.hidden, false);
   assert.equal(view.posts.length, 1);
   assert.equal(view.reloads, 0);
+});
+
+test("a saved language never reloads over edits made while waiting", async () => {
+  let finish;
+  const response = new Promise(resolve => { finish = resolve; });
+  const view = exercise(bundle, {response});
+  const attempt = view.submit([]);
+  assert.equal(view.posts.length, 1);
+  const draft = {amount: "24.90", file: "synthetic.pdf"};
+  view.setDirty([draft]);
+  finish({status: 204});
+  assert.equal(await attempt, true);
+  assert.equal(view.reloads, 0);
+  assert.equal(view.saved.hidden, false);
+  assert.deepEqual(draft, {amount: "24.90", file: "synthetic.pdf"});
+  assert.equal(await view.submit([draft]), true);
+  assert.equal(view.posts.length, 1);
+  assert.equal(view.pending.hidden, true);
+  assert.equal(view.saved.hidden, false);
 });

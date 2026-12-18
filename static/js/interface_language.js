@@ -1,13 +1,17 @@
 /* Save only the language. Reload the current page locally after success. */
 (() => {
+  const savedWhileEditing = new WeakSet();
+  const hasOtherEdits = form => Array.from(document.querySelectorAll('form[data-so-dirty="1"]'))
+    .some(dirtyForm => dirtyForm !== form);
   document.addEventListener("submit", async event => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.matches("[data-interface-language-change]")) return;
     const pending = form.querySelector("[data-interface-language-pending]");
-    const hasOtherEdits = Array.from(document.querySelectorAll('form[data-so-dirty="1"]'))
-      .some(dirtyForm => dirtyForm !== form);
-    if (pending) pending.hidden = !hasOtherEdits;
-    if (hasOtherEdits) {
+    const saved = form.querySelector("[data-interface-language-saved-with-edits]");
+    const dirty = hasOtherEdits(form);
+    if (pending) pending.hidden = !dirty || savedWhileEditing.has(form);
+    if (saved) saved.hidden = !savedWhileEditing.has(form);
+    if (dirty) {
       event.preventDefault();
       return;
     }
@@ -27,6 +31,12 @@
         headers: {"X-SimpleOffice-Language-Reload": "1"},
       });
       if (response.status !== 204) throw new Error("language preference was not saved");
+      if (hasOtherEdits(form)) {
+        savedWhileEditing.add(form);
+        if (pending) pending.hidden = true;
+        if (saved) saved.hidden = false;
+        return;
+      }
       window.location.reload();
     } catch {
       if (message) message.hidden = false;
