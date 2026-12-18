@@ -32,6 +32,7 @@ from .settings_store import (
     MIN_BANK_BROWSER_TIMEOUT_SECONDS,
     SettingsStore,
 )
+from .finance_booking_view import _bank_booking_view, booking_period_choices, booking_return_params
 from .finance_statements import FinanceStatementImporter
 from .finance_store import FinanceStore
 from .finance_fints import (
@@ -133,32 +134,6 @@ def _read_stage(token: str, actor: str) -> bytes:
     return data
 
 
-def _bank_booking_view(store, actor, selected):
-    start, end = (request.args.get(field, "").strip() for field in ("booking_from", "booking_to"))
-    raw_page = request.args.get("booking_page", "1")
-    view = {"start": start[:10], "end": end[:10], "page": 1, "more": False, "invalid": False}
-    if not selected:
-        return [], view
-    try:
-        if any(value and (len(value) != 10 or date.fromisoformat(value).isoformat() != value) for value in (start, end)):
-            raise ValueError
-        if start and end and start > end:
-            raise ValueError
-        if not raw_page.isascii() or not raw_page.isdecimal() or not 1 <= len(raw_page) <= 5:
-            raise ValueError
-        page = int(raw_page)
-        if page < 1:
-            raise ValueError
-    except ValueError:
-        view["invalid"] = True
-        return [], view
-    size = 100
-    rows = store.bank_transactions(selected, actor, limit=size + 1, offset=(page - 1) * size,
-                                   booking_from=start, booking_to=end)
-    view.update(page=page, more=len(rows) > size)
-    return rows[:size], view
-
-
 @bp.get("")
 @login_required
 def index():
@@ -179,16 +154,19 @@ def index():
     if selected and selected not in {row["account_id"] for row in accounts}:
         selected = ""
     transactions, booking_view = _bank_booking_view(store, actor, selected)
-    return render_template(
+    today_iso = _local_today_iso()
+    reply = make_response(render_template(
         "finance/index.html",
         accounts=accounts,
         obligations=obligations,
-        today_iso=_local_today_iso(),
+        today_iso=today_iso,
+        booking_periods=booking_period_choices(date.fromisoformat(today_iso)) if selected else {},
         bank_connections=connections,
         bank_account_mappings=bank_account_mappings,
         selected_account_id=selected,
         transactions=transactions,
         booking_view=booking_view,
+        statement_imports=store.statement_imports(selected, actor) if selected else [],
         mapping_hints=suggest_unmapped_connections(connections, bank_account_mappings),
         bank_browser_enabled=_bank_browser_setting(),
         bank_browser_timeout_seconds=_bank_browser_timeout_seconds(),
@@ -196,7 +174,9 @@ def index():
         statement_staging_ttl_hours=staging_ttl // (60 * 60),
         local_bank_browser_enabled=_local_bank_browser_enabled(),
         bank_browser_admin=is_admin(g.user),
-    )
+    ))
+    reply.headers["Cache-Control"] = "private, no-store"
+    return reply
 
 
 @bp.post("/accounts")
@@ -494,6 +474,114 @@ def statement_preview():
         filename=filename,
         accounts=_store().accounts(actor),
     )
+
+
+@bp.route("/statements/scan-sample", methods=("GET", "POST"))
+@login_required
+def statement_scan_sample():
+    from .finance_scan_group_rules import apply_group_examples
+    from .finance_scan_profiles import FolderScanProfiles
+    from .finance_scan_sample import render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES
+    from .finance_scan_sample import SCAN_SAMPLE_SLOT
+    from .private_read_aloud import ReadAloudError
+
+    profiles = FolderScanProfiles(_root())
+    owner = _scan_profile_owner()
+
+    def show(*, result=None, error="", status=200, applied=None):
+        folders = []
+        try:
+            targets = profiles.targets(owner)
+        except (OSError, ValueError):
+            targets = ()
+            error = error or "profiles"
+        for item in targets:
+            try:
+                current = profiles.read(owner, item.folder_id, item.folder_id)
+            except (OSError, ValueError):
+                error = error or "profiles"
+            else:
+                folders.append((item, current.version if current else 0))
+        return _private_finance_response(make_response(
+            render_template("finance/scan_sample.html", result=result, error=error, folders=folders, applied=applied), status,
+        ))
+
+    if request.method == "GET":
+        return show()
+    files = request.files.getlist("sample")
+    pages = request.form.getlist("page")
+    if len(files) != 1 or len(pages) > 1 or set(request.files) != {"sample"}:
+        return show(error="invalid", status=400)
+    selections = request.form.getlist("compare_folder")
+    if len(selections) > 1:
+        return show(error="invalid", status=400)
+    selection = selections[0] if selections else ""
+    comparison = None
+    if selection:
+        if len(selection) != 32 or any(ch not in "0123456789abcdef" for ch in selection):
+            return show(error="unknown_profile", status=404)
+        try:
+            target = next((item for item in profiles.targets(owner) if item.folder_id == selection), None)
+            revision = profiles.read(owner, selection, selection) if target else None
+        except (OSError, ValueError):
+            return show(error="profiles", status=503)
+        if revision is None:
+            return show(error="unknown_profile", status=404)
+        comparison = (target, revision)
+    upload = files[0]
+    page_value = pages[0] if pages else "1"
+    if upload is None or not upload.filename or not (
+        page_value.isascii() and page_value.isdecimal() and len(page_value) <= 3
+        and 1 <= int(page_value) <= 100
+    ):
+        return show(error="invalid", status=400)
+    limit = min(_finance_controls()[0], SCAN_SAMPLE_LIMIT_BYTES)
+    payload = upload.stream.read(limit + 1)
+    if len(payload) > limit:
+        return show(error="large", status=413)
+    if not payload.startswith(b"%PDF-"):
+        return show(error="invalid", status=400)
+    if not SCAN_SAMPLE_SLOT.acquire(blocking=False):
+        return show(error="busy", status=503)
+    try:
+        sample = render_scan_sample(payload, int(page_value), language=g.language)
+    except ReadAloudError as exc:
+        return show(error="busy" if exc.status == 503 else "unreadable", status=exc.status)
+    except (OSError, ValueError):
+        return show(error="unreadable", status=422)
+    finally:
+        SCAN_SAMPLE_SLOT.release()
+    applied = None
+    if comparison:
+        target, revision = comparison
+        groups = apply_group_examples(revision.layout, sample.regions)
+        applied = (target.label, revision.version, groups)
+    return show(result=sample, applied=applied)
+
+
+@bp.route("/statements/scan-sample/from-document/<document_id>", methods=("GET", "POST"))
+@login_required
+def statement_scan_archived(document_id: str):
+    from .finance_scan_archived_web import preview_archived_statement
+    return preview_archived_statement(document_id, _finance_controls()[0], _private_finance_response)
+
+@bp.route("/statements/scan-batch", methods=("GET", "POST"))
+@login_required
+def statement_scan_batch():
+    from .finance_scan_batch_web import preview_statement_batch
+    return preview_statement_batch(_store(), _finance_controls()[0], _private_finance_response)
+
+
+def _scan_profile_owner() -> str:
+    return f"user:{int(g.user['id'])}"
+
+
+@bp.post("/statements/scan-profile")
+@login_required
+def statement_scan_profile():
+    from .finance_scan_profile_web import save_scan_profile
+
+    return save_scan_profile(_scan_profile_owner(), _root(), _private_finance_response)
 
 
 @bp.post("/statements/commit")
@@ -845,23 +933,35 @@ def transaction_matches(transaction_id: str):
             _root(), store, transaction_id, actor, include_eur_receipts=has_feature(g.user, "documents"))
         confirmed = store.transaction_matches(transaction_id, actor)
         allocation = store.transaction_match_allocation(transaction_id, actor)
+        return_params = booking_return_params(store, actor, transaction, request.args)
         return _private_finance_response(make_response(render_template(
             "finance/transaction_matches.html",
             transaction=transaction,
             proposals=proposals,
             confirmed=confirmed,
             allocation=allocation,
+            return_params=return_params,
+            match_context=_assignment_view_args(return_params),
         )))
     except ValueError as exc:
         flash(translate(g.language, "finweb.assign.impossible").format(exc=exc))
         return redirect(url_for(".index"))
 
 
+def _assignment_view_args(params):
+    return {key: value for key, value in params.items() if key.startswith("booking_")}
+
+
 @bp.post("/transactions/<transaction_id>/matches")
 @login_required
 def confirm_transaction_match(transaction_id: str):
     actor = _actor()
+    match_context = {}
     try:
+        store = _store()
+        if request.args:
+            transaction = store.bank_transaction(transaction_id, actor)
+            match_context = _assignment_view_args(booking_return_params(store, actor, transaction, request.args))
         try:
             allocated_cents = int((Decimal(request.form.get("allocated_amount", "0").replace(",", ".")) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         except (InvalidOperation, OverflowError, ValueError):
@@ -870,7 +970,6 @@ def confirm_transaction_match(transaction_id: str):
         selected_source_id = request.form.get("source_id", "")
         if selected_source_type == "eur_receipt" and allocated_cents <= 0:
             raise ValueError("Für den EÜR-Beleg muss ein positiver Zuordnungsbetrag bestätigt werden")
-        store = _store()
         proposal = next((
             item for item in proposals_for_transaction(
                 _root(), store, transaction_id, actor, include_eur_receipts=has_feature(g.user, "documents"))
@@ -889,10 +988,10 @@ def confirm_transaction_match(transaction_id: str):
             note=request.form.get("note", ""),
         )
         flash(translate(g.language, "finweb.assign.confirmed"))
-        return redirect(url_for(".transaction_matches", transaction_id=match["transaction_id"]))
+        return redirect(url_for(".transaction_matches", transaction_id=match["transaction_id"], **match_context))
     except (ValueError, TypeError) as exc:
         flash(translate(g.language, "finweb.assign.save.failed").format(exc=exc))
-        return redirect(url_for(".transaction_matches", transaction_id=transaction_id))
+        return redirect(url_for(".transaction_matches", transaction_id=transaction_id, **match_context))
 
 
 def init_app(app) -> None:

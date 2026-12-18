@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from hashlib import sha256
 import re
+import secrets
 from threading import BoundedSemaphore
 
 from flask import (
@@ -71,11 +72,12 @@ def _public(entry):
     }
 
 
-def _result(entry=None, *, error="", code=200, error_kind=""):
+def _result(entry=None, *, error="", code=200, error_kind="", next_capture_token=""):
     if request.accept_mimetypes.best == "application/json":
         reply = jsonify({"ok": not error, **({"error": error} if error else {}),
                          **({"error_kind": error_kind} if error_kind else {}),
-                         **({"draft": _public(entry)} if entry is not None else {})})
+                         **({"draft": _public(entry)} if entry is not None else {}),
+                         **({"next_capture_token": next_capture_token} if next_capture_token else {})})
         reply.headers["Cache-Control"] = "no-store"
         return reply, code
     if error:
@@ -182,16 +184,7 @@ def intake_station_test_label(kind):
     return reply
 
 
-@bp.get("/capture/intake")
-@login_required
-def mixed_intake():
-    import secrets
-
-    supported = intake_storage_supported(current_app.config["DOCUMENT_ROOT"])
-    try:
-        drafts = [_public(row) for row in _store().list_intake(_actor())] if supported else []
-    except CaptureInboxIndexError:
-        abort(503)
+def _intake_card_metadata(drafts):
     keys = {draft["id"]: match_key(draft["manual"].get("barcode")) for draft in drafts if not draft["confirmed"]}
     known = {key for key in keys.values() if key is not None}
     matches = matching_owned_copies(_objects(), _library_store(), _actor(), known) if known else {}
@@ -199,6 +192,37 @@ def mixed_intake():
     for draft in drafts:
         draft["existing_copies"] = matches.get(keys.get(draft["id"]), ())
         draft["catalog_availability"] = lookup_availability(draft["manual"].get("barcode"), google_books=google_books)
+
+
+@bp.get("/capture/intake/<entry_id>/card")
+@login_required
+def intake_draft_card(entry_id):
+    """Render a single existing private draft, using the normal card template."""
+    if not intake_storage_supported(current_app.config["DOCUMENT_ROOT"]):
+        abort(404)
+    try:
+        draft = _public(_entry(entry_id))
+        _intake_card_metadata([draft])
+    except CaptureInboxIndexError:
+        abort(503)
+    response = make_response(render_template(
+        "inventory/_intake_card.html", draft=draft, locations=capture_locations(),
+        local_ai_available=bool(local_target(current_app.config)),
+    ))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@bp.get("/capture/intake")
+@login_required
+def mixed_intake():
+
+    supported = intake_storage_supported(current_app.config["DOCUMENT_ROOT"])
+    try:
+        drafts = [_public(row) for row in _store().list_intake(_actor())] if supported else []
+    except CaptureInboxIndexError:
+        abort(503)
+    _intake_card_metadata(drafts)
     reply = make_response(render_template(
         "inventory/intake.html", drafts=drafts, locations=capture_locations() if supported else [],
         storage_supported=supported,
@@ -269,8 +293,8 @@ def capture_intake():
             entry, _ = _store().create(_actor(), b"", "", token, intake=fields)
     except (ValueError, OSError, CaptureInboxIndexError) as exc:
         return _error(exc)
-    # No worker, file content extraction or network lookup here.
-    return _result(entry, code=201)
+    # A new attempt gets another key only after the current draft exists.
+    return _result(entry, code=201, next_capture_token=secrets.token_hex(16))
 
 
 @bp.post("/capture/intake/<entry_id>/edit")

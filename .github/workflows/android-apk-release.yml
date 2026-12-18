@@ -174,6 +174,7 @@ jobs:
         run: gradle --no-daemon testDebugUnitTest
 
       - name: Restore release keystore from secrets
+        id: release_keystore
         shell: bash
         env:
           ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
@@ -184,16 +185,19 @@ jobs:
             exit 1
           fi
           umask 077
-          mkdir -p "$RUNNER_TEMP/android-release"
-          keystore="$RUNNER_TEMP/android-release/release.jks"
+          keydir="$(mktemp -d "$RUNNER_TEMP/android-release.XXXXXXXX")"
+          trap 'rm -rf -- "$keydir"' EXIT
+          keystore="$keydir/release.jks"
           printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
           chmod 600 "$keystore"
           test -s "$keystore"
+          printf 'directory=%s\n' "$keydir" >> "$GITHUB_OUTPUT"
+          trap - EXIT
 
       - name: Build signed release APK
         working-directory: android/apk
         env:
-          SIMPLEOFFICE_RELEASE_KEYSTORE: ${{ runner.temp }}/android-release/release.jks
+          SIMPLEOFFICE_RELEASE_KEYSTORE: ${{ steps.release_keystore.outputs.directory }}/release.jks
           SIMPLEOFFICE_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
           SIMPLEOFFICE_RELEASE_KEY_ALIAS: simpleoffice-release
           SIMPLEOFFICE_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
@@ -202,7 +206,13 @@ jobs:
       - name: Scrub release keystore from the runner
         if: always()
         shell: bash
-        run: rm -rf "$RUNNER_TEMP/android-release"
+        env:
+          KEYSTORE_DIR: ${{ steps.release_keystore.outputs.directory }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$KEYSTORE_DIR" ]]; then
+            rm -rf -- "$KEYSTORE_DIR"
+          fi
 
       - name: Verify packaged native Tesseract, language models and licenses
         run: python -m tools.check_android_photo_ocr_apk android/apk/app/build/outputs/apk/release/app-release.apk
