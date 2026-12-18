@@ -255,6 +255,15 @@ def main() -> int:
                 raise RuntimeError("Anmeldung des Browser-Testbenutzers ist fehlgeschlagen.")
 
             page.wait_for_selector("nav[aria-label='Hauptnavigation']")
+            current_view = f"{BASE_URL}/documents/?language-check=1"
+            page.goto(current_view, wait_until="domcontentloaded")
+            langform = page.locator("form[data-interface-language-change]")
+            for code, button_text in (("en", "Übernehmen"), ("de", "Apply")):
+                langform.locator('select[name="language"]').select_option(code)
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    langform.get_by_role("button", name=button_text, exact=True).press("Enter")
+                if page.url != current_view or page.locator("html").get_attribute("lang") != code:
+                    raise AssertionError("Language switch did not reload the same URL with the selected language")
 
             run_mcp_smoke(page, output_dir=OUTPUT_DIR, run_id=RUN_ID, checks=summary["mcp_ui"]["checks"])
             run_litellm_smoke(page, output_dir=OUTPUT_DIR, checks=summary.setdefault("litellm_ui", {"checks": []})["checks"])

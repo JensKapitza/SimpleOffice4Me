@@ -170,8 +170,8 @@
           </form>
         {% endif %}
 
-        <form method="post" action="{{ url_for('documents.set_language') }}" class="px-xxl-2">
-          <input type="hidden" name="return_to" value="{{ request.full_path if request.query_string else request.path }}">
+        <form method="post" action="{{ url_for('documents.set_language') }}" class="px-xxl-2" data-interface-language-change>
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <label class="visually-hidden" for="language">{{ tr('lang.label') }}</label>
           <div class="input-group input-group-sm">
             <select class="form-select" id="language" name="language">
@@ -179,6 +179,7 @@
             </select>
             <button type="submit" class="btn btn-outline-light">{{ 'Apply' if g.language == 'en' else 'Übernehmen' }}</button>
           </div>
+          <p class="small text-warning mb-0" role="status" hidden data-interface-language-error>{{ 'Could not change the language. Reload and try again.' if g.language == 'en' else 'Sprache konnte nicht geändert werden. Lade die Seite neu und versuch es noch einmal.' }}</p>
         </form>
 
         <span class="navbar-text px-xxl-2 small text-nowrap" title="Build {{ app_build.build_timestamp or ('unknown' if g.language == 'en' else 'unbekannt') }} · Revision {{ app_build.revision[:12] if app_build.revision else ('unknown' if g.language == 'en' else 'unbekannt') }}">Version {{ app_build.version }}</span>

@@ -1,8 +1,7 @@
-"""Supported interface languages and local return paths."""
+"""Supported interface languages and account preferences."""
 from __future__ import annotations
 
 import re
-from urllib.parse import unquote, urlsplit
 
 # Bare language tags identify the UI catalog. A representative flag is only a
 # visual aid; the country does not restrict where a language can be used.
@@ -49,17 +48,3 @@ def language_options(current: str) -> list[dict[str, str]]:
         {"code": code, "flag": flag, "native_name": native, "display_name": names[lang]}
         for code, (flag, native, names) in LANGUAGES.items()
     ]
-
-
-def safe_language_return(value: str) -> str | None:
-    """Return only a local path with an optional query, not an external URL."""
-    if len(value) > 2048:
-        return None
-    decoded = unquote(value)
-    if (not value.startswith("/") or decoded.startswith("//") or "\\" in decoded
-            or any(ord(char) < 32 or ord(char) == 127 for char in decoded)):
-        return None
-    target = urlsplit(value)
-    if target.scheme or target.netloc or target.fragment:
-        return None
-    return value

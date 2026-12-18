@@ -200,7 +200,7 @@ class AuthLanguageWebTest(unittest.TestCase):
         switched = client.post("/documents/settings/language", data={
             "_csrf_token": token, "language": "de-DE", "return_to": "/documents/settings?section=general",
         })
-        self.assertEqual("/documents/settings?section=general", switched.headers["Location"])
+        self.assertEqual("/documents/settings", switched.headers["Location"])
         german = client.get("/documents/settings").get_data(as_text=True)
         self.assertIn('<html lang="de"', german)
         self.assertIn("🇩🇪 Deutsch · Deutsch", german)
@@ -255,6 +255,23 @@ class AuthLanguageWebTest(unittest.TestCase):
             self.assertIsNone(get_db().execute(
                 "SELECT interface_language FROM user WHERE username=?", ("other",)
             ).fetchone()[0])
+
+    def test_navigation_language_update_returns_no_redirect_and_needs_csrf(self):
+        client = self.login()
+        url = "/documents/settings/language"
+        headers = {"X-SimpleOffice-Language-Reload": "1"}
+        self.assertEqual(403, client.post(url, data={"language": "de"}, headers=headers).status_code)
+        token = self.csrf(client, "/documents/settings")
+        switched = client.post(url, data={"_csrf_token": token, "language": "de", "return_to": "https://example.test/"},
+                               headers=headers)
+        self.assertEqual(204, switched.status_code)
+        self.assertNotIn("Location", switched.headers)
+        page = client.get("/documents/settings").get_data(as_text=True)
+        self.assertIn('<html lang="de"', page)
+        self.assertIn("data-interface-language-change", page)
+        invalid = client.post(url, data={"_csrf_token": token, "language": "fr"}, headers=headers)
+        self.assertEqual(400, invalid.status_code)
+        self.assertNotIn("Location", invalid.headers)
 
     def test_invalid_language_and_external_destination_do_not_change_preference(self):
         client = self.login()

@@ -331,6 +331,8 @@ jobs:
               "test_statement_import_drilldown_is_keyboard_accessible_and_account_scoped",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_assignment_returns_to_filtered_booking",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_can_choose_a_saved_unranked_partial_receipt",
               "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
               "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
           )
