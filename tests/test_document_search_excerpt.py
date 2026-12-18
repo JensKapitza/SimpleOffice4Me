@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 import unittest
 
 from app import app
@@ -66,7 +67,8 @@ class DocumentSearchExcerptHttpTests(PublicHttpTestCase):
         self.assertEqual(200, response.status_code)
         self.assertEqual("private, no-store", response.headers["Cache-Control"])
         html = response.get_data(as_text=True)
-        self.assertIn("bericht.txt", html)
+        self.assertIn('<strong translate="no">bericht.txt</strong>', html)
+        self.assertIn('<span translate="no" data-document-search-original>', html)
         self.assertIn("<mark>Kolibri</mark>", html)
         self.assertIn("&lt;em&gt;beachten&lt;/em&gt;", html)
         self.assertNotIn("INTERNAL-MAIL-NEVER-SHOW", html)
@@ -82,3 +84,56 @@ class DocumentSearchExcerptHttpTests(PublicHttpTestCase):
         html = self.client.get(url, query_string={"q": "text:Kolibri"}).get_data(as_text=True)
         self.assertIn("bericht.txt", html)
         self.assertNotIn("data-document-search-excerpt", html)
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_DOCUMENT_EXCERPT_BROWSER") == "1",
+                         "run on the prepared Chromium runner")
+    def test_text_match_preserves_filename_and_original_highlight(self):
+        import threading
+        from urllib.parse import parse_qs, urlsplit
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        store = DocumentStore(app.config["DOCUMENT_ROOT"])
+        visible = store.import_upload(io.BytesIO("Notizen zur Zeit · Dokumente".encode()),
+                                      "Dokumente.txt", "owner")
+        target = "/documents/" + visible["document_id"]
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    try:
+                        for width in (390, 1280):
+                            for language, label in (("de", "Fundstelle:"), ("en", "Text match:")):
+                                with self.subTest(width=width, language=language):
+                                    with self.client.session_transaction() as state:
+                                        state["simpleoffice_language"] = language
+                                    cookie = self.client.get_cookie(cookie_name)
+                                    with browser.new_context(viewport={"width": width, "height": 850}) as context:
+                                        context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                                        page = context.new_page()
+                                        page.goto(origin + "/documents/search", wait_until="load")
+                                        field = page.locator('#main-content input[name="q"]')
+                                        field.fill("text:Zeit")
+                                        with page.expect_navigation(wait_until="load"):
+                                            field.press("Enter")
+                                        self.assertEqual(["text:Zeit"], parse_qs(urlsplit(page.url).query)["q"])
+                                        link = page.locator(f'#main-content a[href="{target}"]')
+                                        excerpt = link.locator("[data-document-search-excerpt]")
+                                        expect(link.locator("strong")).to_contain_text("Dokumente.txt")
+                                        expect(excerpt.locator(".fw-semibold")).to_have_text(label)
+                                        original = excerpt.locator("[data-document-search-original]")
+                                        expect(original).to_have_text("Notizen zur Zeit · Dokumente")
+                                        expect(original.locator("mark")).to_have_text("Zeit")
+                                        self.assertTrue(page.evaluate(
+                                            "document.documentElement.scrollWidth <= window.innerWidth"
+                                        ))
+                    finally:
+                        browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
