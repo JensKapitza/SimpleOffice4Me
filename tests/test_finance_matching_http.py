@@ -73,6 +73,23 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         self.assertIn("Zuordnung bestätigen", response.get_data(as_text=True))
         self.assertNotIn('name="score"', response.get_data(as_text=True))
 
+    def test_new_receipt_link_does_not_transfer_booking_or_change_allocations(self):
+        from bs4 import BeautifulSoup
+        from urllib.parse import urlsplit
+
+        response = self.client.get(self.url)
+        page = BeautifulSoup(response.data, "html.parser")
+        link = page.find("a", string="Beleg eingeben")
+        self.assertIsNotNone(link)
+        href = urlsplit(link["href"])
+        self.assertEqual("new-receipt-heading", href.fragment)
+        self.assertEqual("", href.query)
+        self.assertEqual(200, self.client.get(href.path).status_code)
+        self.assertEqual([], self.store.transaction_matches(self.transaction["transaction_id"], "match-user"))
+        with patch("app.finance_web.has_feature", return_value=False):
+            denied = self.client.get(self.url)
+        self.assertNotIn(b"#new-receipt-heading", denied.data)
+
     def test_confirmation_rejects_forged_candidate_and_keeps_bank_transaction_unchanged(self):
         proposal = {"source_type": "contract", "source_id": "current-contract", "score": 85}
         original = self.store.bank_transaction(self.transaction["transaction_id"], "match-user")
