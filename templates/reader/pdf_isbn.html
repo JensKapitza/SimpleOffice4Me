@@ -19,7 +19,13 @@
   <ul class="list-group mb-3">
     {% for candidate in result.candidates %}
     <li class="list-group-item"><code>{{ candidate.isbn }}</code>
-      <span class="text-secondary">· {{ ('Page' if g.language == 'en' else 'Seite') if candidate.pages|length == 1 else ('Pages' if g.language == 'en' else 'Seiten') }} {{ candidate.pages|join(', ') }}</span></li>
+      <span class="text-secondary">· {{ ('Page' if g.language == 'en' else 'Seite') if candidate.pages|length == 1 else ('Pages' if g.language == 'en' else 'Seiten') }} {{ candidate.pages|join(', ') }}</span>
+      <form method="post" action="{{ url_for('library.isbn_lookup') }}" class="mt-2">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-outline-secondary" type="submit" name="isbn" value="{{ candidate.isbn }}"
+                aria-label="{{ 'Search library for ISBN' if g.language == 'en' else 'ISBN im Bücherregal suchen' }} {{ candidate.isbn }}">{{ 'Search in library' if g.language == 'en' else 'Im Bücherregal suchen' }}</button>
+      </form>
+    </li>
     {% endfor %}
   </ul>
   {% elif result.pages|selectattr('state', 'ne', 'inspected')|list %}

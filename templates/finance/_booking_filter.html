@@ -4,6 +4,18 @@
   <input type="hidden" name="booking_import" value="{{ booking_view.batch.batch_id }}">
   <p class="col-12 mb-0">Import: <strong class="text-break">{{ booking_view.batch.source_name or '–' }}</strong></p>
   {% endif %}
+  {% if booking_periods %}
+  <nav class="col-12 d-flex flex-wrap gap-2" aria-label="{{ 'Booking periods' if g.language == 'en' else 'Buchungszeiträume' }}">
+    {% set labels = {'month': ('This month', 'Dieser Monat'), 'previous': ('Last month', 'Letzter Monat'), 'quarter': ('This quarter', 'Dieses Quartal')} %}
+    {% for key, bounds in booking_periods.items() %}
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('.index', account_id=selected_account_id,
+          booking_from=bounds[0], booking_to=bounds[1],
+          booking_import=booking_view.batch.batch_id if booking_view.batch else none, _anchor='bank-bookings') }}">
+      {{ labels[key][0] if g.language == 'en' else labels[key][1] }}
+    </a>
+    {% endfor %}
+  </nav>
+  {% endif %}
   <div class="col-sm-4">
     <label class="form-label" for="booking-from">{{ 'Booking date from' if g.language == 'en' else 'Buchungsdatum von' }}</label>
     <input class="form-control" id="booking-from" type="date" name="booking_from" value="{{ booking_view.start }}">

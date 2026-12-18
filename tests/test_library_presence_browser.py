@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import os
+import re
 import threading
 import unittest
 
@@ -34,6 +35,50 @@ def app_origin():
 
 @unittest.skipUnless(os.getenv("SIMPLEOFFICE_LIBRARY_PRESENCE_BROWSER") == "1", "Chromium library presence gate")
 class LibraryPresenceBrowserTests(PublicHttpTestCase):
+    def test_mobile_find_resolves_both_isbn_notations(self):
+        if sync_playwright is None:
+            self.fail("Chromium library presence gate requires Playwright")
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        book = objects.create({
+            "name": "Mathematical Shore",
+            "type": "book",
+            "fields": {"isbn": "0-306-40615-2"},
+        }, "owner")
+        objects.create({
+            "name": "Other Edition",
+            "type": "book",
+            "fields": {"isbn": "9780306406164"},
+        }, "owner")
+
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 844}, service_workers="block")
+                self._open_library(page, origin)
+                search_form = page.locator("#library-find-form")
+                search = search_form.locator("#library-find")
+                expect(search).to_be_visible(timeout=5000)
+                expect(search_form.locator('label[for="library-find"]')).to_have_text(re.compile(r"\S"))
+                result = page.locator("#library-find-result")
+                for isbn in ("9780306406157", "0-306-40615-2", "9780306406156"):
+                    with self.subTest(isbn=isbn):
+                        search.fill(isbn)
+                        with page.expect_response(
+                            lambda response: "/library/find?" in response.url and response.request.method == "GET"
+                        ) as hit:
+                            search.press("Enter")
+                        self.assertEqual(200, hit.value.status)
+                        if isbn.endswith("6156"):
+                            expect(result).to_contain_text(re.compile(r"Kein Buch gefunden|No book found", re.I))
+                        else:
+                            link = result.get_by_role("link", name="Mathematical Shore", exact=False)
+                            expect(link).to_be_visible()
+                            self.assertIn(book["object_id"], link.get_attribute("href"))
+                            expect(result.get_by_role("link")).to_have_count(1)
+                        expect(search).to_be_focused()
+            finally:
+                browser.close()
+
     def test_explicit_return_after_a_wrong_box(self):
         if sync_playwright is None:
             self.fail("Chromium library presence gate requires Playwright")
@@ -89,7 +134,7 @@ class LibraryPresenceBrowserTests(PublicHttpTestCase):
                 browser.close()
 
     @staticmethod
-    def _open_presence(page, origin):
+    def _open_library(page, origin):
         page.goto(origin + "/auth/login")
         username = page.locator('input[name="username"]')
         username.fill("owner")
@@ -97,6 +142,10 @@ class LibraryPresenceBrowserTests(PublicHttpTestCase):
         with page.expect_navigation(wait_until="domcontentloaded"):
             page.locator("form").filter(has=username).locator('button[type="submit"]').click()
         page.goto(origin + "/library")
+
+    @classmethod
+    def _open_presence(cls, page, origin):
+        cls._open_library(page, origin)
         page.locator('a[href="/library/presence"]').click()
         expect(page.locator("#copy-take")).to_be_visible()
 
