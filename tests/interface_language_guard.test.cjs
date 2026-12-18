@@ -9,14 +9,16 @@ const vm = require("node:vm");
 const bundle = fs.readFileSync(path.join(__dirname, "../static/js/interface_language.js"), "utf8");
 
 function exercise(script, {withFetch = true, status = 204, response = null} = {}) {
-  let handler;
+  let handler, beforeSubmit;
   let reloads = 0;
   let posts = [];
   let dirty = [];
   const pending = {hidden: true}, error = {hidden: true}, saved = {hidden: true}, attributes = new Map();
   class Form {
+    constructor(language = true) { this.language = language; }
+    dataset = {};
     action = "/documents/settings/language";
-    matches(selector) { return selector === "[data-interface-language-change]"; }
+    matches(selector) { return this.language && selector === "[data-interface-language-change]"; }
     querySelector(selector) { return selector.includes("saved-with-edits") ? saved : selector.includes("pending") ? pending : error; }
     getAttribute(key) { return attributes.get(key); }
     setAttribute(key, value) { attributes.set(key, value); }
@@ -24,7 +26,10 @@ function exercise(script, {withFetch = true, status = 204, response = null} = {}
   }
   const form = new Form();
   const document = {
-    addEventListener(event, callback) { if (event === "submit") handler = callback; },
+    addEventListener(event, callback, capture) {
+      if (event === "submit" && capture) beforeSubmit = callback;
+      if (event === "submit" && !capture) handler = callback;
+    },
     querySelectorAll(selector) {
       assert.equal(selector, 'form[data-so-dirty="1"]');
       return dirty;
@@ -40,6 +45,13 @@ function exercise(script, {withFetch = true, status = 204, response = null} = {}
   return {
     form, pending, error, saved, posts,
     setDirty(forms) { dirty = forms; },
+    submitEditedOtherForm() {
+      const other = new Form(false);
+      other.dataset.soDirty = "1";
+      beforeSubmit?.({target: other});
+      delete other.dataset.soDirty;
+      dirty = [];
+    },
     get reloads() { return reloads; },
     async submit(forms) {
       dirty = forms;
@@ -101,5 +113,18 @@ test("a saved language never reloads over edits made while waiting", async () =>
   assert.equal(await view.submit([draft]), true);
   assert.equal(view.posts.length, 1);
   assert.equal(view.pending.hidden, true);
+  assert.equal(view.saved.hidden, false);
+});
+
+test("a late language confirmation never reloads over a parallel unconfirmed submission", async () => {
+  let finish;
+  const response = new Promise(resolve => { finish = resolve; });
+  const view = exercise(bundle, {response});
+  const attempt = view.submit([]);
+  view.submitEditedOtherForm(); // The generic guard clears it before persistence is known.
+  finish({status: 204});
+  assert.equal(await attempt, true);
+  assert.equal(view.posts.length, 1);
+  assert.equal(view.reloads, 0);
   assert.equal(view.saved.hidden, false);
 });
