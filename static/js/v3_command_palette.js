@@ -119,7 +119,12 @@
 
   input.addEventListener('input', () => {
     window.clearTimeout(timer);
-    timer = window.setTimeout(run, 120);
+    // Invalidate even a response whose JSON is already being read.
+    sequence++;
+    if (controller) controller.abort();
+    clearResults();
+    status.textContent = '';
+    if (input.value.trim()) timer = window.setTimeout(run, 120);
   });
 
   input.addEventListener('keydown', (event) => {

@@ -9,7 +9,7 @@ const global = readFileSync(path.join(root, "global_ui.js"), "utf8");
 const palette = readFileSync(path.join(root, "v3_command_palette.js"), "utf8");
 const keyHandler = global.match(/  document\.addEventListener\("keydown", \(event\) => \{[\s\S]+?\n  \}\);/)[0];
 
-function setup({withPalette = false, modalAvailable = true, withFallback = true} = {}) {
+function setup({withPalette = false, modalAvailable = true, withFallback = true, searchFetch, searchTimers = {clearTimeout, setTimeout}} = {}) {
   const calls = [];
   let active;
   let overlay = false;
@@ -17,10 +17,17 @@ function setup({withPalette = false, modalAvailable = true, withFallback = true}
     constructor(name) { super(); this.name = name; this.isConnected = true; }
     focus() { active = this; calls.push("focus:" + this.name); }
     select() { calls.push("select:" + this.name); }
-    replaceChildren() {}
+    children = [];
+    dataset = {};
+    replaceChildren() { this.children = []; }
+    append(...children) { this.children.push(...children); }
+    appendChild(child) { this.append(child); }
+    querySelector() { return this.children[0]?.children[0] ?? null; }
     contains(item) { return item === input; }
   }
   const doc = new EventTarget();
+  doc.createElement = name => new Element(name);
+  doc.createDocumentFragment = () => new Element('fragment');
   doc.body = new Element("body");
   const opener = new Element("opener");
   const input = new Element("palette");
@@ -43,7 +50,9 @@ function setup({withPalette = false, modalAvailable = true, withFallback = true}
   }};
   const context = {
     document: doc, CustomEvent: Event, HTMLElement: Element, HTMLInputElement: Element,
-    window: {bootstrap: modalAvailable ? bootstrap : null, clearTimeout, setTimeout}, bootstrap,
+    window: {bootstrap: modalAvailable ? bootstrap : null, ...searchTimers,
+      location: {origin: 'http://example.test', assign: url => calls.push('go:' + url)}},
+    bootstrap, URL, AbortController, fetch: searchFetch,
     isEditable: el => !!el?.editable, searchInputs: () => withFallback ? [fallback] : [],
   };
   vm.runInNewContext(keyHandler, context);
@@ -55,7 +64,7 @@ function setup({withPalette = false, modalAvailable = true, withFallback = true}
     doc.dispatchEvent(event);
     return event.defaultPrevented;
   }
-  return {calls, press, input, modal, opener, fallback, editable: new Element("editor"),
+  return {calls, press, input, modal, opener, fallback, list, status, editable: new Element("editor"),
     get active() { return active; }, otherModal(open) {overlay = open;},
     close() { active = doc.body; overlay = false; modal.dispatchEvent(new Event("hidden.bs.modal")); }};
 }
@@ -96,4 +105,49 @@ test("editors, open dialogs, reserved modifiers and composing keys are left alon
   f.otherModal(true);
   assert.equal(f.press("k", {metaKey:true}), false);
   assert.equal(f.calls.includes("show"), false);
+});
+
+test("clearing or replacing a query removes old links and ignores late results", async () => {
+  for (const replacement of ["", "anderer Text"]) {
+    let timer;
+    const queued = [];
+    const f = setup({withPalette: true,
+      searchTimers: {
+        clearTimeout: () => { timer = undefined; },
+        setTimeout: fn => { timer = fn; return 1; },
+      },
+      searchFetch: (_url, {signal}) => Promise.resolve({ok: true,
+        json: () => new Promise(resolve => queued.push({resolve, signal})),
+      }),
+    });
+    const setValue = value => {
+      f.input.value = value;
+      f.input.dispatchEvent(new Event("input"));
+    };
+    const enter = () => {
+      const event = Object.assign(new Event("keydown", {cancelable: true}), {key: "Enter"});
+      f.input.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const row = {title: "Synthetische Rechnung", url: "/documents/example"};
+    setValue("Rechnung");
+    const first = timer();
+    await new Promise(resolve => setImmediate(resolve));
+    queued[0].resolve({results: [row]});
+    await first;
+    assert.equal(f.list.children.length, 1);
+    setValue("neue Suche");
+    const old = timer();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(queued.length, 2);
+    setValue(replacement);
+    assert.equal(queued[1].signal.aborted, true);
+    assert.equal(f.list.children.length, 0);
+    assert.equal(enter(), false);
+    assert.equal(Boolean(timer), Boolean(replacement));
+    queued[1].resolve({results: [row]});
+    await old;
+    assert.equal(f.list.children.length, 0);
+    assert.equal(f.status.textContent, "");
+  }
 });
