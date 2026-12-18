@@ -33,6 +33,8 @@ test('only focused clock GET uses a clock-specific offline notice', async () => 
   const html = readFileSync('static/offline-clock.html', 'utf8');
   assert.match(html, /bestätigt keine Buchung/);
   assert.match(html, /zuerst die letzte Buchung/);
+  assert.match(html, /<p lang="en">.*does not confirm a clock entry/);
+  assert.match(html, /<span lang="en">Try again<\/span>/);
   assert.doesNotMatch(html, /<form|\/personnel\/punch\//);
 });
 test('online navigation and missing fallback preserve existing behavior', async () => {
@@ -43,7 +45,7 @@ test('online navigation and missing fallback preserve existing behavior', async 
   assert.equal(await missing.navigate('/personnel?pwa=clock'), '/static/offline.html');
 });
 test('a failed clock shell install keeps the previous cache; activation only purges obsolete shells', async () => {
-  const events = {}, names = new Set(['simpleoffice-shell-v2', 'unrelated-cache']);
+  const events = {}, names = new Set(['simpleoffice-shell-v3', 'unrelated-cache']);
   const loaded = [];
   let fail = true, claims = 0;
   runInNewContext(src, {
@@ -67,14 +69,14 @@ test('a failed clock shell install keeps the previous cache; activation only pur
     return pending;
   };
   await assert.rejects(fire('install'), /incomplete shell/);
-  assert(names.has('simpleoffice-shell-v2'));
+  assert(names.has('simpleoffice-shell-v3'));
   assert.equal(claims, 0);
   assert(loaded.every(path => path.startsWith('/static/')));
   fail = false;
   await fire('install');
-  assert(names.has('simpleoffice-shell-v2'));
+  assert(names.has('simpleoffice-shell-v3'));
   assert.equal(claims, 0);
   await fire('activate');
-  assert.deepEqual([...names].sort(), ['simpleoffice-shell-v3', 'unrelated-cache']);
+  assert.deepEqual([...names].sort(), ['simpleoffice-shell-v4', 'unrelated-cache']);
   assert.equal(claims, 1);
 });
