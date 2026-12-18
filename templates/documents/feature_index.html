@@ -18,6 +18,11 @@
       {% endif %}
     </dl>
   </details>
+  <aside id="feature-keyboard-alt-hint" class="position-fixed bottom-0 end-0 m-3 border rounded bg-body shadow p-3 z-3 pe-none"
+         aria-hidden="true" style="max-width:min(32rem,calc(100vw - 2rem))" hidden>
+    <p class="fw-semibold mb-0">{{ 'Keyboard shortcuts' if english else 'Tastenkürzel' }}</p>
+  </aside>
+  <script defer src="{{ url_for('static', filename='js/feature_keyboard_hint.js') }}"></script>
   <div class="row g-3">
     {% for heading, links in sections %}
     <section class="col-12 col-md-6 col-xl-4" aria-labelledby="feature-group-{{ loop.index }}">

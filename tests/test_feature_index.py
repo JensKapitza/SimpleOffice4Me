@@ -330,6 +330,17 @@ class FeatureIndexTest(unittest.TestCase):
                                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
                                     page.keyboard.press("Space")
                                     expect(help_panel.locator("dl")).to_be_hidden()
+                                    if width == 1280:
+                                        hint = page.locator("#feature-keyboard-alt-hint")
+                                        expect(hint).to_be_hidden()
+                                        page.keyboard.down("Alt")
+                                        try:
+                                            expect(hint).to_be_visible(timeout=2500)
+                                            expect(summary).to_be_focused()
+                                            self.assertIsNone(help_panel.get_attribute("open"))
+                                        finally:
+                                            page.keyboard.up("Alt")
+                                        expect(hint).to_be_hidden()
                                     page.get_by_role("main").get_by_role(
                                         "link", name="Gespeicherte Auszugs-PDFs prüfen", exact=True,
                                     ).press("Enter")
