@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import subprocess
 import tempfile
@@ -324,6 +325,67 @@ class ReaderRoutesTests(unittest.TestCase):
                 self.assertIn("Notizen", [node.get_text(strip=True) for node in card.select('[translate="no"]')])
                 self.assertEqual("Dokumente", main.select_one('[role="status"] li [translate="no"]').get_text(strip=True))
                 self.assertIn(labels[3], self.client.get(url, query_string={"q": "nonexistent-title"}).get_data(as_text=True))
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_READER_SHELF_BROWSER") == "1",
+                         "run on the prepared Chromium runner")
+    def test_shelf_language_preserves_titles_and_keyboard_filter(self):
+        import threading
+        from urllib.parse import parse_qs, urlsplit
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        doc_id = self.document["document_id"]
+        store = DocumentStore(self.documents)
+        store.update_metadata(doc_id, author="admin", attributes={
+            "reader_title": "Dokumente", "reader_author": "Notizen",
+        })
+        doc = store.get_document(doc_id)
+        ReadingStateStore(self.documents).save_progress(
+            doc_id, "admin", {"chapter": "0", "anchor": "", "offset": 0}, 50, reader_version(doc),
+        )
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    chromium = pw.chromium.launch()
+                    try:
+                        for width in (390, 1280):
+                            for language, title, progress in (
+                                ("de", "Bücherregal", "Lesefortschritt"),
+                                ("en", "Bookshelf", "Reading progress"),
+                            ):
+                                with self.subTest(width=width, language=language):
+                                    with self.client.session_transaction() as state:
+                                        state["simpleoffice_language"] = language
+                                    cookie = self.client.get_cookie(cookie_name)
+                                    with chromium.new_context(viewport={"width": width, "height": 850}) as context:
+                                        context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                                        page = context.new_page()
+                                        page.goto(origin + "/documents/reader")
+                                        page.wait_for_load_state("load")
+                                        main = page.locator("#main-content")
+                                        expect(main.get_by_role("heading", level=1)).to_have_text(title)
+                                        field = main.locator("#reader-q")
+                                        field.fill("Dokumente")
+                                        with page.expect_navigation():
+                                            field.press("Enter")
+                                        self.assertEqual(["Dokumente"], parse_qs(urlsplit(page.url).query)["q"])
+                                        book = main.locator(f'a[href="/documents/reader/{doc_id}"]')
+                                        expect(book.get_by_role("heading", level=2)).to_have_text("Dokumente")
+                                        expect(book.get_by_text("Notizen", exact=True)).to_be_visible()
+                                        expect(book.get_by_role("progressbar", name=progress)).to_have_attribute("aria-valuenow", "50")
+                                        self.assertTrue(page.evaluate(
+                                            "document.documentElement.scrollWidth <= window.innerWidth"
+                                        ))
+                    finally:
+                        chromium.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def test_shelf_reader_chapter_progress_and_annotation_roundtrip(self):
         shelf = self.client.get("/documents/reader")

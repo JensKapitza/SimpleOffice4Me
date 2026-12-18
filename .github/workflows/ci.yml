@@ -274,6 +274,10 @@ jobs:
           tests.test_pwa_navigation_browser
           tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
+      - name: Verify bilingual Reader shelf in Chromium
+        env:
+          SIMPLEOFFICE_READER_SHELF_BROWSER: '1'
+        run: python -m unittest -v tests.test_document_reader.ReaderRoutesTests.test_shelf_language_preserves_titles_and_keyboard_filter
       - name: Verify selected PDF highlight in Chromium
         env:
           SIMPLEOFFICE_READER_MARK_BROWSER: '1'
@@ -331,6 +335,8 @@ jobs:
               "test_statement_import_drilldown_is_keyboard_accessible_and_account_scoped",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_assignment_returns_to_filtered_booking",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_can_choose_a_saved_unranked_partial_receipt",
               "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
               "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
           )
