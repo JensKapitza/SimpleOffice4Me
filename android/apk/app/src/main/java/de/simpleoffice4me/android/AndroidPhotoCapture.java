@@ -54,7 +54,8 @@ final class AndroidPhotoCapture {
                     && uri.getPort() == 8765
                     && uri.getRawUserInfo() == null
                     && ("/inventory/capture".equals(uri.getRawPath())
-                    || "/documents/images".equals(uri.getRawPath()));
+                    || "/documents/images".equals(uri.getRawPath())
+                    || "/documents/business/bookkeeping/finances/statements/scan-sample".equals(uri.getRawPath()));
         } catch (URISyntaxException | RuntimeException malformed) {
             return false;
         }

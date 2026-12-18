@@ -482,14 +482,14 @@ def statement_preview():
 def statement_scan_sample():
     from .finance_scan_group_rules import apply_group_examples
     from .finance_scan_profiles import FolderScanProfiles
-    from .finance_scan_sample import render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES
+    from .finance_scan_sample import render_scan_photo, render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES
     from .finance_scan_sample import SCAN_SAMPLE_SLOT
     from .private_read_aloud import ReadAloudError
 
     profiles = FolderScanProfiles(_root())
     owner = _scan_profile_owner()
 
-    def show(*, result=None, error="", status=200, applied=None):
+    def show(*, result=None, error="", status=200, applied=None, photo_source=False):
         folders = []
         try:
             targets = profiles.targets(owner)
@@ -504,14 +504,17 @@ def statement_scan_sample():
             else:
                 folders.append((item, current.version if current else 0))
         return _private_finance_response(make_response(
-            render_template("finance/scan_sample.html", result=result, error=error, folders=folders, applied=applied), status,
+            render_template("finance/scan_sample.html", result=result, error=error, folders=folders,
+                            applied=applied, photo_source=photo_source), status,
         ))
 
     if request.method == "GET":
         return show()
-    files = request.files.getlist("sample")
+    photo_source = set(request.files) == {"photo"}
+    field = "photo" if photo_source else "sample"
+    files = request.files.getlist(field)
     pages = request.form.getlist("page")
-    if len(files) != 1 or len(pages) > 1 or set(request.files) != {"sample"}:
+    if len(files) != 1 or len(pages) > 1 or set(request.files) != {field}:
         return show(error="invalid", status=400)
     selections = request.form.getlist("compare_folder")
     if len(selections) > 1:
@@ -540,12 +543,16 @@ def statement_scan_sample():
     payload = upload.stream.read(limit + 1)
     if len(payload) > limit:
         return show(error="large", status=413)
-    if not payload.startswith(b"%PDF-"):
+    if photo_source:
+        if page_value != "1" or not payload.startswith(b"\xff\xd8\xff"):
+            return show(error="invalid_photo", status=400)
+    elif not payload.startswith(b"%PDF-"):
         return show(error="invalid", status=400)
     if not SCAN_SAMPLE_SLOT.acquire(blocking=False):
         return show(error="busy", status=503)
     try:
-        sample = render_scan_sample(payload, int(page_value), language=g.language)
+        sample = (render_scan_photo(payload, language=g.language) if photo_source
+                  else render_scan_sample(payload, int(page_value), language=g.language))
     except ReadAloudError as exc:
         return show(error="busy" if exc.status == 503 else "unreadable", status=exc.status)
     except (OSError, ValueError):
@@ -557,7 +564,7 @@ def statement_scan_sample():
         target, revision = comparison
         groups = apply_group_examples(revision.layout, sample.regions)
         applied = (target.label, revision.version, groups)
-    return show(result=sample, applied=applied)
+    return show(result=sample, applied=applied, photo_source=photo_source)
 
 
 @bp.route("/statements/scan-sample/from-document/<document_id>", methods=("GET", "POST"))

@@ -92,6 +92,36 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             self.assertEqual(response.status_code, 413)
             sample.assert_not_called()
 
+    def test_single_jpeg_uses_private_photo_preview_without_booking_or_storage(self):
+        from PIL import Image
+        from app.finance_scan_sample import ScanSample
+
+        stream = io.BytesIO()
+        Image.new("RGB", (240, 160), "white").save(stream, format="JPEG")
+        contents = stream.getvalue()
+        headers = {"X-CSRF-Token": "m" * 40}
+
+        def submit(payload, **extra):
+            return self.client.post(self.url, data={"photo": (io.BytesIO(payload), "sample.jpg"), **extra},
+                                    headers=headers)
+
+        response = self.client.get(self.url)
+        self.assertIn(b'id="scan-camera-open"', response.data)
+        self.assertIn(b'capture="environment"', response.data)
+        with patch("app.finance_scan_sample.render_scan_photo") as reader:
+            reader.return_value = ScanSample(1, "", 240, 160, (), ())
+            self.assertEqual(submit(contents, page="2").status_code, 400)
+            self.assertEqual(submit(b"%PDF- fake photo").status_code, 400)
+            self.assertEqual(submit(contents, sample=(io.BytesIO(b"%PDF- fake"), "file.pdf")).status_code, 400)
+            reader.assert_not_called()
+            result = submit(contents)
+            reader.assert_called_once_with(contents, language="de")
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.headers["Cache-Control"], "private, no-store")
+            self.assertIn("Quelle: Foto".encode(), result.data)
+        self.assertFalse(any(self.root.rglob("sample.jpg")))
+        self.assertFalse(any(self.root.rglob("photo-work.pdf")))
+
     def test_valid_large_pdf_reaches_sample_handler(self):
         from reportlab.pdfgen import canvas
 

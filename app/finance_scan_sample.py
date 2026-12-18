@@ -2,6 +2,7 @@
 
 import base64
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 import shutil
 import struct
@@ -18,6 +19,8 @@ from .reader_speech_text import bounded_tool_output
 SCAN_SAMPLE_LIMIT_BYTES = 16 * 1024 * 1024
 SCAN_SAMPLE_SLOT = BoundedSemaphore(1)
 _SAMPLE_MAX_EDGE = 1400
+_PHOTO_MAX_PIXELS = 24_000_000
+_PHOTO_WORK_EDGE = 3600
 
 
 def limit_scan_sample_request() -> None:
@@ -55,6 +58,30 @@ def render_scan_sample(payload: bytes, page: int, *, language: str) -> ScanSampl
         source = Path(directory) / "sample.pdf"
         source.write_bytes(payload)
         return render_staged_scan_sample(source, page, language=language)
+
+
+def render_scan_photo(payload: bytes, *, language: str) -> ScanSample:
+    """Preview a single JPEG via an unpersisted, bounded PDF working copy."""
+    from PIL import Image, ImageOps
+
+    if not payload.startswith(b"\xff\xd8\xff") or len(payload) > SCAN_SAMPLE_LIMIT_BYTES:
+        raise ValueError("invalid statement photo")
+    with TemporaryDirectory(prefix="simpleoffice-finance-photo-") as directory:
+        source = Path(directory) / "photo-work.pdf"
+        try:
+            opened = Image.open(BytesIO(payload), formats=["JPEG"])
+        except Image.DecompressionBombError as oversized:
+            raise ValueError("statement photo too large") from oversized
+        with opened as image:
+            if min(image.size) < 1 or image.width * image.height > _PHOTO_MAX_PIXELS:
+                raise ValueError("statement photo too large")
+            # Normalize orientation and use a fresh raster without the original EXIF/GPS.
+            with ImageOps.exif_transpose(image) as oriented:
+                oriented.thumbnail((_PHOTO_WORK_EDGE, _PHOTO_WORK_EDGE), Image.Resampling.LANCZOS)
+                with oriented.convert("RGB") as pixels, Image.new("RGB", oriented.size) as work:
+                    work.paste(pixels)
+                    work.save(source, "PDF", resolution=300, title="", author="")
+        return render_staged_scan_sample(source, 1, language=language)
 
 
 def render_staged_scan_sample(source: Path, page: int, *, language: str) -> ScanSample:

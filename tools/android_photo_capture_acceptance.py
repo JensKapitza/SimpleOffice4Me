@@ -11,6 +11,7 @@ ORIGIN = "http://127.0.0.1:8765"
 CAPTURE = ORIGIN + "/inventory/capture"
 SNAPSHOT = ORIGIN + "/documents/images"
 PHOTO_UPLOAD = ORIGIN + "/documents/photos/upload"
+STATEMENT_SAMPLE = ORIGIN + "/documents/business/bookkeeping/finances/statements/scan-sample"
 COMPONENT = re.compile(r"\b([\w.]+)/([\w.$]+)\b")
 FOREGROUND = re.compile(r"\b(?:mResumedActivity|topResumedActivity)\b")
 GALLERY_PACKAGES = {
@@ -79,7 +80,7 @@ def verify(page, serial):
     requests = []
 
     def record(request):
-        if request.method == "POST" and request.url.startswith((CAPTURE, PHOTO_UPLOAD)):
+        if request.method == "POST" and request.url.startswith((CAPTURE, PHOTO_UPLOAD, STATEMENT_SAMPLE)):
             requests.append(True)
 
     page.on("request", record)
@@ -105,5 +106,13 @@ def verify(page, serial):
             wait_for_foreground(serial, {APP}, "SimpleOffice after cancelling the snapshot")
         assert page.url == SNAPSHOT and not requests, "Cancel uploaded a photo or changed the image page"
         assert not page.locator("#photo-snapshot-submit").is_enabled(), "Cancel enabled save without a still"
+        page.goto(STATEMENT_SAMPLE, wait_until="load")
+        page.wait_for_url(STATEMENT_SAMPLE)
+        page.locator("#scan-camera-open").click(timeout=15000)
+        wait_for_foreground(serial, cameras, "its camera app from the statement sample page")
+        _adb("shell", "input", "keyevent", "KEYCODE_BACK", serial=serial, timeout=5)
+        wait_for_foreground(serial, {APP}, "SimpleOffice after cancelling the statement photo")
+        assert page.url == STATEMENT_SAMPLE and not requests, "Cancel uploaded a statement photo"
+        assert not page.locator("#scan-camera-preview").is_enabled(), "Cancel enabled statement analysis without a photo"
     finally:
         page.remove_listener("request", record)
