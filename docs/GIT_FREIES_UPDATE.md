@@ -31,7 +31,38 @@ Die Architektur trennt deshalb jetzt klar:
 8. schreibt `.simpleoffice-release.json`,
 9. startet die Anwendung wieder, wenn sie vorher lief.
 
-Git wird dafür nicht benötigt.
+Git wird für diesen Archivpfad nicht benötigt.
+
+### Update in einer bestehenden Git-Arbeitskopie
+
+Während des Updates im selben Worktree keine parallelen Git-Befehle ausführen. Erkennt das Skript einen Wechsel von Branch, Upstream oder Commit, bricht es ab; eine bereits angelegte Sicherung bleibt bei geändertem Kontext erhalten.
+
+Die Skripte erkennen Klone und Git-Worktrees. Sie holen den konfigurierten Upstream
+und aktualisieren ausschließlich per Fast-Forward. Ein ZIP über einer Git-
+Arbeitskopie ist damit nicht mehr möglich. Es gibt keinen Reset, kein Clean und
+keinen automatischen Stash.
+
+Nur unversionierte reguläre Dateien, die ein neu hinzukommender Git-Pfad sonst
+überschreiben würde, kommen in einen neben dem Checkout angelegten Ordner
+`<Checkout>-update-backup-*`; der genaue Pfad erscheint im Terminal. Andere
+unversionierte Dateien bleiben liegen. Bei Änderungen an versionierten Dateien,
+abweichender Branch-Historie, geschützten Laufzeitpfaden oder Konflikten mit
+Verzeichnissen/Symlinks bricht das Skript ab. `git pull` selbst startet weder dieses
+Skript noch dessen Sicherung.
+
+Ein bereits mit dem alten Skript blockierter Klon darf nicht erneut über dessen
+altes `update.sh` aktualisiert werden. Stoppe zunächst die laufende App und
+kontrolliere Branch und Upstream. Verwende dann eine separate saubere Kopie,
+in der der korrigierte Updater bereits enthalten ist, ohne die alten lokalen
+Skripte vorab zu überschreiben:
+
+```sh
+python3 /pfad/zur/sauberen-kopie/tools/release_updater.py --root /pfad/zum/blockierten-klon
+```
+
+Das respektiert ebenfalls lokale Änderungen an versionierten Dateien und bricht
+bei Bedarf ab. Nach erfolgreicher Aktualisierung kann die App normal gestartet
+werden.
 
 ## Self-Deploy-Releaseformat
 
