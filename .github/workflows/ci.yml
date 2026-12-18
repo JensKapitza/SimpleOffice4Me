@@ -427,6 +427,10 @@ jobs:
           path: ${{ runner.temp }}/linux-preset-previews/*.png
           if-no-files-found: error
           retention-days: 7
+      - name: Verify the private project timer returns after login in Chromium
+        env:
+          SIMPLEOFFICE_PRIVATE_CLOCK_LOGIN_BROWSER: '1'
+        run: python -m unittest -v tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_private_clock_bookmark_returns_using_keyboard_after_language_switch
       - name: Validate rendered folder-picker HTML5
         shell: bash
         run: |

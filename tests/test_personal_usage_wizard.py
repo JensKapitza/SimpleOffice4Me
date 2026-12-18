@@ -1,5 +1,9 @@
 """Public HTTP coverage of the setup choice and the separate project timer."""
+import os
+from unittest import skipUnless
 from unittest.mock import patch
+
+from bs4 import BeautifulSoup
 
 from werkzeug.security import generate_password_hash
 
@@ -67,6 +71,93 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertIn("Private Projekt-Stempeluhr", index)
         self.assertEqual(303, self.usage("team", fresh_browser, csrf).status_code)
         self.assertIn("Zeit-Analyse", fresh_browser.get("/funktionen").get_data(as_text=True))
+
+    def _assert_private_clock_not_started(self):
+        with app.app_context():
+            connection = db.get_db()
+            table = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='personal_project_timer'"
+            ).fetchone()
+            if table:
+                self.assertEqual(0, connection.execute("SELECT COUNT(*) FROM personal_project_timer").fetchone()[0])
+
+    def test_signed_out_private_clock_returns_after_language_selection_and_password(self):
+        self.assertEqual(303, self.usage("solo_projects").status_code)
+        guest = app.test_client()
+        first = guest.get(CLOCK)
+        login = "/auth/login?view=project-clock"
+        self.assertEqual((302, login), (first.status_code, first.location))
+        page = BeautifulSoup(guest.get(login).data, "html.parser")
+        language_form = page.select_one('form:has(button[name="language"][value="en"])')
+        self.assertEqual("/auth/language?view=project-clock", language_form["action"])
+        changed = guest.post(language_form["action"], data={"language": "en"},
+                             headers=self._csrf_headers(guest, login))
+        self.assertEqual((302, login), (changed.status_code, changed.location))
+        self.assertEqual("en", BeautifulSoup(guest.get(login).data, "html.parser").html["lang"])
+        signed = guest.post(login, data={"username": "owner", "password": "test-only-api-password"},
+                            headers=self._csrf_headers(guest, login))
+        self.assertEqual((302, CLOCK), (signed.status_code, signed.location))
+        timer = guest.get(signed.location)
+        self.assertEqual(200, timer.status_code)
+        self.assertEqual("private, no-store", timer.headers["Cache-Control"])
+        self.assertIn(b"Privates Demoprojekt", timer.data)
+        self._assert_private_clock_not_started()
+
+    def test_private_clock_return_does_not_change_default_and_employee_login(self):
+        for start, login, target in (
+            ("/personnel?pwa=clock", "/auth/login?view=clock", "/personnel?pwa=clock"),
+            ("/auth/login?view=unsupported", "/auth/login?view=unsupported", "/"),
+        ):
+            with self.subTest(start=start):
+                guest = app.test_client()
+                entry = guest.get(start)
+                if start != login:
+                    self.assertEqual((302, login), (entry.status_code, entry.location))
+                signed = guest.post(login, data={"username": "owner", "password": "test-only-api-password"},
+                                    headers=self._csrf_headers(guest, login))
+                self.assertEqual((302, target), (signed.status_code, signed.location))
+        self._assert_private_clock_not_started()
+
+    @skipUnless(os.environ.get("SIMPLEOFFICE_PRIVATE_CLOCK_LOGIN_BROWSER") == "1",
+                "Run via the named private project timer browser acceptance")
+    def test_private_clock_bookmark_returns_using_keyboard_after_language_switch(self):
+        from threading import Thread
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        self.assertEqual(303, self.usage("solo_projects").status_code)
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    chromium = pw.chromium.launch()
+                    for width in (390, 1280):
+                        with self.subTest(width=width), chromium.new_context(
+                            viewport={"width": width, "height": 850},
+                        ) as context:
+                            page = context.new_page()
+                            page.goto(origin + CLOCK)
+                            expect(page).to_have_url(origin + "/auth/login?view=project-clock")
+                            language = page.locator('button[name="language"][value="en"]')
+                            if not language.is_enabled():
+                                page.locator('button[name="language"][value="de"]').press("Enter")
+                            language.press("Enter")
+                            expect(page.locator("html")).to_have_attribute("lang", "en")
+                            expect(page).to_have_url(origin + "/auth/login?view=project-clock")
+                            page.locator("#username").fill("owner")
+                            password = page.locator("#password")
+                            password.fill("test-only-api-password")
+                            password.press("Enter")
+                            expect(page).to_have_url(origin + CLOCK)
+                            expect(page.get_by_role("heading", name="Private project timer", exact=True)).to_be_visible()
+                            expect(page.get_by_role("button", name="Start", exact=True)).to_be_visible()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+        self._assert_private_clock_not_started()
 
     def test_setup_switches_presentation_without_creating_an_employee(self):
         before = self.client.get(SETUP)
