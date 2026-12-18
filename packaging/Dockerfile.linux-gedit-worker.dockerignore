@@ -1,0 +1,7 @@
+**
+!app/
+!app/screen_headless_source.py
+!tools/
+!tools/screen_headless_source_smoke.py
+!tools/screen_headless_gedit_smoke.py
+!simpleoffice_linux_worker_profiles.py
