@@ -1,4 +1,5 @@
 """Contract tests for the Linux worker without touching a real user display."""
+import asyncio
 import os
 import struct
 import tempfile
@@ -6,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from app.screen_headless_source import LocalAppProfile, _make_authority, private_x11_frames
+from app.screen_headless_source import LocalAppProfile, RawFrames, _make_authority, private_x11_frames
 
 
 class HeadlessSourceTests(unittest.IsolatedAsyncioTestCase):
@@ -101,3 +102,38 @@ class HeadlessSourceTests(unittest.IsolatedAsyncioTestCase):
                 async with private_x11_frames(LocalAppProfile(("/usr/bin/xmessage",))):
                     self.fail("A failed capture must not produce frames")
         self.assertEqual([app, display], [call.args[0] for call in stop.call_args_list])
+
+    async def test_frame_is_not_delivered_after_app_exit_during_read(self):
+        app = Mock(returncode=None)
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def readexactly(size):
+            started.set()
+            await release.wait()
+            return b"x" * size
+
+        capture = Mock(stdout=Mock(readexactly=readexactly))
+        profile = LocalAppProfile(("/usr/bin/xmessage",), 320, 240, 5)
+        frames = RawFrames(capture, app, profile)
+        pending = asyncio.create_task(frames.read())
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            app.returncode = 0
+            release.set()
+            with self.assertRaisesRegex(EOFError, "application has exited"):
+                await pending
+        finally:
+            if not pending.done():
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+
+    async def test_running_app_delivers_complete_frame(self):
+        app = Mock(returncode=None)
+
+        async def readexactly(size):
+            return b"x" * size
+
+        frames = RawFrames(Mock(stdout=Mock(readexactly=readexactly)), app,
+                           LocalAppProfile(("/usr/bin/xmessage",), 320, 240, 5))
+        self.assertEqual(b"x" * (320 * 240 * 3), await frames.read())

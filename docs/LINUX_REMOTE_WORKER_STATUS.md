@@ -50,3 +50,8 @@ Beim Schließen oder bei einem unvollständigen Start werden die bereits gestart
 Prozessgruppen in umgekehrter Reihenfolge zum Stoppen aufgefordert, auch wenn ein
 vorheriger Stop oder das Schließen einer Lesepipe fehlschlägt. Der Fehler wird
 weitergegeben; ein solcher Fehler ist kein Nachweis einer vollständigen Bereinigung.
+
+Ein Bild, dessen Lesevorgang noch lief, während das veröffentlichte Programm
+beendet wurde, wird bei erkanntem Prozessende verworfen. Die bereits
+vorhandene Ende-Signalisierung bleibt erhalten. Dies ist keine Garantie gegen
+bereits zuvor übertragene oder im Empfänger gepufferte Bilder.

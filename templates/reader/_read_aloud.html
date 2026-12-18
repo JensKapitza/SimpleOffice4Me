@@ -10,6 +10,8 @@
      {% if speech_ocr_text_url %}
      data-speech-ocr-text-url="{{ speech_ocr_text_url }}"
      data-speech-ocr-text-ready="{{ 'Recognized text on page {page}.' if g.language == 'en' else 'Erkannter Text auf Seite {page}.' }}"
+     data-speech-ocr-isbn-one="{{ '1 ISBN suggestion.' if g.language == 'en' else '1 ISBN-Vorschlag.' }}"
+     data-speech-ocr-isbn-many="{{ '{count} ISBN suggestions.' if g.language == 'en' else '{count} ISBN-Vorschläge.' }}"
      data-speech-ocr-text-error="{{ 'The recognized text could not be displayed.' if g.language == 'en' else 'Der erkannte Text konnte nicht angezeigt werden.' }}"
      {% endif %}
      data-speech-ocr-loading="{{ 'Recognizing this page locally…' if g.language == 'en' else 'Diese Seite wird lokal erkannt …' }}"
@@ -92,6 +94,8 @@
   <div class="small mt-1" data-speech-status role="status" aria-live="polite"></div>
   {% if speech_kind == 'pdf' and speech_ocr_text_url %}
   <div class="mt-2" data-speech-ocr-result hidden>
+    <p class="mb-1" data-speech-ocr-isbn hidden>{{ 'ISBN suggestions from this page:' if g.language == 'en' else 'ISBN-Vorschläge aus dieser Seite:' }}
+      <code data-speech-ocr-isbn-values></code></p>
     <label class="d-block small">
       {{ 'Recognized text. It is not saved and may contain errors.' if g.language == 'en' else 'Erkannter Text. Er wird nicht gespeichert und kann Fehler enthalten.' }}
       <textarea class="form-control" rows="5" data-speech-ocr-output readonly></textarea>

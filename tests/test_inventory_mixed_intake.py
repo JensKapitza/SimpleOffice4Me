@@ -68,6 +68,31 @@ class MixedIntakeTests(unittest.TestCase):
         self.assertEqual(self.post(f'/{first["id"]}/edit', csrf=False, revision="1", title="No").status_code, 403)
         self.assertEqual(ObjectStore(self.documents).objects(), [])
 
+    def test_private_card_fragment_reuses_editor_and_does_not_run_analysis(self):
+        title = "Synthetic <draft>"
+        draft = self.photo(title=title, barcode="9780140328721")
+        route = f"{self.path}/{draft['id']}/card"
+        with mock.patch("app.object_vision._run_tesseract") as ocr, \
+                mock.patch("app.inventory_catalog.lookup_catalog") as catalog:
+            response = self.client.get(route)
+        ocr.assert_not_called()
+        catalog.assert_not_called()
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        fragment = BeautifulSoup(response.data, "html.parser")
+        card = fragment.select_one(f"article#draft-{draft['id']}")
+        self.assertIsNotNone(card)
+        self.assertEqual(1, len(fragment.select("article")))
+        self.assertEqual(title, card.select_one('input[name="title"]')["value"])
+        self.assertIsNone(card.find("draft"))
+        editor = card.select_one("form[data-intake-editor]")
+        full = self.get_page().select_one(f"article#draft-{draft['id']} form[data-intake-editor]")
+        self.assertEqual(full["action"], editor["action"])
+        self.assertEqual(full.select_one('input[name="revision"]')["value"],
+                         editor.select_one('input[name="revision"]')["value"])
+        self.assertEqual(404, self.bob.get(route).status_code)
+        self.assertEqual([], ObjectStore(self.documents).objects())
+
     def test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent(self):
         token = uuid.uuid4().hex
         first = self.post(capture_token=token, barcode="9780140328721")

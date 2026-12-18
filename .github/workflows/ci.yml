@@ -145,6 +145,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_start_script.py' -v
           python -m unittest discover -s tests -p 'test_android_apk_build_matrix.py' -v
           python -m unittest tests.test_finance_fints_sync_http -v
+          python -m unittest -v tests.test_release_updater tests.test_git_worktree_updater
           python -m unittest tests.test_inventory_station_setup -v
           python -m unittest -v tests.test_inventory_mixed_intake.MixedIntakeTests.test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http
@@ -323,6 +324,12 @@ jobs:
               "test_mobile_archived_structured_columns_follow_the_physical_page",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_saved_pdf_selection_and_source_link",
+              "tests.test_finance_scan_batch_search_browser.OlderStatementSearchBrowserTests."
+              "test_mobile_search_keeps_first_old_pdf_when_finding_second",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_statement_import_drilldown_is_keyboard_accessible_and_account_scoped",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_assignment_returns_to_filtered_booking",
               "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
               "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
           )

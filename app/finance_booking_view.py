@@ -1,12 +1,27 @@
 """Date-range and pagination view for finance bank bookings."""
-from datetime import date
+from datetime import date, timedelta
 
 from flask import request
 
 
-def _bank_booking_view(store, actor, selected):
-    start, end = (request.args.get(field, "").strip() for field in ("booking_from", "booking_to"))
-    raw_page = request.args.get("booking_page", "1")
+def booking_period_choices(today: date) -> dict[str, tuple[str, str]]:
+    """Calendar ranges for booking dates, using the existing period rules."""
+    from .eur_period_exports import ReceiptPeriod
+
+    previous = today.replace(day=1) - timedelta(days=1)
+    quarter = (today.month - 1) // 3 + 1
+    return {
+        "month": ReceiptPeriod(today.year, today.month, None, "booking").date_range(),
+        "previous": ReceiptPeriod(previous.year, previous.month, None, "booking").date_range(),
+        "quarter": ReceiptPeriod(today.year, None, quarter, "booking").date_range(),
+    }
+
+
+def _bank_booking_view(store, actor, selected, args=None):
+    if args is None:
+        args = request.args
+    start, end = (args.get(field, "").strip() for field in ("booking_from", "booking_to"))
+    raw_page = args.get("booking_page", "1")
     view = {"start": start[:10], "end": end[:10], "page": 1, "more": False, "invalid": False}
     if not selected:
         return [], view
@@ -23,8 +38,40 @@ def _bank_booking_view(store, actor, selected):
     except ValueError:
         view["invalid"] = True
         return [], view
+    batch_id = args.get("booking_import", "")
+    if batch_id:
+        batches = store.statement_imports(selected, actor, batch_id=batch_id) if len(batch_id) <= 100 else []
+        if not batches:
+            view.update(invalid=True, import_unavailable=True)
+            return [], view
+        view["batch"] = batches[0]
     size = 100
     rows = store.bank_transactions(selected, actor, limit=size + 1, offset=(page - 1) * size,
-                                   booking_from=start, booking_to=end)
+                                   booking_from=start, booking_to=end, import_batch_id=batch_id)
     view.update(page=page, more=len(rows) > size)
     return rows[:size], view
+
+_RETURN_FIELDS = ("booking_from", "booking_to", "booking_page", "booking_import")
+
+
+def booking_return_params(store, actor, transaction, supplied):
+    """Reuse the actual owner-scoped list and retain only the selected booking's page."""
+    account = transaction["account_id"]  # Only from an already authorized store read.
+    base = {"account_id": account}
+    if not any(key in supplied for key in _RETURN_FIELDS):
+        return base
+    if any(len(supplied.getlist(key)) > 1 for key in _RETURN_FIELDS):
+        return base
+    args = {key: supplied[key] for key in _RETURN_FIELDS if key in supplied}
+    rows, view = _bank_booking_view(store, actor, account, args)
+    transaction_id = transaction["transaction_id"]
+    if view["invalid"] or not any(row["transaction_id"] == transaction_id for row in rows):
+        return base
+    return {
+        **base, "booking_page": view["page"],
+        **({"booking_from": view["start"]} if view["start"] else {}),
+        **({"booking_to": view["end"]} if view["end"] else {}),
+        **({"booking_import": view["batch"]["batch_id"]} if view.get("batch") else {}),
+        "_anchor": "bank-booking-" + transaction_id,
+    }
+

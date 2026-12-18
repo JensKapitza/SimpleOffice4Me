@@ -109,7 +109,10 @@ class RawFrames:
     async def read(self) -> bytes:
         if self._app.returncode is not None:
             raise EOFError("The published application has exited")
-        return await asyncio.wait_for(self._process.stdout.readexactly(self.width * self.height * 3), 5)
+        frame = await asyncio.wait_for(self._process.stdout.readexactly(self.width * self.height * 3), 5)
+        if self._app.returncode is not None:
+            raise EOFError("The published application has exited")
+        return frame
 
 
 @asynccontextmanager
