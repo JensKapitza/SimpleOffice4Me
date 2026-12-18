@@ -13,6 +13,7 @@ from threading import Event
 import time
 from types import SimpleNamespace
 import wave
+from unittest import skipUnless
 from unittest.mock import patch
 
 from bs4 import BeautifulSoup
@@ -783,8 +784,62 @@ class OptionalLocalSetupTests(PublicHttpTestCase):
                     response = self.client.get(SETUP)
                     self.assertEqual(200, response.status_code)
                     card = document(response).select_one("#ffmpeg-runtime")
-                    self.assertIn(expected, card.select_one(".badge").get_text(" ", strip=True))
+                    badge = card.select_one(".badge")
+                    self.assertIn(expected, badge.get_text(" ", strip=True))
+                    self.assertTrue({"text-wrap", "mw-100"} <= set(badge["class"]))
                     self.assertIsNone(card.select_one("form"))
+
+    @skipUnless(os.environ.get("SIMPLEOFFICE_ANDROID_DIAGNOSTIC_BROWSER") == "1",
+                "Run in the named Android diagnostic Chromium acceptance")
+    def test_android_ffmpeg_missing_badge_wraps_in_chromium(self):
+        from threading import Thread
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}), \
+                patch.object(optional, "resolve_command", return_value=None), \
+                make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    chromium = pw.chromium.launch()
+                    for language, label in (
+                        ("de", "FFmpeg und FFprobe fehlen in dieser APK"),
+                        ("en", "FFmpeg and FFprobe are missing from this APK"),
+                    ):
+                        with self.client.session_transaction() as state:
+                            state["simpleoffice_language"] = language
+                        cookie = self.client.get_cookie(cookie_name)
+                        for width in (320, 390, 1280):
+                            with self.subTest(width=width, language=language), chromium.new_context(
+                                viewport={"width": width, "height": 850},
+                            ) as context:
+                                context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                                page = context.new_page()
+                                response = page.goto(origin + SETUP)
+                                self.assertEqual(200, response.status)
+                                expect(page.locator("html")).to_have_attribute("lang", language)
+                                card = page.locator("#ffmpeg-runtime")
+                                status = card.locator(".badge")
+                                expect(status).to_be_visible()
+                                expect(status).to_have_text(label)
+                                expect(status).to_have_css("white-space", "normal")
+                                expect(card.locator("form")).to_have_count(0)
+                                self.assertTrue(status.evaluate("""badge => {
+                                    const card = badge.closest('#ffmpeg-runtime');
+                                    const outer = card.getBoundingClientRect();
+                                    const inner = badge.getBoundingClientRect();
+                                    return inner.left >= outer.left && inner.right <= outer.right + 1
+                                        && inner.right <= window.innerWidth + 1
+                                        && badge.scrollWidth <= badge.clientWidth + 1;
+                                }"""))
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def test_android_inventory_shows_native_ocr_without_offering_linux_installer(self):
         for photo, pdf, expected in ((True, True, "configured"), (False, True, "partial"), (False, False, "missing")):
