@@ -242,6 +242,13 @@ class AuthLanguageWebTest(unittest.TestCase):
 
         self.assertIn('<html lang="en"', login_other())
         client.post("/auth/logout", data={"_csrf_token": self.csrf(client, "/auth/login")})
+        self.login()
+        client.post("/auth/logout", data={"_csrf_token": self.csrf(client, "/documents/settings")})
+        login_page = client.get("/auth/login").get_data(as_text=True)
+        self.assertIn("<h1>Anmelden</h1>", login_page)
+        german_button = re.search(r'<button[^>]* name="language" value="de"[^>]*>', login_page)
+        self.assertIsNotNone(german_button)
+        self.assertNotIn(" disabled", german_button.group(0))
         client.post("/auth/language", data={"_csrf_token": self.csrf(client), "language": "de"})
         self.assertIn('<html lang="de"', login_other())
         with app.app_context():
