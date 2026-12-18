@@ -98,7 +98,9 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
                             row = link.locator("xpath=ancestor::tr[1]")
                             expect(row.locator("summary")).to_have_text(title)
                             action = "select for label or export" if language == "en" else "für Etikett oder Export auswählen"
-                            choose = row.get_by_role("checkbox", name=f"{title} {action}", exact=True)
+                            choose = row.locator(f'input[type="checkbox"][name="object_id"][value="{entry["object_id"]}"]')
+                            expect(choose).to_be_visible()
+                            expect(choose).to_have_accessible_name(f"{title} {action}")
                             choose.press("Space")
                             expect(choose).to_be_checked()
                             choose.press("Space")
