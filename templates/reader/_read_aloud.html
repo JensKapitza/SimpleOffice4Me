@@ -51,8 +51,9 @@
     <label class="form-label small mb-0">{{ 'Voice language' if g.language == 'en' else 'Vorlesesprache' }}
       <select class="form-select form-select-sm w-auto" data-speech-language disabled>
         <option value="">{{ 'App default' if g.language == 'en' else 'App-Standard' }}</option>
-        <option value="de">Deutsch</option>
-        <option value="en">English</option>
+        {% for language in interface_languages if language.code in ("de", "en") %}
+        <option value="{{ language.code }}" translate="no">{{ language.flag }} {{ language.native_name }} · {{ language.display_name }}</option>
+        {% endfor %}
       </select>
     </label>
     <button class="btn btn-sm btn-outline-primary" type="button" data-speech-start disabled>{{ 'Read aloud' if g.language == 'en' else 'Vorlesen' }}</button>

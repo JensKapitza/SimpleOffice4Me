@@ -339,6 +339,29 @@ class ReaderReadAloudTests(ReaderOcrTextCases, unittest.TestCase):
         self.assert_private_audio(result)
         self.assertEqual(["Second section <em>literal</em>"], self.spoken)
 
+    def test_reader_voice_choices_use_localized_names_but_keep_the_original_codes(self):
+        pdf = self.document("voice-choice.pdf", self.pdf())
+        text = self.document("voice-choice.txt", b"Local test text")
+        paths = (f"/documents/reader/{pdf['document_id']}", f"/documents/reader/{text['document_id']}/text")
+        for language, labels in (
+            ("de", ("App-Standard", "🇩🇪 Deutsch · Deutsch", "🇬🇧 English · Englisch")),
+            ("en", ("App default", "🇩🇪 Deutsch · German", "🇬🇧 English · English")),
+        ):
+            with self.client.session_transaction() as state:
+                state["simpleoffice_language"] = language
+            for path in paths:
+                with self.subTest(path=path, language=language):
+                    response = self.client.get(path)
+                    self.assertEqual(200, response.status_code)
+                    page = BeautifulSoup(response.data, "html.parser")
+                    self.assertEqual(language, page.html["lang"])
+                    options = page.select("[data-speech-language] option")
+                    self.assertEqual(["", "de", "en"], [opt["value"] for opt in options])
+                    self.assertEqual(list(labels), [opt.get_text(strip=True) for opt in options])
+                    self.assertFalse(any(opt.has_attr("selected") for opt in options))
+                    self.assertTrue(all(opt["translate"] == "no" for opt in options[1:]))
+        self.assertEqual([], self.spoken)
+
     def test_pdf_renders_explicit_bounded_continue_control_with_same_native_endpoint(self):
         document = self.document("two-pages.pdf", self.pdf())
         for language, title in (
