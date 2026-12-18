@@ -25,8 +25,13 @@ CATALOG = "/documents/objects?asset=software"
 
 
 @contextmanager
-def app_origin():
+def app_origin(*, drain_requests=False):
     server = make_server("127.0.0.1", 0, app, threaded=True)
+    if drain_requests:
+        # Joining serve_forever only joins the accept loop, not HTTP handlers.
+        # Wait for accepted requests before the caller removes its fixture data.
+        server.daemon_threads = False
+        server.block_on_close = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

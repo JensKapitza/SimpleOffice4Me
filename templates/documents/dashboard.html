@@ -5,6 +5,7 @@
 <main class="container-xl py-3" id="main-content">
   <span class="visually-hidden">{{ 'System overview' if g.language == 'en' else 'Systemübersicht' }}</span>
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><div><h1 class="h3 mb-0">{{ 'Overview' if g.language == 'en' else 'Übersicht' }}</h1><small class="text-secondary">{{ system.time }}</small></div><div class="d-flex flex-wrap gap-2"><span class="badge text-bg-light border">{{ inbox_total }} Inbox</span><span class="badge text-bg-light border">{{ open_todos|length }} {{ 'open tasks' if g.language == 'en' else 'offene Aufgaben' }}</span><span class="badge text-bg-light border">{{ (system.storage.free / 1024 / 1024 / 1024)|round(1) }} GB {{ 'free' if g.language == 'en' else 'frei' }}</span></div></div>
+  <p><a class="btn btn-outline-primary" href="{{ url_for('feature_index.index') }}">{{ 'All features' if g.language == 'en' else 'Alle Funktionen' }}</a></p>
   {% if hand_nav_enabled %}<p><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.access_navigation_proof') }}">{{ 'Navigation assistance (test)' if g.language == 'en' else 'Bedienhilfe (Test)' }}</a></p>{% endif %}
   {% if not setup_status.completed %}<div class="alert alert-primary py-2 d-flex justify-content-between align-items-center"><span><strong>{{ 'Welcome.' if g.language == 'en' else 'Willkommen.' }}</strong> {{ 'Set up desktop access, calendars and contacts.' if g.language == 'en' else 'Richte Dateizugriff, Kalender und Kontakte ein.' }}</span><a class="btn btn-sm btn-primary" href="{{ url_for('documents.first_run_setup') }}">{{ 'Start setup' if g.language == 'en' else 'Erststart beginnen' }}</a></div>{% endif %}
   {% include 'optional_setup/_dashboard_card.html' %}
@@ -74,6 +75,14 @@
     </div>
   </section>
   <div class="row g-3">
+    {% if simpleoffice_usage_mode == 'solo_projects' and feature_enabled('projects') %}
+    <section class="col-12" aria-labelledby="private-project-clock-heading">
+      <div class="card"><div class="card-body d-flex flex-wrap align-items-center gap-3 justify-content-between">
+        <h2 class="h5 mb-0" id="private-project-clock-heading">{{ 'Private project timer' if g.language == 'en' else 'Private Projekt-Stempeluhr' }}</h2>
+        <a class="btn btn-primary" href="{{ url_for('documents.personal_project_clock') }}">{{ 'Open timer' if g.language == 'en' else 'Projekt-Stempeluhr öffnen' }}</a>
+      </div></div>
+    </section>
+    {% endif %}
     {% if dashboard_clock %}
     <section class="col-12" id="stempeluhr">
       <div class="card border-primary-subtle">

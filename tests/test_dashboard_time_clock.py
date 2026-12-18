@@ -4,6 +4,7 @@ from pathlib import Path
 
 from app import app
 from app import db as database
+from app.setup_store import SetupStore
 
 
 class DashboardTimeClockTest(unittest.TestCase):
@@ -17,6 +18,7 @@ class DashboardTimeClockTest(unittest.TestCase):
         self.client = app.test_client()
         self.client.post("/auth/register", data={"username": "jens", "password": "sicheres-passwort"})
         self.client.post("/auth/login", data={"username": "jens", "password": "sicheres-passwort"})
+        SetupStore(root / "docs").complete("jens", "linux", "jens")
         with self.client.session_transaction() as session:
             session["simpleoffice_language"] = "de"
 

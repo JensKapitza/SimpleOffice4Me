@@ -1,0 +1,477 @@
+"""Hosted Chromium acceptance for configuring a private scan template."""
+import importlib.util
+import json
+import os
+import re
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from werkzeug.serving import make_server
+
+from app import app, db
+from app.finance_scan_profiles import FolderScanProfiles
+from tests import http_api_fixture
+from tests.finance_scan_fixtures import sample_pdf
+
+_SCAN = "/documents/business/bookkeeping/finances/statements/scan-sample"
+
+
+@unittest.skipUnless(os.environ.get("SIMPLEOFFICE_FINANCE_SCAN_BROWSER") == "1"
+                     and importlib.util.find_spec("playwright"), "run on the prepared Chromium runner")
+class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
+    def setUp(self):
+        super().setUp()
+        with self.client.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
+        self.server = make_server("127.0.0.1", 0, app, threaded=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.stop_server)
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+        name = app.config.get("SESSION_COOKIE_NAME", "session")
+        cookie = self.client.get_cookie(name)
+        self.assertIsNotNone(cookie)
+        self.cookie = {"name": name, "value": cookie.value, "url": self.base}
+
+    def stop_server(self):
+        self.server.shutdown()
+        self.thread.join(timeout=5)
+        self.server.server_close()
+
+    def test_mobile_and_desktop_group_export_and_private_folder_save(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for width in (390, 1250):
+                    with self.subTest(width=width):
+                        context = browser.new_context(viewport={"width": width, "height": 850})
+                        try:
+                            context.add_cookies([self.cookie])
+                            page = context.new_page()
+                            page.goto(self.base + _SCAN)
+                            self._check_sample(page, width, expect)
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
+    def test_statement_import_drilldown_is_keyboard_accessible_and_account_scoped(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.finance_store import FinanceStore
+
+        store = FinanceStore(Path(app.config["DOCUMENT_ROOT"]))
+        own = store.create_account({"name": "Konto A (Demo)"}, "owner")["account_id"]
+        other = store.create_account({"name": "Fremdkonto (Demo)"}, "other")["account_id"]
+        first, _ = store.create_import_batch(own, {"source_name": "Auszug-A.csv", "row_count": 1}, "owner")
+        second, _ = store.create_import_batch(own, {"source_name": "Auszug-B.csv", "row_count": 1}, "owner")
+        foreign, _ = store.create_import_batch(other, {"source_name": "Privat-Fremd.csv"}, "other")
+        repeat, _ = store.create_import_batch(own, {"source_name": "Ueberlappend.csv", "row_count": 1}, "owner")
+        saved_rows = []
+        for batch, name in ((first, "Händler Eins"), (second, "Händler Zwei")):
+            booked, _ = store.import_bank_transaction({
+                "account_id": own, "import_batch_id": batch["batch_id"], "booking_date": "2026-12-01",
+                "amount_cents": -2490, "counterparty_name": "Händler Demo", "purpose": "Zweck " + name,
+                "value_date": "2026-12-02", "bank_transaction_id": name,
+            }, "owner")
+            saved_rows.append(booked["transaction_id"])
+        _, status = store.import_bank_transaction({
+            "account_id": own, "import_batch_id": repeat["batch_id"], "booking_date": "2026-12-01",
+            "amount_cents": -2490, "counterparty_name": "Händler Eins", "purpose": "Händler Eins",
+            "bank_transaction_id": "Händler Eins",
+        }, "owner")
+        self.assertEqual("existing", status)
+        base = self.base + "/documents/business/bookkeeping/finances"
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for width in (390, 1280):
+                    with self.subTest(width=width):
+                        context = browser.new_context(viewport={"width": width, "height": 850})
+                        context.add_cookies([self.cookie])
+                        try:
+                            page = context.new_page()
+                            reply = page.goto(base + "?account_id=" + own)
+                            self.assertIn("no-store", reply.headers["cache-control"])
+                            bucket = page.locator("#statement-imports")
+                            expect(bucket).not_to_have_attribute("open", "")
+                            expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
+                            bucket.locator("summary").press("Enter")
+                            expect(bucket).to_have_attribute("open", "")
+                            row = bucket.locator("li").filter(has_text="Auszug-A.csv")
+                            first_link = row.get_by_role("link", name="Neue Buchungen aus diesem Import anzeigen")
+                            expect(first_link).to_have_accessible_description(re.compile(r"^\d+\. Auszug-A\.csv$"))
+                            first_link.press("Enter")
+                            bookings = page.locator("#bank-bookings")
+                            expect(bookings.get_by_text("Händler Demo", exact=True)).to_be_visible()
+                            expect(bookings.get_by_text("Zweck Händler Zwei", exact=True)).to_have_count(0)
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_attribute(
+                                "href", re.compile("/transactions/" + re.escape(saved_rows[0]) + r"/matches(?:\?.*)?$"),
+                            )
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(1)
+                            expect(bookings.locator("input[name=booking_import]")).to_have_value(first["batch_id"])
+                            page.goto(base + "?account_id=" + own + "&booking_import=" + repeat["batch_id"])
+                            expect(bookings).to_contain_text("Keine in diesem Import neu gespeicherten Buchungen")
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
+                            page.goto(base + "?account_id=" + own)
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(2)
+                            self._check_booking_detail_preferences(page, bookings, saved_rows, expect)
+                            page.goto(base + "?account_id=" + own + "&booking_import=" + foreign["batch_id"])
+                            expect(bookings.get_by_role("alert")).to_contain_text("nicht verfügbar")
+                            expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
+                            expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
+    def test_mobile_assignment_returns_to_filtered_booking(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.finance_store import FinanceStore
+
+        store = FinanceStore(Path(app.config["DOCUMENT_ROOT"]))
+        own = store.create_account({"name": "Konto A (Demo)"}, "owner")["account_id"]
+        batch, _ = store.create_import_batch(own, {"source_name": "Auszug-A.csv", "row_count": 101}, "owner")
+        for i in range(101):
+            tx, _ = store.import_bank_transaction({
+                "account_id": own, "import_batch_id": batch["batch_id"], "booking_date": "2026-12-01",
+                "amount_cents": -(100 + i), "counterparty_name": "Demo",
+                "purpose": str(i), "bank_transaction_id": f"case-{i}",
+            }, "owner")
+        # Read the actual ordered second page rather than assuming an ID ordering.
+        [tx] = store.bank_transactions(own, "owner", limit=2, offset=100, import_batch_id=batch["batch_id"])
+        query = {"account_id": own, "booking_page": "2", "booking_from": "2026-12-01",
+                 "booking_to": "2026-12-31", "booking_import": batch["batch_id"]}
+        marker = "bank-booking-" + tx["transaction_id"]
+        base = self.base + "/documents/business/bookkeeping/finances"
+        proposal = {"source_type": "contract", "source_id": "demo", "score": 90, "reasons": ["Test"]}
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw, patch("app.finance_web.proposals_for_transaction", return_value=[proposal]):
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                context = browser.new_context(viewport={"width": 390, "height": 850})
+                context.add_cookies([self.cookie])
+                page = context.new_page()
+                page.goto(base + "?" + urlencode(query))
+                page.locator("#" + marker).get_by_role("link", name="Zuordnen", exact=True).press("Enter")
+                page.get_by_role("button", name="Zuordnung bestätigen", exact=True).press("Enter")
+                expect(page.get_by_text("Bestätigte Zuordnung", exact=True)).to_be_visible()
+                page.get_by_role("link", name="Zurück zu den Buchungen").press("Enter")
+                destination = urlsplit(page.url)
+                self.assertEqual({key: [value] for key, value in query.items()}, parse_qs(destination.query))
+                self.assertEqual(marker, destination.fragment)
+                expect(page.locator("#" + marker)).to_be_in_viewport()
+                self.assertEqual(1, len(store.transaction_matches(tx["transaction_id"], "owner")))
+            finally:
+                browser.close()
+
+    def _check_booking_detail_preferences(self, page, bookings, saved_rows, expect):
+        details = bookings.locator("details[data-record-level]")
+        purposes = bookings.get_by_text("Zweck Händler Eins", exact=True)
+        preference = bookings.get_by_role("combobox", name="Buchungsansicht", exact=True)
+        key = "simpleoffice.record-table.detail.v1.finance-bookings"
+        expect(details).to_have_count(2)
+        actions = bookings.get_by_role("link", name="Zuordnen")
+        targets = set()
+        for i in range(2):
+            description = f"Zeile {i + 1} Händler Demo 2026-12-01"
+            expect(details.nth(i).locator("summary")).to_have_accessible_description(description)
+            expect(actions.nth(i)).to_have_accessible_description(description)
+            url = actions.nth(i).get_attribute("href")
+            target = re.search(r"/transactions/([^/]+)/matches$", urlsplit(url).path)
+            self.assertIsNotNone(target)
+            targets.add(target.group(1))
+        self.assertEqual(set(saved_rows), targets)
+        expect(purposes).to_be_hidden()
+        details.first.locator("summary").press("Enter")
+        expect(details.first).to_have_attribute("open", "")
+        expect(details.last).not_to_have_attribute("open", "")
+        details.first.locator("summary").press("Enter")
+        preference.select_option("detail")
+        bookings.get_by_role("button", name="Anwenden", exact=True).press("Enter")
+        expect(purposes).to_be_visible()
+        expect(bookings.get_by_text("2026-12-02", exact=True).first).to_be_visible()
+        self.assertIsNone(page.evaluate("(key) => localStorage.getItem(key)", key))
+        bookings.get_by_role("button", name="Als Standard speichern").press("Enter")
+        self.assertEqual("detail", page.evaluate("(key) => localStorage.getItem(key)", key))
+        page.reload()
+        expect(purposes).to_be_visible()
+        expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(2)
+        preference.select_option("simple")
+        bookings.get_by_role("button", name="Anwenden", exact=True).press("Enter")
+        expect(purposes).to_be_hidden()
+
+    def test_mobile_saved_pdf_selection_and_source_link(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.document_store import DocumentStore
+        from app.finance_store import FinanceStore
+        from tests.test_finance_scan_batch_http import URL, pdf
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username=?", ("owner",)).fetchone()[0]
+        owner = f"user:{actor_id}"
+        root = Path(app.config["DOCUMENT_ROOT"])
+        profiles = FolderScanProfiles(root)
+        folder = profiles.create_target(owner, "Musterbank")
+        profile = profiles.save(owner, folder.folder_id, folder.folder_id, {
+            "version": 2, "statement": {
+                "booking_band": [.30, .60],
+                "columns": {"date": [.05, .24], "purpose": [.25, .65], "amount": [.67, .91]},
+                "folio": [.68, .05, .96, .14],
+            },
+        }, expected_version=0)
+        account = FinanceStore(root).create_account({"name": "Geschäftskonto (Demo)"}, "owner")
+        store = DocumentStore(root)
+        docs = [store.import_upload(pdf(i, total=3), f"Auszug-{i}.pdf", "owner") for i in (1, 2)]
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                context = browser.new_context(viewport={"width": 390, "height": 850})
+                context.add_cookies([self.cookie])
+                page = context.new_page()
+                page.goto(self.base + URL.rsplit("/", 2)[0])
+                entry = page.get_by_role("link", name="Gespeicherte Auszugs-PDFs prüfen")
+                expect(entry).to_be_visible(timeout=10_000)
+                entry.focus()
+                entry.press("Enter")
+                expect(page.get_by_role("heading", name="Gespeicherte Auszugs-PDFs prüfen")).to_be_visible()
+                expect(page.get_by_text("Wähle höchstens vier", exact=False)).to_be_visible()
+                page.locator("#batch-account").select_option(account["account_id"])
+                page.locator("#batch-profile").select_option(f"{folder.folder_id}:{profile.version}:{profile.digest}")
+                page.locator("#batch-number").fill("DEMO-01")
+                page.locator("#batch-month").fill("2026-11")
+                for i, doc in enumerate(reversed(docs)):
+                    page.locator(f"#batch-src-{i}").select_option(f"{doc['document_id']}:{doc['sha256']}")
+                consent = page.locator("#batch-confirmed")
+                consent.focus()
+                consent.press("Space")
+                expect(consent).to_be_checked()
+                action = page.get_by_role("button", name="Vorschau öffnen")
+                action.focus()
+                action.press("Enter")
+                result = page.locator("section[aria-labelledby=batch-review-title]")
+                expect(result).to_be_visible(timeout=20_000)
+                expect(result).to_contain_text("Gedruckte Seiten, die in dieser Auswahl nicht geprüft wurden: 3")
+                expect(result).to_contain_text("PDF-Seite 1 · Gedruckt 2/3")
+                expect(result).to_contain_text("Beträge und Salden sind nicht bestätigt")
+                expect(result.get_by_role("link", name="Auszug-1.pdf")).to_have_attribute("href", f"/documents/{docs[0]['document_id']}")
+                for label in ("Auszug-1.pdf", "Auszug-2.pdf"):
+                    expect(result.get_by_role("link", name=label)).to_be_visible()
+                expect(result.locator("tbody tr")).to_have_count(2)
+                link = result.get_by_role("link", name="Auszug-1.pdf")
+                link.focus()
+                link.press("Enter")
+                expect(page).to_have_url(self.base + f"/documents/{docs[0]['document_id']}")
+                pinned_source = page.get_by_role("link", name="PDF-Seiten gemeinsam prüfen")
+                expect(pinned_source).to_be_visible(timeout=10_000)
+                pinned_source.focus()
+                pinned_source.press("Enter")
+                expect(page.get_by_role("heading", name="Gespeicherte Auszugs-PDFs prüfen")).to_be_visible()
+                expect(page.locator("#batch-src-0")).to_have_value(f"{docs[0]['document_id']}:{docs[0]['sha256']}")
+                expect(page.locator("#batch-src-0 option:checked")).to_have_text(docs[0]["last_path"])
+                expect(page.locator("section[aria-labelledby=batch-review-title]")).to_have_count(0)
+            finally:
+                browser.close()
+
+    def _check_sample(self, page, width, expect):
+        upload = page.locator("#scan-sample")
+        upload.set_input_files({"name": "sample.pdf", "mimeType": "application/pdf", "buffer": sample_pdf()})
+        page.locator("form").filter(has=upload).locator("button[type=submit]").click()
+        result = page.locator("#scan-sample-result")
+        expect(result).to_be_visible(timeout=20_000)
+        expect(result.locator("svg image")).to_be_visible()
+        choices = result.locator("[data-scan-line]")
+        expect(choices).to_have_count(3)
+        merge = result.locator("[data-scan-merge]")
+
+        def merge_first_two():
+            for index in range(2):
+                line = choices.nth(index)
+                # The HTML starts disabled until the deferred editor is ready.
+                expect(line).to_be_enabled()
+                line.focus()
+                expect(line).to_be_focused()
+                line.press("Space")
+                expect(line).to_be_checked()
+            merge.click()
+            expect(result.locator("[data-scan-selected-overlay] rect")).to_have_count(2)
+
+        merge_first_two()
+        with page.expect_download() as downloaded:
+            result.locator("[data-scan-export]").click()
+        file = downloaded.value.path()
+        exported = json.loads(file.read_text())
+        self.assertEqual(len(exported["groups"]), 1)
+        self.assertEqual(len(exported["groups"][0]["lines"]), 2)
+        self.assertNotIn("Sensitive-looking", file.read_text())
+        result.locator("[data-scan-undo]").click()
+        expect(result.locator("[data-scan-selected-overlay] rect")).to_have_count(0)
+        expect(choices.first).to_be_enabled()
+        merge_first_two()
+        expected_regions = result.locator("[data-scan-layout-region]").evaluate_all(
+            "(nodes) => nodes.map(n => ({kind: n.dataset.kind, bounds: JSON.parse(n.dataset.bounds)}))"
+        )
+        self.assertIn("booking_table", [region["kind"] for region in expected_regions])
+        label = f"Synthetic intake {width}"
+        result.locator("#scan-new-folder").fill(label)
+        result.locator("[data-scan-save-button]").click()
+        expect(page.locator("main")).to_contain_text(label + " · v1")
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username=?", ("owner",)).fetchone()[0]
+        scope = f"user:{actor_id}"
+        profiles = FolderScanProfiles(Path(app.config["DOCUMENT_ROOT"]))
+        folder, = (target for target in profiles.targets(scope) if target.label == label)
+        saved = profiles.read(scope, folder.folder_id, folder.folder_id, version=1)
+        self.assertIsNotNone(saved)
+        self.assertEqual(saved.layout, {**exported, "regions": expected_regions})
+        self.assertNotIn("Sensitive-looking", json.dumps(saved.layout))
+        self.assertNotIn("K-001", json.dumps(saved.layout))
+
+        comparison = page.locator("#scan-compare-folder")
+        comparison.select_option(value=folder.folder_id)
+        upload.set_input_files({"name": "new.pdf", "mimeType": "application/pdf", "buffer": sample_pdf(shift=36)})
+        page.locator("form").filter(has=upload).locator("button[type=submit]").click()
+        matches = page.locator("[data-scan-template-comparison]")
+        expect(matches).to_contain_text(label + " · v1")
+        expect(matches.locator("li")).to_have_count(1)
+        expect(matches.locator("li")).to_contain_text("4, 5")
+        show_match = matches.locator("[data-scan-show-match]")
+        expect(page.locator("[data-scan-match-overlay]")).to_be_hidden()
+        show_match.focus()
+        show_match.press("Enter")
+        expect(page.locator("#scan-page-preview")).to_be_focused()
+        expect(page.locator("[data-scan-match-status]")).to_contain_text("4, 5")
+        visible = page.locator("[data-scan-match-overlay]:visible")
+        expect(visible.locator("rect:visible")).to_have_count(2)
+        expect(page.locator("[data-scan-selected-overlay] rect")).to_have_count(0)
+        self.assertEqual(profiles.read(scope, folder.folder_id, folder.folder_id), saved)
+
+    def test_mobile_archived_template_survives_page_switch(self):
+        from io import BytesIO
+
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.document_store import DocumentStore
+        from app.finance_scan_sample import render_scan_sample
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username=?", ("owner",)).fetchone()[0]
+        scope = f"user:{actor_id}"
+        root = Path(app.config["DOCUMENT_ROOT"])
+        profiles = FolderScanProfiles(root)
+        folder = profiles.create_target(scope, "Synthetic archived intake")
+        group = next(row for row in render_scan_sample(sample_pdf(), 1, language="de").regions
+                     if row.kind == "booking_group")
+        template = profiles.save(scope, folder.folder_id, folder.folder_id, {
+            "version": 1, "groups": [{"kind": "booking_group", "bounds": list(group.bounds),
+                                      "lines": [list(line) for line in group.line_bounds]}],
+        }, expected_version=0)
+        doc = DocumentStore(root).import_upload(BytesIO(sample_pdf(shift=36, pages=2)),
+                                                 "synthetic-archive.pdf", "owner")
+        key = f"{folder.folder_id}:{template.version}:{template.digest}"
+        path = f"{_SCAN}/from-document/{doc['document_id']}"
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for width in (390, 1250):
+                    with self.subTest(width=width):
+                        context = browser.new_context(viewport={"width": width, "height": 850})
+                        try:
+                            context.add_cookies([self.cookie])
+                            page = context.new_page()
+                            page.goto(self.base + f"/documents/{doc['document_id']}")
+                            entry = page.locator(f'a[href="{path}"]')
+                            expect(entry).to_be_visible()
+                            entry.press("Enter")
+                            expect(page.locator("main input[type=file]")).to_have_count(0)
+                            profile = page.locator("#scan-archive-profile")
+                            profile.select_option(value=key)
+                            form = page.locator("form").filter(has=profile)
+                            submit = form.locator("button[type=submit]")
+                            submit.press("Enter")
+                            matches = page.locator("[data-scan-template-comparison]")
+                            expect(matches).to_contain_text("Synthetic archived intake · v1")
+                            expect(profile).to_have_value(key)
+                            excerpts = matches.locator("[data-archive-matched-lines]")
+                            expect(excerpts).to_be_hidden()
+                            matches.locator("summary").press("Enter")
+                            expect(excerpts).to_be_visible()
+                            expect(excerpts).to_contain_text("Sensitive-looking synthetic text")
+                            expect(excerpts).to_contain_text("Continuation of synthetic entry")
+                            expect(excerpts).not_to_contain_text("Inserted transaction")
+                            expect(excerpts).to_contain_text("PDF")
+                            page_number = page.locator("#scan-page")
+                            page_number.fill("2")
+                            submit.press("Enter")
+                            expect(page_number).to_have_value("2")
+                            expect(profile).to_have_value(key)
+                            expect(matches).to_contain_text("Synthetic archived intake · v1")
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+        self.assertEqual(template, profiles.read(scope, folder.folder_id, folder.folder_id))
+
+    def test_mobile_archived_structured_columns_follow_the_physical_page(self):
+        from io import BytesIO
+
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.document_store import DocumentStore
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username=?", ("owner",)).fetchone()[0]
+        scope = f"user:{actor_id}"
+        root = Path(app.config["DOCUMENT_ROOT"])
+        profiles = FolderScanProfiles(root)
+        folder = profiles.create_target(scope, "Fiktiver Auszug mit Spalten")
+        template = profiles.save(scope, folder.folder_id, folder.folder_id, {
+            "version": 2, "statement": {
+                "booking_band": [.23, .36],
+                "columns": {"date": [.05, .23], "purpose": [.24, .69], "amount": [.75, .93]},
+                "folio": [.70, .03, .97, .12],
+            },
+        }, expected_version=0)
+        doc = DocumentStore(root).import_upload(BytesIO(sample_pdf(pages=2)), "fiktiver-auszug.pdf", "owner")
+        key = f"{folder.folder_id}:{template.version}:{template.digest}"
+        path = f"{_SCAN}/from-document/{doc['document_id']}"
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for width in (390, 1250):
+                    with self.subTest(width=width), browser.new_context(viewport={"width": width, "height": 850}) as context:
+                        context.add_cookies([self.cookie])
+                        page = context.new_page()
+                        page.goto(self.base + path)
+                        profile = page.locator("#scan-archive-profile")
+                        profile.select_option(value=key)
+                        submit = page.locator("form").filter(has=profile).locator("button[type=submit]")
+                        preview = page.locator("[data-archive-structured]")
+                        for number in (1, 2):
+                            page.locator("#scan-page").fill(str(number))
+                            submit.press("Enter")
+                            expect(profile).to_have_value(key)
+                            expect(preview).to_contain_text("Nur Vorschau")
+                            expect(preview).to_contain_text(f"Aufgedruckte Seitenangabe: {number} / 2")
+                            rows = preview.locator("tbody tr")
+                            expect(rows.first).to_contain_text("12500")
+                            expect(rows.first).to_contain_text(f"PDF-Text · {number} /")
+                            expect(rows.first).to_contain_text("Sensitive-looking synthetic text")
+                            expect(rows.last).to_contain_text("-1500")
+                            expect(page.locator("main input[type=file]")).to_have_count(0)
+            finally:
+                browser.close()
+        self.assertEqual(template, profiles.read(scope, folder.folder_id, folder.folder_id))
