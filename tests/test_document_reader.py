@@ -685,6 +685,36 @@ class ReaderRoutesTests(unittest.TestCase):
         self.assertEqual(422, page.status_code)
         self.assertIn("nicht im Reader", page.get_data(as_text=True))
 
+    def test_reader_error_labels_follow_the_selected_language(self):
+        from bs4 import BeautifulSoup
+
+        store = DocumentStore(self.documents)
+        doc = store.import_upload(io.BytesIO(b"not an epub"), "Unreadable.epub", "admin")
+        doc_id = doc["document_id"]
+        before = store.get_document(doc_id)
+        for language, heading, reason, actions in (
+            ("de", "Dokument kann nicht im Reader geöffnet werden",
+             "Das Dokument konnte nicht sicher verarbeitet werden", ("Dokumentdetails", "Original öffnen")),
+            ("en", "This document cannot be opened in the Reader",
+             "This document could not be processed safely", ("Document details", "Open original")),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.get(f"/documents/reader/{doc_id}")
+                self.assertEqual(422, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                self.assertEqual(language, page.html["lang"])
+                main = page.select_one("#main-content")
+                self.assertEqual(heading, main.h1.get_text(strip=True))
+                self.assertIn(reason, main.select_one('[role="alert"]').get_text(" ", strip=True))
+                detail, original = main.select(".btn")
+                self.assertEqual(actions, (detail.get_text(strip=True), original.get_text(strip=True)))
+                self.assertEqual(f"/documents/{doc_id}", detail["href"])
+                self.assertIn(doc_id, original["href"])
+                self.assertEqual({"noopener", "noreferrer"}, set(original["rel"]))
+        self.assertEqual(before, store.get_document(doc_id))
+
     def test_reader_api_does_not_return_internal_validation_error_text(self):
         version = reader_version(DocumentStore(self.documents).get_document(
             self.document["document_id"],
