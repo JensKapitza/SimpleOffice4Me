@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import subprocess
 import tempfile
@@ -288,6 +289,103 @@ class ReaderRoutesTests(unittest.TestCase):
             session["_csrf_token"] = "x" * 40
             session["simpleoffice_language"] = "de"
         self.headers = {"X-CSRF-Token": "x" * 40}
+
+    def test_shelf_labels_follow_the_language_without_translating_book_data(self):
+        from bs4 import BeautifulSoup
+
+        store = DocumentStore(self.documents)
+        store.update_metadata(self.document["document_id"], author="admin", attributes={
+            "reader_title": "Dokumente", "reader_author": "Notizen",
+        })
+        doc = store.get_document(self.document["document_id"])
+        ReadingStateStore(self.documents).save_progress(
+            doc["document_id"], "admin", {"chapter": "0", "anchor": "", "offset": 0},
+            50, reader_version(doc),
+        )
+        url = "/documents/reader"
+        query = {"q": "Dokumente", "format": "epub", "status": "reading", "sort": "author"}
+        for language, labels in {
+            "de": ("Bücherregal", "Lesefortschritt", "Sortierung", "Keine sichtbaren PDF- oder EPUB-Dokumente gefunden."),
+            "en": ("Bookshelf", "Reading progress", "Sort by", "No visible PDF or EPUB documents found."),
+        }.items():
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.get(url, query_string=query)
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                main = page.select_one("#main-content")
+                self.assertEqual(labels[0], main.h1.get_text(strip=True))
+                self.assertEqual(labels[1], main.select_one('[role="progressbar"]')["aria-label"])
+                self.assertEqual(labels[2], main.select_one('label[for="reader-sort"]').get_text(strip=True))
+                for name, value in (("format", "epub"), ("status", "reading"), ("sort", "author")):
+                    self.assertEqual(value, main.select_one(f'select[name="{name}"] option[selected]')["value"])
+                card = main.select_one(f'a[href="{url}/{doc["document_id"]}"]')
+                self.assertEqual("Dokumente", card.select_one('h2[translate="no"]').get_text(strip=True))
+                self.assertIn("Notizen", [node.get_text(strip=True) for node in card.select('[translate="no"]')])
+                self.assertEqual("Dokumente", main.select_one('[role="status"] li [translate="no"]').get_text(strip=True))
+                self.assertIn(labels[3], self.client.get(url, query_string={"q": "nonexistent-title"}).get_data(as_text=True))
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_READER_SHELF_BROWSER") == "1",
+                         "run on the prepared Chromium runner")
+    def test_shelf_language_preserves_titles_and_keyboard_filter(self):
+        import threading
+        from urllib.parse import parse_qs, urlsplit
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        doc_id = self.document["document_id"]
+        store = DocumentStore(self.documents)
+        store.update_metadata(doc_id, author="admin", attributes={
+            "reader_title": "Dokumente", "reader_author": "Notizen",
+        })
+        doc = store.get_document(doc_id)
+        ReadingStateStore(self.documents).save_progress(
+            doc_id, "admin", {"chapter": "0", "anchor": "", "offset": 0}, 50, reader_version(doc),
+        )
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    chromium = pw.chromium.launch()
+                    try:
+                        for width in (390, 1280):
+                            for language, title, progress in (
+                                ("de", "Bücherregal", "Lesefortschritt"),
+                                ("en", "Bookshelf", "Reading progress"),
+                            ):
+                                with self.subTest(width=width, language=language):
+                                    with self.client.session_transaction() as state:
+                                        state["simpleoffice_language"] = language
+                                    cookie = self.client.get_cookie(cookie_name)
+                                    with chromium.new_context(viewport={"width": width, "height": 850}) as context:
+                                        context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                                        page = context.new_page()
+                                        page.goto(origin + "/documents/reader")
+                                        page.wait_for_load_state("load")
+                                        main = page.locator("#main-content")
+                                        expect(main.get_by_role("heading", level=1)).to_have_text(title)
+                                        field = main.locator("#reader-q")
+                                        field.fill("Dokumente")
+                                        with page.expect_navigation():
+                                            field.press("Enter")
+                                        self.assertEqual(["Dokumente"], parse_qs(urlsplit(page.url).query)["q"])
+                                        book = main.locator(f'a[href="/documents/reader/{doc_id}"]')
+                                        expect(book.get_by_role("heading", level=2)).to_have_text("Dokumente")
+                                        expect(book.get_by_text("Notizen", exact=True)).to_be_visible()
+                                        expect(book.get_by_role("progressbar", name=progress)).to_have_attribute("aria-valuenow", "50")
+                                        self.assertTrue(page.evaluate(
+                                            "document.documentElement.scrollWidth <= window.innerWidth"
+                                        ))
+                    finally:
+                        chromium.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def test_shelf_reader_chapter_progress_and_annotation_roundtrip(self):
         shelf = self.client.get("/documents/reader")
