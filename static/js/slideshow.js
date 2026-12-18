@@ -15,10 +15,15 @@
     const english = document.documentElement.lang === "en";
     const field = document.createElement("label");
     field.className = "small d-flex flex-wrap align-items-center gap-2 mt-2";
-    field.append(document.createTextNode(english ? "Image frame" : "Bildformat"));
+    const caption = document.createElement("span");
+    caption.id = "slide-frame-label";
+    caption.textContent = english ? "Image frame" : "Bildformat";
+    field.append(caption);
     const select = document.createElement("select");
     select.className = "form-select form-select-sm w-auto";
     select.id = "slide-frame-mode";
+    select.dataset.noHelp = "true";
+    select.setAttribute("aria-labelledby", caption.id);
     for (const [mode, de, en] of frameOptions) {
       const option = document.createElement("option");
       option.value = mode;

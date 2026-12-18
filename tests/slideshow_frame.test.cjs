@@ -14,7 +14,8 @@ const hook = source.replace(
 function frameControl(language, supported) {
   function node() {
     return {
-      children: [], events: {},
+      children: [], events: {}, dataset: {}, attributes: {},
+      setAttribute(name, value) { this.attributes[name] = value; },
       append(child) { this.children.push(child); },
       addEventListener(event, callback) { this.events[event] = callback; },
       get value() { return this.selected ?? this.children[0]?.value; },
@@ -41,8 +42,10 @@ function frameControl(language, supported) {
 test("Auto is the default, with a named native control and fixed choices in German and English", () => {
   for (const [language, label] of [["de", "Bildformat"], ["en", "Image frame"]]) {
     const {carousel, field} = frameControl(language, true);
-    assert.equal(field.children[0], label);
+    assert.equal(field.children[0].textContent, label);
     const select = field.children[1];
+    assert.equal(select.dataset.noHelp, "true");
+    assert.equal(select.attributes["aria-labelledby"], field.children[0].id);
     assert.deepEqual(select.children.map(option => option.value), ["auto", "original", "wide", "classic", "portrait"]);
     assert.equal(carousel.dataset.slideFrame, "auto");
     for (const [choice, expected] of [["wide", "wide"], ["portrait", "portrait"], ["original", "original"],
