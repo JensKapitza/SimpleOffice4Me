@@ -6,6 +6,8 @@ import re
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from werkzeug.serving import make_server
 
@@ -111,7 +113,7 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             expect(bookings.get_by_text("Händler Demo", exact=True)).to_be_visible()
                             expect(bookings.get_by_text("Zweck Händler Zwei", exact=True)).to_have_count(0)
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_attribute(
-                                "href", re.compile("/transactions/" + re.escape(saved_rows[0]) + "/matches$"),
+                                "href", re.compile("/transactions/" + re.escape(saved_rows[0]) + r"/matches(?:\?.*)?$"),
                             )
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(1)
                             expect(bookings.locator("input[name=booking_import]")).to_have_value(first["batch_id"])
@@ -130,6 +132,47 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
             finally:
                 browser.close()
 
+    def test_mobile_assignment_returns_to_filtered_booking(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.finance_store import FinanceStore
+
+        store = FinanceStore(Path(app.config["DOCUMENT_ROOT"]))
+        own = store.create_account({"name": "Konto A (Demo)"}, "owner")["account_id"]
+        batch, _ = store.create_import_batch(own, {"source_name": "Auszug-A.csv", "row_count": 101}, "owner")
+        for i in range(101):
+            tx, _ = store.import_bank_transaction({
+                "account_id": own, "import_batch_id": batch["batch_id"], "booking_date": "2026-12-01",
+                "amount_cents": -(100 + i), "counterparty_name": "Demo",
+                "purpose": str(i), "bank_transaction_id": f"case-{i}",
+            }, "owner")
+        # Read the actual ordered second page rather than assuming an ID ordering.
+        [tx] = store.bank_transactions(own, "owner", limit=2, offset=100, import_batch_id=batch["batch_id"])
+        query = {"account_id": own, "booking_page": "2", "booking_from": "2026-12-01",
+                 "booking_to": "2026-12-31", "booking_import": batch["batch_id"]}
+        marker = "bank-booking-" + tx["transaction_id"]
+        base = self.base + "/documents/business/bookkeeping/finances"
+        proposal = {"source_type": "contract", "source_id": "demo", "score": 90, "reasons": ["Test"]}
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw, patch("app.finance_web.proposals_for_transaction", return_value=[proposal]):
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                context = browser.new_context(viewport={"width": 390, "height": 850})
+                context.add_cookies([self.cookie])
+                page = context.new_page()
+                page.goto(base + "?" + urlencode(query))
+                page.locator("#" + marker).get_by_role("link", name="Zuordnen", exact=True).press("Enter")
+                page.get_by_role("button", name="Zuordnung bestätigen", exact=True).press("Enter")
+                expect(page.get_by_text("Bestätigte Zuordnung", exact=True)).to_be_visible()
+                page.get_by_role("link", name="Zurück zu den Buchungen").press("Enter")
+                destination = urlsplit(page.url)
+                self.assertEqual({key: [value] for key, value in query.items()}, parse_qs(destination.query))
+                self.assertEqual(marker, destination.fragment)
+                expect(page.locator("#" + marker)).to_be_in_viewport()
+                self.assertEqual(1, len(store.transaction_matches(tx["transaction_id"], "owner")))
+            finally:
+                browser.close()
+
     def _check_booking_detail_preferences(self, page, bookings, saved_rows, expect):
         details = bookings.locator("details[data-record-level]")
         purposes = bookings.get_by_text("Zweck Händler Eins", exact=True)
@@ -143,7 +186,7 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
             expect(details.nth(i).locator("summary")).to_have_accessible_description(description)
             expect(actions.nth(i)).to_have_accessible_description(description)
             url = actions.nth(i).get_attribute("href")
-            target = re.search(r"/transactions/([^/]+)/matches$", url)
+            target = re.search(r"/transactions/([^/]+)/matches$", urlsplit(url).path)
             self.assertIsNotNone(target)
             targets.add(target.group(1))
         self.assertEqual(set(saved_rows), targets)
