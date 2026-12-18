@@ -143,6 +143,46 @@ class FinanceAdminSettingsTests(unittest.TestCase):
                 self.assertNotIn(b'id="banking-einstellungen"', self.user.get(url).data)
         self.assertEqual(settings, SettingsStore(self.root).settings()["finance"])
 
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_FINANCE_ADMIN_BROWSER") == "1", "Chromium admin gate")
+    def test_mobile_localized_bank_settings_keyboard_flow(self):
+        from playwright.sync_api import expect, sync_playwright
+        from tests.test_inventory_work_hub_browser import app_origin
+
+        executable = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with app_origin(drain_requests=True) as origin, sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=executable)
+            try:
+                for language, title, labels in (
+                    ("en", "Finance and banking settings", ("Export timeout (seconds)", "Import limit (MiB)",
+                                                           "Preview retention (hours)", "Save settings")),
+                    ("de", "Einstellungen · Finanzen & Banking", ("Zeitlimit pro Export (Sekunden)", "Importlimit (MiB)",
+                                                                 "Vorschau-Aufbewahrung (Stunden)", "Einstellungen speichern")),
+                ):
+                    with self.subTest(language=language):
+                        with self.admin.session_transaction() as state:
+                            state["simpleoffice_language"] = language
+                        name = app.config.get("SESSION_COOKIE_NAME", "session")
+                        cookie = self.admin.get_cookie(name)
+                        context = browser.new_context(viewport={"width": 390, "height": 850})
+                        try:
+                            context.add_cookies([{"name": name, "value": cookie.value, "url": origin}])
+                            page = context.new_page()
+                            page.goto(origin + "/documents/business/bookkeeping/finances")
+                            panel = page.locator("#banking-einstellungen")
+                            expect(panel.get_by_text(title, exact=True)).to_be_visible()
+                            self.assertLessEqual(panel.evaluate("el => el.scrollWidth"), 390)
+                            start = panel.get_by_role("combobox")
+                            start.focus()
+                            for label in labels[:3]:
+                                page.keyboard.press("Tab")
+                                expect(panel.get_by_role("spinbutton", name=label)).to_be_focused()
+                            page.keyboard.press("Tab")
+                            expect(panel.get_by_role("button", name=labels[3], exact=True)).to_be_focused()
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
     def test_browser_timeout_setting_is_persistent_bounded_and_used_for_export(self):
         updated = self.post_setting(self.admin, "1", timeout_seconds="900")
         self.assertEqual(302, updated.status_code)
