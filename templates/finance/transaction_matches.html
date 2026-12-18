@@ -8,7 +8,7 @@
     <div class="row">
       <div class="col-md-3"><strong>{{ transaction.booking_date }}</strong></div>
       <div class="col-md-3">{{ '%.2f'|format(transaction.amount_cents / 100) }} {{ transaction.currency }}</div>
-      <div class="col-md-6"><strong>{{ transaction.counterparty_name }}</strong><br><span class="text-secondary">{{ transaction.purpose }}</span></div>
+      <div class="col-md-6"><strong translate="no">{{ transaction.counterparty_name }}</strong><br><span class="text-secondary" translate="no">{{ transaction.purpose }}</span></div>
     </div>
   </div></section>
 

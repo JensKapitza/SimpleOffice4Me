@@ -288,6 +288,10 @@ jobs:
           python -m unittest -v \
             tests.test_reader_pdf_find.ReaderPdfFindTests.test_selected_pdf_page_highlight_only \
             tests.test_reader_pdf_find.ReaderPdfFindTests.test_pdf_highlight_browser_tracks_selected_page_and_resizes
+      - name: Verify original bank and receipt text in Chromium
+        env:
+          SIMPLEOFFICE_FINANCE_TEXT_BROWSER: '1'
+        run: python -m unittest -v tests.test_finance_original_text_browser.FinanceOriginalTextBrowserTests.test_bank_and_receipt_values_are_not_translated
       - name: Verify browser folder conflicts before HTTP batching
         run: |
           python - <<'PY'
