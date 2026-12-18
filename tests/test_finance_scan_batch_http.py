@@ -5,6 +5,7 @@ import shutil
 import unittest
 from unittest.mock import patch
 
+from bs4 import BeautifulSoup
 from reportlab.pdfgen import canvas
 
 from app import app, db
@@ -126,7 +127,6 @@ class BatchPreviewHttpTests(PublicHttpTestCase):
             self.assertIn(f'>{doc["last_path"]}</option>', text)
 
     def test_find_two_older_pdfs_preserves_selection_and_does_not_read_them(self):
-        from bs4 import BeautifulSoup
         store = DocumentStore(self.root)
         one = store.import_upload(pdf(1), "Alt-Auszug.pdf", "owner")
         one = store.move_document(one["document_id"], "Demo-Nord", "owner")
