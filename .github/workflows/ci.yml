@@ -278,6 +278,10 @@ jobs:
         env:
           SIMPLEOFFICE_READER_SHELF_BROWSER: '1'
         run: python -m unittest -v tests.test_document_reader.ReaderRoutesTests.test_shelf_language_preserves_titles_and_keyboard_filter
+      - name: Verify Reader voice language selection with keyboard in Chromium
+        env:
+          SIMPLEOFFICE_READER_VOICE_BROWSER: '1'
+        run: python -m unittest -v tests.test_reader_read_aloud.ReaderReadAloudTests.test_voice_language_select_is_keyboard_accessible_without_changing_ui_language
       - name: Verify selected PDF highlight in Chromium
         env:
           SIMPLEOFFICE_READER_MARK_BROWSER: '1'
