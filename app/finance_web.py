@@ -8,7 +8,7 @@ import os
 import time
 from pathlib import Path
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from datetime import datetime
+from datetime import date, datetime
 from urllib.parse import urlsplit
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -32,7 +32,7 @@ from .settings_store import (
     MIN_BANK_BROWSER_TIMEOUT_SECONDS,
     SettingsStore,
 )
-from .finance_booking_view import _bank_booking_view
+from .finance_booking_view import _bank_booking_view, booking_period_choices, booking_return_params
 from .finance_statements import FinanceStatementImporter
 from .finance_store import FinanceStore
 from .finance_fints import (
@@ -45,11 +45,12 @@ from .finance_fints_balances import fetch_balance
 from .finance_fints_sync import FinTSSyncService
 from .finance_browser_download import capture_santander_statement
 from .finance_match_adapters import proposals_for_transaction
+from .finance_manual_receipts import register_manual_receipts
 from .safe_paths import safe_filename
 from .translations import translate
 
 bp = Blueprint("finance", __name__, url_prefix="/finances")
-
+register_manual_receipts(bp)
 
 def _root() -> Path:
     return Path(current_app.config["DOCUMENT_ROOT"]).expanduser().resolve()
@@ -154,11 +155,13 @@ def index():
     if selected and selected not in {row["account_id"] for row in accounts}:
         selected = ""
     transactions, booking_view = _bank_booking_view(store, actor, selected)
+    today_iso = _local_today_iso()
     reply = make_response(render_template(
         "finance/index.html",
         accounts=accounts,
         obligations=obligations,
-        today_iso=_local_today_iso(),
+        today_iso=today_iso,
+        booking_periods=booking_period_choices(date.fromisoformat(today_iso)) if selected else {},
         bank_connections=connections,
         bank_account_mappings=bank_account_mappings,
         selected_account_id=selected,
@@ -927,27 +930,40 @@ def transaction_matches(transaction_id: str):
     try:
         store = _store()
         transaction = store.bank_transaction(transaction_id, actor)
+        can_enter_receipt = has_feature(g.user, "documents")
         proposals = proposals_for_transaction(
-            _root(), store, transaction_id, actor, include_eur_receipts=has_feature(g.user, "documents"))
+            _root(), store, transaction_id, actor, include_eur_receipts=can_enter_receipt)
         confirmed = store.transaction_matches(transaction_id, actor)
         allocation = store.transaction_match_allocation(transaction_id, actor)
+        return_params = booking_return_params(store, actor, transaction, request.args)
         return _private_finance_response(make_response(render_template(
             "finance/transaction_matches.html",
             transaction=transaction,
             proposals=proposals,
             confirmed=confirmed,
             allocation=allocation,
+            return_params=return_params,
+            match_context=_assignment_view_args(return_params), can_enter_receipt=can_enter_receipt,
         )))
     except ValueError as exc:
         flash(translate(g.language, "finweb.assign.impossible").format(exc=exc))
         return redirect(url_for(".index"))
 
 
+def _assignment_view_args(params):
+    return {key: value for key, value in params.items() if key.startswith("booking_")}
+
+
 @bp.post("/transactions/<transaction_id>/matches")
 @login_required
 def confirm_transaction_match(transaction_id: str):
     actor = _actor()
+    match_context = {}
     try:
+        store = _store()
+        if request.args:
+            transaction = store.bank_transaction(transaction_id, actor)
+            match_context = _assignment_view_args(booking_return_params(store, actor, transaction, request.args))
         try:
             allocated_cents = int((Decimal(request.form.get("allocated_amount", "0").replace(",", ".")) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         except (InvalidOperation, OverflowError, ValueError):
@@ -956,7 +972,6 @@ def confirm_transaction_match(transaction_id: str):
         selected_source_id = request.form.get("source_id", "")
         if selected_source_type == "eur_receipt" and allocated_cents <= 0:
             raise ValueError("Für den EÜR-Beleg muss ein positiver Zuordnungsbetrag bestätigt werden")
-        store = _store()
         proposal = next((
             item for item in proposals_for_transaction(
                 _root(), store, transaction_id, actor, include_eur_receipts=has_feature(g.user, "documents"))
@@ -975,11 +990,10 @@ def confirm_transaction_match(transaction_id: str):
             note=request.form.get("note", ""),
         )
         flash(translate(g.language, "finweb.assign.confirmed"))
-        return redirect(url_for(".transaction_matches", transaction_id=match["transaction_id"]))
+        return redirect(url_for(".transaction_matches", transaction_id=match["transaction_id"], **match_context))
     except (ValueError, TypeError) as exc:
         flash(translate(g.language, "finweb.assign.save.failed").format(exc=exc))
-        return redirect(url_for(".transaction_matches", transaction_id=transaction_id))
-
+        return redirect(url_for(".transaction_matches", transaction_id=transaction_id, **match_context))
 
 def init_app(app) -> None:
     app.register_blueprint(bp)

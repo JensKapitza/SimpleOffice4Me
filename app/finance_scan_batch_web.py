@@ -21,6 +21,7 @@ from .virtual_filesystem import VirtualFileSystem
 
 _FIELDS = {f"{kind}_{i}" for i in range(MAX_ARCHIVE_PREVIEW_PAGES) for kind in ("source", "page")}
 _REQUIRED = {"account_id", "statement", "month", "profile", "confirmed", "_csrf_token"}
+_QUERY_FIELDS = {"source_query", "source_action"}
 _MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])", re.ASCII)
 
 
@@ -38,18 +39,31 @@ def _source_option(document):
     return f"{source.document_id}:{source.revision_sha256}", path
 
 
-def _catalog(root):
-    page = DocumentStore(root).document_page(page_size=80)
+def _catalog(root, query=""):
+    documents = DocumentStore(root)
     vfs = VirtualFileSystem.from_store(root)
+    actor = str(g.user["username"])
+
+    def readable_pdf(candidate):
+        try:
+            _, label = _source_option(candidate)
+        except ValueError:
+            return False
+        return transferable(candidate) and vfs.allows(actor, label, "read")
+
+    if query:
+        page = documents.pdf_path_matches(query, eligible=readable_pdf)
+        return dict(_source_option(candidate) for candidate in page["documents"]), page["has_next"]
+    page = documents.document_page(page_size=80)
     options = {}
     for candidate in page["documents"]:
         try:
             token, label = _source_option(candidate)
         except ValueError:
             continue
-        if transferable(candidate) and vfs.allows(str(g.user["username"]), label, "read"):
+        if readable_pdf(candidate):
             options[token] = label
-    return options
+    return options, False
 
 
 def _preselected_document(document_id):
@@ -63,7 +77,8 @@ def _preselected_document(document_id):
 
 
 def _selected_sources(form):
-    if not _REQUIRED <= set(form) <= _REQUIRED | _FIELDS or any(len(form.getlist(key)) != 1 for key in form):
+    if (not _REQUIRED <= set(form) <= _REQUIRED | _FIELDS | _QUERY_FIELDS
+            or any(len(form.getlist(key)) != 1 for key in form)):
         raise ValueError("invalid review form")
     result = []
     for i in range(MAX_ARCHIVE_PREVIEW_PAGES):
@@ -81,7 +96,7 @@ def _selected_sources(form):
 
 
 def _load_sources(sources, key, maximum):
-    pages, signatures, labels = [], [], {}
+    pages, signatures, paths = [], [], {}
     total = 0
     for source in sources:
         document, stored = _transfer_document(source.document_id)
@@ -95,7 +110,12 @@ def _load_sources(sources, key, maximum):
             raise ReadAloudError("input_too_large", 413)
         pages.append(AuthorizedScanPage(document, source, key))
         signatures.append((stored, source.revision_sha256))
-        labels[source] = Path(path).name
+        paths[source] = path
+    by_name = {}
+    for source, path in paths.items():
+        by_name.setdefault(Path(path).name.casefold(), set()).add(source.document_id)
+    labels = {source: path if len(by_name[Path(path).name.casefold()]) > 1 else Path(path).name
+              for source, path in paths.items()}
     return pages, signatures, labels
 
 
@@ -111,9 +131,10 @@ def preview_statement_batch(store, maximum, private_response):
         accounts = [account for account in store.accounts(username) if account.get("kind") == "bank"]
         return profiles, accounts
 
-    def show(*, status=200, error="", result=None, labels=None, pinned=None):
+    def show(*, status=200, error="", result=None, labels=None, pinned=None, query="", searched=False):
         profiles, accounts = options()
-        documents = _catalog(root)
+        documents, more = _catalog(root, query)
+        matching = len(documents)
         values = request.form if request.method == "POST" and status != 400 else {}
         if pinned:
             token, label = pinned
@@ -134,6 +155,7 @@ def preview_statement_batch(store, maximum, private_response):
             "finance/scan_batch.html", profiles=profiles, accounts=accounts, documents=documents.items(),
             maximum_pages=MAX_ARCHIVE_PREVIEW_PAGES, error=error, has_documents=bool(documents),
             result=result, labels=labels or {}, values=values,
+            source_query=query, source_searched=searched, source_matching=matching, source_more=more,
         ), status))
 
     if request.method == "GET":
@@ -148,6 +170,16 @@ def preview_statement_batch(store, maximum, private_response):
             or request.mimetype != "application/x-www-form-urlencoded"):
         return show(status=400, error="invalid")
     form = request.form
+    query = form.get("source_query", "").strip()
+    action = form.get("source_action", "")
+    if (len(query) > 100 or any(ord(char) < 32 for char in query)
+            or action not in {"", "find"}):
+        return show(status=400, error="invalid")
+    if action == "find":
+        if (not set(form) <= _REQUIRED | _FIELDS | _QUERY_FIELDS
+                or any(len(form.getlist(key)) != 1 for key in form)):
+            return show(status=400, error="invalid")
+        return show(query=query, searched=bool(query))
     try:
         sources = _selected_sources(form)
         statement, month = form["statement"].strip(), form["month"]
@@ -193,4 +225,4 @@ def preview_statement_batch(store, maximum, private_response):
         return show(status=422, error="unreadable")
     finally:
         SCAN_SAMPLE_SLOT.release()
-    return show(result=result, labels=labels)
+    return show(result=result, labels=labels, query=query, searched=bool(query))
