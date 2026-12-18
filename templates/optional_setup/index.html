@@ -40,7 +40,15 @@
           {% if item.id == 'piper-engine' and item.detail == 'android-bundled' %}{% set status_label = ('Bundled Android Piper available' if en else 'Piper in der APK verfügbar') %}{% endif %}
           {% if item.id == 'piper-engine' and item.managed and item.status == 'installed' %}{% set status_label = ('Installed · CLI check passed' if en else 'Installiert · CLI-Prüfung bestanden') %}{% endif %}
           {% if item.id == 'ffmpeg' and item.managed and item.status == 'installed' %}{% set status_label = ('Installed · conversion check passed' if en else 'Installiert · Konvertierungsprüfung bestanden') %}{% endif %}
-          {% if item.detail == 'android-system-playback' and item.status == 'installed' %}{% set status_label = ('Bundled in this APK' if en else 'In dieser APK enthalten') %}{% endif %}
+          {% if item.id == 'ffmpeg' and item.detail == 'android-system-playback' %}
+            {% if item.status == 'installed' %}
+              {% set status_label = ('Bundled in this APK' if en else 'In dieser APK enthalten') %}
+            {% elif item.status == 'partial' %}
+              {% set status_label = ('Only one of FFmpeg and FFprobe was found in this APK' if en else 'Nur eines der beiden Werkzeuge FFmpeg und FFprobe wurde in dieser APK gefunden') %}
+            {% else %}
+              {% set status_label = ('FFmpeg and FFprobe are missing from this APK' if en else 'FFmpeg und FFprobe fehlen in dieser APK') %}
+            {% endif %}
+          {% endif %}
           <h3 class="h6 mb-2">{{ 'FFmpeg / FFprobe' if item.detail == 'android-system-playback' else labels[item.id] }}</h3>
           <p class="mb-2"><span class="badge text-bg-{{ 'success' if item.status in ('installed', 'ready', 'configured', 'shared', 'fallback', 'shared-fallback', 'reader-thorsten') else 'info' if item.status in ('queued', 'downloading', 'cancelling') else 'warning' if item.status in ('missing', 'unsupported', 'partial', 'failed', 'manual', 'engine-missing', 'installed-disabled', 'invalid', 'config-missing', 'reader-thorsten-invalid') else 'secondary' }}">{{ status_label }}</span></p>
           {% if item.id == 'android-ocr' and item.status == 'configured' %}<p class="small">{{ 'Packaged recognition bridges are connected. Recognition has not been tested on this page.' if en else 'Die mitgelieferten OCR-Schnittstellen sind angebunden. Auf dieser Seite wurde keine Texterkennung getestet.' }}</p>{% endif %}
