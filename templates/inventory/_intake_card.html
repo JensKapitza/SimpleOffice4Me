@@ -1,0 +1,255 @@
+{% set uid = draft.id %}
+<article class="col-12 col-md-6 col-xl-4" id="draft-{{ uid }}" data-intake-draft-state="{{ draft.state }}" aria-labelledby="title-{{ uid }}">
+  <div class="card h-100">
+    <div class="ratio ratio-1x1">
+      {% if draft.preview_url %}
+      <img src="{{ draft.preview_url }}" class="object-fit-cover rounded-top" loading="lazy" decoding="async" alt="Foto zu {{ draft.manual.get('title') or 'diesem Entwurf' }}">
+      {% else %}
+      <div class="d-grid align-content-center text-center bg-body-tertiary rounded-top">
+        <span class="fa-solid fa-barcode mb-2" aria-hidden="true"></span>
+        <span>Barcode erfasst · Ohne Foto</span>
+      </div>
+      {% endif %}
+    </div>
+    <div class="card-body">
+      {% set has_snapshot = not draft.confirmed or draft.confirmed.get('source_snapshot', false) %}
+      {% set chosen = (draft.confirmed.sources if has_snapshot else {}) if draft.confirmed else draft.selected %}
+      {% set fields = draft.confirmed.fields if draft.confirmed else draft.manual %}
+      {% set selected_title = chosen.get('title') %}
+      {% set shown_title = (selected_title.value if selected_title else fields.get('title')) if has_snapshot else '' %}
+      {% set source_borders = {'manual':'border-secondary','external_catalog':'border-primary','ocr':'border-info','local_ai':'border-success'} %}
+      <h3 class="h5" id="title-{{ uid }}" data-intake-card-title tabindex="-1">
+        {% if shown_title %}
+        <span class="border-start border-3 ps-2 {{ source_borders.get(selected_title.kind if selected_title else 'manual') }}" translate="no">{{ shown_title }}</span>
+        {% else %}{{ 'Gespeichertes Exemplar' if draft.confirmed else 'Ohne Titel' }}{% endif %}
+      </h3>
+      {% if shown_title and has_snapshot %}<p class="small mb-1" data-intake-title-source>{{ selected_title.label if selected_title else 'Manuell' }}</p>{% endif %}
+      {% set field_names = {'title':'Titel','manufacturer':'Marke','size':'Größe / Menge','unit':'Einheit','variant':'Variante','publisher':'Verlag','published_date':'Erscheinungsjahr/-datum','edition':'Ausgabe'} %}
+      <p class="small"><strong data-intake-state>{{ {'confirmed':'Bestätigt', 'question':'Rückfrage', 'in_review':'In Prüfung'}[draft.state] }}{% if draft.state == 'question' and draft.conflict_fields %}: {% for field in field_names if field in draft.conflict_fields %}{{ field_names[field] }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</strong>
+        · <time datetime="{{ draft.created_at }}">{{ draft.created_at|replace('T', ' ')|truncate(16, true, '') }} UTC</time></p>
+      {% if has_snapshot and fields.get('barcode') %}
+      <p class="small mb-2">Kennung: <code data-intake-card-barcode translate="no">{{ fields.get('barcode') }}</code></p>
+      {% endif %}
+      {% if has_snapshot and (chosen or draft.confirmed) %}
+      <section class="border rounded p-2 mb-3" data-intake-review aria-labelledby="review-{{ uid }}">
+        <h4 class="h6" id="review-{{ uid }}">{{ 'Angaben aus dem bestätigten Entwurf' if draft.confirmed else 'Aktuell zur Übernahme ausgewählt' }}</h4>
+        {% if not draft.confirmed %}
+          <p class="small mb-2">Diese Vorschau zeigt den gespeicherten Entwurf. Wenn du ein manuelles Feld änderst, prüfe nach dem Aktualisieren, welche Quellen noch gewählt sind.</p>
+        {% endif %}
+        <dl class="mb-0">
+          {% for field, label in field_names.items() %}
+          {% set row = chosen.get(field) %}
+          {% set value = row.value if row else fields.get(field) %}
+          {% if value %}
+          <div class="border-start border-3 ps-2 mb-2 {{ source_borders.get(row.kind if row else 'manual') }}" data-intake-review-field="{{ field }}">
+            <dt class="small">{{ label }}</dt>
+            <dd class="mb-0 text-break"><span translate="no">{{ value }}</span> <span class="badge text-bg-secondary">{{ row.label if row else 'Manuell' }}</span></dd>
+            {% if row and row.supports %}
+              {% set citations = draft.evidence|selectattr('source_id', 'in', row.supports)|map(attribute='label')|list %}
+              {% if citations %}<dd class="small mb-0">Belegt durch {{ citations|join(', ') }}</dd>{% endif %}
+            {% endif %}
+          </div>
+          {% endif %}
+          {% endfor %}
+        </dl>
+      </section>
+      {% endif %}
+      {% if draft.confirmed %}
+        <a href="{{ url_for('inventory.item_detail', object_id=draft.confirmed.object_id) }}">Inventareintrag öffnen</a>
+        {% for notice in draft.confirmed.notices %}<p>{{ notice }}</p>{% endfor %}
+      {% else %}
+      <form method="post" action="{{ url_for('inventory.edit_intake', entry_id=uid) }}" data-intake-editor class="vstack gap-2">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ draft.revision }}">
+        <span class="badge text-bg-secondary align-self-start">Manuell</span>
+        {% for field, label, length in [('title','Titel oder Name',300),('barcode','Barcode / ISBN',120),('manufacturer','Marke',240),('size','Größe / Menge',80),('unit','Einheit',30),('variant','Variante',160),('publisher','Verlag',300),('published_date','Erscheinungsjahr/-datum',80),('edition','Ausgabe',160)] %}
+          <div>
+            <label for="{{ field }}-{{ uid }}" class="form-label mb-0">{{ label }}</label>
+            <input name="{{ field }}" id="{{ field }}-{{ uid }}" class="form-control{% if field in draft.selected %} border-primary{% endif %}" value="{{ draft.manual.get(field, '') }}" maxlength="{{ length }}">
+            {% if field in draft.selected %}
+              <div class="form-text">Ausgewählt: {{ draft.selected[field].value }} · {{ draft.selected[field].label }}</div>
+            {% endif %}
+            {% if field == 'barcode' and draft.preview_url %}
+              <button type="button" data-intake-detect hidden class="btn btn-sm btn-outline-secondary mt-1">Barcode im Foto lesen</button>
+              <span data-intake-detect-note class="form-text" role="status"></span>
+            {% endif %}
+          </div>
+        {% endfor %}
+        <label for="kind-{{ uid }}" class="form-label mb-0">Art</label>
+        <select id="kind-{{ uid }}" name="kind" class="form-select">
+          <option value="">Später auswählen</option>
+          <option value="book" {% if draft.manual.kind == 'book' %}selected{% endif %}>Buch</option>
+          <option value="object" {% if draft.manual.kind == 'object' %}selected{% endif %}>Gegenstand</option>
+        </select>
+        <label for="location-{{ uid }}" class="form-label mb-0">Regal oder Box (optional)</label>
+        <select id="location-{{ uid }}" name="location_id" class="form-select">
+          <option value="">Später zuordnen</option>
+          {% for location in locations %}
+            <option translate="no" value="{{ location.location_id }}" {% if draft.manual.location_id == location.location_id %}selected{% endif %}>{{ location.name }}</option>
+          {% endfor %}
+        </select>
+        {% if draft.existing_copies %}
+        <section class="border rounded p-2" aria-labelledby="matches-{{ uid }}" data-intake-existing>
+          <h4 id="matches-{{ uid }}" class="h6">Eigene Exemplare zum gespeicherten Barcode</h4>
+          <p class="small">Für einen Umzug ein vorhandenes Exemplar öffnen. Dabei werden nur deine Entwurfsänderungen gesichert, kein Lagerort im Inventar geändert. Nur ein wirklich weiteres Exemplar als neues speichern.</p>
+          <ul class="list-unstyled mb-0">
+            {% for copy in draft.existing_copies %}
+            <li class="mb-2">
+              <button type="submit" class="btn btn-link p-0 text-start"
+                      formaction="{{ url_for('inventory.save_and_review_intake_copy', entry_id=uid, object_id=copy.object_id) }}">
+                {% if copy.reference %}#{{ copy.reference }} · {% endif %}<span translate="no">{{ copy.title }}</span> ansehen
+              </button>
+              <div class="small">Exemplar-ID: <span class="text-break">{{ copy.copy_id }}</span></div>
+              <div class="small">{% if copy.location %}<span translate="no">{{ copy.location }}</span>{% else %}Kein eigener Lagerort verfügbar{% endif %}</div>
+            </li>
+            {% endfor %}
+          </ul>
+        </section>
+        {% endif %}
+        <p data-intake-dirty hidden class="form-text" role="status">Bitte Änderungen erst im Entwurf speichern, bevor weitere Quellen geprüft werden.</p>
+        <div class="d-flex gap-2 flex-wrap">
+          <button type="submit" class="btn btn-outline-secondary">Entwurf aktualisieren</button>
+          <button type="submit" formaction="{{ url_for('inventory.confirm_intake', entry_id=uid) }}" class="btn btn-success">Als neues Exemplar lokal speichern</button>
+        </div>
+      </form>
+      {% if draft.book_suggestions %}
+      <section class="mt-3 border border-primary rounded p-2" aria-labelledby="verified-edition-{{ uid }}" data-intake-book-suggestion>
+        <h4 id="verified-edition-{{ uid }}" class="h6">Vorschlag für diese Buchausgabe</h4>
+        <p class="small">Zwei Kataloge stimmen bei der Ausgabe überein. Prüfe die Werte am Buch. Nur leere Felder werden ergänzt.</p>
+        <ul class="small">
+          {% for row in draft.book_suggestions %}
+          <li><strong>{{ field_names[row.field] }}:</strong> <span translate="no">{{ row.value }}</span> · {{ row.label }}</li>
+          {% endfor %}
+        </ul>
+        <form method="post" action="{{ url_for('inventory.choose_intake', entry_id=uid) }}">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="revision" value="{{ draft.revision }}">
+          <button type="submit" name="use_book_suggestions" value="1" class="btn btn-sm btn-outline-primary">Vorschlag in Entwurf übernehmen</button>
+        </form>
+      </section>
+      {% endif %}
+      {% if draft.evidence %}
+      {% set has_conflict = draft.conflict_fields %}
+      <details class="mt-3 border rounded p-2{% if has_conflict %} border-warning{% endif %}" data-intake-sources{% if has_conflict %} open{% endif %}>
+        <summary>Quellen nach Feld vergleichen{% if has_conflict %} · Abweichende Angaben{% endif %}</summary>
+        <p class="small mt-2 mb-0">Eine Auswahl ändert deine manuelle Eingabe nicht. Ein Inventareintrag entsteht erst beim Bestätigen.</p>
+        {% for field, label in field_names.items() %}
+        {% set rows = draft.evidence|selectattr('field', 'equalto', field)|list %}
+        {% if rows %}
+        <section class="mt-3" data-intake-source-field="{{ field }}" aria-labelledby="source-{{ field }}-{{ uid }}">
+          <h4 class="h6 mb-1" id="source-{{ field }}-{{ uid }}">{{ label }}</h4>
+          {% if rows[0].conflict %}<p class="small mb-1">Abweichende Angaben zu diesem Feld</p>{% endif %}
+          <ul class="list-unstyled mb-0">
+            {% for row in rows %}
+            {% set is_selected = field in draft.selected and draft.selected[field].source_id == row.source_id %}
+            <li class="border border-start border-3 rounded p-2 mb-2 {{ source_borders.get(row.kind, 'border-secondary') }}" data-intake-source-kind="{{ row.kind }}">
+              <div><span class="badge text-bg-secondary">{{ row.label }}</span>{% if is_selected %} <span class="badge text-bg-primary">Ausgewählt</span>{% endif %}</div>
+              <div class="text-break" translate="no">{{ row.value }}</div>
+              {% if row.unlabelled %}<div class="small">OCR-Hinweis, Titel nicht eindeutig erkannt.</div>{% endif %}
+              {% if row.supports %}
+              <div class="small">Belegt durch {% for base in rows if base.source_id in row.supports %}{{ base.label }}{% if not loop.last %}, {% endif %}{% endfor %}</div>
+              {% endif %}
+              {% if row.selectable and not is_selected and (row.kind != 'manual' or field in draft.selected) %}
+              <form method="post" action="{{ url_for('inventory.choose_intake', entry_id=uid) }}" class="mt-1">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="revision" value="{{ draft.revision }}">
+                <button type="submit" class="btn btn-sm btn-outline-secondary" name="source_id" value="{{ row.source_id }}" aria-label="{{ label }} von {{ row.label }} auswählen">{{ 'Manuellen Wert verwenden' if row.kind == 'manual' else 'Diesen Wert auswählen' }}</button>
+              </form>
+              {% elif not row.selectable %}<div class="small">Passt nicht zu einer anderen gewählten Ausgabe. Entferne zuerst die abweichende Auswahl.</div>{% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+        </section>
+        {% endif %}
+        {% endfor %}
+      </details>
+      {% endif %}
+      {% if draft.preview_url %}
+      <form method="post" action="{{ url_for('inventory.ocr_intake', entry_id=uid) }}" class="mt-3">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ draft.revision }}">
+        <button type="submit" class="btn btn-outline-secondary">Text lokal erkennen</button>
+      </form>
+      {% endif %}
+      {% set available = draft.catalog_availability %}
+      <form method="post" action="{{ url_for('inventory.catalog_intake', entry_id=uid) }}" class="mt-3" data-intake-catalog-form>
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ draft.revision }}">
+        {% if available.providers %}
+          {% if available.providers|length == 1 %}
+          <p class="small mb-1">Google Books ist nicht eingerichtet. Open Library kann einzelne Treffer zur Prüfung liefern. Ein Vorschlag für die Ausgabe braucht zwei bestätigende Kataloge.</p>
+            {% if g.user.is_admin %}
+            <p class="small mb-2"><a href="https://github.com/JensKapitza/SimpleOffice4Me/blob/main/docs/SCANNER_CATALOG.md">Google Books auf dem Server einrichten</a></p>
+            {% endif %}
+          {% endif %}
+          <label class="form-check-label d-block small mb-2">
+            <input class="form-check-input me-1" type="checkbox" name="catalog_consent" value="1" required>
+            Nur die gespeicherte ISBN an {{ available.providers|join(' und ') }} senden. Foto und private Angaben bleiben lokal.
+          </label>
+          <button type="submit" class="btn btn-outline-secondary">Katalog abgleichen</button>
+        {% elif available.kind == 'product' %}
+          <p class="form-text mb-0">Für Produktcodes ist kein externer Katalog eingerichtet. Du kannst das Foto lokal auslesen oder die Angaben von Hand ergänzen.</p>
+        {% else %}
+          <p class="form-text mb-0">Für den Katalogabgleich zuerst eine gültige ISBN im Entwurf speichern.</p>
+        {% endif %}
+      </form>
+      {% if draft.selected %}
+      <form method="post" action="{{ url_for('inventory.choose_intake', entry_id=uid) }}" class="mt-3">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ draft.revision }}">
+        {% if not draft.compatible_selection %}
+          <p>Die ausgewählten Quellen passen nicht mehr zusammen. Entferne eine Auswahl, bevor du bestätigst.</p>
+        {% endif %}
+        {% for field, row in draft.selected.items() %}
+          <button type="submit" name="clear_field" value="{{ field }}" class="btn btn-sm btn-outline-secondary">Auswahl „{{ row.value }}“ entfernen</button>
+        {% endfor %}
+      </form>
+      {% endif %}
+      {% if draft.catalog %}
+      <div class="mt-2 border rounded p-2">
+        {% if draft.catalog.stale %}
+          Angaben zu Bestand, Ausgabe oder Variante geändert. Bitte für diese Eingaben erneut abgleichen.
+        {% else %}
+          {% set reasons = {
+            'independent_edition_match':'Titel und Ausgabe sind unabhängig abgeglichen. Vorschläge bitte ausdrücklich auswählen.',
+            'observed_title_differs':'Weicht der Titel auf dem Buch von den Katalogen ab? Bitte Titel und Ausgabe prüfen.',
+            'conflicting_edition':'Welche Ausgabe steht auf dem Buch? Die Kataloge unterscheiden sich.',
+            'edition_proof_refresh':'Älterer oder unvollständiger Abgleich. Bitte erneut prüfen, bevor Quellen kombiniert werden.',
+            'labelled_ocr_differs':'Ein beschriftetes Feld auf dem Foto widerspricht dem Katalog. Bitte prüfe beide Quellen.',
+            'edition_unconfirmed':'Welche Ausgabe liegt vor? Bitte Verlag, Jahr und ISBN vergleichen.',
+            'single_source':'Nur eine Quelle gefunden. Titel und genaue Ausgabe bitte prüfen.',
+            'verify_variant':'Welche Variante und Größe stehen auf der Verpackung?',
+            'missing_variant_details':'Variante oder Größe fehlen. Bitte auf der Verpackung prüfen.',
+            'conflicting_variant':'Welche Variante und Größe stimmen mit der Packung überein?',
+            'no_exact_match':'Kein exakter Treffer zu diesem Barcode. Bitte Code und Produkt prüfen.',
+            'provider_results_truncated':'Katalogantwort nicht vollständig. Bitte Ausgabe manuell prüfen.',
+            'provider_unavailable':'Katalogabgleich derzeit nicht verfügbar. Manuell fortfahren oder später erneut abgleichen.'
+          } %}
+          <p class="mb-2">{{ reasons.get(draft.catalog.reason, 'Katalogergebnisse bitte prüfen.') }}</p>
+          {% for provider, result in draft.catalog.providers.items() %}
+            <p class="small mb-0">{{ {'openlibrary':'Open Library','google_books':'Google Books','ebay':'eBay'}.get(provider, provider) }}: {{ {'matched':'Treffer','no_match':'kein exakter Treffer','unavailable':'nicht erreichbar','not_configured':'nicht eingerichtet'}.get(result, result) }}</p>
+          {% endfor %}
+        {% endif %}
+      </div>
+      {% endif %}
+      {% if draft.ocr %}
+        <details class="mt-2 border rounded p-2">
+          <summary>OCR{% if draft.ocr.source %} · {{ draft.ocr.source }}{% endif %} · {{ 'Erkannter Text' if draft.ocr.text else 'Kein Text erkannt' }}</summary>
+          {% if draft.ocr.text %}<pre class="text-wrap my-2">{{ draft.ocr.text }}</pre>{% else %}
+            <p>Fotoqualität und lokale OCR prüfen oder manuell weiterarbeiten.</p>
+          {% endif %}
+        </details>
+      {% endif %}
+      {% if local_ai_available %}
+      <form method="post" action="{{ url_for('inventory.propose_intake', entry_id=uid) }}" class="mt-3">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ draft.revision }}">
+        <button type="submit" class="btn btn-outline-secondary">Lokale KI um belegte Vorschläge bitten</button>
+      </form>
+      {% else %}
+        <p class="form-text">Lokale KI nicht eingerichtet. Originalquellen und manuelle Eingabe bleiben nutzbar.</p>
+      {% endif %}
+      {% endif %}
+    </div>
+  </div>
+</article>
