@@ -291,6 +291,35 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         legacy = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, legacy.status_code)
 
+    def test_unified_comparison_ranks_by_bytes_and_labels_relative_sizes(self):
+        from bs4 import BeautifulSoup
+
+        url = self.address("sensor.bin", b"fixture" * 50) + "/archive/compare"
+        rivals = [("ZIP Bzip2 · 9", 10, 4.0), ("ZIP Deflate · 1", 9999, 1.0),
+                  ("TAR", 10000, 0.1), ("ZIP Store", 12000, 0.1), ("7-Zip", None, None)]
+        for language, small, large, unit in (
+            ("en", "Smallest measured competitor", "Largest measured competitor", "bytes relative to PhaseGrid"),
+            ("de", "Kleinster gemessener Konkurrent", "Größter gemessener Konkurrent", "Byte gegenüber PhaseGrid"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as session:
+                    session["simpleoffice_language"] = language
+                with patch("app.documents_routes_phasegrid._rivals", return_value=rivals):
+                    reply = self.client.get(url)
+                self.assertEqual(200, reply.status_code)
+                page = BeautifulSoup(reply.data, "html.parser")
+                final_size = int(page.select_one("#phase-archive-size").get_text(strip=True).split()[0])
+                for label, competitor, size, duration in (
+                    (small, "ZIP Bzip2 · 9", 10, "4.00 ms"), (large, "ZIP Deflate · 1", 9999, "1.00 ms"),
+                ):
+                    term = page.find("dt", string=label)
+                    self.assertIsNotNone(term)
+                    row = term.find_next_sibling("dd")
+                    self.assertIn(competitor, row.get_text(" ", strip=True))
+                    self.assertIn(duration, row.get_text(" ", strip=True))
+                    self.assertEqual(f"{size - final_size:+d} {unit}",
+                                     row.select_one("[data-phase-size-delta]").get_text(strip=True))
+
     def test_quick_comparison_lists_only_measured_presets_in_both_languages(self):
         url = self.address("sensor.bin", b"fixture" * 50) + "/compare"
         rivals = [("ZIP Bzip2 · 9", 10, 4.0), ("ZIP Deflate · 1", 25, 1.0)]
