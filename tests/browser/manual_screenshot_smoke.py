@@ -190,11 +190,21 @@ def main() -> int:
                 status = login_response.status if login_response else "no-response"
                 raise RuntimeError(f"Anmeldeseite nicht erreichbar: {status}")
             validate_same_origin_target(base_url=BASE_URL, target_url=page.url)
-            german_button = page.locator('form[action="/auth/language"] button[name="language"][value="de"]')
-            if "Deutsch · German" not in german_button.inner_text():
-                raise AssertionError("German language choice must show both names in the English UI")
+            language_form = page.locator('form[action="/auth/language"]')
+            english_button = language_form.locator('button[name="language"][value="en"]')
+            german_button = language_form.locator('button[name="language"][value="de"]')
+            if page.locator("html").get_attribute("lang") == "de":
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    english_button.click()
+            if page.locator("html").get_attribute("lang") != "en":
+                raise AssertionError("Expected the English login before checking the German choice")
+            german_label = " ".join(german_button.inner_text().split())
+            if "Deutsch · German" not in german_label:
+                raise AssertionError(f"Expected bilingual German label, got {german_label!r}")
             with page.expect_navigation(wait_until="domcontentloaded"):
                 german_button.click()
+            if page.locator("html").get_attribute("lang") != "de":
+                raise AssertionError("The explicit language choice did not change the login language")
             validate_same_origin_target(base_url=BASE_URL, target_url=page.url)
 
             register_response = page.goto(
