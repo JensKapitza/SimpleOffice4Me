@@ -482,9 +482,9 @@ def statement_preview():
 def statement_scan_sample():
     from .finance_scan_group_rules import apply_group_examples
     from .finance_scan_profiles import FolderScanProfiles
-    from .finance_scan_sample import render_scan_photo, render_scan_sample, ScanPhotoTooLarge
-    from .finance_scan_sample import SCAN_PHOTO_MAX_PIXELS, SCAN_SAMPLE_LIMIT_BYTES, SCAN_SAMPLE_SLOT
-    from .private_read_aloud import ReadAloudError
+    from .finance_scan_sample import (
+        render_uploaded_scan_sample, ScanPreviewError, SCAN_PHOTO_MAX_PIXELS, SCAN_SAMPLE_LIMIT_BYTES,
+    )
 
     profiles = FolderScanProfiles(_root())
     owner = _scan_profile_owner()
@@ -541,27 +541,11 @@ def statement_scan_sample():
         and 1 <= int(page_value) <= 100
     ):
         return show(error="invalid", status=400)
-    payload = upload.stream.read(limit + 1)
-    if len(payload) > limit:
-        return show(error="photo_large" if photo_source else "large", status=413)
-    if photo_source:
-        if page_value != "1" or not payload.startswith(b"\xff\xd8\xff"):
-            return show(error="invalid_photo", status=400)
-    elif not payload.startswith(b"%PDF-"):
-        return show(error="invalid", status=400)
-    if not SCAN_SAMPLE_SLOT.acquire(blocking=False):
-        return show(error="busy", status=503)
     try:
-        sample = (render_scan_photo(payload, language=g.language) if photo_source
-                  else render_scan_sample(payload, int(page_value), language=g.language))
-    except ScanPhotoTooLarge:
-        return show(error="photo_large", status=413)
-    except ReadAloudError as exc:
-        return show(error="busy" if exc.status == 503 else "unreadable", status=exc.status)
-    except (OSError, ValueError):
-        return show(error="unreadable", status=422)
-    finally:
-        SCAN_SAMPLE_SLOT.release()
+        sample = render_uploaded_scan_sample(upload.stream, page_value, photo_source=photo_source,
+                                             limit=limit, language=g.language)
+    except ScanPreviewError as exc:
+        return show(error=exc.code, status=exc.status)
     applied = None
     if comparison:
         target, revision = comparison

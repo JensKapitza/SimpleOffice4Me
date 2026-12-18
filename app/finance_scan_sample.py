@@ -90,6 +90,42 @@ def render_scan_photo(payload: bytes, *, language: str) -> ScanSample:
         return render_staged_scan_sample(source, 1, language=language)
 
 
+class ScanPreviewError(Exception):
+    """Stable preview failure code without exposing parser errors."""
+
+    def __init__(self, code: str, status: int):
+        super().__init__(code)
+        self.code = code
+        self.status = status
+
+
+def render_uploaded_scan_sample(stream, page_value: str, *, photo_source: bool,
+                                limit: int, language: str) -> ScanSample:
+    """Read, validate and render one bounded upload without persisting it."""
+    payload = stream.read(limit + 1)
+    if len(payload) > limit:
+        raise ScanPreviewError("photo_large" if photo_source else "large", 413)
+    if photo_source:
+        if page_value != "1" or not payload.startswith(b"\xff\xd8\xff"):
+            raise ScanPreviewError("invalid_photo", 400)
+    elif not payload.startswith(b"%PDF-"):
+        raise ScanPreviewError("invalid", 400)
+    if not SCAN_SAMPLE_SLOT.acquire(blocking=False):
+        raise ScanPreviewError("busy", 503)
+    try:
+        if photo_source:
+            return render_scan_photo(payload, language=language)
+        return render_scan_sample(payload, int(page_value), language=language)
+    except ScanPhotoTooLarge:
+        raise ScanPreviewError("photo_large", 413) from None
+    except ReadAloudError as exc:
+        raise ScanPreviewError("busy" if exc.status == 503 else "unreadable", exc.status) from None
+    except (OSError, ValueError):
+        raise ScanPreviewError("unreadable", 422) from None
+    finally:
+        SCAN_SAMPLE_SLOT.release()
+
+
 def render_staged_scan_sample(source: Path, page: int, *, language: str) -> ScanSample:
     """Render a single already-authorized staged file using the same sample layout."""
     if type(page) is not int or not 1 <= page <= 100:
