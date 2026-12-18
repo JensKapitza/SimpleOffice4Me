@@ -6,6 +6,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from bs4 import BeautifulSoup
+
 try:
     from tests.http_api_fixture import PublicHttpTestCase
 except ImportError:  # `unittest discover -s tests` puts tests/ on sys.path
@@ -28,6 +30,17 @@ class MobileWorkspaceTests(PublicHttpTestCase):
         for href in ("/documents/quick-search", "/documents/calendar", "/documents/",
                      "/tasks/", "/chat/"):
             self.assertIn(f'href="{href}"', html)
+
+    def test_fab_toggle_precedes_its_actions_in_keyboard_order(self):
+        html = self.client.get("/documents/").get_data(as_text=True)
+        page = BeautifulSoup(html, "html.parser")
+        toggle = page.select_one("[data-mobile-fab-toggle]")
+        menu = page.select_one("[data-mobile-fab-menu]")
+        self.assertEqual(menu["id"], toggle["aria-controls"])
+        self.assertEqual("false", toggle["aria-expanded"])
+        self.assertTrue(menu.has_attr("hidden"))
+        order = page.select("[data-mobile-fab-toggle], [data-mobile-action]")
+        self.assertIs(toggle, order[0])
 
     def test_fab_lists_contextual_actions(self):
         html = self.client.get("/documents/").get_data(as_text=True)
