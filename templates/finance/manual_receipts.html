@@ -15,7 +15,7 @@
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="receipt_id" value="{{ row.id }}">
       <label class="form-label" for="amount-{{ loop.index }}">{{ 'Amount to assign (EUR)' if g.language == 'en' else 'Zuordnungsbetrag (EUR)' }}</label>
-      <input class="form-control mb-2" id="amount-{{ loop.index }}" name="allocated_amount" inputmode="decimal" maxlength="24" value="{{ row.amount }}" required>
+      <input class="form-control mb-2" id="amount-{{ loop.index }}" aria-describedby="candidate-{{ loop.index }} candidate-details-{{ loop.index }}" name="allocated_amount" inputmode="decimal" maxlength="24" value="{{ row.amount }}" required>
       <button type="submit" class="btn btn-primary" aria-describedby="candidate-{{ loop.index }} candidate-details-{{ loop.index }}">{{ 'Confirm assignment' if g.language == 'en' else 'Zuordnung bestätigen' }}</button>
     </form>
   </div></section>

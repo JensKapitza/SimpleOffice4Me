@@ -194,9 +194,11 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         for form in forms:
             receipt_id = form.select_one('input[name=receipt_id]')['value']
             gross = items[receipt_id]
-            self.assertEqual('24.90', form.select_one('input[name=allocated_amount]')['value'])
-            descriptions = [page.find(id=value).get_text(' ', strip=True)
-                            for value in form.select_one('button[type=submit]')['aria-describedby'].split()]
+            amount = form.select_one('input[name=allocated_amount]')
+            self.assertEqual('24.90', amount['value'])
+            described_by = form.select_one('button[type=submit]')['aria-describedby']
+            self.assertEqual(described_by, amount['aria-describedby'])
+            descriptions = [page.find(id=value).get_text(' ', strip=True) for value in described_by.split()]
             self.assertIn('Nordlicht Handel', descriptions)
             self.assertIn(gross.replace('.', ',') + ' EUR', ' '.join(descriptions))
             if gross == '65.00':
