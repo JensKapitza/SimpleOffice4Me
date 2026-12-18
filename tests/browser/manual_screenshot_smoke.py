@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from browser_artifacts import make_html_snapshot_writer, slug
 from layout_checks import check_readable_layout
@@ -298,7 +298,7 @@ def main() -> int:
 
             # Discard only the synthetic edit and prove the clean retry stays on the page.
             receipt_file.evaluate("element => element.form.reset()")
-            page.wait_for_function('!document.querySelector("#receipt-file").form.dataset.soDirty')
+            expect(receipt_file.locator("xpath=ancestor::form[1]")).not_to_have_attribute("data-so-dirty", "1")
             with page.expect_navigation(wait_until="domcontentloaded"):
                 langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
             if page.url != receipt_url or page.locator("html").get_attribute("lang") != "en":
