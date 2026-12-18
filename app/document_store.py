@@ -80,7 +80,8 @@ class DocumentStore(_DocumentStorePart1, _DocumentStorePart2, _DocumentStorePart
     def list_documents(self) -> list[dict[str, Any]]:
         return sorted(self._all_documents(), key=lambda item: (item.get("last_seen_at", ""), item.get("last_path", "")), reverse=True)
 
-    def _visible_document_page(self, statement: str, page: int, page_size: int) -> dict[str, Any]:
+    def _visible_document_page(self, statement: str, page: int, page_size: int, *,
+                               bindings: tuple = (), eligible=None) -> dict[str, Any]:
         page = max(1, int(page))
         page_size = max(1, min(500, int(page_size)))
         start = (page - 1) * page_size
@@ -89,10 +90,12 @@ class DocumentStore(_DocumentStorePart1, _DocumentStorePart2, _DocumentStorePart
         documents: list[dict[str, Any]] = []
         self.initialize()
         with self._db() as db:
-            rows = db.execute(statement)
+            rows = db.execute(statement, bindings)
             for (document_id,) in rows:
                 metadata = self._read_json(self.documents / f"{document_id}.json", {})
                 if not metadata.get("document_id") or not self._visible_for_request(metadata):
+                    continue
+                if eligible is not None and not eligible(metadata):
                     continue
                 if start <= visible_total <= end:
                     documents.append(metadata)
@@ -117,6 +120,19 @@ class DocumentStore(_DocumentStorePart1, _DocumentStorePart2, _DocumentStorePart
             "SELECT document_id FROM scan_file GROUP BY document_id "
             "ORDER BY MAX(last_seen_at) DESC, MAX(relative_path)",
             page, page_size,
+        )
+
+    def pdf_path_matches(self, query: str, *, eligible, page_size: int = 25) -> dict[str, Any]:
+        """Match a literal indexed filename/path, with visibility before the result cap."""
+        if self._request_actor() is None:
+            raise PermissionError("authenticated request required for PDF paths")
+        if not isinstance(query, str) or not 1 <= len(query) <= 100:
+            raise ValueError("invalid PDF path query")
+        return self._visible_document_page(
+            "SELECT document_id FROM document_listing "
+            "WHERE lower(substr(path, -4))='.pdf' AND instr(lower(path), lower(?))>0 "
+            "ORDER BY last_seen_at DESC, path, document_id",
+            1, min(25, page_size), bindings=(query,), eligible=eligible,
         )
 
     def inbox_page(self, page: int = 1, page_size: int = 100) -> dict[str, Any]:
