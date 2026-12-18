@@ -1,6 +1,7 @@
 """Browser coverage: mobile quick-access bar and action button behavior."""
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import threading
@@ -22,7 +23,11 @@ from app.password_security import hash_password
 class MobileWorkspaceBrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if sync_playwright is None or not shutil.which("chromium"):
+        required = os.environ.get("SIMPLEOFFICE_MOBILE_WORKSPACE_BROWSER") == "1"
+        if required and sync_playwright is None:
+            raise RuntimeError("The required mobile workspace browser test needs Playwright")
+        cls.chromium_path = None if required else shutil.which("chromium")
+        if not required and (sync_playwright is None or not cls.chromium_path):
             raise unittest.SkipTest("Playwright and system Chromium are required")
 
     def setUp(self):
@@ -76,7 +81,7 @@ class MobileWorkspaceBrowserTests(unittest.TestCase):
     def test_mobile_bar_navigates_with_one_tap(self):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                executable_path=shutil.which("chromium"), headless=True, args=["--no-sandbox"],
+                executable_path=self.chromium_path, headless=True, args=["--no-sandbox"],
             )
             try:
                 context = self._context(
@@ -103,7 +108,7 @@ class MobileWorkspaceBrowserTests(unittest.TestCase):
     def test_fab_expands_contextual_actions(self):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                executable_path=shutil.which("chromium"), headless=True, args=["--no-sandbox"],
+                executable_path=self.chromium_path, headless=True, args=["--no-sandbox"],
             )
             try:
                 context = self._context(
@@ -148,7 +153,7 @@ class MobileWorkspaceBrowserTests(unittest.TestCase):
     def test_desktop_hides_mobile_workspace(self):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                executable_path=shutil.which("chromium"), headless=True, args=["--no-sandbox"],
+                executable_path=self.chromium_path, headless=True, args=["--no-sandbox"],
             )
             try:
                 context = self._context(browser, viewport={"width": 1280, "height": 900})
