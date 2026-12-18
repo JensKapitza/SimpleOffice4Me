@@ -48,7 +48,7 @@
             <label class="form-label" for="session-language">{{ 'Interface language' if g.language == 'en' else 'Oberflächensprache' }}</label>
             <div class="d-flex gap-2">
               <select class="form-select" id="session-language" name="language" form="settings-session-language-form">
-                {% for lang in interface_languages %}<option value="{{ lang.code }}"{% if g.language == lang.code %} selected{% endif %}>{{ lang.flag }} {{ lang.native_name }} · {{ lang.display_name }}</option>{% endfor %}
+                {% for lang in interface_languages %}<option translate="no" value="{{ lang.code }}"{% if g.language == lang.code %} selected{% endif %}>{{ lang.flag }} {{ lang.native_name }} · {{ lang.display_name }}</option>{% endfor %}
               </select>
               <button class="btn btn-outline-secondary" type="submit" form="settings-session-language-form">{{ 'Apply' if g.language == 'en' else 'Übernehmen' }}</button>
             </div>
@@ -64,7 +64,7 @@
           {% if can_manage_media_settings %}
           <label class="form-label">{{ 'Server default without a saved preference' if g.language == 'en' else 'Server-Standard ohne gespeicherte Auswahl' }}</label>
           <select class="form-select mb-3" name="default_language">
-            {% for lang in interface_languages %}<option value="{{ lang.code }}"{% if settings.interface.default_language == lang.code %} selected{% endif %}>{{ lang.flag }} {{ lang.native_name }} · {{ lang.display_name }}</option>{% endfor %}
+            {% for lang in interface_languages %}<option translate="no" value="{{ lang.code }}"{% if settings.interface.default_language == lang.code %} selected{% endif %}>{{ lang.flag }} {{ lang.native_name }} · {{ lang.display_name }}</option>{% endfor %}
           </select>
           <label class="form-label">{{ 'Time zone' if g.language == 'en' else 'Zeitzone' }}</label>
           <input required maxlength="100" pattern="[A-Za-z0-9._+\-/]+" class="form-control" name="timezone" value="{{ settings.interface.timezone }}" placeholder="Europe/Berlin" spellcheck="false">

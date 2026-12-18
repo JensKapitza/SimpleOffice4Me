@@ -175,7 +175,7 @@
           <label class="visually-hidden" for="language">{{ tr('lang.label') }}</label>
           <div class="input-group input-group-sm">
             <select class="form-select" id="language" name="language">
-              {% for lang in interface_languages %}<option value="{{ lang.code }}"{% if g.language == lang.code %} selected{% endif %}>{{ lang.flag }} {{ lang.native_name }} · {{ lang.display_name }}</option>{% endfor %}
+              {% for lang in interface_languages %}<option translate="no" value="{{ lang.code }}"{% if g.language == lang.code %} selected{% endif %}>{{ lang.flag }} {{ lang.native_name }} · {{ lang.display_name }}</option>{% endfor %}
             </select>
             <button type="submit" class="btn btn-outline-light">{{ 'Apply' if g.language == 'en' else 'Übernehmen' }}</button>
           </div>
