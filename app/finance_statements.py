@@ -333,6 +333,22 @@ def _camt_party(tx: ET.Element | None, credit: bool) -> tuple[str, str]:
         return text(name, 300), ""
 
 
+def _camt_currency(value: str) -> str:
+    code = value.strip()
+    if not re.fullmatch(r"[A-Za-z]{3}", code):
+        raise ValueError("CAMT-Buchung mit ungueltiger Waehrung")
+    return code.upper()
+
+
+def _camt_account_currency(account: ET.Element | None) -> str:
+    nodes = [child for child in account if _local(child.tag) == "Ccy"] if account is not None else []
+    if not nodes:
+        return "EUR"
+    if len(nodes) != 1 or len(nodes[0]):
+        raise ValueError("CAMT-Konto ohne eindeutige Waehrung")
+    return _camt_currency(nodes[0].text or "")
+
+
 def parse_camt(raw: bytes) -> list[ParsedStatement]:
     try:
         root = ET.fromstring(raw)
@@ -353,7 +369,7 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
         statement_id = _first_text(container, "Id")
         rows: list[dict[str, Any]] = []
         dates: list[str] = []
-        statement_currency = _desc_text(account, "Ccy") or "EUR"
+        statement_currency = _camt_account_currency(account)
         for entry in [node for node in list(container) if _local(node.tag) == "Ntry"]:
             amount_nodes = [child for child in entry if _local(child.tag) == "Amt"]
             if len(amount_nodes) != 1 or len(amount_nodes[0]):
@@ -372,7 +388,7 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
                 cents = -abs(cents)
             else:
                 cents = abs(cents)
-            row_currency = currency(amount_node.attrib.get("Ccy", statement_currency) or statement_currency)
+            row_currency = _camt_currency(amount_node.attrib.get("Ccy", statement_currency))
             booking_date = _camt_date(entry, "BookgDt") or _camt_date(entry, "ValDt")
             value_date = _camt_date(entry, "ValDt")
             if not booking_date:
@@ -406,7 +422,7 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
         if rows:
             statements.append(ParsedStatement(
                 format="camt", account_iban=iban, account_reference=text(account_ref, 100),
-                currency=currency(statement_currency), period_start=min(dates), period_end=max(dates),
+                currency=statement_currency, period_start=min(dates), period_end=max(dates),
                 statement_id=text(statement_id, 200), transactions=rows,
             ))
     if not statements:

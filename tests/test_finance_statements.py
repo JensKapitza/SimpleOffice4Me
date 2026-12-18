@@ -205,6 +205,44 @@ class FinanceStatementTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse_statement_bytes(raw, "amount.xml")
 
+    def test_camt_rejects_malformed_explicit_currencies_before_import(self):
+        def statement(account_currency, entry_currency):
+            return (b'<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><Stmt>'
+                    b'<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id>' + account_currency
+                    + b'</Acct><Ntry><Amt Ccy="EUR">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>'
+                    b'<BookgDt><Dt>2026-09-03</Dt></BookgDt></Ntry><Ntry><Amt' + entry_currency
+                    + b'>12.34</Amt><CdtDbtInd>CRDT</CdtDbtInd>'
+                    b'<BookgDt><Dt>2026-09-04</Dt></BookgDt></Ntry></Stmt></Document>')
+
+        cases = [(b'<Ccy>CHF</Ccy>', b' Ccy="' + value + b'"')
+                 for value in (b'EURX', b'USD garbage', b'', b'   ', '\u00dfA'.encode(), b'E U R', b'123')]
+        cases += [(value, b'') for value in (
+            b'<Ccy>EURX</Ccy>', b'<Ccy/>', b'<Ccy>CHF<X/></Ccy>',
+            b'<Ccy>CHF</Ccy><Ccy>USD</Ccy>', '<Ccy>\u00dfA</Ccy>'.encode(),
+        )]
+        for account_currency, entry_currency in cases:
+            with self.subTest(account=account_currency, entry=entry_currency):
+                raw = statement(account_currency, entry_currency)
+                with self.assertRaisesRegex(ValueError, "CAMT.*Waehrung"):
+                    self.importer.preview(raw, "currency.xml", "jens")
+                with self.assertRaisesRegex(ValueError, "CAMT.*Waehrung"):
+                    self.importer.commit(raw, "currency.xml", "jens")
+                self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+
+    def test_camt_currency_defaults_and_explicit_entry_currency(self):
+        for account, attr, expected in (
+            (b'<Ccy>CHF</Ccy>', b'', 'CHF'),
+            (b'<Ccy>CHF</Ccy>', b' Ccy="USD"', 'USD'),
+            (b'', b'', 'EUR'),
+            (b'<Ccy>chf</Ccy>', b' Ccy=" usd "', 'USD'),
+        ):
+            with self.subTest(account=account, attr=attr):
+                raw = (b'<Document><Stmt><Acct>' + account + b'</Acct><Ntry><Amt' + attr
+                       + b'>12.34</Amt><CdtDbtInd>CRDT</CdtDbtInd>'
+                       b'<BookgDt><Dt>2026-09-03</Dt></BookgDt></Ntry></Stmt></Document>')
+                parsed = parse_statement_bytes(raw, "currency.xml")[0]
+                self.assertEqual(expected, parsed.transactions[0]["currency"])
+
     def test_camt052_report_is_supported(self):
         raw = b'''<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.052.001.08"><BkToCstmrAcctRpt><Rpt><Id>R1</Id><Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct><Ntry><Amt Ccy="EUR">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><BookgDt><Dt>2026-09-04</Dt></BookgDt></Ntry></Rpt></BkToCstmrAcctRpt></Document>'''
         statement = parse_statement_bytes(raw, "camt052.xml")[0]
