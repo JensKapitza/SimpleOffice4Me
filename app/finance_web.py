@@ -8,7 +8,7 @@ import os
 import time
 from pathlib import Path
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from datetime import datetime
+from datetime import date, datetime
 from urllib.parse import urlsplit
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -32,7 +32,7 @@ from .settings_store import (
     MIN_BANK_BROWSER_TIMEOUT_SECONDS,
     SettingsStore,
 )
-from .finance_booking_view import _bank_booking_view, booking_return_params
+from .finance_booking_view import _bank_booking_view, booking_period_choices, booking_return_params
 from .finance_statements import FinanceStatementImporter
 from .finance_store import FinanceStore
 from .finance_fints import (
@@ -154,11 +154,13 @@ def index():
     if selected and selected not in {row["account_id"] for row in accounts}:
         selected = ""
     transactions, booking_view = _bank_booking_view(store, actor, selected)
+    today_iso = _local_today_iso()
     reply = make_response(render_template(
         "finance/index.html",
         accounts=accounts,
         obligations=obligations,
-        today_iso=_local_today_iso(),
+        today_iso=today_iso,
+        booking_periods=booking_period_choices(date.fromisoformat(today_iso)) if selected else {},
         bank_connections=connections,
         bank_account_mappings=bank_account_mappings,
         selected_account_id=selected,

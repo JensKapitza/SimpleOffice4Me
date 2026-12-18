@@ -154,12 +154,21 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         base = self.base + "/documents/business/bookkeeping/finances"
         proposal = {"source_type": "contract", "source_id": "demo", "score": 90, "reasons": ["Test"]}
         chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
-        with sync_playwright() as pw, patch("app.finance_web.proposals_for_transaction", return_value=[proposal]):
+        with sync_playwright() as pw, patch("app.finance_web.proposals_for_transaction", return_value=[proposal]), \
+                patch("app.finance_web._local_today_iso", return_value="2026-12-18"):
             browser = pw.chromium.launch(executable_path=chromium)
             try:
                 context = browser.new_context(viewport={"width": 390, "height": 850})
                 context.add_cookies([self.cookie])
                 page = context.new_page()
+                page.goto(base + "?" + urlencode(query))
+                periods = page.get_by_role("navigation", name="Buchungszeiträume")
+                periods.get_by_role("link", name="Dieser Monat", exact=True).press("Enter")
+                self.assertEqual(
+                    {key: [value] for key, value in query.items() if key != "booking_page"},
+                    parse_qs(urlsplit(page.url).query),
+                )
+                self.assertEqual("bank-bookings", urlsplit(page.url).fragment)
                 page.goto(base + "?" + urlencode(query))
                 page.locator("#" + marker).get_by_role("link", name="Zuordnen", exact=True).press("Enter")
                 page.get_by_role("button", name="Zuordnung bestätigen", exact=True).press("Enter")
