@@ -212,6 +212,73 @@ class ReaderIsbnRouteTests(unittest.TestCase):
         self.assertEqual(before, self.store.get_document(doc["document_id"]))
         inspect.assert_called_once()
 
+    def test_search_selected_isbn_in_library_is_exact_and_read_only(self):
+        from app.object_store import ObjectStore
+
+        doc = self.document("book.pdf", self.pdf_bytes("ISBN 9780306406157"))
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        items = [
+            {"name": "Correct edition", "type": "book", "fields": {"isbn": "0-306-40615-2"}},
+            {"name": "Other copy", "type": "book", "identifier": "9780306406157"},
+            {"name": "Title only 9780306406157", "type": "book"},
+            {"name": "Other edition", "type": "book", "identifier": "9780306406157",
+             "fields": {"isbn": "9780306406164"}},
+            {"name": "Not a book", "type": "device", "fields": {"isbn": "9780306406157"}},
+        ]
+        for item in items:
+            objects.create(item, "admin")
+        result = self._post_isbn(doc)
+        self.assertIn(b'action="/library/isbn-lookup"', result.data)
+        self.assertIn(b'name="isbn" value="9780306406157"', result.data)
+        before = objects.objects()
+        url = "/library/isbn-lookup"
+        result = self.client.post(url, data={"isbn": "9780306406157", "_csrf_token": self.csrf})
+        self.assertEqual(200, result.status_code)
+        self.assertEqual("private, no-store", result.headers.get("Cache-Control"))
+        for name in (b"Correct edition", b"Other copy"):
+            self.assertIn(name, result.data)
+        for name in (b"Title only", b"Other edition", b"Not a book"):
+            self.assertNotIn(name, result.data)
+        self.assertEqual(before, objects.objects())
+        self.assertEqual(400, self.client.post(url, data={
+            "isbn": "9780306406158", "_csrf_token": self.csrf,
+        }).status_code)
+        self.assertEqual(403, self.client.post(url, data={"isbn": "9780306406157"}).status_code)
+        self.login("limited")
+        self.assertEqual(403, self.client.post(url, data={
+            "isbn": "9780306406157", "_csrf_token": self.csrf,
+        }).status_code)
+
+    def test_isbn_lookup_displays_legacy_book_without_creating_a_sequence(self):
+        import json
+
+        from bs4 import BeautifulSoup
+        from app.object_store import ObjectStore
+
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        item = objects.create({"type": "book", "name": "Legacy example", "identifier": "9780306406157"}, "admin")
+        path = objects.directory / f'{item["object_id"]}.json'
+        legacy = json.loads(path.read_bytes())
+        legacy.pop("sequence_id")
+        path.write_text(json.dumps(legacy), encoding="utf-8")
+
+        def snapshot():
+            return {
+                path: path.read_bytes()
+                for root in (objects.directory, objects.history.root)
+                for path in root.rglob("*.json")
+            }
+
+        before = snapshot()
+        self.assertIn(path, before)
+        response = self.client.post("/library/isbn-lookup", data={"isbn": "9780306406157", "_csrf_token": self.csrf})
+        self.assertEqual(200, response.status_code)
+        page = BeautifulSoup(response.data, "html.parser")
+        link = page.select_one(f'#main-content li a[href$="{item["object_id"]}"]')
+        self.assertIsNotNone(link)
+        self.assertEqual("Legacy example", link.get_text(strip=True))
+        self.assertEqual(before, snapshot())
+
     def test_pdf_isbn_labels_follow_the_session_language(self):
         doc = self.document("localized.pdf", self.pdf_bytes("ISBN 9780306406157"))
         with self.client.session_transaction() as session:
@@ -259,8 +326,13 @@ class ReaderIsbnRouteTests(unittest.TestCase):
 class ReaderIsbnBrowserTests(PublicHttpTestCase):
     def test_mobile_reader_form_locates_isbn_on_last_page_of_large_pdf(self):
         from playwright.sync_api import expect, sync_playwright
+        from app.object_store import ObjectStore
         from tests.test_inventory_work_hub_browser import app_origin
 
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        entry = objects.create({"type": "book", "name": "Harbor Geometry",
+                                "fields": {"isbn": "0-306-40615-2"}}, "owner")
+        objects.create({"type": "book", "name": "Title only 9780306406157"}, "owner")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "isbn-fixture.pdf"
             write_pdf(source, [["First page"], ["ISBN 9780131103627"], ["ISBN 9780306406157"]],
@@ -313,6 +385,25 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                     back.click()
                 expect(page).to_have_url(origin + prefix)
                 expect(page.get_by_role("button", name=search_label, exact=True)).to_be_visible()
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.get_by_role("button", name=search_label, exact=True).press("Enter")
+                label = "Search library for ISBN" if english else "ISBN im Bücherregal suchen"
+                with page.expect_navigation(wait_until="domcontentloaded") as response:
+                    page.get_by_role("button", name=f"{label} 9780306406157", exact=True).press("Enter")
+                self.assertEqual(200, response.value.status)
+                expect(page).to_have_url(origin + "/library/isbn-lookup")
+                lookup = page.locator("#main-content")
+                heading = "ISBN in library" if english else "ISBN im Bücherregal"
+                expect(lookup.get_by_role("heading", name=heading, exact=True)).to_be_visible()
+                book = lookup.get_by_role("link", name=f"Harbor Geometry · #{entry['display_id']}", exact=True)
+                expect(book).to_be_visible()
+                self.assertIn(entry["object_id"], book.get_attribute("href"))
+                expect(lookup.get_by_text("Title only", exact=False)).to_have_count(0)
+                for width in (320, 390):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    self.assertLessEqual(lookup.evaluate("el => el.scrollWidth"), width)
+                if screenshot_dir:
+                    page.screenshot(path=str(Path(screenshot_dir) / "03-library-lookup.png"))
             finally:
                 browser.close()
 
