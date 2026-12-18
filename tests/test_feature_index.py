@@ -48,6 +48,20 @@ class FeatureIndexTest(unittest.TestCase):
         self.assertIn("no-store", response.headers["Cache-Control"])
         return BeautifulSoup(response.data, "html.parser").find("main")
 
+    def test_keyboard_help_matches_the_users_language_and_search_availability(self):
+        self.login("index-reader")
+        for english, label in ((False, "Tastenkürzel"), (True, "Keyboard shortcuts")):
+            with self.subTest(english=english):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = "en" if english else "de"
+                for enabled in (False, True):
+                    with patch("app.v3_search_routes.enabled", return_value=enabled):
+                        help_panel = self.read_index().select_one("#feature-keyboard-help")
+                        self.assertEqual(label, help_panel.select_one("summary").get_text(strip=True))
+                        self.assertFalse(help_panel.has_attr("open"))
+                        self.assertIn("Tab", help_panel.get_text(" ", strip=True))
+                        self.assertEqual(enabled, bool(help_panel.select_one("[data-feature-search-shortcut]")))
+
     def test_requires_login_and_dashboard_links_to_index(self):
         self.assertEqual("/auth/login", urlsplit(self.client.get("/funktionen").location).path)
         self.login("index-admin")
@@ -305,6 +319,17 @@ class FeatureIndexTest(unittest.TestCase):
                                 for width in (390, 1280):
                                     page.set_viewport_size({"width": width, "height": 850})
                                     page.goto(origin + "/funktionen")
+                                    help_panel = page.locator("#feature-keyboard-help")
+                                    summary = help_panel.locator("summary")
+                                    expect(summary).to_have_text("Tastenkürzel")
+                                    expect(help_panel.locator("dl")).to_be_hidden()
+                                    summary.focus()
+                                    page.keyboard.press("Enter")
+                                    expect(help_panel.locator("dl")).to_be_visible()
+                                    expect(summary).to_be_focused()
+                                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+                                    page.keyboard.press("Space")
+                                    expect(help_panel.locator("dl")).to_be_hidden()
                                     page.get_by_role("main").get_by_role(
                                         "link", name="Gespeicherte Auszugs-PDFs prüfen", exact=True,
                                     ).press("Enter")
