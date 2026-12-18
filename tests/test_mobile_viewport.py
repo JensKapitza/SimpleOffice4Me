@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -23,6 +25,10 @@ class MobileViewportRegressionTests(unittest.TestCase):
         self.assertIn("scrollIntoView", script)
         self.assertIn('document.addEventListener("focusin"', script)
         self.assertNotIn("userAgent", script)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node for the viewport DOM simulation")
+    def test_zoom_and_keyboard_behavior(self):
+        subprocess.run(["node", "--test", "tests/mobile_viewport.test.cjs"], cwd=ROOT, check=True)
 
     def test_mobile_css_keeps_sticky_actions_above_keyboard(self):
         css = (ROOT / "static" / "css" / "mobile-viewport.css").read_text(encoding="utf-8")
