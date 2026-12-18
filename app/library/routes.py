@@ -19,6 +19,7 @@ from flask import Blueprint, Response, abort, current_app, flash, g, jsonify, re
 from ..auth import login_required
 from ..access_control import audit, is_admin
 from ..object_store import ObjectStore
+from ..inventory_metadata import normalize_isbn
 from ..document_store import CONTROL_DIR
 from .printer import (
     PrinterError,
@@ -195,6 +196,16 @@ def assign_object_to_location(
     return {"item": updated, "location": location, "assignment": assignment, "location_path": path}
 
 
+def _shelf_isbn(value: Any) -> str:
+    text = str(value or "").strip()
+    if not re.fullmatch(r"[0-9][0-9 \-]{8,23}[0-9Xx]", text):
+        return ""
+    try:
+        return normalize_isbn(text)
+    except ValueError:
+        return ""
+
+
 def _books_with_assignments(
     query: str = "",
     limit: int = 120,
@@ -204,6 +215,7 @@ def _books_with_assignments(
     location_id: str = "",
 ) -> list[dict[str, Any]]:
     needle = str(query or "").strip().casefold()
+    query_isbn = _shelf_isbn(needle)
     author_needle = str(author or "").strip().casefold()
     genre_needle = str(genre or "").strip().casefold()
     selected_location = str(location_id or "").strip()
@@ -232,7 +244,9 @@ def _books_with_assignments(
             authors, genres, location_path, str(location.get("code") or fields.get("library_location_code", "")),
             str(fields.get("handwritten_title", "")),
         )).casefold()
-        if needle and needle not in haystack:
+        if needle and needle not in haystack and not (
+            query_isbn and query_isbn in (_shelf_isbn(fields.get("isbn")), _shelf_isbn(item.get("identifier")))
+        ):
             continue
         rows.append({
             **item,
