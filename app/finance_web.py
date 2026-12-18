@@ -45,11 +45,12 @@ from .finance_fints_balances import fetch_balance
 from .finance_fints_sync import FinTSSyncService
 from .finance_browser_download import capture_santander_statement
 from .finance_match_adapters import proposals_for_transaction
+from .finance_manual_receipts import register_manual_receipts
 from .safe_paths import safe_filename
 from .translations import translate
 
 bp = Blueprint("finance", __name__, url_prefix="/finances")
-
+register_manual_receipts(bp)
 
 def _root() -> Path:
     return Path(current_app.config["DOCUMENT_ROOT"]).expanduser().resolve()
@@ -993,7 +994,6 @@ def confirm_transaction_match(transaction_id: str):
     except (ValueError, TypeError) as exc:
         flash(translate(g.language, "finweb.assign.save.failed").format(exc=exc))
         return redirect(url_for(".transaction_matches", transaction_id=transaction_id, **match_context))
-
 
 def init_app(app) -> None:
     app.register_blueprint(bp)
