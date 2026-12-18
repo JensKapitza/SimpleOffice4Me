@@ -180,7 +180,7 @@ class AuthLanguageWebTest(unittest.TestCase):
         client = self.login()
         body = client.get("/documents/settings").data.decode("utf-8")
         self.assertIn('id="session-language"', body)
-        self.assertIn("Session language", body)
+        self.assertIn("Interface language", body)
 
     def test_settings_switch_turns_german(self) -> None:
         client = self.login()
@@ -191,7 +191,47 @@ class AuthLanguageWebTest(unittest.TestCase):
             follow_redirects=True,
         )
         self.assertEqual(200, response.status_code)
-        self.assertIn("Sitzungssprache", response.data.decode("utf-8"))
+        self.assertIn("Oberflächensprache", response.data.decode("utf-8"))
+
+
+    def test_account_language_survives_logout_and_fresh_browser_without_affecting_other_account(self):
+        client = self.login()
+        token = self.csrf(client, "/documents/settings")
+        switched = client.post("/documents/settings/language", data={
+            "_csrf_token": token, "language": "de-DE", "return_to": "/documents/settings?section=general",
+        })
+        self.assertEqual("/documents/settings?section=general", switched.headers["Location"])
+        german = client.get("/documents/settings").get_data(as_text=True)
+        self.assertIn('<html lang="de"', german)
+        self.assertIn("🇩🇪 Deutsch · Deutsch", german)
+        self.assertIn("🇬🇧 English · Englisch", german)
+        client.post("/auth/logout", data={"_csrf_token": self.csrf(client, "/documents/settings")})
+        self.assertIn("Anmelden", client.get("/auth/login").get_data(as_text=True))
+        with client.session_transaction() as state:
+            self.assertNotIn("user_id", state)
+        fresh = app.test_client()
+        self.assertIn("Sign in", fresh.get("/auth/login").get_data(as_text=True))
+        fresh.post("/auth/login", data={"username": "admin", "password": self.password,
+                                      "_csrf_token": self.csrf(fresh)})
+        self.assertIn('<html lang="de"', fresh.get("/documents/settings").get_data(as_text=True))
+        with app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO user(username,password) VALUES (?,?)", ("other", hash_password(self.password)))
+            db.commit()
+        other = app.test_client()
+        other.post("/auth/login", data={"username":"other", "password":self.password,
+                                      "_csrf_token":self.csrf(other)})
+        self.assertIn('<html lang="en"', other.get("/", follow_redirects=True).get_data(as_text=True))
+
+    def test_invalid_language_and_external_destination_do_not_change_preference(self):
+        client = self.login()
+        token = self.csrf(client, "/documents/settings")
+        client.post("/documents/settings/language", data={"_csrf_token":token, "language":"de"})
+        for target in ("https://example.test/x", "//example.test/x", "/%2fexample.test/x", "/\\example.test/x"):
+            response = client.post("/documents/settings/language", data={
+                "_csrf_token":token, "language":"fr-FR", "return_to":target})
+            self.assertEqual("/documents/settings", response.headers["Location"])
+        self.assertIn('<html lang="de"', client.get("/documents/settings").get_data(as_text=True))
 
 
 if __name__ == "__main__":

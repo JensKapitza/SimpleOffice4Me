@@ -45,15 +45,14 @@
         <div class="card-header">{{ 'Interface' if g.language == 'en' else 'Oberfläche' }}</div>
         <div class="card-body">
           <div class="mb-3">
-            <label class="form-label" for="session-language">{{ 'Session language' if g.language == 'en' else 'Sitzungssprache' }}</label>
+            <label class="form-label" for="session-language">{{ 'Interface language' if g.language == 'en' else 'Oberflächensprache' }}</label>
             <div class="d-flex gap-2">
               <select class="form-select" id="session-language" name="language" form="settings-session-language-form">
-                <option value="de" {% if g.language == 'de' %}selected{% endif %}>Deutsch</option>
-                <option value="en" {% if g.language == 'en' %}selected{% endif %}>English</option>
+                {% for lang in interface_languages %}<option value="{{ lang.code }}"{% if g.language == lang.code %} selected{% endif %}>{{ lang.flag }} {{ lang.native_name }} · {{ lang.display_name }}</option>{% endfor %}
               </select>
               <button class="btn btn-outline-secondary" type="submit" form="settings-session-language-form">{{ 'Apply' if g.language == 'en' else 'Übernehmen' }}</button>
             </div>
-            <div class="form-text">{{ 'Applies to this session on all pages.' if g.language == 'en' else 'Gilt für diese Sitzung auf allen Seiten.' }}</div>
+            <div class="form-text">{{ 'Saved to your account and used after you sign in again.' if g.language == 'en' else 'Wird in deinem Konto gespeichert und gilt auch nach der nächsten Anmeldung.' }}</div>
           </div>
           <label class="form-label" for="color-theme">{{ 'Color scheme' if g.language == 'en' else 'Farbschema' }}</label>
           <select class="form-select mb-3" id="color-theme" name="theme">
@@ -63,10 +62,9 @@
           </select>
           <div class="form-text mb-3">{{ 'The selection is stored in your account and applies on all devices.' if g.language == 'en' else 'Die Auswahl wird in deinem Konto gespeichert und gilt auf allen Geräten.' }}</div>
           {% if can_manage_media_settings %}
-          <label class="form-label">{{ 'Default language for new sessions' if g.language == 'en' else 'Standardsprache für neue Sitzungen' }}</label>
+          <label class="form-label">{{ 'Server default without a saved preference' if g.language == 'en' else 'Server-Standard ohne gespeicherte Auswahl' }}</label>
           <select class="form-select mb-3" name="default_language">
-            <option value="de" {% if settings.interface.default_language == 'de' %}selected{% endif %}>Deutsch</option>
-            <option value="en" {% if settings.interface.default_language == 'en' %}selected{% endif %}>English</option>
+            {% for lang in interface_languages %}<option value="{{ lang.code }}"{% if settings.interface.default_language == lang.code %} selected{% endif %}>{{ lang.flag }} {{ lang.native_name }} · {{ lang.display_name }}</option>{% endfor %}
           </select>
           <label class="form-label">{{ 'Time zone' if g.language == 'en' else 'Zeitzone' }}</label>
           <input required maxlength="100" pattern="[A-Za-z0-9._+\-/]+" class="form-control" name="timezone" value="{{ settings.interface.timezone }}" placeholder="Europe/Berlin" spellcheck="false">

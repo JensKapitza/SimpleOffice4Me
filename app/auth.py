@@ -103,9 +103,11 @@ def _google_config() -> dict[str, str] | None:
 
 
 def _login_user(user) -> None:
-    language = session.get("simpleoffice_language")
+    from .interface_language import account_language, supported_language
+
+    language = account_language(user) or supported_language(session.get("simpleoffice_language"))
     session.clear()
-    if language in ("de", "en"):
+    if language:
         session["simpleoffice_language"] = language
     session['user_id'] = user['id']
     session['auth_version'] = user['auth_version']
@@ -187,15 +189,19 @@ def register():
 
 def _session_language() -> str:
     """Interface language for anonymous and logged-in sessions (validated)."""
-    language = str(session.get("simpleoffice_language", "en") or "en").strip().lower()
-    return language if language in ("de", "en") else "en"
+    from .interface_language import supported_language
+
+    return supported_language(getattr(g, "language", None)) or supported_language(session.get("simpleoffice_language")) or "en"
 
 
 @bp.post('/language')
 def set_session_language():
     """Public session-language switch for the login page (no login needed)."""
-    language = str(request.form.get("language", "en") or "en").strip().lower()
-    if language in ("de", "en"):
+    from .interface_language import save_account_language, supported_language
+
+    language = supported_language(request.form.get("language"))
+    if language:
+        save_account_language(getattr(g, "user", None), language)
         session["simpleoffice_language"] = language
     return redirect(url_for('auth.login', view="clock" if request.args.get("view") == "clock" else None))
 
@@ -441,7 +447,11 @@ def enforce_feature_permission():
 def logout():
     if request.method == 'GET' and not current_app.testing:
         abort(405)
+    from .interface_language import account_language, supported_language
+    language = account_language(getattr(g, "user", None)) or supported_language(session.get("simpleoffice_language"))
     session.clear()
+    if language:
+        session["simpleoffice_language"] = language
     return redirect(url_for('home'))
 
 
