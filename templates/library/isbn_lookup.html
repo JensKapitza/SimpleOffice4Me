@@ -8,7 +8,7 @@
   {% if matches %}
   <ul class="list-group mb-3">
     {% for book in matches %}
-    <li class="list-group-item"><a href="{{ url_for('inventory.item_detail', object_id=book.object_id) }}" translate="no">{{ book.name }} · #{{ book.display_id }}</a></li>
+    <li class="list-group-item"><a href="{{ url_for('inventory.item_detail', object_id=book.object_id) }}" translate="no">{{ book.name }}{% if book.display_id %} · #{{ book.display_id }}{% endif %}</a></li>
     {% endfor %}
   </ul>
   {% else %}

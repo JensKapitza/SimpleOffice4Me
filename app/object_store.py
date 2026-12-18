@@ -49,9 +49,10 @@ class ObjectStore:
         self.sequence_path = self.directory / "sequence.json"
         self.sequence_lock = self.directory / ".sequence-write.lock"
 
-    def objects(self, query: str = "") -> list[dict[str, Any]]:
-        self._ensure_sequences()
-        self.directory.mkdir(parents=True, exist_ok=True)
+    def objects(self, query: str = "", *, migrate_legacy: bool = True) -> list[dict[str, Any]]:
+        """List inventory; strictly read-only consumers can skip legacy sequence assignment."""
+        if migrate_legacy:
+            self._ensure_sequences()
         objects = [
             self._normalized_item(item)
             for path in self.directory.glob("*.json")

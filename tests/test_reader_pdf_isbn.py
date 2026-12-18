@@ -249,6 +249,36 @@ class ReaderIsbnRouteTests(unittest.TestCase):
             "isbn": "9780306406157", "_csrf_token": self.csrf,
         }).status_code)
 
+    def test_isbn_lookup_displays_legacy_book_without_creating_a_sequence(self):
+        import json
+
+        from bs4 import BeautifulSoup
+        from app.object_store import ObjectStore
+
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        item = objects.create({"type": "book", "name": "Legacy example", "identifier": "9780306406157"}, "admin")
+        path = objects.directory / f'{item["object_id"]}.json'
+        legacy = json.loads(path.read_bytes())
+        legacy.pop("sequence_id")
+        path.write_text(json.dumps(legacy), encoding="utf-8")
+
+        def snapshot():
+            return {
+                path: path.read_bytes()
+                for root in (objects.directory, objects.history.root)
+                for path in root.rglob("*.json")
+            }
+
+        before = snapshot()
+        self.assertIn(path, before)
+        response = self.client.post("/library/isbn-lookup", data={"isbn": "9780306406157", "_csrf_token": self.csrf})
+        self.assertEqual(200, response.status_code)
+        page = BeautifulSoup(response.data, "html.parser")
+        link = page.select_one(f'#main-content li a[href$="{item["object_id"]}"]')
+        self.assertIsNotNone(link)
+        self.assertEqual("Legacy example", link.get_text(strip=True))
+        self.assertEqual(before, snapshot())
+
     def test_pdf_isbn_labels_follow_the_session_language(self):
         doc = self.document("localized.pdf", self.pdf_bytes("ISBN 9780306406157"))
         with self.client.session_transaction() as session:

@@ -18,7 +18,10 @@ def _matching_books(rows, isbn):
         fields = row.get("fields") or {}
         value = fields.get("isbn") or row.get("identifier")
         if optional_search_isbn(value) == isbn:
-            matches.append({"object_id": row["object_id"], "name": row["name"], "display_id": row["display_id"]})
+            matches.append({
+                "object_id": row["object_id"], "name": row["name"],
+                "display_id": row["display_id"] if row.get("sequence_id") else "",
+            })
             if len(matches) > _DISPLAY_LIMIT:
                 break
     return matches
@@ -31,7 +34,7 @@ def isbn_lookup():
     if len(raw) != 1 or len(raw[0]) > 25 or not (isbn := optional_search_isbn(raw[0])):
         abort(400)
     objects = ObjectStore(current_app.config["DOCUMENT_ROOT"])
-    matches = _matching_books(objects.objects(), isbn)
+    matches = _matching_books(objects.objects(migrate_legacy=False), isbn)
     response = make_response(render_template("library/isbn_lookup.html", isbn=isbn,
                              matches=matches[:_DISPLAY_LIMIT], limited=len(matches) > _DISPLAY_LIMIT))
     response.headers["Cache-Control"] = "private, no-store"
