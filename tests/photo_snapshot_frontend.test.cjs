@@ -13,6 +13,7 @@ function fixture(payload, wantsOcr, initiallySelected = true) {
   const nodes = new Map();
   const previews = [];
   const released = [];
+  const paints = [];
   function get(id) {
     if (!nodes.has(id)) nodes.set(id, {
       disabled: false, handlers: {}, clicks: 0,
@@ -25,13 +26,20 @@ function fixture(payload, wantsOcr, initiallySelected = true) {
   const form = get('photo-snapshot-form');
   form.action = 'https://office.example/documents/photos/upload';
   form.dataset = {photoDetailsBase: '/documents/'};
-  const file = {name:'camera.jpg', size:100, lastModified:0, type:'image/jpeg'};
+  const sourceBytes = Uint8Array.of(255, 216, 255, 224);
+  const file = {name:'camera.jpg', size:100, lastModified:0, type:'image/jpeg',
+    slice(_start, end, type) { return end === 12 ? {arrayBuffer: async () => sourceBytes.buffer} : {type}; }};
+  get('photo-snapshot-preview').getContext = () => ({drawImage(...args) { paints.push(args.slice(1)); }});
   get('photo-snapshot-file').files = initiallySelected ? [file] : [];
   get('photo-snapshot-ocr').checked = wantsOcr;
   get('photo-snapshot-csrf').value = 'fixed-csrf';
   const window = {
     location: {href: 'https://office.example/documents/images', origin: 'https://office.example'},
     listeners: {},
+    async createImageBitmap(blob) {
+      previews.push(blob.type);
+      return {width: 3200, height: 2400, close() { released.push('bitmap'); }};
+    },
     addEventListener(type, fn) { this.listeners[type] = fn; },
   };
   const requests = [];
@@ -45,13 +53,9 @@ function fixture(payload, wantsOcr, initiallySelected = true) {
       if (get('photo-snapshot-ocr').checked && !get('photo-snapshot-ocr').disabled) this.set('run_ocr', '1');
     }
   }
-  class FixtureURL extends URL {
-    static createObjectURL(blob) { previews.push(blob); return 'blob:fixture-' + previews.length; }
-    static revokeObjectURL(src) { released.push(src); }
-  }
   vm.runInNewContext(script, {document:{getElementById:get, querySelector:() => null},
-    window, URL:FixtureURL, FormData, fetch});
-  return {form, get, window, requests, previews, released, file, submit: () => form.handlers.submit({preventDefault() {}})};
+    window, URL, FormData, fetch});
+  return {form, get, window, requests, previews, released, paints, file, submit: () => form.handlers.submit({preventDefault() {}})};
 }
 
 test('opt-in camera OCR submits once and opens exactly the photo returned by the server', async () => {
@@ -113,14 +117,33 @@ test('camera launch and cancellation do not upload, then a confirmed still can b
   assert.equal(f.requests.length, 0);
   assert.equal(save.disabled, true);
   input.files = [f.file];
-  input.handlers.change();
-  assert.deepEqual(f.previews, [f.file]);
-  assert.equal(f.get('photo-snapshot-preview').src, 'blob:fixture-1');
+  await input.handlers.change();
+  assert.deepEqual(f.previews, ['image/jpeg']);
+  assert.deepEqual(f.paints, [[0, 0, 1600, 1200]]);
+  assert.equal(f.get('photo-snapshot-preview').src, undefined);
   assert.equal(f.get('photo-snapshot-preview').hidden, false);
   assert.equal(save.disabled, false);
   assert.equal(f.requests.length, 0);
   await f.submit();
   assert.equal(f.requests.length, 1);
   f.window.listeners.pagehide({persisted:false});
-  assert.deepEqual(f.released, ['blob:fixture-1']);
+  assert.deepEqual(f.released, ['bitmap']);
+  assert.equal(f.get('photo-snapshot-preview').hidden, true);
+});
+
+test('unrecognized format and stale selection do not draw a frame or submit', async () => {
+  const f = fixture({ok:true}, false, false);
+  const input = f.get('photo-snapshot-file');
+  const unrelated = Uint8Array.of(1, 2, 3, 4);
+  input.files = [{...f.file, slice() { return {arrayBuffer: async () => unrelated.buffer}; }}];
+  await input.handlers.change();
+  assert.deepEqual(f.previews, []);
+  assert.equal(f.get('photo-snapshot-preview').hidden, true);
+  input.files = [f.file];
+  const pending = input.handlers.change();
+  input.files = [];
+  await input.handlers.change();
+  await pending;
+  assert.deepEqual(f.paints, []);
+  assert.deepEqual(f.requests, []);
 });
