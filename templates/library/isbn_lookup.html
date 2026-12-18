@@ -1,0 +1,20 @@
+{% extends "layout.html" %}
+{% block title %}{{ 'ISBN in library' if g.language == 'en' else 'ISBN im Bücherregal' }}{% endblock %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container py-3" aria-labelledby="isbn-lookup-heading">
+  <h1 id="isbn-lookup-heading" class="h3">{{ 'ISBN in library' if g.language == 'en' else 'ISBN im Bücherregal' }}</h1>
+  <p><code>{{ isbn }}</code></p>
+  {% if matches %}
+  <ul class="list-group mb-3">
+    {% for book in matches %}
+    <li class="list-group-item"><a href="{{ url_for('inventory.item_detail', object_id=book.object_id) }}" translate="no">{{ book.name }} · #{{ book.display_id }}</a></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p role="status">{{ 'No exact ISBN match in the local library.' if g.language == 'en' else 'Keine genau passende ISBN im lokalen Bücherregal.' }}</p>
+  {% endif %}
+  {% if limited %}<p role="status">{{ 'Showing the first 20 matches.' if g.language == 'en' else 'Die ersten 20 Treffer werden angezeigt.' }}</p>{% endif %}
+  <a class="btn btn-outline-secondary" href="{{ url_for('library.index') }}">{{ 'Open library' if g.language == 'en' else 'Bücherregal öffnen' }}</a>
+</main>
+{% endblock %}

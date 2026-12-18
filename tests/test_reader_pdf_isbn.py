@@ -212,6 +212,43 @@ class ReaderIsbnRouteTests(unittest.TestCase):
         self.assertEqual(before, self.store.get_document(doc["document_id"]))
         inspect.assert_called_once()
 
+    def test_search_selected_isbn_in_library_is_exact_and_read_only(self):
+        from app.object_store import ObjectStore
+
+        doc = self.document("book.pdf", self.pdf_bytes("ISBN 9780306406157"))
+        objects = ObjectStore(app.config["DOCUMENT_ROOT"])
+        items = [
+            {"name": "Correct edition", "type": "book", "fields": {"isbn": "0-306-40615-2"}},
+            {"name": "Other copy", "type": "book", "identifier": "9780306406157"},
+            {"name": "Title only 9780306406157", "type": "book"},
+            {"name": "Other edition", "type": "book", "identifier": "9780306406157",
+             "fields": {"isbn": "9780306406164"}},
+            {"name": "Not a book", "type": "device", "fields": {"isbn": "9780306406157"}},
+        ]
+        for item in items:
+            objects.create(item, "admin")
+        result = self._post_isbn(doc)
+        self.assertIn(b'action="/library/isbn-lookup"', result.data)
+        self.assertIn(b'name="isbn" value="9780306406157"', result.data)
+        before = objects.objects()
+        url = "/library/isbn-lookup"
+        result = self.client.post(url, data={"isbn": "9780306406157", "_csrf_token": self.csrf})
+        self.assertEqual(200, result.status_code)
+        self.assertEqual("private, no-store", result.headers.get("Cache-Control"))
+        for name in (b"Correct edition", b"Other copy"):
+            self.assertIn(name, result.data)
+        for name in (b"Title only", b"Other edition", b"Not a book"):
+            self.assertNotIn(name, result.data)
+        self.assertEqual(before, objects.objects())
+        self.assertEqual(400, self.client.post(url, data={
+            "isbn": "9780306406158", "_csrf_token": self.csrf,
+        }).status_code)
+        self.assertEqual(403, self.client.post(url, data={"isbn": "9780306406157"}).status_code)
+        self.login("limited")
+        self.assertEqual(403, self.client.post(url, data={
+            "isbn": "9780306406157", "_csrf_token": self.csrf,
+        }).status_code)
+
     def test_pdf_isbn_labels_follow_the_session_language(self):
         doc = self.document("localized.pdf", self.pdf_bytes("ISBN 9780306406157"))
         with self.client.session_transaction() as session:
