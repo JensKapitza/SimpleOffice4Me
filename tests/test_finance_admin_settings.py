@@ -105,6 +105,44 @@ class FinanceAdminSettingsTests(unittest.TestCase):
         self.assertEqual("finance", row["target_id"])
         self.assertIs(json.loads(row["detail"])["enabled"], False)
 
+    def test_admin_settings_switch_language_without_changing_values_or_rights(self):
+        from bs4 import BeautifulSoup
+
+        settings = SettingsStore(self.root).settings()["finance"]
+        url = "/documents/business/bookkeeping/finances"
+        settings_path = url + "/settings/bank-browser"
+        expected = {
+            "en": ("Export timeout (seconds)", "Import limit (MiB)", "Preview retention (hours)",
+                   "Reset to defaults", "Takes effect on the next export."),
+            "de": ("Zeitlimit pro Export (Sekunden)", "Importlimit (MiB)", "Vorschau-Aufbewahrung (Stunden)",
+                   "Auf Standardwerte zurücksetzen", "Gilt ab dem nächsten Export."),
+        }
+        for language, labels in expected.items():
+            with self.subTest(language=language):
+                with self.admin.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.admin.get(url)
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                panel = page.select_one("#banking-einstellungen")
+                self.assertIsNotNone(panel)
+                form = panel.select_one("form")
+                self.assertEqual(settings_path, form["action"])
+                strings = panel.get_text(" ", strip=True)
+                for label in labels:
+                    self.assertIn(label, strings)
+                self.assertNotIn(expected["de" if language == "en" else "en"][0], strings)
+                for name, value, low, high in (
+                    ("timeout_seconds", "300", "30", "1800"),
+                    ("import_limit_mib", "25", "1", "25"),
+                    ("staging_ttl_hours", "24", "1", "168"),
+                ):
+                    field = form.select_one(f'input[name="{name}"]')
+                    self.assertEqual((value, low, high), (field["value"], field["min"], field["max"]))
+                self.assertEqual("1", form.select_one("button[name=reset]")["value"])
+                self.assertNotIn(b'id="banking-einstellungen"', self.user.get(url).data)
+        self.assertEqual(settings, SettingsStore(self.root).settings()["finance"])
+
     def test_browser_timeout_setting_is_persistent_bounded_and_used_for_export(self):
         updated = self.post_setting(self.admin, "1", timeout_seconds="900")
         self.assertEqual(302, updated.status_code)
