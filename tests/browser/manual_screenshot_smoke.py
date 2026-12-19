@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from browser_artifacts import make_html_snapshot_writer, slug
 from layout_checks import check_readable_layout
@@ -264,6 +264,112 @@ def main() -> int:
                     langform.get_by_role("button", name=button_text, exact=True).press("Enter")
                 if page.url != current_view or page.locator("html").get_attribute("lang") != code:
                     raise AssertionError("Language switch did not reload the same URL with the selected language")
+
+            # A paused language change must not submit or clear an unsaved receipt.
+            page.set_viewport_size({"width": 390, "height": 844})
+            receipt_url = f"{BASE_URL}/documents/accounting/receipts?language-guard-smoke=1"
+            page.goto(receipt_url, wait_until="load")
+            receipt_file = page.locator("#receipt-file")
+            receipt_file.set_input_files({
+                "name": "language-guard.txt", "mimeType": "text/plain", "buffer": b"synthetic receipt",
+            })
+            gross = page.locator("#gross")
+            gross.fill("24.90")
+            toggle = page.locator('button[aria-controls="main-navigation"]')
+            toggle.press("Enter")
+            langform = page.locator("form[data-interface-language-change]")
+            langform.locator('select[name="language"]').select_option("en")
+            guard_posts = []
+
+            def record_guard_post(req):
+                if req.method == "POST":
+                    guard_posts.append(req.url)
+
+            page.on("request", record_guard_post)
+            try:
+                langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
+                langform.locator("[data-interface-language-pending]").wait_for(state="visible")
+                if (guard_posts or page.url != receipt_url or page.locator("html").get_attribute("lang") != "de"
+                        or gross.input_value() != "24.90"
+                        or receipt_file.evaluate("element => element.files[0]?.name") != "language-guard.txt"):
+                    raise AssertionError("Blocked language change posted or changed an unsaved receipt")
+            finally:
+                page.remove_listener("request", record_guard_post)
+
+            # Discard only the synthetic edit and prove the clean retry stays on the page.
+            receipt_file.evaluate("element => element.form.reset()")
+            expect(receipt_file.locator("xpath=ancestor::form[1]")).not_to_have_attribute("data-so-dirty", "1")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
+            if page.url != receipt_url or page.locator("html").get_attribute("lang") != "en":
+                raise AssertionError("Clean mobile retry did not retain the receipt URL and filter")
+            page.locator('button[aria-controls="main-navigation"]').press("Enter")
+            langform.locator('select[name="language"]').select_option("de")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                langform.get_by_role("button", name="Apply", exact=True).press("Enter")
+            if page.locator("html").get_attribute("lang") != "de":
+                raise AssertionError("Mobile smoke could not restore the synthetic account language")
+            # Keep the actual language POST pending while typing into a different form.
+            page.goto(receipt_url, wait_until="load")
+            toggle.press("Enter")
+            langform.locator('select[name="language"]').select_option("en")
+            language_url = f"{BASE_URL}/documents/settings/language"
+            delayed_posts = []
+
+            def hold_language_change(route):
+                # The browser has sent the POST but cannot receive the 204 until fulfill.
+                response = route.fetch()
+                try:
+                    if response.status != 204:
+                        raise AssertionError(f"Unexpected language response: {response.status}")
+                    receipt_file.set_input_files({
+                        "name": "language-response-guard.txt", "mimeType": "text/plain", "buffer": b"synthetic receipt",
+                    })
+                    gross.fill("42.90")
+                    expect(receipt_file.locator("xpath=ancestor::form[1]")).to_have_attribute("data-so-dirty", "1")
+                finally:
+                    route.fulfill(response=response)
+
+            def record_delayed_post(req):
+                if req.method == "POST":
+                    delayed_posts.append(req.url)
+
+            page.on("request", record_delayed_post)
+            page.route(language_url, hold_language_change)
+            try:
+                with page.expect_response(
+                    lambda response: response.url == language_url and response.request.method == "POST"
+                ) as delivered:
+                    langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
+                if delivered.value.status != 204:
+                    raise AssertionError("Browser did not receive the real successful language response")
+                saved = langform.locator("[data-interface-language-saved-with-edits]")
+                expect(saved).to_be_visible()
+                expect(saved).to_contain_text("Sprache gespeichert")
+                expect(langform).not_to_have_attribute("aria-busy", "true")
+                if delayed_posts != [language_url]:
+                    raise AssertionError(f"Expected exactly one language POST, observed {len(delayed_posts)} POSTs")
+                expect(page).to_have_url(receipt_url)
+                expect(page.locator("html")).to_have_attribute("lang", "de")
+                expect(gross).to_have_value("42.90")
+                if receipt_file.evaluate("element => element.files[0]?.name") != "language-response-guard.txt":
+                    raise AssertionError("The delayed language response did not preserve the synthetic attachment")
+            finally:
+                page.unroute(language_url, hold_language_change)
+                page.remove_listener("request", record_delayed_post)
+
+            # Discard the synthetic edits only, then use the saved preference on reload.
+            receipt_file.evaluate("element => element.form.reset()")
+            expect(receipt_file.locator("xpath=ancestor::form[1]")).not_to_have_attribute("data-so-dirty", "1")
+            page.reload(wait_until="domcontentloaded")
+            if page.url != receipt_url or page.locator("html").get_attribute("lang") != "en":
+                raise AssertionError("The successful language change was not retained")
+            toggle.press("Enter")
+            langform.locator('select[name="language"]').select_option("de")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                langform.get_by_role("button", name="Apply", exact=True).press("Enter")
+            page.set_viewport_size({"width": 1440, "height": 1000})
+            page.goto(current_view, wait_until="domcontentloaded")
 
             run_mcp_smoke(page, output_dir=OUTPUT_DIR, run_id=RUN_ID, checks=summary["mcp_ui"]["checks"])
             run_litellm_smoke(page, output_dir=OUTPUT_DIR, checks=summary.setdefault("litellm_ui", {"checks": []})["checks"])
