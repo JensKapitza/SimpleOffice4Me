@@ -65,13 +65,22 @@ def booking_return_params(store, actor, transaction, supplied):
     args = {key: supplied[key] for key in _RETURN_FIELDS if key in supplied}
     rows, view = _bank_booking_view(store, actor, account, args)
     transaction_id = transaction["transaction_id"]
-    if view["invalid"] or not any(row["transaction_id"] == transaction_id for row in rows):
+    if view["invalid"]:
         return base
+    selected_page = any(row["transaction_id"] == transaction_id for row in rows)
+    # A new booking can move a still-matching row to another page during receipt entry.
+    if not selected_page:
+        date_value = transaction.get("booking_date", "")
+        if ((view["start"] and date_value < view["start"])
+                or (view["end"] and date_value > view["end"])
+                or (view.get("batch") and transaction.get("import_batch_id") != view["batch"]["batch_id"])
+                or not (view["start"] or view["end"] or view.get("batch"))):
+            return base
     return {
-        **base, "booking_page": view["page"],
+        **base, "booking_page": view["page"] if selected_page else 1,
         **({"booking_from": view["start"]} if view["start"] else {}),
         **({"booking_to": view["end"]} if view["end"] else {}),
         **({"booking_import": view["batch"]["batch_id"]} if view.get("batch") else {}),
-        "_anchor": "bank-booking-" + transaction_id,
+        **({"_anchor": "bank-booking-" + transaction_id} if selected_page else {}),
     }
 
