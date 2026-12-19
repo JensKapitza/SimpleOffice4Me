@@ -48,6 +48,20 @@ class FeatureIndexTest(unittest.TestCase):
         self.assertIn("no-store", response.headers["Cache-Control"])
         return BeautifulSoup(response.data, "html.parser").find("main")
 
+    def test_keyboard_help_matches_the_users_language_and_search_availability(self):
+        self.login("index-reader")
+        for english, label in ((False, "Tastenkürzel"), (True, "Keyboard shortcuts")):
+            with self.subTest(english=english):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = "en" if english else "de"
+                for enabled in (False, True):
+                    with patch("app.v3_search_routes.enabled", return_value=enabled):
+                        help_panel = self.read_index().select_one("#feature-keyboard-help")
+                        self.assertEqual(label, help_panel.select_one("summary").get_text(strip=True))
+                        self.assertFalse(help_panel.has_attr("open"))
+                        self.assertIn("Tab", help_panel.get_text(" ", strip=True))
+                        self.assertEqual(enabled, bool(help_panel.select_one("[data-feature-search-shortcut]")))
+
     def test_requires_login_and_dashboard_links_to_index(self):
         self.assertEqual("/auth/login", urlsplit(self.client.get("/funktionen").location).path)
         self.login("index-admin")
@@ -117,6 +131,31 @@ class FeatureIndexTest(unittest.TestCase):
                 self.assertIn("Kein Zugriff", row.get_text(" ", strip=True))
                 self.assertIsNone(row.find("a"))
                 self.assertEqual(403, self.client.get(urlsplit(links[label]).path).status_code)
+
+    def test_statement_pdf_link_matches_both_existing_feature_gates(self):
+        target = "/documents/business/bookkeeping/finances/statements/scan-batch"
+        self.login("index-reader")
+        link = self.read_index().find("a", href=target)
+        self.assertIsNotNone(link)
+        self.assertEqual("Gespeicherte Auszugs-PDFs prüfen", link.get_text(strip=True))
+        preview = self.client.get(target)
+        self.assertEqual(200, preview.status_code)
+        self.assertIn("no-store", preview.headers["Cache-Control"])
+        self.assertIsNone(BeautifulSoup(preview.data, "html.parser").select_one("#batch-review-title"))
+        for feature in ("documents", "contacts"):
+            with self.subTest(feature=feature), app.app_context():
+                db = database.get_db()
+                db.execute("DELETE FROM user_permission WHERE user_id=?", (self.users["index-reader"],))
+                db.execute(
+                    "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                    (self.users["index-reader"], feature),
+                )
+                db.commit()
+                row = next(item for item in self.read_index().select("li")
+                           if "Gespeicherte Auszugs-PDFs prüfen" in item.get_text())
+                self.assertIn("Kein Zugriff", row.get_text(" ", strip=True))
+                self.assertIsNone(row.find("a"))
+                self.assertEqual(403, self.client.get(target).status_code)
 
     def test_denied_function_is_marked_but_not_linked_and_direct_access_is_denied(self):
         self.login("index-reader")
@@ -277,6 +316,81 @@ class FeatureIndexTest(unittest.TestCase):
                                     link.press("Enter")
                                     expect(page).to_have_url(origin + target)
                                     expect(page.locator("#" + target_id)).to_be_visible()
+                                for width in (390, 1280):
+                                    with browser.new_context(
+                                        viewport={"width": width, "height": 850},
+                                        locale="de-DE", is_mobile=width == 390, has_touch=width == 390,
+                                        service_workers="block", storage_state=context.storage_state(),
+                                    ) as keyboard_context:
+                                        keyboard_context.route("**/*", lambda route: route.continue_()
+                                                               if route.request.url.startswith(origin + "/")
+                                                               else route.abort())
+                                        keyboard_context.add_init_script("""
+                                            (() => {
+                                              const trace = [];
+                                              window.featureKeyboardTestTrace = trace;
+                                              const label = el => el?.id || el?.tagName || "";
+                                              for (const type of ["focusin", "focusout", "keydown", "click", "toggle", "hashchange"]) {
+                                                window.addEventListener(type, ev => {
+                                                  trace.push([type, label(ev.target), label(document.activeElement)]);
+                                                  if (trace.length > 24) trace.shift();
+                                                }, true);
+                                              }
+                                            })();
+                                        """)
+                                        keyboard_page = keyboard_context.new_page()
+                                        keyboard_page.goto(origin + "/funktionen")
+                                        self.assertEqual(
+                                            width == 390, keyboard_page.evaluate("navigator.maxTouchPoints > 0"),
+                                        )
+                                        help_panel = keyboard_page.locator("#feature-keyboard-help")
+                                        summary = help_panel.locator("summary")
+                                        expect(summary).to_have_text("Tastenkürzel")
+                                        expect(help_panel.locator("dl")).to_be_hidden()
+                                        # The real skip link, not programmatic focus, starts this path.
+                                        keyboard_page.keyboard.press("Tab")
+                                        skip_link = keyboard_page.get_by_role("link", name="Zum Inhalt springen")
+                                        expect(skip_link).to_be_focused()
+                                        keyboard_page.keyboard.press("Enter")
+                                        expect(keyboard_page).to_have_url(origin + "/funktionen#main-content")
+                                        main = keyboard_page.locator("#main-content")
+                                        # Wait for the production hashchange handler, not just the URL update.
+                                        expect(main).to_have_attribute("tabindex", "-1")
+                                        expect(main).to_be_focused()
+                                        keyboard_page.keyboard.press("Tab")
+                                        expect(summary).to_be_focused()
+                                        keyboard_page.keyboard.press("Enter")
+                                        expect(help_panel.locator("dl")).to_be_visible()
+                                        try:
+                                            expect(summary).to_be_focused()
+                                        except AssertionError as error:
+                                            state = keyboard_page.evaluate("""() => ({
+                                                focused: document.activeElement?.id || document.activeElement?.tagName,
+                                                trace: window.featureKeyboardTestTrace
+                                            })""")
+                                            raise AssertionError(f"{width}px, focus after opening shortcut help: {state}") from error
+                                        self.assertTrue(keyboard_page.evaluate(
+                                            "document.documentElement.scrollWidth <= window.innerWidth",
+                                        ))
+                                        keyboard_page.keyboard.press("Space")
+                                        expect(help_panel.locator("dl")).to_be_hidden()
+                                        if width == 1280:
+                                            hint = keyboard_page.locator("#feature-keyboard-alt-hint")
+                                            expect(hint).to_be_hidden()
+                                            keyboard_page.keyboard.down("Alt")
+                                            try:
+                                                expect(hint).to_be_visible(timeout=2500)
+                                                expect(summary).to_be_focused()
+                                                self.assertIsNone(help_panel.get_attribute("open"))
+                                            finally:
+                                                keyboard_page.keyboard.up("Alt")
+                                            expect(hint).to_be_hidden()
+                                        title = "Gespeicherte Auszugs-PDFs prüfen"
+                                        keyboard_page.get_by_role("main").get_by_role(
+                                            "link", name=title, exact=True,
+                                        ).press("Enter")
+                                        expect(keyboard_page.get_by_role("heading", name=title, exact=True)).to_be_visible()
+                                        expect(keyboard_page.locator("#batch-review-title")).to_have_count(0)
                             else:
                                 page.goto(origin + "/funktionen")
                                 row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")

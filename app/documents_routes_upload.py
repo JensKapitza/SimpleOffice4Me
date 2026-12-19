@@ -381,6 +381,10 @@ def upload():
             return jsonify({"ok": False, "stored": stored, "expected": len(files),
                             "retryable": retryable, "errors": errors}), 409
         result = {"ok": True, "stored": stored}
+        # Opt in from the Documents page only; the scanner and peer clients use
+        # the established JSON contract without this presentation hint.
+        if stored and not folder_import and request.form.get("refresh_documents") == "1":
+            result["refresh_documents"] = True
         if retained_metadata:
             result["retained_metadata"] = True
         return jsonify(result), 200

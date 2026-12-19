@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Update SimpleOffice4Me from a GitHub source archive without requiring Git."""
+"""Update a Git checkout or a portable SimpleOffice4Me source archive."""
 from __future__ import annotations
 
 import argparse
@@ -8,11 +8,18 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
+
+if __package__:
+    from .git_worktree_updater import is_git_install, update_git
+else:
+    from git_worktree_updater import is_git_install, update_git
 
 REPOSITORY = "JensKapitza/SimpleOffice4Me"
 DEFAULT_REF = "main"
@@ -199,6 +206,8 @@ def _project_version(root: Path) -> str:
 
 def apply_archive(root: Path, archive_path: Path, revision: str, branch: str, build_epoch: int) -> dict[str, object]:
     root = root.resolve()
+    if is_git_install(root):
+        raise ValueError("Ein Git-Klon darf nicht mit einem Quellarchiv überschrieben werden.")
     with tempfile.TemporaryDirectory(prefix="simpleoffice-update-", dir=str(root.parent)) as temp:
         work = Path(temp)
         source_root = _extract(archive_path, work / "extract")
@@ -222,13 +231,26 @@ def apply_archive(root: Path, archive_path: Path, revision: str, branch: str, bu
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="SimpleOffice4Me ohne Git aktualisieren")
+    parser = argparse.ArgumentParser(description="SimpleOffice4Me aktualisieren")
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     parser.add_argument("--ref", default=os.environ.get("SIMPLEOFFICE_UPDATE_REF", DEFAULT_REF))
     parser.add_argument("--archive", help="lokales ZIP statt Download verwenden")
     parser.add_argument("--sha256", help="erwartete SHA-256-Summe für lokales ZIP")
     args = parser.parse_args()
     root = Path(args.root).expanduser().resolve()
+
+    if is_git_install(root):
+        if args.archive or args.sha256:
+            parser.error("Git-Klon: --archive und --sha256 sind nur für portable Installationen.")
+        if args.ref != DEFAULT_REF:
+            parser.error("Git-Klon: Bitte den gewünschten Branch auschecken; das Update folgt dessen Upstream.")
+        try:
+            revision = update_git(root, PROTECTED_NAMES)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"Git-Update abgebrochen: {exc}", file=sys.stderr)
+            return 1
+        print(f"SimpleOffice4Me Git-Stand: {revision}")
+        return 0
 
     with tempfile.TemporaryDirectory(prefix="simpleoffice-download-") as temp:
         archive_path = Path(args.archive).expanduser().resolve() if args.archive else Path(temp) / "update.zip"

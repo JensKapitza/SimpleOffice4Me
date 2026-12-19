@@ -105,6 +105,86 @@ class FinanceAdminSettingsTests(unittest.TestCase):
         self.assertEqual("finance", row["target_id"])
         self.assertIs(json.loads(row["detail"])["enabled"], False)
 
+    def test_admin_settings_switch_language_without_changing_values_or_rights(self):
+        from bs4 import BeautifulSoup
+
+        settings = SettingsStore(self.root).settings()["finance"]
+        url = "/documents/business/bookkeeping/finances"
+        settings_path = url + "/settings/bank-browser"
+        expected = {
+            "en": ("Export timeout (seconds)", "Import limit (MiB)", "Preview retention (hours)",
+                   "Reset to defaults", "Takes effect on the next export."),
+            "de": ("Zeitlimit pro Export (Sekunden)", "Importlimit (MiB)", "Vorschau-Aufbewahrung (Stunden)",
+                   "Auf Standardwerte zurücksetzen", "Gilt ab dem nächsten Export."),
+        }
+        for language, labels in expected.items():
+            with self.subTest(language=language):
+                with self.admin.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.admin.get(url)
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                panel = page.select_one("#banking-einstellungen")
+                self.assertIsNotNone(panel)
+                form = panel.select_one("form")
+                self.assertEqual(settings_path, form["action"])
+                strings = panel.get_text(" ", strip=True)
+                for label in labels:
+                    self.assertIn(label, strings)
+                self.assertNotIn(expected["de" if language == "en" else "en"][0], strings)
+                for name, value, low, high in (
+                    ("timeout_seconds", "300", "30", "1800"),
+                    ("import_limit_mib", "25", "1", "25"),
+                    ("staging_ttl_hours", "24", "1", "168"),
+                ):
+                    field = form.select_one(f'input[name="{name}"]')
+                    self.assertEqual((value, low, high), (field["value"], field["min"], field["max"]))
+                self.assertEqual("1", form.select_one("button[name=reset]")["value"])
+                self.assertNotIn(b'id="banking-einstellungen"', self.user.get(url).data)
+        self.assertEqual(settings, SettingsStore(self.root).settings()["finance"])
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_FINANCE_ADMIN_BROWSER") == "1", "Chromium admin gate")
+    def test_mobile_localized_bank_settings_keyboard_flow(self):
+        from playwright.sync_api import expect, sync_playwright
+        from tests.test_inventory_work_hub_browser import app_origin
+
+        executable = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with app_origin(drain_requests=True) as origin, sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=executable)
+            try:
+                for language, title, labels in (
+                    ("en", "Finance and banking settings", ("Export timeout (seconds)", "Import limit (MiB)",
+                                                           "Preview retention (hours)", "Save settings")),
+                    ("de", "Einstellungen · Finanzen & Banking", ("Zeitlimit pro Export (Sekunden)", "Importlimit (MiB)",
+                                                                 "Vorschau-Aufbewahrung (Stunden)", "Einstellungen speichern")),
+                ):
+                    with self.subTest(language=language):
+                        with self.admin.session_transaction() as state:
+                            state["simpleoffice_language"] = language
+                        name = app.config.get("SESSION_COOKIE_NAME", "session")
+                        cookie = self.admin.get_cookie(name)
+                        context = browser.new_context(viewport={"width": 390, "height": 850})
+                        try:
+                            context.add_cookies([{"name": name, "value": cookie.value, "url": origin}])
+                            page = context.new_page()
+                            page.goto(origin + "/documents/business/bookkeeping/finances")
+                            panel = page.locator("#banking-einstellungen")
+                            expect(panel.get_by_text(title, exact=True)).to_be_visible()
+                            self.assertLessEqual(panel.evaluate("el => el.scrollWidth"), 390)
+                            start = panel.get_by_role("combobox")
+                            start.focus()
+                            for label in labels[:3]:
+                                page.keyboard.press("Tab")
+                                if page.locator(".so-field-help:focus").count():
+                                    page.keyboard.press("Tab")
+                                expect(panel.get_by_role("spinbutton", name=label)).to_be_focused()
+                            page.keyboard.press("Tab")
+                            expect(panel.get_by_role("button", name=labels[3], exact=True)).to_be_focused()
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
     def test_browser_timeout_setting_is_persistent_bounded_and_used_for_export(self):
         updated = self.post_setting(self.admin, "1", timeout_seconds="900")
         self.assertEqual(302, updated.status_code)

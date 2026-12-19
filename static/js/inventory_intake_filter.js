@@ -24,7 +24,7 @@
     return prefix + (10 - checksum % 10) % 10;
   }
   const text = (card, selector) => card.querySelector(selector)?.textContent;
-  const cards = Array.from(list.querySelectorAll("article[data-intake-draft-state]"), card => ({
+  const currentCards = () => Array.from(list.querySelectorAll("article[data-intake-draft-state]"), card => ({
     card,
     kind: card.dataset.intakeDraftState,
     title: fold(text(card, "[data-intake-card-title]")),
@@ -32,6 +32,7 @@
   }));
 
   function render() {
+    const cards = currentCards();
     let visible = 0;
     const raw = fold(query.value).trim();
     const digits = code(raw);
@@ -50,11 +51,15 @@
   }
 
   function clear() { query.value = ""; state.value = ""; render(); }
+  list.addEventListener("intake:open-card", event => {
+    if (event.target.parentElement === list && event.target.hidden) clear();
+  });
   query.addEventListener("input", render);
   state.addEventListener("change", render);
+  list.addEventListener("intake:cards-changed", render);
   reset.addEventListener("click", () => { clear(); query.focus(); });
   function revealLinkedDraft() {
-    const item = cards.find(({card}) => "#" + card.id === window.location.hash)?.card;
+    const item = currentCards().find(({card}) => "#" + card.id === window.location.hash)?.card;
     if (item?.hidden) { clear(); item.scrollIntoView(); }
   }
   function restoreView() {

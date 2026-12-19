@@ -13,6 +13,7 @@ from pathlib import Path
 
 from app import app
 from app.settings_store import SettingsStore
+from app.setup_store import SetupStore
 from app.db import ensure_auth_database, get_db
 from app.password_security import hash_password
 
@@ -80,6 +81,7 @@ class ContactsLanguageWebTest(unittest.TestCase):
         self.assertIn("Kontakt speichern", body)
 
     def test_dashboard_english(self) -> None:
+        SetupStore(self.root).set_usage_mode("admin", "team", "admin")
         with self.client.session_transaction() as session:
             session["simpleoffice_language"] = "en"
         response = self.client.get("/documents/dashboard")
@@ -92,6 +94,7 @@ class ContactsLanguageWebTest(unittest.TestCase):
         self.assertIn("Open navigation", body)
 
     def test_dashboard_german(self) -> None:
+        SetupStore(self.root).set_usage_mode("admin", "team", "admin")
         with self.client.session_transaction() as session:
             session["simpleoffice_language"] = "de"
         response = self.client.get("/documents/dashboard")
