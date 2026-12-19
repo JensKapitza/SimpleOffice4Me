@@ -270,7 +270,9 @@ def open_book(document_id: str):
     except ReaderDocumentRejected:
         return render_template(
             "reader/error.html", document=document, format=kind,
-            message="Passwortgeschützte PDF-Dateien werden im Reader nicht unterstützt.",
+            message=("The Reader does not support password-protected PDFs."
+                     if g.language == "en" else
+                     "Passwortgeschützte PDF-Dateien werden im Reader nicht unterstützt."),
         ), 422
     except (ValueError, OSError) as exc:
         current_app.logger.info(
@@ -279,7 +281,9 @@ def open_book(document_id: str):
         )
         return render_template(
             "reader/error.html", document=document, format=kind,
-            message="Das Dokument konnte nicht sicher verarbeitet werden und wird nicht im Reader angezeigt.",
+            message=("This document could not be processed safely and is not shown in the Reader."
+                     if g.language == "en" else
+                     "Das Dokument konnte nicht sicher verarbeitet werden und wird nicht im Reader angezeigt."),
         ), 422
     except Exception as exc:
         current_app.logger.warning(
@@ -287,7 +291,9 @@ def open_book(document_id: str):
         )
         return render_template(
             "reader/error.html", document=document, format=kind,
-            message="Das Dokument konnte nicht sicher für den Reader verarbeitet werden.",
+            message=("This document could not be prepared safely for the Reader."
+                     if g.language == "en" else
+                     "Das Dokument konnte nicht sicher für den Reader verarbeitet werden."),
         ), 422
 
     payload["title"] = str(
