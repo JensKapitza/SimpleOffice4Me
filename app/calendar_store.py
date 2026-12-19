@@ -249,7 +249,9 @@ class CalendarStore:
             # get overwritten or granted access by an unattended pull.
             if scoped and (existing != expected or (existing and not self._can_edit(existing, access_actor))):
                 raise ValueError("external calendar event changed during synchronization")
-            event = self._event(existing.get("event_id", "") if existing else "", title, str(values.get("reason", "")).strip() or "Aus externem Kalender importiert", start, str(values.get("end", "")).strip(), "", actor, existing.get("visibility", "private") if existing else "private", existing.get("public_notice", "") if existing else "", existing.get("tags", []) if existing else [], existing, values)
+            # Provider changes do not own the local contact assignment.
+            local_contact = (existing.get("contact_id") or "") if existing else ""
+            event = self._event(existing.get("event_id", "") if existing else "", title, str(values.get("reason", "")).strip() or "Aus externem Kalender importiert", start, str(values.get("end", "")).strip(), local_contact, actor, existing.get("visibility", "private") if existing else "private", existing.get("public_notice", "") if existing else "", existing.get("tags", []) if existing else [], existing, values)
             event["source"] = source
             event["source_uid"] = source["source_id"]
             event["source_status"] = values.get("status", "confirmed")
