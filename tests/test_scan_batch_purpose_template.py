@@ -12,7 +12,8 @@ class StatementBatchPurposeTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         env = Environment(
             loader=ChoiceLoader([
-                DictLoader({"layout.html": "{% block body %}{% endblock %}"}),
+                DictLoader({"layout.html": '<html lang="{{ g.language }}"><body><p>Oberflächenprobe</p>'
+                            '{% block body %}{% endblock %}</body></html>'}),
                 FileSystemLoader(root / "templates"),
             ]),
             autoescape=select_autoescape(),
@@ -21,7 +22,7 @@ class StatementBatchPurposeTests(unittest.TestCase):
 
         def row(purpose, index, warnings):
             return {
-                "booking_date": None, "cells": {"purpose": purpose},
+                "booking_date": None, "cells": {"purpose": purpose, "counterparty": "Lokale Gegenpartei"},
                 "amount_cents": 2490, "balance_cents": None,
                 "warnings": warnings, "evidence": [{"row_number": index, "source": "pdf_text"}],
             }
@@ -54,7 +55,9 @@ class StatementBatchPurposeTests(unittest.TestCase):
                 self.assertEqual(html.count(warning), 2)
                 self.assertIn(f"{evidence} · 11", html)
                 self.assertIn(f"{evidence} · 12", html)
-                self.assertIn("Kurzer Zweck", html)
+                self.assertEqual(html.count('<summary><span translate="no">'), 2)
+                self.assertIn('<span translate="no">Kurzer Zweck</span>', html)
+                self.assertEqual(html.count('<span translate="no">Lokale Gegenpartei</span>'), 3)
                 self.assertNotIn("<form", html)
 
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_FINANCE_SCAN_BROWSER") == "1",
@@ -75,6 +78,18 @@ class StatementBatchPurposeTests(unittest.TestCase):
                             before = page.url
                             details = page.locator("tbody details")
                             expect(details).to_have_count(2)
+                            if language == "en":
+                                page.evaluate("""() => { window.SimpleOfficeTranslations = {
+                                    'Oberflächenprobe': 'UI probe',
+                                    'Buchungszweck': 'Payment purpose',
+                                    'Kurzer Zweck': 'Short purpose',
+                                    'Lokale Gegenpartei': 'Local counterparty'
+                                }; }""")
+                                script = Path(__file__).resolve().parents[1] / "static" / "js" / "i18n.js"
+                                page.add_script_tag(path=str(script))
+                                expect(page.get_by_text("UI probe", exact=True)).to_be_visible()
+                            expect(details.nth(0).locator("summary")).to_contain_text("Buchungszweck")
+                            expect(page.get_by_text("Lokale Gegenpartei", exact=True)).to_have_count(3)
                             first = details.nth(0)
                             second = details.nth(1)
                             expect(first.get_by_text("TEST-0041", exact=False)).to_be_hidden()
@@ -84,6 +99,7 @@ class StatementBatchPurposeTests(unittest.TestCase):
                             expect(first.locator("summary")).to_be_focused()
                             page.keyboard.press("Enter")
                             expect(first.get_by_text("TEST-0041", exact=False)).to_be_visible()
+                            expect(first.locator("div")).to_contain_text("Buchungszweck")
                             expect(second.get_by_text("TEST-0042", exact=False)).to_be_hidden()
                             page.keyboard.press("Tab")
                             expect(second.locator("summary")).to_be_focused()

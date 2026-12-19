@@ -108,13 +108,13 @@
             <td>
               {% set purpose = row.cells.get('purpose', '') %}
               {% set preview = purpose|truncate(160) %}
-              {{ row.cells.get('counterparty', '')|truncate(160) }}
+              <span translate="no">{{ row.cells.get('counterparty', '')|truncate(160) }}</span>
               {% if purpose != preview %}
               <details>
-                <summary>{{ preview }} <span class="visually-hidden">{{ 'Show full purpose' if en else 'Vollständigen Zweck anzeigen' }}</span></summary>
+                <summary><span translate="no">{{ preview }}</span> <span class="visually-hidden">{{ 'Show full purpose' if en else 'Vollständigen Zweck anzeigen' }}</span></summary>
                 <div class="text-break" translate="no">{{ purpose }}</div>
               </details>
-              {% else %}{{ purpose }}{% endif %}
+              {% else %}<span translate="no">{{ purpose }}</span>{% endif %}
               {% if row.warnings %}<small class="d-block text-warning">{{ 'Check row' if en else 'Zeile prüfen' }}</small>{% endif %}
             </td>
             <td>{{ row.amount_cents if row.amount_cents is not none else '—' }}</td>
