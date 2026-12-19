@@ -344,6 +344,11 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                 expect(result).to_contain_text("Gedruckte Seiten, die in dieser Auswahl nicht geprüft wurden: 3")
                 expect(result).to_contain_text("PDF-Seite 1 · Gedruckt 2/3")
                 expect(result).to_contain_text("Beträge und Salden sind nicht bestätigt")
+                expect(result).to_have_accessible_description(
+                    "Konto, Auszugsnummer und Monat stammen aus deinen Angaben. "
+                    "Sie wurden nicht mit den PDFs abgeglichen. Beträge und Salden sind nicht bestätigt."
+                )
+                expect(result.locator("#batch-identity-note")).to_be_visible()
                 expect(result.get_by_role("link", name="Auszug-1.pdf")).to_have_attribute("href", f"/documents/{docs[0]['document_id']}")
                 for label in ("Auszug-1.pdf", "Auszug-2.pdf"):
                     expect(result.get_by_role("link", name=label)).to_be_visible()
