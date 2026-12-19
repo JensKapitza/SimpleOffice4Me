@@ -162,6 +162,60 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         self.assertEqual([1000], [row['allocated_cents'] for row in matches])
         self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
 
+    def test_receipt_choices_keep_original_gross_distinct_from_capped_amount(self):
+        from bs4 import BeautifulSoup
+        from io import BytesIO
+
+        from app.eur_store import EurReceiptStore
+        from tests.finance_scan_fixtures import sample_pdf
+
+        account = self.account['account_id']
+        owner = 'match-user'
+        tx, _ = self.store.import_bank_transaction({
+            'account_id': account, 'booking_date': '2026-10-25', 'amount_cents': -2490,
+            'counterparty_name': 'Marketplace Synthetic', 'purpose': 'Fixture',
+            'bank_transaction_id': 'synthetic-equal-suggestions',
+        }, owner)
+        receipts = EurReceiptStore(self.root)
+        items = {}
+        for gross in ('40.00', '65.00'):
+            receipt, created = receipts.create_from_upload({
+                'direction': 'expense', 'party': 'Nordlicht Handel', 'receipt_date': '2026-10-05',
+                'payment_method': 'card', 'category': 'Test', 'business_purpose': 'Fixture',
+                'gross': gross, 'vat_rate': '0',
+            }, BytesIO(sample_pdf()), f'demo-{gross}.pdf', owner, max_bytes=1024 * 1024)
+            self.assertTrue(created)
+            items[receipt['receipt_id']] = gross
+        url = self.url.replace(self.transaction['transaction_id'], tx['transaction_id']) + '/choose-receipt'
+        page = BeautifulSoup(self.client.get(url).data, 'html.parser')
+        forms = page.select('form:has(input[name=receipt_id])')
+        self.assertEqual(2, len(forms))
+        chosen = None
+        for form in forms:
+            receipt_id = form.select_one('input[name=receipt_id]')['value']
+            gross = items[receipt_id]
+            amount = form.select_one('input[name=allocated_amount]')
+            self.assertEqual('24.90', amount['value'])
+            described_by = form.select_one('button[type=submit]')['aria-describedby']
+            self.assertEqual(described_by, amount['aria-describedby'])
+            field_label = form.find("label", attrs={"for": amount["id"]})
+            label_text = field_label.find(id=amount.get("aria-labelledby"))
+            self.assertIsNotNone(label_text)
+            self.assertEqual("Zuordnungsbetrag (EUR)", label_text.get_text(strip=True))
+            descriptions = [page.find(id=value).get_text(' ', strip=True) for value in described_by.split()]
+            self.assertIn('Nordlicht Handel', descriptions)
+            self.assertIn(gross.replace('.', ',') + ' EUR', ' '.join(descriptions))
+            if gross == '65.00':
+                chosen = (form['action'], receipt_id)
+        self.assertEqual([], self.store.transaction_matches(tx['transaction_id'], owner))
+        self.assertIsNotNone(chosen)
+        action, receipt_id = chosen
+        response = self.client.post(action, data={'receipt_id': receipt_id, 'allocated_amount': '24.90'},
+                                    headers={'X-CSRF-Token': 'm' * 40})
+        self.assertEqual(302, response.status_code)
+        matches = self.store.transaction_matches(tx['transaction_id'], owner)
+        self.assertEqual([(receipt_id, 2490)], [(r['source_id'], r['allocated_cents']) for r in matches])
+
     def test_confirmation_rejects_forged_candidate_and_keeps_bank_transaction_unchanged(self):
         proposal = {"source_type": "contract", "source_id": "current-contract", "score": 85}
         original = self.store.bank_transaction(self.transaction["transaction_id"], "match-user")
