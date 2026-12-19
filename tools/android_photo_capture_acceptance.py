@@ -120,6 +120,20 @@ def tap_camera_control(serial, focused, cameras, ids):
     raise AssertionError("Camera control did not become uniquely clickable: " + ", ".join(sorted(ids)))
 
 
+def new_gallery_document(before, after):
+    """Match one new rendered document, without using a response body after reload."""
+    valid_path = re.compile(r"/documents/[a-zA-Z0-9_-]+")
+    if any(not isinstance(path, str) or not valid_path.fullmatch(path) for path in [*before, *after]):
+        raise AssertionError("Gallery did not expose a valid document link")
+    existing, current = set(before), set(after)
+    if len(existing) != len(before) or len(current) != len(after):
+        raise AssertionError("Gallery contained duplicate document links")
+    added = current - existing
+    if existing - current or len(added) != 1:
+        raise AssertionError("Saving should add exactly one new gallery document")
+    return added.pop()
+
+
 def verify_snapshot_save(page, serial, cameras, requests):
     if not re.fullmatch(r"emulator-\d+", serial or ""):
         raise AssertionError("The snapshot probe requires a disposable Android emulator")
@@ -134,6 +148,9 @@ def verify_snapshot_save(page, serial, cameras, requests):
 
     try:
         expect(save).to_be_disabled()
+        expect(page.locator("#photo-snapshot-ocr")).not_to_be_checked()
+        gallery = page.locator('main .card:has(img.card-img-top) form a[href^="/documents/"]')
+        before = gallery.evaluate_all("links => links.map(link => link.getAttribute('href'))")
         page.locator("#photo-snapshot-entry").click(timeout=15000)
         wait_for_foreground(serial, cameras, "its camera app from the snapshot entry")
         tap_camera_control(serial, focused, cameras, SHUTTER_IDS)
@@ -147,12 +164,13 @@ def verify_snapshot_save(page, serial, cameras, requests):
             lambda response: response.url == PHOTO_UPLOAD and response.request.method == "POST"
         ) as posted:
             save.click()
-        payload = posted.value.json()
-        assert posted.value.ok and payload.get("ok"), "Saving the captured photo failed"
+        assert posted.value.ok, "Saving the captured photo failed"
+        # Successful save reloads the gallery; the old WebView response body can be gone.
+        expect(gallery).to_have_count(len(before) + 1, timeout=15000)
+        after = gallery.evaluate_all("links => links.map(link => link.getAttribute('href'))")
+        href = new_gallery_document(before, after)
+        expect(gallery.and_(page.locator(f'a[href="{href}"]'))).to_be_visible(timeout=15000)
         assert len(requests) == 1, "Save did not issue exactly one upload"
-        document_id = payload.get("document_id", "")
-        assert re.fullmatch(r"[a-zA-Z0-9_-]+", document_id), "Saved photo has no document identity"
-        expect(page.locator(f'a[href="/documents/{document_id}"]').first).to_be_visible(timeout=15000)
         print("simpleoffice_android_snapshot_save=pass", flush=True)
     finally:
         try:
