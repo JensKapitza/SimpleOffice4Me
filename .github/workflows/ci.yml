@@ -312,6 +312,18 @@ jobs:
           if not result.wasSuccessful() or not result.testsRun or result.skipped:
               raise SystemExit("Required folder conflict browser acceptance did not pass")
           PY
+      - name: Verify navigation menu Tab, Enter, Space and Escape
+        shell: bash
+        run: |
+          python - <<'PY'
+          import unittest
+
+          name = "tests.test_main_navigation_keyboard"
+          suite = unittest.defaultTestLoader.loadTestsFromName(name)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
+              raise SystemExit("Required navigation keyboard acceptance did not pass")
+          PY
       - name: Verify mobile feature index direct navigation and denied access
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
