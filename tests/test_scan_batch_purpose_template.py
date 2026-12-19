@@ -1,5 +1,6 @@
 """Template regression for the full, escaped purpose in batch review."""
 from collections import namedtuple
+import os
 from pathlib import Path
 import unittest
 
@@ -55,3 +56,45 @@ class StatementBatchPurposeTests(unittest.TestCase):
                 self.assertIn(f"{evidence} · 12", html)
                 self.assertIn("Kurzer Zweck", html)
                 self.assertNotIn("<form", html)
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_FINANCE_SCAN_BROWSER") == "1",
+                         "run on the prepared Chromium runner")
+    def test_long_purposes_open_by_keyboard_without_navigation(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.getenv("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None)
+            try:
+                for width, language in ((390, "de"), (1280, "en")):
+                    with self.subTest(width=width, language=language):
+                        page = browser.new_page(viewport={"width": width, "height": 850})
+                        try:
+                            requests = []
+                            page.on("request", lambda request: requests.append(request.url))
+                            page.set_content(self.render(language))
+                            before = page.url
+                            details = page.locator("tbody details")
+                            expect(details).to_have_count(2)
+                            first = details.nth(0)
+                            second = details.nth(1)
+                            expect(first.get_by_text("TEST-0041", exact=False)).to_be_hidden()
+                            expect(second.get_by_text("TEST-0042", exact=False)).to_be_hidden()
+                            page.keyboard.press("Tab")  # Source document link
+                            page.keyboard.press("Tab")
+                            expect(first.locator("summary")).to_be_focused()
+                            page.keyboard.press("Enter")
+                            expect(first.get_by_text("TEST-0041", exact=False)).to_be_visible()
+                            expect(second.get_by_text("TEST-0042", exact=False)).to_be_hidden()
+                            page.keyboard.press("Tab")
+                            expect(second.locator("summary")).to_be_focused()
+                            page.keyboard.press("Space")
+                            expect(second.get_by_text("TEST-0042", exact=False)).to_be_visible()
+                            page.keyboard.press("Space")
+                            expect(second.get_by_text("TEST-0042", exact=False)).to_be_hidden()
+                            expect(page.get_by_text("Kurzer Zweck")).to_be_visible()
+                            self.assertEqual(before, page.url)
+                            self.assertEqual([], requests)
+                        finally:
+                            page.close()
+            finally:
+                browser.close()
