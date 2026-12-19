@@ -78,25 +78,43 @@ def worker_readiness_report(enabled: set[str], *, now: int, is_executable=_progr
 
 def read_worker_readiness(report: object, enabled: set[str], *, now: int) -> dict[str, str]:
     """Accept only a fresh report matching the currently enabled profile IDs."""
-    profiles = set(LINUX_REMOTE_PRESETS).intersection(enabled)
-    unknown = {profile: "unavailable" for profile in sorted(profiles)}
+    return _diagnose_report(report, enabled, now=now)[1]
+
+
+def _unavailable_readiness(enabled: set[str]) -> dict[str, str]:
+    return {profile: "unavailable" for profile in sorted(set(LINUX_REMOTE_PRESETS).intersection(enabled))}
+
+
+def _diagnose_report(report: object, enabled: set[str], *, now: int) -> tuple[str, dict[str, str]]:
+    unknown = _unavailable_readiness(enabled)
+    profiles = set(unknown)
     if (type(report) is not dict or set(report) != {"schema", "checked_at", "profiles"}
             or type(report["schema"]) is not int or report["schema"] != 1
             or type(now) is not int or now < 1
             or type(report["checked_at"]) is not int
-            or not 1 <= report["checked_at"] <= now < report["checked_at"] + _REPORT_TTL):
-        return unknown
+            or not 1 <= report["checked_at"] <= now):
+        return "invalid", unknown
     states = report["profiles"]
     if (type(states) is not dict or set(states) not in (profiles, set(LINUX_REMOTE_PRESETS))
             or any(type(value) is not str or value not in _STATES for value in states.values())):
-        return unknown
-    return {profile: states[profile] for profile in sorted(profiles)}
+        return "invalid", unknown
+    if now >= report["checked_at"] + _REPORT_TTL:
+        return "expired", unknown
+    return "current", {profile: states[profile] for profile in sorted(profiles)}
+
 
 def configured_worker_readiness(enabled: set[str], *, now: int) -> dict[str, str]:
-    """Read an optional deployment-owned report, never a request-selected file."""
+    return configured_worker_diagnosis(enabled, now=now)[1]
+
+
+def configured_worker_diagnosis(enabled: set[str], *, now: int | None = None) -> tuple[str, dict[str, str]]:
+    """Read only the deployment-owned report; return neutral diagnostics without paths."""
     path = os.environ.get("SIMPLEOFFICE_LINUX_WORKER_STATUS_FILE", "")
-    if not path or not Path(path).is_absolute() or "\x00" in path:
-        return read_worker_readiness(None, enabled, now=now)
+    unavailable = _unavailable_readiness(enabled)
+    if not path:
+        return "unconfigured", unavailable
+    if not Path(path).is_absolute() or "\x00" in path:
+        return "invalid", unavailable
     try:
         # Fixed deployment mount; no network I/O, no FIFO blocking or symlink target.
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
@@ -112,9 +130,14 @@ def configured_worker_readiness(enabled: set[str], *, now: int) -> dict[str, str
         if len(raw) > 4096:
             raise ValueError("Worker report exceeds its size limit")
         report = json.loads(raw, object_pairs_hook=_unique_keys)
+    except FileNotFoundError:
+        return "missing", unavailable
     except (OSError, ValueError, RecursionError, AttributeError):
-        report = None
-    return read_worker_readiness(report, enabled, now=now)
+        return "invalid", unavailable
+    # A worker may replace its report while this request is reading it.
+    # Sample the clock after the read, without relaxing the expiry or future check.
+    return _diagnose_report(report, enabled, now=int(time.time()) if now is None else now)
+
 
 def _unique_keys(items: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
@@ -125,11 +148,13 @@ def _unique_keys(items: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def publish_worker_readiness(target: Path, *, now: int) -> None:
+def publish_worker_readiness(target: Path, *, now: int | None = None) -> None:
     """Trusted worker CLI: replace a fixed operator-selected diagnostic file atomically."""
     if not target.is_absolute() or not target.parent.is_dir():
         raise ValueError("Choose an existing deployment directory and absolute report path")
-    report = worker_readiness_report(set(LINUX_REMOTE_PRESETS), now=now)
+    profiles = set(LINUX_REMOTE_PRESETS)
+    checked_at = int(time.time()) if now is None else now
+    report = worker_readiness_report(profiles, now=checked_at)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix=".remote-worker-",
@@ -138,6 +163,11 @@ def publish_worker_readiness(target: Path, *, now: int) -> None:
             os.fchmod(stream.fileno(), 0o640)
             json.dump(report, stream, ensure_ascii=True, separators=(",", ":"))
             stream.write("\n")
+        # A delayed probe or write must not replace the previous report with
+        # an already expired or future sample. Explicit now is a fixed test clock.
+        state, _ = _diagnose_report(report, profiles, now=int(time.time()) if now is None else now)
+        if state != "current":
+            raise ValueError("Worker report is no longer current")
         temporary.replace(target)
     finally:
         if temporary is not None:
@@ -149,9 +179,9 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
-        publish_worker_readiness(args.output, now=int(time.time()))
+        publish_worker_readiness(args.output)
     except (OSError, ValueError):
-        parser.exit(1, "The worker status could not be published. Check the report directory.\n")
+        parser.exit(1, "The worker status could not be published. Check the report directory and clock.\n")
 
 
 if __name__ == "__main__":
