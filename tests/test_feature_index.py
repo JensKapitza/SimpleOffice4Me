@@ -340,6 +340,10 @@ class FeatureIndexTest(unittest.TestCase):
                                         expect(skip_link).to_be_focused()
                                         keyboard_page.keyboard.press("Enter")
                                         expect(keyboard_page).to_have_url(origin + "/funktionen#main-content")
+                                        main = keyboard_page.locator("#main-content")
+                                        # Wait for the production hashchange handler, not just the URL update.
+                                        expect(main).to_have_attribute("tabindex", "-1")
+                                        expect(main).to_be_focused()
                                         keyboard_page.keyboard.press("Tab")
                                         expect(summary).to_be_focused()
                                         keyboard_page.keyboard.press("Enter")
