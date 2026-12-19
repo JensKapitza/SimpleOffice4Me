@@ -73,6 +73,26 @@ def _amount(cells: Mapping[str, str], columns: Mapping[str, tuple[float, float]]
     return parse_scan_cents(credit)
 
 
+def _can_continue(draft: StatementRowDraft) -> bool:
+    if draft.amount_cents is None:
+        return False
+    if not draft.warnings:
+        return draft.booking_date is not None
+    if draft.warnings != ("invalid_date",):
+        return False
+    shown = draft.cells.get("date", "")
+    match = re.fullmatch(r"([0-9]{2})\.([0-9]{2})\.?", shown)
+    if not match:
+        return False
+    day, month = map(int, match.groups())
+    try:
+        # Validate only the displayed day/month, allowing Feb 29. No year is returned.
+        date(2000, month, day)
+    except ValueError:
+        return False
+    return True
+
+
 def _date(value: str) -> str:
     if not re.fullmatch(r"[0-9]{2}\.[0-9]{2}\.[0-9]{4}", value):
         raise ValueError("ambiguous date")
@@ -123,14 +143,13 @@ def parse_statement_rows(
         evidence = _evidence(row, number)
         continuation = cells.get("purpose", cells.get("party_and_purpose", ""))
         if (not unassigned and set(cells) in ({"purpose"}, {"party_and_purpose"}) and drafts
-                and drafts[-1].booking_date and drafts[-1].amount_cents is not None
-                and not drafts[-1].warnings
+                and _can_continue(drafts[-1])
                 and nearby_continuation(drafts[-1].evidence[-1].bounds, evidence.bounds)):
             previous = drafts[-1]
             new_cells = dict(previous.cells)
             new_cells["purpose"] = " ".join(filter(None, (new_cells.get("purpose"), continuation)))
             drafts[-1] = StatementRowDraft(new_cells, previous.booking_date, previous.amount_cents,
-                                          previous.balance_cents, (*previous.evidence, evidence), ())
+                                          previous.balance_cents, (*previous.evidence, evidence), previous.warnings)
             continue
         warnings = ["unmapped_word"] if unassigned else []
         if "party_and_purpose" in cells and cells.get("date"):

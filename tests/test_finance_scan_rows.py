@@ -77,6 +77,30 @@ class FinanceScanRowTests(unittest.TestCase):
         self.assertIsNone(parsed.booking_date)
         self.assertIn("x", parsed.evidence[0].raw_text)
 
+    def test_yearless_date_keeps_nearby_purpose_and_warning_without_inventing_year(self):
+        rows = [line(.30, (.05, "04.11."), (.4, "Material"), (.80, "−39,90")),
+                line(.32, (.40, "Bestellung 09/26")),
+                line(.34, (.40, "Kostenstelle A")),
+                line(.51, (.40, "Kundenhinweis zum Jahresende"))]
+        draft, footer = parse_statement_rows(rows, SIGNED, top=.25, bottom=.65)
+        self.assertIsNone(draft.booking_date)
+        self.assertEqual(draft.warnings, ("invalid_date",))
+        self.assertEqual(draft.cells["date"], "04.11.")
+        self.assertEqual(draft.amount_cents, -3990)
+        self.assertEqual(draft.cells["purpose"], "Material Bestellung 09/26 Kostenstelle A")
+        self.assertEqual([(e.page, e.row_number) for e in draft.evidence], [(1, 1), (1, 2), (1, 3)])
+        self.assertEqual(footer.evidence[0].raw_text, "Kundenhinweis zum Jahresende")
+
+    def test_bad_partial_dates_and_other_warnings_do_not_merge_continuations(self):
+        for date, amount in (("31.02.", "1,00"), ("X4.11.", "1,00"),
+                             ("04.11.", "unclear"), ("04.11.2026", "unclear")):
+            with self.subTest(date=date, amount=amount):
+                rows = [line(.30, (.05, date), (.4, "Material"), (.80, amount)),
+                        line(.32, (.4, "Unzugeordnete Zeile"))]
+                first, second = parse_statement_rows(rows, SIGNED, top=.25, bottom=.65)
+                self.assertEqual(first.cells["purpose"], "Material")
+                self.assertEqual(second.evidence[0].raw_text, "Unzugeordnete Zeile")
+
     def test_invalid_profiles_and_mixed_pages_rejected(self):
         with self.assertRaises(ValueError):
             parse_statement_rows([], SIGNED | {"debit": (.70, .8)}, top=.25, bottom=.65)
