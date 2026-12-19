@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import re
 import time
+from subprocess import CalledProcessError, TimeoutExpired
+
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 
 from tools.android_emulator_smoke import _adb
 
@@ -66,7 +70,101 @@ def cancel_gallery(serial):
     raise AssertionError(f"Android gallery did not return to SimpleOffice (Back presses: {backs}; focused package: {package})")
 
 
+CAMERA_BUTTON_BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+SHUTTER_IDS = {"shutter_button"}
+CONFIRM_IDS = {"btn_done", "done_button", "shutter_done_button"}
+CAMERA_UI_DUMP = "/data/local/tmp/simpleoffice-test-camera-ui.xml"
+MAX_CAMERA_UI_DUMP_CHARS = 1024 * 1024
+
+
+def camera_button_center(dump, package, ids):
+    """Select exactly one enabled control from the focused camera package."""
+    if len(dump) > MAX_CAMERA_UI_DUMP_CHARS:
+        return None
+    try:
+        tree = ElementTree.fromstring(dump, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    except (ElementTree.ParseError, DefusedXmlException):
+        return None
+    ids = {f"{package}:id/{name}" for name in ids}
+    hits = []
+    for node in tree.iter("node"):
+        if (node.get("package") != package or node.get("enabled") != "true"
+                or node.get("clickable") != "true" or node.get("resource-id") not in ids):
+            continue
+        coords = CAMERA_BUTTON_BOUNDS.fullmatch(node.get("bounds", ""))
+        if coords:
+            left, top, right, bottom = map(int, coords.groups())
+            if left < right and top < bottom:
+                hits.append(((left + right) // 2, (top + bottom) // 2))
+    return hits[0] if len(hits) == 1 else None
+
+
+def tap_camera_control(serial, focused, cameras, ids):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        package = focused()
+        if package not in cameras:
+            time.sleep(.25)
+            continue
+        try:
+            _adb("shell", "rm", "-f", CAMERA_UI_DUMP, serial=serial, timeout=5)
+            _adb("shell", "uiautomator", "dump", CAMERA_UI_DUMP, serial=serial, timeout=8)
+            xml = _adb("shell", "cat", CAMERA_UI_DUMP, serial=serial, timeout=4)
+        except (CalledProcessError, TimeoutExpired):
+            time.sleep(.25)
+            continue
+        point = camera_button_center(xml, package, ids)
+        if point and focused() == package:
+            _adb("shell", "input", "tap", *map(str, point), serial=serial, timeout=5)
+            return
+        time.sleep(.25)
+    raise AssertionError("Camera control did not become uniquely clickable: " + ", ".join(sorted(ids)))
+
+
+def verify_snapshot_save(page, serial, cameras, requests):
+    if not re.fullmatch(r"emulator-\d+", serial or ""):
+        raise AssertionError("The snapshot probe requires a disposable Android emulator")
+    from playwright.sync_api import expect
+
+    field = page.locator("#photo-snapshot-file")
+    preview = page.locator("#photo-snapshot-preview")
+    save = page.locator("#photo-snapshot-submit")
+
+    def focused():
+        return focused_package(_adb("shell", "dumpsys", "window", "displays", serial=serial, timeout=5))
+
+    try:
+        expect(save).to_be_disabled()
+        page.locator("#photo-snapshot-entry").click(timeout=15000)
+        wait_for_foreground(serial, cameras, "its camera app from the snapshot entry")
+        tap_camera_control(serial, focused, cameras, SHUTTER_IDS)
+        tap_camera_control(serial, focused, cameras, CONFIRM_IDS)
+        wait_for_foreground(serial, {APP}, "SimpleOffice after camera confirmation")
+        expect(preview).to_be_visible(timeout=15000)
+        expect(save).to_be_enabled()
+        assert field.evaluate("e => e.files.length === 1 && e.files[0].size > 0"), "Camera delivered no photo"
+        assert not requests, "Camera uploaded the file before Save"
+        with page.expect_response(
+            lambda response: response.url == PHOTO_UPLOAD and response.request.method == "POST"
+        ) as posted:
+            save.click()
+        payload = posted.value.json()
+        assert posted.value.ok and payload.get("ok"), "Saving the captured photo failed"
+        assert len(requests) == 1, "Save did not issue exactly one upload"
+        document_id = payload.get("document_id", "")
+        assert re.fullmatch(r"[a-zA-Z0-9_-]+", document_id), "Saved photo has no document identity"
+        expect(page.locator(f'a[href="/documents/{document_id}"]').first).to_be_visible(timeout=15000)
+        print("simpleoffice_android_snapshot_save=pass", flush=True)
+    finally:
+        try:
+            _adb("shell", "rm", "-f", CAMERA_UI_DUMP, serial=serial, timeout=5)
+        except (CalledProcessError, TimeoutExpired):
+            pass  # The entire disposable device is removed by the smoke harness.
+
+
 def verify(page, serial):
+    if not re.fullmatch(r"emulator-\d+", serial or ""):
+        raise AssertionError("The camera probe requires a disposable Android emulator")
     handlers = _adb("shell", "cmd", "package", "query-activities", "--brief", "-a",
                     "android.media.action.IMAGE_CAPTURE", serial=serial, timeout=5)
     cameras = {match[1] for match in COMPONENT.finditer(handlers)} - (GALLERY_PACKAGES | {APP, "android"})
@@ -114,5 +212,32 @@ def verify(page, serial):
         wait_for_foreground(serial, {APP}, "SimpleOffice after cancelling the statement photo")
         assert page.url == STATEMENT_SAMPLE and not requests, "Cancel uploaded a statement photo"
         assert not page.locator("#scan-camera-preview").is_enabled(), "Cancel enabled statement analysis without a photo"
+
+        def focused_statement_camera():
+            return focused_package(_adb("shell", "dumpsys", "window", "displays", serial=serial, timeout=5))
+
+        # Confirm a real virtual-camera still, but leave analysis to an explicit
+        # separate action. The browser test exercises that submit with a known JPEG.
+        from playwright.sync_api import expect
+
+        page.locator("#scan-camera-open").click(timeout=15000)
+        wait_for_foreground(serial, cameras, "its camera app for a statement still")
+        tap_camera_control(serial, focused_statement_camera, cameras, SHUTTER_IDS)
+        tap_camera_control(serial, focused_statement_camera, cameras, CONFIRM_IDS)
+        wait_for_foreground(serial, {APP}, "SimpleOffice after statement camera confirmation")
+        expect(page.locator("#scan-camera-image")).to_be_visible(timeout=15000)
+        expect(page.locator("#scan-camera-preview")).to_be_enabled()
+        assert page.locator("#scan-camera-photo").evaluate(
+            "e => e.files.length === 1 && e.files[0].size > 0"
+        ), "Statement camera returned no usable still"
+        assert not requests, "Selecting a statement photo uploaded before Analyse"
+        print("simpleoffice_android_statement_snapshot_preview=pass", flush=True)
+        page.goto(SNAPSHOT, wait_until="load")
+        page.wait_for_url(SNAPSHOT)
+        verify_snapshot_save(page, serial, cameras, requests)
     finally:
         page.remove_listener("request", record)
+        try:
+            _adb("shell", "rm", "-f", CAMERA_UI_DUMP, serial=serial, timeout=5)
+        except (CalledProcessError, TimeoutExpired):
+            pass  # The disposable emulator is removed irrespective of the result.
