@@ -33,6 +33,7 @@ final class AndroidPhotoCapture {
     private ValueCallback<Uri[]> callback;
     private boolean waitingForPermission;
     private boolean waitingForCamera;
+    private Integer pendingResult;
     private File file;
     private Uri output;
 
@@ -121,8 +122,15 @@ final class AndroidPhotoCapture {
         }
     }
 
-    void onActivityResult(int result, boolean trustedPage) {
-        if (!waitingForCamera) return;
+    void recordActivityResult(int result) {
+        if (!waitingForCamera || pendingResult != null) return;
+        pendingResult = result;
+    }
+
+    void deliverOnResume(boolean trustedPage) {
+        if (pendingResult == null) return;
+        int result = pendingResult;
+        pendingResult = null;
         waitingForCamera = false;
         if (result != Activity.RESULT_OK || !trustedPage || callback == null) { cancel(); return; }
         long bytes = file == null ? 0 : file.length();
@@ -143,6 +151,10 @@ final class AndroidPhotoCapture {
     void cancel() {
         ValueCallback<Uri[]> done = callback;
         callback = null;
+        if (pendingResult != null) {
+            pendingResult = null;
+            waitingForCamera = false;
+        }
         if (output != null) activity.revokeUriPermission(output, GRANTS);
         if (file != null) file.delete();
         output = null;

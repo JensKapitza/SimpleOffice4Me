@@ -1,5 +1,6 @@
 """Exercise Android gallery dismissal without sending Back into SimpleOffice."""
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tools import android_photo_capture_acceptance as photo
@@ -92,3 +93,22 @@ class SnapshotCameraControlTests(unittest.TestCase):
             "<!DOCTYPE hierarchy>" + ordinary, "camera", photo.SHUTTER_IDS))
         with patch.object(photo, "MAX_CAMERA_UI_DUMP_CHARS", len(ordinary) - 1, create=True):
             self.assertIsNone(photo.camera_button_center(ordinary, "camera", photo.SHUTTER_IDS))
+
+class SnapshotLifecycleContractTests(unittest.TestCase):
+    def test_camera_result_is_delivered_after_the_local_webview_resumes(self):
+        java = Path(__file__).resolve().parents[1] / "android/apk/app/src/main/java/de/simpleoffice4me/android"
+        activity = (java / "MainActivity.java").read_text(encoding="utf-8")
+        capture = (java / "AndroidPhotoCapture.java").read_text(encoding="utf-8")
+        result = activity.split("if (requestCode == AndroidPhotoCapture.CAPTURE_REQUEST)", 1)[1]
+        result = result.split("if (requestCode == FILE_CHOOSER_REQUEST)", 1)[0]
+        self.assertIn("photoCapture.recordActivityResult(resultCode);", result)
+        self.assertNotIn("localPageVisible", result)
+        resume = activity.split("protected void onResume()", 1)[1].split("protected void onStop()", 1)[0]
+        before, delivery = resume.split("photoCapture.deliverOnResume(", 1)
+        self.assertIn("localPageVisible = isLocalUrl(webView.getUrl())", before)
+        self.assertIn("navigateToPendingIntent", before)
+        self.assertIn("bundledBackendReady && !mainFrameLoadFailed", delivery)
+        self.assertIn("AndroidPhotoCapture.isPhotoCapturePage(webView.getUrl())", delivery)
+        cancel = capture.split("void cancel()", 1)[1].split("private void fail(", 1)[0]
+        self.assertIn("pendingResult = null;", cancel)
+        self.assertIn("activity.revokeUriPermission(output, GRANTS)", cancel)
