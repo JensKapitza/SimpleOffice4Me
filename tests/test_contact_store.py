@@ -203,6 +203,43 @@ class ContactStoreTest(unittest.TestCase):
                 store.import_vcards(content, "admin")
             self.assertEqual([], store.contacts("admin"))
 
+
+    @staticmethod
+    def _bulk_card(uid=None, name="Synthetic"):
+        identity = f"UID:{uid}\r\n" if uid is not None else ""
+        return f"BEGIN:VCARD\r\nVERSION:4.0\r\n{identity}FN:{name}\r\nEND:VCARD\r\n"
+
+    def test_bulk_vcard_rejects_repeated_uid_before_any_write(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            before = store.upsert_vcard(self._bulk_card("demo-0", "Existing"), "admin")
+            cards = "".join(self._bulk_card(f"demo-{index}") for index in range(20))
+            with self.assertRaisesRegex(ValueError, "record 21"):
+                store.import_vcards(cards + self._bulk_card("demo-0", "Changed"), "admin")
+            self.assertEqual([before], store.contacts("admin"))
+
+    def test_bulk_vcard_rejects_identical_and_mapped_uid_collisions(self):
+        from app.vcard_utils import safe_resource_id
+
+        uri = "urn:uuid:00000000-0000-4000-8000-000000000001"
+        for first, second in (
+            (self._bulk_card("same"), self._bulk_card("same")),
+            (self._bulk_card(uri), self._bulk_card(safe_resource_id(uri))),
+        ):
+            with self.subTest(first=first), tempfile.TemporaryDirectory() as temp:
+                store = ContactStore(temp)
+                with self.assertRaisesRegex(ValueError, "record 2"):
+                    store.import_vcards(first + second, "admin")
+                self.assertEqual([], store.contacts("admin"))
+
+    def test_bulk_vcard_distinct_and_uidless_records_are_not_dropped(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            cards = "".join(self._bulk_card(f"demo-{index}") for index in range(21))
+            cards += self._bulk_card() + self._bulk_card()
+            self.assertEqual(23, store.import_vcards(cards, "admin"))
+            self.assertEqual(23, len(store.contacts("admin")))
+
     def test_invalid_embedded_photo_is_rejected_during_import(self):
         with tempfile.TemporaryDirectory() as temp:
             store = ContactStore(Path(temp))

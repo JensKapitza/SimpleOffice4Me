@@ -634,7 +634,7 @@ class ContactStore(ContactRecovery):
         return "".join(self.vcard(contact["contact_id"], actor) for contact in self.contacts(actor))
 
     def import_vcards(self, content: str, actor: str) -> int:
-        """Import vCards; an existing UID updates the existing contact."""
+        """Import vCards; reject repeated target IDs before writing any contact."""
         self._require_actor(actor)
         cards: list[str] = []
         current: list[str] | None = None
@@ -654,9 +654,14 @@ class ContactStore(ContactRecovery):
             raise ValueError("unterminated vCard record")
         if not cards:
             raise ValueError("no vCard records found")
-        for card in cards:
-            values, _contact_id, _metadata = self._vcard_values(card)
+        seen_ids: set[str] = set()
+        for record_number, card in enumerate(cards, start=1):
+            values, contact_id, _metadata = self._vcard_values(card)
             self._validated_fields(values)
+            if contact_id:
+                if contact_id in seen_ids:
+                    raise ValueError(f"duplicate vCard target at record {record_number}; resolve repeated UIDs before import")
+                seen_ids.add(contact_id)
         for card in cards:
             self.upsert_vcard(card, actor)
         self.history.record("contacts_imported", actor, "contacts", "vcard-import", {"count": len(cards)})

@@ -20,3 +20,7 @@ Android contact import reportedly omits fields and requires pressing Continue ap
 - [ ] Verify Android, web and desktop behavior and run required CI checks on the final commit.
 
 Do not merge until implementation and regression tests are complete and required checks pass. This document is a task specification, not an implemented fix.
+
+## Partial implementation: repeated targets in a vCard file
+
+The existing shared file-import preflight now rejects multiple records mapping to the same nonempty local contact ID before any contact write, including collisions between a URI UID and its mapped local ID. The error identifies the record number without exposing UID or contact values. Identical repeated UIDs are also rejected rather than silently discarded or counted as separate successful imports. Distinct records and records without a UID remain eligible. The existing behavior for a single record targeting an already stored UID, CardDAV, and Android batch confirmation is unchanged; explicit merge policy and automatic batch processing remain open.
