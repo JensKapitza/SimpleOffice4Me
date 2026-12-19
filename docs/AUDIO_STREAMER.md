@@ -122,7 +122,9 @@ fehlende Programm ausdrücklich (keine automatische Installation). „Wartet auf
 Audio“ ist ein anderer Zustand: Der Receiver läuft, hat aber in den letzten
 zehn Sekunden kein dekodiertes PCM erhalten. Prüfe beim Sender RTP-Modus,
 Zieladresse und RTP-Port; ein geschützter Android-Broadcast ist kein RTP.
-PCM am Player-Eingang ist noch kein Nachweis hörbarer Wiedergabe.
+„Audiodaten dekodiert; Wiedergabe nicht bestätigt“ belegt nur PCM am
+Decoder-Ausgang. Es sagt nicht, dass der Player die Daten angenommen hat oder
+dass sie hörbar waren.
 
 Die [Audio-Ausgabe](AUDIO_OUTPUT.md) registriert erkannte lokale Ausgänge mit
 stabiler ID; Name und Lautstärke bleiben bei erneutem Scan erhalten, verschwundene

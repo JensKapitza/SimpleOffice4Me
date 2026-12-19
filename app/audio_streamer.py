@@ -631,7 +631,12 @@ class LiveAudioManager:
             })
             if result["receiver"]["running"]:
                 receiving = receiver.last_audio_at is not None and time.time() - receiver.last_audio_at < 10
-                result["receiver"]["health"] = {"ok": receiving, "message": "PCM empfangen und an Player übergeben" if receiving else "Empfang bereit; wartet auf Audiodaten"}
+                # last_audio_at proves decoder output, not successful player writes or playback.
+                result["receiver"]["health"] = {
+                    "ok": receiving,
+                    "message": ("Audiodaten dekodiert; Wiedergabe nicht bestätigt" if receiving
+                                else "Empfang bereit; wartet auf Audiodaten"),
+                }
                 result["receiver"]["active_connection"] = receiving
                 if not receiving:
                     result["receiver"]["state"] = "waiting"

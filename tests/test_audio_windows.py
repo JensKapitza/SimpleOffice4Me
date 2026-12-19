@@ -92,6 +92,27 @@ class WindowsAudioTests(unittest.TestCase):
             finally:
                 manager.stop_all()
 
+    def test_receiver_status_reports_decoded_audio_without_claiming_playback(self):
+        manager = LiveAudioManager()
+        decoder, player, thread = Mock(), Mock(), Mock()
+        decoder.poll.return_value = player.poll.return_value = None
+        thread.is_alive.return_value = True
+        manager.receiver = Mock(decoder=decoder, players=[player], thread=thread, port=5004,
+                                bind="127.0.0.1", outputs=["default"], virtual_sink="",
+                                module_id="", bytes_received=3840, last_audio_at=99)
+        manager.states["receiver"].state = "running"
+        with patch("app.audio_streamer.time.time", return_value=100):
+            status = manager.status()["receiver"]
+        self.assertTrue(status["active_connection"])
+        self.assertEqual("Audiodaten dekodiert; Wiedergabe nicht bestätigt", status["health"]["message"])
+        player.stdin.write.assert_not_called()
+        player.stdin.flush.assert_not_called()
+        with patch("app.audio_streamer.time.time", return_value=110):
+            waiting = manager.status()["receiver"]
+        self.assertEqual("waiting", waiting["state"])
+        self.assertFalse(waiting["active_connection"])
+        self.assertEqual("Empfang bereit; wartet auf Audiodaten", waiting["health"]["message"])
+
     def test_windows_partial_start_failure_closes_decoder_and_temporary_files(self):
         decoder = Mock(stdout=io.BytesIO(), stdin=None)
         decoder.poll.return_value = None
