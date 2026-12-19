@@ -1,0 +1,4 @@
+<resources>
+    <string name="webview_load_failed">Could not load the page. (Error %1$d)</string>
+    <string name="webview_local_server_error">Local server error: HTTP %1$d.</string>
+</resources>

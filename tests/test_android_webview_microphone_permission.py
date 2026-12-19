@@ -1,6 +1,7 @@
 """Check Android WebView permission wiring; JUnit covers the permission flow itself."""
 from pathlib import Path
 import unittest
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 JAVA = ROOT / "android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java"
@@ -35,6 +36,22 @@ class AndroidWebViewMicrophonePermissionTests(unittest.TestCase):
         self.assertLess(resume.index("navigateToPendingIntent"), resume.index("webPermissionFlow.setResumed(true)"))
         self.assertIn("webPermissionFlow.denyPending()", stop)
         self.assertIn("webPermissionFlow.denyPending()", navigation)
+
+    def test_native_webview_errors_use_localized_android_resources_and_codes_only(self):
+        source = JAVA.read_text(encoding="utf-8")
+        callback = source.split("public void onReceivedError(", 1)[1].split("webView.setDownloadListener", 1)[0]
+        self.assertIn("getString(R.string.webview_load_failed, error.getErrorCode())", callback)
+        self.assertIn("getString(R.string.webview_local_server_error, errorResponse.getStatusCode())", callback)
+        self.assertNotIn("error.getDescription()", callback)
+        resource = MANIFEST.parent / "res"
+        for folder, expected in (
+            ("values", ("Could not load the page. (Error %1$d)", "Local server error: HTTP %1$d.")),
+            ("values-de", ("Seite konnte nicht geladen werden. (Fehler %1$d)", "Lokaler Serverfehler: HTTP %1$d.")),
+        ):
+            with self.subTest(folder=folder):
+                root = ElementTree.parse(resource / folder / "webview_status_strings.xml").getroot()
+                messages = {node.attrib["name"]: node.text for node in root.findall("string")}
+                self.assertEqual(expected, (messages["webview_load_failed"], messages["webview_local_server_error"]))
 
 
 if __name__ == "__main__":
