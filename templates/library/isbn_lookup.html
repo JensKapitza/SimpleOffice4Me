@@ -15,6 +15,11 @@
   <p role="status">{{ 'No exact ISBN match in the local library.' if g.language == 'en' else 'Keine genau passende ISBN im lokalen Bücherregal.' }}</p>
   {% endif %}
   {% if limited %}<p role="status">{{ 'Showing the first 20 matches.' if g.language == 'en' else 'Die ersten 20 Treffer werden angezeigt.' }}</p>{% endif %}
-  <a class="btn btn-outline-secondary" href="{{ url_for('library.index') }}">{{ 'Open library' if g.language == 'en' else 'Bücherregal öffnen' }}</a>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-secondary" href="{{ url_for('library.index') }}">{{ 'Open library' if g.language == 'en' else 'Bibliothek öffnen' }}</a>
+    {% if feature_enabled('documents') %}
+    <a class="btn btn-outline-secondary" href="{{ url_for('reader.shelf') }}">{{ 'Open Reader bookshelf' if g.language == 'en' else 'Reader-Bücherregal öffnen' }}</a>
+    {% endif %}
+  </div>
 </main>
 {% endblock %}
