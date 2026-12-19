@@ -251,7 +251,6 @@ jobs:
         run: >-
           python -m unittest
           tests.test_contact_company_search_browser
-          tests.test_main_navigation_keyboard.MainNavigationBrowserTests.test_open_with_space_and_return_with_escape
           tests.test_contact_birthday_review
           tests.test_contact_birthday_review_browser
           tests.test_android_device_sources

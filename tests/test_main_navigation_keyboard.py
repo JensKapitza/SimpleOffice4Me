@@ -56,7 +56,6 @@ class MainNavigationBrowserTests(unittest.TestCase):
                 if "Executable doesn't exist" in str(exc):
                     self.skipTest("install Playwright Chromium")
                 raise
-            self.addCleanup(browser.close)
             fixture = PublicHttpTestCase()
             self.addCleanup(fixture.doCleanups)
             fixture.setUp()
