@@ -137,6 +137,9 @@
     }
     if (session === polledSession && !stopping) pollTimer = window.setTimeout(poll, pollFailures ? 700 * (2 ** pollFailures) : 700);
   };
+  const stopNativeCapture = () => {
+    try { window.SimpleOfficeNativeScreen?.stopShare?.(); } catch (_) { /* optional bridge */ }
+  };
   const stop = async (notify = true, resetMessage = true) => {
     if (stopping) return;
     stopping = true;
@@ -150,7 +153,7 @@
     clearAudioStatus(); clearAudioStatus = () => {};
     if (pc) pc.close(); pc = null;
     if (stream) stream.getTracks().forEach((track) => track.stop()); stream = null;
-    try { window.SimpleOfficeNativeScreen?.stopShare?.(); } catch (_) { /* optional bridge */ }
+    stopNativeCapture();
     session = null; role = ''; code = ''; lastSequence = 0; pendingCandidates.length = 0;
     byId('screen-local-preview').srcObject = null; byId('screen-local-preview').classList.add('d-none');
     byId('screen-remote-video').srcObject = null; byId('screen-remote-video').classList.add('d-none');
@@ -178,10 +181,12 @@
     starting = true;
     const startButton = byId('screen-share-start');
     startButton.disabled = true;
+    let captureSession = null;
     try {
       role = 'sender'; roleLabel.textContent = 'Sender'; setState('Code wird erzeugt');
       const created = await api('/screen/api/sessions', {method: 'POST', body: '{}'});
-      session = created.session; code = session.join_code;
+      captureSession = created.session;
+      session = captureSession; code = session.join_code;
       byId('screen-share-code').value = code;
       byId('screen-share-link').value = `${window.location?.origin || ''}/screen/view/${encodeURIComponent(code)}`;
       byId('screen-proxy-link').value = root.dataset.proxyOrigin ? `${root.dataset.proxyOrigin}/screen/view/${encodeURIComponent(code)}` : '';
@@ -193,11 +198,17 @@
       byId('screen-share-stop').disabled = false;
       show(`Verbindungscode ${code} ist bereit. Jetzt Bildschirmfreigabe auswählen.`, 'primary');
       setState('Bildschirmauswahl');
-      stream = await captureDisplay();
+      const capture = await captureDisplay();
+      if (session !== captureSession || role !== 'sender' || stopping) {
+        capture.getTracks().forEach(track => track.stop());
+        // A native capture can finish starting after the first Stop call.
+        if (!session || role !== 'sender') stopNativeCapture();
+        return;
+      }
+      stream = capture;
       window.SimpleOfficeScreenWorkspace?.start();
       window.SimpleOfficeScreenSupport?.start(session, role, code);
       const preview = byId('screen-local-preview'); preview.srcObject = stream; preview.classList.remove('d-none');
-      const capture = stream;
       const peer = await createPeer();
       if (stream !== capture) { peer.close(); return; }
       pc = peer;
@@ -211,6 +222,7 @@
       poll();
       show(`Teilen aktiv. Verbindungscode: ${code}`, 'success'); setState('wartet auf Empfänger');
     } catch (error) {
+      if (captureSession && (session !== captureSession || role !== 'sender' || stopping)) return;
       await stop(true, false);
       signalFailure('Bildschirmfreigabe konnte nicht gestartet werden', error);
     } finally {
