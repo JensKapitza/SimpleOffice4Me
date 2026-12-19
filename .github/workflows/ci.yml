@@ -320,6 +320,13 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
               raise SystemExit("Required navigation keyboard acceptance did not pass")
           PY
+      - name: Verify wrapped Android FFmpeg status in Chromium
+        env:
+          SIMPLEOFFICE_ANDROID_DIAGNOSTIC_BROWSER: '1'
+        run: >-
+          python -m unittest -v
+          tests.test_optional_local_setup.OptionalLocalSetupTests.test_android_existing_unusable_ffmpeg_is_reported_as_unavailable
+          tests.test_optional_local_setup.OptionalLocalSetupTests.test_android_ffmpeg_missing_badge_wraps_in_chromium
       - name: Verify mobile feature index direct navigation and denied access
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
