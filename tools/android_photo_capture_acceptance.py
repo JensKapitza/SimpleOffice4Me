@@ -4,7 +4,9 @@ from __future__ import annotations
 import re
 import time
 from subprocess import CalledProcessError, TimeoutExpired
-from xml.etree import ElementTree
+
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 
 from tools.android_emulator_smoke import _adb
 
@@ -71,13 +73,16 @@ CAMERA_BUTTON_BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 SHUTTER_IDS = {"shutter_button"}
 CONFIRM_IDS = {"btn_done", "done_button", "shutter_done_button"}
 CAMERA_UI_DUMP = "/data/local/tmp/simpleoffice-test-camera-ui.xml"
+MAX_CAMERA_UI_DUMP_CHARS = 1024 * 1024
 
 
 def camera_button_center(dump, package, ids):
     """Select exactly one enabled control from the focused camera package."""
+    if len(dump) > MAX_CAMERA_UI_DUMP_CHARS:
+        return None
     try:
-        tree = ElementTree.fromstring(dump)
-    except ElementTree.ParseError:
+        tree = ElementTree.fromstring(dump, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    except (ElementTree.ParseError, DefusedXmlException):
         return None
     ids = {f"{package}:id/{name}" for name in ids}
     hits = []

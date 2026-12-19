@@ -84,3 +84,11 @@ class SnapshotCameraControlTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "disposable"):
                 photo.verify_snapshot_save(None, "device-real", {"camera"}, [])
             adb.assert_not_called()
+
+
+    def test_refuses_doctype_and_over_budget_hierarchy_before_tap(self):
+        ordinary = f"<hierarchy>{self.node}</hierarchy>"
+        self.assertIsNone(photo.camera_button_center(
+            "<!DOCTYPE hierarchy>" + ordinary, "camera", photo.SHUTTER_IDS))
+        with patch.object(photo, "MAX_CAMERA_UI_DUMP_CHARS", len(ordinary) - 1, create=True):
+            self.assertIsNone(photo.camera_button_center(ordinary, "camera", photo.SHUTTER_IDS))
