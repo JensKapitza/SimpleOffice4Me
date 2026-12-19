@@ -367,6 +367,9 @@
     try { id = decodeURIComponent(window.location.hash.slice(1)); } catch (_error) { return; }
     const target = document.getElementById(id);
     if (!(target instanceof HTMLElement)) return;
+    // The browser may already have moved focus to a control under this target.
+    // A delayed hashchange must not pull the keyboard back to the container.
+    if (target.contains(document.activeElement)) return;
     if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
     target.focus({preventScroll: true});
   };
