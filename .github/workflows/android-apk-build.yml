@@ -58,6 +58,9 @@ on:
       - 'tools/check_android_piper_apk.py'
       - 'tests/test_check_android_piper_apk.py'
       - 'tools/run_android_joint_media_acceptance.sh'
+      - 'tools/run_android_release_media_rehearsal.sh'
+      - 'tools/android_release_media_inventory.py'
+      - 'tests/test_android_release_media_inventory.py'
       - 'tools/android_photo_ocr_acceptance.py'
       - 'tools/android_pdf_reader_acceptance.py'
       - 'static/js/document_reader.js'
@@ -912,7 +915,10 @@ jobs:
         run: |
           set -euo pipefail
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '(^app/android_piper_.*\.py$|^android/apk/app/piper-native\.gradle$|^android/apk/app/src/(main/cpp/piper/|androidTest/.*[Pp]iper)|^tools/run_android_joint_media_acceptance\.sh$|^tools/.*android_piper.*\.(sh|py)$|^tests/test_check_android_piper_apk\.py$)' <<<"$changed"; then
+          if grep -Eq '(^tools/run_android_release_media_rehearsal\.sh$|^tools/android_release_media_inventory\.py$|^tests/test_android_release_media_inventory\.py$)' <<<"$changed"; then
+            echo "release-rehearsal=true" >> "$GITHUB_OUTPUT"
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          elif grep -Eq '(^app/android_piper_.*\.py$|^android/apk/app/piper-native\.gradle$|^android/apk/app/src/(main/cpp/piper/|androidTest/.*[Pp]iper)|^tools/run_android_joint_media_acceptance\.sh$|^tools/.*android_piper.*\.(sh|py)$|^tests/test_check_android_piper_apk\.py$)' <<<"$changed"; then
             echo "needed=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -923,8 +929,9 @@ jobs:
           path: ${{ runner.temp }}/simpleoffice-piper-onnx-v1
           key: piper-onnx-test-v1-${{ runner.os }}-${{ hashFiles('tools/fetch_android_piper_onnx.sh') }}
 
-      - name: Verify FFmpeg, photo OCR and Piper on the same staged ARM64 app
+      - name: Stage media fixtures and exercise the ordinary ARM64 app or release rehearsal inputs
         env:
+          RELEASE_MEDIA_REHEARSAL: ${{ steps.piper-acceptance.outputs.release-rehearsal }}
           SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE: ${{ github.event_name == 'pull_request' && format('{0}/simpleoffice-piper-onnx-v1', runner.temp) || '' }}
         if: steps.piper-acceptance.outputs.needed == 'true'
         timeout-minutes: 60
@@ -951,6 +958,9 @@ jobs:
           chmod a-w "$stage/app-debug.apk" "$stage/piper-androidTest.apk"
           (cd android/apk && gradle --no-daemon assembleDebugAndroidTest)
           cp "$test_apk" "$stage/ffmpeg-androidTest.apk"
+          if [[ "$RELEASE_MEDIA_REHEARSAL" == true ]]; then
+            exit 0
+          fi
           bash tools/run_android_joint_media_acceptance.sh "$stage/app-debug.apk" \
             "$stage/ffmpeg-androidTest.apk" "$stage/piper-androidTest.apk" "${receipt%% *}"
           cp "$stage/app-debug.apk" "$out/SimpleOffice4Me-Android-Piper-arm64-debug-tested.apk"
@@ -965,8 +975,18 @@ jobs:
             > "$out/README.txt"
           (cd "$out" && sha256sum ./*.apk ./*.tar.gz > SHA256SUMS)
 
+      - name: Rehearse all three media engines in one disposable signed release-variant APK
+        if: steps.piper-acceptance.outputs.release-rehearsal == 'true'
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SIMPLEOFFICE_ANDROID_PIPER_STAGE="$RUNNER_TEMP/simpleoffice-piper-ordinary"
+          stage="$RUNNER_TEMP/simpleoffice-joint-acceptance"
+          bash tools/run_android_release_media_rehearsal.sh "$stage/piper-androidTest.apk" "$stage/ffmpeg-androidTest.apk"
+
       - name: Upload the tested Android ARM64 Piper debug APK and corresponding source
-        if: steps.piper-acceptance.outputs.needed == 'true'
+        if: steps.piper-acceptance.outputs.needed == 'true' && steps.piper-acceptance.outputs.release-rehearsal != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: simpleoffice4me-android-piper-arm64-debug-tested
