@@ -1,0 +1,75 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const {EventEmitter} = require('node:events');
+const {test} = require('node:test');
+const {chooseDisplayMedia} = require('../desktop/electron/display_capture');
+
+function fixture({source = 'screen:0:0', replies = [0, 0], platform = 'win32'} = {}) {
+  const frame = {};
+  const url = 'http://127.0.0.1:8123';
+  const webContents = Object.assign(new EventEmitter(), {
+    mainFrame: frame, getURL: () => url, isDestroyed: () => false
+  });
+  const window = {webContents, isDestroyed: () => false};
+  const video = {id: source, name: 'Synthetische Quelle'};
+  const modals = [];
+  const context = {
+    getWindow: () => window, isLocalUrl: origin => origin === url, platform,
+    desktopCapturer: {getSources: async () => [video]},
+    dialog: {showMessageBox: async (_window, settings) => {
+      modals.push(settings);
+      const response = replies.shift();
+      return {response: typeof response === 'function' ? response(webContents) : response};
+    }}
+  };
+  return {request: {frame, securityOrigin: url, userGesture: true, videoRequested: true, audioRequested: true},
+    context, video, modals, webContents};
+}
+
+test('Windows system sound requires affirmative consent after choosing a screen', async () => {
+  const {request, context, video, modals} = fixture({replies: [0, 1]});
+  assert.deepEqual(await chooseDisplayMedia(request, context), {video, audio: 'loopback'});
+  assert.equal(modals.length, 2);
+  assert.equal(modals[1].defaultId, 0);
+  assert.equal(modals[1].cancelId, 2);
+  assert.match(modals[1].detail, /Benachrichtigungen/);
+});
+
+test('default or declined sound returns video only; cancel grants neither', async () => {
+  const frame = fixture();
+  assert.deepEqual(await chooseDisplayMedia(frame.request, frame.context), {video: frame.video});
+  for (const replies of [[0, 2], [1]]) {
+    const {request, context} = fixture({replies});
+    assert.deepEqual(await chooseDisplayMedia(request, context), null);
+  }
+});
+
+test('a window, non-Windows, and a video-only request never get system audio', async () => {
+  for (const settings of [{source: 'window:1:0'}, {platform: 'darwin'}, {platform: 'linux'}, {audio: false}]) {
+    const {request, context, video, modals} = fixture({...settings, replies: [0, 1]});
+    if (settings.audio === false) request.audioRequested = false;
+    assert.deepEqual(await chooseDisplayMedia(request, context), {video});
+    assert.equal(modals.length, 1);
+  }
+});
+
+test('rejects a foreign frame/origin and never prompts without a user gesture', async () => {
+  for (const changes of [{frame: {}}, {securityOrigin: 'https://other.invalid'}, {userGesture: false}, {videoRequested: false}]) {
+    const {request, context, modals} = fixture();
+    assert.deepEqual(await chooseDisplayMedia({...request, ...changes}, context), null);
+    assert.equal(modals.length, 0);
+  }
+});
+
+test('navigation or renderer failure while the consent dialog is open invalidates the grant', async () => {
+  for (const event of ['did-start-navigation', 'render-process-gone']) {
+    const {request, context, modals, webContents} = fixture({replies: [0, contents => {
+      contents.emit(event);
+      return 1;
+    }]});
+    assert.deepEqual(await chooseDisplayMedia(request, context), null);
+    assert.equal(modals.length, 2);
+    assert.equal(webContents.listenerCount(event), 0);
+  }
+});

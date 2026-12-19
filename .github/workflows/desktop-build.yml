@@ -13,6 +13,7 @@ on:
       - 'tests/test_installable_release_artifacts.py'
       - 'tests/desktop_lan_proxy.test.cjs'
       - 'tests/desktop_start_smoke.test.cjs'
+      - 'tests/desktop_display_capture.test.cjs'
       - 'tests/desktop_reveal.test.cjs'
       - 'tools/generate_sbom.py'
       - '.github/workflows/desktop-build.yml'
@@ -102,7 +103,7 @@ jobs:
         shell: bash
         run: |
           python -m unittest discover -s tests -p test_installable_release_artifacts.py
-          node --test tests/desktop_lan_proxy.test.cjs tests/desktop_start_smoke.test.cjs tests/desktop_reveal.test.cjs tests/desktop_inspector.test.cjs
+          node --test tests/desktop_lan_proxy.test.cjs tests/desktop_start_smoke.test.cjs tests/desktop_reveal.test.cjs tests/desktop_inspector.test.cjs tests/desktop_display_capture.test.cjs
       - name: Provision Intel OpenSSL for the frozen backend
         if: matrix.artifact == 'macos-x64'
         shell: bash
