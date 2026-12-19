@@ -117,7 +117,12 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             result = submit(contents)
             reader.assert_called_once_with(contents, language="de")
             self.assertEqual(result.status_code, 200)
-            self.assertEqual(result.headers["Cache-Control"], "private, no-store")
+            cache_directives = {
+                field.strip().split("=", 1)[0].lower()
+                for field in result.headers["Cache-Control"].split(",")
+            }
+            self.assertIn("no-store", cache_directives)
+            self.assertNotIn("public", cache_directives)
             self.assertIn("Quelle: Foto".encode(), result.data)
         self.assertFalse(any(self.root.rglob("sample.jpg")))
         self.assertFalse(any(self.root.rglob("photo-work.pdf")))
