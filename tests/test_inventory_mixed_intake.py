@@ -26,11 +26,21 @@ class MixedIntakeTests(unittest.TestCase):
     setup = fixture.CapturePersistRouteTests
     password = setup.password
     keys = setup.keys
-    setUp = setup.setUp
     tearDown = setup.tearDown
     login = setup.login
 
     path = "/inventory/capture/intake"
+
+    def setUp(self):
+        fixture.CapturePersistRouteTests.setUp(self)
+        # These assertions intentionally check German wording. The scanner
+        # fragment and the main page now honor the same account language.
+        csrf = self.get_page().select_one('input[name="_csrf_token"]')["value"]
+        switched = self.client.post("/documents/settings/language", data={
+            "language": "de", "_csrf_token": csrf,
+        })
+        self.assertEqual(302, switched.status_code)
+        self.assertEqual("de", self.get_page().html["lang"])
 
     def get_page(self, who=None):
         page = (who or self.client).get(self.path)
