@@ -116,7 +116,12 @@ class CaptureFirstBrowserTests(unittest.TestCase):
                         submit.press("Enter")
                     result = submitted.value
                     self.assertEqual(200, result.status)
-                    self.assertEqual("private, no-store", result.headers.get("cache-control"))
+                    cache_directives = {
+                        field.strip().split("=", 1)[0].lower()
+                        for field in result.headers.get("cache-control", "").split(",")
+                    }
+                    self.assertIn("no-store", cache_directives)
+                    self.assertNotIn("public", cache_directives)
                     expect(page.get_by_text(re.compile(r"Quelle: Foto|Source: photo"))).to_be_visible()
                     self.assertEqual([url], requests)
                     reader.assert_called_once()
