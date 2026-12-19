@@ -105,7 +105,18 @@
           <thead><tr><th scope="col">{{ 'Date' if en else 'Datum' }}</th><th scope="col">{{ 'Counterparty / purpose' if en else 'Gegenpartei / Zweck' }}</th><th scope="col">{{ 'Cents' if en else 'Cent' }}</th>{% if show_running_balance %}<th scope="col">{{ 'Running balance in cents' if en else 'Laufender Saldo in Cent' }}</th>{% endif %}<th scope="col">{{ 'Source / lines' if en else 'Quelle / Zeilen' }}</th></tr></thead>
           <tbody>{% for row in page.rows[:60] %}<tr>
             <td>{{ row.booking_date or '—' }}</td>
-            <td>{{ row.cells.get('counterparty', '')|truncate(160) }} {{ row.cells.get('purpose', '')|truncate(160) }}{% if row.warnings %}<small class="d-block text-warning">{{ 'Check row' if en else 'Zeile prüfen' }}</small>{% endif %}</td>
+            <td>
+              {% set purpose = row.cells.get('purpose', '') %}
+              {% set preview = purpose|truncate(160) %}
+              {{ row.cells.get('counterparty', '')|truncate(160) }}
+              {% if purpose != preview %}
+              <details>
+                <summary>{{ preview }} <span class="visually-hidden">{{ 'Show full purpose' if en else 'Vollständigen Zweck anzeigen' }}</span></summary>
+                <div class="text-break" translate="no">{{ purpose }}</div>
+              </details>
+              {% else %}{{ purpose }}{% endif %}
+              {% if row.warnings %}<small class="d-block text-warning">{{ 'Check row' if en else 'Zeile prüfen' }}</small>{% endif %}
+            </td>
             <td>{{ row.amount_cents if row.amount_cents is not none else '—' }}</td>
             {% if show_running_balance %}<td>{{ row.balance_cents if row.balance_cents is not none else '—' }}</td>{% endif %}
             <td>{{ ('PDF text' if en else 'PDF-Text') if row.evidence[0].source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }} · {{ row.evidence|map(attribute='row_number')|join(', ') }}</td>
