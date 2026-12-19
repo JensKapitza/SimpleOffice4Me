@@ -233,6 +233,51 @@ class AudioApiTests(unittest.TestCase):
             self.user["is_admin"] = False
             self.assertEqual(403, self.client.get(base + "/outputs").status_code)
 
+    def test_windows_missing_ffplay_has_actionable_diagnostic_on_scan_start_and_restart(self):
+        base = "/admin/mini-services/audio/streamer"
+        language = "de"
+        self.app.before_request(lambda: setattr(g, "language", language))
+        manager = LiveAudioManager()
+        with patch("app.audio_streamer_admin.manager", manager), patch(
+            "app.audio_streamer.platform.system", return_value="Windows"
+        ), patch("app.audio_streamer.resolve_command", return_value="ffmpeg.exe"), patch(
+            "app.audio_output_discovery.resolve_command", return_value=None
+        ), patch.object(manager, "_ensure_monitor"), patch("app.audio_streamer.subprocess.Popen") as launch:
+            before = self.client.get(base + "/settings").json["receiver"]
+            for language in ("de", "en"):
+                for method, suffix in (("GET", "/outputs"), ("POST", "/receiver/start"), ("POST", "/receiver/restart")):
+                    with self.subTest(language=language, suffix=suffix):
+                        args = {"json": {}, "headers": self.headers} if method == "POST" else {}
+                        result = self.client.open(base + suffix, method=method, **args)
+                        self.assertEqual(503, result.status_code)
+                        self.assertEqual("windows_ffplay_missing", result.json["code"])
+                        self.assertIn("ffplay.exe", result.json["error"])
+                        self.assertIn("Windows", result.json["error"])
+                        self.assertIn("starte SimpleOffice neu" if language == "de" else "restart SimpleOffice",
+                                      result.json["error"])
+            self.assertEqual(before, self.client.get(base + "/settings").json["receiver"])
+            launch.assert_not_called()
+
+    def test_windows_no_local_playback_is_persisted_without_starting_receiver(self):
+        base = "/admin/mini-services/audio/streamer"
+        manager = LiveAudioManager()
+        value = {"speaker_devices": [], "virtual_microphone": False}
+        with patch("app.audio_streamer_admin.manager", manager), patch(
+            "app.audio_streamer.platform.system", return_value="Windows"
+        ), patch("app.audio_output_discovery.resolve_command", return_value="ffplay.exe"), patch(
+            "app.audio_streamer._receiver_preflight"
+        ) as preflight, patch("app.audio_streamer.subprocess.Popen") as launch:
+            response = self.client.post(base + "/receiver/settings", json=value, headers=self.headers)
+            self.assertEqual(200, response.status_code)
+            self.assertEqual([], response.json["speaker_devices"])
+            self.assertEqual("default", self.client.get(base + "/outputs").json["outputs"][0]["id"])
+            response = self.client.post(base + "/receiver/start", json={}, headers=self.headers)
+            self.assertEqual(400, response.status_code)
+            self.assertEqual("windows_receiver_output_required", response.json["code"])
+            self.assertEqual([], self.client.get(base + "/settings").json["receiver"]["speaker_devices"])
+            preflight.assert_not_called()
+            launch.assert_not_called()
+
     def test_missing_dependency_error_does_not_expose_exception(self):
         with patch("app.audio_streamer_admin.manager.configured_start", side_effect=RuntimeError("token=secret")):
             result = self.client.post("/admin/mini-services/audio/streamer/sender/start", json={}, headers=self.headers)

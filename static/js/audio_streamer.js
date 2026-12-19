@@ -5,7 +5,7 @@
   const base = root.dataset.baseUrl || '';
   const get = id => document.getElementById(id);
   const statusBox = get('stream-status');
-  let busy = false, saved = {};
+  let busy = false, saved = {}, receiverActionError = '';
   const nativeAudio = () => root.dataset.androidAudio === 'true' || Boolean(window.SimpleOfficeNativeAudio);
   const show = (message, error) => {
     statusBox.className = 'alert alert-' + (error ? 'danger' : 'secondary');
@@ -21,6 +21,9 @@
     get('receiver-port').value = receiver.port;
     get('receiver-bind').value = receiver.bind;
     get('speaker-device').value = receiver.speaker_devices[0] || '';
+    if (root.dataset.windowsAudio === 'true') {
+      get('speaker-select').value = receiver.speaker_devices[0] === 'default' ? 'default' : '';
+    }
     get('virtual-microphone').checked = receiver.virtual_microphone;
     ['sender', 'receiver'].forEach(service => {
       get(service + '-enabled').checked = settings[service].enabled;
@@ -42,7 +45,11 @@
         body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', cache: 'no-store', signal: controller.signal});
       let data;
       try { data = await response.json(); } catch (_) { throw new Error('Antwort nicht lesbar. Anmeldung prüfen.'); }
-      if (!response.ok) throw new Error(data.error || 'Audio-Aktion fehlgeschlagen.');
+      if (!response.ok) {
+        const error = new Error(data.error || 'Audio-Aktion fehlgeschlagen.');
+        error.code = data.code;
+        throw error;
+      }
       return data;
     } finally { clearTimeout(timeout); }
   };
@@ -55,7 +62,9 @@
       return (service === 'sender' ? 'Sender: ' : 'Receiver: ') + (states[row.state] || (row.running ? '● Läuft' : '■ Gestoppt'));
     });
     const errors = ['sender', 'receiver'].map(service => data[service]).filter(row => row && row.state === 'failed' && row.last_error);
-    show(parts.join(' · ') + (errors.length ? ' · ' + errors.map(row => row.last_error.message).join(' ') : ''), errors.length > 0);
+    const notices = errors.map(row => row.last_error.message);
+    if (receiverActionError) notices.push(receiverActionError);
+    show(parts.join(' · ') + (notices.length ? ' · ' + notices.join(' ') : ''), notices.length > 0);
     get('audio-diagnosis').textContent = JSON.stringify(data, null, 2);
   };
   const collect = (service) => {
@@ -86,6 +95,7 @@
   };
   const action = async (service, operation) => {
     if (nativeAudio() || busy) return;
+    if (service === 'receiver') receiverActionError = '';
     busy = true; root.setAttribute('aria-busy', 'true');
     root.querySelectorAll('button').forEach(button => { button.disabled = true; });
     show('↻ Audio-Aktion wird ausgeführt …');
@@ -97,6 +107,9 @@
         show(operation === 'reset' ? 'Standardwerte gespeichert; Dienst gestoppt.' : 'Einstellungen gespeichert. Aktive Streams übernehmen sie beim nächsten Start.');
       } else { await refresh(); }
     } catch (error) {
+      if (service === 'receiver' && ['windows_ffplay_missing', 'windows_receiver_output_required'].includes(error.code)) {
+        receiverActionError = error.message;
+      }
       show(error.name === 'AbortError' ? 'Zeitüberschreitung. Status aktualisieren, bevor du die Aktion wiederholst.' : error.message, true);
     } finally {
       busy = false; root.removeAttribute('aria-busy');

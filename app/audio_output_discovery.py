@@ -52,12 +52,22 @@ def discover_speaker_outputs() -> list[dict[str, Any]]:
     return _discover("sinks", "sink")
 
 
+class WindowsFFplayUnavailable(RuntimeError):
+    """The existing Windows FFplay executable resolver found no player."""
+
+
+def require_windows_ffplay(document_root: str | Path | None = None) -> str:
+    player = resolve_command("ffplay", document_root)
+    if not player:
+        raise WindowsFFplayUnavailable("FFplay fehlt; Windows-Wiedergabe ist nicht verfügbar")
+    return player
+
+
 def discover_receiver_outputs() -> list[dict[str, Any]]:
     """Receiver targets only: never register the Windows fallback as a Pulse sink."""
     if platform.system() != "Windows":
         return discover_speaker_outputs()
-    if not resolve_command("ffplay"):
-        raise RuntimeError("FFplay fehlt; Windows-Wiedergabe ist nicht verfügbar")
+    require_windows_ffplay()
     return [{"id": "default", "label": "Windows-Systemstandard (Hardware nicht geprüft)",
              "driver": "FFplay", "default": True, "state": "unknown"}]
 

@@ -6,7 +6,7 @@ import shutil
 import unittest
 from unittest.mock import Mock, patch
 
-from app.audio_output_discovery import discover_microphone_inputs
+from app.audio_output_discovery import WindowsFFplayUnavailable, discover_microphone_inputs
 from app.audio_streamer import sender_command, receiver_playback_command, ReceiverSession, LiveAudioManager
 from app.audio_streamer_config import validate_settings, default_settings
 
@@ -63,6 +63,12 @@ class WindowsAudioTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     manager.start_receiver(**{**args, "speaker_devices": ["wrong-device"]})
                 self.assertIs(session, manager.receiver)
+                with patch("app.audio_output_discovery.resolve_command", return_value=None):
+                    with self.assertRaises(WindowsFFplayUnavailable):
+                        manager.start_receiver(**args, _restart=True)
+                self.assertIs(session, manager.receiver)
+                self.assertEqual(2, popen.call_count)
+                decoder.terminate.assert_not_called()
                 player.poll.return_value = 1
                 manager.recover()
                 self.assertEqual("failed", manager.states["receiver"].state)

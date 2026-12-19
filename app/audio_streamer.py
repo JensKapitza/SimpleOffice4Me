@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .audio_output_discovery import require_windows_ffplay
 from .component_runtime import resolve_command, uses_apk_media_tools
 from simpleoffice_service_lifecycle import ServiceState, error_detail
 from simpleoffice_sip_runtime import auto_sip_bind_host
@@ -30,6 +31,10 @@ _HOST_RE = re.compile(r"[A-Za-z0-9.-]{1,253}\Z")
 _SESSION_LOCK = threading.RLock()
 _PROCESS_WAIT_SECONDS = 2
 _MAX_STREAM_TARGETS = 16
+
+
+class WindowsReceiverOutputRequired(ValueError):
+    """Windows has no virtual receiver sink; no local output means no receive session."""
 
 
 def _port(value: Any) -> int:
@@ -170,9 +175,7 @@ def receiver_playback_command(device: str = "", document_root: str | Path | None
         return paplay_command(device)
     if device not in {"", "default"}:
         raise ValueError("Windows-Receiver unterstützt nur den Systemstandard-Ausgang")
-    ffplay = resolve_command("ffplay", document_root)
-    if not ffplay:
-        raise RuntimeError("FFplay fehlt; Windows-Wiedergabe ist nicht verfügbar")
+    ffplay = require_windows_ffplay(document_root)
     return [ffplay, "-nodisp", "-autoexit", "-loglevel", "error", "-f", "s16le",
             "-ar", "48000", "-ch_layout", "stereo", "-i", "pipe:0"]
 
@@ -438,6 +441,8 @@ class LiveAudioManager:
         if service == "sender" and not value["destinations"]:
             raise ValueError("Mindestens ein Ziel ist erforderlich")
         if service == "receiver" and not value["speaker_devices"] and not value["virtual_microphone"]:
+            if platform.system() == "Windows":
+                raise WindowsReceiverOutputRequired("Windows-Systemstandard ist nicht ausgewählt")
             raise ValueError("Mindestens einen Ausgang oder virtuelles Mikrofon wählen")
         arguments = {key: item for key, item in value.items() if key not in {"enabled", "autostart", "retry_limit"}}
         try:

@@ -21,6 +21,7 @@
     offline: EN ? '○ Offline: ' : '○ Offline: ',
     outputsSaved: (n, time) => EN ? `${n} outputs found and saved · ${time}` : `${n} Ausgänge gefunden und gespeichert · ${time}`,
     noLocalPlayback: EN ? 'No local playback' : 'Keine lokale Wiedergabe',
+    windowsDefault: EN ? 'Windows system default' : 'Windows-Systemstandard',
     systemDefault: EN ? 'System default' : 'Systemstandard',
   };
   const nativeAudio = () => Boolean(window.SimpleOfficeNativeAudio);
@@ -77,6 +78,7 @@
     const select = get(prefix + '-select'), search = get(prefix + '-search'), status = get(prefix + '-scan-status');
     const manual = get(manualId), button = get(prefix + '-scan');
     if (!select || !button) return;
+    const windowsPlayback = prefix === 'speaker' && root.dataset.windowsAudio === 'true';
     let devices = [], scannedAt = null, scanMessage = '';
     const render = () => {
       const current = manual.value;
@@ -84,8 +86,9 @@
       const visible = devices.filter(item => !query || String(item.id + ' ' + item.driver + ' ' + (item.label || '')).toLocaleLowerCase().includes(query));
       clear(select);
       select.add(new Option(noneLabel, prefix === 'input' ? 'default' : ''));
-      visible.forEach(item => select.add(new Option((item.label ? item.label + ' · ' : '') + item.id + (item.default ? STR.isDefault : ''), item.id)));
-      if (visible.some(item => item.id === current)) select.value = current;
+      if (windowsPlayback) select.add(new Option(STR.windowsDefault, 'default'));
+      visible.filter(item => !windowsPlayback || item.id !== 'default').forEach(item => select.add(new Option((item.label ? item.label + ' · ' : '') + item.id + (item.default ? STR.isDefault : ''), item.id)));
+      if ((windowsPlayback && current === 'default') || visible.some(item => item.id === current)) select.value = current;
       status.textContent = (scanMessage || STR.deviceCount(visible.length, devices.length)) + ' · ' + (scannedAt ? new Date(scannedAt * 1000).toLocaleTimeString() : '');
     };
     const scan = async () => {
@@ -103,7 +106,8 @@
         const preferred = devices.find(item => item.id === current) || devices.find(item => item.default) || devices[0];
         // Preserve explicitly chosen manual/ALSA sources. An empty output gets
         // the discovered default; a removed previously-discovered device falls back.
-        if (preferred && (!current || current === 'default' || manual.dataset.discovered === 'true')) {
+        // A Windows scan reports capability only. It never enables local output.
+        if (!windowsPlayback && preferred && (!current || current === 'default' || manual.dataset.discovered === 'true')) {
           manual.value = preferred.id; manual.dataset.discovered = 'true';
           if (prefix === 'input' && preferred.backend) get('capture-backend').value = preferred.backend;
         }
