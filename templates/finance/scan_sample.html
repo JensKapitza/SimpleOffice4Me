@@ -66,7 +66,7 @@
         <label id="scan-camera-label" for="scan-camera-photo" class="form-label">{{ 'JPEG photo' if en else 'JPEG-Foto' }}</label>
         <input id="scan-camera-photo" type="file" name="photo" accept="image/jpeg" capture="environment" class="form-control mb-2" required>
         <button id="scan-camera-open" class="btn btn-outline-primary" type="button" hidden>{{ 'Open camera' if en else 'Kamera öffnen' }}</button>
-        <img id="scan-camera-image" class="img-fluid rounded my-2" style="max-height:16rem;width:auto" alt="{{ 'Selected statement photo' if en else 'Ausgewähltes Kontoauszugfoto' }}" hidden>
+        <img id="scan-camera-image" loading="eager" class="img-fluid rounded my-2" style="max-height:16rem;width:auto" alt="{{ 'Selected statement photo' if en else 'Ausgewähltes Kontoauszugfoto' }}" hidden>
         <button id="scan-camera-preview" class="btn btn-primary" type="submit">{{ 'Analyse photo' if en else 'Foto analysieren' }}</button>
         <p id="scan-camera-status" class="small text-secondary mt-2 mb-0" role="status"
            data-max-bytes="{{ photo_max_bytes }}" data-max-pixels="{{ photo_max_pixels }}"

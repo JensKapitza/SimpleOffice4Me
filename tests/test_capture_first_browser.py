@@ -100,6 +100,7 @@ class CaptureFirstBrowserTests(unittest.TestCase):
                     expect(camera).to_be_visible()
                     expect(submit).to_be_disabled()
                     expect(still).to_be_hidden()
+                    expect(still).to_have_attribute("loading", "eager")
                     # Inject a still through the browser chooser, not via a live camera.
                     with page.expect_file_chooser() as requested:
                         camera.press("Enter")
