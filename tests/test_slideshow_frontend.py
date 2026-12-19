@@ -116,6 +116,28 @@ class SlideshowFrontendTest(unittest.TestCase):
                                         self.assertLessEqual(size["x"] + size["width"], width + 1)
                                         expect(still).to_have_attribute("src", expected_source)
                                         expect(still).to_have_css("object-fit", "contain")
+                                    if width == 390:
+                                        control.select_option("classic")
+                                        page.set_viewport_size({"width": 1280, "height": 720})
+                                        expect(control).to_have_value("classic")
+                                        expect(frame).to_have_attribute("data-slide-frame", "classic")
+                                        expect(control).to_be_focused()
+                                        expect(still).to_have_attribute("src", expected_source)
+                                        size = still.bounding_box()
+                                        self.assertGreater(size["height"], 0)
+                                        self.assertAlmostEqual(4 / 3, size["width"] / size["height"], delta=0.02)
+
+                                    control.select_option("original")
+                                    expect(frame).to_have_attribute("data-slide-frame", "original")
+                                    expect(control).to_be_focused()
+                                    expect(still).to_have_attribute("src", expected_source)
+                                    page.wait_for_function(
+                                        "() => document.querySelector('.carousel-item.active .slideshow-image')"
+                                        ".naturalWidth > 0"
+                                    )
+                                    size = still.bounding_box()
+                                    self.assertGreater(size["height"], 0)
+                                    self.assertAlmostEqual(480 / 320, size["width"] / size["height"], delta=0.02)
                                     control.press("Home")
                                     expect(control).to_have_value("auto")
                                     expect(frame).to_have_attribute("data-slide-frame", "auto")
