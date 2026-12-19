@@ -43,9 +43,6 @@ class SlideshowFrontendTest(unittest.TestCase):
             self.assertTrue(keys.issubset(TRANSLATIONS[language]))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_SLIDESHOW_FRAME_BROWSER") == "1", "requires Chromium")
     def test_slideshow_frame_keeps_active_image_and_focus_in_chromium(self):
         import io
@@ -129,3 +126,7 @@ if __name__ == "__main__":
                         thread.join(timeout=5)
             finally:
                 app.config.update(saved)
+
+
+if __name__ == "__main__":
+    unittest.main()
