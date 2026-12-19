@@ -44,11 +44,13 @@ def _available_receipts(store, actor, tx, remaining):
     result = []
     for row in EurReceiptStore(store.root).list(actor):
         key = row["receipt_id"]
-        available = min(remaining, eligible_cents(row, tx) - used.get(key, 0))
+        gross_cents = eligible_cents(row, tx)
+        available = min(remaining, gross_cents - used.get(key, 0))
         if row.get("document_id") and key not in linked_here and available > 0:
             result.append({
                 "id": key, "party": row["party"], "date": row["receipt_date"],
                 "number": row.get("receipt_number", ""),
+                "gross": format(Decimal(gross_cents) / 100, ".2f"),
                 "amount": format(Decimal(available) / 100, ".2f"),
             })
     return result
