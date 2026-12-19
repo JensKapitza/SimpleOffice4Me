@@ -51,3 +51,36 @@ class GalleryDismissalTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "Back presses: 6"):
                 photo.cancel_gallery("emulator-5554")
         self.assertEqual(sum(call.args[1] == "input" for call in adb.call_args_list), 6)
+
+
+class SnapshotCameraControlTests(unittest.TestCase):
+    node = ('<node package="camera" enabled="true" clickable="true"'
+            ' resource-id="camera:id/shutter_button" bounds="[10,40][30,60]"/>')
+
+    def test_exact_system_control_has_center(self):
+        self.assertEqual(photo.camera_button_center(f"<hierarchy>{self.node}</hierarchy>", "camera",
+                                                   photo.SHUTTER_IDS), (20, 50))
+
+    def test_rejects_disabled_foreign_ambiguous_or_malformed_control(self):
+        for nodes in (self.node.replace('enabled="true"', 'enabled="false"'),
+                      self.node.replace('package="camera"', 'package="app"'),
+                      self.node.replace('[30,60]', '[10,60]'), self.node * 2, "<node"):
+            with self.subTest(nodes=nodes):
+                self.assertIsNone(photo.camera_button_center(f"<hierarchy>{nodes}</hierarchy>", "camera",
+                                                            photo.SHUTTER_IDS))
+
+    def test_focus_change_after_dump_does_not_tap_other_app(self):
+        focus = iter(["camera", "app", "app"])
+        ticks = iter([0, 0, 1, 31])
+        with patch.object(photo, "_adb", return_value=f"<hierarchy>{self.node}</hierarchy>") as adb, \
+                patch.object(photo.time, "monotonic", side_effect=lambda: next(ticks)), \
+                patch.object(photo.time, "sleep"):
+            with self.assertRaisesRegex(AssertionError, "uniquely clickable"):
+                photo.tap_camera_control("emulator-5554", lambda: next(focus), {"camera"}, photo.SHUTTER_IDS)
+        self.assertNotIn("input", [call.args[1] for call in adb.call_args_list])
+
+    def test_refuses_real_usb_device_before_any_action(self):
+        with patch.object(photo, "_adb") as adb:
+            with self.assertRaisesRegex(AssertionError, "disposable"):
+                photo.verify_snapshot_save(None, "device-real", {"camera"}, [])
+            adb.assert_not_called()
