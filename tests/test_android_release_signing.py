@@ -5,10 +5,15 @@ properties or environment variables, assigns ``signingConfigs.release``
 only when all are present, and fails closed on ``assembleRelease``
 when signing is missing, partial, or unreadable. Local builds without
 an explicit sequence use a deterministic UTC time slot so same-day
-``versionCode`` values increase. Static source assertions (same
-convention as the other Android build tests); no real secret values.
+``versionCode`` values increase. Source and disposable keytool checks;
+no real release credentials are used.
 """
 
+import os
+import shutil
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -122,6 +127,25 @@ class AndroidReleaseSigningTest(unittest.TestCase):
         self.assertIn(key_mask, create_step)
         self.assertLess(create_step.index(store_mask), create_step.index("GITHUB_OUTPUT"))
         self.assertLess(create_step.index(key_mask), create_step.index("GITHUB_OUTPUT"))
+
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("keytool"), "requires bash and keytool")
+    def test_ephemeral_signing_accepts_password_with_java_option_prefix(self) -> None:
+        create_step = WORKFLOW.split(
+            "- name: Create ephemeral key for release-signing smoke", 1,
+        )[1].split("- name:", 1)[0].split("run: |\n", 1)[1]
+        # Synthetic URL-safe value exercises the rare leading prefix deterministically.
+        generator = "python() { printf '%s\\n' '-JSimpleOfficeTestValue'; }\n"
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work, "step-output")
+            result = subprocess.run(
+                ["bash", "-c", generator + textwrap.dedent(create_step)],
+                env={**os.environ, "RUNNER_TEMP": work, "GITHUB_OUTPUT": str(output)},
+                capture_output=True, timeout=30, check=False,
+            )
+            self.assertEqual(0, result.returncode, "ephemeral key creation failed")
+            self.assertTrue(Path(work, "android-release-smoke", "release-smoke.jks").is_file())
+            self.assertIn("key_alias=release-smoke", output.read_text(encoding="utf-8"))
 
     def test_pr_ci_verifies_both_release_schemes_below_minimum_sdk(self) -> None:
         verify_step = WORKFLOW.split(
