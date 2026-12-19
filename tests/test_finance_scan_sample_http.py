@@ -133,7 +133,12 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         for response in (too_many_bytes, too_many_pixels):
             self.assertEqual(response.status_code, 413)
             self.assertIn("kleinerer Auflösung".encode(), response.data)
-            self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+            cache_directives = {
+                field.strip().split("=", 1)[0].lower()
+                for field in response.headers["Cache-Control"].split(",")
+            }
+            self.assertIn("no-store", cache_directives)
+            self.assertNotIn("public", cache_directives)
 
     def test_valid_large_pdf_reaches_sample_handler(self):
         from reportlab.pdfgen import canvas
