@@ -325,6 +325,19 @@ class FeatureIndexTest(unittest.TestCase):
                                         keyboard_context.route("**/*", lambda route: route.continue_()
                                                                if route.request.url.startswith(origin + "/")
                                                                else route.abort())
+                                        keyboard_context.add_init_script("""
+                                            (() => {
+                                              const trace = [];
+                                              window.featureKeyboardTestTrace = trace;
+                                              const label = el => el?.id || el?.tagName || "";
+                                              for (const type of ["focusin", "focusout", "keydown", "click", "toggle", "hashchange"]) {
+                                                window.addEventListener(type, ev => {
+                                                  trace.push([type, label(ev.target), label(document.activeElement)]);
+                                                  if (trace.length > 24) trace.shift();
+                                                }, true);
+                                              }
+                                            })();
+                                        """)
                                         keyboard_page = keyboard_context.new_page()
                                         keyboard_page.goto(origin + "/funktionen")
                                         self.assertEqual(
@@ -348,7 +361,14 @@ class FeatureIndexTest(unittest.TestCase):
                                         expect(summary).to_be_focused()
                                         keyboard_page.keyboard.press("Enter")
                                         expect(help_panel.locator("dl")).to_be_visible()
-                                        expect(summary).to_be_focused()
+                                        try:
+                                            expect(summary).to_be_focused()
+                                        except AssertionError as error:
+                                            state = keyboard_page.evaluate("""() => ({
+                                                focused: document.activeElement?.id || document.activeElement?.tagName,
+                                                trace: window.featureKeyboardTestTrace
+                                            })""")
+                                            raise AssertionError(f"{width}px, focus after opening shortcut help: {state}") from error
                                         self.assertTrue(keyboard_page.evaluate(
                                             "document.documentElement.scrollWidth <= window.innerWidth",
                                         ))
