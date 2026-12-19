@@ -502,8 +502,8 @@ class MixedIntakeTests(unittest.TestCase):
         title_sources = title.select('[data-intake-source-kind]')
         self.assertEqual(["Manuell", "Open Library", "Google Books", "OCR (mögliche Titelzeile)"],
                          [node.select_one(".badge").get_text(strip=True) for node in title_sources])
-        self.assertEqual(2, sum(node.select_one('[translate="no"]').get_text(strip=True) == "A Book: Ä Edition"
-                                for node in title_sources))
+        self.assertEqual(2, sum(node.select_one('div.text-break[translate="no"]').get_text(strip=True)
+                                == "A Book: Ä Edition" for node in title_sources))
         self.assertIn("Titel nicht eindeutig erkannt", title_sources[-1].get_text(" ", strip=True))
         edition = sources.select_one('[data-intake-source-field="edition"]')
         self.assertIn("Belegt durch Open Library",
