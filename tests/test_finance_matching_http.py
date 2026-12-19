@@ -103,6 +103,55 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
                                              headers={'X-CSRF-Token': 'm' * 40}).status_code)
         self.assertEqual([], self.store.transaction_matches(self.transaction["transaction_id"], "match-user"))
 
+    def test_return_preserves_date_filters_when_the_booking_moves_to_another_page(self):
+        from bs4 import BeautifulSoup
+        from urllib.parse import parse_qs, urlsplit
+
+        actor = "match-user"
+        account_id = self.account["account_id"]
+        period = {"booking_from": "2026-10-01", "booking_to": "2026-10-31", "booking_page": "1"}
+
+        def add_row(i, day):
+            self.store.import_bank_transaction({
+                "account_id": account_id, "booking_date": day, "amount_cents": -(100 + i),
+                "counterparty_name": "Testkauf", "purpose": f"Synthetischer Import {i}",
+                "bank_transaction_id": f"page-drift-{i}",
+            }, actor)
+
+        def return_url(args):
+            with patch("app.finance_web.proposals_for_transaction", return_value=[]):
+                result = self.client.get(self.url, query_string=args)
+            self.assertEqual(200, result.status_code)
+            link = BeautifulSoup(result.data, "html.parser").select_one("main a.btn-outline-secondary.mb-3")
+            self.assertIsNotNone(link)
+            return urlsplit(link["href"])
+
+        for i in range(99):
+            add_row(i, "2026-10-02")
+        initial = return_url(period)
+        transaction_id = self.transaction["transaction_id"]
+        self.assertEqual("bank-booking-" + transaction_id, initial.fragment)
+
+        add_row(99, "2026-10-03")
+        second_page = self.store.bank_transactions(account_id, actor, limit=1, offset=100,
+                                                  booking_from="2026-10-01", booking_to="2026-10-31")
+        self.assertEqual([transaction_id], [row["transaction_id"] for row in second_page])
+        moved = return_url(period)
+        self.assertEqual("", moved.fragment)
+        self.assertEqual({key: [value] for key, value in {**period, "account_id": account_id}.items()},
+                         parse_qs(moved.query))
+
+        other = self.store.create_account({"name": "Anderes Testkonto"}, actor)
+        batch, _ = self.store.create_import_batch(other["account_id"], {"source_name": "andere.csv"}, actor)
+        for args in ({**period, "booking_from": "2026-10-02"},
+                     {**period, "booking_import": batch["batch_id"]},
+                     {**period, "booking_page": "nope"}):
+            with self.subTest(args=args):
+                fallback = return_url(args)
+                self.assertEqual({"account_id": [account_id]}, parse_qs(fallback.query))
+                self.assertEqual("", fallback.fragment)
+        self.assertEqual([], self.store.transaction_matches(transaction_id, actor))
+
     def test_manual_receipt_selection_handles_an_unranked_partial_original(self):
         from bs4 import BeautifulSoup
         from io import BytesIO
