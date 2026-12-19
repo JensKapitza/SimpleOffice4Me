@@ -2,7 +2,7 @@
 {% block title %}Audio-Streamer · SimpleOffice4Me{% endblock %}
 {% block body %}
 <main id="main-content" class="container py-3" style="max-width: 980px;">
-<div id="audio-streamer-app" data-android-audio="{{ 'true' if android_audio else 'false' }}" data-base-url="{{ url_for('audio_streamer_admin.page') }}" data-settings='{{ settings|tojson }}'>
+<div id="audio-streamer-app" data-android-audio="{{ 'true' if android_audio else 'false' }}" data-windows-audio="{{ 'true' if windows_audio else 'false' }}" data-base-url="{{ url_for('audio_streamer_admin.page') }}" data-settings='{{ settings|tojson }}'>
   <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
     <div>
       <h1 class="h3 mb-1">{{ 'Live audio streamer' if g.language == 'en' else 'Live Audio-Streamer' }}</h1>
@@ -84,6 +84,7 @@
         </div>
         <select class="form-select mb-2" id="speaker-select" aria-label="{{ 'Select detected audio output' if g.language == 'en' else 'Erkannten Audio-Ausgang auswählen' }}">
           <option value="">{{ 'No local playback' if g.language == 'en' else 'Keine lokale Wiedergabe' }}</option>
+          {% if windows_audio %}<option value="default"{% if settings.receiver.speaker_devices[:1] == ['default'] %} selected{% endif %}>{{ 'Windows system default' if g.language == 'en' else 'Windows-Systemstandard' }}</option>{% endif %}
         </select>
         <div id="speaker-scan-status" class="form-text mb-3" aria-live="polite">{{ 'Not scanned yet.' if g.language == 'en' else 'Noch nicht gescannt.' }}</div>
 

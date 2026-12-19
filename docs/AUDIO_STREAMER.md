@@ -114,7 +114,17 @@ kennzeichnet ihn als nicht hardwaregeprüft. Das konkrete Gerät wählst du
 in den Windows-Soundeinstellungen. Nach einem Gerätewechsel den Receiver
 neu starten. Gezielte Mehrgeräte-Ausgabe und virtuelle Mikrofone werden
 abgelehnt. Vorhandene Linux-Einstellungen bleiben lesbar und editierbar;
-über „Zurücksetzen“ erhält der Receiver die Windows-Defaults.
+über „Zurücksetzen“ erhält der Receiver die Windows-Defaults. Die automatische
+Ausgangssuche überschreibt ein gespeichertes „Keine lokale Wiedergabe“ nicht.
+Wähle zum Empfangen bewusst „Windows-Systemstandard“. Ohne Ausgang startet der
+Windows-Empfänger nicht. Fehlt FFplay, nennen Suche, Start und Neustart das
+fehlende Programm ausdrücklich (keine automatische Installation). „Wartet auf
+Audio“ ist ein anderer Zustand: Der Receiver läuft, hat aber in den letzten
+zehn Sekunden kein dekodiertes PCM erhalten. Prüfe beim Sender RTP-Modus,
+Zieladresse und RTP-Port; ein geschützter Android-Broadcast ist kein RTP.
+„Audiodaten dekodiert; Wiedergabe nicht bestätigt“ belegt nur PCM am
+Decoder-Ausgang. Es sagt nicht, dass der Player die Daten angenommen hat oder
+dass sie hörbar waren.
 
 Die [Audio-Ausgabe](AUDIO_OUTPUT.md) registriert erkannte lokale Ausgänge mit
 stabiler ID; Name und Lautstärke bleiben bei erneutem Scan erhalten, verschwundene

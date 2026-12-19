@@ -9,8 +9,8 @@ import time
 from flask import Blueprint, abort, current_app, g, jsonify, render_template, request
 
 from .access_control import audit, is_admin
-from .audio_output_discovery import discover_receiver_outputs, discover_microphone_inputs
-from .audio_streamer import manager, receiver_sdp
+from .audio_output_discovery import WindowsFFplayUnavailable, discover_receiver_outputs, discover_microphone_inputs
+from .audio_streamer import WindowsReceiverOutputRequired, manager, receiver_sdp
 from .optional_local_setup import bundled_android_runtime
 from .auth import login_required
 from .audio_streamer_config import settings as stream_settings, DEFAULTS, default_settings
@@ -41,11 +41,15 @@ def payload() -> dict:
     return value
 
 
-def _configuration_error():
+def _configuration_error(error=None):
+    if isinstance(error, WindowsReceiverOutputRequired):
+        return jsonify(error=_tr("audio_streamer.error.windows_output"), code="windows_receiver_output_required"), 400
     return jsonify({"error": _tr("audio_streamer.error.configuration")}), 400
 
 
-def _runtime_error():
+def _runtime_error(error=None):
+    if isinstance(error, WindowsFFplayUnavailable):
+        return jsonify(error=_tr("audio_streamer.error.windows_ffplay"), code="windows_ffplay_missing"), 503
     return jsonify({"error": _tr("audio_streamer.error.unavailable")}), 503
 
 
@@ -80,7 +84,7 @@ def outputs():
             outcome="failure",
             detail={"error_type": type(exc).__name__},
         )
-        return _runtime_error()
+        return _runtime_error(exc)
     audit("audio_output_discovery", "audio_stream", "outputs", detail={"count": len(result)})
     response = {"outputs": result, "count": len(result), "state": "completed", "updated_at": time.time()}
     if platform.system() == "Windows":
@@ -136,8 +140,8 @@ def receiver_start():
     try:
         data = payload()
         result = manager.configured_start("receiver", data)
-    except (ValueError, TypeError):
-        return _configuration_error()
+    except (ValueError, TypeError) as exc:
+        return _configuration_error(exc)
     except (RuntimeError, OSError) as exc:
         audit(
             "audio_stream_receiver_failed",
@@ -146,7 +150,7 @@ def receiver_start():
             outcome="failure",
             detail={"error_type": type(exc).__name__},
         )
-        return _runtime_error()
+        return _runtime_error(exc)
     audit("audio_stream_receiver_started", "audio_stream", "receiver")
     return jsonify(result), 202
 
@@ -219,10 +223,10 @@ def restart(service):
         abort(404)
     try:
         result = manager.configured_start(service, restart=True)
-    except (ValueError, TypeError):
-        return _configuration_error()
-    except (OSError, RuntimeError):
-        return _runtime_error()
+    except (ValueError, TypeError) as exc:
+        return _configuration_error(exc)
+    except (OSError, RuntimeError) as exc:
+        return _runtime_error(exc)
     audit("audio_stream_restarted", "audio_stream", service)
     return jsonify(result), 202
 
