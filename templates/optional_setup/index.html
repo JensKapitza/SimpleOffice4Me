@@ -42,15 +42,15 @@
           {% if item.id == 'ffmpeg' and item.managed and item.status == 'installed' %}{% set status_label = ('Installed · conversion check passed' if en else 'Installiert · Konvertierungsprüfung bestanden') %}{% endif %}
           {% if item.id == 'ffmpeg' and item.detail == 'android-system-playback' %}
             {% if item.status == 'installed' %}
-              {% set status_label = ('Bundled in this APK' if en else 'In dieser APK enthalten') %}
+              {% set status_label = ('FFmpeg and FFprobe detected' if en else 'FFmpeg und FFprobe erkannt') %}
             {% elif item.status == 'partial' %}
               {% if item.android_missing_tool == 'ffmpeg' %}
-                {% set status_label = ('FFmpeg is missing from this APK' if en else 'FFmpeg fehlt in dieser APK') %}
+                {% set status_label = ('FFmpeg is not available in this app' if en else 'FFmpeg ist in dieser App nicht verfügbar') %}
               {% else %}
-                {% set status_label = ('FFprobe is missing from this APK' if en else 'FFprobe fehlt in dieser APK') %}
+                {% set status_label = ('FFprobe is not available in this app' if en else 'FFprobe ist in dieser App nicht verfügbar') %}
               {% endif %}
             {% else %}
-              {% set status_label = ('FFmpeg and FFprobe are missing from this APK' if en else 'FFmpeg und FFprobe fehlen in dieser APK') %}
+              {% set status_label = ('FFmpeg and FFprobe are not available in this app' if en else 'FFmpeg und FFprobe sind in dieser App nicht verfügbar') %}
             {% endif %}
           {% endif %}
           <h3 class="h6 mb-2">{{ 'FFmpeg / FFprobe' if item.detail == 'android-system-playback' else labels[item.id] }}</h3>

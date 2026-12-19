@@ -770,10 +770,10 @@ class OptionalLocalSetupTests(PublicHttpTestCase):
 
     def test_android_ffmpeg_card_reports_packaged_tools_not_desktop_installer(self):
         for language, messages in (
-            ("de", ("In dieser APK enthalten", "FFmpeg fehlt in dieser APK",
-                    "FFprobe fehlt in dieser APK", "FFmpeg und FFprobe fehlen in dieser APK")),
-            ("en", ("Bundled in this APK", "FFmpeg is missing from this APK",
-                    "FFprobe is missing from this APK", "FFmpeg and FFprobe are missing from this APK")),
+            ("de", ("FFmpeg und FFprobe erkannt", "FFmpeg ist in dieser App nicht verfügbar",
+                    "FFprobe ist in dieser App nicht verfügbar", "FFmpeg und FFprobe sind in dieser App nicht verfügbar")),
+            ("en", ("FFmpeg and FFprobe detected", "FFmpeg is not available in this app",
+                    "FFprobe is not available in this app", "FFmpeg and FFprobe are not available in this app")),
         ):
             with self.client.session_transaction() as state:
                 state["simpleoffice_language"] = language
@@ -788,6 +788,27 @@ class OptionalLocalSetupTests(PublicHttpTestCase):
                     self.assertIn(expected, badge.get_text(" ", strip=True))
                     self.assertTrue({"text-wrap", "mw-100"} <= set(badge["class"]))
                     self.assertIsNone(card.select_one("form"))
+
+    def test_android_existing_unusable_ffmpeg_is_reported_as_unavailable(self):
+        from app import android_ffmpeg_tools
+
+        native = self.root.parent / "apk-native-fixture"
+        native.mkdir()
+        ffmpeg = native / "libffmpeg_tool.so"
+        ffmpeg.write_bytes(b"synthetic non-ELF file, never executed")
+        ffmpeg.chmod(0o700)
+        self.assertTrue(ffmpeg.is_file())
+        with self.client.session_transaction() as state:
+            state["simpleoffice_language"] = "de"
+        with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}), \
+                patch.object(android_ffmpeg_tools, "_directory", native):
+            self.assertIsNone(android_ffmpeg_tools.resolve_apk_tool("ffmpeg"))
+            response = self.client.get(SETUP)
+        self.assertEqual(200, response.status_code)
+        card = document(response).select_one("#ffmpeg-runtime")
+        self.assertEqual("FFmpeg und FFprobe sind in dieser App nicht verfügbar",
+                         card.select_one(".badge").get_text(" ", strip=True))
+        self.assertIsNone(card.select_one("form"))
 
     @skipUnless(os.environ.get("SIMPLEOFFICE_ANDROID_DIAGNOSTIC_BROWSER") == "1",
                 "Run in the named Android diagnostic Chromium acceptance")
@@ -808,8 +829,8 @@ class OptionalLocalSetupTests(PublicHttpTestCase):
                 with sync_playwright() as pw:
                     chromium = pw.chromium.launch()
                     for language, label in (
-                        ("de", "FFmpeg und FFprobe fehlen in dieser APK"),
-                        ("en", "FFmpeg and FFprobe are missing from this APK"),
+                        ("de", "FFmpeg und FFprobe sind in dieser App nicht verfügbar"),
+                        ("en", "FFmpeg and FFprobe are not available in this app"),
                     ):
                         with self.client.session_transaction() as state:
                             state["simpleoffice_language"] = language
