@@ -301,7 +301,8 @@ app.whenReady().then(async () => {
     let streams = null;
     try {
       streams = await chooseDisplayMedia(request, {
-        getWindow: () => mainWindow, isLocalUrl, desktopCapturer, dialog, platform: process.platform
+        getWindow: () => mainWindow, isLocalUrl, desktopCapturer, dialog,
+        platform: process.platform, locale: app.getLocale()
       });
     } catch (error) {
       console.error('Display capture selection failed:', error);

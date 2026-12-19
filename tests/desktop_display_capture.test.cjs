@@ -5,7 +5,7 @@ const {EventEmitter} = require('node:events');
 const {test} = require('node:test');
 const {chooseDisplayMedia} = require('../desktop/electron/display_capture');
 
-function fixture({source = 'screen:0:0', replies = [0, 0], platform = 'win32'} = {}) {
+function fixture({source = 'screen:0:0', replies = [0, 0], platform = 'win32', locale = 'de-DE'} = {}) {
   const frame = {};
   const url = 'http://127.0.0.1:8123';
   const webContents = Object.assign(new EventEmitter(), {
@@ -15,7 +15,7 @@ function fixture({source = 'screen:0:0', replies = [0, 0], platform = 'win32'} =
   const video = {id: source, name: 'Synthetische Quelle'};
   const modals = [];
   const context = {
-    getWindow: () => window, isLocalUrl: origin => origin === url, platform,
+    getWindow: () => window, isLocalUrl: origin => origin === url, platform, locale,
     desktopCapturer: {getSources: async () => [video]},
     dialog: {showMessageBox: async (_window, settings) => {
       modals.push(settings);
@@ -72,4 +72,13 @@ test('navigation or renderer failure while the consent dialog is open invalidate
     assert.equal(modals.length, 2);
     assert.equal(webContents.listenerCount(event), 0);
   }
+});
+
+test('Electron English locale localizes native consent without changing its safe default', async () => {
+  const {request, context, video, modals} = fixture({locale: 'en-US'});
+  assert.deepEqual(await chooseDisplayMedia(request, context), {video});
+  assert.equal(modals[0].buttons.at(-1), 'Cancel');
+  assert.deepEqual(modals[1].buttons, ['Video only', 'Share video and all system audio', 'Cancel']);
+  assert.match(modals[1].detail, /notifications/);
+  assert.equal(modals[1].defaultId, 0);
 });

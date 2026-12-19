@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 
-function fixture() {
+function fixture({audio = false, english = false, initiallyMuted = false} = {}) {
   const elements = new Map(), timers = new Map();
   let timerId = 0, stopped = 0, closed = 0, resolvePoll;
   const element = id => {
@@ -12,8 +12,18 @@ function fixture() {
       handlers: {}, addEventListener(name, callback) { this.handlers[name] = callback; }, removeAttribute(name) { delete this[name]; }});
     return elements.get(id);
   };
-  const track = {stop() { stopped++; }, addEventListener() {}};
-  const stream = {getTracks: () => [track], getVideoTracks: () => [track]};
+  const makeTrack = (kind, muted = false) => {
+    const track = new EventTarget();
+    return Object.assign(track, {kind, muted, enabled: true, readyState: 'live',
+      stop() { stopped++; this.readyState = 'ended'; }});
+  };
+  const track = makeTrack('video');
+  const audioTrack = audio ? makeTrack('audio', initiallyMuted) : null;
+  const stream = {getTracks: () => audioTrack ? [track, audioTrack] : [track], getVideoTracks: () => [track]};
+  Object.assign(element('screen-share-audio-status'), {hidden: true, textContent: '', dataset: {
+    withAudio: english ? 'System audio is being shared' : 'Systemton wird geteilt',
+    videoOnly: english ? 'Video only' : 'Nur Bild'
+  }});
   const reply = data => ({ok: true, json: async () => data});
   const context = {
     Headers, AbortController, MediaStream: class {},
@@ -38,7 +48,7 @@ function fixture() {
     }
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../static/js/screen_share.js'), 'utf8'), context);
-  return {element, timers, stopped: () => stopped, closed: () => closed,
+  return {element, timers, audioTrack, stopped: () => stopped, closed: () => closed,
     resolvePoll: response => resolvePoll(response)};
 }
 
@@ -95,4 +105,38 @@ test('Connection code is visible before display capture resolves and duplicate s
   assert.equal(f.element('screen-share-code').value, 'CODE');
   assert.equal(f.element('screen-share-start').disabled, true);
   assert.equal(f.element('screen-share-stop').disabled, false);
+});
+
+test('an audio request without an outgoing track reports video only', async () => {
+  const f = fixture();
+  const status = f.element('screen-share-audio-status');
+  assert.equal(status.hidden, true);
+  await f.element('screen-share-start').handlers.click();
+  assert.equal(status.hidden, false);
+  assert.equal(status.textContent, 'Nur Bild');
+});
+
+test('outgoing status follows an actual live audio track and clears immediately on stop', async () => {
+  const f = fixture({audio: true, english: true, initiallyMuted: true});
+  const status = f.element('screen-share-audio-status');
+  await f.element('screen-share-start').handlers.click();
+  assert.equal(status.textContent, 'Video only');
+  f.audioTrack.muted = false;
+  f.audioTrack.dispatchEvent(new Event('unmute'));
+  assert.equal(status.textContent, 'System audio is being shared');
+  f.audioTrack.muted = true;
+  f.audioTrack.dispatchEvent(new Event('mute'));
+  assert.equal(status.textContent, 'Video only');
+  f.audioTrack.muted = false;
+  f.audioTrack.dispatchEvent(new Event('unmute'));
+  f.audioTrack.readyState = 'ended';
+  f.audioTrack.dispatchEvent(new Event('ended'));
+  assert.equal(status.textContent, 'Video only');
+  const stopping = f.element('screen-share-stop').handlers.click();
+  assert.equal(status.hidden, true);
+  assert.equal(status.textContent, '');
+  f.audioTrack.dispatchEvent(new Event('unmute'));
+  assert.equal(status.hidden, true);
+  for (const timer of [...f.timers.values()]) if (timer.ms === 10000) timer.fn();
+  await stopping;
 });

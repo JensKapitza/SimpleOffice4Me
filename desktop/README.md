@@ -15,7 +15,10 @@ die Voreinstellung. **Bild und gesamten Systemton teilen** überträgt den Ton
 aller Programme und Benachrichtigungen, nicht das Mikrofon. Fensterfreigaben
 bleiben ohne Windows-Systemton. **Abbrechen** beendet auch die Bildfreigabe.
 Die lokale Vorschau ist stumm; Ton hört der Empfänger, ggf. nach einem Klick
-auf Wiedergabe im Videoplayer.
+auf Wiedergabe im Videoplayer. Beim Senden zeigt die App an, ob ein aktiver
+Audiotrack angehängt ist. Das ist keine Bestätigung der Empfängerwiedergabe.
+Der native Dialog verwendet die Electron-Sprache (DE/EN), die Anzeige auf der
+Webseite deine SimpleOffice-Kontosprache.
 
 ## Entwicklung
 
