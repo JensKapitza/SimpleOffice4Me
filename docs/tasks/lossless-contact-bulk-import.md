@@ -1,0 +1,22 @@
+# Lossless contact bulk import
+
+## Problem
+Android contact import reportedly omits fields and requires pressing Continue approximately every 20 entries. Change history exposes raw keys such as vcard_000_tel and last_name. Investigate shared backend and all clients; root cause not yet verified.
+
+## Implementation checklist
+- [ ] Parse all contacts in vCard 2.1/3.0/4.0, including folded lines, encodings, repeated properties, groups and parameters.
+- [ ] Preserve every field: names, all phone numbers, emails, addresses, labels, dates, notes, organizations, URLs, photos, categories and custom/unknown properties. Preserve original property data for lossless export even if UI cannot display it. Avoid overwriting repeated values.
+- [ ] Use shared import logic across Android, web and desktop. Inspect existing schema and migrations; preserve existing contacts.
+- [ ] One confirmation starts the entire import; automatically process all batches/pages until exhausted. No manual Continue every 20 entries. Provide progress, cancellation and safe retry/resume without duplicates.
+- [ ] Detect duplicates using reliable identifiers and explicit merge policy; never silently discard conflicting fields or overwrite unrelated contacts.
+- [ ] Report imported, updated, skipped and failed records with actionable errors; continue past malformed individual records where safe. Never report success for silently dropped fields. Avoid logging private contact data.
+- [ ] Show localized human-readable field labels and timestamps in change history, including repeated properties.
+
+## Acceptance tests
+- [ ] Import fixtures for all three vCard versions, repeated fields, unknown properties, photos, Unicode, encodings and malformed records.
+- [ ] Import 10,000 synthetic contacts with one confirmation, including boundary cases 20/21 and multiple pages; verify exact counts and no missing fields.
+- [ ] Verify semantic import/export/reimport equivalence including unknown fields and parameters; preserve original unsupported data.
+- [ ] Verify duplicate handling, interrupted import and retry, authorization and tenant isolation.
+- [ ] Verify Android, web and desktop behavior and run required CI checks on the final commit.
+
+Do not merge until implementation and regression tests are complete and required checks pass. This document is a task specification, not an implemented fix.
