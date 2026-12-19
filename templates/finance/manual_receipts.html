@@ -1,0 +1,32 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  {% include "finance/_assignment_flash.html" %}
+  <a class="btn btn-outline-secondary mb-3" href="{{ url_for('.transaction_matches', transaction_id=tx.transaction_id, **match_context) }}">{{ 'Back to assignment' if g.language == 'en' else 'Zurück zur Zuordnung' }}</a>
+  <h1 class="h2">{{ 'Choose an existing receipt' if g.language == 'en' else 'Vorhandenen Beleg auswählen' }}</h1>
+  <p>{{ tx.booking_date }} · <span translate="no">{{ tx.counterparty_name }}</span> · {{ 'Open:' if g.language == 'en' else 'Offen:' }} {{ '%.2f'|format(remaining / 100) }} EUR</p>
+  <p>{{ 'Only an explicit confirmation assigns a receipt. The amount may be lower than the remaining bank payment.' if g.language == 'en' else 'Erst die ausdrückliche Bestätigung ordnet den Beleg zu. Du kannst einen Teilbetrag bestätigen.' }}</p>
+  {% for row in rows %}
+  <section class="card mb-3" aria-labelledby="candidate-{{ loop.index }}"><div class="card-body">
+    <h2 class="h5" id="candidate-{{ loop.index }}" translate="no">{{ row.party or row.date }}</h2>
+    <p>{{ row.date }}{% if row.number %} · <span translate="no">{{ row.number }}</span>{% endif %}</p>
+    <form method="post" action="{{ url_for('.confirm_receipt', transaction_id=tx.transaction_id, **match_context) }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="receipt_id" value="{{ row.id }}">
+      <label class="form-label" for="amount-{{ loop.index }}">{{ 'Amount to assign (EUR)' if g.language == 'en' else 'Zuordnungsbetrag (EUR)' }}</label>
+      <input class="form-control mb-2" id="amount-{{ loop.index }}" name="allocated_amount" inputmode="decimal" maxlength="24" value="{{ row.amount }}" required>
+      <button type="submit" class="btn btn-primary" aria-describedby="candidate-{{ loop.index }}">{{ 'Confirm assignment' if g.language == 'en' else 'Zuordnung bestätigen' }}</button>
+    </form>
+  </div></section>
+  {% else %}
+  <p role="status">{{ 'No eligible receipts for this payment.' if g.language == 'en' else 'Keine zuordenbaren Belege für diese Zahlung.' }}</p>
+  {% endfor %}
+  {% if page > 1 or has_next %}
+  <nav class="d-flex gap-2 flex-wrap" aria-label="{{ 'Receipt pages' if g.language == 'en' else 'Belegseiten' }}">
+    {% if page > 1 %}<a class="btn btn-outline-secondary" href="{{ url_for('.choose_receipt', transaction_id=tx.transaction_id, receipt_page=page-1, **match_context) }}">{{ 'Previous page' if g.language == 'en' else 'Vorige Seite' }}</a>{% endif %}
+    {% if has_next %}<a class="btn btn-outline-secondary" href="{{ url_for('.choose_receipt', transaction_id=tx.transaction_id, receipt_page=page+1, **match_context) }}">{{ 'Next page' if g.language == 'en' else 'Nächste Seite' }}</a>{% endif %}
+  </nav>
+  {% endif %}
+</main>
+{% endblock %}

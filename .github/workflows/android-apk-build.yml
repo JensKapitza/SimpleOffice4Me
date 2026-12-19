@@ -71,6 +71,9 @@ on:
       - 'app/component_runtime.py'
       - 'tools/build_android_ffmpeg.sh'
       - 'tools/stage_android_ffmpeg_jnilibs.sh'
+      - 'tools/install_android_ffmpeg_patchelf.sh'
+      - 'tools/android_ffmpeg_ubuntu.sources'
+      - 'tests/test_android_ffmpeg_patchelf_provisioning.py'
       - 'tools/check_android_ffmpeg_apk.py'
       - 'app/android_image_ocr.py'
       - 'app/object_vision.py'
@@ -290,8 +293,7 @@ jobs:
         run: |
           set -euo pipefail
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends patchelf
+          bash tools/install_android_ffmpeg_patchelf.sh
           native="$RUNNER_TEMP/simpleoffice-ffmpeg"
           jni="$RUNNER_TEMP/simpleoffice-ffmpeg-jni"
           notice="$RUNNER_TEMP/simpleoffice-ffmpeg-notice"

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import struct
 import time
@@ -126,10 +127,33 @@ def _turn_raster(raster: bytes, clockwise: int) -> bytes:
 
 def recognize_pdf_page(source: Path, page: int, language: str, *, clockwise: int = 0) -> str:
     """Render and recognize one page without storing an OCR copy or changing the source."""
+    raw = _recognize_pdf_page(source, page, language, clockwise=clockwise, words=False)
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        raise ReadAloudError("ocr_no_text", 422)
+    return text
+
+
+def bounded_ocr_environment() -> dict[str, str]:
+    """Pass only process and font/language settings to the scan helpers."""
+    keys = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
+            "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH",
+            "TESSDATA_PREFIX", "FONTCONFIG_PATH", "FONTCONFIG_FILE", "XDG_CACHE_HOME")
+    return {key: os.environ[key] for key in keys if key in os.environ} | {"OMP_THREAD_LIMIT": "1"}
+
+
+def recognize_pdf_page_words(source: Path, page: int, language: str) -> bytes:
+    """Return bounded Tesseract TSV with local word coordinates."""
+    return _recognize_pdf_page(source, page, language, clockwise=0, words=True)
+
+
+def _recognize_pdf_page(
+    source: Path, page: int, language: str, *, clockwise: int, words: bool,
+) -> bytes:
     poppler, tesseract = shutil.which("pdftoppm"), shutil.which("tesseract")
     if not poppler or not tesseract:
         raise ReadAloudError("ocr_unavailable", 503)
-    env = ocr_subprocess_environment()
+    env = bounded_ocr_environment() if words else ocr_subprocess_environment()
     env["OMP_THREAD_LIMIT"] = "1"
     deadline = time.monotonic() + _OCR_TIMEOUT_SECONDS
     pack = _language_pack(tesseract, language, env, deadline - time.monotonic())
@@ -138,17 +162,15 @@ def recognize_pdf_page(source: Path, page: int, language: str, *, clockwise: int
          "-singlefile", "-gray", "-png", str(source)],
         max_output=MAX_OCR_RASTER_BYTES, timeout=min(8, deadline - time.monotonic()),
         unavailable_code="ocr_unavailable", failure_code="ocr_render_failed", timeout_code="ocr_timeout",
-        overflow_code="ocr_raster_too_large",
+        overflow_code="ocr_raster_too_large", env=env if words else None,
     )
     _check_raster(raster)
     if clockwise:
         raster = _turn_raster(raster, clockwise)
-    raw = bounded_tool_output(
-        [tesseract, "stdin", "stdout", "--dpi", "180", "-l", pack, "--psm", "3"],
-        payload=raster, max_output=MAX_PDF_STDOUT_BYTES, timeout=deadline - time.monotonic(),
+    command = [tesseract, "stdin", "stdout", "--dpi", "180", "-l", pack, "--psm", "6" if words else "3"]
+    if words:
+        command.append("tsv")
+    return bounded_tool_output(
+        command, payload=raster, max_output=MAX_PDF_STDOUT_BYTES, timeout=deadline - time.monotonic(),
         unavailable_code="ocr_unavailable", failure_code="ocr_failed", timeout_code="ocr_timeout", env=env,
     )
-    text = raw.decode("utf-8", errors="replace").strip()
-    if not text:
-        raise ReadAloudError("ocr_no_text", 422)
-    return text
