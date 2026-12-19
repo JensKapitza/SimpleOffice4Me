@@ -6,6 +6,8 @@
   const message = byId('screen-message');
   const roleLabel = byId('screen-session-role');
   const stateLabel = byId('screen-session-state');
+  const audioStatus = byId('screen-share-audio-status');
+  let clearAudioStatus = () => {};
   let session = null, role = '', code = '', pc = null, stream = null;
   let pollTimer = null, lastSequence = 0, stopping = false, pollFailures = 0, starting = false;
   let iceServers = [], iceLoaded = false;
@@ -17,6 +19,23 @@
     message.textContent = text;
   };
   const setState = (value) => { stateLabel.textContent = value || 'nicht verbunden'; };
+  const watchOutgoingAudio = (capture, addedTracks) => {
+    if (!audioStatus || stream !== capture || role !== 'sender') return;
+    const audio = addedTracks.filter(track => track.kind === 'audio');
+    const update = () => {
+      const active = audio.some(track => track.readyState === 'live' && track.enabled && !track.muted);
+      audioStatus.textContent = active ? audioStatus.dataset.withAudio : audioStatus.dataset.videoOnly;
+      audioStatus.hidden = false;
+    };
+    const events = ['ended', 'mute', 'unmute'];
+    for (const track of audio) for (const event of events) track.addEventListener(event, update);
+    clearAudioStatus = () => {
+      for (const track of audio) for (const event of events) track.removeEventListener(event, update);
+      audioStatus.hidden = true;
+      audioStatus.textContent = '';
+    };
+    update();
+  };
   const api = async (url, options = {}) => {
     const headers = new Headers(options.headers || {});
     if (options.method && options.method !== 'GET') headers.set('X-CSRF-Token', csrf);
@@ -118,6 +137,9 @@
     }
     if (session === polledSession && !stopping) pollTimer = window.setTimeout(poll, pollFailures ? 700 * (2 ** pollFailures) : 700);
   };
+  const stopNativeCapture = () => {
+    try { window.SimpleOfficeNativeScreen?.stopShare?.(); } catch (_) { /* optional bridge */ }
+  };
   const stop = async (notify = true, resetMessage = true) => {
     if (stopping) return;
     stopping = true;
@@ -128,9 +150,10 @@
     if (pollTimer) window.clearTimeout(pollTimer); pollTimer = null;
     // Start notification while identifiers still exist, but release capture immediately.
     const notification = notify && session && role === 'sender' ? sendSignal('bye', null).catch(() => {}) : Promise.resolve();
+    clearAudioStatus(); clearAudioStatus = () => {};
     if (pc) pc.close(); pc = null;
     if (stream) stream.getTracks().forEach((track) => track.stop()); stream = null;
-    try { window.SimpleOfficeNativeScreen?.stopShare?.(); } catch (_) { /* optional bridge */ }
+    stopNativeCapture();
     session = null; role = ''; code = ''; lastSequence = 0; pendingCandidates.length = 0;
     byId('screen-local-preview').srcObject = null; byId('screen-local-preview').classList.add('d-none');
     byId('screen-remote-video').srcObject = null; byId('screen-remote-video').classList.add('d-none');
@@ -158,10 +181,12 @@
     starting = true;
     const startButton = byId('screen-share-start');
     startButton.disabled = true;
+    let captureSession = null;
     try {
       role = 'sender'; roleLabel.textContent = 'Sender'; setState('Code wird erzeugt');
       const created = await api('/screen/api/sessions', {method: 'POST', body: '{}'});
-      session = created.session; code = session.join_code;
+      captureSession = created.session;
+      session = captureSession; code = session.join_code;
       byId('screen-share-code').value = code;
       byId('screen-share-link').value = `${window.location?.origin || ''}/screen/view/${encodeURIComponent(code)}`;
       byId('screen-proxy-link').value = root.dataset.proxyOrigin ? `${root.dataset.proxyOrigin}/screen/view/${encodeURIComponent(code)}` : '';
@@ -173,16 +198,31 @@
       byId('screen-share-stop').disabled = false;
       show(`Verbindungscode ${code} ist bereit. Jetzt Bildschirmfreigabe auswählen.`, 'primary');
       setState('Bildschirmauswahl');
-      stream = await captureDisplay();
+      const capture = await captureDisplay();
+      if (session !== captureSession || role !== 'sender' || stopping) {
+        capture.getTracks().forEach(track => track.stop());
+        // A native capture can finish starting after the first Stop call.
+        if (!session || role !== 'sender') stopNativeCapture();
+        return;
+      }
+      stream = capture;
       window.SimpleOfficeScreenWorkspace?.start();
       window.SimpleOfficeScreenSupport?.start(session, role, code);
       const preview = byId('screen-local-preview'); preview.srcObject = stream; preview.classList.remove('d-none');
-      pc = await createPeer(); stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-      stream.getVideoTracks()[0]?.addEventListener('ended', () => stop(true));
+      const peer = await createPeer();
+      if (stream !== capture) { peer.close(); return; }
+      pc = peer;
+      const addedTracks = capture.getTracks();
+      addedTracks.forEach(track => pc.addTrack(track, capture));
+      capture.getVideoTracks()[0]?.addEventListener('ended', () => { if (stream === capture) stop(true); });
       const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
-      await sendSignal('offer', pc.localDescription.toJSON()); poll();
+      await sendSignal('offer', pc.localDescription.toJSON());
+      if (stream !== capture) return;
+      watchOutgoingAudio(capture, addedTracks);
+      poll();
       show(`Teilen aktiv. Verbindungscode: ${code}`, 'success'); setState('wartet auf Empfänger');
     } catch (error) {
+      if (captureSession && (session !== captureSession || role !== 'sender' || stopping)) return;
       await stop(true, false);
       signalFailure('Bildschirmfreigabe konnte nicht gestartet werden', error);
     } finally {
