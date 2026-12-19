@@ -36,6 +36,16 @@ class FinanceOriginalTextBrowserTests(PublicHttpTestCase):
             "business_purpose": "Synthetische Sammelzahlung", "gross": "10,00", "vat_rate": "0",
         }, BytesIO(sample_pdf()), "Teilbeleg.pdf", "owner", max_bytes=1024 * 1024)
         self.assertTrue(created)
+        indistinguishable = "Nordlicht Handel"
+        comparable = []
+        for gross in ("40.00", "65.00"):
+            candidate, created = receipts.create_from_upload({
+                "direction": "expense", "party": indistinguishable, "receipt_date": "2026-10-05",
+                "payment_method": "card", "category": "Test", "business_purpose": "Synthetic",
+                "gross": gross, "vat_rate": "0",
+            }, BytesIO(sample_pdf()), f"Beleg-{gross}.pdf", "owner", max_bytes=1024 * 1024)
+            self.assertTrue(created)
+            comparable.append(candidate)
         tx_id = tx["transaction_id"]
         original = store.bank_transaction(tx_id, "owner")
         cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
@@ -72,7 +82,28 @@ class FinanceOriginalTextBrowserTests(PublicHttpTestCase):
                                     view.get_by_role("link", name=choose, exact=True).press("Enter")
                                     expect(view.get_by_role("heading", name=merchant, exact=True)).to_be_visible()
                                     expect(view.get_by_text("Zeit-17", exact=True)).to_be_visible()
-                                    expect(view.get_by_role("button", name=confirm, exact=True)).to_have_accessible_description(merchant)
+                                    original_card = view.get_by_role("region", name=merchant, exact=True)
+                                    expect(original_card).to_have_count(1)
+                                    expect(original_card.get_by_role("button", name=confirm, exact=True)
+                                           ).to_have_accessible_description(re.compile(re.escape(merchant)))
+                                    duplicate_cards = view.get_by_role("region", name=indistinguishable, exact=True)
+                                    expect(duplicate_cards).to_have_count(2)
+                                    amount_label = ("Amount to assign (EUR)" if language == "en"
+                                                    else "Zuordnungsbetrag (EUR)")
+                                    for gross in ("40.00", "65.00"):
+                                        literal = (gross if language == "en" else gross.replace(".", ",")) + " EUR"
+                                        card = duplicate_cards.filter(has_text=literal)
+                                        expect(card).to_have_count(1)
+                                        amount = card.locator('input[name="allocated_amount"]')
+                                        action = card.get_by_role("button", name=confirm, exact=True)
+                                        expect(card.locator("label .so-field-help")).to_be_visible()
+                                        expect(amount).to_have_accessible_name(amount_label)
+                                        expect(amount).to_have_value("24.90")
+                                        description = re.compile(re.escape(indistinguishable) + r".*" + re.escape(literal))
+                                        expect(amount).to_have_accessible_description(description)
+                                        expect(action).to_have_accessible_description(description)
+                                        amount.press("Tab")
+                                        expect(action).to_be_focused()
                     finally:
                         chromium.close()
             finally:
@@ -80,4 +111,6 @@ class FinanceOriginalTextBrowserTests(PublicHttpTestCase):
                 thread.join(timeout=5)
         self.assertEqual(original, store.bank_transaction(tx_id, "owner"))
         self.assertEqual(receipt, receipts.get(receipt["receipt_id"], "owner"))
+        for candidate in comparable:
+            self.assertEqual(candidate, receipts.get(candidate["receipt_id"], "owner"))
         self.assertEqual([], store.transaction_matches(tx_id, "owner"))
