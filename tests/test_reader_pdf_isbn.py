@@ -249,6 +249,34 @@ class ReaderIsbnRouteTests(unittest.TestCase):
             "isbn": "9780306406157", "_csrf_token": self.csrf,
         }).status_code)
 
+    def test_isbn_lookup_links_to_library_and_reader_without_carrying_isbn(self):
+        from bs4 import BeautifulSoup
+        self.document("navigation-demo.pdf", self.pdf_bytes("Synthetic navigation fixture"))
+
+        for language, catalog_label, reader_label in (
+            ("de", "Bibliothek öffnen", "Reader-Bücherregal öffnen"),
+            ("en", "Open library", "Open Reader bookshelf"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                result = self.client.post("/library/isbn-lookup", data={
+                    "isbn": "9780306406157", "_csrf_token": self.csrf,
+                })
+                self.assertEqual(200, result.status_code)
+                self.assertEqual("private, no-store", result.headers.get("Cache-Control"))
+                links = {link.get_text(strip=True): link["href"] for link in
+                         BeautifulSoup(result.data, "html.parser").select("main a[href]")}
+                for label, destination in ((catalog_label, "/library"),
+                                           (reader_label, "/documents/reader")):
+                    self.assertEqual(destination, links[label])
+                    self.assertEqual(200, self.client.get(destination).status_code)
+        self.login("limited")
+        self.assertEqual(403, self.client.get("/documents/reader").status_code)
+        self.assertEqual(403, self.client.post("/library/isbn-lookup", data={
+            "isbn": "9780306406157", "_csrf_token": self.csrf,
+        }).status_code)
+
     def test_isbn_lookup_displays_legacy_book_without_creating_a_sequence(self):
         import json
 
@@ -404,6 +432,20 @@ class ReaderIsbnBrowserTests(PublicHttpTestCase):
                     self.assertLessEqual(lookup.evaluate("el => el.scrollWidth"), width)
                 if screenshot_dir:
                     page.screenshot(path=str(Path(screenshot_dir) / "03-library-lookup.png"))
+                catalog_link = lookup.get_by_role(
+                    "link", name="Open library" if english else "Bibliothek öffnen", exact=True,
+                )
+                shelf_link = lookup.get_by_role(
+                    "link", name="Open Reader bookshelf" if english else "Reader-Bücherregal öffnen", exact=True,
+                )
+                expect(catalog_link).to_have_attribute("href", "/library")
+                expect(shelf_link).to_have_attribute("href", "/documents/reader")
+                catalog_link.focus()
+                catalog_link.press("Tab")
+                expect(shelf_link).to_be_focused()
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    shelf_link.press("Enter")
+                expect(page).to_have_url(origin + "/documents/reader")
             finally:
                 browser.close()
 
