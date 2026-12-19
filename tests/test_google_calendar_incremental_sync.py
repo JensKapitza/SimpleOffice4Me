@@ -169,6 +169,45 @@ class GoogleCalendarIncrementalSyncTest(unittest.TestCase):
         self.assertEqual("Remote geändert", store.events("alice")[0]["title"])
         self.assertEqual("sync-2", json.loads(sync.state_path.read_text())["alice"]["sync_token"])
 
+    def test_confirmed_google_update_preserves_local_contact_and_respects_unlink(self):
+        transport = ScriptedTransport([
+            {"items": [google_event()], "nextSyncToken": "sync-1"},
+            {"items": [google_event(etag='"two"', title="Remote geändert")], "nextSyncToken": "sync-2"},
+            {"items": [google_event(etag='"three"', title="Remote erneut geändert")], "nextSyncToken": "sync-3"},
+        ])
+        sync = GoogleCalendarSync(self.root, transport)
+        sync.synchronize("alice", apply=True)
+        store = CalendarStore(self.root)
+        event = store.events("alice")[0]
+        event_id = event["event_id"]
+        other_actor = "bob"
+
+        def edit_local(current, contact):
+            store.update(event_id, current["title"] + " lokal", current["reason"], current["start"], current["end"],
+                         contact, "alice", "private", "", [{"name": "Vor Ort", "visibility": "private"}],
+                         metadata={**current, "project_id": "project-fixture"})
+
+        edit_local(event, "contact-fixture")
+        sync.synchronize("alice", apply=True, conflict_policy="google")
+        events = store.events("alice")
+        self.assertEqual(1, len(events))
+        updated = events[0]
+        self.assertEqual(event_id, updated["event_id"])
+        self.assertEqual("Remote geändert", updated["title"])
+        self.assertEqual("contact-fixture", updated["contact_id"])
+        self.assertEqual("project-fixture", updated["project_id"])
+        self.assertEqual([{"name": "Vor Ort", "visibility": "private"}], updated["tags"])
+        self.assertFalse(store.events(other_actor))
+
+        edit_local(updated, "")
+        sync.synchronize("alice", apply=True, conflict_policy="google")
+        events = store.events("alice")
+        self.assertEqual(1, len(events))
+        self.assertEqual(event_id, events[0]["event_id"])
+        self.assertEqual("Remote erneut geändert", events[0]["title"])
+        self.assertIsNone(events[0]["contact_id"])
+        self.assertEqual("sync-3", json.loads(sync.state_path.read_text())["alice"]["sync_token"])
+
     def test_explicit_local_conflict_policy_keeps_local_and_advances(self):
         transport = ScriptedTransport([
             {"items": [google_event()], "nextSyncToken": "sync-1"},
