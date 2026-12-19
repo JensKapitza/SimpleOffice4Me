@@ -112,3 +112,14 @@ class SnapshotLifecycleContractTests(unittest.TestCase):
         cancel = capture.split("void cancel()", 1)[1].split("private void fail(", 1)[0]
         self.assertIn("pendingResult = null;", cancel)
         self.assertIn("activity.revokeUriPermission(output, GRANTS)", cancel)
+
+
+
+class SnapshotGalleryTests(unittest.TestCase):
+    def test_gallery_proves_exactly_one_new_document_after_reload(self):
+        old = ["/documents/first"]
+        self.assertEqual(photo.new_gallery_document(old, ["/documents/new-one", *old]), "/documents/new-one")
+        for after in (old, ["/documents/new-one"], [*old, "/documents/a", "/documents/b"],
+                      [*old, "/documents/new-one", "/documents/new-one"], [*old, "/documents/x?bad=1"]):
+            with self.subTest(after=after), self.assertRaises(AssertionError):
+                photo.new_gallery_document(old, after)
