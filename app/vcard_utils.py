@@ -150,6 +150,11 @@ def validate_single_vcard(card: str) -> tuple[list[str], str]:
     if begins != [0] or ends != [len(lines) - 1]:
         raise ValueError("vCard must contain exactly one complete BEGIN:VCARD/END:VCARD record")
 
+    # Interior structural properties must never reach consumers that skip
+    # BEGIN/END. This includes malformed, grouped and parameterized markers.
+    if any(property_name(line) in {"BEGIN", "END"} for line in lines[1:-1]):
+        raise ValueError("unexpected vCard envelope property inside record")
+
     versions = [
         (index, line.partition(":")[2].strip())
         for index, line in enumerate(lines)
@@ -160,6 +165,8 @@ def validate_single_vcard(card: str) -> tuple[list[str], str]:
     version_index, version = versions[0]
     if version not in VCARD_VERSIONS:
         raise ValueError("only vCard 3.0 and 4.0 are supported")
+    if version == "4.0" and lines[version_index].upper() != "VERSION:4.0":
+        raise ValueError("vCard 4.0 requires an unadorned VERSION:4.0 property")
     if version_index != 1:
         if version == "4.0":
             raise ValueError("VERSION must immediately follow BEGIN:VCARD")
