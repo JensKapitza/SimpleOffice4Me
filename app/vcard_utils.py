@@ -58,6 +58,8 @@ def unfold_vcard_lines(card: str) -> list[str]:
 
 def split_vcard_file(content: str) -> list[str]:
     """Split a file into complete cards without accepting stray data."""
+    # A UTF-8 signature is file metadata, not part of the first vCard.
+    content = content.removeprefix("\ufeff")
     cards: list[str] = []
     current: list[str] | None = None
     for line in content.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
