@@ -189,6 +189,7 @@
     const data = nativeCapture || new FormData(form);
     nativeDestinationEditable = false;
     lockCapture(true);
+    form.dataset.soAsyncSave = "1";
     try {
       const {response, parsed} = await sendCapture(data, Boolean(nativeCapture));
       if (!response.ok || !parsed.ok || !/^[0-9a-f]{32}$/.test(parsed.draft?.id)) {
@@ -243,6 +244,7 @@
       status.textContent = nativeCapture ? retryNote
         : 'Speicherung nicht bestätigt. Eingabe bleibt erhalten; bitte erneut speichern.';
     } finally {
+      delete form.dataset.soAsyncSave;
       uploading = false;
       if (!saved) {
         submit.textContent = nativeCapture ? 'Scan erneut speichern' : initialSubmitLabel;

@@ -1,8 +1,9 @@
 /* Save only the language. Reload the current page locally after success. */
 (() => {
   const savedWhileEditing = new WeakSet();
-  const hasOtherEdits = form => Array.from(document.querySelectorAll('form[data-so-dirty="1"]'))
-    .some(dirtyForm => dirtyForm !== form);
+  const hasOtherEdits = form => Array.from(document.querySelectorAll(
+    'form[data-so-dirty="1"], form[data-so-async-save="1"]',
+  )).some(otherForm => otherForm !== form);
   let dirtySubmitRevision = 0;
   // The existing form guard may clear its dirty flag on submit, before an
   // asynchronous save has actually completed. Notice that submit first.

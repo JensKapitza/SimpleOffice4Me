@@ -13,6 +13,7 @@ function exercise(script, {withFetch = true, status = 204, response = null} = {}
   let reloads = 0;
   let posts = [];
   let dirty = [];
+  const inFlight = [];
   const pending = {hidden: true}, error = {hidden: true}, saved = {hidden: true}, attributes = new Map();
   class Form {
     constructor(language = true) { this.language = language; }
@@ -31,8 +32,8 @@ function exercise(script, {withFetch = true, status = 204, response = null} = {}
       if (event === "submit" && !capture) handler = callback;
     },
     querySelectorAll(selector) {
-      assert.equal(selector, 'form[data-so-dirty="1"]');
-      return dirty;
+      assert.match(selector, /data-so-dirty/);
+      return selector.includes('data-so-async-save') ? [...dirty, ...inFlight] : dirty;
     },
   };
   const window = {location: {reload() { reloads += 1; }}};
@@ -45,6 +46,7 @@ function exercise(script, {withFetch = true, status = 204, response = null} = {}
   return {
     form, pending, error, saved, posts,
     setDirty(forms) { dirty = forms; },
+    setIntakeSaving(active) { inFlight.length = 0; if (active) inFlight.push(new Form(false)); },
     submitEditedOtherForm() {
       const other = new Form(false);
       other.dataset.soDirty = "1";
@@ -127,4 +129,17 @@ test("a late language confirmation never reloads over a parallel unconfirmed sub
   assert.equal(view.posts.length, 1);
   assert.equal(view.reloads, 0);
   assert.equal(view.saved.hidden, false);
+});
+
+test("language choice waits for an already active inventory save", async () => {
+  const view = exercise(bundle);
+  view.setIntakeSaving(true); // The document-level dirty flag is already cleared.
+  assert.equal(await view.submit([]), true);
+  assert.equal(view.pending.hidden, false);
+  assert.equal(view.posts.length, 0);
+  assert.equal(view.reloads, 0);
+  view.setIntakeSaving(false);
+  assert.equal(await view.submit([]), true);
+  assert.equal(view.posts.length, 1);
+  assert.equal(view.reloads, 1);
 });
