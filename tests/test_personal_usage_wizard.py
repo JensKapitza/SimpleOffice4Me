@@ -265,7 +265,15 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                 (user, "projects", 0),
             )
             connection.commit()
-        page = other.get(CLOCK)
+        index = other.get("/funktionen")
+        self.assertEqual("private, no-store", index.headers["Cache-Control"])
+        stop_link = BeautifulSoup(index.data, "html.parser").find("a", string="Laufende Projektzeit stoppen")
+        self.assertIsNotNone(stop_link)
+        self.assertEqual(CLOCK, stop_link["href"])
+        self.assertNotIn(b"Privates Demoprojekt", index.data)
+        self.assertNotIn(b"Laufende Projektzeit stoppen", self.client.get("/funktionen").data)
+
+        page = other.get(stop_link["href"])
         self.assertEqual(200, page.status_code)
         self.assertIn("Projektzugriff wurde entzogen".encode(), page.data)
         self.assertNotIn(b"Privates Demoprojekt", page.data)
@@ -276,4 +284,5 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertEqual(303, stopped.status_code)
         self.assertIn("/setup#usage-mode", stopped.headers["Location"])
         self.assertEqual(403, other.get(CLOCK).status_code)
+        self.assertNotIn(b"Laufende Projektzeit stoppen", other.get("/funktionen").data)
         self.assertEqual(303, self.usage("team", other, csrf).status_code)
