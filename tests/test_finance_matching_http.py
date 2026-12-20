@@ -199,7 +199,19 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         confirmed = self.client.post(form['action'], data={'receipt_id': receipt_id, 'allocated_amount': '10.00'}, headers=headers)
         self.assertEqual(url, confirmed.headers['Location'])
         self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
-        self.assertIn('Manuell zugeordnet', self.client.get(url).get_data(as_text=True))
+        confirmed_page = self.client.get(url)
+        self.assertEqual('no-store', confirmed_page.headers['Cache-Control'])
+        row = BeautifulSoup(confirmed_page.data, 'html.parser').select_one('[data-confirmed-match]')
+        self.assertIn('Manuell zugeordnet', row.get_text(" ", strip=True))
+        self.assertEqual(['Nordlicht Design', 'NLD-124'],
+                         [label.get_text(strip=True) for label in row.select('[translate=no]')])
+        self.assertEqual('10,00 EUR', row.select_one('[data-confirmed-allocation]').get_text(strip=True))
+        with patch('app.finance_web.has_feature', return_value=False):
+            hidden = BeautifulSoup(self.client.get(url).data, 'html.parser').select_one('[data-confirmed-match]')
+            self.assertIn('Belegdetails nicht verfügbar', hidden.get_text(" ", strip=True))
+            self.assertNotIn('Nordlicht Design', hidden.get_text(" ", strip=True))
+            self.assertNotIn(receipt_id, hidden.get_text(" ", strip=True))
+            self.assertEqual('10,00 EUR', hidden.select_one('[data-confirmed-allocation]').get_text(strip=True))
         repeated = self.client.post(form['action'], data={'receipt_id': receipt_id, 'allocated_amount': '10.00'},
                                     headers=headers, follow_redirects=True)
         self.assertIn('Beleg zugeordnet.', repeated.get_data(as_text=True))

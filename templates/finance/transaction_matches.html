@@ -16,7 +16,26 @@
   {% if confirmed %}
   <div class="alert alert-success" role="status" aria-live="polite">
     <strong>{{ 'Confirmed assignment' if g.language == 'en' else 'Bestätigte Zuordnung' }}</strong>
-    {% for item in confirmed %}<div>{{ item.source_type }} · {{ item.source_id }} · {% if item.source_type == 'eur_receipt' and item.score == 0 %}{{ 'Manually assigned' if g.language == 'en' else 'Manuell zugeordnet' }}{% else %}{{ 'Score' if g.language == 'en' else 'Bewertung' }} {{ item.score }}{% endif %}</div>{% endfor %}
+    {% for item in confirmed %}
+    <div data-confirmed-match>
+      {% if item.source_type == 'eur_receipt' %}
+        {% if item.receipt_label %}
+          <span translate="no">{{ item.receipt_label.party }}</span>
+          {% if item.receipt_label.number or item.receipt_label.date %} · <span translate="no">{{ item.receipt_label.number or item.receipt_label.date }}</span>{% endif %}
+        {% else %}
+          {{ 'Receipt details unavailable' if g.language == 'en' else 'Belegdetails nicht verfügbar' }}
+        {% endif %}
+        {% if item.allocated_cents > 0 %}
+          {% set sep = '.' if g.language == 'en' else ',' %}
+          · {{ 'Assigned:' if g.language == 'en' else 'Zugeordnet:' }}
+          <span data-confirmed-allocation>{{ item.allocated_cents // 100 }}{{ sep }}{{ '%02d'|format(item.allocated_cents % 100) }} {{ transaction.currency }}</span>
+        {% endif %}
+      {% else %}
+        {{ item.source_type }} · {{ item.source_id }}
+      {% endif %}
+      · {% if item.source_type == 'eur_receipt' and item.score == 0 %}{{ 'Manually assigned' if g.language == 'en' else 'Manuell zugeordnet' }}{% else %}{{ 'Score' if g.language == 'en' else 'Bewertung' }} {{ item.score }}{% endif %}
+    </div>
+    {% endfor %}
   </div>
   {% endif %}
 
