@@ -586,7 +586,7 @@ class ContactStore(ContactRecovery):
         lines = ["BEGIN:VCARD", "VERSION:4.0", f"UID:{external_uid}"]
         for line in raw_lines[3:]:
             name = self._vcard_property_name(line)
-            field = property_to_field.get(name)
+            field = property_to_field.get(name) or VCARD_EXTENSION_FIELDS.get(name)
             if name == "FN" and "display_name" not in released:
                 lines.append("FN:")
             elif field is not None:
