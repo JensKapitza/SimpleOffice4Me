@@ -95,6 +95,9 @@ class BatchPreviewHttpTests(PublicHttpTestCase):
                 result = page.select_one('section[aria-labelledby="batch-review-title"]')
                 self.assertEqual("batch-identity-note", result["aria-describedby"])
                 self.assertIn(explanation, result.select_one("#batch-identity-note").get_text(" ", strip=True))
+                amount = "-5.00" if language == "en" else "-5,00"
+                self.assertEqual([amount, amount],
+                                 [cell.get_text(strip=True) for cell in result.select("tbody tr > td:nth-of-type(3)")])
                 status = ("All printed pages are in this selection." if language == "en"
                           else "Alle gedruckten Seiten sind in dieser Auswahl.")
                 self.assertIn(status, result.select_one('[role="status"]').get_text(" ", strip=True))
