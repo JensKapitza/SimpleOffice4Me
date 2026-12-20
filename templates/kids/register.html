@@ -7,7 +7,23 @@
 {% endblock %}
 {% block body %}
 {% set en = g.language == 'en' %}
-{% set products = [('🍎', 'Apple' if en else 'Apfel', 1), ('🥖', 'Bread' if en else 'Brot', 2), ('🧃', 'Juice' if en else 'Saft', 3)] %}
+{% set groups = [
+  ('Fruit' if en else 'Obst', [
+    (1, '🍎', 'Apple' if en else 'Apfel', 1),
+    (2, '🍌', 'Banana' if en else 'Banane', 2),
+    (3, '🍐', 'Pear' if en else 'Birne', 3)
+  ]),
+  ('Vegetables' if en else 'Gemüse', [
+    (4, '🥕', 'Carrot' if en else 'Karotte', 1),
+    (5, '🥒', 'Cucumber' if en else 'Gurke', 2),
+    (6, '🍅', 'Tomato' if en else 'Tomate', 3)
+  ]),
+  ('Snack and groceries' if en else 'Imbiss und Einkauf', [
+    (7, '🍟', 'Fries' if en else 'Pommes', 4),
+    (8, '🥖', 'Bread' if en else 'Brot', 2),
+    (9, '🧃', 'Juice' if en else 'Saft', 3)
+  ])
+] %}
 <main id="main-content" class="container py-3 py-lg-4" data-kids-register data-language="{{ g.language }}">
   <h1 class="h2">🛒 {{ 'Play shop' if en else 'Lernkasse' }}</h1>
   <p>{{ 'Play money only. Nothing is bought, sent or saved.' if en else 'Nur Spielgeld. Nichts wird gekauft, verschickt oder gespeichert.' }}</p>
@@ -24,19 +40,23 @@
         {{ 'Keyboard' if en else 'Tastatur' }}
       </label>
     </div>
-    <p data-register-shortcuts hidden>{{ 'Press 1–3 to add an item, or use Tab and Enter.' if en else 'Mit 1–3 fügst du Artikel hinzu. Tab und Enter gehen auch.' }}</p>
+    <p data-register-shortcuts hidden>{{ 'Press 1–9 to add an item, or use Tab and Enter.' if en else 'Mit 1–9 fügst du Artikel hinzu. Tab und Enter gehen auch.' }}</p>
     <div class="row g-3">
       <section class="col-12 col-md-6" aria-labelledby="kids-register-products">
         <h2 class="h4" id="kids-register-products">{{ 'Add an item' if en else 'Artikel hinzufügen' }}</h2>
-        <div class="kids-register-products">
-          {% for emoji, name, price in products %}
-          <button type="button" class="btn btn-outline-primary kids-register-item" data-register-add="{{ price }}">
+        {% for category, products in groups %}
+        <h3 class="h6 mt-3 mb-2" id="kids-register-group-{{ loop.index }}">{{ category }}</h3>
+        <div class="kids-register-products" role="group" aria-labelledby="kids-register-group-{{ loop.index }}">
+          {% for key, emoji, name, price in products %}
+          <button type="button" class="btn btn-outline-primary kids-register-item" data-register-add="{{ price }}" data-register-key-code="{{ key }}">
             <span class="kids-register-icon" aria-hidden="true">{{ emoji }}</span>
             <strong>{{ name }}</strong>
             <span>{{ '€' ~ price if en else price ~ ' €' }}</span>
+            <kbd data-register-key aria-hidden="true" hidden>{{ key }}</kbd>
           </button>
           {% endfor %}
         </div>
+        {% endfor %}
         <p class="small text-body-secondary mt-2 mb-0">{{ 'Up to 12 items per receipt.' if en else 'Bis zu 12 Artikel pro Bon.' }}</p>
       </section>
       <section class="col-12 col-md-6" aria-labelledby="kids-register-receipt">
@@ -44,8 +64,10 @@
           <div class="card-body">
             <h2 class="h4" id="kids-register-receipt">{{ 'Receipt' if en else 'Bon' }} <span data-register-number>1</span></h2>
             <ul class="list-unstyled mb-2">
-              {% for emoji, name, price in products %}
-              <li data-register-row hidden><span data-register-quantity></span> × {{ name }}: <strong data-register-line-total></strong></li>
+              {% for category, products in groups %}
+                {% for key, emoji, name, price in products %}
+                <li data-register-row hidden><span data-register-quantity></span> × {{ name }}: <strong data-register-line-total></strong></li>
+                {% endfor %}
               {% endfor %}
             </ul>
             <p class="mb-1">{{ 'Total' if en else 'Summe' }}: <strong data-register-total aria-live="polite">{{ '€0' if en else '0 €' }}</strong></p>

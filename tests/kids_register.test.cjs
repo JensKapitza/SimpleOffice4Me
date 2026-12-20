@@ -30,7 +30,12 @@ function fixture(language = "de") {
   touch.value = "touch";
   keyboard.value = "keyboard";
   touch.checked = true;
-  const products = ["1", "2", "3"].map(registerAdd => element({ registerAdd }));
+  const products = ["1", "2", "3", "1", "2", "3", "4", "2", "3"].map((registerAdd, i) => {
+    const button = element({ registerAdd, registerKeyCode: String(i + 1) });
+    button.key = element();
+    button.querySelector = () => button.key;
+    return button;
+  });
   const rows = products.map(() => {
     const row = element();
     row.quantity = element();
@@ -51,8 +56,8 @@ function fixture(language = "de") {
   return { controls, finish, clear, next, status, number, total, shortcuts, touch, keyboard, products, rows };
 }
 
-const qty = f => f.rows.map(row => row.quantity.textContent);
-test("three products, shared mode state, integer totals and isolated receipts", () => {
+const qty = f => f.rows.slice(0, 3).map(row => row.quantity.textContent);
+test("shared mode state, integer totals and isolated receipts", () => {
   const f = fixture();
   assert.equal(f.number.textContent, "1");
   assert.equal(f.finish.disabled, true);
@@ -99,4 +104,22 @@ test("clearing keeps the receipt, and shortcuts ignore repeats or modifiers", ()
   assert.equal(f.total.textContent, "€0");
   assert.equal(f.products[2].attrs["aria-disabled"], "false");
   assert(f.rows.every(row => row.hidden));
+});
+
+test("shortcuts and hints reach produce, fries and all nine articles", () => {
+  const f = fixture();
+  assert.equal(f.products.length, 9);
+  assert(f.products.every(button => button.key.hidden));
+  f.keyboard.checked = true;
+  f.keyboard.fire("change");
+  for (const key of ["4", "7", "9", "0"]) f.controls.fire("keydown", { key });
+  assert.equal(f.total.textContent, "8\u00a0€");
+  assert.deepEqual(f.rows.slice(3).map(row => row.quantity.textContent), ["1", "0", "0", "1", "0", "1"]);
+  assert.equal(f.products[8].attrs["aria-keyshortcuts"], "9");
+  assert.equal(f.products[6].key.hidden, false);
+  f.touch.checked = true;
+  f.touch.fire("change");
+  f.controls.fire("keydown", { key: "9" });
+  assert.equal(f.total.textContent, "8\u00a0€");
+  assert(f.products.every(button => button.key.hidden));
 });

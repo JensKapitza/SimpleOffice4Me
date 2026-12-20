@@ -32,7 +32,7 @@
     <a class="kids-symbol-card" href="{{ url_for('kids_learning.register_game') }}">
       <span aria-hidden="true">🛒</span>
       <strong>{{ 'Play shop' if g.language == 'en' else 'Lernkasse' }}</strong>
-      <small>{{ 'Add three kinds of items and make a play receipt' if g.language == 'en' else 'Artikel antippen, zusammenrechnen und einen Spielbon machen' }}</small>
+      <small>{{ 'Pick groceries and make a play receipt' if g.language == 'en' else 'Artikel antippen, zusammenrechnen und einen Spielbon machen' }}</small>
     </a>
     <a class="kids-symbol-card" href="{{ url_for('kids_numbers.index') }}">
       <span aria-hidden="true">🔢</span>

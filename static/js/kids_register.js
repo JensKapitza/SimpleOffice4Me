@@ -41,8 +41,9 @@
     finish.disabled = clear.disabled = closed || !quantity;
     next.disabled = !closed;
     shortcuts.hidden = !keyboard;
-    products.forEach((button, i) => {
-      if (keyboard) button.setAttribute("aria-keyshortcuts", String(i + 1));
+    products.forEach((button) => {
+      button.querySelector("[data-register-key]").hidden = !keyboard;
+      if (keyboard) button.setAttribute("aria-keyshortcuts", button.dataset.registerKeyCode);
       else button.removeAttribute("aria-keyshortcuts");
     });
   }
@@ -58,7 +59,7 @@
     if (!keyboard || closed || event.defaultPrevented || event.repeat || event.isComposing ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         event.target.matches("input:not([type=radio]), textarea, select, [contenteditable]")) return;
-    const index = ["1", "2", "3"].indexOf(event.key);
+    const index = products.findIndex((button) => button.dataset.registerKeyCode === event.key);
     if (index < 0) return;
     event.preventDefault();
     add(index);
