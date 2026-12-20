@@ -1,0 +1,30 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main class="container py-4">
+  <a href="{{ url_for('documents.detail', document_id=document_id) }}">← {{ 'Back to document' if en else 'Zurück zum Dokument' }}</a>
+  <h1 class="h3 mt-3">{{ 'Network boot preview' if en else 'Netzwerkstart: Vorschau' }}</h1>
+  <p>{{ 'Read-only. Nothing was published or run.' if en else 'Nur Vorschau. Nichts wurde freigegeben oder ausgeführt.' }}</p>
+  {% if status == 'checked' %}
+  <p class="text-break"><strong>SHA-256:</strong> <code>{{ version }}</code></p>
+  <p>{% if preview.clonezilla_hint %}{{ 'Clonezilla layout detected; bootability not verified.' if en else 'Clonezilla-Struktur erkannt; Start nicht bestätigt.' }}{% else %}{{ 'No known Clonezilla layout detected.' if en else 'Keine bekannte Clonezilla-Struktur erkannt.' }}{% endif %}</p>
+  {% if preview.files %}
+  <ul>{% for path, bytes in preview.files %}<li><code>{{ path }}</code> · {{ bytes }} B</li>{% endfor %}</ul>
+  {% endif %}
+  {% if preview.boot_hints %}
+  <p>{{ 'Fixed hints found in the boot configuration (not applied):' if en else 'Bekannte Hinweise in der Startkonfiguration (nicht übernommen):' }}
+     <code>{{ preview.boot_hints | join(', ') }}</code>.</p>
+  {% endif %}
+  <p>{{ 'Verify the original release and test the actual boot path before publishing.' if en else 'Vor einer Freigabe die Originalversion und den tatsächlichen Startweg prüfen.' }}</p>
+  {% else %}
+  <p role="status">
+    {% if status == 'changed' %}{{ 'The document or its version changed. Open the document again.' if en else 'Das Dokument oder seine Version hat sich geändert. Öffne das Dokument erneut.' }}
+    {% elif status == 'large' %}{{ 'The local preview accepts ISO images up to 1 GiB.' if en else 'Die lokale Vorschau akzeptiert ISO-Dateien bis 1 GiB.' }}
+    {% elif status == 'busy' %}{{ 'The local preview is unavailable. Try again later.' if en else 'Die lokale Vorschau ist nicht verfügbar. Versuche es später erneut.' }}
+    {% else %}{{ 'The ISO layout could not be checked within the preview rules.' if en else 'Die ISO-Struktur konnte im Rahmen der Vorschau nicht geprüft werden.' }}
+    {% endif %}
+  </p>
+  {% endif %}
+</main>
+{% endblock %}
