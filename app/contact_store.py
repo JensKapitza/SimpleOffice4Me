@@ -478,7 +478,9 @@ class ContactStore(ContactRecovery):
         line = raw.lstrip()
         if "BEGIN:VCARD" in line.upper() or "END:VCARD" in line.upper():
             return ""
-        key, sep, _ = line.partition(":")
+        # Use the same delimiter rules as the import parser; a colon inside
+        # a quoted parameter cannot introduce a property value.
+        _, sep, _ = split_content_line(line)
         name = vcard_property_name(line)
         if not sep or not re.fullmatch(r"[A-Z0-9-]{1,80}", name):
             return ""

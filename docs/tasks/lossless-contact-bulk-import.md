@@ -96,3 +96,7 @@ The file splitter and single-record validator recognize optional ASCII alphanume
 ## Partial implementation: folded outer envelope markers
 
 The file splitter now detects record boundaries only after assembling each complete logical line, keeping original physical lines in the returned records (with the existing CRLF normalization). Folded grouped vCard 3.0 and ungrouped 4.0 envelopes agree with single-card validation; grouped 4.0, nested starts and malformed continuations remain rejected by the splitter or existing validator before any write. An empty continuation after an apparent end is no longer silently discarded. Five focused regression methods passed on the exact helper; full Store/HTTP/client acceptance and vCard 2.1 remain open.
+
+## Partial implementation: raw property delimiter validation
+
+The shared raw-property safety filter now uses the same quote-aware value delimiter as the vCard import parser. A stored legacy raw property with a colon only inside a quoted parameter is not emitted into a malformed export; its stored value is not rewritten or deleted by export. Valid quoted parameter values, empty property values and the existing structural, size and release guards remain unchanged. This is an export/validation safeguard, not a repair of legacy stored data or a complete parameter grammar validator. Three focused Python regression methods passed in an isolated excerpt harness; the added store export/reimport regression requires hosted CI.
