@@ -6,13 +6,13 @@ transport verbs such as GET/PUT or send/receive.
 from __future__ import annotations
 
 import json
-from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, url_for
 
 from .access_control import audit, is_admin
 from .auth import login_required
 from .federation_store import FederationStore
 from .mini_services import default_config_path
-from .network_boot import DEFAULT_BOOT_SETTINGS, list_assets, load_boot_settings, save_boot_settings
+from .network_boot import DEFAULT_BOOT_SETTINGS, list_assets, load_boot_settings, render_ipxe_usb_script, save_boot_settings
 from .network_boot_federation import fetch_from_offering_peer, replicate_to_storage_peer
 from .translations import translate
 
@@ -37,6 +37,23 @@ def _store() -> FederationStore:
 @admin_required
 def index():
     return _page()
+
+
+@bp.get("/usb-preloader/<firmware>")
+@admin_required
+def usb_preloader(firmware):
+    try:
+        text = render_ipxe_usb_script(firmware, default_config_path())
+    except (OSError, ValueError):
+        return Response(
+            "HTTP(S)-Boot-Adresse und Firmwareprofil prüfen. / Check boot URL and firmware profile.\n",
+            400, {"Cache-Control": "no-store"}, mimetype="text/plain",
+        )
+    return Response(text, 200, {
+        "Content-Disposition": 'attachment; filename="autoexec.ipxe"',
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    }, mimetype="text/plain")
 
 
 def _page(submitted=None, profile_form=None):

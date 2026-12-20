@@ -115,10 +115,10 @@ class Inspector {
     });
   }
 
-  async evaluate(expression, callFrameId) {
+  async evaluate(expression, callFrameId, timeout) {
     const result = await this.send(callFrameId ? 'Debugger.evaluateOnCallFrame' : 'Runtime.evaluate', {
       expression, returnByValue: true, ...(callFrameId ? {callFrameId} : {awaitPromise: true})
-    });
+    }, timeout);
     if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
     return result.result.value;
   }

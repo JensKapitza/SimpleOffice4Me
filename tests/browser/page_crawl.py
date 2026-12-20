@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urldefrag, urljoin, urlparse
 
 
-from route_inventory import NATIVE_ANDROID_PAGES
+from route_inventory import IPXE_MENU_SCRIPT_ROUTES, NATIVE_ANDROID_PAGES
 
 
 CRAWL_SKIP_PREFIXES = (
@@ -134,7 +134,7 @@ def browser_page_candidate(url: str, base_url: str) -> bool:
         return False
     if "/api/" in lowered:
         return False
-    if path in NATIVE_ANDROID_PAGES:
+    if path in NATIVE_ANDROID_PAGES or path in IPXE_MENU_SCRIPT_ROUTES:
         return False
     if path in CRAWL_SKIP_EXACT or any(
         path.startswith(prefix) for prefix in CRAWL_SKIP_PREFIXES
