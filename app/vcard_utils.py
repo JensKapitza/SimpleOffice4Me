@@ -163,7 +163,11 @@ def validate_single_vcard(card: str) -> tuple[list[str], str]:
     if version not in VCARD_VERSIONS:
         raise ValueError("only vCard 3.0 and 4.0 are supported")
     if version_index != 1:
-        raise ValueError("VERSION must immediately follow BEGIN:VCARD")
+        if version == "4.0":
+            raise ValueError("VERSION must immediately follow BEGIN:VCARD")
+        # RFC 2426 permits VERSION anywhere inside a vCard 3.0. Normalize
+        # its position for consumers that parse the properties from index 2.
+        lines.insert(1, lines.pop(version_index))
     if not any(property_name(line) == "FN" for line in lines[2:-1]):
         raise ValueError("vCard requires an FN property")
     return lines, version
