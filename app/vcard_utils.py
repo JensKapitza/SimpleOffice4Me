@@ -63,7 +63,7 @@ def property_signature(line: str) -> str:
 
 
 def matched_raw_property_keys(existing: dict[str, str], incoming: Iterable[str]) -> set[str]:
-    """Reserve exact matches before pairing remaining occurrences by signature."""
+    """Reserve exact matches, then pair only unambiguous remaining occurrences."""
     remaining = Counter(incoming)
     matched = set()
     for key, line in existing.items():
@@ -74,12 +74,10 @@ def matched_raw_property_keys(existing: dict[str, str], incoming: Iterable[str])
     for line, count in remaining.items():
         if count:
             signatures[property_signature(line)] += count
-    for key, line in existing.items():
-        if key in matched:
-            continue
-        signature = property_signature(line)
-        if signatures[signature] > 0:
-            signatures[signature] -= 1
+    unmatched = [(key, property_signature(line)) for key, line in existing.items() if key not in matched]
+    existing_signatures = Counter(signature for _, signature in unmatched)
+    for key, signature in unmatched:
+        if signatures[signature] == 1 and existing_signatures[signature] == 1:
             matched.add(key)
     return matched
 

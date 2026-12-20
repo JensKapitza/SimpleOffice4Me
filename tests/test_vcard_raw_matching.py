@@ -52,3 +52,17 @@ class VcardRawMatchingTests(unittest.TestCase):
             self.assertEqual(Counter((first, second)), Counter(
                 value for key, value in updated["fields"].items() if key.endswith("_x-custom")
             ))
+
+    def test_store_preserves_ambiguous_unknown_values_and_replay_is_idempotent(self):
+        prefix = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:ambiguous-match\r\nFN:Synthetic\r\n"
+        suffix = "END:VCARD\r\n"
+        first, second, new = "X-CUSTOM:first", "X-CUSTOM:second", "X-CUSTOM:new"
+        with tempfile.TemporaryDirectory() as root:
+            store = ContactStore(root)
+            store.upsert_vcard(prefix + first + "\r\n" + second + "\r\n" + suffix, "admin")
+            for _ in range(2):
+                updated = store.conditional_upsert_vcard(
+                    prefix + new + "\r\n" + suffix, "carddav:admin", "ambiguous-match")
+                self.assertEqual(Counter((first, second, new)), Counter(
+                    value for key, value in updated["fields"].items() if key.endswith("_x-custom")
+                ))
