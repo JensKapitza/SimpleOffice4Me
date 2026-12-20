@@ -208,6 +208,11 @@ def exercise_mixed_intake(browser):
     inbox = browser.page("/inventory/capture")
     path = inbox.select_one('a[href="/inventory/capture/intake"]')["href"]
     image = image_file("Marke: Synthetic Pencil")
+    # These presentation assertions intentionally use German copy.
+    browser.request("/documents/settings/language", fields={
+        "_csrf_token": browser.csrf(path), "language": "de",
+    })
+    assert browser.page(path).html["lang"] == "de"
     csrf = browser.csrf(path)
 
     def capture(code, *, photo=True):

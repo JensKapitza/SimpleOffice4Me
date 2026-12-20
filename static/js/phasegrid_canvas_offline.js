@@ -3,6 +3,7 @@
   'use strict';
   const input = document.querySelector('#canvas-input'), results = document.querySelector('#canvas-results');
   const status = document.querySelector('#canvas-state'), maxBytes = 16 * 1024 * 1024 + 128 * 1024;
+  const en = document.documentElement?.lang === 'en';
   let urls = [], revision = 0;
   function clear() {
     results.replaceChildren();
@@ -34,7 +35,7 @@
     const file = input.files[0];
     if (!file) { input.disabled = false; status.textContent = ''; return; }
     input.disabled = true;
-    status.textContent = 'Archiv wird geprüft …';
+    status.textContent = en ? 'Checking archive …' : 'Archiv wird geprüft …';
     try {
       if (file.size > maxBytes) throw new Error('size');
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -47,15 +48,19 @@
         const li = document.createElement('li');
         li.append(link(entry.name, entry.name, entry.content, 'canvas-file'));
         if (entry.metadata.length) {
-          li.append(' · ', link('Metadaten speichern', metadataName(entry.name, usedNames), entry.metadata, 'canvas-meta'));
+          li.append(' · ', link(en ? 'Save metadata' : 'Metadaten speichern', metadataName(entry.name, usedNames), entry.metadata, 'canvas-meta'));
         }
         results.append(li);
       }
-      status.textContent = entries.length + ' Dateien erfolgreich geprüft.';
+      status.textContent = en
+        ? `${entries.length} ${entries.length === 1 ? 'file' : 'files'} verified.`
+        : entries.length + ' Dateien erfolgreich geprüft.';
     } catch (error) {
       if (current !== revision) return;
       clear();
-      status.textContent = 'Ungültiges oder beschädigtes Archiv. Es wurde keine Datei ausgegeben.';
+      status.textContent = en
+        ? 'Invalid or damaged archive. No files were exported.'
+        : 'Ungültiges oder beschädigtes Archiv. Es wurde keine Datei ausgegeben.';
     } finally { if (current === revision) input.disabled = false; }
   });
   window.addEventListener('pagehide', () => {

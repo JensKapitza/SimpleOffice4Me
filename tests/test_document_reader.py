@@ -344,6 +344,8 @@ class ReaderRoutesTests(unittest.TestCase):
         ReadingStateStore(self.documents).save_progress(
             doc_id, "admin", {"chapter": "0", "anchor": "", "offset": 0}, 50, reader_version(doc),
         )
+        broken = store.import_upload(io.BytesIO(b"not an epub"), "Unreadable.epub", "admin")
+        broken_id = broken["document_id"]
         cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
         with make_server("127.0.0.1", 0, app, threaded=True) as server:
             origin = f"http://127.0.0.1:{server.server_port}"
@@ -381,6 +383,31 @@ class ReaderRoutesTests(unittest.TestCase):
                                         self.assertTrue(page.evaluate(
                                             "document.documentElement.scrollWidth <= window.innerWidth"
                                         ))
+                                        # The same locale must persist when an EPUB cannot be opened.
+                                        response = page.goto(origin + f"/documents/reader/{broken_id}")
+                                        self.assertEqual(422, response.status)
+                                        warning = main.get_by_role("alert")
+                                        expect(warning.get_by_role("heading", level=1)).to_have_text(
+                                            "This document cannot be opened in the Reader" if language == "en"
+                                            else "Dokument kann nicht im Reader geöffnet werden"
+                                        )
+                                        details = main.get_by_role("link", name=(
+                                            "Document details" if language == "en" else "Dokumentdetails"
+                                        ), exact=True)
+                                        original = main.get_by_role("link", name=(
+                                            "Open original" if language == "en" else "Original öffnen"
+                                        ), exact=True)
+                                        expect(original).to_be_visible()
+                                        expect(original).to_have_attribute("target", "_blank")
+                                        self.assertTrue(page.evaluate(
+                                            "document.documentElement.scrollWidth <= window.innerWidth"
+                                        ))
+                                        main.locator('a[href="/documents/reader"]').focus()
+                                        page.keyboard.press("Tab")
+                                        expect(details).to_be_focused()
+                                        with page.expect_navigation():
+                                            details.press("Enter")
+                                        self.assertEqual(origin + f"/documents/{broken_id}", page.url)
                     finally:
                         chromium.close()
             finally:
@@ -684,6 +711,36 @@ class ReaderRoutesTests(unittest.TestCase):
         page = self.client.get(f"/documents/reader/{broken['document_id']}")
         self.assertEqual(422, page.status_code)
         self.assertIn("nicht im Reader", page.get_data(as_text=True))
+
+    def test_reader_error_labels_follow_the_selected_language(self):
+        from bs4 import BeautifulSoup
+
+        store = DocumentStore(self.documents)
+        doc = store.import_upload(io.BytesIO(b"not an epub"), "Unreadable.epub", "admin")
+        doc_id = doc["document_id"]
+        before = store.get_document(doc_id)
+        for language, heading, reason, actions in (
+            ("de", "Dokument kann nicht im Reader geöffnet werden",
+             "Das Dokument konnte nicht sicher verarbeitet werden", ("Dokumentdetails", "Original öffnen")),
+            ("en", "This document cannot be opened in the Reader",
+             "This document could not be processed safely", ("Document details", "Open original")),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.get(f"/documents/reader/{doc_id}")
+                self.assertEqual(422, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                self.assertEqual(language, page.html["lang"])
+                main = page.select_one("#main-content")
+                self.assertEqual(heading, main.h1.get_text(strip=True))
+                self.assertIn(reason, main.select_one('[role="alert"]').get_text(" ", strip=True))
+                detail, original = main.select(".btn")
+                self.assertEqual(actions, (detail.get_text(strip=True), original.get_text(strip=True)))
+                self.assertEqual(f"/documents/{doc_id}", detail["href"])
+                self.assertIn(doc_id, original["href"])
+                self.assertEqual({"noopener", "noreferrer"}, set(original["rel"]))
+        self.assertEqual(before, store.get_document(doc_id))
 
     def test_reader_api_does_not_return_internal_validation_error_text(self):
         version = reader_version(DocumentStore(self.documents).get_document(
