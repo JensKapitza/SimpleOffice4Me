@@ -17,6 +17,7 @@ from .network_boot import (
     load_boot_settings,
     render_ipxe,
     render_ipxe_menu,
+    render_ipxe_menu_choice,
     safe_asset_path,
     save_boot_settings,
     store_asset,
@@ -91,6 +92,18 @@ def ipxe_menu():
         text = render_ipxe_menu(request.args.get("arch", ""), _config_path())
     except ValueError:
         return Response("boot menu unavailable\n", 404, {"Cache-Control": "no-store"})
+    return Response(text, 200, {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"})
+
+
+@bp.get("/choice")
+def ipxe_menu_choice():
+    try:
+        text = render_ipxe_menu_choice(
+            request.args.get("arch", ""), request.args.get("profile", ""),
+            request.args.get("rev", ""), _config_path(),
+        )
+    except ValueError:
+        return Response("boot menu selection unavailable\n", 404, {"Cache-Control": "no-store"})
     return Response(text, 200, {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"})
 
 

@@ -66,7 +66,13 @@ class HttpBootLifecycleTests(unittest.TestCase):
         response = self.client.get(menu_path)
         self.assertEqual(200, response.status_code)
         self.assertEqual("no-store", response.headers["Cache-Control"])
-        self.assertIn("ipxe?profile=live", response.text)
+        self.assertIn("choice?profile=live", response.text)
+        choice = next(line.split()[2] for line in response.text.splitlines() if "choice?profile=" in line)
+        selected = self.client.get("/network-boot/" + choice)
+        self.assertIn("sanboot https://boot.example.test/network-boot/files/live.iso", selected.text)
+        settings["profiles"][0]["enabled"] = False
+        save_boot_settings(settings, self.path)
+        self.assertEqual(404, self.client.get("/network-boot/" + choice).status_code)
 
     def test_guided_profile_create_update_delete_preserves_settings_and_assets(self):
         save_boot_settings({"tftp_port": 1069}, self.path)
