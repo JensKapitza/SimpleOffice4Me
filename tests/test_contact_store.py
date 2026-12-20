@@ -240,6 +240,30 @@ class ContactStoreTest(unittest.TestCase):
             self.assertEqual(23, store.import_vcards(cards, "admin"))
             self.assertEqual(23, len(store.contacts("admin")))
 
+    def test_bulk_vcard_rejects_unretainable_raw_property_before_writing(self):
+        for raw in ("X-DETAIL:" + "a" * 4000, "X-DETAIL:BEGIN:VCARD"):
+            with self.subTest(raw_length=len(raw)), tempfile.TemporaryDirectory() as temp:
+                store = ContactStore(temp)
+                existing = store.upsert({"display_name": "Existing"}, "admin")
+                before = store.contacts("admin")
+                bad = self._bulk_card("bad-extra", "Bad").replace("END:VCARD", raw + "\r\nEND:VCARD")
+                with self.assertRaisesRegex(ValueError, "without loss"):
+                    store.import_vcards(self._bulk_card("first", "First") + bad, "admin")
+                self.assertEqual(before, store.contacts("admin"))
+                self.assertEqual(existing, store.get(existing["contact_id"], "admin"))
+
+    def test_vcard_raw_property_at_limit_roundtrips(self):
+        from app.vcard_utils import unfold_vcard_lines
+
+        raw = "X-DETAIL:" + "a" * (4000 - len("X-DETAIL:"))
+        card = self._bulk_card("raw-limit", "Synthetic").replace("END:VCARD", raw + "\r\nEND:VCARD")
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            self.assertEqual(1, store.import_vcards(card, "admin"))
+            contact = store.get("raw-limit", "admin")
+            self.assertIn(raw, contact["fields"].values())
+            self.assertIn(raw, unfold_vcard_lines(store.vcard("raw-limit", "admin")))
+
     def test_invalid_embedded_photo_is_rejected_during_import(self):
         with tempfile.TemporaryDirectory() as temp:
             store = ContactStore(Path(temp))

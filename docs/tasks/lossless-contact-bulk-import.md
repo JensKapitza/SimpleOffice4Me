@@ -28,3 +28,7 @@ The existing shared file-import preflight now rejects multiple records mapping t
 ## Partial implementation: repeated category and group properties
 
 Multiple CATEGORIES and X-SIMPLEOFFICE-GROUP properties in one card now accumulate their values rather than replacing earlier lines. Existing metadata normalization, deduplication and the 100-value limit are retained. Empty lines do not erase earlier values in the same card; an explicitly empty group list still clears existing groups on the normal full update path. Original property parameters and values beyond the existing metadata limit are not yet preserved by this change. Android batch processing remains open.
+
+## Partial implementation: explicit rejection of unretainable raw properties
+
+The shared parser rejects an additional property if the existing raw-property safety filter would truncate or discard it. In bulk file import this happens during preflight, before any contact writes. The existing 4,000-character non-photo raw-line limit, separate embedded-photo limit and export filtering remain unchanged; this is an explicit failure instead of silent loss, not an increase of supported property size. Whitespace normalization, first-value labels and Android batch processing remain open.

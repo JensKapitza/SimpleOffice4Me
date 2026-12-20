@@ -891,6 +891,8 @@ class ContactStore(ContactRecovery):
                     if any(item in {"ENCODING=B", "ENCODING=BASE64"} for item in params) or raw_value.casefold().startswith("data:image/"):
                         ContactStore._decode_embedded_photo_line(raw)
                 safe = ContactStore._safe_raw_vcard_line(raw)
+                if safe != raw.strip():
+                    raise ValueError("vCard property cannot be preserved without loss")
                 if safe:
                     values[f"custom_vcard_{extra_index:03d}_{name.casefold()}"] = safe
                     extra_index += 1
