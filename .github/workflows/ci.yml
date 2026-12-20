@@ -137,6 +137,7 @@ jobs:
             sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
           fi
           pdftoppm -v
+          python -m unittest -v tests.test_finance_scan_rows
           python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility
@@ -261,6 +262,7 @@ jobs:
           tests.test_kids_shinobi
           tests.test_kids_shinobi_browser
           tests.test_kids_kitchen
+          tests.test_kids_register
           tests.test_invoice_icons_browser
           tests.test_personnel_time_analytics.PersonnelTimeAnalyticsTest.test_team_day_fields_are_configurable_in_browser
           tests.test_personnel_guided_clock.PersonnelGuidedClockTest.test_focused_clock_at_mobile_width_returns_and_punches_by_keyboard
@@ -274,10 +276,22 @@ jobs:
           tests.test_pwa_navigation_browser
           tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
+      - name: Verify slideshow frame geometry in mobile and desktop Chromium
+        env:
+          SIMPLEOFFICE_SLIDESHOW_FRAME_BROWSER: '1'
+        run: python -m unittest -v tests.test_slideshow_frontend.SlideshowFrontendTest.test_slideshow_frame_keeps_active_image_and_focus_in_chromium
       - name: Verify bilingual Reader shelf in Chromium
         env:
           SIMPLEOFFICE_READER_SHELF_BROWSER: '1'
         run: python -m unittest -v tests.test_document_reader.ReaderRoutesTests.test_shelf_language_preserves_titles_and_keyboard_filter
+      - name: Verify original labels and return links in the opened Reader
+        env:
+          SIMPLEOFFICE_READER_OPEN_LABELS_BROWSER: '1'
+        run: python -m unittest -v tests.test_reader_original_labels.ReaderOriginalLabelsTests.test_opened_reader_original_labels_and_keyboard_back_links
+      - name: Verify Reader voice language selection with keyboard in Chromium
+        env:
+          SIMPLEOFFICE_READER_VOICE_BROWSER: '1'
+        run: python -m unittest -v tests.test_reader_read_aloud.ReaderReadAloudTests.test_voice_language_select_is_keyboard_accessible_without_changing_ui_language
       - name: Verify selected PDF highlight in Chromium
         env:
           SIMPLEOFFICE_READER_MARK_BROWSER: '1'
@@ -296,6 +310,10 @@ jobs:
         env:
           SIMPLEOFFICE_FINANCE_TEXT_BROWSER: '1'
         run: python -m unittest -v tests.test_finance_original_text_browser.FinanceOriginalTextBrowserTests.test_bank_and_receipt_values_are_not_translated
+      - name: Verify literal document search excerpts in Chromium
+        env:
+          SIMPLEOFFICE_DOCUMENT_EXCERPT_BROWSER: '1'
+        run: python -m unittest -v tests.test_document_search_excerpt.DocumentSearchExcerptHttpTests.test_text_match_preserves_filename_and_original_highlight
       - name: Verify browser folder conflicts before HTTP batching
         run: |
           python - <<'PY'
@@ -320,6 +338,13 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
               raise SystemExit("Required navigation keyboard acceptance did not pass")
           PY
+      - name: Verify wrapped Android FFmpeg status in Chromium
+        env:
+          SIMPLEOFFICE_ANDROID_DIAGNOSTIC_BROWSER: '1'
+        run: >-
+          python -m unittest -v
+          tests.test_optional_local_setup.OptionalLocalSetupTests.test_android_existing_unusable_ffmpeg_is_reported_as_unavailable
+          tests.test_optional_local_setup.OptionalLocalSetupTests.test_android_ffmpeg_missing_badge_wraps_in_chromium
       - name: Verify mobile feature index direct navigation and denied access
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
@@ -365,6 +390,10 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != len(required) or result.skipped:
               raise SystemExit("Required scan template browser acceptance did not pass")
           PYTHON
+      - name: Verify full bank statement purposes can be opened by keyboard
+        env:
+          SIMPLEOFFICE_FINANCE_SCAN_BROWSER: '1'
+        run: python -m unittest -v tests.test_scan_batch_purpose_template.StatementBatchPurposeTests.test_long_purposes_open_by_keyboard_without_navigation
       - name: Verify the downloaded PhasePack decoder in offline Chromium
         env:
           SIMPLEOFFICE_PHASEPACK_BROWSER: '1'
@@ -439,6 +468,10 @@ jobs:
           path: ${{ runner.temp }}/linux-preset-previews/*.png
           if-no-files-found: error
           retention-days: 7
+      - name: Verify the private project timer returns after login in Chromium
+        env:
+          SIMPLEOFFICE_PRIVATE_CLOCK_LOGIN_BROWSER: '1'
+        run: python -m unittest -v tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_private_clock_bookmark_returns_using_keyboard_after_language_switch
       - name: Validate rendered folder-picker HTML5
         shell: bash
         run: |

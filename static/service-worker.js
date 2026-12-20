@@ -1,7 +1,7 @@
 "use strict";
 
 const CACHE_PREFIX = "simpleoffice-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v3`;
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 const OFFLINE_URL = "/static/offline.html";
 const CLOCK_OFFLINE_URL = "/static/offline-clock.html";
 const SHELL_ASSETS = [
