@@ -294,6 +294,11 @@ class FinanceStore:
     def preview_bank_transaction_states(self, account_id: str, actor: str, transactions: list[dict[str, Any]]) -> list[str]:
         actor, account_id = self._actor(actor), text(account_id, 100)
         states = []
+        # Only earlier rows that commit would insert participate in the preview.
+        # Keep the overlay local to this statement; never write preview data.
+        seen_ids: set[str] = set()
+        seen_fingerprints: set[str] = set()
+        seen_references: dict[tuple[str, str, int, str, str], set[str]] = {}
         with self._db() as db:
             db.execute("BEGIN")
             account = db.execute("SELECT owner FROM finance_account WHERE account_id=?", (account_id,)).fetchone()
@@ -304,8 +309,29 @@ class FinanceStore:
                 row["fingerprint"] = transaction_fingerprint(row)
                 for field in ("bank_transaction_id", "end_to_end_id", "mandate_id"):
                     row[field] = text(row.get(field), 300)
+                bank_id = row["bank_transaction_id"]
                 _, state = self._find_bank_duplicate(db, row)
-                states.append("new" if state == "distinct" else "existing" if state == "existing" else "possible_duplicate")
+                if state == "existing" or (bank_id and bank_id in seen_ids):
+                    states.append("existing")
+                    continue
+                sender = incoming_duplicate_sender(row)
+                reference_keys = [
+                    (field, row[field], row["amount_cents"], row["booking_date"], currency(row.get("currency")))
+                    for field in ("end_to_end_id", "mandate_id") if row[field]
+                ]
+                # Mirror the persisted lookup: unknown senders are conservative,
+                # but two different known incoming senders cannot match a reference.
+                for key in reference_keys:
+                    senders = seen_references.setdefault(key, set())
+                    if senders and (not sender or "" in senders or sender in senders):
+                        state = "likely_duplicate"
+                    senders.add(sender)
+                if state == "distinct" and row["fingerprint"] in seen_fingerprints:
+                    state = "possible_duplicate"
+                if bank_id:
+                    seen_ids.add(bank_id)
+                seen_fingerprints.add(row["fingerprint"])
+                states.append("new" if state == "distinct" else "possible_duplicate")
         return states
 
     def import_bank_transaction(self, values: dict[str, Any], actor: str) -> tuple[dict[str, Any], str]:

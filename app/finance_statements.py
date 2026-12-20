@@ -371,11 +371,18 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
         dates: list[str] = []
         statement_currency = _camt_account_currency(account)
         for entry in [node for node in list(container) if _local(node.tag) == "Ntry"]:
-            amount_node = next((child for child in list(entry) if _local(child.tag) == "Amt"), None)
-            if amount_node is None or not text(amount_node.text, 100):
-                continue
-            cents = _amount_cents(amount_node.text)
+            amount_nodes = [child for child in entry if _local(child.tag) == "Amt"]
+            if len(amount_nodes) != 1 or len(amount_nodes[0]):
+                raise ValueError("CAMT-Buchung ohne eindeutigen Betrag")
+            amount_node = amount_nodes[0]
+            amount_text = (amount_node.text or "").strip()
+            # XML decimal amounts are unsigned here; CdtDbtInd supplies the direction.
+            if len(amount_text) > 100 or not re.fullmatch(r"\+?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", amount_text):
+                raise ValueError("CAMT-Buchung mit ungueltigem Betrag")
+            cents = _amount_cents(amount_text)
             indicator = _first_text(entry, "CdtDbtInd").upper()
+            if indicator not in {"CRDT", "DBIT"}:
+                raise ValueError("CAMT-Buchung ohne gueltige Soll-/Haben-Kennzeichnung")
             credit = indicator == "CRDT"
             if not credit:
                 cents = -abs(cents)
@@ -519,9 +526,9 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
             if match.group("mark") in {"D", "RC"}:
                 cents = -cents
             rest = text(match.group("rest"), 2000)
-            bank_id = ""
-            if "//" in rest:
-                bank_id = text(rest.split("//", 1)[1].splitlines()[0], 300)
+            # Field 61 supplementary details start on a separate line.
+            reference_line = match.group("rest").partition("\n")[0]
+            bank_id = text(reference_line.partition("//")[2], 300)
             details = ""
             if index + 1 < len(tags) and tags[index + 1].group(1) == "86":
                 details = tags[index + 1].group(2).strip()
