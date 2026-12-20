@@ -2,7 +2,7 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 {% set en = g.language == 'en' %}
-<main class="container py-4">
+<main id="main-content" class="container py-4">
   <a href="{{ url_for('documents.detail', document_id=document_id) }}">← {{ 'Back to document' if en else 'Zurück zum Dokument' }}</a>
   <h1 class="h3 mt-3">{{ 'Network boot preview' if en else 'Netzwerkstart: Vorschau' }}</h1>
   <p>{{ 'Read-only. Nothing was published or run.' if en else 'Nur Vorschau. Nichts wurde freigegeben oder ausgeführt.' }}</p>
