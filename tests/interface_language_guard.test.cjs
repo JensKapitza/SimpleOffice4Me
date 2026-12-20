@@ -14,13 +14,13 @@ function exercise(script, {withFetch = true, status = 204, response = null} = {}
   let posts = [];
   let dirty = [];
   const inFlight = [];
-  const pending = {hidden: true}, error = {hidden: true}, saved = {hidden: true}, attributes = new Map();
+  const pending = {hidden: true}, savingHint = {hidden: true}, error = {hidden: true}, saved = {hidden: true}, attributes = new Map();
   class Form {
     constructor(language = true) { this.language = language; }
     dataset = {};
     action = "/documents/settings/language";
     matches(selector) { return this.language && selector === "[data-interface-language-change]"; }
-    querySelector(selector) { return selector.includes("saved-with-edits") ? saved : selector.includes("pending") ? pending : error; }
+    querySelector(selector) { return selector.includes("saved-with-edits") ? saved : selector.includes("pending") ? pending : selector.includes("saving") ? savingHint : error; }
     getAttribute(key) { return attributes.get(key); }
     setAttribute(key, value) { attributes.set(key, value); }
     removeAttribute(key) { attributes.delete(key); }
@@ -32,8 +32,8 @@ function exercise(script, {withFetch = true, status = 204, response = null} = {}
       if (event === "submit" && !capture) handler = callback;
     },
     querySelectorAll(selector) {
-      assert.match(selector, /data-so-dirty/);
-      return selector.includes('data-so-async-save') ? [...dirty, ...inFlight] : dirty;
+      assert.match(selector, /data-so-dirty|data-so-async-save/);
+      return [...(selector.includes('data-so-dirty') ? dirty : []), ...(selector.includes('data-so-async-save') ? inFlight : [])];
     },
   };
   const window = {location: {reload() { reloads += 1; }}};
@@ -44,7 +44,7 @@ function exercise(script, {withFetch = true, status = 204, response = null} = {}
   };
   vm.runInNewContext(script, {document, window, HTMLFormElement: Form, FormData, URLSearchParams});
   return {
-    form, pending, error, saved, posts,
+    form, pending, savingHint, error, saved, posts,
     setDirty(forms) { dirty = forms; },
     setIntakeSaving(active) { inFlight.length = 0; if (active) inFlight.push(new Form(false)); },
     submitEditedOtherForm() {
@@ -135,10 +135,15 @@ test("language choice waits for an already active inventory save", async () => {
   const view = exercise(bundle);
   view.setIntakeSaving(true); // The document-level dirty flag is already cleared.
   assert.equal(await view.submit([]), true);
-  assert.equal(view.pending.hidden, false);
+  assert.equal(view.pending.hidden, true);
+  assert.equal(view.savingHint.hidden, false);
   assert.equal(view.posts.length, 0);
   assert.equal(view.reloads, 0);
   view.setIntakeSaving(false);
+  assert.equal(await view.submit([{}]), true);
+  assert.equal(view.savingHint.hidden, true);
+  assert.equal(view.pending.hidden, false);
+  assert.equal(view.posts.length, 0);
   assert.equal(await view.submit([]), true);
   assert.equal(view.posts.length, 1);
   assert.equal(view.reloads, 1);
