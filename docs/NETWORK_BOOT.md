@@ -175,3 +175,66 @@ Bootdateien und Kernel-Parameter auf dem tatsächlichen Client.
 `tests.test_mini_services` und `tests.test_mini_control_api`: 47 Tests erfolgreich,
 einschließlich Auth/CSRF, deaktivierter Auslieferung, Range-Requests, fehlenden
 Dateien, Recovery, privater paralleler Uploads und Scan ohne Image-Hashing.
+
+## Clonezilla Live: Sicherung auf ein separates SSH-Ziel
+
+Arbeitsstrecke aus [#1795](https://github.com/JensKapitza/SimpleOffice4Me/issues/1795).
+Die Konfiguration unten nutzt vorhandene Funktionen; ein vollständiger Boot-,
+Sicherungs- und Rücksicherungslauf über SimpleOffice ist damit noch nicht
+als getestet ausgewiesen. Erst in einer Wegwerf-VM oder einem abgeschotteten
+Wartungsnetz prüfen. Normalen DHCP, TFTP-Status und Standardprofil unverändert lassen.
+
+### Bootquelle vorbereiten
+
+1. Ein offizielles Clonezilla-Live-AMD64-ZIP verwenden und dessen Prüfsumme
+   anhand der signierten Upstream-Prüfsummendatei verifizieren. Kernel, Initrd und
+   SquashFS müssen aus genau derselben Ausgabe stammen.
+2. Unter dem vorhandenen Boot-Asset-Verzeichnis drei Dateien bereitstellen:
+   `clonezilla/vmlinuz`, `clonezilla/initrd.img` und
+   `clonezilla/filesystem.squashfs`. Dieses Verzeichnis liefert bei aktiviertem
+   Bootdienst öffentlich erreichbare Bootdateien aus, niemals private Images,
+   Konfigurationen mit Geheimnissen oder Schlüssel.
+3. Unter **Mini Services → Netzwerkboot → Bootprofile** bewusst ein zusätzliches
+   Profil `clonezilla-sicherung` im Modus **Kernel/Initrd** anlegen. Pfade relativ
+   zum Boot-Asset-Verzeichnis wählen; für x86-64 nur die passenden Codes des
+   eigenen Netzes, üblich BIOS `0` und UEFI x64 `7,9`. Nicht als Standardprofil
+   setzen. Als Startparameter für den isolierten Test:
+   ```text
+   boot=live config components noswap ip=dhcp ocs_live_batch=no fetch=http://192.0.2.10:8080/network-boot/files/clonezilla/filesystem.squashfs
+   ```
+   `192.0.2.10:8080` ist ein Dokumentationsplatzhalter. Durch die vom
+   Live-Client erreichbare, ausdrücklich eingerichtete Boot-Adresse ersetzen.
+   Klartext-HTTP höchstens im isolierten Bootnetz für öffentliche, vorab
+   verifizierte Bootdateien verwenden; es ist **nicht** der Backuptransport.
+4. Über den vorhandenen PXE-/iPXE-Startweg nur das Testgerät starten, z. B. über
+   einen ausdrücklich ausgewählten iPXE-Menüeintrag für
+   `/network-boot/ipxe?profile=clonezilla-sicherung` auf dem Bootserver.
+   Firmware, Bootloader und Secure-Boot-Vertrauen getrennt prüfen; nicht
+   deaktivieren, um einen nicht belegten Bootpfad zu erzwingen. Falls der
+   Netzwerkstart noch nicht eingerichtet ist, lässt sich der SSH-Teil
+   unabhängig davon mit dem offiziellen USB-Bootmedium abnehmen.
+
+### SSH-Ziel und Spielraum der Abnahme
+
+- Auf einem separaten, vom Live-System erreichbaren OpenSSH-/NAS-Ziel ein
+  ausschließlich dafür eingerichtetes Konto mit Schreibrecht im eigenen
+  Sicherungsverzeichnis verwenden. Hostschlüssel über einen vertrauenswürdigen
+  Weg vergleichen, Kennwort oder Schlüssel nur im vorgesehenen Anmeldeweg
+  verwenden, niemals im iPXE-Text, in Kernel-Argumenten oder HTTP-Assets.
+- In Clonezilla **device-image → ssh_server** wählen, Host/Port, Konto und
+  Sicherungsverzeichnis bestätigen. Clonezilla bindet es als
+  `/home/partimag` ein. Die integrierte SimpleOffice-SFTP-Dokumentablage
+  nicht als austauschbare Gegenstelle betrachten: ihr Dateimodell und
+  Schreiblimits sind nicht mit großen Clonezilla-Imageordnern abgenommen.
+- Nur **savedisk** (Datenträger) oder **saveparts** (Partitionen) wählen,
+  Quelle nach Modell und Größe prüfen, eindeutigen Image-Namen verwenden,
+  Imageprüfung durchführen. Die resultierende Verzeichnisstruktur samt
+  Clonezilla-Metadaten beibehalten, nicht in ZIP oder ein Eigenformat umwandeln.
+- Ein abgebrochener Transfer oder eine nur sichtbare Datei ist kein erfolgreicher
+  Backupnachweis. Separat ausweisen: erstellt → Imageprüfung bestanden →
+  auf eine zweite leere Testplatte mit normalem Clonezilla zurückgesichert und
+  Testdaten gelesen. Niemals automatisch eine echte Zielplatte überschreiben.
+
+Quellen: [Clonezilla Live auf PXE](https://clonezilla.org/livepxe.php),
+[Clonezilla Live: Speichern und SSH-Repository](https://clonezilla.org/clonezilla-usage/general-live-use.php),
+[Clonezilla: Image-Erstellung und Prüfung](https://clonezilla.org/show-live-doc-content.php?lt=&topic=clonezilla-live%2Fdoc%2F01_Save_disk_image).
