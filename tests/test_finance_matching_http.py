@@ -201,7 +201,11 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
         confirmed_page = self.client.get(url)
         self.assertEqual('no-store', confirmed_page.headers['Cache-Control'])
-        row = BeautifulSoup(confirmed_page.data, 'html.parser').select_one('[data-confirmed-match]')
+        page = BeautifulSoup(confirmed_page.data, 'html.parser')
+        self.assertIn('-24,90 EUR', page.select_one('section .row').get_text(" ", strip=True))
+        self.assertEqual('Zahlungsbetrag: 24,90 · bereits zugeordnet: 10,00 · offen: 14,90',
+                         page.select_one('[data-allocation-summary]').get_text(" ", strip=True))
+        row = page.select_one('[data-confirmed-match]')
         self.assertIn('Manuell zugeordnet', row.get_text(" ", strip=True))
         self.assertEqual(['Nordlicht Design', 'NLD-124'],
                          [label.get_text(strip=True) for label in row.select('[translate=no]')])
@@ -210,8 +214,16 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
             hidden = BeautifulSoup(self.client.get(url).data, 'html.parser').select_one('[data-confirmed-match]')
             self.assertIn('Belegdetails nicht verfügbar', hidden.get_text(" ", strip=True))
             self.assertNotIn('Nordlicht Design', hidden.get_text(" ", strip=True))
-            self.assertNotIn(receipt_id, hidden.get_text(" ", strip=True))
+            self.assertNotIn(receipt_id, str(hidden))
             self.assertEqual('10,00 EUR', hidden.select_one('[data-confirmed-allocation]').get_text(strip=True))
+        with self.client.session_transaction() as state:
+            state['simpleoffice_language'] = 'en'
+        english = BeautifulSoup(self.client.get(url).data, 'html.parser')
+        self.assertEqual('Payment amount: 24.90 · already assigned: 10.00 · open: 14.90',
+                         english.select_one('[data-allocation-summary]').get_text(" ", strip=True))
+        self.assertEqual('10.00 EUR', english.select_one('[data-confirmed-allocation]').get_text(strip=True))
+        with self.client.session_transaction() as state:
+            state['simpleoffice_language'] = 'de'
         repeated = self.client.post(form['action'], data={'receipt_id': receipt_id, 'allocated_amount': '10.00'},
                                     headers=headers, follow_redirects=True)
         self.assertIn('Beleg zugeordnet.', repeated.get_data(as_text=True))
