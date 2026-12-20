@@ -17,6 +17,7 @@ VCARD_VERSIONS = {"3.0", "4.0"}
 # RFC 2426 section 4 allows an optional group on each outer marker.
 _BEGIN_VCARD = re.compile(r"(?:[A-Za-z0-9-]+\.)?BEGIN:VCARD", re.ASCII | re.IGNORECASE)
 _END_VCARD = re.compile(r"(?:[A-Za-z0-9-]+\.)?END:VCARD", re.ASCII | re.IGNORECASE)
+_PROPERTY_IDENTIFIER = re.compile(r"(?:[A-Za-z0-9-]+\.)?([A-Za-z0-9-]+)")
 _SAFE_RESOURCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$")
 
 
@@ -87,7 +88,9 @@ def matched_raw_property_keys(existing: dict[str, str], incoming: Iterable[str])
 
 def property_name(line: str) -> str:
     header = str(line).partition(":")[0]
-    return header.split(";", 1)[0].rsplit(".", 1)[-1].upper()
+    # RFC 2426 section 4 and RFC 6350 section 3.3 allow one ASCII group.
+    match = _PROPERTY_IDENTIFIER.fullmatch(header.split(";", 1)[0])
+    return match.group(1).upper() if match else ""
 
 
 def unfold_vcard_lines(card: str) -> list[str]:
@@ -172,6 +175,8 @@ def validate_single_vcard(card: str) -> tuple[list[str], str]:
     # BEGIN/END. This includes malformed, grouped and parameterized markers.
     if any(property_name(line) in {"BEGIN", "END"} for line in lines[1:-1]):
         raise ValueError("unexpected vCard envelope property inside record")
+    if any(not property_name(line) or not split_content_line(line)[1] for line in lines[1:-1]):
+        raise ValueError("vCard property is malformed")
 
     versions = [
         (index, line.partition(":")[2].strip())
