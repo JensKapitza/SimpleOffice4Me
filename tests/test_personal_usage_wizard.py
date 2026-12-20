@@ -286,3 +286,74 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertEqual(403, other.get(CLOCK).status_code)
         self.assertNotIn(b"Laufende Projektzeit stoppen", other.get("/funktionen").data)
         self.assertEqual(303, self.usage("team", other, csrf).status_code)
+
+    @skipUnless(os.environ.get("SIMPLEOFFICE_PRIVATE_CLOCK_INDEX_BROWSER") == "1",
+                "Run via the named private timer index browser acceptance")
+    def test_revoked_timer_owner_can_reach_stop_link_with_keyboard_on_mobile_and_desktop(self):
+        from threading import Thread
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        account = app.test_client()
+        with app.app_context():
+            connection = db.get_db()
+            connection.execute(
+                "INSERT INTO user(username,password,created_at,updated_at) VALUES(?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                ("browser-revoked", generate_password_hash("test-only-api-password")),
+            )
+            connection.commit()
+        self._login(account, "browser-revoked")
+        with account.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
+        csrf = self._csrf_headers(account, SETUP)
+        self.assertEqual(303, self.usage("solo_projects", account, csrf).status_code)
+        self.assertEqual(303, self.action(
+            account, csrf, action="start", project_id=self.project["project_id"]
+        ).status_code)
+        with app.app_context():
+            connection = db.get_db()
+            user_id = connection.execute(
+                "SELECT id FROM user WHERE username=?", ("browser-revoked",)
+            ).fetchone()[0]
+            connection.execute(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES(?,?,?,CURRENT_TIMESTAMP)",
+                (user_id, "projects", 0),
+            )
+            connection.commit()
+        cookie = account.get_cookie(app.config.get("SESSION_COOKIE_NAME", "session"))
+        self.assertIsNotNone(cookie)
+
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    for width in (390, 1280):
+                        with self.subTest(width=width), browser.new_context(
+                            viewport={"width": width, "height": 850},
+                        ) as context:
+                            context.add_cookies([{
+                                "name": cookie.key, "value": cookie.value, "url": origin,
+                            }])
+                            page = context.new_page()
+                            response = page.goto(origin + "/funktionen")
+                            self.assertIsNotNone(response)
+                            self.assertIn("no-store", response.headers.get("cache-control", ""))
+                            stop_link = page.get_by_role(
+                                "link", name="Laufende Projektzeit stoppen", exact=True
+                            )
+                            expect(stop_link).to_be_visible()
+                            stop_link.focus()
+                            expect(stop_link).to_be_focused()
+                            page.keyboard.press("Enter")
+                            expect(page).to_have_url(origin + CLOCK)
+                            expect(page.get_by_role("status")).to_contain_text(
+                                "Projektzugriff wurde entzogen"
+                            )
+                            self.assertNotIn("Privates Demoprojekt", page.locator("body").inner_text())
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
