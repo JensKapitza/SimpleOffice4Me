@@ -24,7 +24,7 @@ def record(name, sector, size, flags=0):
     return bytes(result)
 
 
-def fixture(*, label=b"CLONEZILLA", boot_config=None, squash=24, duplicate=False):
+def fixture(*, label=b"CLONEZILLA", boot_config=None, squash=24, duplicate=False, kernel=b"VMLINUZ;1", dotted_duplicate=False):
     image = bytearray(BLOCK * 28)
 
     def put(sector, data, displacement=0):
@@ -45,11 +45,13 @@ def fixture(*, label=b"CLONEZILLA", boot_config=None, squash=24, duplicate=False
         put(21, record(b"GRUB.CFG;1", 25, len(boot_config)))
         put(25, boot_config)
     put(18, b"".join(root))
-    live = [record(b"VMLINUZ;1", 22, 10), record(b"INITRD.IMG;1", 23, 10)]
+    live = [record(kernel, 22, 10), record(b"INITRD.IMG;1", 23, 10)]
     if squash is not None:
         live.append(record(b"FILESYSTEM.SQUASHFS;1", squash, 10))
     if duplicate:
         live.append(record(b"INITRD.IMG;2", 23, 10))
+    if dotted_duplicate:
+        live.append(record(b"VMLINUZ.;1", 22, 10))
     put(19, b"".join(live))
     return bytes(image)
 
@@ -117,3 +119,10 @@ class IsoBootPreviewTests(unittest.TestCase):
             self.assertEqual((), result.boot_hints)
             with self.assertRaises(OSError):
                 target.write(b"unexpected extra byte")
+
+    def test_isofs_empty_extension_and_ambiguous_alias(self):
+        found = self.preview(kernel=b"VMLINUZ.;1")
+        self.assertTrue(found.clonezilla_hint)
+        self.assertIn(("/live/vmlinuz", 10), found.files)
+        with self.assertRaises(UnsupportedIso):
+            self.preview(dotted_duplicate=True)

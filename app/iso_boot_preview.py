@@ -134,6 +134,9 @@ def _entries(source: BinaryIO, limit: int, directory: _Extent) -> dict[str, byte
         if not _NAME.fullmatch(name):
             continue
         key = name.partition(b";")[0].decode("ascii")
+        if not record[25] & 2:
+            # ISO9660 writers use a dot for an empty filename extension.
+            key = key.removesuffix(".")
         if key in out:
             raise UnsupportedIso("ambiguous ISO path")
         out[key] = record
