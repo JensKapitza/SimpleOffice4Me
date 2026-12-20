@@ -484,7 +484,7 @@ class ContactStore(ContactRecovery):
         name = vcard_property_name(line)
         if not sep or not re.fullmatch(r"[A-Z0-9-]{1,80}", name):
             return ""
-        if name in {"BEGIN", "END", "VERSION", "UID", "FN", "N", "BDAY", "CATEGORIES", "X-SIMPLEOFFICE-GROUP"}:
+        if name in {"BEGIN", "END", "VERSION", "UID", "N", "BDAY", "CATEGORIES", "X-SIMPLEOFFICE-GROUP"}:
             return ""
         if name == "PHOTO":
             return line if len(line) <= MAX_RAW_PHOTO_LINE_CHARS else ""
@@ -588,12 +588,12 @@ class ContactStore(ContactRecovery):
             "ADR": "addresses", "X-SIMPLEOFFICE-GROUP": "groups",
         }
         lines = ["BEGIN:VCARD", "VERSION:4.0", f"UID:{external_uid}"]
+        if "display_name" not in released:
+            lines.append("FN:")
         for line in raw_lines[3:]:
             name = self._vcard_property_name(line)
             field = property_to_field.get(name)
-            if name == "FN" and "display_name" not in released:
-                lines.append("FN:")
-            elif field is not None:
+            if field is not None:
                 if field in released:
                     lines.append(line)
             elif "unknown_properties" in released:
@@ -745,7 +745,7 @@ class ContactStore(ContactRecovery):
                 if not safe or key in matched_keys:
                     continue
                 name = self._vcard_property_name(safe)
-                raw_policy = {"EMAIL": "email", "TEL": "phone", "ADR": "addresses", "URL": "website",
+                raw_policy = {"FN": "display_name", "EMAIL": "email", "TEL": "phone", "ADR": "addresses", "URL": "website",
                               "NICKNAME": "nickname", "TITLE": "title", "ROLE": "role", "NOTE": "note", "ORG": "company"}
                 standard_raw = {
                     "PHOTO", "IMPP", "GEO", "LANG", "TZ", "GENDER", "ANNIVERSARY",
@@ -820,7 +820,7 @@ class ContactStore(ContactRecovery):
                 raise ValueError("vCard property is malformed")
             name = vcard_property_name(raw)
             value = ContactStore._unescape_vcard_text(raw_value)
-            if name == "FN":
+            if name == "FN" and "display_name" not in values:
                 values["display_name"] = value
             elif name == "N":
                 parts = ContactStore._split_vcard_components(raw_value)
