@@ -481,7 +481,7 @@ class ContactStore(ContactRecovery):
         name = vcard_property_name(line)
         if not sep or not re.fullmatch(r"[A-Z0-9-]{1,80}", name):
             return ""
-        if name in {"BEGIN", "END", "VERSION", "UID", "FN", "N", "BDAY", "ORG", "CATEGORIES", "X-SIMPLEOFFICE-GROUP"}:
+        if name in {"BEGIN", "END", "VERSION", "UID", "FN", "N", "BDAY", "CATEGORIES", "X-SIMPLEOFFICE-GROUP"}:
             return ""
         if name == "PHOTO":
             return line if len(line) <= MAX_RAW_PHOTO_LINE_CHARS else ""
@@ -551,6 +551,8 @@ class ContactStore(ContactRecovery):
         for key in sorted(fields):
             if key.startswith("vcard_"):
                 raw = self._safe_raw_vcard_line(fields[key])
+                if raw and self._vcard_property_name(raw) == "ORG" and "department" not in released:
+                    continue
                 if raw and not (self._vcard_property_name(raw) == "ADR" and contact.get("addresses")):
                     extras.append(raw)
         org = value("company")
@@ -756,7 +758,7 @@ class ContactStore(ContactRecovery):
                     continue
                 name = self._vcard_property_name(safe)
                 raw_policy = {"EMAIL": "email", "TEL": "phone", "ADR": "addresses", "URL": "website",
-                              "NICKNAME": "nickname", "TITLE": "title", "ROLE": "role", "NOTE": "note"}
+                              "NICKNAME": "nickname", "TITLE": "title", "ROLE": "role", "NOTE": "note", "ORG": "company"}
                 standard_raw = {
                     "PHOTO", "IMPP", "GEO", "LANG", "TZ", "GENDER", "ANNIVERSARY",
                     "KEY", "KIND", "MEMBER", "RELATED", "SOURCE", "XML", "LOGO",
@@ -764,7 +766,7 @@ class ContactStore(ContactRecovery):
                 }
                 policy_key = raw_policy.get(name, "unknown_properties")
                 client_can_manage = (
-                    (name in raw_policy and policy_key in released)
+                    (name in raw_policy and policy_key in released and (name != "ORG" or "department" in released))
                     or (name in standard_raw and "unknown_properties" in released)
                 )
                 if client_can_manage:
@@ -776,7 +778,7 @@ class ContactStore(ContactRecovery):
                 merged[target] = safe
                 continue
             policy_key = field_policy.get(key, key)
-            if key in set(VCARD_EXTENSION_FIELDS.values()) or policy_key not in released:
+            if key in set(VCARD_EXTENSION_FIELDS.values()) or policy_key not in released or (key == "department" and "company" not in released):
                 merged[key] = value
         return merged
 
@@ -846,7 +848,7 @@ class ContactStore(ContactRecovery):
                 seen_phone = True
             elif name == "BDAY":
                 values["birthday"] = normal_birthday(value) or value
-            elif name == "ORG":
+            elif name == "ORG" and "company" not in values:
                 parts = ContactStore._split_vcard_components(raw_value)
                 values["company"] = parts[0] if parts else ""
                 values["department"] = parts[1] if len(parts) > 1 else ""
