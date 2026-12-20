@@ -4,7 +4,7 @@
 {% block body %}
 <main id="main-content" class="container-lg py-3" data-document-reader data-document-version="{{ document_version }}">
   <a href="{{ url_for('documents.detail', document_id=document.document_id) }}" class="small text-decoration-none">← {{ 'Document' if g.language == 'en' else 'Dokument' }}</a>
-  <h1 class="h3 text-break">{{ document.last_path.rsplit('/', 1)[-1] }}</h1>
+  <h1 class="h3 text-break" translate="no">{{ document.last_path.rsplit('/', 1)[-1] }}</h1>
   <input type="hidden" data-reader-position value="{{ section }}">
   {% with speech_url=url_for('reader.read_aloud', document_id=document.document_id), speech_kind='text' %}
     {% include 'reader/_read_aloud.html' %}
