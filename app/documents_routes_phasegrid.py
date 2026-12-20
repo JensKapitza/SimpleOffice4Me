@@ -246,16 +246,23 @@ def phase_archive_decoder():
     if "</script" in script.lower():
         abort(500)
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
+    language = "en" if g.language == "en" else "de"
+    if language == "en":
+        title = "Open a PhaseGrid archive offline"
+        help_text = "Open current PhaseGrid archives and older PhasePack and PhaseGrid files. Your files stay on this device."
+        pick = "Choose archive"
+    else:
+        title = "PhaseGrid-Archiv offline öffnen"
+        help_text = "Neue PhaseGrid-Archive und bisherige PhasePack- und PhaseGrid-Dateien lassen sich hier öffnen. Die Dateien bleiben auf deinem Gerät."
+        pick = "Archiv auswählen"
     html = (
-        '<!doctype html><html lang="de"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;sha256-'
         + digest + '&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">'
-        '<title>PhaseGrid-Archiv offline öffnen</title></head><body><main>'
-        '<h1>PhaseGrid-Archiv offline öffnen</h1>'
-        '<p>Neue PhaseGrid-Archive und bisherige PhasePack- und PhaseGrid-Dateien lassen sich hier öffnen. '
-        'Die Dateien bleiben auf deinem Gerät.</p>'
-        '<label for="canvas-input">Archiv auswählen</label> '
+        f'<title>{title}</title></head><body><main>'
+        f'<h1>{title}</h1><p>{help_text}</p>'
+        f'<label for="canvas-input">{pick}</label> '
         '<input type="file" id="canvas-input" accept=".phasegrid,.phasegrid-bundle,.cvb,.simpleoffice-phasepack">'
         '<p role="status" aria-live="polite" id="canvas-state"></p><ul id="canvas-results"></ul>'
         '</main><script>' + script + '</script></body></html>'
