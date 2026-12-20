@@ -15,6 +15,22 @@
 
   {% for message in get_flashed_messages() %}<div class="alert {{ 'alert-danger' if profile_error else 'alert-info' }}" role="{{ 'alert' if profile_error else 'status' }}">{{ message }}</div>{% endfor %}
 
+  <section class="card mb-4" aria-labelledby="boot-preloader-title">
+    <div class="card-body">
+      <h2 class="h4" id="boot-preloader-title">{{ 'iPXE menu and USB preloader' if g.language == 'en' else 'iPXE-Menü und USB-Preloader' }}</h2>
+      <p>{{ 'Use a matching official iPXE USB image and save autoexec.ipxe to its root. Only the script is downloaded here. Existing DHCP settings are unchanged.' if g.language == 'en' else 'Passendes offizielles iPXE-USB-Image nutzen und autoexec.ipxe im Hauptverzeichnis speichern. Hier wird nur das Skript geladen. Die DHCP-Einstellungen bleiben unverändert.' }}</p>
+      {% if boot.http_base_url %}
+      <div class="d-flex flex-wrap gap-2">
+        {% for firmware, label in [('bios', 'BIOS'), ('uefi-x64', 'UEFI x64'), ('uefi-arm64', 'UEFI ARM64')] %}
+        <a class="btn btn-outline-primary" href="{{ url_for('network_boot_admin.usb_preloader', firmware=firmware) }}">{{ label }}: autoexec.ipxe</a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="mb-0">{{ 'Set an explicit HTTP(S) boot address in the network boot settings first.' if g.language == 'en' else 'Zuerst in den Netzwerkboot-Einstellungen eine feste HTTP(S)-Boot-Adresse hinterlegen.' }}</p>
+      {% endif %}
+    </div>
+  </section>
+
   <section class="card mb-4" aria-labelledby="boot-profiles-title">
     <div class="card-body">
       <h2 id="boot-profiles-title" class="h4">{{ 'Boot profiles' if g.language == 'en' else 'Bootprofile' }}</h2>
