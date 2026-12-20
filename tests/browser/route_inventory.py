@@ -19,6 +19,10 @@ NATIVE_ANDROID_PAGES = frozenset({
     "/datalogger/android-motion/history",
 })
 
+# iPXE requests these protocol resources with boot parameters. They do
+# not render HTML and are exercised by the network-boot HTTP contract.
+IPXE_MENU_SCRIPT_ROUTES = frozenset({"/network-boot/menu", "/network-boot/choice"})
+
 PROTOCOL_PREFIXES = (
     "/api/",
     "/caldav",
@@ -97,7 +101,8 @@ def browser_candidate(
         return False, "feature-disabled"
     if rule in AUTH_EXACT or any(rule.startswith(prefix) for prefix in AUTH_PREFIXES):
         return False, "authentication-flow"
-    if "/api/" in rule.casefold() or any(rule.startswith(prefix) for prefix in PROTOCOL_PREFIXES):
+    if (rule in IPXE_MENU_SCRIPT_ROUTES or "/api/" in rule.casefold()
+            or any(rule.startswith(prefix) for prefix in PROTOCOL_PREFIXES)):
         return False, "protocol-or-api"
     lowered = rule.casefold()
     endpoint_lowered = endpoint.casefold()
