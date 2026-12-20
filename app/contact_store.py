@@ -471,7 +471,7 @@ class ContactStore(ContactRecovery):
         return {key: value for key, value in matches.items() if key and len(value) > 1}
 
     @staticmethod
-    def _safe_raw_vcard_line(line: str) -> str:
+    def _safe_raw_vcard_line(line: str, *, allow_additional_name: bool = False) -> str:
         raw = str(line)
         if "\r" in raw or "\n" in raw:
             return ""
@@ -486,9 +486,19 @@ class ContactStore(ContactRecovery):
             return ""
         if name in {"BEGIN", "END", "VERSION", "UID", "N", "BDAY", "CATEGORIES", "X-SIMPLEOFFICE-GROUP"}:
             return ""
+        if name == "FN" and not allow_additional_name:
+            return ""
         if name == "PHOTO":
             return line if len(line) <= MAX_RAW_PHOTO_LINE_CHARS else ""
         return line[:4000]
+
+    @staticmethod
+    def _safe_stored_raw_vcard_line(key: str, line: str) -> str:
+        # Only the numbered FN slots used by import and DAV preservation may
+        # contain an additional name. Other raw slots retain the generic guard.
+        return ContactStore._safe_raw_vcard_line(
+            line, allow_additional_name=bool(re.fullmatch(r"vcard_(?:preserved_)?[0-9]+_fn", key))
+        )
 
     @staticmethod
     def _decode_embedded_photo_line(raw: str) -> tuple[bytes, str]:
@@ -553,7 +563,7 @@ class ContactStore(ContactRecovery):
         extras = []
         for key in sorted(fields):
             if key.startswith("vcard_"):
-                raw = self._safe_raw_vcard_line(fields[key])
+                raw = self._safe_stored_raw_vcard_line(key, fields[key])
                 if raw and self._vcard_property_name(raw) == "ORG" and "department" not in released:
                     continue
                 if raw and not (self._vcard_property_name(raw) == "ADR" and contact.get("addresses")):
@@ -732,9 +742,9 @@ class ContactStore(ContactRecovery):
             "first_name": "name", "last_name": "name", "department": "department",
         }
         existing_raw = {key: safe for key, value in existing.items()
-                        if key.startswith("vcard_") and (safe := self._safe_raw_vcard_line(value))}
+                        if key.startswith("vcard_") and (safe := self._safe_stored_raw_vcard_line(key, value))}
         incoming_raw = (safe for key, value in incoming.items()
-                        if key.startswith("vcard_") and (safe := self._safe_raw_vcard_line(value)))
+                        if key.startswith("vcard_") and (safe := self._safe_stored_raw_vcard_line(key, value)))
         matched_keys = matched_raw_property_keys(existing_raw, incoming_raw)
         preserved_index = 0
         for key, value in existing.items():
@@ -875,7 +885,9 @@ class ContactStore(ContactRecovery):
                     params = header.upper().split(";")[1:]
                     if any(item in {"ENCODING=B", "ENCODING=BASE64"} for item in params) or raw_value.casefold().startswith("data:image/"):
                         ContactStore._decode_embedded_photo_line(raw)
-                safe = ContactStore._safe_raw_vcard_line(raw)
+                safe = ContactStore._safe_raw_vcard_line(
+                    raw, allow_additional_name=name == "FN" and "display_name" in values
+                )
                 if safe != raw:
                     raise ValueError("vCard property cannot be preserved without loss")
                 if safe:

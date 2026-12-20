@@ -18,6 +18,17 @@ def names(content):
 
 
 class VcardRepeatedNameTests(unittest.TestCase):
+    def test_additional_name_requires_typed_slot(self):
+        raw = 'item2.FN;LANGUAGE=en;X-LABEL="a:b;c":Secondary  '
+        for key in ('vcard_000_fn', 'vcard_preserved_001_fn', 'vcard_1000_fn'):
+            self.assertEqual(raw, ContactStore._safe_stored_raw_vcard_line(key, raw))
+        for key in ('vcard_000_x-label', 'vcard_uid', 'vcard_fn', 'vcard_000_fn_other'):
+            self.assertEqual('', ContactStore._safe_stored_raw_vcard_line(key, raw))
+        self.assertEqual(raw, ContactStore._safe_raw_vcard_line(raw, allow_additional_name=True))
+        for bad in ('FN;LABEL="a:b"', 'FN:ok\r\nUID:bad', 'FN:BEGIN:VCARD', 'UID:bad'):
+            self.assertEqual('', ContactStore._safe_stored_raw_vcard_line('vcard_000_fn', bad))
+        self.assertEqual('X-LABEL:valid', ContactStore._safe_stored_raw_vcard_line('vcard_000_x-label', 'X-LABEL:valid'))
+
     def test_parser_keeps_first_and_preserves_additional_names(self):
         for version in ("3.0", "4.0"):
             with self.subTest(version=version):
@@ -34,6 +45,7 @@ class VcardRepeatedNameTests(unittest.TestCase):
         store = object.__new__(ContactStore)
         contact = {"contact_id": "synthetic", "fields": {
             "display_name": "Primary", "vcard_000_fn": SECONDARY, "vcard_001_fn": "FN:Third",
+            "vcard_002_x-label": "FN:Unexpected",
         }}
         with patch.object(store, "get", return_value=contact), patch.object(
             store, "vcard_export_fields", side_effect=lambda: set(VCARD_EXPORT_FIELDS)
