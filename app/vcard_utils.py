@@ -30,6 +30,26 @@ def split_content_line(line: str) -> tuple[str, str, str]:
     return line, "", ""
 
 
+def property_signature(line: str) -> str:
+    """Normalize a property header without splitting quoted parameter values."""
+    header, separator, _ = split_content_line(line)
+    if not separator:
+        return line
+    parts = []
+    start = 0
+    quoted = False
+    for index, character in enumerate(header):
+        if character == '"':
+            quoted = not quoted
+        elif character == ";" and not quoted:
+            parts.append(header[start:index])
+            start = index + 1
+    parts.append(header[start:])
+    property_part, *parameters = parts
+    normalized_parameters = sorted(parameter.strip().upper() for parameter in parameters if parameter.strip())
+    return ";".join((property_part.strip().upper(), *normalized_parameters))
+
+
 def property_name(line: str) -> str:
     header = str(line).partition(":")[0]
     return header.split(";", 1)[0].rsplit(".", 1)[-1].upper()

@@ -84,5 +84,21 @@ class ContactMetadataRoundtripTest(unittest.TestCase):
             self.assertEqual([], changed["groups"])
 
 
+    def test_carddav_preserves_unknown_fields_with_distinct_quoted_parameters(self):
+        prefix = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:quoted-labels\r\nFN:Synthetic\r\n"
+        suffix = "\r\nEND:VCARD\r\n"
+        old = 'X-CUSTOM;X-LABEL="team:one":old'
+        new = 'X-CUSTOM;X-LABEL="team:two":new'
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            store.upsert_vcard(prefix + old + suffix, "admin")
+            changed = store.conditional_upsert_vcard(prefix + new + suffix, "carddav:admin", "quoted-labels")
+            self.assertTrue({old, new}.issubset(changed["fields"].values()))
+            updated = new.replace(":new", ":changed")
+            changed = store.conditional_upsert_vcard(prefix + updated + suffix, "carddav:admin", "quoted-labels")
+            self.assertTrue({old, updated}.issubset(changed["fields"].values()))
+            self.assertNotIn(new, changed["fields"].values())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,7 @@ from .vcard_utils import (
     MAX_CONTACT_PHOTO_BYTES,
     MAX_RAW_PHOTO_LINE_CHARS,
     property_name as vcard_property_name,
+    property_signature,
     safe_resource_id,
     serialize_folded,
     split_content_line,
@@ -529,10 +530,7 @@ class ContactStore(ContactRecovery):
     @staticmethod
     def _vcard_property_signature(line: str) -> str:
         """Return a stable property/parameter signature without its value."""
-        header = line.partition(":")[0]
-        property_part, *parameters = header.split(";")
-        normalized_parameters = sorted(parameter.strip().upper() for parameter in parameters if parameter.strip())
-        return ";".join((property_part.strip().upper(), *normalized_parameters))
+        return property_signature(line)
 
     def vcard(self, contact_id: str, actor: str = "", selected_fields: set[str] | None = None) -> str:
         contact = self.get(contact_id, actor)
