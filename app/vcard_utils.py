@@ -14,6 +14,9 @@ MAX_CONTACT_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_RAW_PHOTO_LINE_CHARS = 4 * ((MAX_CONTACT_PHOTO_BYTES + 2) // 3) + 4096
 MAX_VCARD_UID_BYTES = 2048
 VCARD_VERSIONS = {"3.0", "4.0"}
+# RFC 2426 section 4 allows an optional group on each outer marker.
+_BEGIN_VCARD = re.compile(r"(?:[A-Za-z0-9-]+\.)?BEGIN:VCARD", re.ASCII | re.IGNORECASE)
+_END_VCARD = re.compile(r"(?:[A-Za-z0-9-]+\.)?END:VCARD", re.ASCII | re.IGNORECASE)
 _SAFE_RESOURCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$")
 
 
@@ -122,13 +125,13 @@ def split_vcard_file(content: str) -> list[str]:
     cards: list[str] = []
     current: list[str] | None = None
     for line in content.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if line.upper() == "BEGIN:VCARD":
+        if _BEGIN_VCARD.fullmatch(line):
             if current is not None:
                 raise ValueError("nested BEGIN:VCARD is not allowed")
             current = [line]
         elif current is not None:
             current.append(line)
-            if line.upper() == "END:VCARD":
+            if _END_VCARD.fullmatch(line):
                 cards.append("\r\n".join(current) + "\r\n")
                 current = None
         elif line.strip():
@@ -145,8 +148,8 @@ def validate_single_vcard(card: str) -> tuple[list[str], str]:
     lines = unfold_vcard_lines(card)
     if not lines:
         raise ValueError("empty vCard")
-    begins = [index for index, line in enumerate(lines) if line.upper() == "BEGIN:VCARD"]
-    ends = [index for index, line in enumerate(lines) if line.upper() == "END:VCARD"]
+    begins = [index for index, line in enumerate(lines) if _BEGIN_VCARD.fullmatch(line)]
+    ends = [index for index, line in enumerate(lines) if _END_VCARD.fullmatch(line)]
     if begins != [0] or ends != [len(lines) - 1]:
         raise ValueError("vCard must contain exactly one complete BEGIN:VCARD/END:VCARD record")
 
@@ -165,6 +168,8 @@ def validate_single_vcard(card: str) -> tuple[list[str], str]:
     version_index, version = versions[0]
     if version not in VCARD_VERSIONS:
         raise ValueError("only vCard 3.0 and 4.0 are supported")
+    if version == "4.0" and (lines[0].upper() != "BEGIN:VCARD" or lines[-1].upper() != "END:VCARD"):
+        raise ValueError("vCard 4.0 requires ungrouped BEGIN:VCARD and END:VCARD")
     if version == "4.0" and lines[version_index].upper() != "VERSION:4.0":
         raise ValueError("vCard 4.0 requires an unadorned VERSION:4.0 property")
     if version_index != 1:
