@@ -1,0 +1,65 @@
+{% extends "layout.html" %}
+{% block header %}{% include "kids/_header.html" %}{% endblock %}
+{% block title %}{{ 'Play shop' if g.language == 'en' else 'Lernkasse' }} · SimpleOffice{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/kids_shared.css', v=app_build.version) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/kids_register.css', v=app_build.version) }}">
+{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+{% set products = [('🍎', 'Apple' if en else 'Apfel', 1), ('🥖', 'Bread' if en else 'Brot', 2), ('🧃', 'Juice' if en else 'Saft', 3)] %}
+<main id="main-content" class="container py-3 py-lg-4" data-kids-register data-language="{{ g.language }}">
+  <h1 class="h2">🛒 {{ 'Play shop' if en else 'Lernkasse' }}</h1>
+  <p>{{ 'Play money only. Nothing is bought, sent or saved.' if en else 'Nur Spielgeld. Nichts wird gekauft, verschickt oder gespeichert.' }}</p>
+  <noscript><p>{{ 'Enable JavaScript to play.' if en else 'Aktiviere JavaScript, um zu spielen.' }}</p></noscript>
+  <fieldset class="border-0 p-0" data-register-controls disabled>
+    <legend class="h5">{{ 'How would you like to play?' if en else 'Wie möchtest du spielen?' }}</legend>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <label class="btn btn-outline-primary kids-register-mode">
+        <input type="radio" name="kids-register-mode" value="touch" data-register-mode checked>
+        Touch
+      </label>
+      <label class="btn btn-outline-primary kids-register-mode">
+        <input type="radio" name="kids-register-mode" value="keyboard" data-register-mode>
+        {{ 'Keyboard' if en else 'Tastatur' }}
+      </label>
+    </div>
+    <p data-register-shortcuts hidden>{{ 'Press 1–3 to add an item, or use Tab and Enter.' if en else 'Mit 1–3 fügst du Artikel hinzu. Tab und Enter gehen auch.' }}</p>
+    <div class="row g-3">
+      <section class="col-12 col-md-6" aria-labelledby="kids-register-products">
+        <h2 class="h4" id="kids-register-products">{{ 'Add an item' if en else 'Artikel hinzufügen' }}</h2>
+        <div class="kids-register-products">
+          {% for emoji, name, price in products %}
+          <button type="button" class="btn btn-outline-primary kids-register-item" data-register-add="{{ price }}">
+            <span class="kids-register-icon" aria-hidden="true">{{ emoji }}</span>
+            <strong>{{ name }}</strong>
+            <span>{{ '€' ~ price if en else price ~ ' €' }}</span>
+          </button>
+          {% endfor %}
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">{{ 'Up to 12 items per receipt.' if en else 'Bis zu 12 Artikel pro Bon.' }}</p>
+      </section>
+      <section class="col-12 col-md-6" aria-labelledby="kids-register-receipt">
+        <div class="card">
+          <div class="card-body">
+            <h2 class="h4" id="kids-register-receipt">{{ 'Receipt' if en else 'Bon' }} <span data-register-number>1</span></h2>
+            <ul class="list-unstyled mb-2">
+              {% for emoji, name, price in products %}
+              <li data-register-row hidden><span data-register-quantity></span> × {{ name }}: <strong data-register-line-total></strong></li>
+              {% endfor %}
+            </ul>
+            <p class="mb-1">{{ 'Total' if en else 'Summe' }}: <strong data-register-total aria-live="polite">{{ '€0' if en else '0 €' }}</strong></p>
+            <p role="status" data-register-status>{{ 'Empty receipt' if en else 'Bon ist leer' }}</p>
+            <div class="d-flex flex-wrap gap-2">
+              <button type="button" class="btn btn-primary kids-register-mode" data-register-finish disabled>{{ 'Finish receipt' if en else 'Bon abschließen' }}</button>
+              <button type="button" class="btn btn-outline-secondary kids-register-mode" data-register-clear disabled>{{ 'Clear' if en else 'Leeren' }}</button>
+              <button type="button" class="btn btn-success kids-register-mode" data-register-next disabled>{{ 'New receipt' if en else 'Neuer Bon' }}</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </fieldset>
+</main>
+<script src="{{ url_for('static', filename='js/kids_register.js', v=app_build.version) }}" defer></script>
+{% endblock %}
