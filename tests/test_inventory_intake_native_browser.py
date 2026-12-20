@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import threading
 import unittest
+import uuid
 
 try:
     from playwright.sync_api import expect, sync_playwright
@@ -243,3 +244,64 @@ class InventoryIntakeNativeBrowserTests(PublicHttpTestCase):
             self.assertEqual([], errors)
             context.close()
             browser.close()
+
+    def test_english_card_is_localized_without_reloading_other_edits(self):
+        headers = self._csrf_headers(self.client, PATH)
+        changed = self.client.post("/documents/settings/language", data={"language": "en"}, headers=headers)
+        self.assertEqual(302, changed.status_code)
+        title = "Die Rückkehr in das Haus"
+        seed = self.client.post(PATH, data={"capture_token": uuid.uuid4().hex, "title": title, "barcode": UPC},
+                                headers={**self._csrf_headers(self.client, PATH), "Accept": "application/json"})
+        self.assertEqual(201, seed.status_code)
+        with sync_playwright() as playwright:
+            configured = os.getenv("SIMPLEOFFICE_INTAKE_CHROMIUM")
+            options = {"executable_path": configured} if configured else {"channel": "chromium"}
+            browser = playwright.chromium.launch(chromium_sandbox=True, **options)
+            context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True,
+                                          is_mobile=True, service_workers="block")
+            session = self.client.get_cookie(app.config["SESSION_COOKIE_NAME"])
+            context.add_cookies([{"name": session.key, "value": session.value, "url": self.origin}])
+            page = context.new_page()
+            writes = []
+            page.on("request", lambda request: writes.append(request.url) if request.method == "POST" else None)
+
+            def same_origin(route):
+                if route.request.url.startswith(self.origin + "/"):
+                    route.continue_()
+                else:
+                    route.abort()
+
+            page.route("**/*", same_origin)
+            try:
+                page.goto(self.origin + PATH, wait_until="domcontentloaded")
+                cards = page.locator("article[id^=draft-]")
+                expect(cards).to_have_count(1)
+                expect(cards.first.locator("[data-intake-card-title]")).to_contain_text(title)
+                edit = cards.first.locator("input[name=title]")
+                edit.fill("Noch nicht gespeichert")
+                page.evaluate("window.sameIntakePage = true")
+                page.evaluate(INSTALL_FIXTURE)
+                self._reply(page, self._start(page, 1), "ok", BOOK)
+                expect(cards).to_have_count(2)
+                self.assertTrue(page.evaluate("window.sameIntakePage"))
+                expect(edit).to_have_value("Noch nicht gespeichert")
+                pending = page.locator("#intake-pending")
+                expect(pending.get_by_role("status")).to_contain_text("Private draft saved")
+                expect(pending.get_by_role("button", name="Open saved draft")).to_be_visible()
+
+                new = cards.last
+                expect(new.locator("[data-intake-state]")).to_have_text("In review")
+                expect(new.get_by_role("button", name="Save locally as a new item")).to_be_visible()
+                expect(new.locator("input[name=barcode]")).to_have_value(BOOK)
+                expect(page.locator("article[data-intake-draft-state=confirmed]")).to_have_count(0)
+                self.assertEqual([self.origin + PATH], writes)
+                # Compare the same saved card after reload, without losing edits
+                # as part of the production flow under test.
+                edit.fill(title)
+                page.reload(wait_until="domcontentloaded")
+                expect(cards).to_have_count(2)
+                expect(cards.last.locator("[data-intake-state]")).to_have_text("In review")
+                expect(cards.first.locator("[data-intake-card-title]")).to_contain_text(title)
+            finally:
+                context.close()
+                browser.close()
