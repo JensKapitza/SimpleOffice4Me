@@ -37,9 +37,10 @@ from app.v2.storage_runtime import storage_for
 
 
 from tests.reader_ocr_text_cases import ReaderOcrTextCases
+from tests.reader_voice_choice_cases import ReaderVoiceChoiceCases
 
 
-class ReaderReadAloudTests(ReaderOcrTextCases, unittest.TestCase):
+class ReaderReadAloudTests(ReaderVoiceChoiceCases, ReaderOcrTextCases, unittest.TestCase):
     csrf = "read-aloud-fixture-token-over-32-characters"
     speech_patch = "app.private_read_aloud.render_tts"
 

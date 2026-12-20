@@ -66,7 +66,7 @@ function setup({withPalette = false, modalAvailable = true, withFallback = true,
   }
   return {calls, press, input, modal, opener, fallback, list, status, editable: new Element("editor"),
     get active() { return active; }, otherModal(open) {overlay = open;},
-    close() { active = doc.body; overlay = false; modal.dispatchEvent(new Event("hidden.bs.modal")); }};
+    close(keepFocus = false) { if (!keepFocus) active = doc.body; overlay = false; modal.dispatchEvent(new Event("hidden.bs.modal")); }};
 }
 
 test("global search claims the shortcut once; closing restores the invoking focus", () => {
@@ -150,4 +150,22 @@ test("clearing or replacing a query removes old links and ignores late results",
     assert.equal(f.list.children.length, 0);
     assert.equal(f.status.textContent, "");
   }
+});
+
+test("closing does not steal focus or target a detached launcher", () => {
+  const detached = setup({withPalette:true});
+  detached.press("k", {ctrlKey:true});
+  detached.opener.isConnected = false;
+  detached.close();
+  assert.equal(detached.active.name, "body");
+  assert.equal(detached.calls.includes("focus:opener"), false);
+  assert.equal(detached.press("k", {metaKey:true}), true);
+  assert.equal(detached.calls.filter(x => x === "show").length, 2);
+
+  const moved = setup({withPalette:true});
+  moved.press("k", {ctrlKey:true});
+  moved.editable.focus();
+  moved.close(true);
+  assert.equal(moved.active, moved.editable);
+  assert.equal(moved.calls.includes("focus:opener"), false);
 });
