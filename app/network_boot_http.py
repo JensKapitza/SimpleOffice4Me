@@ -16,6 +16,8 @@ from .network_boot import (
     federation_manifest,
     load_boot_settings,
     render_ipxe,
+    render_ipxe_menu,
+    render_ipxe_menu_choice,
     safe_asset_path,
     save_boot_settings,
     store_asset,
@@ -81,6 +83,27 @@ def ipxe_script():
     except ValueError as exc:
         _log_error("profile_unavailable", exc)
         return Response("profile not found\n", 404, {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"})
+    return Response(text, 200, {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"})
+
+
+@bp.get("/menu")
+def ipxe_menu():
+    try:
+        text = render_ipxe_menu(request.args.get("arch", ""), _config_path())
+    except ValueError:
+        return Response("boot menu unavailable\n", 404, {"Cache-Control": "no-store"})
+    return Response(text, 200, {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"})
+
+
+@bp.get("/choice")
+def ipxe_menu_choice():
+    try:
+        text = render_ipxe_menu_choice(
+            request.args.get("arch", ""), request.args.get("profile", ""),
+            request.args.get("rev", ""), _config_path(),
+        )
+    except ValueError:
+        return Response("boot menu selection unavailable\n", 404, {"Cache-Control": "no-store"})
     return Response(text, 200, {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"})
 
 
