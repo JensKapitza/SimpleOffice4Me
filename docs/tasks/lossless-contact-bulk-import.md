@@ -44,3 +44,7 @@ The existing native contact preview offers an explicit all-remaining-new-contact
 ## Partial implementation: UTF-8 signature in multi-card files
 
 The shared file splitter accepts one UTF-8 byte order mark at the very beginning of the decoded file, without altering Unicode characters within contact properties. Stray content between cards and incomplete records still fail before writing. This does not add other character encodings or vCard 2.1 support.
+
+## Partial implementation: bounded-time unfolding of long properties
+
+The shared vCard 3.0/4.0 unfolding helper accumulates continuation fragments and joins each logical line once, rather than repeatedly copying a growing string. It rejects empty continuation fragments and continuations without a preceding nonempty physical line (RFC 6350 section 3.2). Exactly one folding whitespace character is removed; remaining whitespace and Unicode stay intact. The existing per-card 16 MiB byte limit and downstream photo, raw-field, permission and export checks remain unchanged. This does not add vCard 2.1, raise storage limits, or certify end-to-end photo import.

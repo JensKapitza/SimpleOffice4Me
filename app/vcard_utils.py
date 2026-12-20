@@ -42,13 +42,20 @@ def unfold_vcard_lines(card: str) -> list[str]:
         raise ValueError("vCard is too large")
     physical = card.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     lines: list[str] = []
+    parts: list[str] = []
     for physical_line in physical:
         if physical_line.startswith((" ", "\t")):
-            if not lines:
+            if not parts or not parts[0]:
                 raise ValueError("vCard continuation has no previous line")
-            lines[-1] += physical_line[1:]
+            if len(physical_line) == 1:
+                raise ValueError("vCard continuation is empty")
+            parts.append(physical_line[1:])
         else:
-            lines.append(physical_line)
+            if parts:
+                lines.append("".join(parts))
+            parts = [physical_line]
+    if parts:
+        lines.append("".join(parts))
     while lines and not lines[-1]:
         lines.pop()
     if lines and lines[0].startswith("\ufeff"):
