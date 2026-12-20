@@ -33,6 +33,7 @@ def check_download_space(directory: Path, total: int, resume_from: int, partial:
     if required > available:
         raise ValueError(f"Not enough disk space for OSM download: {required} bytes needed, {available} bytes free")
 
+
 def disk_exhausted(exc: Exception) -> bool:
     return isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 
@@ -51,13 +52,18 @@ def partial_size_for_failure_status(partial: Path) -> int | None:
     return info.st_size if stat.S_ISREG(info.st_mode) else 0
 
 
-def write_download_failure_status(write_status, **values) -> None:
-    """A full destination must not mask the error that stopped the download."""
+def write_download_failure_status(write_status, **values) -> bool:
+    """Return false when exhausted status storage makes further attempts unsafe."""
     try:
         write_status(**values)
     except OSError as exc:
         if not disk_exhausted(exc):
             raise
+        logging.getLogger(__name__).warning(
+            "OSM-Fehlerstatus konnte nicht gespeichert werden. Kein weiterer Downloadversuch."
+        )
+        return False
+    return True
 
 
 def write_download_completion_status(write_status, **values) -> None:

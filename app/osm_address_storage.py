@@ -550,7 +550,7 @@ class LocalAddressIndex:
                             expected = response_total
                         if expected > max_bytes:
                             raise ValueError("OSM download exceeds configured size limit")
-                        check_download_space(self.data_dir, response_total, resume_from, partial.exists())
+                        check_download_space(self.data_dir, response_total, resume_from, partial)
                         mode = "ab" if can_resume else "wb"
                         next_status = total + 8 * 1024 * 1024
                         if not can_resume:
