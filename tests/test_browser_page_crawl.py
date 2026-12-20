@@ -83,6 +83,20 @@ class BrowserPageCrawlTests(unittest.TestCase):
         self.assertEqual((True, ""), browser_candidate("/printershare/", "printershare.index"))
         self.assertTrue(browser_page_candidate(base + "/printershare/", base))
 
+    def test_ipxe_menu_protocol_routes_not_crawled_but_admin_page_is(self):
+        base = "http://127.0.0.1:8080"
+        for rule, endpoint in (
+            ("/network-boot/menu", "network_boot_http.ipxe_menu"),
+            ("/network-boot/choice", "network_boot_http.ipxe_menu_choice"),
+        ):
+            with self.subTest(rule=rule):
+                self.assertEqual((False, "protocol-or-api"), browser_candidate(rule, endpoint))
+                self.assertFalse(browser_page_candidate(base + rule, base))
+                self.assertFalse(browser_page_candidate(base + rule + "?arch=bios", base))
+        admin = "/admin/mini-services/network-boot"
+        self.assertEqual((True, ""), browser_candidate(admin, "network_boot_admin.index"))
+        self.assertTrue(browser_page_candidate(base + admin, base))
+
     def test_reaction_room_page_is_crawled_but_its_protected_qr_image_is_not(self):
         base = "http://127.0.0.1:8080"
         room = "/kids/reaktionsparcours/rooms"
