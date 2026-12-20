@@ -52,3 +52,7 @@ The shared vCard 3.0/4.0 unfolding helper accumulates continuation fragments and
 ## Partial implementation: quoted parameters in CardDAV matching
 
 Raw-property matching now finds the value delimiter outside quoted parameters and only sorts complete parameter tokens. Distinct quoted labels containing colons or semicolons no longer collapse into the same signature, preventing an unrelated custom property from being discarded on a CardDAV update. Existing case normalization, export selection, authorization and property limits are unchanged. This does not yet preserve the first standard property's original parameters or guarantee all vCard roundtrips.
+
+## Partial implementation: case-sensitive parameter values in CardDAV matching
+
+Property, group and parameter names remain case-insensitive, and known token parameters (TYPE, VALUE, LANGUAGE, CALSCALE, ENCODING, CHARSET) retain case-insensitive matching. Other parameter values are conservatively compared verbatim, including SORT-AS, GEO/TZ URIs and unknown extension labels. This avoids collisions that previously discarded unrelated custom properties, including Unicode uppercase expansions. Unknown case-insensitive extensions may consequently be retained as separate properties rather than overwritten; no export or authorization rules or size limits change. This is not a full semantic vCard parameter parser. See RFC 6350 sections 3.3 and 5.9.
