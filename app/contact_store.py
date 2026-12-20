@@ -481,7 +481,7 @@ class ContactStore(ContactRecovery):
         name = vcard_property_name(line)
         if not sep or not re.fullmatch(r"[A-Z0-9-]{1,80}", name):
             return ""
-        if name in {"BEGIN", "END", "VERSION", "UID", "FN", "N", "BDAY", "ORG", "NICKNAME", "TITLE", "ROLE", "NOTE", "CATEGORIES", "X-SIMPLEOFFICE-GROUP"}:
+        if name in {"BEGIN", "END", "VERSION", "UID", "FN", "N", "BDAY", "ORG", "CATEGORIES", "X-SIMPLEOFFICE-GROUP"}:
             return ""
         if name == "PHOTO":
             return line if len(line) <= MAX_RAW_PHOTO_LINE_CHARS else ""
@@ -755,7 +755,8 @@ class ContactStore(ContactRecovery):
                     candidates.pop(0)
                     continue
                 name = self._vcard_property_name(safe)
-                raw_policy = {"EMAIL": "email", "TEL": "phone", "ADR": "addresses", "URL": "website"}
+                raw_policy = {"EMAIL": "email", "TEL": "phone", "ADR": "addresses", "URL": "website",
+                              "NICKNAME": "nickname", "TITLE": "title", "ROLE": "role", "NOTE": "note"}
                 standard_raw = {
                     "PHOTO", "IMPP", "GEO", "LANG", "TZ", "GENDER", "ANNIVERSARY",
                     "KEY", "KIND", "MEMBER", "RELATED", "SOURCE", "XML", "LOGO",
@@ -835,7 +836,7 @@ class ContactStore(ContactRecovery):
                 parts = ContactStore._split_vcard_components(raw_value)
                 values["last_name"] = parts[0] if parts else ""
                 values["first_name"] = parts[1] if len(parts) > 1 else ""
-            elif name == "NICKNAME":
+            elif name == "NICKNAME" and "nickname" not in values:
                 values["nickname"] = value
             elif name == "EMAIL" and not seen_email:
                 values["email"] = value
@@ -849,13 +850,13 @@ class ContactStore(ContactRecovery):
                 parts = ContactStore._split_vcard_components(raw_value)
                 values["company"] = parts[0] if parts else ""
                 values["department"] = parts[1] if len(parts) > 1 else ""
-            elif name == "TITLE":
+            elif name == "TITLE" and "title" not in values:
                 values["title"] = value
-            elif name == "ROLE":
+            elif name == "ROLE" and "role" not in values:
                 values["role"] = value
             elif name == "URL" and "website" not in values:
                 values["website"] = value
-            elif name == "NOTE":
+            elif name == "NOTE" and "note" not in values:
                 values["note"] = value
             elif name == "ADR":
                 metadata["addresses"].append(ContactStore._vcard_address(raw))

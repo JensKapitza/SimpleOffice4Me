@@ -64,3 +64,7 @@ Preserve trailing spaces and tabs in retained raw properties during normalizatio
 ## Partial implementation: repeated website properties
 
 The shared vCard 3.0/4.0 parser keeps the first URL as the canonical website (previously the last URL won), preserving subsequent URL content lines, groups and parameters as raw properties. Both primary and additional URLs follow the existing website export policy, not the unknown-properties policy. Oversized secondary values fail the existing raw-property preflight rather than being silently dropped. Three isolated parser/policy regression methods passed after the change; the full store roundtrip test is added but not locally executed. Primary URL parameters, other repeated canonical properties, vCard 2.1 and complete client-side acceptance remain open. No URL is fetched.
+
+## Partial implementation: repeated nickname, title, role and note properties
+
+The shared vCard 3.0/4.0 parser keeps the first NICKNAME, TITLE, ROLE and NOTE property in its existing canonical field and retains additional complete lines with group and parameters. Additional properties obey the same respective field export policy as the primary value, including preservation when hidden from CardDAV. Overlong additional lines are rejected instead of truncated. Three isolated Python regression methods passed; the full store roundtrip is added but awaits hosted CI. The first property's parameters, empty canonical values, other properties and full client acceptance remain open.
