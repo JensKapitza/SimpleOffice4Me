@@ -15,6 +15,69 @@ Bei Docker oder rootless Podman muss das **Verzeichnis**, nicht nur die einzelne
 
 „Voraussetzungen erkannt“ bedeutet, dass die fest bekannten Programme und Helfer im Worker auffindbar sind. Das ist kein erfolgreicher App-Start, kein Zugriffsrecht und keine Freigabe zur Fernsteuerung. Alte, fehlerhafte und fehlende Berichte werden als nicht verfügbar angezeigt.
 
+## Optional: Status regelmäßig mit systemd aktualisieren
+
+Dieses Beispiel gilt für einen bestehenden systemd-Benutzerdienst des dedizierten,
+nicht privilegierten Worker-Kontos. Es startet keine Remote-App. Zuerst den
+Einmalaufruf aus Schritt 2 mit derselben Python-Umgebung prüfen. Das vorbereitete
+Statusverzeichnis muss für dieses Konto schreibbar und für den Webserver nur
+lesbar sein. Den Platzhalter zum Worker-Python und bei Bedarf den Ausgabepfad
+ersetzen; der Webserver muss weiterhin genau diese Datei lesen.
+
+`~/.config/systemd/user/simpleoffice-worker-status.service`:
+
+```ini
+[Unit]
+Description=SimpleOffice Linux worker readiness report
+
+[Service]
+Type=oneshot
+ExecStart=/path/to/worker-venv/bin/python -m simpleoffice_linux_worker_readiness --output /run/simpleoffice-worker/status.json
+TimeoutStartSec=5s
+NoNewPrivileges=yes
+```
+
+`~/.config/systemd/user/simpleoffice-worker-status.timer`:
+
+```ini
+[Unit]
+Description=Refresh the SimpleOffice Linux worker readiness report
+
+[Timer]
+OnActiveSec=1s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target
+```
+
+Der nächste Lauf wird zehn Sekunden nach Ende des letzten geplant. Das kleine
+Genauigkeitsfenster ist Absicht: [systemd verwendet sonst standardmäßig ein
+Minutenfenster](https://manpages.debian.org/trixie/systemd/systemd.timer.5.en.html#AccuracySec=),
+während der Status nur knapp 20 Sekunden gilt. Das ist keine Garantie bei
+Überlastung, Suspend oder wiederholten Fehlern. Der Timer gilt nur solange der
+vorhandene Benutzerdienstmanager läuft. In Containern ohne diesen Manager den
+vorhandenen Worker-Scheduler verwenden, nicht systemd zusätzlich starten.
+
+Im isolierten Test **als Worker-Konto**:
+
+```sh
+systemd-analyze --user verify ~/.config/systemd/user/simpleoffice-worker-status.{service,timer}
+systemctl --user daemon-reload
+systemctl --user start simpleoffice-worker-status.timer
+systemctl --user list-timers simpleoffice-worker-status.timer
+```
+
+Mindestens sechs aufeinanderfolgende Aktualisierungen im Statusverzeichnis
+prüfen. Danach mit `systemctl --user stop simpleoffice-worker-status.timer`
+anhalten: Nach Ablauf der bestehenden 20-Sekunden-Grenze muss die Webansicht
+„Bericht abgelaufen“ anzeigen. Erneut starten und prüfen, dass ein frischer
+Bericht sichtbar wird. Erst nach dieser isolierten Abnahme kann der Betreiber
+den Timer bei Bedarf dauerhaft aktivieren. Keine Root-Rechte, keine zusätzlichen
+Freigaben oder Mounts und keine Freigabe einer App aus diesem Beispiel.
+
 ## Isolierter Gedit-Launcher
 
 Der Linux-Worker kann für das fest vorgegebene Profil **Gedit** ein neues,
