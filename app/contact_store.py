@@ -23,6 +23,7 @@ from .v3_activity import emit_activity_best_effort
 from .vcard_utils import (
     MAX_CONTACT_PHOTO_BYTES,
     MAX_RAW_PHOTO_LINE_CHARS,
+    matched_raw_property_keys,
     property_name as vcard_property_name,
     property_signature,
     safe_resource_id,
@@ -728,33 +729,18 @@ class ContactStore(ContactRecovery):
         field_policy = {
             "first_name": "name", "last_name": "name", "department": "department",
         }
-        incoming_by_signature: dict[str, list[str]] = {}
-        for key, value in incoming.items():
-            if key.startswith("vcard_") and self._safe_raw_vcard_line(value):
-                incoming_by_signature.setdefault(self._vcard_property_signature(value), []).append(value)
-        remaining_incoming = {signature: list(values) for signature, values in incoming_by_signature.items()}
+        existing_raw = {key: safe for key, value in existing.items()
+                        if key.startswith("vcard_") and (safe := self._safe_raw_vcard_line(value))}
+        incoming_raw = (safe for key, value in incoming.items()
+                        if key.startswith("vcard_") and (safe := self._safe_raw_vcard_line(value)))
+        matched_keys = matched_raw_property_keys(existing_raw, incoming_raw)
         preserved_index = 0
         for key, value in existing.items():
-            if key in merged:
-                if not key.startswith("vcard_"):
-                    continue
-                if merged[key] == value:
-                    signature = self._vcard_property_signature(value)
-                    candidates = remaining_incoming.get(signature, [])
-                    if value in candidates:
-                        candidates.remove(value)
-                    continue
+            if key in merged and not key.startswith("vcard_"):
+                continue
             if key.startswith("vcard_"):
-                safe = self._safe_raw_vcard_line(value)
-                if not safe:
-                    continue
-                signature = self._vcard_property_signature(safe)
-                candidates = remaining_incoming.get(signature, [])
-                if safe in candidates:
-                    candidates.remove(safe)
-                    continue
-                if candidates:
-                    candidates.pop(0)
+                safe = existing_raw.get(key)
+                if not safe or key in matched_keys:
                     continue
                 name = self._vcard_property_name(safe)
                 raw_policy = {"EMAIL": "email", "TEL": "phone", "ADR": "addresses", "URL": "website",

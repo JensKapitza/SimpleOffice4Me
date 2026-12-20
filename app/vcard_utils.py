@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from typing import Iterable
 
 
@@ -59,6 +60,28 @@ def property_signature(line: str) -> str:
         normalized_parameters.append(name + equals + value)
     normalized_parameters.sort()
     return ";".join((property_part.strip().upper(), *normalized_parameters))
+
+
+def matched_raw_property_keys(existing: dict[str, str], incoming: Iterable[str]) -> set[str]:
+    """Reserve exact matches before pairing remaining occurrences by signature."""
+    remaining = Counter(incoming)
+    matched = set()
+    for key, line in existing.items():
+        if remaining[line] > 0:
+            remaining[line] -= 1
+            matched.add(key)
+    signatures: Counter[str] = Counter()
+    for line, count in remaining.items():
+        if count:
+            signatures[property_signature(line)] += count
+    for key, line in existing.items():
+        if key in matched:
+            continue
+        signature = property_signature(line)
+        if signatures[signature] > 0:
+            signatures[signature] -= 1
+            matched.add(key)
+    return matched
 
 
 def property_name(line: str) -> str:
