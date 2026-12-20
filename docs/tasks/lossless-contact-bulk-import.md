@@ -24,3 +24,7 @@ Do not merge until implementation and regression tests are complete and required
 ## Partial implementation: repeated targets in a vCard file
 
 The existing shared file-import preflight now rejects multiple records mapping to the same nonempty local contact ID before any contact write, including collisions between a URI UID and its mapped local ID. The error identifies the record number without exposing UID or contact values. Identical repeated UIDs are also rejected rather than silently discarded or counted as separate successful imports. Distinct records and records without a UID remain eligible. The existing behavior for a single record targeting an already stored UID, CardDAV, and Android batch confirmation is unchanged; explicit merge policy and automatic batch processing remain open.
+
+## Partial implementation: repeated category and group properties
+
+Multiple CATEGORIES and X-SIMPLEOFFICE-GROUP properties in one card now accumulate their values rather than replacing earlier lines. Existing metadata normalization, deduplication and the 100-value limit are retained. Empty lines do not erase earlier values in the same card; an explicitly empty group list still clears existing groups on the normal full update path. Original property parameters and values beyond the existing metadata limit are not yet preserved by this change. Android batch processing remains open.

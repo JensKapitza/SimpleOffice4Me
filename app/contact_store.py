@@ -866,9 +866,9 @@ class ContactStore(ContactRecovery):
             elif name == "ADR":
                 metadata["addresses"].append(ContactStore._vcard_address(raw))
             elif name == "CATEGORIES":
-                metadata["tags"] = ContactStore._split_vcard_list(raw_value)
+                metadata["tags"].extend(ContactStore._split_vcard_list(raw_value))
             elif name == "X-SIMPLEOFFICE-GROUP":
-                metadata["groups"] = ContactStore._split_vcard_list(raw_value)
+                metadata.setdefault("groups", []).extend(ContactStore._split_vcard_list(raw_value))
             elif name in VCARD_EXTENSION_FIELDS:
                 values[f"custom_{VCARD_EXTENSION_FIELDS[name]}"] = value
             elif name == "UID":
