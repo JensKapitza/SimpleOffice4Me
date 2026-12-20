@@ -369,6 +369,8 @@ jobs:
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_and_desktop_group_export_and_private_folder_save",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_and_desktop_show_distinct_new_balance_regions",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_archived_template_survives_page_switch",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_archived_structured_columns_follow_the_physical_page",
