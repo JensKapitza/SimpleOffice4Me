@@ -335,3 +335,79 @@ class InventoryIntakeNativeBrowserTests(PublicHttpTestCase):
             finally:
                 context.close()
                 browser.close()
+
+    def test_language_choice_waits_for_an_inflight_inventory_draft(self):
+        with sync_playwright() as playwright:
+            configured = os.getenv("SIMPLEOFFICE_INTAKE_CHROMIUM")
+            options = {"executable_path": configured} if configured else {"channel": "chromium"}
+            browser = playwright.chromium.launch(chromium_sandbox=True, **options)
+            session = self.client.get_cookie(app.config["SESSION_COOKIE_NAME"])
+            intake_url = self.origin + PATH
+            language_url = self.origin + "/documents/settings/language"
+            for width in (390, 1280):
+                with self.subTest(width=width), browser.new_context(
+                    viewport={"width": width, "height": 844}, service_workers="block",
+                ) as context:
+                    change = self.client.post("/documents/settings/language", data={"language": "de"},
+                                              headers=self._csrf_headers(self.client, PATH))
+                    self.assertEqual(302, change.status_code)
+                    context.add_cookies([{"name": session.key, "value": session.value, "url": self.origin}])
+                    page = context.new_page()
+                    pending, writes = [], []
+
+                    def hold_intake(route):
+                        if route.request.method == "POST":
+                            pending.append(route)
+                        else:
+                            route.continue_()
+
+                    def count_writes(request):
+                        if request.method == "POST" and request.url in {intake_url, language_url}:
+                            writes.append(request.url)
+
+                    page.route(intake_url, hold_intake)
+                    page.on("request", count_writes)
+                    page.goto(intake_url, wait_until="domcontentloaded")
+                    start_count = page.locator("article[id^=draft-]").count()
+                    form = page.locator("#intake-capture")
+                    form.locator("#intake-barcode").fill(BOOK if width == 390 else UPC)
+                    page.evaluate("window.originalIntakePage = true")
+                    try:
+                        with page.expect_request(lambda r: r.url == intake_url and r.method == "POST"):
+                            form.get_by_role("button", name="Privaten Entwurf anlegen").press("Enter")
+                        expect(form).to_have_attribute("data-so-async-save", "1")
+                        nav_toggle = page.locator('button[aria-controls="main-navigation"]')
+                        if nav_toggle.is_visible() and nav_toggle.get_attribute("aria-expanded") != "true":
+                            nav_toggle.press("Enter")
+                        langform = page.locator("form[data-interface-language-change]")
+                        langform.locator('select[name="language"]').select_option("en")
+                        apply = langform.get_by_role("button", name="Übernehmen", exact=True)
+                        apply.press("Enter")
+                        saving_hint = langform.locator("[data-interface-language-saving]")
+                        expect(saving_hint).to_contain_text("Warte auf die Bestätigung")
+                        expect(saving_hint).to_be_visible()
+                        expect(langform.locator("[data-interface-language-pending]")).to_be_hidden()
+                        expect(apply).to_be_focused()
+                        expect(page.locator("html")).to_have_attribute("lang", "de")
+                        self.assertTrue(page.evaluate("window.originalIntakePage"))
+                        self.assertEqual([intake_url], writes)
+                        self.assertEqual(1, len(pending))
+                        with page.expect_navigation(wait_until="domcontentloaded"):
+                            route = pending.pop()
+                            response = route.fetch()
+                            route.fulfill(response=response)
+                            self.assertEqual(201, response.status)
+                        expect(page.locator("article[id^=draft-]")).to_have_count(start_count + 1)
+                        expect(page.locator("html")).to_have_attribute("lang", "de")
+                        if nav_toggle.is_visible() and nav_toggle.get_attribute("aria-expanded") != "true":
+                            nav_toggle.press("Enter")
+                        langform.locator('select[name="language"]').select_option("en")
+                        with page.expect_navigation(wait_until="domcontentloaded"):
+                            apply.press("Enter")
+                        expect(page.locator("html")).to_have_attribute("lang", "en")
+                        expect(page.locator("article[id^=draft-]")).to_have_count(start_count + 1)
+                        self.assertEqual([intake_url, language_url], writes)
+                    finally:
+                        for route in pending:
+                            route.abort()
+            browser.close()
