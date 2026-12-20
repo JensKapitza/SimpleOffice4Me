@@ -552,10 +552,10 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             expect(preview).to_contain_text("Nur Vorschau")
                             expect(preview).to_contain_text(f"Aufgedruckte Seitenangabe: {number} / 2")
                             rows = preview.locator("tbody tr")
-                            expect(rows.first).to_contain_text("12500")
+                            expect(rows.first.locator("td").nth(3)).to_have_text("125,00")
                             expect(rows.first).to_contain_text(f"PDF-Text · {number} /")
                             expect(rows.first).to_contain_text("Sensitive-looking synthetic text")
-                            expect(rows.last).to_contain_text("-1500")
+                            expect(rows.last.locator("td").nth(3)).to_have_text("-15,00")
                             expect(page.locator("main input[type=file]")).to_have_count(0)
             finally:
                 browser.close()
