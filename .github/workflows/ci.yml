@@ -287,6 +287,10 @@ jobs:
         env:
           SIMPLEOFFICE_READER_OPEN_LABELS_BROWSER: '1'
         run: python -m unittest -v tests.test_reader_original_labels.ReaderOriginalLabelsTests.test_opened_reader_original_labels_and_keyboard_back_links
+      - name: Verify Reader voice language selection with keyboard in Chromium
+        env:
+          SIMPLEOFFICE_READER_VOICE_BROWSER: '1'
+        run: python -m unittest -v tests.test_reader_read_aloud.ReaderReadAloudTests.test_voice_language_select_is_keyboard_accessible_without_changing_ui_language
       - name: Verify selected PDF highlight in Chromium
         env:
           SIMPLEOFFICE_READER_MARK_BROWSER: '1'
