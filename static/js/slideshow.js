@@ -1,6 +1,42 @@
 (function () {
   "use strict";
 
+  // This changes only the frame around the original image, never its bytes.
+  const frameOptions = [
+    ["auto", "Auto", "Auto"], ["original", "Originalformat", "Original aspect ratio"],
+    ["wide", "16:9", "16:9"], ["classic", "4:3", "4:3"], ["portrait", "Hochformat 9:16", "Portrait 9:16"],
+  ];
+  function frameMode(value) {
+    return frameOptions.some(([mode]) => mode === value) ? value : "auto";
+  }
+
+  function addFrameControl(carousel, anchor) {
+    if (!anchor || !window.CSS?.supports("(width: 1cqw) and (container-type: size)")) return;
+    const english = document.documentElement.lang === "en";
+    const field = document.createElement("label");
+    field.className = "small d-flex flex-wrap align-items-center gap-2 mt-2";
+    const caption = document.createElement("span");
+    caption.id = "slide-frame-label";
+    caption.textContent = english ? "Image frame" : "Bildformat";
+    field.append(caption);
+    const select = document.createElement("select");
+    select.className = "form-select form-select-sm w-auto";
+    select.id = "slide-frame-mode";
+    select.dataset.noHelp = "true";
+    select.setAttribute("aria-labelledby", caption.id);
+    for (const [mode, de, en] of frameOptions) {
+      const option = document.createElement("option");
+      option.value = mode;
+      option.textContent = english ? en : de;
+      select.append(option);
+    }
+    const change = () => { carousel.dataset.slideFrame = frameMode(select.value); };
+    select.addEventListener("change", change);
+    field.append(select);
+    anchor.after(field);
+    change();
+  }
+
   function initializeSlideshow() {
     const modalElement = document.getElementById("slideshow");
     const carouselElement = document.getElementById("image-carousel");
@@ -19,6 +55,7 @@
         !start || !stop || !counter || !originalLink || !currentTitle || !currentMeta ||
         !currentTags || !filmstrip || !window.bootstrap?.Carousel) return;
 
+    addFrameControl(carouselElement, seconds.closest("label"));
     const items = Array.from(carouselElement.querySelectorAll(".carousel-item"));
     const originals = items.map(item => item.dataset.originalUrl);
     const thumbnails = Array.from(filmstrip.querySelectorAll(".slideshow-thumb"));
@@ -95,7 +132,7 @@
       schedule();
     });
     modalElement.addEventListener("keydown", event => {
-      if (event.key === " " && !["INPUT", "BUTTON", "A", "SUMMARY"].includes(event.target.tagName)) {
+      if (event.key === " " && !["INPUT", "SELECT", "OPTION", "TEXTAREA", "BUTTON", "A", "SUMMARY"].includes(event.target.tagName)) {
         event.preventDefault();
         if (playing) stopAutoplay(); else startAutoplay();
       }
